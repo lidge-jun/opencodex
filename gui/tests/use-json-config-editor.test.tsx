@@ -1,16 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { useJsonConfigEditor, type Config } from "../src/hooks/useJsonConfigEditor";
 import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const originalFetch = globalThis.fetch;
-const originalDocument = globalThis.document;
-const originalWindow = globalThis.window;
-const originalNavigator = globalThis.navigator;
-const originalAct = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+let dom: DomHarness;
 
 const config: Config = {
   port: 10100,
@@ -45,7 +41,6 @@ const config: Config = {
 type Editor = ReturnType<typeof useJsonConfigEditor>;
 type RequestRecord = { url: string; method: string; body: unknown };
 
-let testWindow: Window;
 let host: HTMLElement;
 let root: Root | null;
 let editor: Editor | null;
@@ -81,16 +76,9 @@ async function mountHook(initialConfig = config): Promise<void> {
 }
 
 beforeEach(() => {
-  testWindow = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"], createHost: true });
   configureApiTargets(standaloneApiTargets("/editor"));
-  host = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(host as never);
+  host = dom.host;
   root = null;
   editor = null;
   requests = [];
@@ -100,29 +88,27 @@ beforeEach(() => {
   addedProviderNames = [];
   notifications = [];
   responseFactory = async () => Response.json({ success: true });
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
     requests.push({
       url: String(input),
       method: init?.method ?? "GET",
       body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
     });
     return responseFactory();
-  }) as typeof fetch;
+  }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); });
-  // A bare GUI suite shares the target registry with subsequent modal tests.
-  resetApiAuthFetchForTests();
-  if (originalAct) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", originalAct);
-  else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-  await testWindow.happyDOM?.close?.();
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: originalDocument },
-    window: { configurable: true, value: originalWindow },
-    navigator: { configurable: true, value: originalNavigator },
-  });
-  globalThis.fetch = originalFetch;
+  try {
+    await dom.unmount(root);
+    // A bare GUI suite shares the target registry with subsequent modal tests.
+  } finally {
+    try {
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 test("Save sends one atomic provider PUT with baseline and next, then refreshes", async () => {

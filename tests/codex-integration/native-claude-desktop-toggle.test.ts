@@ -20,8 +20,6 @@ let previousHome: string | undefined;
 let previousLibrary: string | undefined;
 let previousClaudeConfigDir: string | undefined;
 
-// These tests pin the gateway (third-party profile) path; first-party is covered by
-// tests/claude-integration/claude-desktop-first-party.test.ts.
 function config(): OcxConfig {
   return {
     port: 10100,
@@ -462,7 +460,6 @@ test("POST /apply enables from a stale OFF server snapshot instead of cancelling
 
   expect(response!.status).toBe(200);
   expect(writes).toBe(1);
-  // Desired ON survives the profile/fingerprint saves that follow it.
   expect(persistedIntent()).toBeUndefined();
 });
 
@@ -517,12 +514,10 @@ test("POST /apply leaves the reused server snapshot agreeing with disk", async (
     body: JSON.stringify({ mode: "static" }),
   }, deps, staleSnapshot))!.status).toBe(200);
 
-  // (1) the SAME snapshot object now reports ON through the native GET
   const status = await dispatch("/api/native-integrations", undefined, deps, staleSnapshot);
   const clients = (await status!.json() as { clients: Array<{ clientId: string; desiredEnabled: boolean }> }).clients;
   expect(clients.find(client => client.clientId === "claude-desktop")?.desiredEnabled).toBe(true);
 
-  // (2) a later whole-snapshot save (the Desktop profile PUT) cannot write OFF back
   await dispatch("/api/claude-desktop", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

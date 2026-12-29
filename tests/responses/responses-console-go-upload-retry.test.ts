@@ -12,7 +12,6 @@ import { removeTreeWithRetry } from "../helpers/remove-tree";
 const originalFetch = globalThis.fetch;
 const originalOpenCodexHome = process.env.OPENCODEX_HOME;
 
-/** The exact Console Go rejection for a payload it accepts moments later. */
 const UPLOAD_REFUSAL = JSON.stringify({
   model: "muse-spark-1.3-contributor",
   error: {
@@ -22,7 +21,6 @@ const UPLOAD_REFUSAL = JSON.stringify({
   },
 });
 
-/** A deterministic 400 on the same wire: a verdict on the request, never a flap. */
 const EFFORT_REFUSAL = JSON.stringify({
   model: "muse-spark-1.3-contributor",
   error: {
@@ -127,7 +125,6 @@ describe("Console Go transient upload refusal recovery", () => {
 
     expect(response.status).toBe(200);
     expect(outbound).toHaveLength(2);
-    // The replay must preserve the exact serialized request.
     expect(outbound[1]).toBe(outbound[0]);
     expect(logCtx.activeAttempt?.recoveryKinds).toEqual(["console-go-upload-retry"]);
   });
@@ -216,8 +213,6 @@ describe("Console destination and translated recovery controls", () => {
     globalThis.fetch = (async input => { outbound.push(String(input)); return refusal(); }) as typeof fetch;
     const response = await handleResponses(request(false, "opencode-go"), cfg, { model: "", provider: "" });
     expect(response.status).toBe(400);
-    // Canonical row names normalize their base URL. A configured send path survives
-    // that normalization and reaches the effective-destination recovery gate.
     expect(outbound).toEqual(["https://opencode.ai/zen/go/v1/unrelated"]);
     expect(await response.text()).toContain("Invalid upload request.");
   });

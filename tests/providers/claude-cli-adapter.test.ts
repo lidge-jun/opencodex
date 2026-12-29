@@ -340,9 +340,6 @@ describe("claude-cli child environment carries no credential and no proxy destin
     try {
       const env = buildChildEnv(CLAUDE_CLI_PROFILE, "");
       expect(env.USER).toBe("ocx-probe-user");
-      // Derived from the two owners rather than restated, so a new quiet flag cannot silently
-      // become the third thing this environment carries. CLAUDE_CODE_ENTRYPOINT is the one
-      // deliberate addition: it labels the turn as opencodex (anthropics/claude-code#97074).
       expect(Object.keys(env).sort()).toEqual(
         [...new Set([...Object.keys(baseScopedEnv()), ...Object.keys(CLAUDE_CLI_QUIET_ENV), "CLAUDE_CODE_ENTRYPOINT", "USER"])].sort(),
       );
@@ -978,17 +975,6 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
   const init = enc.encode('{"type":"system","subtype":"init","mcp_servers":[{"name":"opencodex","status":"connected"}]}\n');
 
   test("a repeated tool call ID is surfaced once per block and is never rejected", async () => {
-    // The upstream guard for a conflicting reuse (protocol.ts `isEmittedToolCallRepeat`, and
-    // the `previous.name !== name` branch at protocol.ts:597) reads `state.emittedToolCalls`.
-    // That snapshot is filled in exactly two places — protocol.ts:352 and protocol.ts:511 —
-    // both inside `if (state.completeAssistantToolUse)`, which only Qoder sets
-    // (src/adapters/qoder/adapter.ts:196). The claude-cli adapter
-    // (src/adapters/claude-cli/adapter.ts:241-254) never arms it, so the snapshot stays empty
-    // for the whole turn and the conflicting-reuse branch is unreachable here.
-    //
-    // Consequence, recorded as observed behavior and NOT as an endorsement: a repeated ID is
-    // neither deduplicated nor rejected, whether the repeat carries the same arguments or
-    // different ones. The client sees two calls under one ID and has to resolve them itself.
     for (const secondArgs of ['{"path":"a"}', '{"path":"b"}']) {
       const stdout = [
         init,
@@ -1007,20 +993,12 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
       expect(starts.map(e => (e as { id: string }).id)).toEqual(["dup_id", "dup_id"]);
       expect(events.filter(e => e.type === "tool_call_delta").map(e => (e as { arguments: string }).arguments))
         .toEqual(['{"path":"a"}', secondArgs]);
-      // The guard's own error is never raised, and the turn is served successfully.
       expect(events.some(e => e.type === "error")).toBe(false);
       expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "tool_use" });
     }
   });
 
   test("a tool_result whose call id matches no prior tool call is replayed to the CLI unvalidated", async () => {
-    // The other half of the ID contract: a RESULT id the client sends back. Nothing on this
-    // route matches it against the calls of the turn: `formatMessageForHistory`
-    // (src/adapters/coding-agent/protocol.ts:758-763) interpolates `toolCallId` into
-    // `TOOL RESULT (call_id: ...)` and stops there — no lookup, no rejection, no orphan
-    // conversion, unlike the anthropic adapter's `orphanToolResultText`
-    // (src/adapters/anthropic.ts:718). The unmatched result reaches the model as a labelled
-    // block. Recorded as observed behavior, NOT as an endorsement.
     const request = parsed({
       context: {
         messages: [
@@ -1043,7 +1021,6 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
     });
     const events = await run(adapter, request);
     const written = child.written.join("");
-    // The unmatched id is passed through verbatim, next to the call that DOES match.
     expect(written).toContain("TOOL RESULT (call_id: call_unknown)");
     expect(written).toContain("[Tool call: mcp__opencodex__read_file (call_id: call_known)");
     // Both result bodies reach the CLI, so the model sees the content and not only the labels.
@@ -1053,7 +1030,6 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
     // the name is not even rendered: the replay carries the id and the content, nothing else.
     expect(written).toContain("TOOL RESULT (call_id: call_known)");
     expect(written).not.toContain("a_different_tool");
-    // And the turn is served: an unmatched result id does not fail the request.
     expect(events.some(e => e.type === "error")).toBe(false);
     expect(events.at(-1)).toMatchObject({ type: "done" });
   });

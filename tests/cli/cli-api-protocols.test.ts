@@ -1,8 +1,3 @@
-/**
- * `ocx api protocols | explain | policy` (PF-12): argv parsing, the request each sends to the
- * protocol management routes, `--json`, and the route-registry parity that replaced the
- * deferred-verb exemptions.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { handleApiCommand } from "../../src/cli/api-protocols";
 import { capabilitiesForRoute, CAPABILITIES } from "../../src/cli/capabilities";
@@ -85,7 +80,6 @@ describe("ocx api protocols", () => {
   test("reads GET /api/protocols and prints the policy as text", async () => {
     const { requests, deps } = fakeRuntime();
     expect(await handleApiCommand(["protocols"], deps)).toBe(0);
-    // The shared runtime request helper sets its JSON content type on every call, GET included.
     expect(requests.map(r => [r.method, r.url, r.body])).toEqual([["GET", "http://127.0.0.1:9/api/protocols", null]]);
     expect(printed()).toContain("API messages: closed (api-surfaces)");
     expect(printed()).toContain("Rollout shadowPlan: off");

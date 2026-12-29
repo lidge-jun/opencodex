@@ -93,9 +93,6 @@ describe("Issue #6469: Responses Request Parser & Serializer Offline Regression"
     test("handles duplicate call IDs accurately across single-turn and multi-turn histories", () => {
       const duplicateId = "call_dup_777";
 
-      // 1. Single assistant turn (consecutive function_calls):
-      // findToolById walks backward over messages, but iterates forward across m.content parts,
-      // so within the same assistant turn it binds to the first tool_call with that ID.
       const sameTurnInbound = {
         model: "claude-3-7-sonnet",
         input: [
@@ -130,8 +127,6 @@ describe("Issue #6469: Responses Request Parser & Serializer Offline Regression"
       expect(sameTurnResult.toolCallId).toBe(duplicateId);
       expect(sameTurnResult.toolName).toBe("tool_v1"); // First part in m.content
 
-      // 2. Multi-turn history (distinct assistant turns separated by user message):
-      // findToolById walks backward over messages, so it binds to the most recent assistant turn's call.
       const multiTurnInbound = {
         model: "claude-3-7-sonnet",
         input: [
@@ -169,8 +164,6 @@ describe("Issue #6469: Responses Request Parser & Serializer Offline Regression"
     });
 
     test("tolerates missing call_id in function_call and function_call_output with undefined id", () => {
-      // schema catch-all (z.object({ type: z.string() }).loose()) matches items with missing call_id,
-      // so parseRequest does NOT throw; call_id simply resolves to undefined on the parsed part.
       const missingCallIdItem = {
         model: "claude-3-7-sonnet",
         input: [

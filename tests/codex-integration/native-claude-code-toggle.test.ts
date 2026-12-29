@@ -2,14 +2,6 @@ import { expect, test } from "bun:test";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * Route contract for devlog/_fin/260803_integrations_toggle_all/011.
- *
- * The toggle writes one field of opencodex's own config, so there is nothing to
- * snapshot and nothing to journal — turning it back on is the undo. What DOES
- * need proving is that it agrees with the older `PUT /api/claude-code` about the
- * block's invariants, not merely about the flag.
- */
 
 function baseConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
   return { port: 10100, providers: [], ...overrides } as OcxConfig;
@@ -50,7 +42,6 @@ test("an absent claudeCode block reads as ON", async () => {
   const body = await (await response)!.json() as { clients: { clientId: string; state: string; installed: boolean }[] };
   const claude = body.clients.find(c => c.clientId === "claude");
   expect(claude?.state).toBe("current");
-  // The surface exists wherever the proxy does; there is no separate install.
   expect(claude?.installed).toBe(true);
 });
 
@@ -69,7 +60,6 @@ test("a toggle to the current value changes nothing and persists nothing", async
   const { status, body, saved } = await put(config, true);
   expect(status).toBe(200);
   expect(body.changed).toBe(false);
-  // The point of the guard: no write at all, not merely an idempotent one.
   expect(saved).toHaveLength(0);
 });
 
@@ -159,15 +149,11 @@ test("genuine lock contention refuses 409 config_busy, a broken lock is a 500", 
     expect(res!.status).toBe(expectedStatus);
     const body = await res!.json() as { reason: string; code: string };
     expect(body.reason).toBe(expectedReason);
-    // The envelope's `code` is part of the contract (030 acceptance row 2):
-    // refused below 500, failed at 500 — a silent swap would mislead the GUI.
     expect(body.code).toBe(expectedCode);
   }
 });
 
 test("enabling WITH a change flips the flag and reports current", async () => {
-  // The other direction of acceptance row 1 (wp3 A-gate): every sibling test
-  // toggles off or toggles-to-current; this is the one that proves ON works.
   const config = baseConfig({ claudeCode: { enabled: false } });
   const { status, body, saved } = await put(config, true);
   expect(status).toBe(200);
@@ -208,7 +194,6 @@ test("a held REAL config transaction refuses 409 config_busy, and release lets a
         }),
         url,
         config,
-        // NO persistence seam: the real saveConfigPreservingClaudeCode runs.
         {},
       );
     };

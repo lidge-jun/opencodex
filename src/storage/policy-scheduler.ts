@@ -1,8 +1,3 @@
-/**
- * Long-running schedule tick for daily/weekly storage cleanup policies.
- * Unref'd interval — never keeps the process alive alone (safe for tests).
- * Startup kickoff is tracked here so shutdown can cancel it.
- */
 import { maybeRequestStorageCleanupPolicyRun } from "./policy-job";
 
 const DEFAULT_INTERVAL_MS = 60 * 60 * 1000; // 1h

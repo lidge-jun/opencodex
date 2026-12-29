@@ -1,10 +1,3 @@
-/* v2 styles for the Accounts & limits (Codex Set, Providers) page. Imported by design/theme.css into the `bridge`
-   layer, after bridge.css: above every v1 sheet, below Tailwind utilities. Prefer
-   Tailwind classes in the components; keep this file for what utilities cannot say. */
-
-/* ============================================================================
-   Shared pieces (components/v2-accounts)
-   ============================================================================ */
 .acc-skel {
   display: block;
   background: linear-gradient(90deg, var(--ocx-surface-2) 0%, var(--ocx-surface) 50%, var(--ocx-surface-2) 100%);
@@ -37,7 +30,6 @@
 .acc-help .link-btn { font-size: inherit; padding: 0; }
 .acc-help[hidden] { display: none !important; }
 
-/* Bare icon at rest, a soft plate only on hover. */
 .acc-icon-btn {
   display: inline-grid;
   place-items: center;
@@ -57,16 +49,12 @@
 .acc-icon-btn[aria-busy="true"] { animation: acc-busy 1s ease-in-out infinite alternate; }
 @keyframes acc-busy { to { opacity: 0.4; } }
 
-/* ============================================================================
-   Codex tab: accounts (CodexAccountPool, also embedded in Providers → OpenAI)
-   ============================================================================ */
 .acc-v2 .acc-head { margin: 0; align-items: center; }
 .acc-v2 .acc-head .codex-auth-page-head__actions { gap: 14px; }
 .acc-v2 .codex-auth-credits-toggle,
 .acc-v2 .codex-credit-spend { gap: 8px; }
 .acc-v2 .codex-auth-credits-toggle__label { color: var(--ocx-fg-muted); font-size: 13px; }
 
-/* Chips: one inverse chip for "selected", quiet neutrals for the rest, colour only for state. */
 .acc-v2 .badge {
   height: 20px;
   padding: 0 7px;
@@ -89,11 +77,9 @@
 .acc-v2 .badge-clickable:hover { box-shadow: inset 0 0 0 1px var(--ocx-line-strong); filter: none; }
 .acc-v2 .badge-clickable:focus-visible { outline: 2px solid var(--ocx-highlight); outline-offset: 1px; }
 .acc-v2 .badge svg { width: 11px; height: 11px; }
-/* The reserved ticket slot kept a v1 card head from growing; a v2 row wraps its chips instead. */
 .acc-v2 .codex-ticket-badge-slot { display: none; }
 .acc-v2 .card-badges { gap: 4px; }
 
-/* Panel body: rows separated by hairlines. */
 .acc-accounts > .acc-panel__body { overflow: hidden; }
 .acc-accounts > .acc-panel__body > * + * { border-top: 1px solid var(--ocx-line); }
 .acc-accounts > .acc-panel__body > .acc-row-banner { margin: 10px 12px; border-top: 0; }
@@ -151,11 +137,9 @@
 .acc-row__notes .codex-main-hard-lock-status { justify-content: flex-start; }
 .acc-row__notes .codex-main-hard-lock-banner { align-items: flex-start; }
 
-/* Account mode: the mode as a quiet chip, never the inverse "selected" chip. */
 .acc-v2 .acc-mode .badge { background: var(--ocx-surface-2); color: var(--ocx-fg); font-size: 11.5px; min-width: 0; }
 .acc-row__notes .codex-main-hard-lock-status.is-blocked { color: var(--ocx-warning); }
 
-/* The ⋯ overflow: the summary docks to the row corner, the body opens full width under it. */
 .acc-more { display: block; }
 .acc-more > summary.acc-more__summary {
   position: absolute;
@@ -216,9 +200,6 @@
 .acc-settings .acc-danger-btn { color: var(--ocx-danger); }
 .acc-settings .acc-danger-btn:hover:not(:disabled) { background: var(--ocx-danger-soft); color: var(--ocx-danger); border-color: transparent; }
 
-/* Quota meters: a native <meter> drawn as a hairline track with a rounded fill. The fill colour
-   comes from --acc-meter-fill, which the component switches to warning or danger. Each engine's
-   pseudo-elements sit in their own rule, since one unknown selector drops the whole rule. */
 .acc-quota-meter {
   --acc-meter-track: color-mix(in oklab, var(--ocx-fg) 7%, transparent);
   --acc-meter-fill: color-mix(in oklab, var(--ocx-fg) 80%, transparent);
@@ -237,7 +218,6 @@
 .acc-quota-meter::-webkit-meter-even-less-good-value { border-radius: 999px; background: var(--acc-meter-fill); }
 .acc-quota-meter::-moz-meter-bar { border-radius: 999px; background: var(--acc-meter-fill); }
 
-/* Meters: credits slot drawn as one more meter cell. */
 .acc-meters { padding: 0; }
 .acc-meters.quota-compact--pending { height: auto; min-height: 0; max-height: none; overflow: visible; }
 .acc-meters .quota-row--codex-credits {
@@ -257,7 +237,6 @@
 .acc-meters .quota-row--codex-credits .quota-reset-label { grid-area: note; font-size: 11.5px; line-height: 16px; color: var(--ocx-fg-subtle); }
 .acc-meters .quota-row--codex-credits :is(.quota-reset-day, .quota-reset-time) { display: none; }
 
-/* Inside the accounts body: the pool sub-heading, the empty pool. */
 .acc-pool-label {
   padding: 10px 16px 0;
   font-size: 11.5px;
@@ -277,7 +256,6 @@
 .acc-pool-empty__title { margin: 0; font-size: 14px; font-weight: 500; color: var(--ocx-fg); }
 .acc-pool-empty__hint { margin: 0 0 6px; max-width: 60ch; font-size: 13px; line-height: 19px; color: var(--ocx-fg-muted); text-wrap: balance; }
 
-/* Native main-login profiles (its own component, drawn as a v2 card here). */
 .acc-native-main > .panel {
   margin: 0 !important;
   padding: 14px 16px;
@@ -289,7 +267,6 @@
 .acc-native-main > .panel h3,
 .acc-native-main > .panel h2 { font-size: 14px; font-weight: 600; letter-spacing: -0.01em; margin: 0; }
 
-/* Rotation strategy: the choice on one line, its explanation behind the "?". */
 .acc-v2 .account-pool-strategy-card {
   margin: 0;
   padding: 12px 16px;
@@ -311,7 +288,6 @@
 .acc-v2 .account-pool-strategy-controls .setting-controls .select-trigger { width: 100%; }
 .acc-v2 .account-pool-threshold-badge { height: 24px; padding: 0 9px; }
 
-/* Advanced settings: a disclosure row, then the boxes as one ruled list. */
 .acc-v2 .codex-auth-advanced { margin: 0; }
 .acc-v2 .codex-auth-advanced__toggle {
   width: auto;
@@ -349,9 +325,6 @@
 .acc-v2 .codex-auth-advanced__boxes > .card strong { font-size: 14px; font-weight: 600; }
 .acc-v2 .codex-auth-advanced__boxes .card-sub { padding-left: 0; padding-right: 0; color: var(--ocx-fg-muted); font-size: 13px; }
 
-/* ============================================================================
-   Codex tab: Prompt layers (same card language: a panel, its rows in an inset body)
-   ============================================================================ */
 .codex-set-prompt.panel {
   padding: 16px 18px 18px;
   border: 0;
@@ -359,7 +332,7 @@
   background: var(--ocx-surface);
   box-shadow: inset 0 0 0 1px var(--ocx-line);
 }
-.codex-set-prompt > .row:first-child { align-items: center; gap: 10px; }
+.codex-set-prompt > .row:first-child { align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .codex-set-prompt > .row:first-child > strong { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 .codex-set-prompt > .card-sub { padding: 4px 0 0; margin: 0; font-size: 13px; color: var(--ocx-fg-muted); }
 .codex-set-prompt .codex-set-prompt__rows {
@@ -374,7 +347,6 @@
   padding: 8px 0;
   border-bottom-color: var(--ocx-line);
 }
-/* State, not decoration: a switch already marks the rows you can act on. */
 .codex-set-prompt .codex-set-prompt__row[data-layer-class="config-toggle"],
 .codex-set-prompt .codex-set-prompt__row[data-layer-class="base"] {
   margin-left: 0;
@@ -416,9 +388,6 @@
   background: var(--ocx-surface);
 }
 
-/* ============================================================================
-   Codex tab: Desktop compatibility
-   ============================================================================ */
 .acc-desktop.panel {
   padding: 20px;
   border: 0;
@@ -431,6 +400,23 @@
 .acc-desktop .text-body { font-size: 13.5px; line-height: 20px; color: var(--ocx-fg-muted); }
 .acc-desktop .text-control { font-size: 12.5px; line-height: 18px; color: var(--ocx-fg-muted); }
 .acc-desktop .acc-desktop__refresh { position: absolute; top: 18px; right: 18px; }
+.acc-desktop .acc-desktop__setting .switch-labeled {
+  max-width: 100%;
+  min-width: 0;
+  align-items: flex-start;
+  text-align: left;
+}
+.acc-desktop .acc-desktop__setting .switch-labeled-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+@media (max-width: 640px) {
+  .acc-desktop .acc-desktop__refresh {
+    position: static;
+    align-self: flex-end;
+  }
+}
 .acc-desktop .acc-desktop__setting.panel,
 .acc-desktop .acc-desktop__card,
 .acc-desktop .acc-desktop__confirm {
@@ -483,12 +469,8 @@
 .acc-desktop__confirm legend { float: left; width: 100%; margin: 0 0 2px; padding: 0; font-size: 14px; font-weight: 600; }
 .acc-desktop__confirm label.row { gap: 8px; font-size: 13px; }
 
-/* ============================================================================
-   Providers: list + detail (React Bits Pro app-sidebar / app-shell, notifications-5)
-   ============================================================================ */
 .pws-root { gap: 20px; }
 
-/* The list: a sidebar panel with its own search, grouped rows, one raised selected row. */
 .pws-rail {
   align-self: start;
   gap: 4px;
@@ -549,7 +531,6 @@
 .pws-rail-row-remove:hover { background: var(--ocx-danger-soft); color: var(--ocx-danger); }
 .pws-main { padding: 0; }
 
-/* Overview: header, a calm stat strip, attention banners, then two panels. */
 .pws-dashboard { gap: 16px; padding: 0; }
 .pws-dashboard-header { align-items: center; min-height: 34px; }
 .pws-dashboard-title { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; color: var(--ocx-fg); }
@@ -566,6 +547,9 @@
 .pws-dashboard-summary--unverified { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 600px) {
   .pws-dashboard-summary--unverified { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pws-dashboard-summary--unverified .pws-dashboard-card:nth-child(odd) { box-shadow: none; }
+  .pws-dashboard-summary--unverified .pws-dashboard-card:nth-child(n + 3) { box-shadow: inset 0 1px 0 var(--ocx-line); }
+  .pws-dashboard-summary--unverified .pws-dashboard-card:nth-child(even):nth-child(n + 3) { box-shadow: inset 1px 0 0 var(--ocx-line), inset 0 1px 0 var(--ocx-line); }
 }
 .pws-dashboard-card {
   display: flex;
@@ -596,7 +580,7 @@
 .pws-dashboard-card--ok .pws-dashboard-card-count,
 .pws-dashboard-card--warn .pws-dashboard-card-count,
 .pws-dashboard-card--muted .pws-dashboard-card-count {
-  margin: 0;
+  margin: auto 0 0;
   font-size: 24px;
   font-weight: 600;
   line-height: 1;
@@ -685,10 +669,14 @@
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
-/* Detail: header, segmented tabs, overview sections as cards. */
 .pws-detail-back-link { border-radius: 8px; color: var(--ocx-fg-muted); font-size: 13px; }
 .pws-detail-back-link:hover { color: var(--ocx-fg); }
 .pws-detail-title { font-size: 19px; font-weight: 600; letter-spacing: -0.02em; }
+.pws-detail-delete-btn:hover:not(:disabled) {
+  color: var(--ocx-danger);
+  background: var(--ocx-danger-soft);
+  border-color: transparent;
+}
 .pws-detail-id { color: var(--ocx-fg-subtle); }
 .pws-detail-tabs {
   display: flex;
@@ -741,7 +729,6 @@
 .pws-overview-sidebar > .pws-usage-block .pws-usage-block-head { align-items: center; }
 .pws-overview-sidebar > .pws-usage-block .pws-section-title { margin: 0; }
 .pws-overview-layout .pws-section-title { margin-bottom: 8px; }
-/* Usage tab: each block is its own card instead of a rule-separated stack. */
 .pws-detail-panel > .pws-section > .pws-usage-block {
   padding: 14px 16px;
   border-radius: 12px;

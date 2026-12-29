@@ -1,10 +1,3 @@
-/**
- * OCX-6: `ocx restart` on a connected client runtime (a Remote Link Child).
- *
- * The listener proves its identity on `/healthz` and accepts `POST /api/system/restart` only with
- * the capability bound to its pid and port. The controller restarts by starting its own
- * replacement, and a replacement that does not come up leaves the old runtime serving.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -305,11 +298,6 @@ describe("client restart controller", () => {
     });
   }
 
-  // Final review: the recycle hands off to the supervisor only when supervision is viable, so it
-  // receives the same verdict (isServiceViable included) the refusal path uses.
-  // Coordinator review round 2: the connection recheck must be the last step before the recycle,
-  // after the asynchronous supervisor lookup. The hook holds that lookup open while the connection
-  // becomes current again; the recycle must not run.
   test("a connection current again during the supervisor lookup keeps this runtime", async () => {
     let ended = true;
     let releaseLookup!: (value: "desktop") => void;
@@ -449,8 +437,6 @@ describe("who supervises a client restart (real service diagnostics)", () => {
     expect(classifyClientRestartSupervisor({ desktop: false, env: owned, diagnose: () => diagnostic })).toBe(expected);
   });
 
-  // Final review round 2: launchd's unknown load state stays viable for the diagnostic's other
-  // callers, but a restart needs positive evidence that the job is loaded.
   test("launchd job whose load state is unknown is not proof of relaunch", () => {
     const unknown = deriveLaunchdServiceDiagnostic({ installed: true, stale: false, load: { state: "unknown", detail: "launchctl could not be asked" }, diagnostics: "test" });
     expect(unknown.viable).toBe(true);
@@ -474,10 +460,6 @@ describe("who supervises a client restart (real service diagnostics)", () => {
   });
 });
 
-// #8545 owner decision (lidge-jun, 2026-11-16): a runtime whose only supervisor evidence is a bare OCX_SERVICE=1 (a
-// service registered before the manager marker, or the proxy of ocx claude, ocx codex or ocx opencode) is refused with
-// the re-register advice. Nothing is stopped, replaced or recycled on inference, whatever the service diagnostic says
-// and whether or not the connection ended.
 describe("a bare OCX_SERVICE=1 is refused, never stopped on inference (#8545)", () => {
   const bareEnvs = [
     ["a legacy service child", () => ({ OCX_SERVICE: "1", PATH: "/usr/bin" }) as NodeJS.ProcessEnv],
@@ -524,11 +506,6 @@ describe("a bare OCX_SERVICE=1 is refused, never stopped on inference (#8545)", 
     expect(restartOwnerProven({ desktop: false, env: {} })).toBe(true);
   });
 
-  // A markerless legacy Windows registration (only OCX_SERVICE=1; its parent is this install's Task Scheduler wrapper)
-  // is recognised by the parent-command-line derivation the start-time ownership check uses. That is inference: the
-  // restart owner never reads it (#8545 owner decision), so restart, disconnect and sync refuse it like any bare flag.
-  // The production default is routed through the real Windows derivation with faked process data, so the branch is
-  // reached on any host.
   test("a markerless legacy Windows service child is refused, not inferred from its parent: restart, disconnect, sync", async () => {
     const wrapper = "C:\\Users\\u\\.opencodex\\service\\opencodex-service.cmd";
     const windowsParent = { platform: "win32" as const, parentPid: () => 4242, processCommandLine: () => `cmd.exe /d /c "${wrapper}"`, serviceHostPaths: () => [wrapper] };
@@ -597,7 +574,6 @@ describe("connection-ended evidence from the real state reader", () => {
     }
   });
 
-  // Final review round 2: a saved file that fails validation is not evidence either.
   test("a saved config that fails validation is not proof", () => {
     writeFileSync(join(root, "config.json"), JSON.stringify({ port: "bad" }));
     const state = readClientConnectionStateWithEvidence();
@@ -634,8 +610,6 @@ describe("connection-ended evidence from the real state reader", () => {
 
 describe("rollback after a failed replacement", () => {
   const link = { ...connection, transport: "link" as const, link: { linkId: `lnk_${"b".repeat(16)}`, tunnelPort: 23457 } };
-  // Only a proven end of the served connection may recycle a supervised runtime; an unreadable or
-  // mismatched config is not one, and recycling on it could take down a link that still works.
   test("a supervised restart treats only a disconnect or a different connection as ended", () => {
     expect(clientConnectionEnded(link, { kind: "disconnected" } as never)).toBe(true);
     expect(clientConnectionEnded(link, { kind: "connected", value: { ...link, connectedAt: "2026-10-21T00:00:00.000Z" } })).toBe(true);
@@ -652,9 +626,6 @@ describe("rollback after a failed replacement", () => {
   });
 });
 
-// Final review round 7: a marker proves only that a process was started with it. Shells a
-// manager-owned runtime hands to tools inherit its environment, so a companion started from one
-// would record a manager that does not own it. Every detached launch strips the markers.
 describe("supervisor markers never reach a process their supervisor did not launch", () => {
   test("one list, matching the constants that define each marker", () => {
     expect([...SUPERVISOR_MARKER_ENVS].sort()).toEqual([DESKTOP_SUPERVISED_ENV, SERVICE_MANAGED_ENV, WINDOWS_WRAPPER_PROTOCOL_ENV].sort());
@@ -702,7 +673,6 @@ describe("supervisor markers never reach a process their supervisor did not laun
     }
   });
 
-  // The other launch sites build their environment inline; each must pass it through the helper.
   test.each([
     ["src/cli/index.ts", "function detachedStartEnvironment(): NodeJS.ProcessEnv {\n  const env: NodeJS.ProcessEnv = withoutSupervisorMarkers(withoutSiblingMarker(process.env));"],
     ["src/cli/index.ts", "env: withProcessRuntimeProvenance(withoutSupervisorMarkers(withoutSiblingMarker(process.env))),"],

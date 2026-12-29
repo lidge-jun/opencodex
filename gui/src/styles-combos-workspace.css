@@ -1,13 +1,6 @@
-/* ============================================================================
-   combos-workspace — isolated stylesheet (mirrors providers-workspace layout DNA)
-   Namespace: combos-workspace-  |  widgets: cwi-
-   Shared pwi-* chrome reuses current workspace styles; scoped compatibility follows below.
-   Uses only design tokens from styles.css. No gradients.
-   ============================================================================ */
-
 .combos-workspace-root {
   display: grid;
-  grid-template-columns: minmax(340px, 28vw) 1fr;
+  grid-template-columns: minmax(340px, 28vw) minmax(0, 1fr);
   min-height: 100%;
   height: 100%;
   width: 100%;
@@ -29,11 +22,6 @@
   padding: 10px 16px 0;
 }
 
-/* Revalidation shell: keeps the workspace body stable while aria-busy and an
-   sr-only status span announce in-flight refreshes to assistive tech.
-   Suggested combos and their notices render above the workspace grid, which keeps
-   the body's full height. The body scrolls, so whatever sits above the grid scrolls
-   out of the way and the grid's lower part (the Save / Remove bar) stays reachable. */
 .combos-workspace-shell-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -109,7 +97,7 @@
 
 .combos-workspace-rail-row {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) 3.5rem 14px;
+  grid-template-columns: 26px minmax(0, 1fr) auto 14px;
   align-items: center;
   column-gap: 8px;
   padding: 11px 12px 11px 14px;
@@ -164,6 +152,7 @@
   font-size: var(--text-caption);
   color: var(--faint);
   text-align: right;
+  white-space: nowrap;
 }
 
 .combos-workspace-rail-chevron {
@@ -231,12 +220,6 @@
   flex-wrap: wrap;
 }
 
-/*
-  Pill group for the detail panel's Config/About switch. Mirrors `.models-segmented`;
-  `.segmented` has no standalone declaration in this codebase, so every use pairs it
-  with a concrete class. It replaced an underline row that would have stacked under the
-  Models page tab strip.
-*/
 .combos-workspace-segmented {
   display: inline-flex;
   border: 1px solid var(--border);
@@ -257,14 +240,6 @@
   line-height: inherit;
 }
 
-/*
- `:not([hidden])`, not a bare `display: flex`.
-
- Both panels stay in the tree so each tab's `aria-controls` resolves, and the inactive
- one carries `hidden`. But author CSS beats the UA's `[hidden] { display: none }`, so a
- plain `display: flex` here left BOTH panels on screen at once — Config and About
- stacked, one of them marked hidden and rendering anyway.
-*/
 .combos-workspace-tab-content:not([hidden]) {
   display: flex;
   flex-direction: column;
@@ -455,7 +430,6 @@
   color: var(--muted);
 }
 
-/* Keep helper copy on the shared prose measure (line-length bar). */
 .cwi-field > p.muted {
   max-width: var(--prose-measure);
   overflow-wrap: anywhere;
@@ -488,11 +462,9 @@
   font-size: 12px;
 }
 
-/* Requests still continue without the images, so this is a warning (amber), not a failure. */
 .cwi-capability-hint--warn {
   color: var(--amber);
 }
-
 
 .cwi-target-speed-rule {
   padding: 0 var(--space-3) var(--space-2);
@@ -529,7 +501,6 @@
   color: var(--muted);
 }
 
-/* Decision method: a fieldset for grouping semantics, laid out like any other .cwi-field. */
 .cwi-jev-decision {
   min-width: 0;
   margin: 0;
@@ -765,7 +736,6 @@
 
 }
 
-/* Narrow compatibility for pwi-* classes consumed by ComboWorkspace only. */
 .pwi-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; display: inline-block; background: var(--muted); }
 .pwi-back-overview { flex: 0 0 auto; gap: 4px; margin-right: 2px; white-space: nowrap; }
 .pwi-section { background: none; border: none; border-radius: 0; min-width: 0; padding: 0; }

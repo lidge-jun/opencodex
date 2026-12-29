@@ -96,7 +96,6 @@ describe("passthrough relayWithAbort (RC2, passthrough path)", () => {
     // chain that loses the terminal block on Windows (Bun#32111).
     expect(sseBranch).toContain("win32EagerRewrite");
     expect(sseBranch).toContain("rewriteBlocks: clientBlockRewrite");
-    // Elsewhere the failed-tail relay converts mid-stream resets into a clean response.failed.
     expect(sseBranch).toMatch(
       /relaySseWithFailedTail\(\s*rewrittenBody,\s*upstream,\s*reason\s*=>\s*\{\s*responseEffects\.responseCompletionCancelled\s*=\s*true;\s*clientGone\.abort\(reason\);\s*\},\s*\{\s*upstreamError:\s*logCtx\.upstreamError,\s*terminalBoundary:\s*codexSafetyBufferingOptions,\s*maskCredential:\s*synthesizedCopyMask,\s*redactForwardedEvidence:\s*forwardedEvidenceRedaction,\s*onSyntheticTail:\s*\(payload,\s*verdict\)\s*=>\s*noteRelaySyntheticTail\(logCtx,\s*payload,\s*verdict\)\s*\},\s*\)/,
     );
@@ -705,7 +704,6 @@ describe("terminal repair ahead of the passthrough web-search bridge", () => {
     return blocks.concat("data: [DONE]").join("\n\n") + "\n\n";
   }
 
-  /** Every output item complete, no terminal event, and the leg is never closed. */
   function terminallessSearchLeg(): ReadableStream<Uint8Array> {
     const text = [
       frame("response.created", { response: { id: "resp_1", status: "in_progress" } }),
@@ -737,7 +735,6 @@ describe("terminal repair ahead of the passthrough web-search bridge", () => {
     ))]);
   }
 
-  /** Complete answer output, no terminal event, and the continuation remains open. */
   function terminallessAnswerLeg(): ReadableStream<Uint8Array> {
     const text = [
       frame("response.created", { response: { id: "resp_2", status: "in_progress" } }),
@@ -809,13 +806,6 @@ describe("terminal repair ahead of the passthrough web-search bridge", () => {
     expect(events.some(event => event.type === "response.completed")).toBe(true);
   });
 
-  /**
-   * The production continuation sender in deliverPassthroughResponse must apply the same
-   * terminal repair to every leg, not only the first one. This drives the real function:
-   * the first leg is a terminal-less intercepted web_search call, the ollama search fetch is
-   * stubbed, and the provider's own fetch returns a terminal-less continuation — which only
-   * reaches the client when the sender's repair wrap synthesizes response.completed.
-   */
   test("deliverPassthroughResponse repairs a terminal-less continuation leg", async () => {
     const scheduler = new ManualScheduler();
     const upstream = new AbortController();

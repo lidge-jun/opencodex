@@ -47,12 +47,9 @@ describe("startup star prompt", () => {
     // The guard must precede the marker write, otherwise an agent run would
     // consume the one-time prompt the user never saw.
     expect(guardIndex).toBeLessThan(markerIndex);
-    // The agent path relays the question rather than selecting a choice.
     expect(prompt).toContain("printAgentDeferral");
     expect(prompt).toContain("Do not answer this on their behalf");
     expect(prompt).toContain("Ask the user once, in the reply that follows this start, whether to star");
-    // The deferral must name the concrete command the agent may run only after a
-    // yes, so relaying the question does not turn into guesswork.
     expect(prompt).toContain("gh api -X PUT /user/starred/");
     expect(prompt).not.toMatch(/isAgentDriven\(\)[\s\S]{0,80}starRepo\(\)/);
   });
@@ -67,8 +64,6 @@ describe("startup star prompt", () => {
     expect(prompt).toMatch(/soft aside/);
     expect(prompt).toContain("silence is deferred, never a");
     expect(prompt).toContain("Yes and never a recorded No");
-    // Issue #879: the relay is bounded. The agent asks once; it is the CLI that
-    // re-arms on a later version, not the agent repeating every reply.
     expect(prompt).toContain("Do NOT repeat the question in later");
     expect(prompt).toContain("at most once per opencodex version");
   });
@@ -76,8 +71,6 @@ describe("startup star prompt", () => {
   test("the agent deferral is bounded by a .star-deferred record, never the marker", async () => {
     const prompt = await readText("src/cli/star-prompt.ts");
 
-    // The agent branch must consult the deferral record before printing, and
-    // must still never write the one-time .star-prompted marker.
     expect(prompt).toContain(`".star-deferred"`);
     const checkIndex = prompt.indexOf("if (isDeferralCurrent(");
     const printIndex = prompt.indexOf("printAgentDeferral();");
@@ -100,7 +93,6 @@ describe("startup star prompt", () => {
     expect(prompt).toContain("<details>");
     expect(prompt).toContain("</details>");
     expect(prompt).toMatch(/<summary>Agent: relay this question/);
-    // The visible line stays dim and single: it is a pointer, not the message.
     expect(prompt).toMatch(/prompt was deferred to you/);
     // The body must remain inside the fold — collapsing it must never become
     // dropping it, which would silently decide the user's account for them.
@@ -146,8 +138,6 @@ describe("startup star prompt", () => {
     const agents = await readText("AGENTS.md");
     const readme = await readText("README.md");
 
-    // The full contract: the refusal code, the exact question, and both halves
-    // of the settle rule. Relocating it must not be allowed to thin it out.
     expect(install).toContain("User-consent actions");
     expect(install).toContain("agent_consent_required");
     expect(install).toContain("Star lidge-jun/opencodex? Yes / No");
@@ -155,8 +145,6 @@ describe("startup star prompt", () => {
     expect(install.toLowerCase()).toContain("silence is");
     expect(install.toLowerCase()).toContain("explicit yes");
 
-    // Both entry points must still route an agent to it — a rule nobody is
-    // pointed at is a rule nobody reads.
     expect(agents).toContain("AGENTS_INSTALL.md");
     expect(readme).toContain("AGENTS_INSTALL.md");
     expect(readme).toContain("agent_consent_required");
@@ -172,15 +160,12 @@ describe("startup star prompt", () => {
     // shim), so assert the arguments and the resolver rather than the literal.
     expect(prompt).toContain('ghInvocation(["auth", "status"])');
     expect(prompt).toContain('commandInvocation("gh"');
-    // The gh check gates the prompt via the (test-seamable) ghOk result.
     expect(prompt).toContain("if (!ghOk) return;");
   });
 
   test("declining the star prompt does not steer the agent afterwards", async () => {
     const prompt = await readText("src/cli/star-prompt.ts");
 
-    // A "No" ends the feature: no persisted decline state, and nothing injected
-    // into any model prompt to keep nudging the user later.
     expect(prompt).toContain("if (!yes) return;");
     expect(prompt).not.toMatch(/declined/i);
     expect(prompt).not.toMatch(/system\s*prompt|encourage|remind the user/i);
@@ -203,15 +188,12 @@ describe("startup star prompt", () => {
     // Installing the service is the real work: it must succeed and report before
     // the prompt appears, so a declined star never looks like a failed install.
     expect(installIndex).toBeLessThan(promptIndex);
-    // Only the hand-typed install path prompts. Other subcommands stay silent.
     expect(service.match(/maybeShowStarPrompt\(\)/g) ?? []).toHaveLength(1);
   });
 
   test("the service-installed proxy still cannot prompt", async () => {
     const prompt = await readText("src/cli/star-prompt.ts");
 
-    // The supervised child always carries OCX_SERVICE=1; that guard is what makes
-    // the `service install` call site the only interactive moment for those users.
     expect(prompt).toContain("if (process.env.OCX_SERVICE ||");
   });
 });

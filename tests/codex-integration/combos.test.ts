@@ -260,8 +260,6 @@ describe("combo request cloning", () => {
         output: [{ type: "input_image", image_url: "https://example.test/tool.png" }],
       }],
     })).toBe(true);
-    // Tool schemas / metadata may legally mention the same type string without
-    // carrying image content for the model.
     expect(comboRequestHasImageInput({
       model: "combo/free",
       input: [{ role: "user", content: "text only" }],
@@ -386,9 +384,7 @@ describe("combo request cloning", () => {
 
   test("omits combo defaults for unset, no-reasoning, and unknown target capabilities", () => {
     expect(concreteComboRequestBody({ model: "combo/x" }, target, null, ["high"]).reasoning).toBeUndefined();
-    // An explicitly empty ladder is how a no-reasoning model is expressed.
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "high", []).reasoning).toBeUndefined();
-    // An unknown ladder stays fail-closed: the picker treats it as a wildcard, runtime injection does not.
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "high", undefined).reasoning).toBeUndefined();
   });
 
@@ -434,29 +430,18 @@ describe("combo request cloning", () => {
     ).reasoning).toBeUndefined();
   });
 
-  /**
-   * #3108: a combo configured for `max` routed to a target whose ladder tops out lower
-   * sent NO effort at all, so the provider default applied and the turn ran at `none` —
-   * while the catalog advertised `max` for that same combo, because
-   * effectiveComboDefault downgrades to the nearest supported rung instead of dropping.
-   * The request path now resolves the same way the catalog did.
-   */
   test("a combo default above the target ladder is downgraded, not dropped (#3108)", () => {
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "max", ["low", "medium", "high"]).reasoning)
       .toEqual({ effort: "high", summary: "auto" });
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "high", ["low", "medium"]).reasoning)
       .toEqual({ effort: "medium", summary: "auto" });
-    // Exact support is still passed through untouched.
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "max", ["high", "max"]).reasoning)
       .toEqual({ effort: "max", summary: "auto" });
-    // Never raises: a request below everything supported takes the lowest rung, not a higher one.
     expect(concreteComboRequestBody({ model: "combo/x" }, target, "low", ["high", "max"]).reasoning)
       .toEqual({ effort: "high", summary: "auto" });
-    // A caller-supplied effort still wins over the combo default.
     expect(concreteComboRequestBody(
       { model: "combo/x", reasoning: { effort: "low" } }, target, "max", ["low", "medium", "high"],
     ).reasoning).toEqual({ effort: "low" });
-    // The resolved rung merges into a partial reasoning object rather than replacing it.
     expect(concreteComboRequestBody(
       { model: "combo/x", reasoning: { summary: "concise" } }, target, "max", ["low", "high"],
     ).reasoning).toEqual({ summary: "concise", effort: "high" });
@@ -724,7 +709,6 @@ describe("combo target cooldowns", () => {
   });
 
   test("uses combo cooldownMs instead of the 60-second default", () => {
-    // The production path passes this normalized combo value to coolComboTarget after a failure.
     const config = baseConfig({ combos: { free: { ...VALID_COMBO, cooldownMs: 5_000 } } });
     expect(normalizeComboConfig(config.combos!.free!).cooldownMs).toBe(5_000);
     expect(normalizeComboConfig(config.combos!.free!).waitForCooldownMs).toBe(0);
@@ -945,7 +929,6 @@ describe("combo failure policy and advancement", () => {
     }
     expect(comboFailureDecision(400, "context_length_exceeded")).toBe("hop");
     expect(comboFailureDecision(403, '{"code":"origin_rejected"}')).toBe("stop");
-    // A provider 413 is that target's intake limit (#9017): the next target may accept it.
     expect(comboFailureDecision(413, "request too large")).toBe("hop");
     expect(comboFailureDecision(409, "conflict")).toBe("stop");
     expect(comboFailureDecision(410, "resource is gone")).toBe("stop");
@@ -967,8 +950,6 @@ describe("combo failure policy and advancement", () => {
     // hold the turn, but a later one may have a larger window. The whole message being the bare
     // token is unambiguous evidence. A provider 413 hops on its status alone (#9017).
     expect(comboFailureDecision(400, "context_length_exceeded")).toBe("hop");
-    // Evidence has to come from the MESSAGE. A context code beside an unrelated refusal is a
-    // contradictory envelope, and a hard structured refusal outranks the context verdict.
     expect(comboFailureDecision(400, "ordinary invalid request", { code: "context_length_exceeded" })).toBe("stop");
     expect(comboFailureDecision(502, "context window exceeded", { code: "origin_rejected" })).toBe("stop");
     const providerHardCap = JSON.stringify({ error: {
@@ -994,7 +975,6 @@ describe("combo failure policy and advancement", () => {
     // still have been served. It keeps its hop verdict but records no cooldown evidence.
     expect(comboFailureCooldownScope(400, orca, { code: "free_rate_limited" })).toBe("none");
     expect(comboFailureDecision(400, "ordinary invalid request", { code: "invalid_request_error" })).toBe("stop");
-    // The account-window quota cap is genuine provider-wide evidence and keeps its scope.
     expect(comboFailureCooldownScope(429, "Monthly usage limit reached. Resets in 14 days.", {
       code: "GoUsageLimitError",
     })).toBe("provider");
@@ -1629,8 +1609,6 @@ describe("combo validation and normalization", () => {
       stickyLimit: 1,
       cooldownMs: undefined,
       waitForCooldownMs: 0,
-      // #5691: null unless explicitly configured, so an absent or malformed
-      // value can never silently opt a combo into deferring its last resort.
       cooldownWaitPolicy: null,
       defaultEffort: "high",
       defaultEffortMode: "fallback",
@@ -1642,7 +1620,6 @@ describe("combo validation and normalization", () => {
       displayName: null,
       targets: [{ provider: "a", model: "m1", weight: 2, lastResort: false, metered: false }],
     });
-    // Only the exact "client" literal hands a JEV combo's wire effort to the caller (#8041).
     const jevTargets = [{ provider: "a", model: "m1" }];
     expect(normalizeComboConfig({ strategy: "jev", jevEffortMode: "client", targets: jevTargets }).jevEffortMode).toBe("client");
     expect(normalizeComboConfig({ strategy: "jev", jevEffortMode: "Client" as never, targets: jevTargets }).jevEffortMode).toBe("decide");
@@ -1679,9 +1656,6 @@ describe("combo validation and normalization", () => {
     expect(normalizeComboConfig({
       targets: [{ provider: "a", model: "m1", lastResort: "yes" as never }],
     }).targets[0]!.lastResort).toBe(false);
-    // #5736: the normalizer's explicit `false` must not reach stored config. Targets that
-    // never opt in keep exactly the keys they had, so enabling this feature does not add a
-    // noise key to every target of every combo in the file.
     const sparseTargets = normalizeComboConfig({
       targets: [
         { provider: "a", model: "m1" },

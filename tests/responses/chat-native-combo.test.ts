@@ -115,7 +115,6 @@ function provider(adapter: string, baseUrl: string, extra: Partial<OcxProviderCo
   return { adapter, baseUrl, allowPrivateNetwork: true, authMode: "key", apiKey: `key-${adapter}`, ...extra };
 }
 
-/** A completed Responses stream, which is what the bridge always asks a Responses upstream for. */
 function responsesStream(text: string): Response {
   const response = responsesSuccess(text, "m2");
   return new Response([
@@ -124,7 +123,6 @@ function responsesStream(text: string): Response {
   ].join(""), { headers: { "content-type": "text/event-stream" } });
 }
 
-/** A Chat completion carrying two choices with logprobs: only the native lane can return it. */
 function twoChoiceCompletion(): Response {
   const choice = (index: number) => ({
     index,
@@ -344,7 +342,6 @@ describe("native Chat candidates in a combo", () => {
 
     expect(response.status).toBe(200);
     const completion = JSON.parse(text) as { choices: unknown[] };
-    // Both choices reach the client: the Responses bridge would have folded them into one.
     expect(completion.choices).toHaveLength(2);
     expect(a.bodies).toHaveLength(1);
     expect(a.bodies[0]).toMatchObject({ model: "m1", messages: MESSAGES, n: 2, logprobs: true, top_logprobs: 1, stream: false });
@@ -427,7 +424,6 @@ describe("native Chat candidates in a combo", () => {
     const keyless = await send(config, { stream: false, messages: history }, { headers: thread });
     expect(keyless.response.status).toBe(200);
     expect(a.bodies[3]!.messages[1]!.reasoning_content).toBe(" ");
-    // Native children remain on the combo's parent row and retain its send accounting.
     expect(keyless.rows).toHaveLength(1);
     expect(keyless.rows[0]!.provider).toBe("combo");
     expect(keyless.rows[0]!.spend).toMatchObject({ sends: 1, unresolved: 0 });
@@ -472,8 +468,6 @@ describe("native Chat candidates in a combo", () => {
   });
 
   test("a failed native candidate fails over to the bridge within the shared send budget", async () => {
-    // Five sends on its own ladder, but the combo's per-target budget holds one back for the
-    // second declared target: the native child may reach its upstream three times, not five.
     const a = upstream(() => Response.json({ error: { message: "fixture outage", type: "server_error" } }, { status: 503 }));
     const b = upstream(() => responsesStream("recovered on the bridge"));
     const config = comboConfig(
@@ -492,7 +486,6 @@ describe("native Chat candidates in a combo", () => {
     expect(a.bodies).toHaveLength(3);
     for (const body of a.bodies) expect(body).toMatchObject({ n: 2, messages: MESSAGES });
     expect(b.bodies).toHaveLength(1);
-    // The bridge candidate got a Responses body, built from the source rather than from A's.
     expect(b.bodies[0]).toHaveProperty("input");
     expect(b.bodies[0]).not.toHaveProperty("messages");
     expect(rows).toHaveLength(1);
@@ -680,7 +673,6 @@ describe("native Chat candidates in a combo", () => {
     expect(response.status).toBe(200);
     expect(text).toContain("bridged");
     expect(a.bodies).toHaveLength(1);
-    // The bridge always streams internally and cannot carry `n`.
     expect(a.bodies[0]!.stream).toBe(true);
     expect(a.bodies[0]).not.toHaveProperty("n");
     expect(rows[0]!.protocolTrace).toMatchObject({ mode: "legacy-bridge" });
@@ -819,7 +811,6 @@ describe("advisor-inherited admission scope on native combos", () => {
     expect(response.status).toBe(200);
     expect(a.bodies.length).toBeGreaterThan(0);
     expect(b.bodies).toHaveLength(1);
-    // Two choices reach the caller: the failover ran on the native lane, not the bridge.
     expect((JSON.parse(text) as { choices: unknown[] }).choices).toHaveLength(2);
     expect(b.bodies[0]).toMatchObject({ n: 2, logprobs: true });
   });
@@ -932,8 +923,6 @@ describe("advisor-inherited admission scope on native combos", () => {
       headers: advisorHeaders(NARROW), admission: HOST,
     });
 
-    // The internal decision turn must run under the caller's scope: b/m2 is refused before
-    // dispatch, provider b sees no body, and the declared fallback still serves target a.
     expect(b.bodies).toHaveLength(0);
     expect(response.status).toBe(200);
     expect(a.bodies).toHaveLength(1);
@@ -953,8 +942,6 @@ describe("advisor-inherited admission scope on native combos", () => {
   });
 
   test("a bare-id JEV decisionModel outside the inherited scope is refused the same way", async () => {
-    // "m2" has no provider qualifier: the model scan resolves it to provider b, and the
-    // scope must judge the resolved destination, not the string the config named.
     const { config, a, b } = decisionModelCombo("m2");
 
     const { response } = await send(config, { stream: false, reasoning_effort: "high" }, {
@@ -967,8 +954,6 @@ describe("advisor-inherited admission scope on native combos", () => {
   });
 
   test("a JEV decisionModel denied by the inherited model allowlist is never invoked", async () => {
-    // Both providers are in scope, so only the model list can refuse b/m2: the scope
-    // decision must reach the resolved destination, not stop at the provider name.
     const { config, a, b } = decisionModelCombo("b/m2");
 
     const { response, text } = await send(config, { stream: false, reasoning_effort: "high" }, {

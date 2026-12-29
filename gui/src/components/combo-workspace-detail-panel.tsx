@@ -30,11 +30,6 @@ type DetailTab = "config" | "stats" | "about";
 const DETAIL_TABS: readonly DetailTab[] = ["config", "about"];
 const JEV_DETAIL_TABS: readonly DetailTab[] = ["config", "stats", "about"];
 
-/*
- * A combo id can be any string, so it cannot go in a DOM id without escaping. These
- * ids only have to be unique within one mounted DetailPanel — the workspace renders a
- * single detail at a time, keyed by combo id — so the tab name alone is enough.
- */
 const detailTabDomId = (tab: DetailTab) => `cws-detail-tab-${tab}`;
 const detailPanelDomId = (tab: DetailTab) => `cws-detail-panel-${tab}`;
 /** Stable default so an omitted combo list does not change identity every render. */
@@ -94,10 +89,6 @@ export function DetailPanel({
   const [tab, setTab] = useState<DetailTab>("config");
   const detailTabs = !isCreate && baseline.strategy === "jev" ? JEV_DETAIL_TABS : DETAIL_TABS;
 
-  /*
-   * Arrow/Home/End traversal, matching ProviderDetails. Without it the tablist is two
-   * ordinary tab stops, which is not what a `tablist` role promises.
-   */
   const onDetailTabKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let next: number;
     if (event.key === "ArrowRight") next = (index + 1) % detailTabs.length;

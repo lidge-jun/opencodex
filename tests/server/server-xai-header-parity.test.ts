@@ -133,7 +133,6 @@ describe("xAI headers through /v1/responses", () => {
       expect(response.status).toBe(429);
       expect(response.headers.get("x-should-retry")).toBe("false");
       expect(response.headers.has("retry-after")).toBe(false);
-      // The HTTP directive carries the veto across the connection.
       expect(isAutomaticReplayBlocked(response)).toBe(true);
       expect(isNonReplayableResponse(response)).toBe(false);
       expect(isReplayRefusalResponse(response)).toBe(false);

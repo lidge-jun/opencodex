@@ -1,10 +1,3 @@
-/**
- * JEV quota pacing on the wire.
- *
- * Drives the real Responses handler through a JEV combo to the canonical ChatGPT backend and
- * reads the outbound `/responses` body. The serving account is the native main account, whose
- * quota evidence arrives through the same publication slot production uses.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -104,7 +97,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     } as OcxConfig;
   }
 
-  /** Send one combo request and return the `service_tier` of the Codex request it produced. */
   async function sendTier(config: OcxConfig, callerTier?: string, model = "combo/jev-auto", inspect?: (log: RequestLogContext) => void): Promise<unknown> {
     const before = sent.length;
     const log: RequestLogContext = { model: "", provider: "" };
@@ -130,7 +122,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     return wires[0]!.service_tier;
   }
 
-  /** Establish the main account before its history starts, so no send is backdated across a newer one. */
   async function startMain(config: OcxConfig, model?: string) {
     const time = Date.now() - 11 * HOUR;
     const clock = spyOn(Date, "now").mockReturnValue(time);
@@ -142,7 +133,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     for (const ago of [10, 7, 5, 3, 1]) noteJevPacingSend(provider, id, 0, now - ago * HOUR, undefined, MODEL);
   }
 
-  /** Publish eight hours of weekly readings for the observed main account, as a quota producer would. */
   function publishWeekly(percentAt: (hoursAgo: number) => number): void {
     const row = peekMainDecisionRow();
     expect(row).toMatchObject({ usable: true });
@@ -186,7 +176,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
 
   const BOTH: OcxComboSpeedTier[] = ["fast", "ultrafast"];
 
-  /** An established Pool account with a calm weekly window and no sends in its latest interval. */
   function storedPool() {
     const id = "work";
     const config = pacingConfig(BOTH, {
@@ -328,7 +317,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     } finally { parse.mockRestore(); }
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBe(change === "original" ? 1 : change === "rebuilt" ? 0 : undefined);
-    // A rebuilt send and the following Fast send name different models.
     expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.modelKey).toBe(change === "original" ? jevPacingModelKey(MODEL) : undefined);
   });
 
@@ -398,7 +386,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const other = saveCodexAccountCredential("other", { accessToken: "other-access", refreshToken: "other-grant",
       chatgptAccountId: "other-account", expiresAt: Date.now() + HOUR });
     const now = Date.now();
-    // The fallback has no current quota reading, so an Auto replay must drop Fast.
     for (const at of [now - 2 * HOUR, now - HOUR]) recordJevPacingWindows("codex", "other", other, weekly(at), at);
     const attempts: unknown[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -433,7 +420,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(response.status, await response.text()).toBe(413);
     expect(sent).toHaveLength(0);
     delete config.maxUpstreamBodyBytes;
-    // An unknown marker would erase the known Fast label just as a Standard send would lower it.
     expect(await sendTier(config, "priority", MODEL)).toBe("priority");
     expect(finish()).toBe(1);
   });
@@ -719,7 +705,6 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     test(name, async () => {
       const config = pacingConfig(permission, fastMode === undefined ? {} : { fastMode });
       expect(await paced(config, history, callerTier)).toBe(expected as string);
-      // The same choice holds for the next request on the same account.
       expect(await sendTier(config, callerTier)).toBe(expected as string);
     });
   }
@@ -841,13 +826,11 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     const parsed = { options: { serviceTier: "auto" }, _rawBody: { model: MODEL, service_tier: "auto" } } as unknown as OcxParsedRequest;
     planJevQuotaPacing(parsed, { route, config, policy: fastPolicyForModel(provider, MODEL, "openai", "responses", provider), permitted: ["fast", "ultrafast"], nativeUltraFast: true });
     const tier = () => [parsed.options.jevQuotaPacing!.applied, parsed.options.tierDecision, (parsed._rawBody as Wire).service_tier];
-    // Before any account is selected an Auto request is standard.
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
     const pool = (accountId: string) => ({ kind: "pool", accountId }) as unknown as CodexAuthContext;
     applyJevQuotaPacing(parsed, route, pool("calm"), now, config);
     // A calm account without a verified credential grant is capped at Fast.
     expect(tier()).toEqual(["fast", { kind: "set", value: "priority" }, undefined]);
-    // The retry moved to an account that cannot sustain it, then to one with no history at all.
     applyJevQuotaPacing(parsed, route, pool("busy"), now, config);
     expect(tier()).toEqual(["standard", { kind: "drop" }, undefined]);
     applyJevQuotaPacing(parsed, route, pool("calm"), now, config);

@@ -1,9 +1,3 @@
-/**
- * Opt-in Codex affinity diagnostics for account-switch compatibility failures.
- *
- * The provider debug stream may compare values only within the current process. It never emits
- * raw header values, credentials, account identifiers, or durable unsalted hashes.
- */
 import { createHmac, randomBytes } from "node:crypto";
 import { isDebugEnabled } from "../lib/debug-settings";
 import { debugProviderDiagnostic } from "../lib/debug";
@@ -133,7 +127,6 @@ function jsonSummary(headers: Headers, name: "x-codex-turn-metadata" | "x-codex-
   };
 }
 
-/** Emit one observation-only, privacy-bounded provider-debug record. */
 export function captureCodexAffinityDiagnostic(input: CodexAffinityDiagnosticInput): void {
   if (!isDebugEnabled()) return;
   try {

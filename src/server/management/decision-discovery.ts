@@ -1,14 +1,3 @@
-// Carried from PR #6185 by yxr1995-maker and PR #6275 by codingbooo.
-/**
- * Discovery of decision-capable models in the Codex catalog.
- *
- * A decision destination does not have to be configured by hand: gateways resell the System One
- * contract under their own model ids (the OpenCode zen gateway serves `jev-1.13`, an aggregator may
- * expose `typesafe-ai/jev`). This module answers the two pure questions such a search needs — which
- * catalog rows look like decision models, and where that provider's System One endpoint lives — so
- * the route only has to do the IO and the answer checks stay in one place.
- */
-
 export interface DiscoveryModelRow {
   provider?: string;
   id: string;
@@ -42,14 +31,7 @@ export function isDecisionModelCandidate(row: DiscoveryModelRow, query = ""): bo
   return DECISION_MODEL_HINT.test(row.id) || DECISION_MODEL_HINT.test(row.owned_by ?? "") || row.id.toLowerCase().includes("laya");
 }
 
-/**
- * The System One endpoint for a provider, derived from its API prefix.
- *
- * TypeSafe serves it at `<base>/v1/systemone` and the OpenCode zen gateway at `<base>/zen/v1/systemone`
- * — in both cases the segment sits directly after the provider's own prefix, so appending is the
- * rule, and a baseUrl that already names it is returned unchanged. Anything that is not an absolute
- * http(s) URL yields `null` rather than a guess.
- */
+/** The System One endpoint for a provider, derived from its API prefix. */
 export function systemOneEndpoint(baseUrl: string | undefined): string | null {
   const trimmed = (baseUrl ?? "").trim().replace(/\/+$/, "");
   if (!/^https?:\/\//i.test(trimmed)) return null;

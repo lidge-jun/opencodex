@@ -51,10 +51,8 @@ describe("xai grok-4.7-build-fast metadata", () => {
     expect(XAI_MODELS).toContain(BASE);
     expect(XAI_MODELS).not.toContain(BUILD_FAST);
     expect(entry.models ?? []).not.toContain(BUILD_FAST);
-    // Probed: build-fast answers on OAuth Responses exactly like grok-4.7.
     expect(entry.modelWireDefaults?.[BASE]).toBeDefined();
     expect(entry.modelWireDefaults?.[BUILD_FAST]).toEqual(entry.modelWireDefaults?.[BASE]);
-    // Non-vacuous negative: the tier claim exists for grok-4.7, and only there.
     expect(entry.modelSupportsServiceTier?.[BASE]).toBe(true);
     expect(entry.modelSupportsServiceTier?.[BUILD_FAST]).toBeUndefined();
   });

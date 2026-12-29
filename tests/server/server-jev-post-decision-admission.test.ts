@@ -18,7 +18,6 @@ const IMAGE_PARSED = {
   context: { messages: [{ role: "user", content: [{ type: "image", url: "https://example.test/image.png" }] }] },
 } as unknown as OcxParsedRequest;
 
-/** The vision backend the child's own planner selects from the config and options it was handed. */
 function childVisionBackend(config: OcxConfig, options: ChildOptions): string {
   const visionConfig = sidecarAuth.responsesVisionConfig({ config, options: options ?? {} });
   return planVisionSidecar(visionConfig, config.providers.sol!, SOL.model, IMAGE_PARSED, FORWARD_SIDECAR,
@@ -50,7 +49,6 @@ test.each(["capabilities", "vision sidecar"] as const)("%s changed during the pa
   expect((await turn(config, { input: IMAGE_INPUT, child })).status).toBe(200);
   expect((await turn(config, { input: IMAGE_INPUT, child })).status).toBe(200);
   expect(payloads).toHaveLength(2);
-  // The admitted describe child plans with the request-start sidecar; the next request sees the edit.
   expect(served_).toEqual(change === "capabilities"
     ? [[SOL_ROUTE, "native", "openai"], [SOL_ROUTE, "describe", "openai"]]
     : [[SOL_ROUTE, "describe", "openai"], [SOL_ROUTE, "omit", "none"]]);
@@ -82,7 +80,6 @@ test("a vision sidecar edit while a describe probe waits for its credential appl
   expect(probes).toBe(2);
   expect(served_).toEqual([[SOL_ROUTE, "describe", "openai"]]);
   expect(payloads).toHaveLength(1);
-  // The next request is admitted with the sidecar disabled: no probe, no decision, reject.
   expect((await turn(config, { input: IMAGE_INPUT, child })).status).toBe(400);
   expect(probes).toBe(2);
   expect(served_).toHaveLength(1);

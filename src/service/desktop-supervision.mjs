@@ -197,7 +197,6 @@ function windowsRow(row) {
   };
 }
 
-/** One bounded Win32_Process read of a process and its parent. */
 export function windowsProcessPair(pid, execute = run, options = {}) {
   if (!validPid(pid)) throw new Error("invalid pid");
   const resolveSystemDirectory = options.resolveSystemDirectory ?? resolveWindowsSystemDirectory;
@@ -315,7 +314,6 @@ export function inspectDesktopSupervision(deps = {}) {
   }
 }
 
-/** One operation retains its Desktop veto through inconclusive later probes. */
 export function createSupervisionLatch() {
   let blocked = false;
   return {

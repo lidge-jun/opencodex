@@ -1,18 +1,3 @@
-/**
- * `ocx status` on a connected client reports the HUB's state (#4236).
- *
- * The defect was not a missing field. `ocx status` printed a complete, internally consistent,
- * entirely local report — `xai ✗ not logged in`, no grok provider, five delegable models — on a
- * machine whose hub has xAI logged in and serves grok, and an agent reading it concluded the hub
- * could not serve grok. Nothing in the output said which machine it described except one buried
- * `Remote hub: connected (<url>)` line.
- *
- * So these cases are about WHERE the reader's eye lands: the banner is the first line, the hub's
- * providers and logins print above the local ones, the local block carries a heading that says
- * it is not in use, and the lines that are genuinely about this machine are tagged `(local)`. The
- * unreachable-hub case pins the other half — the report says "state unavailable" and names the
- * reason instead of silently presenting local state as the answer.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -273,7 +258,6 @@ describe("the hub banner and block", () => {
     const lines = remoteHubStatusLines(live);
     expect(lines[0]).toBe("OAuth logins (hub https://hub.example.test:8443):");
     expect(lines.join("\n")).toContain("xai        ✓ logged in");
-    // The exact confusion being removed: no API key on an `oauth` provider is not "unconfigured".
     expect(lines.join("\n")).toContain("no API key (authMode oauth)");
     expect(lines.join("\n")).toContain("Delegable models (hub https://hub.example.test:8443): xai/grok-4.6, gpt-5.6-sol");
     expect(lines.join("\n")).toContain("Hub version: 2.51.0");
@@ -385,7 +369,6 @@ describe("ocx status end to end on a connected client", () => {
       const json = await runStatus(home, codexHome, true);
       expect({ exitCode: json.exitCode, stderr: json.stderr }).toEqual({ exitCode: 0, stderr: "" });
       const parsed = JSON.parse(json.stdout);
-      // Additive by rule: the two new keys must not bump the schema.
       expect(parsed.schemaVersion).toBe(1);
       expect(parsed.runtimeRole).toBe("client");
       expect(parsed.remoteHub.connected).toBe(true);
@@ -438,7 +421,6 @@ describe("ocx status end to end on a connected client", () => {
 
       const human = await runStatus(home, codexHome, false);
       expect(human.stdout).toContain("state unavailable");
-      // The local credential block is still printed, but it is explicitly not the hub's.
       expect(human.stdout).toContain("Local-only credential state");
     } finally {
       removeTreeWithRetry(home);

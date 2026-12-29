@@ -1,4 +1,3 @@
-/** Cross-process ownership for the process-wide spend journal (#5123). */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -352,7 +351,6 @@ describe("in-process references and privacy", () => {
       expect(read).toThrow(SpendLedgerOwnerError);
     }
 
-    // A handle taken under the new ownership works and sees the journal as it is now.
     expect(() => sharedSpendLedger().snapshot("root", "r1")).not.toThrow();
   });
 
@@ -411,7 +409,6 @@ describe("in-process references and privacy", () => {
     let failure: unknown;
     try { sharedSpendLedger().reserve(reserveRequest("s1")); } catch (error) { failure = error; }
     expect(failure).toBeInstanceOf(SpendLedgerOwnerError);
-    // The point of the case: the link's target must not have been created by following it.
     expect(existsSync(target)).toBe(false);
   });
 
@@ -486,7 +483,6 @@ describe("backing file identity", () => {
       expect(manifest.paths).toContain(`${SPEND_LEDGER_OWNER_FILENAME}${sidecar}`);
     }
 
-    // The point of recording them: an uninstall can now take the whole directory back.
     expect(removeOwnedConfigState(home).status).toBe("removed");
     expect(existsSync(home)).toBe(false);
   });

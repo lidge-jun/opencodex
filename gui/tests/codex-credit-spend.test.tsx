@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { expect, test } from "bun:test";
+import { installDom } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Root } from "react-dom/client";
@@ -12,8 +12,6 @@ import { en } from "../src/i18n/en";
 import { I18nContext, interpolate, type TFn } from "../src/i18n/shared";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-const previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 
 function withI18n(node: ReactNode) {
   return <I18nContext.Provider value={{ t, locale: "en", setLocale: () => {} }}>{node}</I18nContext.Provider>;
@@ -36,14 +34,6 @@ const cardProps = {
 };
 
 const ON_BADGE = `>${en["codexAuth.creditsOn"]}</span>`;
-
-afterEach(() => {
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-});
 
 function renderSwitch(summary: CreditSpendSummary): string {
   return renderToStaticMarkup(withI18n(
@@ -86,15 +76,8 @@ test.each(["main", "pool"] as const)("%s card badges an allowed account and keep
 });
 
 test("the global switch and an account switch ask for the right state, and a pending write blocks them", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  for (const key of ["document", "window", "navigator"] as const) {
-    Object.defineProperty(globalThis, key, {
-      configurable: true, writable: true, value: key === "window" ? testWindow : testWindow[key],
-    });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, writable: true, value: true });
-  const host = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(host as never);
+  const dom = installDom({ omit: ["localStorage"], createHost: true });
+  const host = dom.host;
   const { createRoot } = await import("react-dom/client");
   const all: boolean[] = [];
   const rows: boolean[] = [];
@@ -131,7 +114,6 @@ test("the global switch and an account switch ask for the right state, and a pen
     expect(rowToggle().disabled).toBe(true);
     expect(globalToggle().disabled).toBe(true);
   } finally {
-    await act(async () => { root?.unmount(); });
-    host.remove();
+    await dom.teardown(root);
   }
 });

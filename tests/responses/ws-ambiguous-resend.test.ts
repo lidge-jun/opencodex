@@ -31,13 +31,6 @@ import { BOUNDED_WS_RUNTIME, codexWsUpstreamFetch, streamingInit } from "../help
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #4191: a Codex WebSocket that dies after its create frame left, before any Responses event,
- * leaves the turn in the same unknown state as an HTTP connection that resets before the head.
- * The HTTP rows already answer that with the operator's `retryOnReset` grant. These cases hold the
- * WebSocket to the same answer: one replacement, over HTTP, only when the grant covers it, and
- * never a third send of the turn.
- */
 
 const CODEX_URL = "https://chatgpt.com/backend-api/codex/responses";
 
@@ -119,7 +112,6 @@ const QUOTA_FRAME = JSON.stringify({
   type: "codex.rate_limits", rate_limits: { primary: { used_percent: 10, window_minutes: 10080 } },
 });
 
-/** Control traffic proves liveness, not inference output or safe non-delivery. */
 const SOCKET_DEATHS: Array<[string, (ws: FakeWebSocket) => void, "pre-header" | "protocol-prelude"]> = [
   ["nothing came back", ws => {
     ws.emit("open", {});
@@ -247,7 +239,6 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     } as OcxConfig;
   }
 
-  /** A turn whose second send can only repeat the inference: nothing stored, no hosted tools. */
   function turn(body: Record<string, unknown> = {}): Request {
     return new Request("http://localhost/v1/responses", {
       method: "POST",
@@ -263,7 +254,6 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     })}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
   }
 
-  /** Every HTTP send reaches upstream through here, so its length is the number of HTTP sends. */
   function stubHttp(answer: () => Response): string[] {
     const bodies: string[] = [];
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -420,7 +410,6 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
 
     expect(response.status).toBe(200);
     expect(await response.text()).toContain("response.completed");
-    // Over HTTP: the transport that just failed is not asked again.
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(http).toHaveLength(1);
     const frame = JSON.parse(FakeWebSocket.instances[0]!.sent[0]!) as { input?: unknown };
@@ -540,7 +529,6 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     const config = forwardConfig({ retryOnReset: {}, reasoningEfforts: ["low", "high"] });
     const response = await send(turn({ reasoning: { effort: "high" } }), config);
 
-    // The 400 answers the replacement, not the send that may already have run the turn.
     expect(response.status).toBe(400);
     expect(FakeWebSocket.instances).toHaveLength(1);
     expect(http).toHaveLength(1);
@@ -607,7 +595,6 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     expect(response.status).toBe(REPLAY_REFUSED_STATUS);
     expect(await response.json()).toMatchObject({ error: { code: UPSTREAM_RESET_REPLAY_REFUSED_CODE } });
     expect(http).toHaveLength(1);
-    // Logs keep the reset the replacement observed, like the other refusal paths.
     expect(replayRefusalDetail(response)).toEqual({ code: "connection_reset" });
   });
 });

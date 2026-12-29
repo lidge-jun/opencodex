@@ -110,7 +110,6 @@ const DATED_VARIANT_YYYYMMDD = /^(\d{4})(\d{2})(\d{2})$/;
 const DATED_VARIANT_YYMMDD = /^(2\d)(\d{2})(\d{2})$/;
 const DATED_VARIANT_MMDD_OR_YYMM = /^(\d{2})(\d{2})$/;
 
-/** Whether a Gregorian year contains February 29th. */
 function isLeapYear(year: number): boolean {
   return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
 }
@@ -129,20 +128,8 @@ function isValidCalendarDate(year: number | undefined, month: number, day: numbe
   return day <= daysInMonth[month - 1]!;
 }
 
-/**
- * Release-date suffixes providers actually publish: `YYYYMMDD` (`-20251001`), `YYMMDD`
- * (`-260806`), `MMDD` (`-0813`) and `YYMM` (`-2512`). A `\d{8}`-only rule matched none of
- * the dated ids on a real multi-provider install, so DeepSeek, Kimi, Mistral, Qwen and
- * Solar aliases all fell through to `droppedConfiguredIds` (#3024).
- *
- * Calendar validation rejects impossible month-end and leap-day values as well as ordinary
- * numeric suffixes such as `-2048`, `-4096` and `-8192`. `-1024` is the one irreducible
- * collision — it is a valid `MMDD` (October 24th) — so it reads as dated. That is a known,
- * accepted cost; the test table pins it so it cannot become a surprise later.
- *
- * Hyphenated ISO suffixes (`-2024-08-06`, `-05-06`) are deliberately out of scope: a
- * hyphenated suffix is ambiguous against ordinary name segments and needs its own call.
- */
+// Release-date suffixes providers actually publish: `YYYYMMDD` (`-20251001`), `YYMMDD` (`-260806`),
+// `MMDD` (`-0813`) and `YYMM` (`-2512`).
 function isDatedVariantSuffix(suffix: string): boolean {
   const yyyyMmDd = DATED_VARIANT_YYYYMMDD.exec(suffix);
   if (yyyyMmDd) {
@@ -166,7 +153,6 @@ function isDatedVariantSuffix(suffix: string): boolean {
     || (first >= 20 && first <= 29 && second >= 1 && second <= 12);
 }
 
-/** Whether `liveId` is a supported dated release of the configured base id. */
 export function isDatedVariantId(liveId: string, configuredId: string): boolean {
   if (!liveId.startsWith(`${configuredId}-`)) return false;
   return isDatedVariantSuffix(liveId.slice(configuredId.length + 1));
@@ -210,16 +196,8 @@ export function shouldRetainConfiguredProviderModel(
   return false;
 }
 
-/**
- * Fold dated-release aliases and retain configured rows that must survive an
- * authoritative live roster (compatibility allow-list, combo targets, Vertex
- * default). Used on every discovery return — live, fresh cache, stale, and
- * failure fallback — so a warm cache captured before a combo existed still
- * surfaces the configured target (OCX-111 / #1308).
- *
- * Cache writes should pass `retainComboTargets: false` so combo retention is
- * re-applied on read against the current capture, not frozen into the TTL entry.
- */
+// Fold dated-release aliases and retain configured rows that must survive an authoritative live
+// roster (compatibility allow-list, combo targets, Vertex default).
 export function mergeConfiguredModelsIntoLiveCatalog(opts: {
   name: string;
   provider: OcxProviderConfig;
@@ -283,21 +261,8 @@ export function filterCatalogVisibleModels(
   const allowByProvider = new Map<string, Set<string>>();
   for (const [name, prov] of Object.entries(config.providers)) {
     const sel = prov.selectedModels;
-    // Keyed the way `sync.ts` keys the same list, so a slash-bearing native id and
-    // the encoded slug the Codex picker displays are one entry rather than two. A
-    // bare `Set(sel)` matched only the native form, so an allowlist written from the
-    // displayed slug — which `ocx models remove` also accepts — hid every model it
-    // was meant to keep.
-    //
-    // The key is deliberately lossy: `p/a/b` and `p/a-b` collapse to one entry, so a
-    // provider publishing both spellings has them selected together. That is a real
-    // limitation, pinned by the tests below and tracked as a follow-up; it is NOT
-    // fixed here. Resolving selections against the current roster instead was tried
-    // and rejected — the roster is an incomplete dictionary (live discovery can omit
-    // a published id), so it produces the same over-grant while additionally
-    // disagreeing with the `slugEquivalenceKey` contract `sync.ts` uses at merge time.
-    // Two catalog stages with different equivalence relations is the exact bug class
-    // this change exists to remove.
+    // Keyed the way `sync.ts` keys the same list, so a slash-bearing native id and the encoded slug
+    // the Codex picker displays are one entry rather than two.
     if (Array.isArray(sel) && sel.length > 0) {
       allowByProvider.set(name, new Set(projectAntigravitySelectedModels(name, sel, models)
         .map(model => slugEquivalenceKey(routedSlug(name, model)))));
@@ -317,11 +282,6 @@ export function filterCatalogVisibleModels(
   });
 }
 
-/**
- * Codex-scoped routed model visibility (#9848): applies global `filterCatalogVisibleModels`
- * first, then narrows the Codex catalog/picker projection by `config.codexModelVisibility`
- * without affecting Claude Code, Claude Desktop, or other clients.
- */
 export function filterCodexCatalogVisibleModels(
   models: CatalogModel[],
   config: Pick<OcxConfig, "disabledModels" | "providers" | "modelDiscovery" | "codexModelVisibility">,

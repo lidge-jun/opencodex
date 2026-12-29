@@ -7,12 +7,6 @@ import { parseRequest } from "../../src/responses/parser";
 import { inlineDocumentDataUrl, inlineDocumentMarker, inlineDocumentFromDataUrl, isInlineDocumentDataUrl } from "../../src/responses/inline-document";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 
-/**
- * #5212. Both inbound parsers reduced an attachment to its name before any adapter ran, so no
- * adapter could forward one even to a target that has a representation for it. The caller could
- * not tell "the model read the document" from "the model was told a document existed", which is
- * why every assertion here reads the outbound request rather than the response.
- */
 
 const PDF_BYTES = "JVBERi0xLjQK";
 // Derived, not restated: the wire spelling is the module's to define, and a test that repeats it
@@ -62,7 +56,6 @@ const DOCUMENT_BLOCK = {
   source: { type: "base64", media_type: "application/pdf", data: PDF_BYTES },
 };
 
-/** The user turn's content, which `inputContentParts` collapses to a string for lone text. */
 function parsedContent(body: Record<string, unknown>): unknown {
   const parsed = parseRequest(body as never);
   const user = parsed.context.messages.find(message => message.role === "user");

@@ -50,7 +50,6 @@ function windowsShimInspectionIsDeferred(platform: NodeJS.Platform): boolean {
   return platform === "win32";
 }
 
-/** Resolve one selected command through already-recorded shim state, without repair. */
 export function inspectCodexShimBackingForCommand(
   selectedCommand: string,
   platform: NodeJS.Platform = process.platform,

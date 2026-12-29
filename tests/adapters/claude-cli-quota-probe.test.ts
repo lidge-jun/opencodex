@@ -432,7 +432,6 @@ describe("Claude Code (SDK) 0-turn quota probe & rate_limit_event observation", 
     const now = 1_750_000_000_000;
     const oldIdentity = computeCanonicalClaudeIdentityKey("old-acct-uuid")!;
 
-    // Seed a 90-hour refusal on old account (both disk and in-memory)
     saveClaudeProfileUsageSnapshot(profileStatePath, profile.name, {
       identity: oldIdentity,
       checkedAt: now - 10_000,

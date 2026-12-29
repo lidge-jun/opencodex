@@ -1,13 +1,3 @@
-/**
- * Single-flight controller for trash restore runs.
- *
- * Heavy work (file moves, SQLite reconcile) runs in a Bun Worker so the proxy
- * event loop stays responsive while the management API awaits the outcome.
- *
- * Restore shares the CODEX_HOME storage-mutation coordinator with manual cleanup
- * and (Phase 3) policy-driven cleanup. Concurrent callers receive
- * `storage_mutation_busy` (409) instead of queueing.
- */
 import { resolveCodexHomeDir } from "../codex/home";
 import { spawnWorker } from "../lib/worker-embed";
 import { restoreTrashEntry, type RestoreResult, type RestoreTestHooks } from "./cleanup";
@@ -46,7 +36,6 @@ const WORKER_REJECTION_CODES: Record<string, RestoreResult["error"]> = {
   worker_failed: "restore_worker_failed",
 };
 
-/** Map a rejected worker promise to a precise restore outcome (exported for tests). */
 export function restoreResultFromWorkerRejection(err: unknown, trashId: string): RestoreResult {
   const raw = err instanceof Error ? err.message : String(err);
   const error = WORKER_REJECTION_CODES[raw] ?? "restore_worker_failed";
@@ -276,10 +265,6 @@ function busyRestoreResult(): RestoreResult {
   };
 }
 
-/**
- * Run trash restore off the event loop under the shared storage-mutation gate.
- * Returns `storage_mutation_busy` when cleanup or another restore is in flight.
- */
 export async function runRestoreTrashEntryJob(
   trashId: string,
   options?: {

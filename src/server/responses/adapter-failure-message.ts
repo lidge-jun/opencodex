@@ -25,7 +25,6 @@ export function openRouterFreeEndpointUnavailable(status: number, text: string, 
   return /^no endpoints found for\b/i.test(normalized.message ?? "");
 }
 
-/** The provider facts the Zen enrichment reads; a name or endpoint alone is not enough. */
 export interface AdapterFailureProviderFacts {
   providerName: string;
   provider: {

@@ -56,7 +56,6 @@ function dataOnlySse(data: Record<string, unknown>): string {
   return `data: ${JSON.stringify(data)}\n\n`;
 }
 
-/** Unspaced counterparts of `sse` / `dataOnlySse` — `data:{...}` is as valid as `data: {...}` (#1170). */
 function unspacedSse(name: string, data: Record<string, unknown>): string {
   return `event:${name}\ndata:${JSON.stringify(data)}\n\n`;
 }
@@ -176,9 +175,6 @@ describe("claude outbound SSE", () => {
   });
 
   test("#1170: the budgeted raw-frame parser accepts unspaced event/data fields and still balances the budget", async () => {
-    // This drives the offset-based parser inside responsesSseToAnthropicSse, which reserves and
-    // releases translator budget by offset rather than by slicing each line. A spaced-only prefix
-    // check dropped every frame here, producing an empty translation.
     const frames = [
       { name: "response.created", data: { response: { id: "resp_1" } } },
       { name: "response.output_item.added", data: { output_index: 0, item: { type: "message", id: "msg_1", role: "assistant" } } },
@@ -210,10 +206,6 @@ describe("claude outbound SSE", () => {
     expect(textOf(spaced)).toBe("unspaced");
     expect(unspaced.map(e => e.name)).toEqual(spaced.map(e => e.name));
     expect(textOf(unspaced)).toBe(textOf(spaced));
-    // The offset arithmetic must not change accounting: the unspaced path retains exactly what
-    // the spaced path retains. (Both leave a small non-zero residue at stream end; that is
-    // pre-existing behavior of this translator, not something this fix introduces — asserting
-    // equality is the contract that matters here.)
     expect(unspacedBudget.snapshot().currentBytes).toBe(spacedBudget.snapshot().currentBytes);
   });
 
@@ -262,8 +254,6 @@ describe("claude outbound SSE", () => {
  });
 
   test("a caller-counted prompt reaches message_start when the upstream reports none early", async () => {
-    // The path this report came from: the internal bridge attaches usage: null to its lifecycle
-    // frames, so #4891 has nothing to publish and the first frame used to claim an empty prompt.
     const upstream = [
       sse("response.created", { response: { id: "resp_floor", status: "in_progress", usage: null } }),
       sse("response.in_progress", { response: { id: "resp_floor", status: "in_progress", usage: null } }),
@@ -289,8 +279,6 @@ describe("claude outbound SSE", () => {
       input_tokens: 97_000,
       output_tokens: 0,
     });
-    // The floor is a first-frame courtesy, never a claim about the upstream tokenizer: the
-    // terminal frame is still the authoritative count and is untouched by it.
     expect(events.find(event => event.name === "message_delta")!.data.usage).toEqual({
       input_tokens: 15,
       output_tokens: 30,
@@ -300,8 +288,6 @@ describe("claude outbound SSE", () => {
   });
 
   test("confirmed early usage outranks the caller floor", async () => {
-    // An upstream measurement beats the proxy counting its own outbound prompt, always. The
-    // floor exists for the destinations that report nothing before content, not beside them.
     const earlyUsage = {
       input_tokens: 120,
       output_tokens: 0,
@@ -435,11 +421,9 @@ describe("claude outbound SSE", () => {
     expect(events[4].data.delta.signature.length).toBeGreaterThan(0);
     expect(events[5].data).toEqual({ type: "content_block_stop", index: 0 });
 
-    // text block: index 1
     expect(events[6].data.content_block).toEqual({ type: "text", text: "" });
     expect(events[7].data.delta).toEqual({ type: "text_delta", text: "Hello " });
 
-    // tool_use block: index 2, id = call_id
     expect(events[10].data.content_block).toMatchObject({ type: "tool_use", id: "toolu_9", name: "Read", input: {} });
     expect(events[11].data.delta).toEqual({ type: "input_json_delta", partial_json: "{\"file_path\":" });
 
@@ -638,8 +622,6 @@ describe("claude outbound SSE", () => {
           expect(message).not.toHaveProperty("content");
           expect(message).not.toHaveProperty("stop_reason");
         }
-        // These prove failure happened after all text was retained, not while
-        // ingesting a delta, and the error path released the thinking reservation.
         expect(reasoningBytesAtOverflow).toBe(text.length);
         expect(maxReasoningBytes).toBeGreaterThanOrEqual(text.length);
         expect(reasoningBytes).toBe(0);
@@ -837,7 +819,6 @@ describe("claude outbound SSE", () => {
     ].join("");
     const events = await collectEvents(responsesSseToAnthropicSse(streamFrom(upstream), "m"));
     const names = events.map(e => e.name);
-    // open text block is closed before the error event
     expect(names).toEqual(["message_start", "ping", "content_block_start", "content_block_delta", "content_block_stop", "error"]);
     expect(events.at(-1)!.data).toEqual({ type: "error", error: { type: "rate_limit_error", message: "The provider rate limit was reached; retry later." } });
   });
@@ -969,14 +950,6 @@ describe("claude outbound SSE", () => {
     });
   });
 
-  // Deriving the status from the classified payload is only safe if a STRUCTURED server
-  // class outranks the message heuristics. `httpStatusFromTerminalError` recognized only
-  // `server_error` + `server_is_overloaded`, so a generic `upstream_server_error` fell
-  // through to `inferHttpStatusFromAdapterMessage`. An upstream 5xx whose text happens to
-  // contain "malformed" or "invalid request" then returned 400, and Claude Code stopped
-  // retrying a genuinely retryable upstream failure — the exact inversion this PR set out
-  // to fix, reintroduced one layer down. classifyError assigns `upstream_server_error` to
-  // every 5xx it sees, so the class is authoritative over the words in the message.
   test("generic upstream_server_error with client-sounding text stays a transient server failure", async () => {
     const upstream = [
       sse("response.created", { response: {} }),
@@ -1240,7 +1213,6 @@ describe("claude outbound web_search translation", () => {
       "content_block_start", "content_block_delta", "content_block_stop", // text
       "message_delta", "message_stop",
     ]);
-    // server_tool_use start has no inline input; query arrives via input_json_delta.
     expect(events[2].data.content_block).toEqual({ type: "server_tool_use", id: "ws_1", name: "web_search" });
     expect(events[3].data.delta).toEqual({ type: "input_json_delta", partial_json: JSON.stringify({ query: "latest bun release" }) });
     const result = events[5].data.content_block;
@@ -1252,7 +1224,6 @@ describe("claude outbound web_search translation", () => {
     ]);
     const usage = events[10].data.usage;
     expect(usage.server_tool_use).toEqual({ web_search_requests: 1 });
-    // stop_reason stays end_turn: server_tool_use is not a client tool call.
     expect(events[10].data.delta.stop_reason).toBe("end_turn");
   });
 

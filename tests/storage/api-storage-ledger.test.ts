@@ -121,7 +121,6 @@ describe("GET /api/storage/ledger", () => {
     const stuckAt = Date.parse("2026-12-22T14:10:00.000Z");
     writeCompactionFailure(ledgerPath, "another program keeps usage.jsonl open", stuckAt);
 
-    // Simulate a late row waiting in a retired outgoing file.
     const lateFile = join(usageSegmentsDir(ledgerPath), outgoingName("pending-old", 10));
     writeFileSync(lateFile, "0123456789{\"late\":true}\n");
 

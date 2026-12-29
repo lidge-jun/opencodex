@@ -79,7 +79,6 @@ export const BUNDLED_CATALOG_CACHE_MS = 60_000;
 export type ReadonlyRawCatalog = DeepReadonly<RawCatalog>;
 
 interface BundledCatalogMemo {
-  /** Selected runtime identity; must change when doctor/sync picks a different binary. */
   readonly key: string;
   readonly version: string | null;
   readonly inputs: string;
@@ -378,7 +377,6 @@ function bundledCatalogCandidates(
   resolved: ResolveCodexRuntimeResult | null,
 ): string[] {
   const candidates = deps.commandCandidates?.() ?? [resolved!.runtime.command];
-  // An explicit empty list asks for no probe at all.
   if (candidates.length === 0) return candidates;
   if ((deps.platform ?? process.platform) !== "darwin") return candidates;
   // Decide from the resolver's own result, not from the command's shape: a bare command that ran
@@ -852,14 +850,7 @@ export function readCurrentCatalogOrCache(options: { allowBundledRefresh?: boole
   return readCatalog(path) ?? readCatalog(activeCodexModelsCachePath());
 }
 
-/**
- * Read the user-owned Codex catalog surfaces without substituting the bundled catalog.
- *
- * The bundled catalog is intentionally the authority for static native metadata on the default
- * path. Account-qualified discovery needs the opposite view: an exact model id that Codex has
- * observed in the user's catalog/cache may be account-scoped even when this release does not know
- * it statically yet.
- */
+/** The bundled catalog is intentionally the authority for static native metadata on the default path. */
 export function readCurrentCodexCatalog(): RawCatalog | null {
   return readCatalog(readCodexCatalogPath());
 }

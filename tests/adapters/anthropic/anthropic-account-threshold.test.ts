@@ -131,8 +131,6 @@ async function admitRoundRobin(sessionKey: string, cfg: OcxConfig, model?: strin
 test("round-robin headroom honors max-utilization, zero threshold, unknown usage, bound affinity, and weekly 5h exhaustion (#10208)", async () => {
   const [a, b, c] = ids;
 
-  // Issue #10208 exact scenario: max-utilization with weekly >= 95% skips `a` for new sessions,
-  // while a session already bound to `a` stays on `a` past the threshold.
   const maxCfg = config("round-robin", "max-utilization");
   maxCfg.anthropicAccountPool!.autoSwitchThreshold = 95;
   maxCfg.anthropicAccountPool!.stickyLimit = 1;

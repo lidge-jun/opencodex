@@ -357,10 +357,6 @@ describe.skipIf(SSH === null)("an ssh_config edit after enrollment, were ssh_con
   });
 });
 
-/**
- * O7 (link.route/2): an explicit route may name the key the link authenticates with. ssh then offers that file alone:
- * IdentitiesOnly=yes, IdentityAgent=none and IdentityFile=<path>, on the command line beside the route.
- */
 describe("the explicit route's identity file", () => {
   const KEY = "/home/hub/.ssh/goat_hub_ed25519";
   const ROUTE_KEY: ExplicitRoute = { ...ROUTE, identityFile: KEY };

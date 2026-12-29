@@ -9,14 +9,8 @@ const NEAR_BYTES = 64;
 /** The most objects and arrays one client JSON body may contain. */
 export const MAX_JSON_BODY_CONTAINERS = 1_000_000;
 
-/**
- * Counts the objects and arrays in JSON text before it is parsed, over any split into chunks.
- *
- * Works on UTF-8 bytes: every byte of a multi-byte character is above 0x7f, so quotes, backslashes
- * and brackets are never part of one and a chunk may end inside a character. Strings are skipped by
- * searching for the closing quote, which keeps large text and image bodies cheap. It does not
- * validate: for text that is not JSON the count means nothing, and JSON.parse refuses it afterwards.
- */
+// Works on UTF-8 bytes: every byte of a multi-byte character is above 0x7f, so quotes, backslashes
+// and brackets are never part of one and a chunk may end inside a character.
 export class JsonContainerCounter {
   #count = 0;
   #inString = false;
@@ -27,7 +21,6 @@ export class JsonContainerCounter {
 
   get count(): number { return this.#count; }
 
-  /** Count one chunk. True once the total is above the limit; the rest of that chunk is not read. */
   add(chunk: Uint8Array): boolean {
     const bytes = Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
     const end = bytes.length;
@@ -64,10 +57,6 @@ export class JsonContainerCounter {
   }
 }
 
-/**
- * The containers in complete JSON text, or null above the limit. Text of at most uncountedLength
- * holds fewer than that and answers 0 unread.
- */
 export function countJsonContainers(
   text: string | Uint8Array, uncountedLength: number, limit: number = MAX_JSON_BODY_CONTAINERS,
 ): number | null {
@@ -76,7 +65,6 @@ export function countJsonContainers(
   return counter.add(typeof text === "string" ? Buffer.from(text, "utf8") : text) ? null : counter.count;
 }
 
-/** Whether complete JSON text has more containers than allowed. */
 export function exceedsJsonContainerLimit(text: string | Uint8Array, limit: number = MAX_JSON_BODY_CONTAINERS): boolean {
   return countJsonContainers(text, limit, limit) === null;
 }

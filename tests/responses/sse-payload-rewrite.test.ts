@@ -1,6 +1,3 @@
-/**
- * Single-pass composition of client-facing SSE payload rewrites (#588 follow-up).
- */
 import { describe, expect, spyOn, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import { createImageGenCallRestoreRewrite } from "../../src/server/responses-image-gen-repair";
@@ -72,52 +69,41 @@ describe("SSE payload rewrite composition", () => {
   });
 
   test("sseDataPayload handles complex multiline, colonless data, and boundary cases", () => {
-    // No data lines
     expect(sseDataPayload("")).toBeNull();
     expect(sseDataPayload("event: ping\nid: 123\n\n")).toBeNull();
     expect(sseDataPayload("data-field: ignore\ndatabase: ignore")).toBeNull();
 
-    // Single colonless data
     expect(sseDataPayload("data")).toBe("");
     expect(sseDataPayload("data\n")).toBe("");
     expect(sseDataPayload("data\r")).toBe("");
     expect(sseDataPayload("data\r\n")).toBe("");
 
-    // Single data with colon
     expect(sseDataPayload("data:")).toBe("");
     expect(sseDataPayload("data: ")).toBe("");
     expect(sseDataPayload("data:hello")).toBe("hello");
     expect(sseDataPayload("data: hello world")).toBe("hello world");
     expect(sseDataPayload("data:  spaced  ")).toBe(" spaced  ");
 
-    // Multiline data concatenation
     expect(sseDataPayload("data: line1\ndata: line2")).toBe("line1\nline2");
     expect(sseDataPayload("data: line1\r\ndata: line2\r\n")).toBe("line1\nline2");
     expect(sseDataPayload("data\ndata: line1\ndata\ndata: line2")).toBe("\nline1\n\nline2");
     expect(sseDataPayload("event: message\r\ndata: first\r\nid: 1\r\ndata: second\r\n: comment")).toBe("first\nsecond");
 
-    // Trailing without newline
     expect(sseDataPayload("event: ping\ndata: chunk")).toBe("chunk");
 
-    // Comments only
     expect(sseDataPayload(": comment\n: another")).toBeNull();
 
-    // Preserves UTF-8 multi-byte / emoji safely
     expect(sseDataPayload("data: 中文😀测试")).toBe("中文😀测试");
     expect(sseDataPayload("data: 🚀✨\ndata: 🌍")).toBe("🚀✨\n🌍");
 
-    // Tab after colon (ASCII 9) must be preserved
     expect(sseDataPayload("data:\thello")).toBe("\thello");
 
-    // Consecutive empty data lines
     expect(sseDataPayload("data:\ndata:\ndata:")).toBe("\n\n");
     expect(sseDataPayload("data\ndata\ndata")).toBe("\n\n");
 
-    // Trailing solitary CR
     expect(sseDataPayload("data: chunk\r")).toBe("chunk");
     expect(sseDataPayload("data\r")).toBe("");
 
-    // Distinguishes near-prefix non-data fields
     expect(sseDataPayload("data-entry: 1\ndatabase: 2")).toBeNull();
     expect(sseDataPayload("date: today")).toBeNull();
   });
@@ -195,8 +181,6 @@ describe("SSE payload rewrite composition", () => {
         while ((block = buffer.next())) delivered += block.block + block.delimiter;
       }
       expect(delivered).toBe(text);
-      // Deterministic work bound: even a near-end regex search can flatten a
-      // growing rope, so count the full subject passed to that native operation.
       expect(regexInputUnits).toBeLessThan(text.length * 4);
       expect(budget.snapshot().currentBytes).toBe(0);
     } finally { exec.mockRestore(); buffer.clear(); }
@@ -571,7 +555,6 @@ describe("SSE payload rewrite composition", () => {
         start(controller) {
           controller.enqueue(new TextEncoder().encode("data: partial"));
           controller.enqueue(new TextEncoder().encode("x".repeat(80)));
-          // Keep the source open after exhausting the rewrite budget.
         },
         cancel() {
           cancelCalls += 1;

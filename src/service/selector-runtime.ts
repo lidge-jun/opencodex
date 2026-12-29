@@ -34,10 +34,6 @@ function isProgram(path: string): boolean {
   } catch { return false; }
 }
 
-/**
- * The last program that may run the selector, when no Bun of this installation is left. The recorded one wins over the
- * PATH of whoever repairs the service, or each other shell would rewrite the definition and restart a healthy service.
- */
 export function selectorNodePath(
   recorded: string | undefined, path = process.env.PATH ?? "", platform: NodeJS.Platform = process.platform,
 ): string | undefined {

@@ -14,7 +14,6 @@ const DEFAULT_LIFETIME_MS = 3_600_000;
 export const CODEX_TOKEN_MAX_LIFETIME_MS = 14 * 24 * 60 * 60_000;
 /** A request refreshes a pool token this long before it expires. */
 export const CODEX_DATA_PLANE_REFRESH_LEAD_MS = 5 * 60_000;
-/** The token guardian refreshes a pool token this long before it expires. */
 export const CODEX_GUARDIAN_REFRESH_LEAD_MS = 30 * 60_000;
 /** A token is not sent in its last minute: it could expire on the way. */
 const LIVE_BEARER_MARGIN_MS = 60_000;
@@ -49,13 +48,8 @@ export function issuedTokenExpiresAt(accessToken: string, expiresIn: unknown, no
   return declared === undefined ? claimed : Math.min(declared, claimed);
 }
 
-/**
- * How long a stored token may still be sent after its refresh failed at `failedAtMs`. The caller
- * decides whether any grace applies; a rejected token or a deactivated account gets none.
- */
 export function liveBearerGraceUntil(credential: { accessToken: string; expiresAt: number }, failedAtMs: number): number {
   if (!credential.accessToken) return 0;
-  // The response's own lifetime can be shorter than `exp`; the earlier one holds here as well.
   const expiresAt = Math.min(credential.expiresAt, strictJwtExpiryMs(credential.accessToken) ?? Infinity);
   return Math.min(expiresAt - LIVE_BEARER_MARGIN_MS, failedAtMs + LIVE_BEARER_GRACE_MS);
 }

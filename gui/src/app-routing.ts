@@ -51,10 +51,6 @@ export function readPageFromHash(hash?: string): Page {
   const pageId = raw.split("/")[0] as Page;
   // Legacy: Debug used to be a standalone page; it now lives as a tab on Logs.
   if (pageId === ("debug" as Page)) return "logs";
-  // Legacy: Codex Auth became the Multi-auth tab of Codex Set. #codex-auth is a
-  // bookmarkable URL that has shipped, and use-app-route-state reads the initial
-  // page straight from the hash, so without this an old bookmark lands on an
-  // unknown page.
   if (pageId === ("codex-auth" as Page)) return "codex-set";
   // Legacy: Combos, Routing, and Lab are Models tabs now. Resolve the destination page
   // immediately so a cold legacy hash never flashes Dashboard before replacement.
@@ -73,31 +69,13 @@ export function readPageFromHash(hash?: string): Page {
   return VALID_PAGES.has(pageId) ? pageId : "home";
 }
 
-/**
- * The hash a page will end up on once the resolver's passive rewrite lands. The route
- * hook applies that rewrite with replaceState, which emits no event, so a component that
- * reads the hash during the same mount (Connect's tab strip, the Providers deep link) has
- * to read the destination rather than the legacy spelling: #integrations/claude/desktop
- * must select the Claude Desktop tab on a cold load, not Overview, and #claude/account
- * must open Anthropic's Accounts tab.
- */
 export function canonicalHashPath(hash: string): string {
   const raw = normalizeHashPath(hash);
   return resolveAppHashChange(raw).replaceTo ?? raw;
 }
 
-/**
- * Dashboard section tabs live in the hash so refresh/bookmark/back-forward keep the
- * choice, mirroring Logs (`#logs` / `#logs/debug`). Overview is the bare `#dashboard`,
- * so it has no suffix entry here.
- */
 export const DASHBOARD_TAB_HASHES = ["dashboard/providers", "dashboard/models"] as const;
 
-/**
- * Models owns five tabs: the catalog, Overall, Combos, Routing, and Compatibility. The
- * catalog is the bare `#models`, so it has no suffix entry here - same convention Dashboard
- * uses for Overview and Logs uses for the log list.
- */
 export const MODELS_TAB_HASHES = ["models/overall", "models/combos", "models/routing", "models/compatibility"] as const;
 /** Action deep link that opens the editable JEV Auto template in the Combos tab. */
 export const JEV_AUTO_CREATE_HASH = "models/combos/jev-auto";
@@ -118,19 +96,8 @@ export function jevAutoCreateDecisionProvider(hash: string): string | null | und
   return id && id !== "jev" ? id : null;
 }
 
-/**
- * `#dashboard/update` is an action deep link, not a tab: the sidebar update button uses
- * it to open the maintenance update dialog over the Overview section. It is listed as a
- * valid dashboard hash so route normalization does not strip it before the dashboard
- * reads it.
- */
-export const DASHBOARD_UPDATE_HASH = "dashboard/update";
+const DASHBOARD_UPDATE_HASH = "dashboard/update";
 
-/**
- * Integrations uses a wrapping outer tab strip. Claude Desktop is a nested
- * route owned by the Claude family panel, but it still has to be registered
- * here or App normalization strips it before Claude can read it.
- */
 export const INTEGRATION_TAB_HASHES = [
   "integrations/keys",
   "integrations/codex",
@@ -169,14 +136,7 @@ export const INTEGRATION_TAB_HASHES = [
   "integrations/gemini-cli",
 ] as const;
 
-/**
- * Routes that own a `?query` suffix: provider settings for one provider
- * (`#providers?provider=<name>`), a protocol-pair prefilter on the compatibility matrix
- * (`#models/compatibility?inbound=chat&upstream=messages`), and the decision service a JEV Auto
- * deep link pre-fills (`#models/combos/jev-auto?decisionProvider=<name>`). Anywhere else the
- * query is dropped.
- */
-export const QUERY_HASH_PATHS: readonly string[] = ["providers", "sessions", "models/compatibility", JEV_AUTO_CREATE_HASH];
+const QUERY_HASH_PATHS: readonly string[] = ["providers", "sessions", "models/compatibility", JEV_AUTO_CREATE_HASH];
 
 /** Where the retired `#claude/account` bookmark lands: Anthropic's Accounts tab on Providers. */
 export const CLAUDE_ACCOUNT_REDIRECT = "providers?provider=anthropic&tab=accounts";
@@ -199,17 +159,12 @@ export function hashBelongsToPage(rawHash: string, page: Page): boolean {
 }
 
 /** Result of resolving an incoming hash. */
-export type AppHashChangeAction = {
+type AppHashChangeAction = {
   page: Page;
   /** When non-null, passively replace the hash (no new history entry). */
   replaceTo: string | null;
 };
 
-/**
- * Resolve what App should do for the current location hash.
- * Any rewrite this returns is passive: callers apply it with replaceState, never a
- * push, so Back is never trapped on a hash the router immediately corrects.
- */
 export function resolveAppHashChange(rawHash: string): AppHashChangeAction {
   const { path, query } = splitHashQuery(rawHash);
   if (query || path !== rawHash) {

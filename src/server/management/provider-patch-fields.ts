@@ -595,5 +595,3 @@ export function applyProviderPatchFields(
   }
   return { next, touched, editorTouched, enablingOpenAi, headersTouched };
 }
-
-/** Validate the canonical OpenAI soft-budget overlay against a fresh registry seed. */

@@ -594,7 +594,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.count).toBe(0);
     expect(result.skippedReferencedPaths).toEqual(["archived_sessions/rollout-old.jsonl"]);
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(true);
-    // Stage dir should not remain when no candidates are selected.
     expect(existsSync(join(home, ".trash"))).toBe(false);
   });
 
@@ -607,7 +606,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.ok).toBe(true);
     expect(result.count).toBe(0);
     expect(result.skippedReferencedPaths).toEqual(["archived_sessions/rollout-old.jsonl"]);
-    // Ensure the trash root has been removed when nothing was staged.
     expect(existsSync(join(home, ".trash"))).toBe(false);
   });
 
@@ -678,7 +676,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.trashDir).toBeUndefined();
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(home, ".trash", "88", "rollout-old.jsonl"))).toBe(false);
-    // Whole stage directory must be removed — not just the staged file.
     expect(existsSync(join(home, ".trash", "88"))).toBe(false);
     // DB untouched
     const db = new Database(join(home, "state_5.sqlite"), { readonly: true });
@@ -788,7 +785,6 @@ describe("executeArchivedCleanup", () => {
     const stageBefore = readdirSync(stage).sort();
     const restored = restoreTrashEntry(".trash/883", { codexHome: home });
     if (partial) {
-      // A wholly purged old entry still fails closed; valid JSON is not full recovery.
       expect(restored.error).toBe("fs_failed");
       expect(restored.restoredPaths).toEqual([]);
       expect(readdirSync(stage).sort()).toEqual(stageBefore);
@@ -826,7 +822,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.ok).toBe(false);
     expect(result.error).toBe("db_reconcile_failed");
     expect(result.trashDir).toBe(".trash/91");
-    // Staged file must not be discarded when rename-back fails.
     expect(existsSync(join(home, ".trash", "91", "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(home, ".trash", "91", "manifest.json"))).toBe(true);
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(false);
@@ -847,7 +842,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.ok).toBe(false);
     expect(result.error).toBe("fs_failed");
     expect(result.trashDir).toBe(".trash/92");
-    // Remaining staged file + manifest must survive for recovery.
     expect(existsSync(join(home, ".trash", "92", "rollout-mid.jsonl"))).toBe(true);
     expect(existsSync(join(home, ".trash", "92", "manifest.json"))).toBe(true);
     const manifest = JSON.parse(
@@ -860,7 +854,6 @@ describe("executeArchivedCleanup", () => {
     expect(manifest.purgeIncomplete).toBe(true);
     expect(manifest.purgedRelPaths).toContain("archived_sessions/rollout-old.jsonl");
     expect(manifest.entries.map(e => e.relPath)).toEqual(["archived_sessions/rollout-mid.jsonl"]);
-    // Successfully purged candidates are gone from archive and stage.
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(false);
     expect(existsSync(join(home, ".trash", "92", "rollout-old.jsonl"))).toBe(false);
     // DB rows for the batch are already committed away.
@@ -1015,7 +1008,6 @@ describe("executeArchivedCleanup", () => {
     expect(result.trashDir).toBe(".trash/94");
     expect(existsSync(join(home, ".trash", "94", "manifest.json"))).toBe(true);
     expect(existsSync(join(home, ".trash", "94", "satellite-backup.json"))).toBe(true);
-    // Files are still restored; trash is kept for DB recovery metadata.
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(true);
   }, { timeout: STORE_BUDGET_MS });
 
@@ -1124,7 +1116,6 @@ describe("executeArchivedCleanup", () => {
     expect(backup.logs?.rows.length).toBeGreaterThan(0);
     expect(backup.memories?.stage1.length).toBeGreaterThan(0);
     expect(backup.memories?.consolidateTouched).toBe(true);
-    // Replacement never landed — prior snapshot must not carry the post-commit image.
     expect(backup.memories?.consolidatePostImage).toBeUndefined();
     expect(backup.goals?.goals.length).toBeGreaterThan(0);
 
@@ -1495,7 +1486,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
       readFileSync(join(home, ".trash", "1700000000700", "manifest.json"), "utf8"),
     ) as { entries: Array<{ physicalRelPaths: string[] }> };
     expect(manifest.entries[0]!.physicalRelPaths).toEqual(["archived_sessions/rollout-old.jsonl"]);
-    // Twin was purged; stage only has the survivor.
     expect(existsSync(join(home, ".trash", "1700000000700", "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(home, ".trash", "1700000000700", "rollout-old.jsonl.zst"))).toBe(false);
 
@@ -1694,7 +1684,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
     const restored = restoreTrashEntry(".trash/1700000000910", { codexHome: home });
     expect(restored.ok).toBe(true);
     expect(existsSync(join(dir, "archived_sessions", "rollout-old.jsonl.zst"))).toBe(true);
-    // Must not materialize an unbounded plain decompressed sibling on disk.
     expect(existsSync(join(dir, "archived_sessions", "rollout-old.jsonl"))).toBe(false);
     expect(existsSync(stage)).toBe(false);
 
@@ -1743,7 +1732,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
       const failed = restoreTrashEntry(trashId, { codexHome: home, _test: { ...hook } });
       expect(failed.ok).toBe(false);
       expect(failed.error).toBe(error);
-      // Files stay restored — accurate partial counts, no restage.
       expect(failed.count).toBe(3);
       expect(failed.restoredPaths).toEqual([
         "archived_sessions/rollout-old.jsonl",
@@ -1782,8 +1770,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
   );
 
   test("late failure after logs commit keeps metadata, persists pending sections, and resume preserves pre-existing rows", () => {
-    // Regression for the old non-atomic path: compensate logs then hit busy on
-    // state — which deleted logs while leaving state+files. Prefer partial+resume.
     home = buildHome({
       withSatelliteStores: true,
       withDynamicTools: true,
@@ -1820,7 +1806,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
     expect(failed.error).toBe("db_reconcile_failed");
     expect(failed.count).toBe(3);
 
-    // Files stay; no restage; no metadata compensation.
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(stage, "rollout-old.jsonl"))).toBe(false);
     expect(existsSync(join(stage, "restore-pending.json"))).toBe(true);
@@ -1885,8 +1870,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
   }, { timeout: STORE_BUDGET_MS });
 
   test("leftover-stage failure never restages files and retry accepts destinations", () => {
-    // Regression for reverse-move failure after metadata compensation: restage
-    // could leave metadata deleted while files remained at dest. We never restage.
     home = buildHome({ withSatelliteStores: true, withDynamicTools: true });
     const quarantined = runWithDigest(100, "quarantine", home, { now: 1_700_000_001_200 });
     expect(quarantined.ok).toBe(true);
@@ -1987,7 +1970,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
       acceptedDestRels: string[];
       pending: { state: boolean; logs: boolean; memories: boolean; goals: boolean };
     };
-    // Atomic rename never landed the post-state update — prior marker remains.
     expect(pending.filesRestored).toBe(true);
     expect(pending.pending).toEqual({
       state: true,
@@ -2047,7 +2029,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
     expect(failed.count).toBe(1);
     expect(failed.restoredPaths).toEqual(["archived_sessions/rollout-old.jsonl"]);
 
-    // First dest stays; remaining rollouts stay staged; marker keeps full plan.
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(stage, "rollout-old.jsonl"))).toBe(false);
     expect(existsSync(join(stage, "rollout-mid.jsonl"))).toBe(true);
@@ -2095,7 +2076,6 @@ describe("listTrashEntries + restoreTrashEntry", () => {
     expect(failed.ok).toBe(false);
     expect(failed.error).toBe("fs_failed");
     expect(failed.count).toBe(0);
-    // Stage intact — no silent fresh restore that would move files under a corrupt marker.
     expect(existsSync(join(stage, "rollout-old.jsonl"))).toBe(true);
     expect(existsSync(join(home, "archived_sessions", "rollout-old.jsonl"))).toBe(false);
     expect(readFileSync(join(stage, "restore-pending.json"), "utf8")).toBe("{not-valid-json");

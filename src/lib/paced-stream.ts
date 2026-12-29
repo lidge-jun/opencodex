@@ -1,23 +1,14 @@
-/**
- * Pacing that travels with a stream (#8601).
- *
- * Every relayed Remote Link turn reads its upstream body only as its client drains, with or without the link WebSocket
- * feature. Each relay stage between the upstream and the client normally keeps one chunk queued ahead of its reader; a
- * stage whose source is paced queues none instead and marks its own output, so the whole chain pulls on demand. Streams that were
- * never marked keep their default queue: every other request is unchanged.
- */
+/** Pacing that travels with a stream. */
 const paced = new WeakSet<ReadableStream<Uint8Array>>();
 
 /** How far a reader of a paced stream may get ahead of its own reader: one chunk, never a byte allowance. */
 export const PACED_READ_AHEAD_BYTES = 1;
 
-/** Mark a stream whose reads must follow its reader's demand. */
 export function markPacedStream(stream: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   paced.add(stream);
   return stream;
 }
 
-/** Whether a stream was marked paced, or carries the mark of a paced source. */
 export function isPacedStream(stream: ReadableStream<Uint8Array> | null | undefined): boolean {
   return stream ? paced.has(stream) : false;
 }

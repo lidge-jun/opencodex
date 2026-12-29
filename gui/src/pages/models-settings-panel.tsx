@@ -1,17 +1,3 @@
-/**
- * Model settings panel for the Models catalog.
- *
- * The catalog's global controls (new-model policy, aliases, shadow intercept, sub-agent
- * surface, default window, picker order, fast rows) used to sit in the model column above
- * the first provider card, so the list the page exists for started a full screen down.
- * They now fold into one panel above the rail/list workspace. Folding must never hide
- * state: the summary line names every folded control that changes behaviour and its
- * current value, and a pending warning opens the panel on its own.
- *
- * Only a user toggle is remembered. A warning-forced open is derived, never stored:
- * persisting it would keep the panel open after the warning clears. Closing the panel
- * while a warning is showing dismisses the forced open for this visit.
- */
 import { useState, type ReactNode } from "react";
 import { IconInfo } from "../icons";
 import { Tooltip } from "../ui";
@@ -67,11 +53,6 @@ export function CustomModelsSummary({ count, label }: { count: number; label: st
   return <span className="models-chip mono text-caption models-custom-summary">{label}</span>;
 }
 
-/**
- * A long explanatory hint folded behind an info glyph. The full text stays the trigger's
- * accessible name (Tooltip renders the focusable button; the visually hidden copy names
- * it), so screen readers lose nothing when the paragraph leaves the layout.
- */
 export function InfoHint({ text }: { text: string }) {
   return (
     <Tooltip content={text} side="top" maxWidth={360}>
@@ -83,11 +64,6 @@ export function InfoHint({ text }: { text: string }) {
   );
 }
 
-/**
- * One row of the folded settings panel: label on the left, controls pinned to the right
- * edge. Six rows share this shape, so the wrapper lives here rather than being repeated
- * in Models.tsx where each copy drifts independently.
- */
 export function SettingsRow({ label, hint, busy, muted = true, caption, children }: {
   label: ReactNode;
   hint?: ReactNode;

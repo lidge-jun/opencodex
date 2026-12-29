@@ -1,5 +1,3 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 .kiro-device-dialog { max-width: var(--prose-measure); width: 100%; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); padding: var(--space-6); }
 .kiro-device-dialog::backdrop { background: var(--glass-rail); }

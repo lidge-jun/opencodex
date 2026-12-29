@@ -1,17 +1,3 @@
-/**
- * The seam between the Responses pipeline and Remote Link activity holds (design T4 section 5).
- *
- * A link turn carries an observer: a link WebSocket passes one in handleResponses options, and every relayed HTTP
- * Responses request carries a short-lived random token header the link relay registered. The
- * pipeline reports the expanded input right after continuation expansion and before any upstream
- * I/O, and the final request log reports the terminal status and whether the terminal came from the
- * upstream. No content leaves this module: observers hash what they need. Nothing here runs for a
- * request that carries no observer.
- *
- * While the link WebSocket feature is on, an observer also describes the request for the request log
- * (design T4 section 9.1): its transport and hashed thread and turn refs. This module records the
- * continuation outcome on the log context as `link`, so the final row carries it.
- */
 import type { LinkContinuationReason, LinkRequestLogCarrier, LinkTransport } from "../usage/link-log-fields";
 
 /** What a link observer contributes to the request log; null when it describes nothing. */
@@ -25,7 +11,6 @@ export interface LinkTurnObserver {
   expanded(body: unknown, chain?: LinkTurnChain): void;
   /** Expansion failed (continuation miss); a capture cannot be made. */
   expansionFailed(): void;
-  /** The turn's final request log: its terminal status, and "synthetic" when the proxy made it. */
   terminal(status: string | undefined, source: string | undefined): void;
   /** Request-log fields; present only while the link WebSocket feature is on. */
   logFields?(body: unknown): LinkTurnLogFields | null;
@@ -50,7 +35,6 @@ const byLog = new WeakMap<object, LinkTurnObserver>();
 /** Contexts that pace for a link turn bound elsewhere (a combo child's); never notified of the terminal. */
 const pacingByLog = new WeakMap<object, LinkTurnObserver>();
 
-/** Registers an observer for one relayed request; the caller sets the returned token as LINK_TURN_HEADER. */
 export function registerLinkTurnToken(observer: LinkTurnObserver): string {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -64,7 +48,6 @@ export function releaseLinkTurnToken(token: string): void {
   byToken.delete(token);
 }
 
-/** Registered tokens no pipeline has claimed or the relay released yet (bounded by requests in flight). */
 export function pendingLinkTurnTokens(): number {
   return byToken.size;
 }

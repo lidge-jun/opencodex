@@ -1,4 +1,3 @@
-/** "POST /api/combos/verify" adopts the file first. A combo that could not be routed afterwards does not stop the read. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

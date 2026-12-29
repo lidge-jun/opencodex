@@ -654,7 +654,6 @@ test("historical unreported rows show unavailable coverage and survive cache rel
     expect(second.models).toEqual(first.models);
     expect(second.summary).toEqual(first.summary);
 
-    // A cache entry written before coverage counts existed must be invalidated, not served.
     const legacyEntry = { ...cached! };
     delete legacyEntry.shapeVersion;
     setUsageSummaryCacheEntry("today:all", legacyEntry);

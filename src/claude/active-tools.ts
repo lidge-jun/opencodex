@@ -1,10 +1,6 @@
 type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/**
- * The tools a Messages body offers in its current turn: the `tools` catalog with the additions,
- * replacements and removals that system messages make to it.
- */
 export function activeMessagesTools(body: Readonly<Rec>): Rec[] {
   const definitions = new Map<string, Rec[]>();
   const withdrawn = new Set<string>();
@@ -43,7 +39,6 @@ export function activeMessagesTools(body: Readonly<Rec>): Rec[] {
   return [...anonymous, ...[...definitions].flatMap(([name, tools]) => withdrawn.has(name) ? [] : tools)];
 }
 
-/** Whether a system message defines a tool or withdraws one for good. Offering a declared tool again changes nothing by itself. */
 function changesTools(body: Readonly<Rec>): boolean {
   return Array.isArray(body.messages) && body.messages.some(message => isRec(message) && message.role === "system"
     && Array.isArray(message.content) && message.content.some(block => isRec(block) && isRec(block.tool)
@@ -52,15 +47,8 @@ function changesTools(body: Readonly<Rec>): boolean {
           && (message.clear_at === undefined || message.clear_at === "never")))));
 }
 
-/**
- * The body as a route without system-message tool changes has to send it: `tools` holds the active
- * tools (#10090). A body without such changes is returned as it is, so its catalog and its cached
- * prefix stay byte for byte the same.
- *
- * With every tool withdrawn the catalog stays and `tool_choice` becomes `none`, because a provider
- * may reject a history of tool calls without any tools. A forced choice is left alone: forcing a
- * withdrawn tool is handled like forcing one that was never declared.
- */
+// With every tool withdrawn the catalog stays and `tool_choice` becomes `none`, because a provider
+// may reject a history of tool calls without any tools.
 export function withActiveMessagesTools<T extends Readonly<Rec>>(body: T): T {
   if (!changesTools(body)) return body;
   // A client definition for one turn is active beside the one it shadows; send only the first of the two.

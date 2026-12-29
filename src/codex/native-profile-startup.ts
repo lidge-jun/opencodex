@@ -43,7 +43,6 @@ export type NativeMainStartupBlockReason =
 
 export interface NativeMainStartupGateDeps {
   manager?: NativeProfileManager;
-  /** Test-only barrier used to prove admission stays closed while startup recovery is pending. */
   beforeRecovery?: () => void | Promise<void>;
   probeRecoveryState?: typeof probeNativeProfileRecoveryState;
   owner?: NativeMainOwnerOptions;
@@ -96,10 +95,6 @@ function ready(homeId: string | null): NativeMainStartupGateSnapshot {
   return { status: "ready", homeId };
 }
 
-/**
- * Arm the native-main gate synchronously, then converge the encrypted journal in the background.
- * No credential bytes are read here: journal/auth inspection remains inside NativeProfileManager.
- */
 export function initializeNativeMainStartupGate(
   deps: NativeMainStartupGateDeps = {},
 ): Promise<NativeMainStartupGateSnapshot> {
@@ -204,8 +199,6 @@ function scheduleStageSweep(entry: StartupEntry): void {
 }
 
 function convergeOwnedStartup(entry: StartupEntry): void {
-  // The map entry is the gate's owner of record. A released one has been deleted, and every
-  // write below belongs to a generation nothing is waiting for any more.
   if (entry.recoveryStarted || startupEntries.get(entry.homeId) !== entry) return;
   entry.recoveryStarted = true;
   const currentEpoch = entry.epoch;
@@ -271,7 +264,6 @@ function convergeOwnedStartup(entry: StartupEntry): void {
   if (acquisitionWaiter) void entry.settled.then(acquisitionWaiter);
 }
 
-/** Join an active startup, or rearm its held owner before publishing another ready transition. */
 function rearmOwnedMainPolicyBinding(entry: StartupEntry): boolean {
   if (entry.sweepStopping || startupEntries.get(entry.homeId) !== entry) return false;
   const owner = entry.owner.snapshot();
@@ -310,10 +302,6 @@ function observeOwner(entry: StartupEntry, owner: NativeMainOwnerSnapshot): void
   entry.resolveAcquisition = undefined;
 }
 
-/**
- * Retain process ownership for one live server. The first reference acquires the
- * canonical-home SQLite lease and owns recovery; later same-process references share it.
- */
 /**
  * Releases nobody is awaiting.
  *
@@ -393,8 +381,6 @@ export function startNativeMainStartupLifecycle(
   } else if (!entry.policyBindingPending
     && snapshot.status === "ready" && snapshot.homeId === homeId
     && isMainAccountHardLockEnabled(loadConfig())) {
-    // A new same-process listener can enable protection or follow a credential replacement.
-    // Re-read its pinned home through the held owner before admitting caller-owned main.
     rearmOwnedMainPolicyBinding(entry);
   }
   entry.refs += 1;
@@ -411,21 +397,7 @@ export function startNativeMainStartupLifecycle(
     entry!.sweepTimer = undefined;
     entry!.unsubscribe();
     startupEntries.delete(homeId);
-    // A released owner cannot leave the process fenced. Convergence runs in the background, and
-    // its only guard is this entry, so a server that stops mid-convergence used to keep the
-    // "recovery-pending" snapshot the entry armed: every later native request answered 503 until
-    // the process exited, because a server whose config does not sync Codex installs a no-op
-    // lifecycle that never touches the gate.
-    //
-    // Reset only a snapshot published by this startup generation. A profile transaction can
-    // independently replace it with a same-home recovery fence, which must survive this release.
-    // The epoch provenance misses one case: that fence advances the global epoch while this
-    // generation's convergence is still in flight, and `completeNativeMainRecovery` then rebinds
-    // the shared `settled` to this entry's own pending chain without re-stamping either epoch.
-    // The pending snapshot is again this generation's own, so `settled` identity proves it too.
-    // Do this synchronously and before the first await: a NEW entry created for the same home
-    // afterwards re-arms its own gate and cannot be clobbered by this release. The epoch bump
-    // retires any in-flight convergence write from the released generation.
+    // A released owner cannot leave the process fenced.
     if (snapshot.homeId === homeId && !startupEntries.has(homeId)
       && (epoch === releasedEpoch || settled === entry!.settled || settled === entry!.snapshotSettled)) {
       epoch += 1;
@@ -434,9 +406,6 @@ export function startNativeMainStartupLifecycle(
     }
     entry!.resolveAcquisition?.(snapshot);
     entry!.resolveAcquisition = undefined;
-    // Startup convergence can transition from the exclusive recovery claim
-    // into a stage sweep. Keep the owner registered until that entire chain
-    // settles so no cleanup transaction starts untracked after owner detach.
     await Promise.allSettled([entry!.settled]);
     if (entry!.sweepInFlight) await Promise.allSettled([entry!.sweepInFlight]);
     await entry!.owner.release();
@@ -450,7 +419,6 @@ export function startNativeMainStartupLifecycle(
   };
 }
 
-/** Resolve and pin the owned lifecycle target without acquiring ownership or creating artifacts. */
 export function prepareNativeMainStartupLifecycle(
   deps: NativeMainStartupGateDeps = {},
   homes?: { codexHome: string; configDir: string },
@@ -483,16 +451,7 @@ export function prepareNativeMainStartupLifecycle(
   };
 }
 
-/**
- * How many times a service-ownership fence will re-ask before it stops asking (#2108).
- *
- * A host that is permanently unaskable must not re-probe on every request forever, and a
- * host that recovers usually does so within the first few. The budget belongs to the
- * live hook owner, not to an individual fence: raising a second fence deliberately does
- * not hand out a fresh allowance, or a caller looping over fences could spin the probe
- * forever. Spending or releasing that hook owner ends its budget generation; a later
- * fence can install a new owner even if an older hookless fence is still draining.
- */
+/** How many times a service-ownership fence will re-ask before it stops asking. */
 export const NATIVE_MAIN_OWNERSHIP_RETRY_LIMIT = 5;
 
 /** Reprobe hooks for the fences currently held, keyed by the reason they were raised for. */
@@ -521,22 +480,7 @@ export function __resetNativeMainOwnershipRetries(): void {
   for (const entry of serviceOwnershipReprobes.values()) entry.attempts = 0;
 }
 
-/**
- * Re-ask whether this host is still unownable, and drop the fence if it is not.
- *
- * `startServer` takes the ownership verdict once, at boot, and holds it for the process
- * lifetime. For `foreign-ownership` that is correct — a foreign owner is a fact, and
- * re-asking would only hand a determined caller a second chance. For `ownership-unknown`
- * it is wrong: that verdict means the probe could not answer, so waiting cannot help,
- * which is precisely why the #2108 reporter had to run `ocx restart` after every reboot.
- *
- * The re-probe is demand-driven rather than timed: it runs when something asks whether
- * native-main is fenced, which is usually a request but is also the background token
- * guardian's warmup. It is capped so a permanently unaskable host cannot spin.
- *
- * The probe is synchronous `spawnSync` with a bounded timeout, and this function is on a
- * request path, so the cap is what keeps a wedged host from paying that cost repeatedly.
- */
+/** Re-ask whether this host is still unownable, and drop the fence if it is not. */
 function reprobeServiceOwnership(reason: NativeMainServiceOwnershipBlockReason): boolean {
   if (reason !== "ownership-unknown") return false;
   const entry = serviceOwnershipReprobes.get(reason);
@@ -581,13 +525,6 @@ function reprobeServiceOwnership(reason: NativeMainServiceOwnershipBlockReason):
     return false;
   }
   // Release through the fence that installed this hook, and only that one.
-  //
-  // Several servers can hold a fence for the same reason while only one carries a hook, so
-  // clearing the shared refcount here would unblock fences this probe never spoke for.
-  // Decrementing here directly is just as wrong the other way: that fence's own release()
-  // would then pay a second time for one fence, leaving the count short. The
-  // fence's idempotent spend hook keeps exactly one payment per fence while the
-  // transitioned owned lifecycle remains attached until server shutdown.
   entry.spend();
   return true;
 }
@@ -604,7 +541,6 @@ function serviceOwnershipSnapshot(
   return { status: "blocked", homeId: null, reason };
 }
 
-/** Close native-main admission without resolving or creating any CODEX_HOME artifacts. */
 export function blockNativeMainStartupForUnownedServiceHome(
   reason: NativeMainServiceOwnershipBlockReason,
   options?: {

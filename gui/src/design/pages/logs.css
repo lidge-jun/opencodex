@@ -1,10 +1,3 @@
-/* v2 styles for the Logs & Debug, Storage page. Imported by design/theme.css into the `bridge`
-   layer, after bridge.css: above every v1 sheet, below Tailwind utilities. Prefer
-   Tailwind classes in the components; keep this file for what utilities cannot say. */
-
-/* ---- Logs: request rows ------------------------------------------------------
-   Badges inside a row (intercepted helper, surface, speed tier, protocol path) become quiet
-   6px tags in the UI face, so the provider · model line stays the loudest thing in the cell. */
 .logs-page .logs-table .badge {
   height: 20px;
   padding: 0 7px;
@@ -28,7 +21,6 @@
 .logs-page .log-reasoning-cell { color: var(--ocx-fg-muted); font-size: 12.5px; }
 .logs-page .logs-decode-rate { font-size: 11.5px; line-height: 1.25; }
 
-/* The empty state already sits in the panel's inset body: no second frame. */
 .logs-page .empty,
 .debug-v2 .empty {
   border: 0;
@@ -37,13 +29,9 @@
   padding: 44px 24px;
 }
 
-/* Notices inside a panel header line up with the toolbar. */
 .logs-page .notice,
 .debug-v2 .notice { margin: 0; border-radius: 10px; }
 
-/* ---- Logs: request detail dialog ---------------------------------------------
-   The v1 frosted sheet becomes a React Bits card: a hairline 12px card, sections as quiet
-   blocks separated by a hairline, labels in the muted face beside mono values. */
 .log-detail-card {
   border-radius: 14px;
   border: 0;
@@ -71,8 +59,6 @@
 .log-detail-card .log-detail-grid { gap: 7px 16px; font-size: 13px; }
 .log-detail-card .log-detail-grid > .muted { color: var(--ocx-fg-muted); }
 .log-detail-card .log-detail-grid > .mono { font-size: 12.5px; color: var(--ocx-fg); }
-/* The billing basis reads as a sentence ("1.95 credits x $0.04 per credit"), so it keeps a
-   readable measure and wraps rather than truncating the multiplier. */
 .log-detail-card .log-detail-grid > .log-detail-credit-billing {
   font-size: 12.5px;
   color: var(--ocx-fg);
@@ -96,7 +82,6 @@
   box-shadow: inset 0 0 0 1px var(--ocx-line);
 }
 
-/* ---- Debug: the live tail lines ----------------------------------------------- */
 .debug-v2 .debug-tail-lines {
   font-family: var(--font-code);
   font-size: 12px;
@@ -123,11 +108,6 @@
 .debug-v2 .debug-inbound-table tbody tr:last-child td { border-bottom: 0; }
 .debug-v2 .debug-inbound-table td:first-child { white-space: nowrap; }
 
-/* ---- Storage -------------------------------------------------------------------
-   The workspace (bucket rail + overview) and the cleanup card become two hairline 12px
-   cards. Inside, the summary tiles and each section are inset 10px blocks on the page
-   colour, the bucket rail selects with a raised plate, and section titles lose the v1
-   small caps. Structure and behaviour stay in the v1 sheet; this only repaints it. */
 .storage-v2 .storage-page-meta { color: var(--ocx-fg-subtle); font-size: 12.5px; }
 .storage-v2 .storage-page-meta__home { color: var(--ocx-fg-muted); }
 
@@ -183,7 +163,6 @@
   box-shadow: inset 0 0 0 1px var(--ocx-line);
 }
 .storage-v2 .stw-section:last-child { margin-bottom: 0; }
-/* A section nested in a section (protection, compaction) is a divided block, not a box. */
 .storage-v2 .stw-section .stw-section {
   margin: 12px 0 0;
   padding: 12px 0 0;
@@ -205,7 +184,6 @@
 .storage-v2 .stw-hint { color: var(--ocx-fg-muted); }
 .storage-v2 .stw-detail-toolbar { border-bottom-color: var(--ocx-line); }
 
-/* cleanup card: the Policy / Quarantine tabs read as the segmented track */
 .storage-v2 .storage-cleanup-card__tabs {
   display: inline-flex;
   width: fit-content;

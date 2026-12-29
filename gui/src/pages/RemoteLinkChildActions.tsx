@@ -202,7 +202,7 @@ function RestartCodexBody(props: { alias: string; titleId: string; radioName: st
   </>;
 }
 
-export function RestartCodexDialog(props: { alias: string; open: boolean; onCancel(): void;
+function RestartCodexDialog(props: { alias: string; open: boolean; onCancel(): void;
   onConfirm(scope: "app-server" | "codex"): void }): ReactElement {
   const titleId = useId();
   const radioName = useId();
@@ -274,11 +274,6 @@ export function ChildBulkBar(props: { apiBase: string; rows: readonly LinkRowWir
   const updatable = operable.filter(row => updateAvailable(row.child!));
   if (operable.length === 0) return null;
   const homeVersion = updatable[0]?.child?.homeVersion ?? operable[0]?.child?.homeVersion ?? "";
-  // The server expands "all" to every stored link and runs a pinned sync before it decides currency, so a
-  // link outside the confirmation could still be reached. Both bulk actions name exactly the rows they cover:
-  // update the updatable ones the dialog counts, observe the operable ones in the bar's own list.
-  // The route takes at most 64 ids per body, so a larger list goes out as one job per group. The groups are
-  // independent: each accepted group is tracked as its own job, and the first refusal's error shows.
   const run = async (op: ChildOp, ids: readonly string[]) => {
     props.onError(null);
     props.onRun({ linkId: "all", op });

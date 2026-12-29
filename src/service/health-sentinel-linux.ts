@@ -91,7 +91,6 @@ export function openVerifiedPidfd(
     }
     fd = opened.value;
     if (!verify()) return refuse("PID ownership changed during pidfd acquisition");
-    // Check both syscall support and permission before arming, without sending a signal.
     const probe = api.signal(fd, 0);
     if (probe.value < 0) {
       close();

@@ -1,7 +1,3 @@
-/**
- * Plan and trace wire shapes (src/protocols/dto.ts). A record that is not exactly v1 is
- * rejected whole: the dashboard renders "no path data" rather than a half-valid path.
- */
 import { describe, expect, test } from "bun:test";
 import {
   isProtocolPlanV1,

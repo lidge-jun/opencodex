@@ -1,13 +1,3 @@
-/**
- * A runtime the desktop app spawned hands its restarts to the app instead of spawning past it.
- *
- * Before this, a join into a Child, a memory restart and the recycle after a disconnect each spawned
- * a detached `ocx start` grandchild and exited. The app only recorded its own child's exit, so the
- * replacement was a process it could not see, stop or quit, and one that failed to start left no
- * proxy until somebody relaunched the app. Under the marker the desktop sets on its sidecar
- * (`desktop/src-tauri/src/sidecar.rs`), the runtime marks recycling and exits 75, and the app's
- * supervisor (`desktop/src-tauri/src/supervisor.rs`) starts the replacement itself.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -133,7 +123,6 @@ describe("the supervision marker", () => {
       expect(takeDesktopSupervisedMarker({ [DESKTOP_SUPERVISED_ENV]: raw }, 4242)).toBe(false);
       expect(isDesktopSupervised({ parentPid: () => 4242, isAlive: () => true })).toBe(false);
     }
-    // No parent to be supervised by: init, or nothing at all.
     expect(takeDesktopSupervisedMarker({ [DESKTOP_SUPERVISED_ENV]: "1" }, 1)).toBe(false);
   });
 
@@ -242,10 +231,8 @@ describe("the dashboard's Stop under the desktop app", () => {
     expect(refusal).toMatchObject({ success: false, code: "desktop_supervised" });
     expect(refusal!.message).toContain("Stop proxy");
     expect(refusal!.message).toContain("Nothing was changed.");
-    // `ocx stop` — what the tray's Stop, Quit and an update's drain run — keeps working.
     expect(desktopSupervisedStopRefusal("admin-token", () => true)).toBeNull();
     expect(desktopSupervisedStopRefusal(undefined, () => true)).toBeNull();
-    // Outside the desktop app the dashboard's Stop is unchanged.
     expect(desktopSupervisedStopRefusal("gui-session", () => false)).toBeNull();
     // The default reads the marker handleStart took.
     expect(desktopSupervisedStopRefusal("gui-session")).toBeNull();

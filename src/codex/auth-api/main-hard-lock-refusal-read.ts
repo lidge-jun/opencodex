@@ -39,12 +39,6 @@ export const MAIN_HARD_LOCK_REFUSAL_READ_INTERVAL_MS = 60_000;
 // Last read per main identity, kept for the whole interval so an A→B→A switch cannot reset it.
 const lastReadAt = new Map<string, number>();
 
-/**
- * The caller's own credential when the refused request authenticates as the main login itself
- * (caller-owned Direct, or a request-scoped main bearer in Pool). Such a request may not read the
- * physical main credential, so its fresh read uses this bearer, which the lock already proved is
- * the observed main credential.
- */
 export interface MainHardLockRefusalCaller {
   bearer: string;
   accountId: string;
@@ -246,7 +240,6 @@ async function readMainUsageOnce(
 ): Promise<"published" | "failed" | "skipped"> {
   signal?.throwIfAborted();
   const key = { identity: captureMainAccountIdentityGeneration(), credential: getMainQuotaCredentialGeneration() };
-  // Join first: a read already in flight for this identity and credential answers this decision too.
   const joined = joinMainUsageReadFlight(key);
   if (joined) return await abortable(joined, signal) ? "published" : "failed";
   const claim = claimMainUsageReadFlight(key);

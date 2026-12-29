@@ -1,22 +1,6 @@
-/**
- * The definite context-window overflow verdict, shared by combo failover (src/combos/failover.ts,
- * which re-exports it) and the presentation classifier (src/lib/upstream-condition.ts). It has no
- * imports, so the dashboard's type-only use of the classifier never pulls in server modules.
- *
- * The rule is deliberately conservative: a positive verdict needs an overflow predicate attached to
- * a context subject, and it is discarded when a negator governs that predicate. Nothing here reads
- * "a request failed" or "the service is busy" as an overflow -- only wording that says this input
- * did not fit this model's window.
- */
-
 /** A status can carry a verdict about the REQUEST; 401/403/429 speak about the credential. */
 const CONTEXT_VERDICT_STATUSES: ReadonlySet<number> = new Set([400, 413, 422]);
 
-/**
- * Phrases a provider emits when the INPUT does not fit this model's context window. These are the
- * verdicts `dev` already matched as substrings, kept at the same reach so a provider that worded its
- * refusal this way keeps failing over. Matched against the innermost provider message only.
- */
 const DEFINITE_CONTEXT_OVERFLOW_PHRASES = [
   "exceeds the context window",
   "exceed the context window",
@@ -37,11 +21,6 @@ const CONTEXT_SUBJECT = String.raw`(?:history|conversation|input|prompt|request|
 const CONTEXT_NOUN = String.raw`(?:model(?:['\u2019]s)?\s+)?context\s+(?:window|length|limit)`;
 /** A copula that can sit between a subject or capacity and its predicate. */
 const CONTEXT_AUX = String.raw`(?:[ \t]+(?:is|are|was|were|has|have|had))?`;
-/**
- * The stretch between a capacity noun and its state predicate, over copulas, participles and
- * adverbs ("has been", "is now completely", "has (already) been"). Parentheticals are allowed
- * anywhere in it, which is why "has (already) been exceeded" reads as a verdict.
- */
 const CONTEXT_STATE_LINK = String.raw`(?:[ \t]+(?:is|are|was|were|has|have|had|been|now|currently|already|completely|fully|totally|entirely|still|just|absolutely)|\s*\([^()]*\))*`;
 
 interface OverflowVerdict {
@@ -133,12 +112,6 @@ const ANCHORED_CONTEXT_OVERFLOW_VERDICTS: readonly RegExp[] = [
 /** Wrapper envelopes unwrapped before the leaf message is read. */
 const MAX_CONTEXT_OVERFLOW_ENVELOPES = 4;
 
-/**
- * Parameter validation echoes the caller's own value, so its prose is not a context verdict even
- * when the value reads like one: "Invalid 'tools[0].function.name': 'prompt is too long'". These
- * markers are read anywhere in the text, so an SDK error wrapper that serializes such a record as a
- * Python dict is refused too, while a quoted genuine verdict in the same wrapper stays evidence.
- */
 const CONTEXT_PARAM_NAMES = "messages|input|input_text|input_tokens|prompt|contents?|max_tokens|max_completion_tokens|max_output_tokens";
 /** A `param` naming the conversation or a token budget is consistent with an overflow. */
 const CONTEXT_PARAM = new RegExp(`^(?:${CONTEXT_PARAM_NAMES})(?:$|[.[])`, "i");
@@ -153,18 +126,9 @@ const PARAMETER_VALIDATION_MARKERS: readonly RegExp[] = [
   /\bvalidation errors? for\b/i,
 ];
 
-/**
- * Capacity and availability framing. A "full" verdict inside such prose describes the service, not
- * this turn: "Server busy: the context window is full" and "the context window is full, retry later"
- * are target-level back-pressure, so they keep their cooldown instead of failing over.
- *
- * The predicate's own clause is read with the wide vocabulary, which covers inflections
- * ("retrying", "loaded") and the serving-stack resources that run out under load (KV cache, GPU
- * memory, replicas, workers, pools). What follows the clause (after a semicolon, or the next
- * sentence) is usually the provider's remedy ("Remove older messages before retrying", "consider
- * prompt caching"), so it is read only with the narrow availability vocabulary. On a 5xx the
- * ambiguous predicates never count at all (see `isDefiniteContextOverflow`).
- */
+// Capacity and availability framing. A "full" verdict inside such prose describes the service, not
+// this turn: "Server busy: the context window is full" and "the context window is full, retry later"
+// are target-level back-pressure, so they keep their cooldown instead of failing over.
 const CAPACITY_FRAMING = /\b(?:busy|overload\w*|capacity|retr(?:y|ies|ied|ying)|try(?:ing)?\s+again|peak\s+hours?|shards?|load\w*|servic\w*|allocat\w*|queu\w*|throttl\w*|cach\w*|kv|gpus?|memory|replicas?|workers?|pools?|scal(?:e|ed|es|ing)|stall\w*)\b/i;
 /** Availability wording that marks back-pressure even in the trailing remedy text. */
 const TRAILING_CAPACITY_FRAMING = /\b(?:busy|overload\w*|capacity|retry|try\s+again|peak\s+hours?|shards?|load|service|allocation|queue\w*|throttl\w*)\b/i;
@@ -190,23 +154,12 @@ const NEGATOR = String.raw`(?:\b(?:not|never|no|none|nothing|neither|nor|nobody|
  * negates one sentence and reports the overflow in the next.
  */
 const CLAUSE_BREAK = String.raw`[,.;:!?\n]|\b(?:and|but|because|although|though|while|whereas|since)\b`;
-/**
- * Curated asides that do not start a new clause: a negator still governs the predicate across
- * "never, as far as we can tell, exceeded" and "does not approach, let alone exceed". Only these
- * phrases are folded away; an arbitrary comma pair still separates clauses, because collapsing one
- * was what turned a negated first clause into an overflow verdict. Each aside is matched as whole
- * words: an unbounded `ever` would fold the negator out of "never" ("The input never exceeded the
- * context window") and read the prohibition as an overflow report.
- */
+// Curated asides that do not start a new clause: a negator still governs the predicate across
+// "never, as far as we can tell, exceeded" and "does not approach, let alone exceed".
 const NEGATION_ASIDE = String.raw`(?:in\s+fact|actually|ever|really|truly|yet|appear\s+to|seem\s+to|as\s+far\s+as\s+(?:we|i)\s+can\s+tell|per\s+(?:our\s+checks|the\s+tokenizer))`;
 const NEGATION_ASIDE_PATTERN = new RegExp(`(?:,\\s*)?\\b${NEGATION_ASIDE}\\b(?:\\s*,)?`, "gi");
 const LET_ALONE_PATTERN = /(?:,\s*)?(?:approach|come\s+close\s+to)(?:\s*,)?\s*let\s+alone(?:\s*,)?|(?:,\s*){0,2}let\s+alone(?:\s*,)?/gi;
 
-/**
- * Match the actual aside first, then consume its surrounding whitespace once. Starting a search
- * with optional whitespace/comma/verb groups repartitions the same whitespace on a failed match.
- * Newlines around a matched aside are still folded, but unrelated clause breaks remain intact.
- */
 function foldNegationAsides(text: string, pattern: RegExp): string {
   const parts: string[] = [];
   let offset = 0;
@@ -230,16 +183,7 @@ const MODAL_PROHIBITION = /\b(?:must|should|shall|may)\s+(?:not|never)\b|\b(?:mu
 /** How far before a predicate its clause is read. */
 const NEGATION_LOOKBEHIND = 120;
 
-/**
- * True when a negator governs the predicate at `predicateStart`. A modal prohibition ("must not
- * exceed") keeps the verdict only when the text also carries count evidence that this request
- * crossed the limit: "Total tokens must not exceed the context window: 9000 > 8192" reports an
- * overflow, while "the input must not exceed the model context window" states a rule.
- *
- * Parenthetical content is not part of the surrounding clause, so "not (per the tokenizer) beyond"
- * keeps its negator and "No compression applied (maximum context length exceeded)" starts a fresh
- * clause at the opening parenthesis instead of inheriting "No".
- */
+/** True when a negator governs the predicate at `predicateStart`. */
 function isNegatedBefore(text: string, predicateStart: number): boolean {
   let window = text.slice(Math.max(0, predicateStart - NEGATION_LOOKBEHIND), predicateStart)
     .replace(/\([^()]*\)/g, " ");
@@ -311,32 +255,13 @@ function isDefiniteContextOverflowMessage(text: string, allowAmbiguous = true): 
     || ANCHORED_CONTEXT_OVERFLOW_VERDICTS.some(verdict => verdict.test(text.trim()));
 }
 
-/**
- * Confirm a context overflow from the provider MESSAGE rather than from a code token that
- * merely appears somewhere in the envelope. An upstream controls both fields and can emit a
- * contradictory pair -- `context_length_exceeded` beside `Unsupported parameter: user` -- and
- * that is not evidence the turn is too large for this model. `classifyError` reads the whole
- * blob, which is exactly the looseness this must not inherit.
- *
- * A JSON-shaped body that fails to parse is truncated or corrupt, not prose: `classificationText`
- * is capped at 500 characters by `normalizeUpstreamErrorText` before it reaches this function, so
- * a long envelope arrives here as a JSON prefix. Reading that prefix as plain text would let an
- * arbitrary field that happens to sit in the first 500 bytes authorize a hop, so it fails closed.
- *
- * Only the exact proxy wrapper is unwrapped, within a fixed envelope budget and 16,384 characters.
- * An optional caller matcher specializes the verdict on the unwrapped, validated leaf.
- * Exported for the sidecar loops, which classify their own provider failures with the same rule.
- *
- * On a 5xx the ambiguous state predicates ("full", "exhausted", "at its limit") never count: a
- * server error that says the context window is exhausted is far more often KV-cache or capacity
- * back-pressure than this turn being too large, and a hop there would skip the target cooldown.
- */
+// Confirm a context overflow from the provider MESSAGE rather than from a code token that merely
+// appears somewhere in the envelope.
 export function isDefiniteContextOverflow(status: number, message: string, matchMessage?: (text: string) => boolean): boolean {
   if (!CONTEXT_VERDICT_STATUSES.has(status) && status < 500) return false;
   if (message.length > 16_384) return false;
   const matches = matchMessage ?? ((leaf: string) => isDefiniteContextOverflowMessage(leaf, status < 500));
   let text = message.trim();
-  // One pass per unwrapped envelope, plus one for the leaf the last envelope yields.
   for (let unwrapped = 0; unwrapped <= MAX_CONTEXT_OVERFLOW_ENVELOPES; unwrapped += 1) {
     const providerPrefix = /^Provider error \d{3}:\s*/.exec(text);
     if (providerPrefix) text = text.slice(providerPrefix[0].length).trim();

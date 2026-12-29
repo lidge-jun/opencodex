@@ -1,9 +1,3 @@
-/* ============================================================================
-   usage-workspace — isolated stylesheet (mirrors providers-workspace layout DNA)
-   Namespace: usage-workspace-  |  widgets: usw-
-   Uses only design tokens from styles.css. No gradients.
-   ============================================================================ */
-
 .main-inner:has(.usage-workspace-shell) {
   max-width: 1200px;
 }
@@ -17,7 +11,6 @@
 
 .usage-workspace-root {
   display: grid;
-  /* Single column at every width: section list on top, selected section below. */
   grid-template-columns: minmax(0, 1fr);
   gap: 0;
   width: 100%;
@@ -25,20 +18,16 @@
   min-height: 0;
 }
 
-/* Sections are stacked in the document; each panel already carries its own heading. */
 .usw-section-block + .usw-section-block {
   margin-top: var(--space-5);
   padding-top: var(--space-4);
   border-top: 1px solid var(--border);
 }
 
-/* ── Rail ─────────────────────────────────────────────── */
-
 .usage-workspace-rail {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  /* Stacked layout: the seam runs underneath, not down the side. */
   border-bottom: 1px solid var(--border);
   padding-bottom: var(--space-3);
   min-width: 0;
@@ -110,8 +99,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Main pane ────────────────────────────────────────── */
-
 .usage-workspace-main {
   display: flex;
   flex-direction: column;
@@ -147,37 +134,20 @@
 }
 
 .usw-section .tbl-wrap {
-  /* Keep absolute screen-reader captions inside the table's scrollable overflow. */
   position: relative;
   min-width: 0;
-  /* Inset table from border+surface so cells aren't flush to the frame. */
   padding: var(--space-3);
-  /*
-    The model and provider tables are the two long regions on this tab; unbounded they push the
-    rest of the report far below the fold. Cap them and scroll inside instead. A partially
-    visible last row is the scroll affordance. `overscroll-behavior: auto` hands the wheel back
-    to the page at either end, which keeps the sections below reachable by scrolling.
-  */
   max-height: min(574px, 58vh);
   overflow-y: auto;
   overscroll-behavior: auto;
   scrollbar-gutter: stable;
 }
 
-/* Keep column labels visible while the body scrolls under them. */
 .usw-section .tbl-wrap thead th {
   position: sticky;
-  /*
-    The wrapper's own top padding scrolls with the content, so the header must stick at the
-    negative padding offset and repaint that strip; otherwise rows show through the gap.
-  */
   top: calc(-1 * var(--space-3));
   z-index: 1;
   background: var(--surface);
-  /*
-    A sticky cell keeps its own border only while the table is at rest, so redraw the seam as a
-    shadow. The first value repaints the padding strip above; the second holds the rule below.
-  */
   border-bottom-color: transparent;
   box-shadow:
     0 calc(-1 * var(--space-3)) 0 var(--surface),
@@ -187,9 +157,6 @@
 .usw-section .usage-cards {
   margin-top: 0;
 }
-
-/* ── Responsive ───────────────────────────────────────── */
-/* The layout is single-column at every width, so these blocks no longer switch the grid. */
 
 @container usage-workspace (max-width: 720px) {
   .usage-workspace-root {
@@ -304,19 +271,6 @@
   .usage-companion-control > .usage-segmented .usage-segmented-btn { flex: 1 1 0; min-width: 0; padding-inline: 6px; }
 }
 
-/* ── Models table ─────────────────────────────────────── */
-
-/*
-  Seven columns, each secondary figure a second line under the one it qualifies, so the table fits
-  a 1500px window without scrolling. `.tbl` is `width: 100%`, which would still fold an eight-digit
-  total onto two lines in a narrower shell, so the table takes the width its content asks for and
-  the shell scrolls only when the window is too narrow for that.
-
-  Every selector here is doubled as `.tbl.usage-models-tbl`, which is not decoration. This file is
-  `@import`ed from the top of `styles.css`, so the whole of `styles.css` cascades after it: a bare
-  `.usage-models-tbl { width: max-content }` ties `.tbl { width: 100% }` on specificity and loses
-  on source order, and the squeeze comes straight back.
-*/
 .tbl.usage-models-tbl {
   --usage-models-model-col: 16rem;
   width: max-content;
@@ -335,7 +289,6 @@
   text-overflow: ellipsis;
 }
 
-/* A second line reads as a caption under its figure, like `.usage-cost-note`, not as another figure. */
 .tbl.usage-models-tbl .usage-cell-sub {
   margin-top: 2px;
   font-family: var(--font-ui);
@@ -343,13 +296,6 @@
   color: var(--ocx-fg-subtle);
 }
 
-/*
-  The identity column stays legible when a narrow window scrolls the numbers under it. The
-  scrollport is `.tbl-wrap`, whose own `var(--space-3)` padding scrolls with the content, so the
-  offset is one padding step negative and the stuck cell repaints that strip with its own
-  background. The width is fixed and a value too long for it clips and keeps its full text in the
-  cell's `title`.
-*/
 .tbl.usage-models-tbl th:nth-child(1),
 .tbl.usage-models-tbl td:nth-child(1) {
   position: sticky;
@@ -363,30 +309,22 @@
   text-overflow: ellipsis;
 }
 
-/* Seam between the pinned column and the scrolling ones, on the body rows only. */
 .tbl.usage-models-tbl tbody td:nth-child(1) {
   box-shadow: inset -1px 0 0 var(--border-soft);
 }
 
-/*
-  A pinned cell has to stay opaque on hover: `--hover` is a 3% overlay, so a pinned cell that takes
-  it as its whole background turns nearly transparent and the scrolled columns read through it.
-*/
 .tbl.usage-models-tbl tbody tr:hover td:nth-child(1) {
   background: linear-gradient(var(--hover), var(--hover)), var(--surface);
 }
 
-/* The corner cell sits above both the scrolling body and the rest of the sticky header row. */
 .tbl.usage-models-tbl thead th:nth-child(1) {
   z-index: 3;
 }
 
-/* The exclusion caption is a line under the amount, never a wrap of the same line. */
 .usage-cost-note {
   display: block;
 }
 
-/* Narrower than this, a pinned column costs more reading room than scrolling the table does. */
 @media (max-width: 720px) {
   .tbl.usage-models-tbl th:nth-child(1),
   .tbl.usage-models-tbl td:nth-child(1) {

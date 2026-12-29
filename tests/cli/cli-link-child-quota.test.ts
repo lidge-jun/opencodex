@@ -4,7 +4,7 @@ import { childQuotaLines, validateChildOps } from "../../src/cli/link-status-chi
 import { validateStatus } from "../../src/cli/link";
 import { decodeChildAcpQuota } from "../../src/link/child-quota-advert";
 import { parseChildOps } from "../../gui/src/remote-link-child-ops-api";
-import { formatQuotaSharePercent } from "../../gui/src/quota/unified-model";
+import { remainingPercentFromUsed, usedPercentFromFraction } from "../../gui/src/quota/unified-model";
 
 // P16-01: a row's child.acpQuota in `ocx link status`, in the JSON document and as lines for a person.
 
@@ -76,7 +76,7 @@ describe("the lines for a person", () => {
       const remainingFraction = step / 1_000;
       const line = childQuotaLines([link(quota({ groups: [{ family: "other", name: "G", buckets: [{ id: "b", window: "other", remainingFraction }] }] }))])[1];
       // The input RemoteLinkChildQuota.tsx hands the shared bar.
-      expect(line).toBe(`  G: b ${formatQuotaSharePercent(Math.round((1 - remainingFraction) * 1e8) / 1e6, { mode: "remaining" })}% left`);
+      expect(line).toBe(`  G: b ${remainingPercentFromUsed(usedPercentFromFraction(remainingFraction))}% left`);
     }
   });
 

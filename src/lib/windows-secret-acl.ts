@@ -594,7 +594,6 @@ function registerPendingAsyncIcaclsReap(
   });
 }
 
-/** Register the captured identity before invoking a work/child factory. */
 function startTrackedAsyncAclWork<T>(
   targetPath: string, start: () => Promise<T>, identity = captureRemovalIdentity(targetPath),
 ): { work: Promise<T>; entry: AsyncAclWork } {
@@ -827,7 +826,6 @@ interface IcaclsRunMeta {
   readonly budgetMs: number;
 }
 
-/** Runner-reported failure provenance; anything else is treated as a child result. */
 const RUNNER_FAILURE_STAGES: ReadonlySet<string> = new Set([
   "spawn_failed",
   "runner_rejected",

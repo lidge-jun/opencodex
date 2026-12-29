@@ -23,7 +23,6 @@ function executeRecovery(command: string, args: string[], env: Record<string, st
 
 const run: RecoveryExecute = (command, args, env, captureStderr) => executeRecovery(command, args, env, captureStderr, 2_000);
 
-/** All synchronous OS commands share the caller's remaining proof/connection deadline. */
 export function recoveryExecuteUntil(deadline: () => number, now: () => number): RecoveryExecute {
   return (command, args, env, captureStderr) => {
     const remaining = Math.floor(deadline() - now());
@@ -32,7 +31,6 @@ export function recoveryExecuteUntil(deadline: () => number, now: () => number):
   };
 }
 
-/** Bind dynamic validation to the selected sealed executable, including universal binaries. */
 export function macRecoveryRequirement(path: string, execute: RecoveryExecute = run): string {
   const hashes = new Set<string>();
   for (const arch of ["arm64", "x86_64"]) {
@@ -206,7 +204,6 @@ export function recoveryImageCandidate(
   }
 }
 
-/** Parse the kernel start-time field after comm, which can itself contain spaces and ')'. */
 export function linuxRecoveryBirth(stat: string): string {
   const value = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
   if (!value || !/^\d+$/.test(value)) throw new Error("unverified process birth");

@@ -164,15 +164,9 @@ function refreshIntentPath(refreshToken: string): string {
   return join(refreshIntentDir(), `${hash}.json`);
 }
 
-/**
- * Validate a persisted refresh-intent payload BEFORE trusting it. A syntactically
- * valid JSON blob is not enough: `{}` or a wrong-shaped object must not silently
- * produce `status === undefined` (which would bypass the replay guard). We only
- * accept an object whose `status` is exactly one supported state and whose
- * `updatedAt` is a finite number. Anything else is treated as `uncertain` —
- * never as absent — so a corrupt intent can never make a possibly-consumed
- * token replayable.
- */
+// Validate a persisted refresh-intent payload BEFORE trusting it. A syntactically valid JSON blob is
+// not enough: `{}` or a wrong-shaped object must not silently produce `status === undefined` (which
+// would bypass the replay guard).
 function parseRefreshIntent(raw: string): RefreshIntent {
   let value: unknown;
   try {
@@ -289,13 +283,6 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/**
- * Best-effort multiauth identity from the Nous inference JWT claims. The Portal
- * mints these tokens per login; `sub` is the stable subject and `email` is
- * lowercased when present. Opaque (non-JWT) tokens carry no identity and are
- * rejected downstream by the `inference:invoke` scope gate (parseTokenPayload),
- * so a usable access token is always a decodable JWT.
- */
 export function identityFromNousTokens(accessToken: string): { accountId?: string; email?: string } {
   const payload = decodeJwtPayload(accessToken);
   if (!payload) return {};
@@ -332,14 +319,9 @@ function jwtGrantsInference(payload: NousJwtPayload | undefined): boolean {
 export class NousTokenError extends Error {
   /** When true, the token cannot be saved/used and the account needs re-auth. */
   public readonly terminal: boolean;
-  /**
-   * When set, the (already rotated) refresh token to persist before re-auth, so
-   * the caller can drive a clean re-authentication without discarding the
-   * rotation the server already performed (review #5). Only the refresh token
-   * is retained (never the access token), and the property is non-enumerable so
-   * it is not leaked by structured logging/serialization (review: credentials
-   * must not be enumerable Error properties).
-   */
+  // When set, the (already rotated) refresh token to persist before re-auth, so the caller can drive
+  // a clean re-authentication without discarding the rotation the server already performed (review
+  // #5).
   private readonly rotatedRefresh?: string;
 
   constructor(
@@ -583,9 +565,6 @@ async function pollForToken(
       if (await sleepUntilDeadline(waitMs)) continue;
       break;
     }
-    // Parse under the same deadline that covered the request headers. Keep the
-    // read outside the fetch retry catch: a bounded-reader error or caller
-    // cancellation is an observed response failure, not a safe poll retry.
     const payload = await readOAuthJsonOrEmpty(response, effectiveSignal) as NousTokenResponse;
     // Parse once and pass the payload through to the failure path (review #8),
     // so we never try to re-read a body that has already been consumed.

@@ -1,27 +1,9 @@
-/**
- * Keyed collapse persistence for the dashboard's collapsible group surfaces.
- *
- * Each surface passes its own storage key: the surfaces collapse different things, and
- * sharing one key would make collapsing "opus" on the Claude Desktop page collapse a
- * provider literally named "opus" on the Models page.
- *
- * Collapse is view state and must stay that way. On the Desktop page `modelsByFamily`
- * and `effectiveDefaults` keep seeing every model regardless of what is folded — see the
- * comment in claude-desktop-lane.ts: narrowing the source arrays would let a view
- * control change which model Claude Desktop actually resolves.
- */
-
 export interface StorageLike {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
 }
 
-export interface CollapseStore {
-  /**
-   * `null` means "no stored preference" — the caller applies its own default. An empty
-   * Set is NOT the same thing: it is the user having explicitly opened everything, and
-   * it must survive a reload.
-   */
+interface CollapseStore {
   read(storage?: StorageLike): Set<string> | null;
   write(collapsed: ReadonlySet<string>, storage?: StorageLike): void;
 }

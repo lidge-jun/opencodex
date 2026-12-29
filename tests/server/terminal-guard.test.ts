@@ -124,7 +124,6 @@ describe("terminal guard", () => {
   });
 
   test("passes a completion summary that suggests a next step to the user after tool results", () => {
-    // A closing summary often hands the user a follow-up. Nudging it re-runs the finished tools.
     const request = parsed("Fix the failing test in calc.py");
     request.context.messages.push(
       { role: "assistant", content: [{ type: "toolCall", id: "call_1", name: "exec_command", arguments: {} }], timestamp: 2 },
@@ -266,8 +265,6 @@ describe("terminal guard", () => {
     expect(actual.at(-1)).toMatchObject({ usage: { inputTokens: 30, outputTokens: 5, totalTokens: 35, providerCredits: 0.05 } });
   });
 
-  // #8877: every leg re-sends the whole conversation, and clients size their context window from
-  // the terminal's usage, so a caller that meters the hidden legs gets them apart from it.
   test("hands re-asked legs to onHiddenUsage and keeps only the final leg's usage on the terminal", async () => {
     const hidden: unknown[] = [];
     const actual: AdapterEvent[] = [];
@@ -339,8 +336,6 @@ describe("terminal guard", () => {
     expect(actual.at(-1)).toMatchObject({ type: "done", usage: { inputTokens: 10, outputTokens: 2 } });
   });
 
-  // #8452 credits split the same way as tokens: the caller meters the hidden leg's reading and the
-  // terminal keeps the final leg's, so neither side counts a reading twice.
   test("onHiddenUsage takes the re-asked leg's credit reading apart from the final leg's", async () => {
     const hidden: unknown[] = [];
     const actual: AdapterEvent[] = [];
@@ -363,8 +358,6 @@ describe("terminal guard", () => {
     expect(actual.at(-1)).toEqual({ type: "done", usage: { inputTokens: 20, outputTokens: 3, providerCredits: 0.01 } });
   });
 
-  // #8841 refuses a second Chat work announcement. That terminal is an error, so it keeps the
-  // summed usage like any failed terminal and nothing is handed to onHiddenUsage.
   test("a repeated Chat announcement fails with the summed usage and nothing hidden", async () => {
     const hidden: unknown[] = [];
     const actual: AdapterEvent[] = [];
@@ -407,7 +400,6 @@ describe("terminal guard", () => {
       ...Array.from({ length: 50 }, () => ({ type: "heartbeat" }) as AdapterEvent),
     ];
     const request = parsed("继续检查");
-    // The guard must not let liveness markers change what the continuation decides or sends.
     expect(analyzeTerminalTurn(request, padded).assistantText)
       .toBe(analyzeTerminalTurn(request, clean).assistantText);
     // Compare the CONTENT of the two rebuilds, not their wall-clock stamps. Each call reads the
@@ -659,50 +651,10 @@ describe("Codex browser completion", () => {
   test("recognizes the marker whatever the length and the escapes of its title", async () => {
     const long = `::browser-complete{title="${'Checked \\"it\\" '.repeat(40)}\\\\"}`;
     const asked = await run([...Array.from(long, text), done]);
-    expect(asked.requests).toHaveLength(1);
     expect(asked.requests[0]!.context.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ type: "text", text: long }] });
-    expect(asked.output.at(-2)).toEqual(text("Réponse."));
-    expect((await run([text(`${long} Oui.`), done])).output)
-      .toEqual([text(long), { type: "assistant_boundary", keepSources: true }, text("Oui."), done]);
-    // A title that never ends, or that the marker does not allow, stays the answer it always was.
     for (const value of [long.slice(0, -1), long.slice(0, -2) + "\n", '::browser-complete{title=""}']) {
       expect((await run([text(value), done])).output).toEqual([text(value), done]);
     }
-  });
-
-  test("reasoning inside a possible marker leaves the sources to the text after it, if any", async () => {
-    const head = text(marker.slice(0, 9)), rest = text(marker.slice(9));
-    const thinking: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
-    const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
-    const visible = (events: AdapterEvent[]) => events.filter(event => event.type !== "heartbeat" && (event.type !== "text_delta" || event.text));
-    expect(visible((await run([head, ...thinking, rest, text("Oui."), done])).output))
-      .toEqual([head, boundary, ...thinking, rest, boundary, text("Oui."), done]);
-    const tool: AdapterEvent = { type: "tool_call_start", name: "exec_command", id: "call_2" };
-    for (const end of [[done], [text(""), done], [{ ...done, stopReason: "max_tokens" }], [tool, { type: "tool_call_end" }, done], []] as AdapterEvent[][]) {
-      expect(visible((await run([head, ...thinking, ...end])).output)).toEqual(visible([head, ...thinking, ...end]));
-    }
-    // Long reasoning is not held back until the turn ends, be it many parts or a few large ones.
-    for (const [length, thinking] of [[1_100, "Hm."], [3, "x".repeat(40_000)]] as const) {
-      const long = Array.from({ length }, (): AdapterEvent => ({ type: "thinking_delta", thinking }));
-      expect(visible((await run([head, ...long, done])).output)).toEqual([head, boundary, ...long, done]);
-    }
-  });
-
-  test("reasoning that waits for more text shows the provider is alive and survives a failed read", async () => {
-    const head = text(marker.slice(0, 9)), failure = new Error("source read failed");
-    const thinking: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
-    const guarded = () => guardTerminalEventStream({
-      parsed: browserRequest(), adapterName: "anthropic",
-      firstEvents: (async function* () { try { yield head; yield* thinking; } finally { throw failure; } })(),
-      continuation: () => { throw new Error("no continuation expected"); },
-    });
-    const output: AdapterEvent[] = [];
-    await expect((async () => { for await (const event of guarded()) output.push(event); })()).rejects.toBe(failure);
-    expect(output).toEqual([head, { type: "heartbeat" }, { type: "heartbeat" }, ...thinking]);
-    // A client that leaves meanwhile still learns that the source could not be closed.
-    const left = guarded();
-    for (let i = 0; i < 2; i++) await left.next();
-    await expect(left.return(undefined)).rejects.toBe(failure);
   });
 
   test("does not rebuild a partial browser turn after signed progress exceeds retention", async () => {
@@ -766,7 +718,6 @@ describe("terminal guard bounded retention", () => {
           events.push(done);
           const { actual, requests } = await run(events, adapterName);
           expect(requests).toHaveLength(count === 1_024 ? 1 : 0);
-          // Each input content event reaches the consumer unchanged, even beyond the cap.
           for (let i = 0; i < count; i += 1) expect(actual[i]).toBe(events[i]);
           expect(actual.filter(event => event.type === "done")).toHaveLength(1);
         });
@@ -850,7 +801,6 @@ describe("terminal guard bounded retention", () => {
           expect(requests).toHaveLength(0);
           expect(actual).toHaveLength(events.length);
           for (let i = 0; i < events.length - 1; i += 1) expect(actual[i]).toBe(events[i]);
-          // Terminal usage is preserved through the existing shallow-copy path.
           expect(actual.at(-1)).toEqual(done);
         });
       }

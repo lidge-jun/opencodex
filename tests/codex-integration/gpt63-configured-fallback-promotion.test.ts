@@ -8,9 +8,6 @@ import { COMBO_NAMESPACE } from "../../src/combos";
 import { configuredNativeOpenAiDisplayName, setConfiguredNativeOpenAiModels } from "../../src/codex/catalog/native-models";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
-// Before GPT-6.3 Astra was pinned, a providers.openai.models entry for it borrowed GPT-6.2 Sol's
-// row with NATIVE_GPT6_CONTEXT (context_window 272_000, auto_compact_token_limit 244_800). Sync
-// must promote that unchanged fallback to GPT-6.3 Astra's own pin while keeping any user edit.
 function mergeRetained(row: RawEntry): RawEntry {
   return mergeCatalogEntriesFromObservedState({
     catalogModels: [row], baselineCatalogModels: [], routedEntries: [], baseline: new Map(), featured: [],
@@ -22,7 +19,6 @@ function mergeRetained(row: RawEntry): RawEntry {
   }).find(entry => entry.slug === row.slug)!;
 }
 
-/** Exact row shape v2.100.x emitted for a configured gpt-6.3-astra entry before pinning. */
 function historicalConfiguredRow(slug: string): RawEntry {
   const temporary = "gpt-6.3-before-registration";
   setConfiguredNativeOpenAiModels([temporary]);
@@ -119,8 +115,6 @@ describe("gpt-6.3-astra historical configured fallback", () => {
       for (const [key, value] of Object.entries(edit)) expect(result[key]).toEqual(value);
       expect(result.input_modalities).toEqual(edit.input_modalities ?? ["text", "image"]);
     }
-    // A user-edited context_window prevents promotion to the pin (even though merge re-normalizes
-    // the native context_window field afterwards): the row keeps its historical description/modalities.
     for (const context_window of [128_000, 500_000]) {
       const prior = historicalConfiguredRow(slug);
       const result = mergeRetained({ ...prior, context_window });

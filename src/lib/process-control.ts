@@ -39,7 +39,6 @@ export type StoppedPidState = "exited" | "reused" | "live" | "inaccessible";
 /** OS reads for {@link observeStoppedPid}; production callers omit them. */
 export type StoppedPidIo = ProcessHolderIo & { timeoutMs?: number };
 
-/** One observation of `pid`, judged against the creation identity `startTime` read before the stop. */
 export function observeStoppedPid(pid: number, startTime: string | undefined, io: StoppedPidIo = {}): StoppedPidState {
   // Names no single process; isProcessAlive reports these as not running and killProxy never signals them.
   if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return "exited";
@@ -82,7 +81,6 @@ export function confirmForcedStop(pid: number, startTime: string | undefined, fa
   throw failure ?? new Error(`process ${pid} did not exit`);
 }
 
-/** Injectable seams so the graceful-stop flow is unit-testable without a live proxy. */
 export interface GracefulStopIo {
   fetchFn?: typeof fetch;
   readRuntime?: (pid: number) => { port: number; hostname?: string } | null;
@@ -145,15 +143,7 @@ export interface GracefulStopIo {
    * fallback either way. Defaults to true, which is every other caller's behaviour.
    */
   allowForcedFallback?: boolean;
-  /**
-   * The forced ladder, injectable so the rule above can be proven without signalling a
-   * process. Production callers omit it and get {@link killProxy}.
-   */
   forceKill?: (pid: number) => void;
-  /**
-   * The post-stop port wait, injectable so a test can present a verified listener without
-   * starting one. Production callers omit it and get `reclaimListenPort`.
-   */
   reclaimPort?: (
     port: number,
     hostname: string,
@@ -199,34 +189,19 @@ export type GracefulStopResult = boolean | "refused" | "teardown-unconfirmed";
  */
 let lastRefusalMessage: string | null = null;
 
-/**
- * The server's machine-readable reason for the most recent 409, captured alongside the
- * message so a refusal that arrives without a body still names the right cause. Without it
- * the fallback has to guess, and guessing "ownership" sent operators to re-check
- * CODEX_HOME for a refusal the scheduler wrapper had issued (#4169).
- */
 let lastRefusalCode: string | null = null;
 
-/** The server's explanation for the most recent 409, or `null` when it sent none. */
 export function lastStopRefusalMessage(): string | null {
   return lastRefusalMessage;
 }
 
-/** The server's `code` for the most recent 409, or `null` when it sent none. */
 export function lastStopRefusalCode(): string | null {
   return lastRefusalCode;
 }
 
-/**
- * Wording for a refusal whose body carried no message. Each branch mirrors a refusal the
- * management API can return from `POST /api/stop`; the default stays cause-neutral because
- * naming the wrong cause is worse than naming none — it costs the operator the time they
- * spend acting on it.
- *
- * These name the cause only. The command belongs to {@link refusalNextStep}, because the
- * only callers of `stopProxy` are `ocx stop` and the service manager's own cleanup, and a
- * message that told either of them to run `ocx stop` would be the #4169 loop again.
- */
+// Wording for a refusal whose body carried no message. Each branch mirrors a refusal the management
+// API can return from `POST /api/stop`; the default stays cause-neutral because naming the wrong
+// cause is worse than naming none — it costs the operator the time they spend acting on it.
 function refusalFallbackMessage(code: string | null): string {
   switch (code) {
     case "respawnable_service":
@@ -243,16 +218,6 @@ function refusalFallbackMessage(code: string | null): string {
   }
 }
 
-/**
- * What is actually left to do when `ocx stop` is the command that received the refusal.
- *
- * Every refusal `POST /api/stop` produces is written for an API client, so it recommends
- * `ocx stop` — which is the command already running when the CLI prints it. That is the
- * loop #4169 reports: the endpoint points at `ocx stop`, `ocx stop` repeats the endpoint,
- * and neither names the wrapper that is refusing. `ocx stop` has already asked the service
- * manager to stop by the time this is reached, so the remaining question is always what the
- * service manager is doing, and no branch may answer with the command that just failed.
- */
 export function refusalNextStep(code: string | null): string {
   switch (code) {
     case "respawnable_service":
@@ -270,15 +235,9 @@ export function refusalNextStep(code: string | null): string {
   }
 }
 
-/**
- * A proxy declined shutdown (HTTP 409). There is more than one reason it can say no — a
- * scheduler wrapper under another home, or the proxy being the installed service itself
- * (#4023) — so the server's own message is carried through rather than guessed at.
- *
- * The refusal's `code` travels on the error because the reporting caller has to act on the
- * cause, not re-parse prose: the message is the server's, and it recommends a command the
- * CLI has already run.
- */
+// A proxy declined shutdown (HTTP 409). There is more than one reason it can say no — a scheduler
+// wrapper under another home, or the proxy being the installed service itself — so the server's own
+// message is carried through rather than guessed at.
 export class ProxyOwnershipRefusedError extends Error {
   readonly code: string | null;
 

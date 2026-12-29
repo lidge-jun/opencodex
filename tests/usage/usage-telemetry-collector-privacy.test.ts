@@ -224,7 +224,6 @@ describe("telemetry collector small-cohort protection", () => {
         { day: dayOffset(1), providerKind: "openrouter", requests: 30, tokens: 3000 },
       ]);
       expect(s.providers).toEqual([{ providerKind: "openrouter", requests: 30, tokens: 3000 }]);
-      // Day A's lone claude-opus install is below the threshold on its own day and is not added.
       expect(s.models).toEqual([{ modelFamily: "claude-opus", requests: 20, tokens: 2000 }]);
       expect(s.versions).toEqual([{ version: "2.41.0", installs: 20, newInstalls: 0 }]);
     } finally {
@@ -358,7 +357,6 @@ describe("telemetry collector rate-limit key", () => {
       expect(await post(h, { "x-forwarded-for": "198.51.100.251" })).toBe(429);
       expect(await post(h, {})).toBe(429);
 
-      // With cf-connecting-ip present, x-forwarded-for does not change the key either.
       expect(await post(h, { "cf-connecting-ip": "192.0.2.1", "x-forwarded-for": "198.51.100.7" })).toBe(200);
       const bucketHour = formatBucketHour(NOW);
       const keyed = h.sqlite
@@ -387,7 +385,6 @@ describe("telemetry collector review round 2 regressions", () => {
         });
       }
       const s = await stats(h, "7d");
-      // 5 distinct installs, not 10: anthropic never reaches the threshold on that day.
       expect(s.dailyByProvider).toEqual([]);
       expect(s.providers).toEqual([]);
       expect(s.models).toEqual([]);

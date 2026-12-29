@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 
-export interface SelectMenuTriggerRect {
+interface SelectMenuTriggerRect {
   top: number;
   bottom: number;
   left: number;
@@ -9,7 +9,7 @@ export interface SelectMenuTriggerRect {
   height: number;
 }
 
-export interface SelectMenuStyleOptions {
+interface SelectMenuStyleOptions {
   align?: "left" | "right";
   placement?: "below" | "right";
   menuHeight?: number;

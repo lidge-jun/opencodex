@@ -290,7 +290,6 @@ function identityFromResult(result: WindowsPrincipalLookupResult): WindowsPrinci
   return Object.freeze({ sid: sid.toUpperCase(), name });
 }
 
-/** Read the effective-token identity only when an earlier lookup already cached it. */
 export function cachedCurrentWindowsIdentity(): WindowsPrincipalIdentity | null {
   return cachedIdentity;
 }

@@ -134,6 +134,11 @@ check(NativeTrayFormat.percentText(absent.value, display: absentProvider.display
       "A missing reading is never 100% left")
 check(NativeTrayFormat.percentDescription(absent.value, display: .remaining) == "Unavailable", "A missing remaining share is spoken as unavailable")
 check(quotasOnly.providers[0].display == .used, "Providers without a display keep the consumed share")
+let anthropicLeft = try decode(["providers": [["id": "anthropic", "label": "Anthropic Claude", "unavailable": false,
+    "quotaDisplay": "remaining", "accounts": [["id": "a", "label": "a", "active": true, "unavailable": false,
+        "windows": [["id": "5h:0", "label": "5-hour limit", "percent": 75.9, "resetAt": 1_900_000_000]]]]]]]).providers[0]
+check(anthropicLeft.display == .remaining && NativeTrayFormat.percentText(anthropicLeft.accounts[0].windows[0].value, display: anthropicLeft.display) == "25% left",
+      "Non-OpenAI providers with remaining display show percent left")
 let laterDisplay = try decode(["providers": [["id": "p", "label": "P", "unavailable": false, "accounts": [], "quotaDisplay": "later"]]])
 check(laterDisplay.providers[0].display == .used, "An unknown display reads as consumed")
 

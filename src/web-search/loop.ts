@@ -17,8 +17,9 @@ import { bridgeToResponsesSSE } from "../bridge";
 import { guardEmptyToolCatalogStream, type ClientToolCatalogRestriction } from "../lib/empty-tool-catalog";
 import { withIncompleteCharges } from "../usage/provider-cost";
 import { emptyCompletionRetryFailedEvent, mergeUsage } from "../server/responses/empty-completion-guard";
-import { analyzeTerminalTurn, browserAnswerMissingEvent, buildContinuationRequest, HostedBrowserTurn } from "../server/responses/terminal-guard";
-import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
+import { analyzeTerminalTurn, buildContinuationRequest, HostedBrowserTurn } from "../server/responses/terminal-guard";
+import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode } from "../server/responses/context-overflow";
+import { jsonError, LoopError, loopFailure } from "../server/responses/sidecar-loop-error";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, UNDECLARED_TOOL_CALL_ERROR_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
 import { runWebSearch, type SidecarOutcome, type SidecarOutcomeRecorder, type SidecarSettings } from "./executor";
 import { runAnthropicWebSearch } from "./anthropic-executor";
@@ -32,7 +33,7 @@ import { redactSecretString } from "../lib/redact";
 import { recordLocalFailureDetail, type FailureDetail } from "../server/request-log-failure-detail";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { formatClientRetryAfter } from "../lib/client-retry-after";
-import { REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { REPLAY_REFUSAL_MESSAGE, UPSTREAM_RESET_REPLAY_REFUSED_CODE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { isLocalOAuthPoolRefusal, localOAuthPoolRefusalEvent, localOAuthPoolRefusalResponse } from "../server/responses/core-errors";
@@ -340,40 +341,31 @@ function forcedAnswerRetryNudge(): OcxMessage {
   };
 }
 
-function jsonError(status: number, message: string, event?: Extract<AdapterEvent, { type: "error" }>): Response {
-  const retryable = event?.retryable === false || isReplayRefusalCode(event?.code) ? event?.retryable : undefined;
-  const response = new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null, ...(retryable !== undefined ? { retryable } : {}) } }), {
-    status,
-    headers: { "Content-Type": "application/json", ...(retryable !== undefined ? { "x-should-retry": String(retryable) } : {}) },
-  });
-  if (isReplayRefusalCode(event?.code)) markResponseNonReplayable(response);
-  return response;
-}
-
-/** Hard provider/parse failure inside an iteration. The eager first iteration converts it to a
- *  non-200 jsonError; later (already-streaming) iterations surface it as an in-stream error event. */
-class LoopError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly event?: Extract<AdapterEvent, { type: "error" }>,
-    readonly detail?: Pick<SidecarLoopFailure, "upstreamCode" | "nonReplayable" | "verifiedPlanRefusal"> & { retryAfter?: string },
-    /** A deadline this proxy enforced; logged as local failure detail, never as upstream evidence. */
-    readonly localFailure?: FailureDetail,
-  ) {
-    super(message);
-    this.name = "LoopError";
-  }
-}
-
 /** The response-header deadline verdict; the wire status and text are the pre-existing ones. */
 function headerDeadlineError(connectTimeoutMs: number): LoopError {
   return new LoopError(504, `Provider response-header timeout after ${connectTimeoutMs}ms during web-search`,
     undefined, undefined, { code: "header_timeout", value: connectTimeoutMs });
 }
 
-function loopFailure(e: LoopError): SidecarLoopFailure {
-  return { status: e.status, message: e.message, ...(e.event ? { event: e.event } : {}), ...e.detail };
+/** The in-stream error for a failure after the response has started. */
+function loopErrorEvent(e: unknown, deps: WebSearchLoopDeps): Extract<AdapterEvent, { type: "error" }> {
+  const localEvent = localOAuthPoolRefusalEvent(e, {
+    comboAttempt: deps.incomingMeta.comboAttempt,
+    logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
+  });
+  if (localEvent) return localEvent;
+  if (isTranslatorBudgetExceededError(e)) {
+    return { type: "error", status: 502, errorType: "upstream_error", code: e.code, message: "upstream translation buffer exceeded the safe limit" };
+  }
+  if (e instanceof SendBudgetExhaustedError) {
+    return { type: "error", status: 429, errorType: "rate_limit_error", code: e.code, message: e.message, retryable: false };
+  }
+  if (!(e instanceof LoopError)) return { type: "error", message: e instanceof Error ? e.message : String(e) };
+  // A later iteration's overflow ends the turn as the main path's terminal
+  // context_length_exceeded, so Codex compacts instead of resending (#7316).
+  return sidecarLoopTerminalEvent(loopFailure(e)) ?? e.event ?? (deps.thinkingRecovery
+    ? { type: "error", status: e.status, errorType: "upstream_error", message: e.message }
+    : { type: "error", message: e.message });
 }
 
 /**
@@ -575,8 +567,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   let completionRetries = 0;
   let terminalContinuations = 0;
   let pendingContinuationMessages: OcxMessage[] | undefined;
-  const browserTurn = deps.browserCompletionGuard && deps.adapter.name === "anthropic"
-    ? HostedBrowserTurn.forRequest(parsed) : undefined;
+  const browserTurn = new HostedBrowserTurn(parsed, deps.adapter.name, deps.browserCompletionGuard);
   // Every iteration re-sends the full context, but only the last one's terminal reaches the bridge.
   // Search-calling passes and the discarded empty forced answer are summed here and added to what
   // onUsage reports, so the request log meters what was actually sent. The client-facing terminal
@@ -645,7 +636,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   deps.configureModelSendAllowance?.((deps.adapter.hostedIterationSendLimit ?? RESET_RETRY_MAX_ATTEMPTS) * (
     HARD_CAP + Number(Boolean(deps.emptyCompletionRetry))
     + Number(deps.terminalContinuationGuard === true && deps.adapter.name === "openai-chat")
-    + Number(browserTurn !== undefined)
+    + Number(browserTurn.active)
     + (rateLimitRetryPolicy?.attempts ?? 0) + Number(Boolean(deps.thinkingRecovery))
   ));
 
@@ -1021,7 +1012,6 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   // the live window closes permanently at the first buffer-only event (see LIVE_STREAMABLE).
   const consumeIterationEvents = async function* (prepared: IterationResponse): AsyncGenerator<AdapterEvent, IterationSplit> {
     const events: AdapterEvent[] = [];
-    browserTurn?.beginIteration();
     let liveWindowOpen = deps.streamRoutedModelOutput === true;
     let streamedPassthroughCount = 0;
     let anthropicReplay: AnthropicReplaySnapshot | undefined;
@@ -1065,23 +1055,19 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
         // Tool events remain buffered below, so the decision to invoke the hosted sidecar is still
         // atomic and no search call can escape before its stream has validated successfully.
         else if (event.type === "text_delta" && event.phase === "commentary" && !event.anthropicThinkingSignature) { accountRefusalOutputStarted = true; yield event; }
-        else if (liveWindowOpen && LIVE_STREAMABLE.has(event.type)) {
-          // Live events are ALSO buffered: the scanner still needs them for thinking extraction
-          // and the forced-answer output check; only the terminal replay skips them (by count).
-          accountRefusalOutputStarted = true;
-          // The buffered copy stays as the provider sent it, so the count and the history still match.
-          if (browserTurn) yield* browserTurn.deliver([event], translatorBudget);
-          else yield event;
-          streamedPassthroughCount++;
-          events.push(event);
-        } else {
-          if (liveWindowOpen && browserTurn) yield* browserTurn.release();
-          liveWindowOpen = false;
+        else {
+          liveWindowOpen &&= LIVE_STREAMABLE.has(event.type);
+          if (liveWindowOpen) {
+            // Live events are ALSO buffered, as the provider sent them: the scanner still needs them for thinking
+            // extraction and the forced-answer output check; only the terminal replay skips them (by count).
+            accountRefusalOutputStarted = true;
+            streamedPassthroughCount++;
+            yield* browserTurn.deliver([event], translatorBudget);
+          } else yield* browserTurn.release();
           events.push(event);
         }
       }
     } catch (error) {
-      if (browserTurn) yield* browserTurn.release();
       if (isTranslatorBudgetExceededError(error) || error instanceof SendBudgetExhaustedError || isLocalOAuthPoolRefusal(error)) throw error;
       if (signal.aborted) throw new LoopError(499, "client closed request during web-search");
       if (error instanceof WebSearchAdapterEventError) {
@@ -1370,6 +1356,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             prepared = yield* prepareIterationEvents(forceAnswer);
           }
           // Raw-byte progress heartbeats reach the bridge; semantic events remain buffered.
+          browserTurn.beginIteration();
           const split = yield* consumeIterationEvents(prepared);
 
           // Loop (search + re-ask) ONLY when the model's actionable output is purely web_search. A real
@@ -1392,7 +1379,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             // Live-streamed leading events are exactly the first N passthrough entries. Only the
             // buffered tail is left to deliver, so nothing reaches the client twice.
             const buffered = split.passthrough.slice(split.streamedPassthroughCount);
-            const undelivered = browserTurn ? [...browserTurn.deliver(buffered, translatorBudget)] : buffered;
+            const undelivered = [...browserTurn.deliver(buffered, translatorBudget)];
             if (deps.emptyCompletionRetry && !forceAnswer && adapter.name === "openai-chat"
               && final?.type === "done" && !isTruncatedStopReason(final.stopReason)
               && !split.passthrough.some(event => event.type === "error" || event.type === "incomplete")
@@ -1409,18 +1396,12 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             const currentParsed = prepared.parsed;
             // Codex shows the Browser Use marker as commentary, so a turn that ends on it alone has
             // given the user nothing. Ask once more, with every search result still in the history.
-            if (browserTurn?.owesAnswer(final) && !signal.aborted && split.calls.length === 0
-              && !split.hasRealToolCall && !split.hasMalformedToolCall) {
+            if (browserTurn.owesAnswer(final) && !signal.aborted && split.calls.length === 0 && !split.hasMalformedToolCall) {
               takeUsage(terminalUsage(split.passthrough));
               yield* replay(undelivered.filter(event => event.type !== "done"));
-              const replayBlocked = isAutomaticReplayBlocked(prepared.response);
-              const request = replayBlocked ? undefined : browserTurn.askForAnswer({
-                ...currentParsed, context: { ...currentParsed.context, messages },
-              }, split.passthrough);
-              if (!request) throw new LoopError(502, browserAnswerMissingEvent().message,
-                { ...browserAnswerMissingEvent(), ...(replayBlocked ? { retryable: false } : {}) });
+              pendingContinuationMessages = browserTurn.askForAnswer(currentParsed, messages, split.passthrough,
+                isAutomaticReplayBlocked(prepared.response));
               terminalContinuations++;
-              pendingContinuationMessages = request;
               continue;
             }
             // Use the existing action/plan classifier and keep all hosted tool results.
@@ -1547,35 +1528,15 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           }
           if (split.calls.some(call => call.kind === "advisor")) yield { type: "assistant_boundary" };
         } catch (e) {
+          yield* browserTurn.release();
           recordLocalLoopFailure(e);
           takeUsage(e instanceof LoopError ? e.event?.usage : undefined);
-          const localEvent = localOAuthPoolRefusalEvent(e, {
-            comboAttempt: deps.incomingMeta.comboAttempt,
-            logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
-          });
-          const event: AdapterEvent = localEvent
-            ?? (isTranslatorBudgetExceededError(e)
-            ? {
-              type: "error",
-              status: 502,
-              errorType: "upstream_error",
-              code: e.code,
-              message: "upstream translation buffer exceeded the safe limit",
-            }
-            : e instanceof SendBudgetExhaustedError
-              ? { type: "error", status: 429, errorType: "rate_limit_error", code: e.code, message: e.message, retryable: false }
-            // A later iteration's overflow ends the turn as the main path's terminal
-            // context_length_exceeded, so Codex compacts instead of resending (#7316).
-            : (e instanceof LoopError ? sidecarLoopTerminalEvent(loopFailure(e)) : undefined)
-              ?? (e instanceof LoopError && e.event ? e.event
-              : e instanceof LoopError && deps.thinkingRecovery
-                ? { type: "error", status: e.status, errorType: "upstream_error", message: e.message }
-                : { type: "error", message: e instanceof Error ? e.message : String(e) }));
+          const event = loopErrorEvent(e, deps);
           // The bridge reports an error only if it carries usage. Settle exactly once: after a
           // terminal re-ask the failed terminal itself carries the sum (#8877), also when the
           // adapter's error brought its own reading, and the bridge reports it; otherwise the
           // hidden legs are reported here.
-          if (hiddenUsage && terminalContinuations > 0 && event.type === "error") {
+          if (hiddenUsage && terminalContinuations > 0) {
             yield { ...event, usage: withTerminalUsageMetadata(hiddenUsage, event.usage ?? errorUsage) };
             return;
           }

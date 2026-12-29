@@ -69,7 +69,6 @@ async function run(
   deniedModels: string[],
   options: {
     permittedStatus?: number;
-    /** Adds these entries to the live config during the permitted member's send. */
     denyAfterSend?: string[];
     targets?: Array<{ provider: string; model: string }>;
   } = {},
@@ -172,8 +171,6 @@ test("a denied member beside a cooling permitted member reports the outage, not 
 });
 
 test("an all-denied ladder echoes the caller's label, not the rewritten combo selector", async () => {
-  // A compaction override rewrites the body to `combo/plans` while the client's own selector
-  // survives only in `clientModelLabel`. The refusal must name what the caller sent.
   const config: OcxConfig = {
     port: 10100,
     defaultProvider: "openai",

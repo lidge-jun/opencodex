@@ -14,12 +14,6 @@ interface ThemeSwitchProps {
   onChange: (mode: ThemeMode) => void;
 }
 
-/**
- * One-button theme switch for the sidebar foot, sized like the GitHub row's orbs it sits with.
- * A click steps light → dark → system. The icon shows the current mode, and because a single
- * button hides what comes next, its accessible name and tooltip spell out both the current mode
- * and the one a click switches to.
- */
 export function ThemeSwitch({ theme, onChange }: ThemeSwitchProps) {
   const t = useT();
   const index = Math.max(0, MODES.findIndex(entry => entry.mode === theme));

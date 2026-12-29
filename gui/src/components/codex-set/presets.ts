@@ -1,31 +1,6 @@
 import type { TKey } from "../../i18n/en";
 
-/**
- * Shipped presets.
- *
- * Every body here is OUR text. The source material cannot be shipped as-is:
- * `02_cc_prompt.md` is a Korean analysis document ABOUT Claude Code's prompt
- * rather than the prompt, `02_gr_prompt.md` mixes OSS findings with a
- * binary-analysis appendix and carries unresolved `${{ tools.by_kind.* }}`
- * placeholders, and Grok Build's real templates open with "You are Grok" and
- * rely on render-time expansion only MiniJinja performs.
- *
- * So each preset distills behavioral INTENT into harness-neutral wording and
- * carries a provenance line naming its source as an adaptation. No verbatim
- * third-party prompt enters this repository, which also keeps the licensing
- * question from ever arising.
- *
- * Every body is a behavioral instruction. None names a tool, claims an identity,
- * or describes the environment - which is what makes them safe to append, and
- * exactly the constraint the linter enforces. A preset that tripped its own
- * linter would be worse than shipping none, so a test lints all of them.
- *
- * Bodies stay English. They are instructions to a model, not UI copy, and a
- * mistranslated behavioral directive is a functional defect. The Korean-replies
- * preset is the exception that proves it: its body is English text instructing
- * Korean output.
- */
-export interface Preset {
+interface Preset {
   id: string;
   nameKey: TKey;
   descriptionKey: TKey;

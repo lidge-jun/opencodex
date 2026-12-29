@@ -34,7 +34,6 @@ export function preserveLongQuotaShortUsage(quota: StoredAccountQuota | null, no
   return quota.shortPercent;
 }
 
-/** Return a stable shortlist; leave the final usage tie-break to the shared picker. */
 export function preserveLongQuotaCandidates(
   ids: readonly string[], quotaFor: (id: string) => StoredAccountQuota | null, now: number,
 ): string[] {

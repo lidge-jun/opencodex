@@ -2,6 +2,7 @@
 // `quota_exhausted`, `unavailable`, `error`) for `Grok Build (ACP)` (`grok-acp`).
 import { getConfigDir } from "../../config/paths";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
+import { usedPercentFromFraction } from "../../providers/quota-unified/types";
 import type { OcxProviderConfig } from "../../types";
 import { ACP_AUTH_REQUIRED } from "../acp-core/framing";
 import {
@@ -160,9 +161,7 @@ export function classifyGrokAcpError(
   if (!input) return "protocol";
   const raw = flattenDetailRaw(input);
   const dataStatus = extractStructuredHttpStatus(input.data);
-  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) {
-    return "protocol";
-  }
+  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) return "protocol";
   const text = raw.replaceAll("proxy authentication", "");
   if (NOT_ELIGIBLE_MARKERS.some(marker => text.includes(marker))) {
     return "not_eligible";
@@ -289,7 +288,7 @@ export function parseGrokUsageOutput(rawInput: string | unknown, nowMs = Date.no
     const limitCents = parseCents(billingConfig.monthlyLimit);
     const usedCents = parseCents(billingConfig.used);
     if (limitCents !== undefined && usedCents !== undefined && limitCents > 0) {
-      const usedPercent = clampPercent((usedCents / limitCents) * 100);
+      const usedPercent = clampPercent((usedCents * 100) / limitCents);
       if (usedPercent === undefined) return null;
       const resetAtMs = parseResetAtMs(billingConfig.billingPeriodEnd);
       const remainingFraction = Math.max(0, Math.min(1, 1 - usedPercent / 100));
@@ -362,7 +361,7 @@ export function parseGrokUsageOutput(rawInput: string | unknown, nowMs = Date.no
       buckets.push({ id, window, remainingFraction, ...(resetAtMs !== undefined ? { resetAtMs } : {}) });
       customWindows.push({
         label: window === "weekly" ? `${name} (Weekly)` : window === "monthly" ? `${name} (Monthly)` : name,
-        percent: (1 - remainingFraction) * 100,
+        percent: usedPercentFromFraction(remainingFraction),
         ...(resetAtMs !== undefined ? { resetAt: resetAtMs } : {}),
       });
     }

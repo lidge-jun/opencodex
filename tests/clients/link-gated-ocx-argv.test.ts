@@ -225,8 +225,6 @@ describe("Windows scripts", () => {
   });
 
   test("the longest valid Home version fits the Windows plan probe", () => {
-    // It overflowed before the payload was packed 14 bits per character (#8359); the named error is covered in
-    // link-windows-gated-served.test.ts with an argument that cannot fit.
     const version = "1.0.0-a" + createHash("sha512").update("x").digest("hex").slice(0, 120);
     expect(version.length).toBeLessThanOrEqual(128);
     expect(remoteUpdatePlanArgv(version, "windows")[5]!.length).toBeLessThanOrEqual(POWERSHELL_ENCODED_MAX);

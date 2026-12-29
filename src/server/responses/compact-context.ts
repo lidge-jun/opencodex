@@ -1,11 +1,3 @@
-/**
- * Credential refresh for one `/v1/responses/compact` request.
- *
- * `compact.ts` still owns routing and dispatch. This file owns the 401 refresh
- * of a native main grant and of an ordinary pool credential, and the alternate
- * pool context selected after that refresh. The two 401 contracts stay together
- * so they cannot drift.
- */
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
 import { capturePoolQuotaWriter } from "../../codex/account-store";
 import { formatErrorResponse } from "../../bridge";
@@ -135,12 +127,7 @@ export async function refreshPoolCompactContext(args: {
   authCtx: CodexAuthContext & { kind: "pool" };
   provider: OcxProviderConfig;
   codexAccountMode?: CodexAccountMode;
-  /**
-   * Public selector for the account this refresh is for, when the request carried one. The
-   * caller has it and this function does not, because compact takes no `RouteResult` — which
-   * is the whole reason the refusal here used to be less specific than the one core returns
-   * for the identical failure.
-   */
+  /** Public selector for the account this refresh is for, when the request carried one. */
   codexAccountNamespace?: string;
   /** The reading of the 401, taken when it arrived. */
   rejection?: Pool401;
@@ -214,16 +201,6 @@ export async function refreshPoolCompactContext(args: {
 }
 
 
-
-/**
- * Resolve one eligible pool account other than `excludeAccountId`, and build everything
- * the alternate send needs. Returns null when no alternate exists or construction fails,
- * in which case the caller keeps the first account's rejection intact.
- *
- * Mirrors the auth resolution the native compact branch already does for the first
- * account, so the alternate is built the same way rather than through a second,
- * divergent path.
- */
 export async function resolveAlternateCompactContext(args: {
   req: Request;
   config: OcxConfig;

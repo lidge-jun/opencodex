@@ -46,7 +46,6 @@ export function sourceText(lines: readonly SourceLine[]): string {
 
 const assignmentKeyToken = /^[ \t]*([A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')[ \t]*=/;
 
-/** Decode only a single key token, without parsing unrelated values or dotted paths. */
 export function rootAssignmentKey(text: string): string | null {
   const match = assignmentKeyToken.exec(text);
   if (!match) return null;
@@ -83,16 +82,11 @@ export function sourceAssignment(lines: readonly SourceLine[], start: number, li
   } catch { return null; }
 }
 
-/** Validate complete syntax for removal/capture without requiring a JavaScript value. */
 export function sourceAssignmentSpan(lines: readonly SourceLine[], start: number, limit = lines.length): AssignmentSpan | null {
   const decoded = sourceAssignment(lines, start, limit);
   if (decoded) return decoded;
   const span = lexicalAssignmentSpan(lines, start, limit);
   if (!span) return null;
-  // Bun rejects valid TOML integers outside the JS safe-integer range, as scalars and
-  // inside arrays or inline tables alike. Validate a copy in which each such integer that
-  // fits signed 64 bits reads `0`; the parser stays responsible for every other piece of
-  // grammar, and the returned span keeps the original bytes untouched.
   const masked = maskWideIntegers(span.text);
   if (masked === null) return null;
   try {

@@ -60,8 +60,6 @@ function constraints(certPem: string): { critical: boolean; dnsNames: string[]; 
 
 const ALL_IPS = ["00".repeat(8), "00".repeat(32)];
 
-// ── acceptsPickerAuthority trust-boundary fixtures ─────────────────────────────
-//
 // Adversarial profiles are built by splicing real extension items out of certificates the
 // production mint issues and re-minting them on a fresh self-signed authority, so every forged
 // certificate still parses and verifies.
@@ -105,7 +103,6 @@ function testTlv(tag: number, body: Buffer): Buffer {
   return Buffer.concat([Buffer.from(head), body]);
 }
 
-/** Re-encode an Extension SEQUENCE without its critical BOOLEAN (the non-critical form). */
 function asNonCritical(extension: Buffer): Buffer {
   const fields = rawTlvs(der(extension, 0).body).filter(field => der(field, 0).tag !== 0x01);
   return testTlv(0x30, Buffer.concat(fields));
@@ -131,7 +128,6 @@ test("acceptsPickerAuthority rejects relaxed name-constraint profiles", () => {
   expect(acceptsPickerAuthority(createCertificateAuthority({
     commonName: PICKER_CA_COMMON_NAME, permittedDnsNames: [PICKER_HOST, "example.com"],
   }).certPem)).toBe(false);
-  // Without the all-IP exclusion the address-space name form stays unconstrained.
   expect(acceptsPickerAuthority(createCertificateAuthority({
     commonName: PICKER_CA_COMMON_NAME, permittedDnsNames: [PICKER_HOST], excludeAllIpAddresses: false,
   }).certPem)).toBe(false);
@@ -152,10 +148,8 @@ test("acceptsPickerAuthority rejects leaf privileges or loosened CA bits on a pi
   // The spoofed-listener shape: right CN, right critical claude.ai constraint, plus leaf extras.
   expect(acceptsPickerAuthority(forgeAuthority([bc, keyUsage, ski, nc, mintedExtension(leaf.certPem, OID_SUBJECT_ALT_NAME)]))).toBe(false);
   expect(acceptsPickerAuthority(forgeAuthority([bc, keyUsage, ski, nc, mintedExtension(leaf.certPem, OID_EXTENDED_KEY_USAGE)]))).toBe(false);
-  // Leaf-shaped key usage (digitalSignature) or a CA:FALSE constraint are not the profile.
   expect(acceptsPickerAuthority(forgeAuthority([bc, mintedExtension(leaf.certPem, OID_KEY_USAGE), ski, nc]))).toBe(false);
   expect(acceptsPickerAuthority(forgeAuthority([mintedExtension(leaf.certPem, OID_BASIC_CONSTRAINTS), keyUsage, ski, nc]))).toBe(false);
-  // Dropping a required extension or duplicating one also breaks the profile.
   expect(acceptsPickerAuthority(forgeAuthority([bc, keyUsage, nc]))).toBe(false);
   expect(acceptsPickerAuthority(forgeAuthority([bc, keyUsage, ski, nc, nc]))).toBe(false);
 });
@@ -224,7 +218,6 @@ async function ipHandshake(caPem: string, pair: { certPem: string; keyPem: strin
 test("TLS rejects an IP-address leaf issued by the picker root", async () => {
   const ipLeaf = (ca: Parameters<typeof issueServerLeaf>[0]) => issueServerLeaf(ca, PICKER_CA_COMMON_NAME, ["127.0.0.1"]);
   expect(new X509Certificate(ipLeaf(createLocalInterceptCa()).certPem).subjectAltName).toBe("IP Address:127.0.0.1");
-  // Control: the same leaf shape verifies under an unconstrained root.
   const unconstrained = createCertificateAuthority({ commonName: PICKER_CA_COMMON_NAME });
   expect(await ipHandshake(unconstrained.certPem, ipLeaf(unconstrained))).toBe(true);
   const ca = ensurePickerCa(tempDir());

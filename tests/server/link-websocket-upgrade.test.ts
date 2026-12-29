@@ -202,7 +202,6 @@ describe("link Responses WebSocket switched off (characterization)", () => {
     const wire = await client(port);
     const { nonce, head } = await wire.challenge(identityA);
     expect(head.status).toBe(204);
-    // Today's 204: the proof and the Home's features (#8594), and no WebSocket state pair.
     expect([...head.headers.keys()].filter(name => name.startsWith("x-opencodex-")).sort()).toEqual(["x-opencodex-link-home-features", "x-opencodex-link-proof"]);
     const answer = await wire.upgrade({ nonce, bearer: KEY_A });
     expect(answer.status).toBe(404);
@@ -514,7 +513,6 @@ describe("a link create reaches the pipeline once (#8600)", () => {
       expect(read).not.toHaveBeenCalled();
       local.close();
     } finally { read.mockRestore(); }
-    // Both turns reached the upstream with their own input.
     expect(JSON.stringify(upstreamRequests)).toContain("from the link");
     expect(JSON.stringify(upstreamRequests)).toContain("from the local socket");
   });

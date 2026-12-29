@@ -15,14 +15,6 @@ import {
 import { isDeclaredReasoningEffort } from "../../src/reasoning-effort";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
-/**
- * Synthetic Fast selectors (devlog 260904_external_fast_wire/010).
- *
- * Each test drives one conditional and asserts the observable effect rather than that a
- * table contains a value. Several exist because an earlier draft failed them: the
- * known-id-as-routable-base design published `gpt-5.6-sol--fast` and then refused to parse
- * it, and a suffix-shape composite guard suppressed rows this feature itself publishes.
- */
 
 const OFF = { fastRows: false } as Pick<OcxConfig, "fastRows">;
 const ON = { fastRows: true } as Pick<OcxConfig, "fastRows">;
@@ -68,7 +60,6 @@ describe("fast-row grammar", () => {
   });
 
   test("an exact known id beats the synthetic grammar", () => {
-    // An operator who really named a model `foo--fast` keeps it.
     const known = new Set(["foo--fast"]);
     expect(parseFastRowId("foo--fast", ON, known, new Set(["foo"]))).toBeNull();
     expect(expandFastRow({ id: "foo" }, true, ON, known)).toEqual([{ id: "foo" }]);
@@ -83,8 +74,6 @@ describe("fast-row grammar", () => {
   });
 
   test("a base that itself ends in an effort marker still parses", () => {
-    // The discarded suffix-shape composite guard failed this: it saw `--high` before
-    // `--fast` and suppressed a row this feature publishes.
     expect(parseFastRowId("a--high--fast", ON, new Set(), new Set(["a--high"])))
       .toEqual({ baseId: "a--high" });
   });
@@ -100,8 +89,6 @@ describe("fast-row eligibility", () => {
   });
 
   test("an adapter without the wire does not publish", () => {
-    // No declared wire: the anthropic adapter has no default FastWire (its fast lane is the
-    // declared anthropic-speed wire, never an inherited service_tier), so nothing publishes.
     expect(fastRowEligible(
       provider({ adapter: "anthropic", supportsServiceTier: true }),
       "m",
@@ -125,9 +112,6 @@ describe("fast-row eligibility", () => {
 
 describe("fast-row routable bases", () => {
   test("bare natives are routable even with no declared models list", () => {
-    // The regression that killed the known-id-based draft: bare natives route by family
-    // pattern, so they appear in no models list, and requiring known-id membership would
-    // publish `gpt-5.6-sol--fast` and then refuse to parse it.
     const config = configWith({ openai: provider({ authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" }) });
     const bases = fastRowBases(config);
     expect(bases("gpt-5.6-sol")).toBe(true);
@@ -145,8 +129,6 @@ describe("fast-row routable bases", () => {
 
 describe("grammar interference", () => {
   test("`fast` is not a declared effort, so the two grammars do not collide", () => {
-    // This is what lets both grammars share the `--` separator. Without it, the composition
-    // is an assumption rather than a fact.
     expect(isDeclaredReasoningEffort("fast")).toBe(false);
     expect(parseEffortRowId("x--fast", { cursorEffortRows: true })).toBeNull();
   });
@@ -164,17 +146,12 @@ describe("grammar interference", () => {
 
 describe("parseSyntheticRowId", () => {
   test("with fastRows off it delegates, preserving shipped effort-row behaviour", () => {
-    // Delegation to the SAME shipped function, not a reimplementation: an install that never
-    // enables this feature must observe no change. An earlier draft rebuilt the logic inline
-    // and regressed both the early return and the nested-marker case below.
     const config = configWith({ fixture: provider({ models: ["x"] }) }, {
       fastRows: false,
       cursorEffortRows: true,
     });
     expect(parseSyntheticRowId("x--high", config).effortRow).toEqual({ baseId: "x", effort: "high" });
     expect(parseSyntheticRowId("x", config)).toEqual({ fastRow: null, effortRow: null });
-    // With fastRows OFF the nested-marker rule must not apply, or a cursorEffortRows user
-    // loses a row they get today.
     expect(parseSyntheticRowId("x--fast--high", config).effortRow)
       .toEqual({ baseId: "x--fast", effort: "high" });
   });
@@ -211,8 +188,6 @@ describe("parseFastOnlyRowId", () => {
   test("resolves a fast selector for a surface that never parsed an effort row", () => {
     const config = configWith({ fixture: provider({ models: ["x"] }) }, { cursorEffortRows: true });
     expect(parseFastOnlyRowId(config, () => "x--fast")).toEqual({ baseId: "x" });
-    // An effort row is NOT resolved here: count_tokens and compact never parsed one, so they
-    // must not start.
     expect(parseFastOnlyRowId(config, () => "x--high")).toBeNull();
   });
 
@@ -260,20 +235,13 @@ describe("publication and parsing agree", () => {
 
 describe("routable bases do not depend on the live-model cache", () => {
   test("a cached-only model leaving the cache does not break its fast selector", () => {
-    // The review blocker. An earlier version seeded the set from knownEffortRowIds, whose
-    // getStaleCached half made membership time-dependent: the selector stopped parsing after
-    // cache churn while routeModel still served the base through the default provider. The
-    // asymmetry is the defect, so this drives the real cache rather than swapping config.
     const config = configWith({ fixture: provider({ models: ["declared"] }) });
     setCached("fixture", [{ provider: "fixture", id: "live-only" } as never]);
     const withCache = fastRowBases(config);
     clearModelCache("fixture");
     const withoutCache = fastRowBases(config);
-    // A declared model is recognized either way, and cache churn changes nothing at all.
     expect(withCache("declared")).toBe(true);
     expect(withoutCache("declared")).toBe(true);
-    // And the live-only model is recognized both before and after churn: it is namespaced
-    // under an enabled provider, which is structural rather than cache-derived.
     expect(withCache("fixture/live-only")).toBe(true);
     expect(withoutCache("fixture/live-only")).toBe(true);
   });
@@ -304,8 +272,6 @@ describe("routable bases do not depend on the live-model cache", () => {
 });
 describe("delegation is the shipped function, not a lookalike", () => {
   test("with fastRows off the wrapper matches parseRequestEffortRowId exactly", () => {
-    // Compared against the real function across a selector table: an inline reimplementation
-    // producing the same few answers would pass a hand-written expectation but fail here.
     const config = configWith({ fixture: provider({ models: ["x", "x--fast"] }) }, {
       fastRows: false,
       cursorEffortRows: true,
@@ -318,10 +284,6 @@ describe("delegation is the shipped function, not a lookalike", () => {
 });
 describe("live-discovered publication is recognized", () => {
   test("a live-only model published under its provider namespace parses back", () => {
-    // The review blocker: listings publish goModels and retainModels, which appear in NO
-    // config. A config-only Set missed them, so wp2 would have published
-    // `fixture/live-only--fast` that no ingress could resolve. Structural namespace
-    // recognition covers it without reading the cache.
     const config = configWith({ fixture: provider({ models: ["declared"], supportsServiceTier: true }) });
     const bases = fastRowBases(config);
     const published = expandFastRow({ id: "fixture/live-only" }, true, config)
@@ -349,17 +311,12 @@ describe("live-discovered publication is recognized", () => {
   });
 
   test("a bare unknown id is refused", () => {
-    // No namespace to vouch for it, and not a declared or native id.
     const config = configWith({ fixture: provider({ models: ["m"] }) });
     expect(fastRowBases(config)("whatever")).toBe(false);
   });
 });
 describe("review findings from PR #3457", () => {
   test("a real live model ending in the marker is never re-interpreted after cache eviction", () => {
-    // Codex P2: the exact-id guard protects `provider/foo--fast` only while the discovery
-    // cache still holds it. After eviction that guard goes quiet, and structural namespace
-    // recognition would still accept `provider/foo` - silently routing a DIFFERENT model
-    // than the client selected. Refusing the strip is the safe side.
     const config = configWith({ fixture: provider({ models: ["declared"] }) });
     const bases = fastRowBases(config);
     expect(bases("fixture/anything")).toBe(true);
@@ -375,10 +332,7 @@ describe("review findings from PR #3457", () => {
     let decoded = 0;
     const rows = parseSyntheticRowId("claude-ocx-fixture--m", config, () => { decoded += 1; return "fixture/m"; });
     expect(rows).toEqual({ fastRow: null, effortRow: null });
-    // The thunk runs once to obtain the selector; what must NOT happen is the inventory scan,
-    // which is observable through the effort grammar staying inert.
     expect(decoded).toBe(1);
-    // And a genuine fast selector still resolves on the same config.
     expect(parseSyntheticRowId("x", config, () => "m--fast").fastRow).toEqual({ baseId: "m" });
   });
 });

@@ -1,8 +1,3 @@
-/**
- * Mistral Vibe over ACP (#9569): the adapter drives a fake `vibe-acp` (tests/fixtures/vibe-acp) through
- * a real child process, so the scoped environment, the private workspace, permission denial,
- * cancellation and the fixed error wording are observed on an actual process boundary.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -247,7 +247,7 @@ export async function fetchXaiQuota(provider: string, context: { accessToken: st
     const limitCents = centsValue(config.monthlyLimit);
     const usedCents = centsValue(config.used);
     if (limitCents === undefined || usedCents === undefined || limitCents <= 0) return null;
-    const percent = normalizePercent((usedCents / limitCents) * 100);
+    const percent = normalizePercent((usedCents * 100) / limitCents);
     if (percent === undefined) return null;
     return report(provider, "xai:grok-billing", {
       monthlyPercent: percent,

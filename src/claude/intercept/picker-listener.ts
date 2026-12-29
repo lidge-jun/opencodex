@@ -78,10 +78,6 @@ type RelayResponse = ServerResponse | Http2ServerResponse;
 const METHOD_TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const ORIGIN_FORM_TARGET = /^\/[\x21-\x7e]*$/;
 
-/**
- * HTTP/2 carries method and path as header values, which Bun accepts more loosely than an
- * HTTP/1.1 request line can express. Only a method token and an origin-form target relay.
- */
 export function isRelayableH2Target(method: string | undefined, path: string | undefined): boolean {
   return method !== undefined && path !== undefined && METHOD_TOKEN.test(method) && ORIGIN_FORM_TARGET.test(path);
 }
@@ -228,10 +224,6 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
         }
       }
     };
-    // An HTTP/1.1 reply sent while the upload is unfinished advertises Connection: close. Bun 1.4.3
-    // ends such a response with socket.destroySoon() before our finish listeners run, which resets
-    // the splice before the reply reaches the client; keep it a graceful FIN that discards input.
-    // Only that closing socket is changed, and destroy() stays available for errors and shutdown.
     const closesUnfinishedUpload = () => !h2 && uploading && !req.complete;
     const keepClosingReplyIntact = () => {
       const socket = req.socket;
@@ -534,7 +526,6 @@ export async function startPickerListener(options: PickerListenerOptions): Promi
       inner.once("connect", () => {
         inner.setNoDelay(true);
         client.setNoDelay(true);
-        // Every byte read during the peek (ClientHello and anything coalesced after it), once.
         inner.write(head);
         client.pipe(inner);
         inner.pipe(client);

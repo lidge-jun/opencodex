@@ -36,9 +36,6 @@ import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
 import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
 import { deriveSendBudgetScope } from "./combo-send-budget-scope";
-// The wrapper this PR extracted used to export `deriveSendBudgetScope` from this module;
-// the re-export keeps every existing named import of it working while internal calls
-// read the extracted implementation (#9163 review: preserve public exports).
 export { deriveSendBudgetScope } from "./combo-send-budget-scope";
 import { comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
 export { COMBO_TARGET_BASE_SENDS, comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
@@ -218,11 +215,8 @@ export async function executeComboResponses(
       },
     }, target);
   };
-  // Every image probe and the child it admits plan with these request-start sidecar settings.
   const comboVisionSidecar = { settings: admissionSnapshot.vision };
   const liveConfig = advisorPlanRootConfig(config);
-  // Resolve against the original request once; every bridge candidate receives the same trusted
-  // result after its provisional Authorization is removed, including an explicitly keyless result.
   const replayPrincipal = options.replayPrincipal
     ?? { clientPrincipalId: resolveContextPrincipal(req, config, options.admission) };
   // The caller's model scope, resolved once from the request options. A capability-authenticated
@@ -617,7 +611,6 @@ export async function executeComboResponses(
     if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
-  // The route identity the lane recorded for a quota-only pin, checked again when its child sends.
   const pinnedRouteIdentity = toolLoopPin && combo.quotaOnlyFallback
     ? recallComboTargetForLane(config, toolLoopLane, comboId)?.routeIdentity : undefined;
   let pick = toolLoopPin ?? await pickWithWait({
@@ -672,7 +665,6 @@ export async function executeComboResponses(
   }
 
   if (!pick) {
-    // Every enabled candidate skipped as unrepresentable: the ingress refusal, with no send.
     const protocolRefusal = protocolLanes?.refusal();
     if (protocolRefusal) return protocolRefusal;
     if (onlyReplayIncompatibleTargetsRemain()) return targetIncompatibleResponse();
@@ -690,10 +682,6 @@ export async function executeComboResponses(
       ? clientCancelledResponse()
       : comboUnavailable(comboId, undefined, comboExclusion(config, comboId, targetEligible, initialNow, quotaExhausted));
   }
-  // OCX-11: an ordered failover combo that starts on a later target than its first one, for any
-  // reason (cooling down, provider disabled, cached quota spent, ineligible for this request),
-  // makes a proactive hop, so the fallback policy decides before anything is sent. Both ends are
-  // the resolved destinations, after provider aliases and blockedModelRedirects.
   const primaryTarget = combo.targets[0];
   // A continuation keeps the model that issued its tool calls, as its lane recorded it when that turn completed,
   // even when the target can no longer be selected or its selector now resolves elsewhere. Override routes never
@@ -862,7 +850,6 @@ export async function executeComboResponses(
     }) : undefined;
     let selectionUnavailable = false;
     if ((!pinReuse?.decision || pick.cooldownReprobeTargets || awaitedPinEffort) && !options.abortSignal?.aborted) {
-      // Record the paid decision before anything below can refuse or throw.
       recordDecision(failedPinEffortDecision ?? decision);
       // The decided choices were admitted against the request-start snapshot. Recheck only what
       // can change their spend: availability (cooldowns, reprobe reservations), live consent and
@@ -986,10 +973,6 @@ export async function executeComboResponses(
   // target sent nothing, so an exhausted ladder must not be reported as a provider rejection.
   let localAdmissionRefusals: string[] | undefined = [];
   let toolChoiceRefusalsOnly: boolean | undefined, localRefusalsOnly = true;
-  // The first quota/rate-limit refusal of the ladder. A fallback that then refuses its own
-  // credential or plan (401/403, or a 400 the ladder hopped past) says nothing about why the
-  // request failed: the primary target ran out. Returning that fallback refusal told clients
-  // "OpenAI account pool has no usable account credential" while every Claude account was spent.
   let quotaFailure: Response | undefined;
   let quotaFailedChildLog: RequestLogContext | undefined;
   let contextFailure: { response: Response; childLog: RequestLogContext } | undefined;
@@ -1087,8 +1070,6 @@ export async function executeComboResponses(
       targetRoute = null;
       bindingUnavailable = true;
     }
-    // Every child send rechecks live metered consent and the key's current scope; a member that
-    // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();
     const scopeAllowed = targetRoute !== null && routeAllowedByScope(dispatchScope, targetRoute);
     let paidSource: RouteResult | undefined;
@@ -1138,8 +1119,6 @@ export async function executeComboResponses(
         pendingHopCommit = proactive?.commit;
       }
     }
-    // Selection-free hard-lock preflight grants no hop. Enforce this actual first destination
-    // against the locked source, after aliases and redirects resolve.
     if (firstComboTarget && options.mainHardLockFallbackOverride) {
       const hop = guardFallbackHop(config, {
         site: "combo",
@@ -1194,10 +1173,6 @@ export async function executeComboResponses(
     const targetSendBudget = comboSendScope
       ? comboTargetSendBudget(comboSendScope, combo.targets.length - 1 - comboTargetsDispatched)
       : options.sendBudget;
-    // Every target prepays one send. Only its child may consume that booking; later targets
-    // remain bounded by the shared total, transition ledger and per-target holdback.
-    // `countedExternally` is required: the child charges its own physical sends against this
-    // booking through the exact permit, and charging here as well would halve the cap.
     const hopDecision = comboSendScope?.reserveDispatch({
       sendClass: firstComboTarget ? "initial" : "combo-failover",
       targetKey: `${pick.target.provider}/${pick.target.model}`,
@@ -1427,10 +1402,6 @@ export async function executeComboResponses(
         pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers, combo.jevQuotaPacing === true,
       );
       nativeChildDispatched = nativeChild !== undefined;
-      // The child still waits on preparation and provider pacing, so its physical send checks the
-      // key's live scope and paid consent again. The live Combo rule, target and destination row count as
-      // well as the admitted ones, so a target marked paid, a quota-only rule turned on or a destination that
-      // became a paid API during the wait needs consent.
       const admittedTarget = pick.target;
       const pinnedSend = pinnedRouteIdentity !== undefined && pick === toolLoopPin;
       // A pinned continuation must reach the target that issued its calls: the route this attempt planned and the
@@ -1448,7 +1419,6 @@ export async function executeComboResponses(
         );
         if (jevSendRefusal) return jevSendRefusal;
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
-        // The model lock also covers the model the bridge child settled on.
         if (preservedModel !== undefined && childRoute.route !== undefined && childRoute.route.modelId !== preservedModel) {
           return comboModelChangeRefused();
         }
@@ -1928,16 +1898,6 @@ export async function executeComboResponses(
         cooldownReprobeTargets: carriedReprobe ? Object.entries(carriedReprobe) : undefined,
         now: failureNow,
       });
-      // A single-target combo with waitForCooldownMs has no alternate target to fail over to,
-      // but can recover if it waits for its brief cooldown. The initial attempt accumulated into
-      // pick.attempted, so the first pickWithWait above excluded it. retryAfterCooldown below is
-      // the same selector with `exclude` deliberately dropped, so the single cooled target
-      // becomes eligible again once its cooldown expires.
-      // Termination is double-guarded:
-      // 1) comboSendScope?.reserveDispatch refuses a second failover hop via comboExecutionBudgetPolicy
-      //    (maxAlternateTargetSends: 1 for a single declared target).
-      // 2) comboTargetsDispatched <= 1 bounds it locally so the retry never loops or waits unnecessarily
-      //    even if sendBudget scope is absent.
       if (
         !pick
         && combo.targets.length === 1
@@ -1969,7 +1929,6 @@ export async function executeComboResponses(
           continue;
         }
       }
-      // Waiting or recovery may have observed cancellation after the check above.
       if (options.abortSignal?.aborted) return clientCancelledResponse();
       if (visionRejectedTargets.size > 0 && !omittingImages) {
         if (combo.onUnservable !== "reject") {

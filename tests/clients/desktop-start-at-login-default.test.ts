@@ -71,7 +71,6 @@ describe("start at login default", () => {
     const claim = body.indexOf("fs::write(&claimed");
     expect(enable).toBeGreaterThan(-1);
     expect(claim).toBeGreaterThan(enable);
-    // It never turns the setting on or off; it only rewrites an entry that is already there.
     expect(body).toContain("Ok(true) =>");
     expect(body).not.toContain("autolaunch().disable()");
   });

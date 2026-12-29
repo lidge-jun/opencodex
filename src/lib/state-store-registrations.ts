@@ -97,7 +97,6 @@ export function setLiveStateStoreConfig(config: OcxConfig): void {
   configureResponseStatePersistence(resolveResponseStatePersistence(config.responseStatePersistence));
   bindCodexWsIncrementalConfig(config);
   bindWorkflowBudgetConfig(config);
-  // Bind the persisted refusal policy on startup; live Settings writes also update it.
   setReplayRefusalRetryable(config.replayRefusalRetryable === true);
   notifyLiveConfigObservers(config);
 }

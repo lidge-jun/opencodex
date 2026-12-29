@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { buildResponseJSON } from "../../src/bridge";
 import { handleResponses } from "../../src/server/responses";
+import { guardTerminalEventStream } from "../../src/server/responses/terminal-guard";
 import type { RequestLogContext } from "../../src/server/request-log";
-import type { OcxConfig } from "../../src/types";
+import type { AdapterEvent, OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
 // The hosted search and image loops deliver Anthropic turns themselves, so the Browser Use marker
@@ -299,4 +300,47 @@ test("a buffered JSON response keeps the sources for the message after the marke
     .filter(item => item.type === "message").map(item => item.content[0]!.annotations.map(source => source.url));
   expect(sources({ keepSources: true })).toEqual([[], [url]]);
   expect(sources({})).toEqual([[url], []]);
+});
+
+// The direct path applies the same rules in its own guard, seen here event by event.
+const delta = (text: string): AdapterEvent => ({ type: "text_delta", text });
+const done: AdapterEvent = { type: "done", stopReason: "end_turn" };
+const head = delta(marker.slice(0, 9));
+const reasoning: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
+const guarded = (source: () => AsyncGenerator<AdapterEvent>) => guardTerminalEventStream({
+  parsed: { modelId: "claude", stream: true, options: {}, context: { messages: [
+    { role: "user", content: "Which price is shown?", timestamp: 1 },
+    { role: "toolResult", toolCallId: "call_1", toolName: "mcp__cua_repl__js", content: "ok", isError: false, timestamp: 2 },
+  ] } },
+  adapterName: "anthropic", firstEvents: source(),
+  continuation: () => { throw new Error("no continuation expected"); },
+});
+
+test("reasoning inside a possible marker leaves the sources to the text after it, if any", async () => {
+  const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
+  const visible = (events: AdapterEvent[]) => events.filter(event => event.type !== "heartbeat" && (event.type !== "text_delta" || event.text));
+  const output = async (events: AdapterEvent[]) => visible(await Array.fromAsync(guarded(async function* () { yield* events; })));
+  const rest = delta(marker.slice(9));
+  expect(await output([head, ...reasoning, rest, delta(answer), done])).toEqual([head, boundary, ...reasoning, rest, boundary, delta(answer), done]);
+  const tool: AdapterEvent = { type: "tool_call_start", name: "exec_command", id: "call_2" };
+  for (const end of [[done], [delta(""), done], [{ ...done, stopReason: "max_tokens" }], [tool, { type: "tool_call_end" }, done], []] as AdapterEvent[][]) {
+    expect(await output([head, ...reasoning, ...end])).toEqual(visible([head, ...reasoning, ...end]));
+  }
+  // Long reasoning is not held back until the turn ends, be it many parts or a few large ones.
+  for (const [length, thinking] of [[1_100, "Hm."], [3, "x".repeat(40_000)]] as const) {
+    const long = Array.from({ length }, (): AdapterEvent => ({ type: "thinking_delta", thinking }));
+    expect(await output([head, ...long, done])).toEqual([head, boundary, ...long, done]);
+  }
+});
+
+test("reasoning that waits for more text shows the provider is alive and survives a failed read", async () => {
+  const failure = new Error("source read failed");
+  const source = async function* () { try { yield head; yield* reasoning; } finally { throw failure; } };
+  const output: AdapterEvent[] = [];
+  await expect((async () => { for await (const event of guarded(source)) output.push(event); })()).rejects.toBe(failure);
+  expect(output).toEqual([head, { type: "heartbeat" }, { type: "heartbeat" }, ...reasoning]);
+  // A client that leaves meanwhile still learns that the source could not be closed.
+  const left = guarded(source);
+  for (let i = 0; i < 2; i++) await left.next();
+  await expect(left.return(undefined)).rejects.toBe(failure);
 });

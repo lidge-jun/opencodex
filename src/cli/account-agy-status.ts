@@ -1,4 +1,5 @@
 /** `ocx account agy status` and `list`: quota, strategy, accounts in use and cooldowns of the running proxy. */
+import { remainingPercentFromFraction } from "../providers/quota-unified/types";
 import { apiError, apiJson, LINK_HOME_BASE, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
 import { formatColumns, isoTime } from "./account-table";
 import type { AccountUsageReporter } from "./account-usage";
@@ -24,9 +25,11 @@ const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value)
 function quotaText(value: unknown): string {
   if (!record(value)) return "-";
   const groups = rows(value.groups).map(group => {
-    const windows = rows(group.buckets).filter(bucket => typeof bucket.remainingFraction === "number").map(bucket => {
+    const windows = rows(group.buckets).flatMap(bucket => {
+      const left = typeof bucket.remainingFraction === "number" ? remainingPercentFromFraction(bucket.remainingFraction) : null;
+      if (left === null) return [];
       const reset = isoTime(bucket.resetAt);
-      return `${String(bucket.window)} ${Math.round((bucket.remainingFraction as number) * 100)}% left${reset === "-" ? "" : ` (resets ${reset})`}`;
+      return [`${String(bucket.window)} ${left}% left${reset === "-" ? "" : ` (resets ${reset})`}`];
     });
     return windows.length > 0 ? `${String(group.name)}: ${windows.join(", ")}` : "";
   }).filter(Boolean);

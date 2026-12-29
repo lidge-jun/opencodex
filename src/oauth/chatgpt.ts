@@ -6,11 +6,6 @@ import { generatePKCE } from "./pkce";
 import { classifyChatgptRefreshFailure } from "../codex/chatgpt-refresh-failure";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 
-/**
- * Per-fetch deadline for ChatGPT auth endpoint calls. The deviceauth grant got the
- * same bound in #3898 after one stuck TCP connection held the login slot for the
- * whole grant; a hung refresh would pin the refresh intent lock indefinitely.
- */
 export const CHATGPT_FETCH_TIMEOUT_MS = 30_000;
 
 /** Non-HTTP failures retain no caller reason, upstream error, or cause. */
@@ -27,7 +22,6 @@ export class ChatGptTokenRequestError extends Error {
 const CHATGPT_ERROR_BODY_MAX_BYTES = 16 * 1024;
 const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 
-/** One deadline covers headers and body; every settled call detaches its caller. */
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
@@ -111,10 +105,6 @@ function chatGptTokenError(status: number, body: string, label: string): ChatGpt
   );
 }
 
-/**
- * The client and token decoding live in a leaf shared with the device grant.
- * Re-exported so existing import sites keep their public helper surface.
- */
 export { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken, decodeJwtPayload, extractAccountId, extractEmail };
 const CLIENT_ID = CHATGPT_CLIENT_ID;
 const AUTH_URL = "https://auth.openai.com/oauth/authorize";
@@ -181,10 +171,6 @@ export function inspectChatGptDomainClaim(token: string): ChatGptDomainClaim {
   return accountId ? { kind: "valid", accountId } : { kind: "invalid" };
 }
 
-/**
- * The workspace a token names, or undefined when it names none or names two. This is the only claim
- * that may be paired with the token in a `ChatGPT-Account-Id` header or bound to a stored account.
- */
 export function explicitChatGptAccountId(token: string | undefined): string | undefined {
   const claim = token ? inspectChatGptDomainClaim(token) : undefined;
   return claim?.kind === "valid" ? claim.accountId : undefined;
@@ -257,11 +243,6 @@ export class ChatGPTOAuthFlow extends OAuthCallbackFlow {
   }
 }
 
-/**
- * How the user proves identity. `browser` runs the localhost:1455 callback flow;
- * `device` runs the deviceauth grant, which needs no local browser or listener
- * and is the only workable path on a headless or remote hub (#3366).
- */
 export type ChatGPTLoginFlow = "browser" | "device";
 
 export async function loginChatGPT(

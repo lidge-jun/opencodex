@@ -271,12 +271,11 @@ function buildResponseJSONWithBudget(
     // A quoted memory-citation tag is escaped for the Codex client only (citation-markers.ts).
     const stripped = stripCitationMarkers(currentTextStr);
     const text = options?.escapeMemoryCitationTags === false ? stripped : escapeMemoryCitationMentions(stripped);
-    const sources = keepSources ? [] : pendingWebSources;
+    const sources = keepSources ? [] : pendingWebSources.splice(0);
     const sourceBytes = sources.reduce((sum, source) => sum + bytesOf(JSON.stringify(source)), 0);
     const annotations = sources.map(s => ({
       type: "url_citation", url: s.url, title: s.title || s.url, start_index: 0, end_index: 0,
     }));
-    if (!keepSources) pendingWebSources = [];
     const item = {
       type: "message", id: `msg_${uuid()}`, role: "assistant", status: "completed",
       content: [{ type: "output_text", text, annotations }],

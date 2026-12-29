@@ -493,7 +493,6 @@ describe("request metrics aggregation", () => {
     expect(helpLines).toHaveLength(metricNames.size);
     expect(typeLines).toHaveLength(metricNames.size);
     expect(new Set(typeLines.map(line => line.split(" ")[2]))).toEqual(metricNames);
-    // Each name appears exactly once in each group, which is what deterministic grouping means.
     expect(helpLines.length).toBeGreaterThan(REQUEST_METRICS_PROTOCOLS.length);
     expect(sampleValue(output, 'opencodex_request_duration_seconds_bucket{protocol="responses",result="completed",le="+Inf"}'))
       .toBe(sampleValue(output, 'opencodex_request_duration_seconds_count{protocol="responses",result="completed"}'));

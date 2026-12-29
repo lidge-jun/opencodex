@@ -13,7 +13,6 @@ import { preparePrivateSqliteDatabase } from "../../lib/private-sqlite-path";
 import { isCredentialGrant } from "./grant";
 import { preparePrivateDirectory } from "./private-directory";
 
-/** One limit for the lease and the locks of older versions together. */
 export const CREDENTIAL_LEASE_WAIT_MS = 60_000;
 const POLL_MIN_MS = 25;
 const POLL_MAX_MS = 100;

@@ -1,13 +1,3 @@
-/**
- * GET / PUT /api/advisor/settings — the advisor sidecar's management surface.
- *
- * GET answers the RESOLVED settings (defaults applied, sources marked) plus availability, so the
- * GUI/CLI show real runtime state rather than stored fields. PUT is a strict partial patch:
- * unknown keys and wrong types are refused, values are validated against the same resolver the
- * runtime reads, and the patch persists through the locked config writer with the snapshot-
- * restore discipline used by PATCH /api/protocols/settings — a refused or failed write never
- * leaves the live config serving a state the file does not hold.
- */
 import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { activateAdvisor } from "../../lib/advisor-activation";
 import { jsonResponse } from "../auth-cors";
@@ -105,9 +95,6 @@ export function parseAdvisorSettingsPatch(body: unknown): ParsedPatch {
     patch.enabled = body.enabled;
   }
   if (body.model !== undefined) {
-    // An empty or whitespace-only value is the supported "clear the model" state, not an error:
-    // the resolver defaults to an empty model and `advisorRunnable` requires a non-blank one. The
-    // only structural rules are the string type and the trimmed length bound.
     if (typeof body.model !== "string" || body.model.trim().length > 200) {
       return {
         ok: false,

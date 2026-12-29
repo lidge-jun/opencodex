@@ -10,27 +10,11 @@ import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
 import { createAcpSessionPool, type AcpChildProcess, type AcpSpawnFn } from "../../src/adapters/acp-core";
 import {
-  CURSOR_ACP_MIGRATION_METADATA,
-  GROK_ACP_ACCOUNT_TYPE,
-  GROK_ACP_BIN_ENV,
-  GROK_ACP_PROVIDER_ID,
-  GROK_FOUR_WAY_PROVIDERS,
-  classifyGrokAcpError,
-  classifyGrokUsageFailure,
-  clearGrokVersionCacheForTests,
-  createGrokAcpAdapter,
-  grokAcpNetworkEnv,
-  grokAcpProbeEnv,
-  grokInitializeRefusal,
-  grokProfileStore,
-  launchForGrokProfile,
-  parseGrokUsageOutput,
-  parseGrokVersion,
-  prepareGrokProfileDir,
-  probeGrokAcpQuota,
-  probeGrokVersion,
-  resolveGrokBinary,
-  signedInGrokProfile,
+  CURSOR_ACP_MIGRATION_METADATA, GROK_ACP_ACCOUNT_TYPE, GROK_ACP_BIN_ENV, GROK_ACP_PROVIDER_ID,
+  GROK_FOUR_WAY_PROVIDERS, classifyGrokAcpError, classifyGrokUsageFailure, clearGrokVersionCacheForTests,
+  createGrokAcpAdapter, grokAcpNetworkEnv, grokAcpProbeEnv, grokInitializeRefusal, grokProfileStore,
+  launchForGrokProfile, parseGrokUsageOutput, parseGrokVersion, prepareGrokProfileDir,
+  probeGrokAcpQuota, probeGrokVersion, resolveGrokBinary, signedInGrokProfile,
 } from "../../src/adapters/grok-acp";
 
 const tempDirs: string[] = [];
@@ -277,7 +261,14 @@ describe("grok-acp error classification and quota probe", () => {
     expect(monthly?.quota.monthlyPercent).toBe(25);
     expect(monthly?.quota.creditsUsd?.remaining).toBe(15);
 
-    // Must reject model-turn responses (`num_turns > 0`).
+    for (const [usedCents, expectedPct, expectedRem] of [[2900, 29, 71], [5800, 58, 42]] as const) {
+      const scaled = parseGrokUsageOutput(JSON.stringify({
+        config: { monthlyLimit: 10000, used: usedCents, billingPeriodEnd: "2027-01-01T00:00:00Z" },
+      }));
+      expect(scaled?.quota.monthlyPercent).toBe(expectedPct);
+      expect(scaled?.quota.creditsUsd?.remaining).toBe(expectedRem);
+    }
+
     expect(parseGrokUsageOutput(JSON.stringify({
       num_turns: 1,
       config: { creditUsagePercent: 10, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY" } },

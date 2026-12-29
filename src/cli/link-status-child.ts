@@ -6,6 +6,7 @@ import {
   type ChildAcpQuotaStatus,
 } from "../link/child-quota-advert";
 import { terminalSafeText } from "../lib/terminal-safe-text";
+import { remainingPercentFromFraction } from "../providers/quota-unified/types";
 
 /** What the Child reports about its Codex app-servers (wp8); known fields only, each optional. */
 export interface LinkChildCodexView {
@@ -156,10 +157,9 @@ const QUOTA_STATUS_TEXT: Record<Exclude<LinkChildQuotaView["status"], "ok">, str
   unknown: "state unknown to this ocx version",
 };
 
-/** The dashboard's rule (gui/src/quota/unified-model.ts): the used share is rounded down, and from 99.5% used nothing is left. */
+/** Matches the dashboard's remaining-percent rule: floor consumed share, with <= 0.5% remaining as 0%. */
 function percentLeft(fraction: number): string {
-  const used = Math.round((1 - fraction) * 1e8) / 1e6;
-  return `${used >= 99.5 ? 0 : 100 - Math.floor(used)}%`;
+  return `${remainingPercentFromFraction(fraction) ?? 0}%`;
 }
 
 function agePhrase(ageMs: number): string {

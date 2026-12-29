@@ -1,36 +1,10 @@
-/**
- * Declared inventory of every reachable management route.
- *
- * DECLARED, not harvested. A grep cannot see this surface: some routes are registered
- * through a regex, an `endsWith`, a `pathname.slice`, a prefix decode, a path constant, or a
- * negated `pathname !== "…"` guard, and two of those are live routes whose only textual
- * trace is the negated form. For `GET /api/storage` an equality scan finds solely the dead
- * shadowed copy in `logs-usage-routes.ts` and never the live one.
- *
- * This module is pure DATA and must stay that way. It is imported by
- * `src/server/management-api.ts`, which `tests/lab/core-lab-boundary.test.ts` protects: a user
- * with one provider and no Lab must execute no Lab code. Route paths are strings, so
- * declaring `/api/lab/status` here creates no module edge. Never import a handler, and
- * never import anything from `src/lab/`. The `module` field names the owning file as text
- * for exactly this reason.
- *
- * Reconciliation lives in `tests/server/management-route-registry.test.ts`, which resolves
- * `(method, path)` pairs from source and fails loudly on a route whose method it cannot
- * determine. Adding a route without declaring it here fails that test.
- */
-
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
-/**
- * Why a route has no CLI verb. Every value is a claim about the route that a reviewer
- * can check, not a way to quiet the parity test.
- */
 export type ExemptionReason =
   /** Invalidates dashboard state; the CLI reads the underlying resource directly. */
   | "gui-invalidation"
   /** Requires a dashboard browser session. Includes the user-consent star boundary. */
   | "session-only"
-  /** Opens a browser view; data operations remain independently CLI-addressable. */
   | "browser-navigation"
   /** Always answers a fixed refusal, such as 405 or a retired workflow's 403; there is nothing to drive. */
   | "disabled"
@@ -44,10 +18,6 @@ export type ExemptionReason =
   | "scrape-target"
   /** Older clients use this alias; the current CLI drives its declared replacement. */
   | "compatibility-alias"
-  /**
-   * An interactive-only preview that lacks a supported terminal confirmation workflow.
-   * Named CLI preview/commit workflows are operational capabilities, not this exemption.
-   */
   | "interactive-preview"
   /** Unreachable in the live dispatch order; delete rather than expose. */
   | "dead"
@@ -69,7 +39,6 @@ export interface RouteExemption {
   readonly why: string;
   /** Work-phase that owes the verb. Required for `deferred-verb`. */
   readonly owner?: string;
-  /** Tracked doc naming the route. Required for `deferred-verb`. */
   readonly ownerDoc?: string;
 }
 
@@ -88,13 +57,10 @@ export interface ManagementRoute {
   /** Owning source file, repo-relative without the `src/` prefix or `.ts` suffix. */
   readonly module: string;
   readonly mutates: boolean;
-  /** Set when the route is not recoverable from an equality scan of its own file. */
   readonly mechanism?: NonLiteralMechanism;
   readonly exempt?: RouteExemption;
 }
 
-
-/** Every reachable management route. */
 export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
   // server/management-api
   { method: "GET", path: "/api/stop", module: "server/management-api", mutates: false },

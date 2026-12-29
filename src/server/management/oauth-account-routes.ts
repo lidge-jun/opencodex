@@ -106,15 +106,8 @@ import type { ManagementContext } from "./context";
 import { readManagementJsonBodyOr, readManagementJsonFields } from "./body";
 import { codexAccountNamespaceProviderCollisionError } from "../../codex/account-namespace-match";
 
-/**
- * Provider ids that share the Devin cloud-direct client, and therefore share its
- * process-memory caches.
- *
- * `devin-cli` is a deprecated alias for the merged `devin` provider, but a
- * config row the startup migration has not rekeyed yet can still arrive here —
- * and its logout/removal must clear the same caches, because both ids hand the
- * same api_key to the same client and one cache serves both.
- */
+// Provider ids that share the Devin cloud-direct client, and therefore share its process-memory
+// caches.
 function isDevinCloudDirectProvider(provider: string): boolean {
   return provider === "devin" || provider === "devin-cli";
 }
@@ -141,17 +134,6 @@ async function clearDevinCloudDirectCaches(): Promise<void> {
 }
 import { ACCOUNT_IMPORT_DEADLINE_MS, ACCOUNT_IMPORT_MAX_REQUEST_BYTES } from "../../oauth/account-import";
 import { readBoundedJsonRequestBody } from "../request-decompress";
-
-// ACCOUNT_IMPORT_DEADLINE_MS is the shared CLI/server import window. Individual
-// provider requests keep their own shorter timeouts; this is only the server-side
-// backstop for the admitted batch. A disconnected request aborts immediately
-// through req.signal below.
-
-/**
- * Parses a bounded JSON object body, or null. Malformed JSON is swallowed; an
- * oversized body still throws so the management dispatcher can return 413.
- * a malformed body, which used to surface as a 500 from the key routes.
- */
 
 function canStartManagementOAuth(provider: string, ctx: ManagementContext): boolean {
   return provider !== "meta-muse" || hasHumanDashboardSession(ctx);
@@ -300,18 +282,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
           reconcileLiveStateStores();
         },
       });
-      // Open the browser server-side (the proxy runs on the user's machine) — the GUI's
-      // window.open is popup-blocked because it runs after an await, not a direct click.
-      //
-      // The operator can decline, which is the only way to finish a login in a
-      // browser profile other than the OS default, or on a different machine
-      // than the proxy. Declining changes nothing else: the URL is still
-      // returned below and every login surface renders it with a copy button.
-      //
-      // The launch outcome is returned rather than discarded, the same contract the Codex
-      // account login already keeps: a login whose browser never opened otherwise reads as one
-      // that did, and the dashboard can only say so if it is told. `openUrl` answers within its
-      // short settle window and never rejects.
+      // Open the browser server-side (the proxy runs on the user's machine) — the GUI's window.open
+      // is popup-blocked because it runs after an await, not a direct click.
       const { shouldOpenBrowserForLogin } = await import("../../oauth/open-browser-choice");
       let browserLaunch: "started" | "failed" | "skipped" = "skipped";
       if (authUrl && !deviceCode && shouldOpenBrowserForLogin(body.openBrowser, config)) {
@@ -464,11 +436,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     clearGatherRoutedModelsInflight();
     // Drop cached/last-good quota rows tied to the removed credential.
     clearQuotaCachesAfterAccountMutation(provider, true);
-    // The cached user_jwt's payload contains the api_key, and the catalog is
-    // keyed by that key. Without this they outlive the credential in process
-    // memory until the JWT's own ~24 minute expiry. `devin-cli` is a deprecated
-    // alias whose unmigrated rows share the one cache, so gating on `devin`
-    // alone left a CLI-imported key's JWT resident after its own logout.
     if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
     return jsonResponse({ success: true });
   }
@@ -611,7 +578,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     const { clearModelCache } = await import("../../codex/model-cache");
     const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
     clearModelCache(provider);
-    // A shared-login row (kimi-responses) caches its roster under its own name.
     for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
     clearGatherRoutedModelsInflight();
     clearQuotaCachesAfterAccountMutation(provider, false);
@@ -719,7 +685,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     });
   }
 
-  // All four pool kinds share the read and partial-write contract.
   if (url.pathname === "/api/pool/settings" && (req.method === "GET" || req.method === "PUT")) {
     const {
       poolSettingsCapability, parseGenericPoolStrategy, parseGenericAutoSwitchThreshold, parseGenericStickyLimit, parseKiroAccountCap,
@@ -755,7 +720,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       if (parsed === null) return jsonResponse({ error: "cacheAffinity must be one of: auto, session, turn, off" }, 400);
       cacheAffinity = parsed;
     }
-    // Validate the strategy for this pool kind before any write.
     let strategy: string | null | undefined;
     if (fields.strategy !== undefined) {
       if ((kind === "api-key" || kind === "generic") && fields.strategy === null) {

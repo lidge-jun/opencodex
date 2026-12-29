@@ -94,7 +94,6 @@ export function rewriteCliCatalogBody(kind: CliCatalogKind, text: string, models
   } catch { return null; }
 }
 
-/** Read at most `cap` bytes; null (and the stream cancelled) once the body would exceed it. */
 async function readCapped(body: ReadableStream<Uint8Array>, cap: number): Promise<Uint8Array<ArrayBuffer> | null> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];

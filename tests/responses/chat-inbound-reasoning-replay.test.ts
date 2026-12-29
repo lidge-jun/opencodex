@@ -1,18 +1,3 @@
-/**
- * Audit F6 (2026-09-14): the translated Chat path dropped an assistant turn's
- * `reasoning_content`/`reasoning_details` and never carried the sampling penalties.
- *
- * Both are asymmetries rather than missing features. The outbound direction already
- * reconstructs reasoning for `preserveReasoningContentModels`
- * (src/adapters/openai-chat.ts), so a client replaying a turn sends it back and the
- * proxy threw it away. And `presence_penalty`/`frequency_penalty` are accepted by
- * responsesRequestSchema, parsed into options, and written back to the wire by the
- * openai-chat adapter — only this first link was missing.
- *
- * Safety boundary asserted here: a synthesized reasoning item carries representable
- * plaintext only. No signature, encrypted payload or provider item id is forged, and
- * the Anthropic adapter's signature filter rejects anything this path could produce.
- */
 import { describe, expect, test } from "bun:test";
 import { chatCompletionsToResponsesBody } from "../../src/chat/inbound";
 import { sanitizeReasoningInputContent } from "../../src/adapters/openai-responses";
@@ -42,10 +27,6 @@ describe("F6 assistant reasoning survives translation", () => {
     expect(out[idx + 1]).toMatchObject({ type: "message", role: "assistant" });
   });
 
-  // Regression: a Pi/Aside chat replay reached a Responses backend as
-  // `{ type: "reasoning", content: [...] }` with no `summary`, and the upstream refused the
-  // whole request with `Missing required parameter: 'input[2].summary'`. The field is optional
-  // in responsesRequestSchema, so only the live call failed.
   test("the synthesized reasoning item carries the summary the Responses API requires", () => {
     const item = items(body([USER, { role: "assistant", content: "a", reasoning_content: "prior analysis" }]))
       .find(i => i.type === "reasoning")!;

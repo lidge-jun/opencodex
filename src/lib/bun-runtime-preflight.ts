@@ -146,11 +146,6 @@ export function assertSelectedRuntimeWritable(
   else probeChild(runtime, path, nonce, deps.spawnSync ?? spawnSync, foreignDesktop ? { ...process.env, BUN_BE_BUN: "1" } : undefined);
 }
 
-/**
- * Admit a service selection. A Desktop runtime the preflight refuses is replaced by the package
- * runtime frozen beside it, which is admitted in turn; nothing else is discovered. Every other
- * refusal propagates unchanged.
- */
 export function admitServiceRuntime(
   runtime: DurableBunRuntime,
   configDir: string,

@@ -47,10 +47,6 @@ function runScript(
   };
 }
 
-/**
- * Run a catalog sync the way a provider deletion really reaches it: through config.json on disk.
- * The catalog refuses to drop a provider's rows unless the file agrees the provider is gone (#6529).
- */
 function syncWithSavedConfig(
   codexHome: string,
   opencodexHome: string,
@@ -123,7 +119,6 @@ function ocxAuthoredEntry(slug: string, priority: number): Record<string, unknow
   };
 }
 
-/** Legacy generated shape (June–July 2026): provider name, not the full slug. */
 function ocxLegacyAuthoredEntry(slug: string, priority: number): Record<string, unknown> {
   const provider = slug.slice(0, slug.indexOf("/"));
   return {
@@ -173,8 +168,6 @@ describe("Codex catalog sync hardening", () => {
 
     const slugs = (JSON.parse(readFileSync(catalogPath, "utf8")).models as Array<{ slug: string }>).map(m => m.slug);
     expect(slugs).toContain("gpt-5.5");
-    // Retired from NATIVE_OPENAI_MODELS. A pinned upstream snapshot row is not catalog
-    // membership, so these drop with the other unsupported gpt-/codex- natives.
     expect(slugs).not.toContain("gpt-5.4");
     expect(slugs).not.toContain("gpt-5.4-mini");
     expect(slugs).not.toContain("gpt-5.3-codex-spark");
@@ -256,10 +249,6 @@ describe("Codex catalog sync hardening", () => {
       expect(passes).toHaveLength(2);
       expect(passes[0]!.written).toBe(true);
       expect(passes[1]!.catalog).toEqual(passes[0]!.catalog);
-      // The first pass rewrites both files; the second reproduces byte-identical content,
-      // so the cache no-op guard skips it and must report that honestly. This is the same
-      // no-op the catalog half already asserts above, and it is what keeps the startup
-      // stale-app-server warning from firing on a start where nothing changed.
       expect(passes[0]!.invalidated).toBe(true);
       expect(passes[1]!.invalidated).toBe(false);
       for (const pass of passes) {
@@ -881,7 +870,6 @@ describe("Codex catalog sync hardening", () => {
       opencodex_catalog_kind?: string;
     }>;
     expect(rows.find(row => row.slug === "gpt-5.5")?.visibility).toBe("hide");
-    // Generated rows recover from stale bare visibility, but still honor explicit native disables.
     expect(rows.find(row => row.slug === "team/gpt-5.5")).toMatchObject({
       visibility: "hide",
       opencodex_catalog_kind: "account-selector-v1",
@@ -947,21 +935,6 @@ describe("Codex catalog sync hardening", () => {
     expect(slugs).not.toContain("opencode-go/hy3-preview");
   });
 
-  /*
-   * #759. A provider advertised `input_modalities: [..., "video"]`, which Codex parses as a
-   * closed text|image|audio enum, so it rejected the ENTIRE catalog file: plugins, apps and
-   * MCP servers all went to zero over one model's metadata, with only "Unable to load apps"
-   * on screen.
-   *
-   * The provider-side filter and the ensureStrictCatalogFields normalization cover entry
-   * construction, and unit tests already pin those. This covers the case those miss: a
-   * poisoned row ALREADY on disk, which sync deliberately preserves when no provider is
-   * configured and must repair on the way back out.
-   *
-   * The model must survive. Asserting only "no video in the output" would pass just as
-   * happily if sync dropped the row instead of cleaning it, which would quietly delete a
-   * provider model and call it a fix.
-   */
   test("a poisoned routed row already on disk is repaired, not dropped, by the next sync", () => {
     const catalogPath = join(codexHome, "catalog.json");
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "catalog.json"\n', "utf8");
@@ -997,12 +970,6 @@ describe("Codex catalog sync hardening", () => {
     expect(outOfEnum).toEqual([]);
   });
 
-  /*
-   * #855. Deleting a provider must remove the rows OpenCodex generated for it
-   * on the next sync. Rows authored by foreign tooling (Cursor, user edits)
-   * stay preserved — the ownership signature in the generated description is
-   * what separates the two.
-   */
   test("drops OpenCodex-authored rows of a deleted provider, keeps foreign rows", () => {
     const catalogPath = join(codexHome, "catalog.json");
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "catalog.json"\n', "utf8");
@@ -1128,7 +1095,6 @@ describe("Codex catalog sync hardening", () => {
     expect(slugs).not.toContain("future-grok/legacy-model");
     expect(slugs).toContain("cursor/composer-2.5");
 
-    // Empty-gather branch: re-seed the legacy ghost and gather nothing.
     writeFileSync(catalogPath, JSON.stringify({
       models: [
         nativeEntry("gpt-5.5", 0),
@@ -1177,7 +1143,6 @@ describe("Codex catalog sync hardening", () => {
     expect(slugs).not.toContain("vendor/fast");
     expect(slugs).toContain("cursor/composer-2.5");
 
-    // Empty-gather branch: physical combo present but gathers zero rows.
     seed();
     const empty = syncWithSavedConfig(codexHome, opencodexHome, {
       providers: {
@@ -1465,12 +1430,6 @@ describe("Codex catalog sync hardening", () => {
   }, 15_000);
 
   test("an identical cache resync leaves models_cache untouched, so the startup stale warning stays quiet", () => {
-    // `refreshCodexModelCatalog` reports `invalidateCodexModelsCache`'s return value as
-    // `cacheSynced`, and `handleStart` ORs that into the stale-app-server warning. The
-    // catalog got this no-op rule in #1459/#1460, but the models cache kept rewriting
-    // identical bytes and returning true on every `ocx start`, so the warning announced
-    // "Disk catalog/cache were updated" and told the operator their Codex model list might
-    // be stale on a start where nothing on disk had changed.
     const catalogPath = join(codexHome, "catalog.json");
     const cachePath = join(codexHome, "models_cache.json");
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "catalog.json"\n', "utf8");
@@ -1606,7 +1565,6 @@ describe("Codex catalog sync hardening", () => {
     // Not vacuous: a truly byte-identical resync is still skipped, so this test
     // fails if the no-op guard is deleted rather than corrected.
     expect(out.identicalResyncSkipped).toBe(true);
-    // The correction: differing bytes are rewritten and the malformed byte is gone.
     expect(out.corruptedRewritten).toBe(true);
     expect(out.bytesRepaired).toBe(true);
     expect(out.malformedAfterRepair).toBe(0);

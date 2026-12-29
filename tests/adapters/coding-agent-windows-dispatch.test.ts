@@ -15,9 +15,6 @@ import { createClaudeCliAdapter } from "../../src/adapters/claude-cli/adapter";
 import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-// #7518: the official Qoder CN installer puts entry\qodercn.cmd (a PowerShell dispatcher) and
-// bin\qoderclicn\qoderclicn.exe on PATH. The dispatcher drops empty argv entries, so
-// --setting-sources "" swallowed --max-turns and every turn failed.
 const VENDOR_DISPATCHER = '@echo off\r\npowershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0qodercn-dispatcher.ps1" -- %*\r\n';
 const NPM_CMD_SHIM = [
   "@ECHO off", "GOTO start", ":find_dp0", "SET dp0=%~dp0", "EXIT /b", ":start", "SETLOCAL", "CALL :find_dp0", "",

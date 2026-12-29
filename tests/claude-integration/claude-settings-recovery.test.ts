@@ -236,14 +236,12 @@ test.skipIf(process.platform === "win32")("settings.json linked elsewhere meanwh
   await waiting;
   expect(apply()).toMatchObject({ ok: false, reason: "busy" });
   releaseWriterLockSync(taken.lock);
-  // Right before the write itself.
   rmSync(settings);
   symlinkSync(first, settings);
   const restore = setClaudeSettingsPersistForTests((path, content, hooks) => { relink(); atomicWriteFile(path, content, undefined, hooks); });
   try { expect(apply()).toMatchObject({ ok: false, reason: "busy" }); } finally { restore(); }
   expect(files.map(file => readFileSync(file, "utf8"))).toEqual(["{}", "{}"]);
   for (const file of files) expect(readdirSync(join(file, ".."))).toEqual(["settings.json"]);
-  // Control: with nothing else going on the file it is linked to now is written.
   expect(apply()).toMatchObject({ ok: true, changed: true });
   expect(readFileSync(first, "utf8")).toBe("{}");
   expect(readFileSync(second, "utf8")).toContain("HTTPS_PROXY");
@@ -259,7 +257,6 @@ test.skipIf(process.platform === "win32")("two config directories that link to o
   die("apply", "after-settings");
   expect([claudeSettingsChangeInterrupted(dir), claudeSettingsChangeInterrupted(other)]).toEqual([true, true]);
   expect(existsSync(receipt())).toBe(false);
-  // The writer in the other directory finishes it before it changes anything itself.
   expect(applyClaudeInterceptSettings(target(10300), other)).toMatchObject({ ok: true });
   expect([claudeSettingsChangeInterrupted(dir), claudeSettingsChangeInterrupted(other)]).toEqual([false, false]);
   expect(existsSync(receipt())).toBe(true);

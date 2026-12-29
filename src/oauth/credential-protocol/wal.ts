@@ -23,11 +23,9 @@ export interface CredentialRecordTarget {
   loginId?: string;
   /** credentialGeneration() for auth.json, the record generation for codex-accounts.json. */
   baseGen: string | number;
-  /** The token that the account holds itself, if the one that was sent came from its vendor CLI. */
   heldGrant?: string;
   /** Hash of the upstream account. A later login of the same one can take the result, also after a logout. */
   identity?: string;
-  /** The account already asked for a new login when the token was sent. */
   marked?: true;
 }
 
@@ -37,9 +35,7 @@ export interface CredentialRecordNext {
   expires: number;
   /** Another request is needed before the credential can be used. */
   partial: boolean;
-  /** The account that the token belongs to was not checked yet. No row gets it; the next refresh checks it and goes on. */
   unverified?: true;
-  /** The provider ended the session with this answer. The account gets the token and asks for a login (auth.json only). */
   needsLogin?: true;
   /** Values the provider stores next to the tokens. */
   extra?: Record<string, unknown>;
@@ -137,7 +133,6 @@ export function readCredentialRecord(grant: string, home = getConfigDir()): Cred
   return parse(grant, bytes);
 }
 
-/** Every record of the home, unreadable ones included. */
 export function listCredentialRecords(home = getConfigDir()): Exclude<CredentialRecordRead, { kind: "absent" }>[] {
   let names: string[];
   try { names = readdirSync(credentialRecordDirectory(home)); }
@@ -164,10 +159,6 @@ function writeDurably(record: CredentialRecord, home: string): void {
   flushPathToDisk(path);
 }
 
-/**
- * Record an exchange before its token is sent. The caller holds the lease of the grant. When this
- * throws, nothing may be sent, and the record that could not be made durable is gone again.
- */
 export function createCredentialRecord(record: CredentialRecord, home = getConfigDir()): void {
   if (readCredentialRecord(record.baseGrant, home).kind !== "absent") throw new CredentialRecordExistsError();
   try { writeDurably(record, home); }
