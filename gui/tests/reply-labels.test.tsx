@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
 import { act, useLayoutEffect, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { replyLabelLocales } from "../../src/combos/reply-label";
@@ -11,36 +10,29 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { DICTS, LOCALES, useI18n, type Locale } from "../src/i18n/shared";
 import { observeReplyLabels, replyLabelHub, updateReplyLabels, useReplyLabelLanguage } from "../src/reply-label-settings";
 import { useRenderTargetCapture } from "../src/use-render-target-capture";
+import { installDom, type DomHarnessWithHost } from "./helpers/dom-harness";
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"];
-let previous: (PropertyDescriptor | undefined)[];
-let win: Window;
+let dom: DomHarnessWithHost;
 let root: Root | undefined;
 let container: HTMLElement;
 
 beforeEach(() => {
-  previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key));
-  win = new Window({ url: "http://localhost/#models/combos" });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value:
-      key === "IS_REACT_ACT_ENVIRONMENT" ? true : key === "window" ? win : key === "fetch" ? globalThis.fetch : Reflect.get(win, key) });
-  }
-  container = document.createElement("div");
+  dom = installDom({ url: "http://localhost/#models/combos", lang: "en", saveGlobals: ["fetch"], createHost: true });
+  container = dom.host;
 });
+// The API-target reset reads window.location, so it runs before teardown restores the globals.
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  configureApiTargets(standaloneApiTargets(""));
-  await win.happyDOM.close();
-  globals.forEach((key, i) => {
-    if (previous[i]) Object.defineProperty(globalThis, key, previous[i]!);
-    else Reflect.deleteProperty(globalThis, key);
-  });
+  try {
+    await dom.unmount();
+    configureApiTargets(standaloneApiTargets(""));
+  } finally {
+    root = undefined;
+    await dom.teardown();
+  }
 });
 async function render(node: ReactNode) {
   const { createRoot } = await import("react-dom/client");
-  await act(async () => { (root ??= createRoot(container)).render(<LanguageProvider>{node}</LanguageProvider>); });
+  await act(async () => { (root ??= dom.trackRoot(createRoot(container))).render(<LanguageProvider>{node}</LanguageProvider>); });
 }
 
 // Relay discovery can move from one hub to another behind an unchanged address.

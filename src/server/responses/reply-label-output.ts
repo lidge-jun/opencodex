@@ -14,7 +14,7 @@ const afterTerminalWaitMs = 750;
 function decode(raw: Buffer) {
   const source = decoder.decode(raw);
   const data = sseDataPayload(source);
-  if (!data) return { type: ":comment" };
+  if (data === null) return { type: ":comment" };
   if (data === "[DONE]") return { type: ":done" };
   const e = JSON.parse(data);
   if (typeof e?.type !== "string" || e.type.startsWith(":")) throw Error();

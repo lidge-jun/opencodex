@@ -900,7 +900,8 @@ export function recordAttemptRequestedEffort(logCtx: RequestLogContext): void {
   const attempt = logCtx.activeAttempt;
   if (!attempt || sealedCredentialRefusals.has(attempt)) return;
   delete attempt.requestedEffort;
-  if (logCtx.reasoningOmitted) attempt.reasoningOmitted = true;
+  // A send that carried reasoning omitted nothing, whatever normalization found for the target.
+  if (logCtx.reasoningOmitted && attempt.reasoningWireField === undefined) attempt.reasoningOmitted = true;
   try {
     if (typeof logCtx.requestedEffort === "string" && logCtx.requestedEffort) {
       attempt.requestedEffort = redactSecretString(logCtx.requestedEffort).slice(0, 64);
@@ -944,8 +945,8 @@ export function recordAdapterReasoning(
       ? redactSecretString(reasoning.wireValue).slice(0, 64)
       : reasoning.wireValue;
     const sent = { effectiveEffort, reasoningWireField: reasoning.wireField, reasoningWireValue: wireValue };
-    setSentReasoning(logCtx, sent);
-    if (attempt) setSentReasoning(attempt, sent);
+    setSentReasoning(logCtx, sent, "request");
+    if (attempt) setSentReasoning(attempt, sent, "attempt");
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }

@@ -16,12 +16,17 @@ export function clearSentReasoning(target: SentReasoningFields, omitted?: boolea
   else delete target.reasoningOmitted;
 }
 
-/** Record the exact reasoning parameter this request sent. Nothing was omitted then. */
+/**
+ * Record the exact reasoning parameter this request sent. That send omitted nothing, so an attempt's
+ * marker is cleared. The request context keeps the omission normalization found for the target,
+ * because a later rebuilt send of that target can lose an inherited effort again.
+ */
 export function setSentReasoning(
   target: SentReasoningFields,
   sent: Required<Pick<SentReasoningFields, "effectiveEffort" | "reasoningWireField" | "reasoningWireValue">>,
+  scope: "attempt" | "request",
 ): void {
-  delete target.reasoningOmitted;
+  if (scope === "attempt") delete target.reasoningOmitted;
   target.effectiveEffort = sent.effectiveEffort;
   target.reasoningWireField = sent.reasoningWireField;
   target.reasoningWireValue = sent.reasoningWireValue;

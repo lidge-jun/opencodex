@@ -286,6 +286,16 @@ describe("reply label evidence", () => {
       recordAdapterReasoning(log, { reasoningLog: { effectiveEffort: "high", wireField: "configuration_update", wireValue: "high" } } as any);
       recordAttemptRequestedEffort(log);
       expect(attempt.reasoningOmitted).toBeUndefined();
+      // An account-change rebuild can drop the inherited effort while the target still has no control.
+      recordAdapterReasoning(log, {} as any);
+      expect(attempt).toEqual({ requestedEffort: "low", reasoningOmitted: true });
+      expect(replyLabel("en", "combo", "GPT-6.2 Sol", { ...attempt, sendCount: 1 })).toEndWith("Effort not reported\x60");
+      // A target that kept its control still reports the routed effort after the same rebuild.
+      const kept: any = {}, other: any = { requestedEffort: "low", activeAttempt: kept };
+      recordAdapterReasoning(other, { reasoningLog: { effectiveEffort: "high", wireField: "configuration_update", wireValue: "high" } } as any);
+      recordAdapterReasoning(other, {} as any);
+      expect(kept).toEqual({ requestedEffort: "low" });
+      expect(replyLabel("en", "combo", "GPT-6.2 Sol", { ...kept, sendCount: 1 })).toEndWith("Routed effort Low\x60");
     }
   });
   test("only a selection whose routed model is already named skips decoration", () => {

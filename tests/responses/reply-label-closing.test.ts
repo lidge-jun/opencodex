@@ -77,6 +77,7 @@ test("neutral control events and an empty terminal output keep the label", async
       [notice({})], [quota], [{ type: "keepalive" }], [{ type: "response.heartbeat" }],
       [{ type: "codex.rate_limits", rate_limits: { allowed: true, primary: { used_percent: 3, window_minutes: 300 } } }],
       [quota, classified(), { type: "response.heartbeat", replayUnsafe: false }],
+      [moderation({ generation: { item_id: "m", classifier: { category_flags: { A1: false } } } })],
     ];
     for (const late of cases) {
       const events = await labeled(number(stream(late)));
@@ -115,9 +116,14 @@ test("decisions, active flags, unreviewed fields and conflicting event names kee
       notice(M({ generation: { status: "blocked" } })),
       notice({ ...M(against), padding: "x".repeat(70_000) }),
       { ...notice({}), safety_block: { reason: "x" } },
+      notice(M({ generation: { item_id: "m", classifier: { category_flags: { A1: true } } } })), classified({ A1: true }),
+      ...[true, ["A1"], "A1", null, false].map(flags => notice(M({ generation: { item_id: "m", classifier: { category_flags: flags } } }))),
     ]) await untouched(place(n));
     for (const n of [notice({ new_field: 1 }), notice(M({ prompt: { is_blocked: false } })),
-      notice(M({ final_answer_moderation: { item_id: "other", moderated: true } }))]) await labeled(place(n));
+      notice(M({ final_answer_moderation: { item_id: "other", moderated: true } })),
+      notice(M({ generation: { item_id: "m", classifier: { category_flags: { A1: false } } } })),
+      notice(M({ generation: { item_id: "m", classifier: { category_flags: {} } } })),
+      notice(M({ generation: { item_id: "other", classifier: { category_flags: { A1: true } } } }))]) await labeled(place(n));
     const split = stream();
     const half = [{ ...at, delta: "isolated " }, { ...at, delta: text.slice(9) }];
     split.splice(2, 1, { type: "response.output_text.delta", ...half[0] }, { type: "response.output_text.done", ...at, text: "isolated " },
@@ -137,12 +143,23 @@ test("decisions, active flags, unreviewed fields and conflicting event names kee
       { type: "response.heartbeat", text: "x" }, { type: "response.private_value" }, { type: "response.output_text.delta", ...at, delta: "x" },
       moderation(Array.from({ length: 12 }).reduce<Row>(child => ({ child }), {})),
       moderation({ generation: { values: Array(1100).fill(0) } }),
+      moderation({ generation: { item_id: "m", classifier: { category_flags: { A1: true } } } }),
+      ...[true, ["A1"], "A1", null].map(flags => moderation({ generation: { item_id: "m", classifier: { category_flags: flags } } })),
     ]) await untouched(number(stream([late])));
   }
   {
     const bytes = encode(number(stream())).replace("event: response.output_item.done", "event: error");
     const out = await decorateReply(new Response(bytes, { headers: { "content-type": "text/event-stream" } }), () => mark).text();
     expect(out).toBe(bytes);
+    // An empty data field is an event to review. Frames without one stay comments.
+    const sse = (frame: string) => {
+      const rows = encode(number(stream()));
+      const at = rows.indexOf("event: response.output_item.done");
+      return rows.slice(0, at) + frame + rows.slice(at);
+    };
+    const decorated = (raw: string) => decorateReply(new Response(raw, { headers: { "content-type": "text/event-stream" } }), () => mark).text();
+    for (const frame of ["event: error\ndata:\n\n", "data:\n\n", "event: error\ndata: \n\n"]) expect(await decorated(sse(frame))).toBe(sse(frame));
+    for (const frame of [": keepalive\n\n", "event: ping\n\n"]) expect(await decorated(sse(frame))).toContain(JSON.stringify(mark).slice(1, -1));
   }
 });
 
