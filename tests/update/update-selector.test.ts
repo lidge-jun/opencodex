@@ -1053,7 +1053,7 @@ describe("an unfinished state restore", () => {
         chmodSync(closed, 0);
         try {
           const result = await run({ budgetMs: 300 });
-          if (own || slot === "vacant") expect([slot, own, result.code, result.outcome, readFileSync(fx.journalPath, "utf8")]).toEqual([slot, own, 75, "state-restore-unfinished", text]);
+          expect([slot, own, result.code, result.outcome, readFileSync(fx.journalPath, "utf8")]).toEqual([slot, own, 75, "state-restore-unfinished", text]);
           expect([slot, own, fx.version()]).toEqual([slot, own, { new: "2.0.0", old: "1.0.0", vacant: null }[slot]]);
         } finally { chmodSync(closed, 0o700); }
       }
