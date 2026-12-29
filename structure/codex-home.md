@@ -296,7 +296,7 @@ rename replaces the destination. Handled publication failures retain the previou
 directory syncing remains best-effort. This does not make a partial permanent purge reversible:
 restore still fails closed when a recorded logical entry has no surviving file.
 
-OpenCodex config writers share `config.toml.ocx-write.lock`: feature scalar and CLI-toggle
+OpenCodex config writers share `config.toml.lock`, the [writer lock](clients/integration-writer-lock.md) of every client integration, and through 2.101 also the older `config.toml.ocx-write.lock` after it. Feature scalar and CLI-toggle
 batches, injection, journal replay, removal, and restore/compensation read and write while
 holding it. Parent stop adds [connection validation under C](runtime.md#remote-hub-hardening-ownership). Injection and coordinated restore take config before SQLite N; prompt writes
 take prompt-store before config. Nested writers receive an explicit live handle for the
@@ -348,7 +348,7 @@ MachineGuid through trusted System32 reg.exe with argv, no shell, a three-second
 strict registry-key, REG_SZ and UUID parsing. Executable resolution uses the same OS system-directory
 resolver as trusted PowerShell and ignores PATH, SystemRoot and WINDIR. macOS retains its
 one-second sysctl boot-session lookup. If host discovery fails, a free lock can still be acquired,
-but its hostless record is unsafe for every later contender and requires deliberate removal.
+but its hostless record is unsafe for later contenders and requires deliberate removal, unless, on Linux, they are hostless too and share its recorded boot ID and PID namespace.
 This process's start identity is cached where available; on Windows it is unknown without spawning.
 Another PID's start lookup runs only for a dead-owner takeover decision when the record has start
 evidence, with a one-second command timeout; Windows retains trusted PowerShell for that lookup.

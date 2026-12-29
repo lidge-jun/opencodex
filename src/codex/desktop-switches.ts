@@ -209,6 +209,9 @@ export async function applyCodexConfigInjection(
     // effective state would put it on a read path that never writes anything.
     const { injectCodexConfig } = await import("./inject");
     const result = await injectCodexConfig(runtime.port, config);
+    if (result.status === "skipped" && result.skippedReason === "recovery-pending") {
+      return { applied: false, reason: "native_config_pending", retryable: true, detail: result.message };
+    }
     if (result.status === "skipped") {
       return {
         applied: false,

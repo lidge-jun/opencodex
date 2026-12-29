@@ -64,6 +64,16 @@ function validJournal(value: unknown): value is Record<string, unknown> {
  * so no reader ever sees the path empty.
  */
 export function readCodexHomeJournal(journalPath: string): CodexHomeJournalInspection {
+  const read = readJournalText(journalPath);
+  if (read.kind !== "text") return read;
+  try {
+    const journal: unknown = JSON.parse(read.text);
+    return validJournal(journal) ? { kind: "read", journal } : { kind: "unknown" };
+  } catch { return { kind: "unknown" }; }
+}
+
+/** The same observation without judging the text. */
+export function readJournalText(journalPath: string): { kind: "text"; text: string } | { kind: "missing" } | { kind: "unknown" } {
   let fd: number | undefined;
   try {
     const before = lstatSync(journalPath, { bigint: true });
@@ -85,8 +95,7 @@ export function readCodexHomeJournal(journalPath: string): CodexHomeJournalInspe
     if (content.every(byte => byte === 0)) {
       return before.nlink === 1n && opened.nlink === 1n && after.nlink === 1n ? { kind: "missing" } : { kind: "unknown" };
     }
-    const journal: unknown = JSON.parse(content.toString("utf8"));
-    return validJournal(journal) ? { kind: "read", journal } : { kind: "unknown" };
+    return { kind: "text", text: content.toString("utf8") };
   } catch (error) {
     return fd === undefined && absent(error) && provenAbsent(journalPath) ? { kind: "missing" } : { kind: "unknown" };
   } finally { if (fd !== undefined) closeSync(fd); }

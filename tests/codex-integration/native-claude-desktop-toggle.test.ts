@@ -8,6 +8,7 @@ import { setIntegrationEnabled } from "../../src/codex/desired-state";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
 import { armClaudeCodeBaseline, saveConfigPreservingClaudeCode } from "../../src/config";
 import type { ManagementApiDeps } from "../../src/server/management/context";
+import { releaseWriterLockSync, tryHoldWriterLockSync } from "../../src/integrations/writer-lock";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
@@ -395,6 +396,29 @@ test("explicit enable re-reads desired state after catalog fetch and skips a con
   expect(result.status).toBe(409);
   expect(result.body).toMatchObject({ reason: "desired_state_changed", desiredEnabled: false });
   expect(writes).toBe(0);
+});
+
+test("another process writing Claude's settings is reported as busy, and what was done is said", async () => {
+  writeFileSync(join(root, "config.json"), JSON.stringify(config()));
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR!, { recursive: true });
+  const other = tryHoldWriterLockSync(join(process.env.CLAUDE_CONFIG_DIR!, "settings.json"), "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  const gateway: ManagementApiDeps = { fetchAllModels: async () => [],
+    writeDesktop3pConfig: () => ({ written: true, path: join(library, "new.json"), fingerprint: "fingerprint" }) };
+  try {
+    const on = await toggle(true, gateway);
+    expect(on.status).toBe(409);
+    expect(on.body).toMatchObject({ reason: "write_failed", message: expect.stringContaining("Gateway applied, but another OpenCodex process") });
+    const applied = await dispatch("/api/claude-desktop/apply", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "static" }),
+    }, gateway);
+    expect(applied!.status).toBe(409);
+    expect(await applied!.json()).toMatchObject({ reason: "busy", applied: true, mode: "gateway" });
+    const off = await toggle(false);
+    expect(off.status).toBe(409);
+    expect(off.body).toMatchObject({ reason: "write_failed", desiredEnabled: false, message: expect.stringContaining("The switch was saved, but another OpenCodex process") });
+  } finally { releaseWriterLockSync(other.lock); }
+  expect((await toggle(false)).status).toBe(200);
 });
 
 test("explicit enable honors the Claude Desktop native-model opt-out", async () => {

@@ -98,6 +98,7 @@ export const integrationClients: Record<keyof typeof source, string> = {
   "integrations.native.error.notInstalled": "Grok Build yüklü değil, bu nedenle değiştirilecek bir şey yok.",
   "integrations.native.error.configBusy": "Yapılandırma başka bir yerde kaydediliyor ve değiştirilemedi. Kısa süre sonra tekrar deneyin.",
   "integrations.native.error.desktopUnsafeMetadata": "{path} konumundaki Claude Desktop meta verileri güvenle okunamadı, bu nedenle kütüphanesi değiştirilmedi.",
+  "integrations.native.error.claudeUnsafeMetadata": "Yarıda kesilen bir Claude Code ayar değişikliği tamamlanamadı, bu nedenle ayarlar olduğu gibi bırakıldı.",
   "integrations.native.error.desktopCleanupIncomplete": "Claude Desktop standart moda yönlendirildi, ancak eski opencodex kimlik bilgisi dosyaları şu konumda kalmaya devam ediyor: {paths}.",
   "integrations.native.msg.desktopDisabled": "Claude Desktop entegrasyonu devre dışı bırakıldı.",
   "integrations.native.msg.desktopEnabled": "Claude Desktop entegrasyonu etkinleştirildi.",

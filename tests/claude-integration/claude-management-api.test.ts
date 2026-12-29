@@ -3,6 +3,7 @@ import { managementFetch as fetch } from "../helpers/management-auth";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { releaseWriterLockSync, tryHoldWriterLockSync } from "../../src/integrations/writer-lock";
 import { loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as configModule from "../../src/config";
 import { startServer as startServerImpl } from "../../src/server";
@@ -577,6 +578,62 @@ test("CLI-off pins gateway and clears the env when nothing on disk is ours", asy
     expect(loadConfig().claudeCode).toMatchObject({ desktopMode: "gateway" });
     expect(await (await fetch(new URL("/api/claude-code", server.url))).json())
       .toMatchObject({ cliFirstParty: false, desktopFirstParty: false, sharedProxy: "none" });
+  } finally { await server.stop(true); }
+});
+
+test("a CLI first-party request that fails does not take back a later one that went through", async () => {
+  const current = loadConfig();
+  current.port = 10100;
+  current.claudeCode = { ...current.claudeCode, desktopMode: "gateway" };
+  saveConfig(current);
+  const settings = join(process.env.CLAUDE_CONFIG_DIR!, "settings.json");
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR!, { recursive: true });
+  let free = false;
+  const server = startServer(0, { managementApi: {
+    getClaudeInterceptState: () => ({ proxyPort: 10200, caCertPath: join(testDir, "claude-intercept", "ca.pem"), pickerProxyPort: null }),
+    reconcileClaudeFirstPartySettings: () => free ? { ok: true, action: "applied", changed: true, path: settings }
+      : { ok: false, reason: "busy", path: settings },
+  } });
+  const other = tryHoldWriterLockSync(settings, "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  try {
+    const enable = async () => (await fetch(new URL("/api/claude-code", server.url), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cliFirstParty: true }),
+    })).status;
+    const first = enable();
+    while (loadConfig().claudeCode?.cliFirstParty !== true) await Bun.sleep(5);
+    // The first one has saved its choice and waits for the other writer. The second one comes in the middle of that wait.
+    await Bun.sleep(200);
+    const second = enable();
+    expect(await first).toBe(409);
+    free = true;
+    releaseWriterLockSync(other.lock);
+    expect(await second).toBe(200);
+    expect(loadConfig().claudeCode?.cliFirstParty).toBe(true);
+  } finally { releaseWriterLockSync(other.lock); await server.stop(true); }
+});
+
+test.each([false, true])("CLI first-party %s says what is left when another process is writing Claude's settings", async cliFirstParty => {
+  const current = loadConfig();
+  current.port = 10100;
+  current.claudeCode = { ...current.claudeCode, desktopMode: "gateway" };
+  if (!cliFirstParty) current.claudeCode.cliFirstParty = true;
+  saveConfig(current);
+  const server = startServer(0, { managementApi: {
+    getClaudeInterceptState: () => ({ proxyPort: 10200,
+      caCertPath: join(testDir, "claude-intercept", "ca.pem"), pickerProxyPort: null }),
+    reconcileClaudeFirstPartySettings: () => ({ ok: false, reason: "busy", path: join(testDir, "claude", "settings.json") }),
+  } });
+  try {
+    const response = await fetch(new URL("/api/claude-code", server.url), {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cliFirstParty }),
+    });
+    expect(response.status).toBe(409);
+    const body = await response.json() as Record<string, unknown>;
+    // Off is saved, and the settings still have the proxy. On wrote nothing, so there is nothing left to warn about.
+    if (cliFirstParty) expect(body).toEqual({ error: expect.any(String), code: "busy" });
+    else expect(body).toMatchObject({ code: "busy", cliFirstParty: false, warnings: ["settings_residual"] });
+    expect(loadConfig().claudeCode?.cliFirstParty).toBeUndefined();
   } finally { await server.stop(true); }
 });
 

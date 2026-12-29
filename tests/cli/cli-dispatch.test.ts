@@ -1412,7 +1412,9 @@ describe("explicit sync restart after a committed configuration change", () => {
   for (const scenario of [
     { changed: true, ok: true, requested: true, expected: 1 },
     { changed: false, ok: true, requested: true, expected: 0 },
-    { changed: true, ok: false, requested: true, expected: 0 },
+    // It stopped, but had taken an interrupted connection out of config.toml already.
+    { changed: true, ok: false, requested: true, expected: 1 },
+    { changed: false, ok: false, requested: true, expected: 0 },
     { changed: true, ok: true, requested: false, expected: 0 },
   ]) test(JSON.stringify(scenario), async () => {
     const state = await import("../../src/client/state");

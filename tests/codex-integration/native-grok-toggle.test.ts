@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -513,4 +513,25 @@ test("the ownership preflight itself is reachable, not declared", async () => {
   const owned = assertNativeTeardownOwned();
   expect(owned.ok).toBe(false);
   if (!owned.ok) expect(owned.message).toContain("/foreign/codex-home");
+});
+
+test.each([
+  ["the config becomes unreadable", true], ["the model catalog is down", true],
+  ["the config becomes unreadable", false], ["the model catalog is down", false],
+] as const)("the answer says what became of the switch when %s meanwhile (OpenCodex has a config file: %s)", async (what, saved) => {
+  writeConfig("# user only\n");
+  const own = join(process.env.OPENCODEX_HOME!, "config.json"), config = baseConfig();
+  if (saved) writeFileSync(own, JSON.stringify({ ...config, clientIntegrations: { grok: false } }));
+  const { status, body } = await put(config, true, testDeps({ fetchAllModels: (async () => {
+    if (what.includes("catalog")) throw new Error("down");
+    rmSync(configPath());
+    mkdirSync(configPath());
+    return [];
+  }) as never }));
+  expect(status).toBe(500);
+  expect(body).toMatchObject({ reason: "write_failed", desiredEnabled: true, message: expect.stringMatching(saved ? /^The switch was saved\./ : /^The switch was not saved/) });
+  expect(body.message).not.toContain("not in effect yet");
+  expect(body.message).not.toContain("nothing was written");
+  expect(existsSync(own)).toBe(saved);
+  if (saved) expect((JSON.parse(readFileSync(own, "utf8")) as { clientIntegrations?: { grok?: boolean } }).clientIntegrations?.grok).not.toBe(false);
 });

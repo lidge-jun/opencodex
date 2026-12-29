@@ -230,21 +230,8 @@ test("a crash between recovery publication and URL publication preserves both re
     const record = readdirSync(process.env.OPENCODEX_HOME).find(name => name.startsWith("codex-provider-routing-") && name.endsWith(".json"));
     const saved = JSON.parse(readFileSync(join(process.env.OPENCODEX_HOME, record), "utf8")).providers[id];
     if (!saved.managedUrls.includes("http://127.0.0.1:18279/v1") || !saved.managedUrls.includes("http://127.0.0.1:18280/v1")) throw new Error("crash recovery candidates lost");
-    // A fresh crashed lock must refuse without writing, either as a thrown retryable error or as
-    // the retryable failed envelope the external-provider restore path returns.
-    const beforeRefusal = readFileSync(path, "utf8");
-    let busy = false;
-    try {
-      const refused = restoreNativeCodex();
-      busy = refused.success === false && refused.artifacts.config.retryable === true;
-    } catch (error) { busy = error.retryable === true; }
-    if (!busy) throw new Error("fresh crashed lock was not respected");
-    if (readFileSync(path, "utf8") !== beforeRefusal) throw new Error("refused restore wrote config");
-    const { STALE_AFTER_MS } = await import("./src/codex/prompt-lock");
-    // Age the crashed owner's record instead of waiting; every other field stays as the crash left it.
-    const lockPath = path + ".ocx-write.lock";
-    const crashed = JSON.parse(readFileSync(lockPath, "utf8"));
-    writeFileSync(lockPath, JSON.stringify({ ...crashed, acquiredAt: crashed.acquiredAt - STALE_AFTER_MS - 100 }));
+    // The crashed process left both config locks behind. Its death is proven, so nobody has to wait for them to age.
+    if (!existsSync(path + ".lock") || !existsSync(path + ".ocx-write.lock")) throw new Error("the crash left no lock to recover");
     const result = restoreNativeCodex();
     if (!result.success) throw new Error(result.message);
   `);
