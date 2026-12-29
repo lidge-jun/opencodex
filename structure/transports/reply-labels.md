@@ -90,8 +90,9 @@ Identical assistant-authored endings match the same grammar.
 `tests/server/served-by-header.test.ts` covers attribution, history cleaning, and HTTP ingress with
 fallback and replay. `tests/routing/combo-write-fence.test.ts` covers the dashboard setting routes, and
 `tests/responses/responses-new-reasoning-level.test.ts` covers effort text and omitted efforts.
-`tests/responses/reply-label-output.test.ts` and `tests/responses/reply-label-closing.test.ts` cover
-wire consistency and closing events.
+`tests/responses/sse-payload-rewrite.test.ts` and `tests/responses/sse-client-frame-bounds.test.ts` cover
+wire consistency and closing events, with frames from `tests/fixtures/reply-label-wire.json`.
+`gui/tests/combo-save-reconcile.test.tsx` covers the dashboard setting.
 
 ## Behavioral invariants
 

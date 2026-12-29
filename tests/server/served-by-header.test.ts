@@ -16,7 +16,7 @@ import { createAdmittedHttpTurn } from "../../src/server/admitted-http-turn";
 import { requestPolicyView } from "../../src/server/auth-cors";
 import { createServeOptions, type ServeOptionsContext } from "../../src/server/index/serve-options";
 import { finalReplyLabel, fixedSelection, publicId } from "../../src/server/responses/reply-label-evidence";
-import { strip, cleanClientHistory } from "../../src/server/responses/reply-label-history";
+import { strip, cleanClientHistory, replyIdentity } from "../../src/server/responses/reply-label-history";
 import * as replyOutput from "../../src/server/responses/reply-label-output";
 import type { WsData } from "../../src/server/ws-bridge";
 import { normalizeLogConversationId } from "../../src/usage/log-conversation-id";
@@ -371,6 +371,24 @@ describe("reply label attribution", () => {
       expect(cleanClientHistory(b, headers, config, loopback)).toBe(false);
       expect(strip(text.replace(" Low", " Invalid"))).toBe(text.replace(" Low", " Invalid"));
     }
+    const codexThread = "4d6f1c2a-8b3e-4f5a-9c7d-1e2f3a4b5c6d", turn = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
+    const session = "0f1e2d3c-4b5a-4968-8776-655443322110";
+    const meta = { thread_id: codexThread, turn_id: turn, request_kind: "turn", model: "jev-auto" };
+    const identity = (m: object = meta, extra: Record<string, string> = {}, body: object = { model: "jev-auto" }) =>
+      replyIdentity(new Headers({ "x-codex-turn-metadata": JSON.stringify(m), "thread-id": codexThread, host: "127.0.0.1:45678",
+        "content-type": "application/json", ...extra }), body);
+    expect(identity()).toEqual({ thread: codexThread, turn, selector: "jev-auto" });
+    expect(identity({ ...meta, thread_source: "user", model: "combo/jev-auto" }, {}, { model: "combo/jev-auto" }))
+      .toEqual({ thread: codexThread, turn, selector: "combo/jev-auto" });
+    expect(identity({ ...meta, thread_source: "cloud_threads.create" })?.thread).toBe(codexThread);
+    expect(identity(meta, { "session-id": session })?.thread).toBe(codexThread);
+    for (const change of [{ request_kind: "compact" }, { thread_source: "thread_title" }, { thread_id: turn }, { turn_id: codexThread }, { turn_id: "" },
+      { subagent_kind: "review" }, { parent_thread_id: turn }, { model: "gpt-6.2-sol" }]) expect(identity({ ...meta, ...change })).toBeUndefined();
+    for (const body of [{ model: "other" }, { model: "jev-auto-other" }, { response_format: "json" }, { generate: false },
+      { text: { format: { type: "json_schema" } } }, { client_metadata: { "x-codex-turn-metadata": JSON.stringify({ ...meta, turn_id: session }) } }])
+      expect(identity(meta, {}, { model: "jev-auto", ...body })).toBeUndefined();
+    for (const extra of [{ "x-openai-subagent": "x" }, { "x-codex-parent-thread-id": "x" }, { "session-id": "not-a-uuid" },
+      { "session-id": session, "x-codex-parent-thread-id": session }]) expect(identity(meta, extra)).toBeUndefined();
   });
   test("only a selection whose routed model is already named skips decoration", () => {
     const context = (input: string, kind: string, wire?: string, extra: object = {}) => ({
