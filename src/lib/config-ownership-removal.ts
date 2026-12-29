@@ -366,7 +366,6 @@ export function darwinAclsDenyOnly(paths: readonly string[]): boolean {
 /** Why a creation parent is refused: how many levels above it the refused directory is (Windows), or unknown. */
 export type CreationParentRefusal = { levelsUp: number } | "unknown";
 
-/** Check an existing creation parent and the path used to reach it, without inspecting its children. */
 export function creationParentRefusal(directory: string): CreationParentRefusal | null {
   const path = resolve(directory);
   if (process.platform === "win32") {

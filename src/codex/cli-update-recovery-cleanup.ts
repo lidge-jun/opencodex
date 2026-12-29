@@ -18,10 +18,6 @@ interface Store { names(): string[]; remove(names: readonly string[], choose: Ch
 interface Deps { processGone(pid: number, changed: number): boolean; updateRuns(): boolean }
 /** Some file systems and clocks are coarse. A record this close to the start waits for the next one. */
 const START_MARGIN_MS = 5_000;
-/**
- * In a container OpenCodex often gets the same process number at every start. A record with our own number that was
- * last changed before this process started is from an earlier one. Any other number that is in use keeps its record.
- */
 export function codexCliUpdateRecordWriterGone(pid: number, changed: number, started = Date.now() - process.uptime() * 1000): boolean {
   return pid === process.pid ? changed > 0 && changed < started - START_MARGIN_MS : codexCliUpdateProcessGone(pid);
 }

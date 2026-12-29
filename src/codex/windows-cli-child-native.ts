@@ -33,7 +33,6 @@ const KERNEL = {
   CloseHandle: { args: ["u64"], returns: "i32" },
   LocalFree: { args: ["ptr"], returns: "ptr" },
 } as const satisfies Symbols;
-/** Returns its status itself. The last error of a kernel32 call is a second call, and Bun can make its own in between. */
 const NT = {
   NtReadFile: { args: ["u64", "u64", "ptr", "ptr", "ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
   NtCreateJobObject: { args: ["ptr", "u32", "ptr"], returns: "i32" },

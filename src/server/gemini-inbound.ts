@@ -1,13 +1,3 @@
-/**
- * Gemini-compatible inbound API: GET /v1beta/models[/{model}] and POST
- * /v1beta|v1/models/{model}:generateContent|streamGenerateContent (countTokens and the embed
- * methods answer 501).
- *
- * Like the Ollama inbound (./ollama-inbound), the catalog starts with configured
- * provider routes. Unless the native leg applies, generation is translated into an internal Chat Completions request handled by
- * the ordinary Chat path, and this handler owns the final request-log row. Errors use the Gemini
- * `{ error: { code, message, status } }` body with a fixed message chosen by HTTP status.
- */
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { GeminiCodecError, chatToGeminiResponse, consumeGeminiChatChunk, createGeminiStreamState, disposeGeminiStreamTools, geminiStreamTerminal, geminiToChat } from "../protocols/codecs/gemini";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";

@@ -1,10 +1,3 @@
-/**
- * Management fields that exist only on an Antigravity CLI (ACP) provider row.
- *
- * PATCH does not run the config schema, so each value is checked here. Turning the restriction on
- * is also checked against the saved combos and automatic selectors: a later load would drop the
- * ones that name this provider, so the save is refused while they are still in place.
- */
 import { agyAcpConfigIssues, isAgyAcpProvider } from "../../config/schema/agy-acp-references";
 import { ACCOUNT_POOL_STRATEGIES, DEFAULT_ACCOUNT_POOL_STRATEGY, isAccountPoolStrategy } from "../../providers/account-pool/selector";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
@@ -41,7 +34,6 @@ export function applyAgyAcpPatchFields(
   return { touched: true };
 }
 
-/** The effective values the provider list reports; empty for every other adapter. */
 export function agyAcpProviderFields(name: string, provider: OcxProviderConfig) {
   return isAgyAcpProvider(name, provider)
     ? {

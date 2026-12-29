@@ -1,11 +1,3 @@
-/**
- * Per-client model visibility (#7702, #9848): narrows which globally available models a
- * specific client lists without changing provider-wide `disabledModels` or inbound routing.
- *
- * - unset: every globally visible model is listed.
- * - `exclude`: every globally visible model except `routes`; newly discovered models are listed.
- * - `include`: only `routes`; newly discovered models stay hidden until selected.
- */
 import * as z from "zod/v4";
 import { COMBO_NAMESPACE } from "../combos/types";
 import { hasRoutedSlug, routedSlug } from "../providers/slug-codec";
@@ -86,7 +78,6 @@ export function codexModelVisibilityConfigError(value: unknown): string | null {
   }
 }
 
-/** Whether a surface lists this exact route token under the given visibility (unset lists everything). */
 export function clientRouteVisible(
   visibility: ClientModelVisibility | undefined,
   route: string,
@@ -105,7 +96,6 @@ export function sameClientModelVisibility(
   return left.mode === right.mode && left.routes.join("\n") === right.routes.join("\n");
 }
 
-/** Parse a persisted visibility selection, or undefined when unset or unreadable. */
 export function readClientModelVisibility(
   raw: unknown,
   path = "modelVisibility",
@@ -137,11 +127,6 @@ export interface ClientVisibilityCatalogModel {
   nativeAlias?: boolean;
 }
 
-/**
- * Whether a routed catalog model is visible under a per-client visibility rule.
- * Accepts raw `provider/id`, Codex-encoded `routedSlug(provider, id)`, and non-native
- * alias slugs (`model.alias`), matching the same tolerant slug rules as `disabledModels`.
- */
 export function clientCatalogModelVisible(
   visibility: ClientModelVisibility | undefined,
   model: ClientVisibilityCatalogModel,

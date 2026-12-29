@@ -1,12 +1,3 @@
-/**
- * Ollama-compatible inbound API: /api/version, /api/tags, /api/show, /api/chat and /api/generate.
- *
- * The model list describes configured provider routes this proxy can serve, not models stored on
- * this machine. Generation is translated into an internal Chat Completions request and handled by
- * the ordinary Chat path, so routing, admission scope, retries and usage accounting stay shared.
- * The final request-log row is owned here (see ./native-final-log): only this handler knows
- * whether its own conversion succeeded or the client went away.
- */
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { OllamaCodecError, consumeOllamaChatChunk, createOllamaStreamState, ollamaBufferedResponse, ollamaStreamTerminal, ollamaToChat, type OllamaKind } from "../protocols/codecs/ollama";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";
@@ -61,10 +52,6 @@ export function handleOllamaVersion(): Response {
   return Response.json({ version: VERSION });
 }
 
-/**
- * Routes `/api/tags` and `/api/show` describe. Budgets stay out of the scope, as on `/v1/models`:
- * a model whose budget ran out is still the key's to call after the reset. Generation refuses it.
- */
 function eligibleRoutes(config: OcxConfig, req: Request, admission: DataPlaneAdmission) {
   const scope = resolveAdmissionModelScope(config, admission, { budgets: false });
   return listOllamaRoutes(config, req)

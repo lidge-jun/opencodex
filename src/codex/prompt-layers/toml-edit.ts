@@ -72,17 +72,9 @@ function scopedLineStarts(lines: readonly string[]): boolean[] {
   return starts;
 }
 
-/**
- * Split `rest` (everything after `key =`) into the value token and a trailing
- * `#…` comment — adjacent or whitespace-separated, both preserved.
- *
- * The scan is string-aware so a `#` inside a quoted value is never mistaken
- * for a comment opener: `"a#b" # note` parses as value `"a#b"` + comment
- * ` # note`, while `false# note` parses as `false` + `# note`. Anything the
- * token scan cannot classify — a multi-line string opener, an unterminated
- * quote, text after the value that is not a comment — throws
- * UnsupportedTomlForm so the caller refuses rather than guesses a span.
- */
+// The scan is string-aware so a `#` inside a quoted value is never mistaken for a comment opener:
+// `"a#b" # note` parses as value `"a#b"` + comment ` # note`, while `false# note` parses as `false`
+// + `# note`.
 function splitValueComment(head: AssignmentHead, line: string): { value: string; comment: string } {
   const { rest } = head;
   if (rest.startsWith('"""') || rest.startsWith("'''")) throw new UnsupportedTomlForm(line);
@@ -138,11 +130,6 @@ export function rootKeyValueForm(content: string, key: string): "absent" | "simp
   return "absent";
 }
 
-/**
- * Replace or remove one matched line. The line's own indentation, key quoting,
- * and trailing comment are preserved; `null` removes the assignment but keeps
- * a comment behind so a `# note` written beside the key survives a reset.
- */
 function applyLineEdit(lines: string[], i: number, key: string, replacement: string | null): void {
   const head = matchKeyHead(lines[i]!, key)!;
   const { comment } = splitValueComment(head, lines[i]!);
@@ -157,22 +144,6 @@ function applyLineEdit(lines: string[], i: number, key: string, replacement: str
 type EditMode = "inplace" | "appended" | "noop";
 interface LineEdit { text: string; mode: EditMode }
 
-/**
- * Set a root-scope boolean, inserting above the first table when absent.
- *
- * `null` REMOVES the key rather than writing a value, which is what restoring a
- * documented default means: `include_permissions_instructions = true` and an
- * absent key are different facts about the same file, and only the absent one
- * lets a changed upstream default ever take effect again.
- *
- * The value slot is classified, not just skipped over: any value form the line
- * editor cannot see the end of — a multi-line string span, an unterminated
- * quote — throws UnsupportedTomlForm so the write is refused instead of
- * appending a second assignment TOML would reject as a duplicate key. A value
- * that is not a boolean is a bad fact about the same key, so it is REPLACED,
- * and a trailing comment survives a write or a removal whether or not a space
- * precedes the `#`.
- */
 function setRootBoolLines(content: string, key: string, value: boolean | null): LineEdit {
   const eol = dominantEol(content);
   const { bom, body } = splitBom(content);
@@ -212,13 +183,6 @@ function setRootStringLines(content: string, key: string, value: string | null):
   return { text: bom + joinLines(lines, eol), mode: "appended" };
 }
 
-/**
- * Set a boolean inside `[table]`, appending the table when absent.
- *
- * `null` removes the key line but leaves the table header: an empty `[skills]`
- * is valid TOML, and deleting the header would also orphan any comments the
- * user wrote inside the table.
- */
 function setTableBoolLines(content: string, table: string, key: string, value: boolean | null): LineEdit {
   const eol = dominantEol(content);
   const { bom, body } = splitBom(content);
@@ -295,20 +259,7 @@ export function removeUnownedProjection(content: string): string {
   return joinLines(lines, eol);
 }
 
-/**
- * Refuse, before any write, an edit that does not do exactly what it was asked.
- *
- * The line editors above address bare table headers and bare or quoted keys. A
- * quoted, spaced, inline or dotted spelling of the same table makes them append a
- * duplicate header (a file Codex cannot load) or, for restore-default, leave the
- * override in place while the caller reports success. Both are caught by parsing
- * the before and after images: the parsed result must equal the parsed input with
- * only the intended path set or removed. When Bun cannot parse the input (its
- * parser has documented gaps a valid Codex config can hit, such as i64 extremes),
- * only an in-place replacement of a key the editor located is trusted; an append
- * or a no-op restore cannot be verified and is refused. A target value with
- * control characters is checked for presence and type only, for the same reason.
- */
+/** Refuse, before any write, an edit that does not do exactly what it was asked. */
 function checkedEdit(before: string, edit: LineEdit, path: readonly string[], value: string | boolean | null): string {
   const after = edit.text;
   let parsedBefore: Record<string, unknown>;

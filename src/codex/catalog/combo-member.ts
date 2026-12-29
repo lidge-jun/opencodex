@@ -114,7 +114,6 @@ interface ComboMemberSpeed {
   readonly changedProvider?: true;
 }
 
-/** Resolve speed against the concrete dispatch destination, including aliases and redirects. */
 export function comboMemberSpeed(
   target: { provider: string; model: string },
   config: OcxConfig,
@@ -166,13 +165,6 @@ export function configuredComboTargetModelsByProvider(
   }
   return byProvider;
 }
-/**
- * Last-resort context window for combo member synthesis when discovery,
- * provider config, and an enabled Context cap all omit one. Matches the
- * catalog entry default in `normalizeRoutedCatalogEntry` so incomplete live
- * rows still catalog. An enabled Context cap is the operator-facing window,
- * not a clamp on this placeholder.
- */
 const COMBO_MEMBER_CONTEXT_FALLBACK = 128_000;
 
 interface ComboCatalogMemberFallback {
@@ -192,12 +184,6 @@ interface ComboCatalogMemberFallback {
  */
 const ROUTED_COMBO_MEMBER_REASONING_EFFORTS: readonly string[] = ["low", "medium", "high", "xhigh", "max"];
 
-/**
- * Vendor-table lookup tolerant of point releases and date pins. Configured combo
- * targets often name a variant the table does not carry (`claude-fable-5-1`,
- * `claude-opus-4-5-20251101`); the base family row still describes its modality
- * and reasoning capability, so fall back to it before giving up.
- */
 function comboMemberVendorMetadata(provider: string, modelId: string): ModelMetadata | undefined {
   const exact = getModelMetadataCaseInsensitive(provider, modelId);
   if (exact) return exact;
@@ -211,18 +197,6 @@ function comboMemberVendorMetadata(provider: string, modelId: string): ModelMeta
   }
 }
 
-/**
- * Combo members are usually thin discovery rows (id + context window). Without a
- * capability source the combo intersection collapses to text-only / no effort ladder,
- * and the Codex app then refuses image attachments and hides the effort picker for
- * every Claude combo. The generated vendor table knows both, so use it as the
- * last-resort fallback when the caller supplied none.
- *
- * `ModelMetadata.maxTokens` is the OUTPUT ceiling, so it fills `maxOutputTokens`.
- * Mapping it onto `maxInputTokens` would be read by the combo intersection
- * (`aggregation.ts` `Math.min` over member input ceilings) as a 128k input limit and
- * shrink a 1M Claude combo window to 128k, taking autoCompactTokenLimit down with it.
- */
 function vendorMetadataComboFallback(target: { provider: string; model: string }): ComboCatalogMemberFallback | undefined {
   const metadataProvider = resolveMetadataProvider(target.provider);
   // Custom OpenAI-compatible routes commonly retain the canonical OpenAI model id
@@ -246,16 +220,9 @@ function vendorMetadataComboFallback(target: { provider: string; model: string }
   };
 }
 
-/**
- * Resolve a combo target to a catalog member for derivation.
- * Prefer discovery metadata; when the target is missing from the gather map or
- * lacks a positive contextWindow, synthesize from the (registry-enriched)
- * provider config so combos remain catalogued when targets are configured but
- * discovery metadata is incomplete. Disabled providers stay unresolved.
- * When hints still omit contextWindow, prefer known maxInputTokens, else the
- * enabled Context cap, else COMBO_MEMBER_CONTEXT_FALLBACK so a live row
- * without ctx does not drop the whole combo from the public catalog.
- */
+// When hints still omit contextWindow, prefer known maxInputTokens, else the enabled Context cap,
+// else COMBO_MEMBER_CONTEXT_FALLBACK so a live row without ctx does not drop the whole combo from
+// the public catalog.
 export function resolveComboCatalogMember(
   target: { provider: string; model: string },
   memberByKey: ReadonlyMap<string, CatalogModel>,
@@ -408,8 +375,6 @@ export function resolveComboCatalogMember(
     ?? (fallback?.reasoningEfforts ? [...fallback.reasoningEfforts] : undefined);
   const maxOutputTokens = positiveSafeInteger(hinted.maxOutputTokens, base.maxOutputTokens)
     ?? (existing || prov ? positiveSafeInteger(fallback?.maxOutputTokens) : undefined);
-  // The model's own measured input ceiling still applies when discovery gave us nothing:
-  // GPT-5.6 advertises a 1.05M window but refuses input past 922k.
   const effectiveMaxInput = knownMaxInput ?? fallbackMaxInput;
   const maxInputTokens = effectiveMaxInput !== undefined
     ? Math.min(effectiveMaxInput, contextWindow)

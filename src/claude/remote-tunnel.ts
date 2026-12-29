@@ -50,7 +50,6 @@ export interface BuildRemoteTunnelArgvOptions {
   localProxyPort: number;
 }
 
-/** Build the pure argv vector for `ssh -N -R 127.0.0.1:<remotePort>:127.0.0.1:<localProxyPort>`. */
 export function buildClaudeRemoteTunnelArgv(options: BuildRemoteTunnelArgvOptions): string[] {
   const host = assertValidRemoteSshHost(options.host);
   const remotePort = assertValidTunnelPort(options.remotePort, "remotePort");
@@ -307,7 +306,6 @@ export function createClaudeRemoteTunnelSupervisor(
         if (!isValidRemoteSshHost(item.host)) continue;
         desired.set(item.host, item);
       }
-      // Stop removed or changed entries.
       for (const [host, existing] of [...entries.entries()]) {
         const next = desired.get(host);
         if (!next || next.remotePort !== existing.remotePort || existing.localProxyPort !== localProxyPort) {
@@ -315,7 +313,6 @@ export function createClaudeRemoteTunnelSupervisor(
           void stopEntry(existing);
         }
       }
-      // Start new entries.
       for (const [host, spec] of desired.entries()) {
         if (entries.has(host)) continue;
         const entry: ManagedTunnelEntry = {

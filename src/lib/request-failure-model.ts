@@ -1,21 +1,3 @@
-/**
- * One vocabulary for how far a failed request got, why it failed, and whether this proxy may
- * send it again (roadmap items 7 and 14).
- *
- * These two items are one module on purpose. Item 7 wants a resend decision per failure stage;
- * item 14 wants one cause dictionary spanning logical request, attempt, physical send and
- * terminal. Defined apart they typecheck on each branch and contradict each other in the merge,
- * which is the class that blocked 2.60.0.
- *
- * What lives here is the vocabulary and the decision derived from it. What does NOT live here is
- * a second record store: the durable shapes stay `PersistedUsageAttempt` and
- * `PersistedUsageEntry` in src/usage/log.ts, and every projection below reads those structurally
- * rather than growing a parallel history.
- *
- * MUST stay a leaf. Its one runtime import is `src/usage/telemetry-contract.ts`, which has no
- * imports at all; everything else it names is a type, erased at runtime. So nothing here can
- * pull the usage or budget subsystems into a request path that did not already have them.
- */
 import type { SendClass } from "./request-execution-budget";
 import {
   REQUEST_FAILURE_STAGES,
@@ -25,19 +7,9 @@ import {
   type ResendPermission,
 } from "../usage/telemetry-contract";
 
-/**
- * The vocabulary this module decides over is DECLARED in `src/usage/telemetry-contract.ts` and
- * re-exported here, so every importer of this module keeps its path while the dashboard can
- * reach the same rosters without pulling this file's import graph into the browser project.
- *
- * What stays here is the decision: the per-stage commitment, the per-cause evidence and
- * disposition, and the resend permission derived from them.
- *
- * A stage is how far the OBSERVABLE progression got, not which events happened to arrive. A turn
- * that settled carrying no output -- an empty completion, a 4xx error body -- did not reach
- * `terminal`; it stalled below `semantic-output`, because the caller saw no answer. `terminal`
- * means the answer was delivered, which is why it is both last and refused.
- */
+// The vocabulary this module decides over is DECLARED in `src/usage/telemetry-contract.ts` and
+// re-exported here, so every importer of this module keeps its path while the dashboard can reach
+// the same rosters without pulling this file's import graph into the browser project.
 export {
   REQUEST_FAILURE_CAUSES,
   REQUEST_FAILURE_STAGES,
@@ -106,12 +78,6 @@ export function causeEvidence(cause: RequestFailureCause): UpstreamProcessingEvi
   return CAUSE_EVIDENCE[cause];
 }
 
-/**
- * What a resend would have to change to have any chance.
- *
- * The usefulness axis, orthogonal to safety. A policy refusal is perfectly safe to repeat and
- * completely pointless; an ambiguous reset is the reverse.
- */
 export type ResendDisposition = "resend-may-help" | "resend-after-repair" | "resend-is-futile";
 
 const CAUSE_DISPOSITION = {
@@ -136,20 +102,8 @@ export function causeDisposition(cause: RequestFailureCause): ResendDisposition 
   return CAUSE_DISPOSITION[cause];
 }
 
-/**
- * Whether this proxy may send the request again, from the stage it failed at and the cause.
- *
- * Derived from the two per-cause facts above and the per-stage commitment, rather than written
- * out as a stage-by-cause matrix. A matrix of that size is a restatement: it would have to be
- * re-derived by hand every time a member is added, and the cell nobody revisited is exactly how
- * two correct branches merge into a wrong table.
- *
- * `refused-ambiguous` forbids an AUTOMATIC resend. It does not forbid a narrowly scoped,
- * explicitly opted-in recovery that a maintainer reasoned about and bounded -- the reset replay
- * behind a default-off provider flag, the single-shot empty-completion rebuild. Those are
- * separate recorded decisions with their own acceptance, which is precisely what distinguishes
- * them from a retry loop that fires because a counter had room.
- */
+// Derived from the two per-cause facts above and the per-stage commitment, rather than written out
+// as a stage-by-cause matrix.
 export function resendPermission(
   stage: RequestFailureStage,
   cause: RequestFailureCause,
@@ -169,20 +123,8 @@ export function permitsResend(permission: ResendPermission): boolean {
   return permission === "permitted" || permission === "permitted-after-repair";
 }
 
-/**
- * Which request-wide send budget class a resend for this cause draws on, or null when no resend
- * of any kind makes sense.
- *
- * Funding is keyed on the DISPOSITION, not on the permission. A cause the table refuses to resend
- * automatically may still be resent by a narrowly scoped recovery a maintainer opted into, and
- * that send has to be bought from the same budget every other send comes from -- the opt-in reset
- * replay and the bounded empty-completion rebuild both draw on the transient allowance. Keying on
- * permission instead would leave exactly those paths unfunded, which is how a per-layer counter
- * reappears.
- *
- * Only a futile cause is null. `quota-exhausted` is null rather than `account-failover` because
- * moving accounts is a route decision this table does not make.
- */
+// Which request-wide send budget class a resend for this cause draws on, or null when no resend of
+// any kind makes sense.
 const CAUSE_SEND_CLASS = {
   "transport-unsent": "transient",
   "transport-ambiguous": "transient",

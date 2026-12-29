@@ -23,12 +23,6 @@ export interface AntigravityImportAdapterDeps {
   verifyProject?(accessToken: string, projectId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
-/**
- * The account-bound admission probe for a fallback project: the same Cloud Code Assist quota
- * probe the account pool runs, authenticated with this account's own access token against the
- * named project. Only a parsed quota answer admits it; denial, rate limiting, transport failure
- * or an unusable body all keep the record out.
- */
 export async function verifyAntigravityImportProject(accessToken: string, projectId: string, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false;
   try {

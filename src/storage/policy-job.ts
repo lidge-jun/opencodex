@@ -1,10 +1,3 @@
-/**
- * Single-flight controller for storage cleanup policy runs.
- *
- * Manual, startup, and scheduled evaluations share one in-flight slot. Heavy
- * work (archive scan, FS cleanup, SQLite reconcile) runs in a Bun Worker so the
- * proxy event loop stays responsive.
- */
 import type { CleanupMode, CleanupResult } from "./cleanup";
 import { spawnWorker } from "../lib/worker-embed";
 import { resolveCodexHomeDir } from "../codex/home";
@@ -87,7 +80,6 @@ let activeWorker: Worker | null = null;
 let testHooks: PolicyJobTestHooks | null = null;
 /** Optional mirror so completed worker runs refresh the live server config. */
 let livePolicyApply: ((policy: PolicyRunResult["policy"]) => void) | undefined;
-/** Settles the active `runInWorker` promise (clears watchdog) before hard terminate. */
 let cancelActiveRun: (() => void) | null = null;
 /** Bumped on abort/reset so a late worker completion cannot clobber newer job state. */
 let runGeneration = 0;
@@ -446,9 +438,6 @@ async function executeJob(opts: RequestPolicyRunOptions): Promise<void> {
   }
 }
 
-/**
- * Start a cleanup evaluation if idle. Returns immediately; poll GET for outcome.
- */
 export function requestStorageCleanupPolicyRun(
   opts: RequestPolicyRunOptions,
 ): { accepted: true; state: PolicyJobState } | { accepted: false; error: "already_running"; state: PolicyJobState } {

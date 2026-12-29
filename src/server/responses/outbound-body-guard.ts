@@ -1,21 +1,6 @@
-/**
- * Measure a built passthrough body before it is sent, so an operator can turn an opaque
- * upstream failure into a local, actionable refusal.
- *
- * There is deliberately no default limit. The one measured ceiling in this codebase belongs
- * to the WebSocket transport (`MAX_CODEX_WS_CREATE_FRAME_BYTES` in `ws-upstream.ts`), and the
- * comment recording that measurement says the same body still succeeds over HTTP SSE — #2426
- * observed an 18.2 MB HTTP 200. An implicit HTTP ceiling inferred from the WS number would
- * refuse requests that work today, on every passthrough destination including Azure and
- * custom Responses gateways whose limits were never measured at all. The operator who hit a
- * wall knows where their wall is; this guard is off until they say so.
- */
-
 export interface OutboundBodyGuardResult {
   admitted: boolean;
-  /** Serialized UTF-8 bytes. Zero when the guard is disabled before measurement. */
   bytes: number;
-  /** The configured limit, or 0 when the guard is disabled. */
   limit: number;
   imageCount: number;
   /** Approximate decoded bytes represented by embedded `input_image` data URIs. */
@@ -64,10 +49,6 @@ function imageDiagnostics(value: unknown): { imageCount: number; imageBytes: num
   return { imageCount, imageBytes };
 }
 
-/**
- * `limitBytes` undefined (unconfigured) or 0 (explicitly disabled) both admit without
- * measuring, so an unconfigured proxy does no work and sends exactly what it sends today.
- */
 export function checkOutboundBodySize(
   body: string,
   limitBytes: number | undefined,

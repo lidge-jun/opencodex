@@ -214,18 +214,9 @@ export function inspectStartupOwnership(
   }
 }
 
-/*
- * #1046. `startServer` rewrites the Codex models cache during boot, and an
- * app-server that started earlier keeps its own in-memory model list. The stale
- * warning is not emitted here: `handleStart` runs a catalog sync moments later,
- * so warning now would read an mtime that write is about to move, and both sites
- * calling the helper independently would warn twice. This records the fact; the
- * CLI start path owns the single decision.
- *
- * A caller that starts a server without `handleStart` (tests, embedded use)
- * deliberately gets no warning — lifecycle diagnostics belong to whoever owns
- * the lifecycle.
- */
+// The stale warning is not emitted here: `handleStart` runs a catalog sync moments later, so warning
+// now would read an mtime that write is about to move, and both sites calling the helper
+// independently would warn twice.
 let startupCacheInvalidationWrote = false;
 
 /** #1046: did this process's startup cache invalidation actually write? */

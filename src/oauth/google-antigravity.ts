@@ -166,8 +166,6 @@ async function onboardProject(accessToken: string, signal?: AbortSignal, tierId 
     const data = (await response.json().catch(() => { unparseable = true; return {}; })) as Record<string, unknown>;
     // Keep only the last poll, and only sanitized text. Parsing/admission below is unchanged.
     diagnostics?.observe("onboardUser", response.status, unparseable ? undefined : data);
-    // A JSON `null` used to end polling with a TypeError on `data.done`; end it explicitly instead,
-    // keeping the one-poll budget, so the caller still raises the recorded discovery error.
     if (data === null) return undefined;
     if (data.done === true) {
       return extractProjectId(data.response as Record<string, unknown> | undefined);
@@ -239,7 +237,6 @@ class AntigravityOAuthFlow extends OAuthCallbackFlow {
       code_challenge: pkce.challenge,
       code_challenge_method: "S256",
       access_type: "offline",
-      // select_account lets the user pick a DIFFERENT Google account when adding a second one.
       prompt: this.#forceAccountSelect ? "consent select_account" : "consent",
       state,
     });
@@ -293,11 +290,6 @@ export async function refreshAntigravityToken(
   return account ? { ...creds, ...account } : creds;
 }
 
-/**
- * Refresh and derive import identity from Google's pinned userinfo endpoint. Imports may not
- * borrow the email written in a local file: that would let one valid token overwrite another
- * account's slot when a refresh response has no id_token.
- */
 export async function validateAntigravityImportCredential(
   refreshToken: string,
   signal?: AbortSignal,

@@ -58,7 +58,6 @@ import { copyResponsesClientMetadata } from "../../adapters/openai-responses/tra
 import { copyInternalSessionAffinityHeaders, isCommandCodeProviderTarget } from "../../providers/command-code-session";
 import { AgentAssertionUnsupportedError, agentAssertionUnsupportedResponse, authorizationCredential, carryAccountRoutingForCallerBearer, carryAgentAssertionForCallerBearer, hasAgentAssertionAuthorization } from "../../lib/authorization-scheme";
 
-/** Normalize caller aliases only on native egress; preserve ingress and fallback identity. */
 export function withClaudeNativeSession(headers: Headers, provider: OcxProviderConfig, sessionId?: string): Headers {
   // Empty values count as absent, matching materializeCodexUpstreamAuth, so first attempts and
   // retries rebuilt from caller headers pick the same identity.
@@ -81,13 +80,6 @@ export type ResponsesAuthResolution =
 export type CodexCredentialOwnershipOptions = Pick<HandleResponsesOptions,
   "admission" | "callerDirectAuth" | "stripClaudeMainAuthForNoncanonicalForward" | "trustedClaudeMainAuth">;
 
-/**
- * Restore the provider's permitted caller metadata onto a header set rebuilt from a credential
- * allowlist. Every physical send of one Responses turn goes through this rule: the first send,
- * the 401 refresh replay and the alternate-account retry. The copier fills only names the target
- * does not already carry, so a selected Pool installation identity and configured provider
- * headers keep precedence over the caller's values.
- */
 export function restoreResponsesClientMetadata(
   headers: Headers,
   incoming: Headers,
@@ -108,16 +100,6 @@ export function restoreResponsesClientMetadata(
  * family under the same authenticated scope the resolution will record it under -- that scope is
  * an HMAC of exactly this Authorization header. Two copies of this rule would put preview and
  * final auth in different scopes the first time one of them changed.
- */
-/**
- * The stored native-main credential this process injected itself, when it is the bearer the
- * resolution will see.
- *
- * `handleClaudeMessages` reads `~/.codex/auth.json` and attaches it so OpenAI-backed sidecars stay
- * reachable on a translated turn. It is OUR credential, not the caller's -- the ingress says so
- * where it sets `nativeCallerAuth` and `callerDirectAuth` to null for exactly this reason -- and
- * every reader of the resolution's input headers has to agree about that, or one of them conclud
- * the request owns a credential that in fact belongs to the Pool.
  */
 export function injectedClaudeMainBearer(
   route: Pick<RouteResult, "provider">,
@@ -198,16 +180,8 @@ export function codexRouteCredentialDomainHeaders(
   );
 }
 
-/**
- * Does this route substitute OUR stored main credential, and does the caller own the credential
- * this request will authenticate with?
- *
- * Both answers are needed twice: by the resolution below, and by the lineage preview, which must
- * not follow a Pool family binding for a request whose credential never enters Pool state. One
- * implementation, because two copies of this predicate disagreeing is the divergence the preview
- * gate exists to prevent. The reasoning behind the substitution test itself is at its use site
- * below (#1686, #2132).
- */
+// Does this route substitute OUR stored main credential, and does the caller own the credential this
+// request will authenticate with?
 export function codexRouteCredentialOwnership(
   authInputHeaders: Headers,
   config: OcxConfig,
@@ -452,33 +426,7 @@ export async function resolveResponsesCodexAuth(
   }
 }
 
-
-/**
- * The refusal an operator meets when a stored pool credential's forced refresh does not complete.
- *
- * A bare "retry this request" reads as a transient fault in the proxy, which is how #4212's
- * reporter spent an afternoon concluding OpenCodex had broken while one of their own accounts was
- * the thing that needed them. It stays a retryable 503 and stays non-quarantining, because the
- * refresh genuinely may succeed and a token-endpoint 5xx must not retire a healthy account
- * (#2887). What it adds is the account and the exit: when retrying stops helping, that account
- * has to be signed in again.
- *
- * The label is a public account selector when the request carried one, otherwise the durable
- * `p`-prefixed log label — never the raw pool id and never the email. Those are the identifiers
- * `responses-compaction-routing.test.ts` and `codex-auth-context.test.ts` already assert must not
- * reach an operator-facing surface, and an error body travels further than a log line, not less.
- * When neither is resolvable the sentence degrades to "the selected Codex pool account" rather
- * than naming something opaque, because a wrong name is worse than no name.
- *
- * The wording says "sign in to that account again" and deliberately does NOT say
- * "reauthentication". `classifyError` runs `isAuthenticationMessage` before it reaches the
- * `status === 503` arm, and that check is status-blind on the bare substring "authentication",
- * which "reauthentication" contains. A body carrying that word is reclassified to
- * `authentication_error` / `invalid_api_key` even though the HTTP status stays 503 — and Codex
- * applies retry-after backoff only for `server_is_overloaded`, so the friendlier sentence would
- * have quietly disabled the retry this refusal exists to ask for. `options.code` cannot buy the
- * classification back; only the wording can.
- */
+/** The refusal an operator meets when a stored pool credential's forced refresh does not complete. */
 export function poolCredentialRefreshIncompleteResponse(args: {
   authCtx: CodexAuthContext;
   config: Pick<OcxConfig, "codexAccounts">;
@@ -716,7 +664,6 @@ export async function refreshNativeMainForwardAuth(args: {
   }
 }
 
-/** Inspect the original credential domain, before fallback changes the route or drops headers. */
 export function mainHardLockFallbackCallerCheck(
   req: Request, config: OcxConfig, options: HandleResponsesOptions,
 ): MainHardLockCallerCheck {

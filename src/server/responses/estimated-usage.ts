@@ -4,10 +4,6 @@ import type { SsePayloadRewrite } from "../sse-payload-rewrite";
 import type { HandleResponsesOptions } from "./core-options";
 import type { OcxProviderConfig } from "../../types";
 
-/**
- * Response header marking estimated usage (#7427). `true`: the JSON body's usage is an estimate.
- * `when-missing`: the stream's usage is estimated wherever the provider omitted it.
- */
 export const ESTIMATED_USAGE_HEADER = "x-opencodex-usage-estimated";
 
 /** Terminal events whose `response.usage` a client reads for context accounting. */
@@ -79,11 +75,6 @@ export function withEstimatedUsage(
   return { ...response, usage: { input_tokens: input, output_tokens: output, total_tokens: input + output } };
 }
 
-/**
- * SSE payload rewrite for opted-in native routes; `onApplied` fires once per estimated terminal.
- * Each `response.output_item.done` adds its estimate to one running count, so a terminal whose
- * `output` is empty is still estimated without the stream retaining any item.
- */
 export function createEstimatedUsagePayloadRewrite(
   inputTokens: () => number, modelId: string, onApplied?: () => void,
 ): SsePayloadRewrite {

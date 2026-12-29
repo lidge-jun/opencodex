@@ -1,12 +1,3 @@
-/**
- * Read-only Codex row of the Connections view (catch-up 010, G-001).
- *
- * Reads the same evidence the toggle and restore act on: the durable intent
- * (`codexIntegrationEnabled`), the routing classifier over a bounded read of config.toml, the
- * Codex-home journal binding, the recorded service state (file reads only; the service-manager
- * probe spawns processes and stays on the write paths), the external-provider rule, the hub
- * gate and the sibling mark. Nothing here writes, locks, or deletes recovery evidence.
- */
 import { join } from "node:path";
 import type { OcxConfig } from "../types";
 import type { ConnectionDriftReason, ConnectionObserved, ConnectionOwner, ConnectionView } from "../integrations/connection-view";

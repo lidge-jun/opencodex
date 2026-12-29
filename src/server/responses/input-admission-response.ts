@@ -12,7 +12,6 @@ import { streamingContextOverflowResponse } from "./context-overflow";
 import type { HandleResponsesOptions } from "./core-options";
 import { checkComboTargetInputAdmission, checkInputAdmission, inputAdmissionRefusalMessage } from "./input-admission";
 
-/** Check each selected target before dispatch. The compaction turn must be able to shrink a full context. */
 export function preparedInputRefusal(
   parsed: OcxParsedRequest, route: Pick<RouteResult, "provider" | "providerName">, config: OcxConfig, options: HandleResponsesOptions,
   selector: ClientFacingModelLabel, stream: boolean, budget: TranslatorBudget, log: RequestLogContext,

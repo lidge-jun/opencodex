@@ -1,11 +1,6 @@
 import { lstatSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-/**
- * Remove the private copies a dead process left beside `target`: atomicWriteFile names them
- * "<file>.ocx.<pid>.<n>.tmp". They hold the whole file, credentials included. The caller knows that `pid` is the process
- * that was writing this file and that it is gone.
- */
 export function removeAtomicLeftovers(target: string, pid: number): void {
   if (pid === process.pid) return;
   const prefix = `${basename(target)}.ocx.${pid}.`;

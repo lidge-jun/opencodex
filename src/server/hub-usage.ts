@@ -7,7 +7,6 @@ import { USAGE_SOURCE_CLIENTS, type UsageSourceClient } from "../usage/source-fi
 import { getFilteredUsageAggregate } from "./management/usage-aggregate-cache";
 import { isAllowedRequestOrigin, linkAdmissionOptions, resolveDataPlaneAdmissionSecret, withCors, type DataPlaneAdmissionOptions, type RequestPolicyView } from "./auth-cors";
 
-/** Read only the ledger rows belonging to an explicitly authenticated configured key. */
 export async function handleHubUsage(req: Request, config: OcxConfig, policy: RequestPolicyView): Promise<Response> {
   const reply = (body: unknown, status = 200) => withCors(Response.json(body, {
     status, headers: { "cache-control": "no-store" },

@@ -28,7 +28,6 @@ export function windowsAclVerificationError(retryable: boolean): NodeJS.ErrnoExc
     { code: "EACLVERIFY", aclVerificationRetryable: retryable });
 }
 
-/** Whether the command sequence may run once more after this error. */
 export function windowsAclVerificationMayRepeat(error: unknown): boolean {
   return error instanceof Error && (error as NodeJS.ErrnoException).code === "EACLVERIFY"
     && (error as { aclVerificationRetryable?: unknown }).aclVerificationRetryable === true;
@@ -41,7 +40,6 @@ export function setWindowsPermissionReaderForTests(reader: WindowsPermissionRead
   permissionReaderForTests = reader;
 }
 
-/** Whether a test supplied a reader, including one that deliberately returns unknown. */
 export function windowsPermissionReaderIsInjectedForTests(): boolean {
   return permissionReaderForTests !== null;
 }
@@ -50,7 +48,6 @@ function normalizedSid(value: string): string {
   return value.replace(/^\*/, "").toUpperCase();
 }
 
-/** Reading or writing content, or any generic right. A deny of deletion alone does not matter here. */
 const CONTENT_RIGHTS = 0xf0000003;
 const READ_RIGHTS = 0x120089;
 const GENERIC_ALL = 0x10000000, GENERIC_READ = 0x80000000, GENERIC_EXECUTE = 0x20000000;
@@ -160,7 +157,6 @@ function savedList(targetPath: string, userSid: string, timeoutMs: number) {
   };
 }
 
-/** The current permissions with exact account identifiers; "unknown" when nothing can prove them. */
 export function readWindowsPermissions(
   targetPath: string, userSid: string, timeoutMs: number, run: (args: string[], timeoutMs: number) => WindowsAclCommandResult,
 ): WindowsPermissionRead {

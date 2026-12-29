@@ -113,7 +113,6 @@ function recompute(
   }
 }
 
-/** Record one terminal success or transient fault. Quota and caller errors are not samples. */
 export function noteCodexFailureWindowSample(
   config: OcxConfig,
   accountId: string,

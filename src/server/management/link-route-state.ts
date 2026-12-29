@@ -147,7 +147,6 @@ export function knownHostsFile(ctx: ManagementContext): string {
 
 export function putKnownHost(path: string, alias: string, line: string): string {
   const before = (() => { try { return readFileSync(path, "utf8"); } catch { return ""; } })();
-  // OpenSSH compares known_hosts names without case, so every spelling of the alias is replaced.
   const lines = withoutAliasLines(before, alias);
   lines.push(line.trim());
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
@@ -203,7 +202,6 @@ export function compensationFailure(ctx: ManagementContext, state: LinkRouteStat
   return fail("compensation_failed", "The link compensation could not be completed.", 500);
 }
 
-// All last-link closures share the listener, including failed-enrollment compensation.
 const listenerReconciliations = new WeakMap<LinkRouteListener, Promise<void>>();
 export async function reconcileLinkListener(ctx: ManagementContext, listener: LinkRouteListener): Promise<void> {
   const previous = listenerReconciliations.get(listener);
@@ -246,8 +244,6 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
         }
       });
     } catch {
-      // Whether the link is stored is now unknown. The in-memory marker shows it if it is; the
-      // response says the key may be left over either way.
       uncertain = true;
     }
     if (rejected) {
@@ -279,7 +275,6 @@ export async function compensateNewLink(ctx: ManagementContext, state: LinkRoute
     if (next.links.length === 0) await reconcileLinkListener(ctx, state.listener);
     return null;
   } catch {
-    // The record can already be gone: the write may throw after its rename.
     state.listener.pruneChildAcpQuotas?.();
     return compensationFailure(ctx, state, record, "store");
   }

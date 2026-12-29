@@ -9,7 +9,6 @@ export interface ProcReader {
   parent(pid: number): number;
 }
 
-/** One Win32_Process row; `created` is UTC ticks as a decimal string (exceeds 2^53). */
 export interface WindowsProcessRow {
   pid: number;
   parent: number;

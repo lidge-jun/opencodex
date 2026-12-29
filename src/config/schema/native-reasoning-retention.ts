@@ -14,7 +14,6 @@ export function nativeReasoningRetentionConfigError(value: unknown): string | nu
     ? null : "schema_invalid: nativeReasoningRetention: accepts only optional boolean modelSwitch and accountSwitch fields";
 }
 
-/** Resolve malformed synthetic inputs the same way as degraded disk config: both off. */
 export function resolveNativeReasoningRetention(
   config: Pick<OcxConfig, "nativeReasoningRetention">,
 ): { modelSwitch: boolean; accountSwitch: boolean } {

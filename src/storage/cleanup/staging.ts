@@ -57,10 +57,6 @@ export function stageCandidates(
   }
 }
 
-/**
- * Rename staged files back to their originals.
- * Returns whether every staged file was restored. Unrestored entries stay in `remaining`.
- */
 export function rollbackStaged(
   staged: StagedFile[],
   opts?: { failBasenames?: Set<string> },

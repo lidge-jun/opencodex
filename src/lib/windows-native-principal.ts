@@ -32,7 +32,6 @@ function accountName(api: WindowsNativePrincipalApi, sid: number): string {
     throw lookupError();
   }
   const name = new Uint16Array(nameLength[0]!);
-  // An empty domain is valid; its storage still needs a non-null, addressable NUL.
   const domain = new Uint16Array(Math.max(1, domainLength[0]!));
   domainLength[0] = domain.length;
   if (api.lookupAccountSid(sid, name, nameLength, domain, domainLength, use) === 0) {

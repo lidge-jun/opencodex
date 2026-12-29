@@ -26,7 +26,6 @@ function displayBytes(value: unknown, limit: number): number {
 
 const generatedName = /^img-codex-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.(png|jpg|webp|gif)$/;
 
-/** One spelling per local path: file URL or plain, either separator, dot segments, folded case. */
 function comparablePath(value: string, foldCase: boolean): string | undefined {
   let path = value;
   if (/^file:\/\//i.test(path)) {
@@ -37,10 +36,6 @@ function comparablePath(value: string, foldCase: boolean): string | undefined {
   return foldCase ? path.toLowerCase() : path;
 }
 
-/**
- * Full client replay can include display-only messages even without their generated ids.
- * Shared by Responses request preparation and the remote compaction handler.
- */
 export function redactHostedImageDisplayPaths(body: unknown, platform: NodeJS.Platform = process.platform): void {
   if (!object(body) || !Array.isArray(body.input)) return;
   // macOS and Windows filesystems fold case by default, so either spelling names the artifact.
@@ -86,7 +81,6 @@ export function createHostedImageDisplayRewrite(): SseBlockRewrite & { json(text
   let retainedMetadataBytes = 0;
 
   function stateFor(item: Row, index: number) {
-    // Validate every occurrence, including repeats whose state is already complete.
     const metadataBytes = displayBytes({ id: item.id,
       metadata: item.internal_chat_message_metadata_passthrough }, MAX_ITEM_METADATA_BYTES);
     const key = displayKey(item, index);

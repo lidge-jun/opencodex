@@ -1,8 +1,4 @@
 import { boundedValidationIssues, type ValidationIssue } from "./upstream-validation-detail";
-/**
- * Failure detail a request-log row may carry: a closed code plus bounded numeric or closed parameters.
- * The dashboard renders each code as localized text; rows never hold free-form failure text.
- */
 export const FAILURE_DETAIL_CODES = [
   "provider_error",
   "header_timeout",
@@ -24,11 +20,6 @@ export const FAILURE_DETAIL_CODES = [
 
 export type FailureDetailCode = typeof FAILURE_DETAIL_CODES[number];
 
-/**
- * Closed provider error classes a provider_error detail may name: the Anthropic error envelope types
- * and the canonical Google RPC status names (google.rpc.Code) that Gemini, Vertex and Antigravity put in
- * `error.status`. Both are published vocabularies, so naming one discloses nothing the provider wrote.
- */
 export const FAILURE_DETAIL_PROVIDER_TYPES = [
   "invalid_request_error", "authentication_error", "permission_error", "not_found_error",
   "rate_limit_error", "api_error", "overloaded_error", "request_too_large",
@@ -54,7 +45,6 @@ export interface FailureDetail {
   /** Milliseconds for timeouts and stalls, bytes for an overflow. */
   value?: number;
   type?: FailureDetailProviderType;
-  /** The provider's own closed finish reason for the turn that failed; provider_error only. */
   finishReason?: FailureDetailFinishReason;
   validation?: ValidationIssue[];
 }

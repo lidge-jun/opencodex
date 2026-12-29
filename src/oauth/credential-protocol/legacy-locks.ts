@@ -1,16 +1,3 @@
-/**
- * The refresh lock files of releases before OCP1 (up to 2.100.38).
- *
- * The lease is what protects a token now. These files only tell an older process on the same home to
- * wait. It takes over a lock it believes to be 60 or 120 seconds old, and one exchange with its save can
- * last longer, so the time inside is renewed every 15 seconds.
- *
- * The lock of a Codex login is named after its token. It gets a time in the far future before the token
- * leaves, and stays when the token must not be sent again. It cannot stop any other token. The lock of an
- * auth.json account is named after the account, so it never outlives the exchange. used-token-pause.ts does
- * its work there, and from before the token leaves if the lock was abandoned once. Compatibility: remove this module in 4.0, when no supported
- * downgrade target is older than credential-lease/.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename } from "node:path";
@@ -36,7 +23,6 @@ export interface LegacyLockFile {
 }
 
 export interface LegacyLockOptions {
-  /** The token whose lease the caller holds. */
   grant: string;
   waitMs: number;
   signal?: AbortSignal;
@@ -44,9 +30,7 @@ export interface LegacyLockOptions {
 }
 
 export interface LegacyLocks {
-  /** Make the locks that are named after the token last, and check all others. The token may leave only after this. */
   beforeSend(): void;
-  /** Make the locks at these paths last, held before or not. Rejects until it is on disk. */
   makeLasting(files: readonly LegacyLockFile[]): Promise<void>;
   /** Gives the locks back, except the lasting ones at the paths in keep. */
   release(keep?: ReadonlySet<string>): void;
@@ -130,13 +114,8 @@ const abandonedKey = (path: string): string => createHash("sha256").update("ocx-
 /** Next to the used tokens, because it must be as durable and as readable for every process as they are. */
 const rememberAbandonedLock = (path: string): void => { retireCredentialGrant(abandonedKey(path), null); };
 
-/**
- * An older process that found this lock abandoned can have been suspended right before it removes the file. It then
- * removes whatever lock is there when it goes on, now or at any later time. So the lock alone protects nothing.
- */
 export function wasLockAbandoned(path: string): boolean { return isCredentialGrantRetired(abandonedKey(path)); }
 
-/** The lock of an account was left by an exchange of this version that sent another token of it. */
 const namesOtherExchange = (file: LegacyLockFile, content: LockContent, grant: string): boolean =>
   !file.perToken && typeof content.grant === "string" && content.grant !== grant && isCredentialGrant(content.grant);
 
@@ -264,7 +243,6 @@ export async function acquireLegacyLocks(files: readonly LegacyLockFile[], optio
   };
 }
 
-/** The token that a lasting lock was made for. */
 export function lastingLegacyLock(path: string): string | undefined {
   try {
     const { kept, grant } = JSON.parse(readFileSync(path, "utf8")) as LockContent;

@@ -508,8 +508,6 @@ export function captureGatherFlight(
       headers: provider.request.headersWithCredential,
       url: provider.request.url,
     }))),
-    // Every enriched provider row the flight will gather from, in admission order.
-    // Anything that can change a catalog row lives in here by construction.
     providerGraphIdentity: keyedGatherIdentity("catalog-gather-provider-graph-v1",
       providers.map(provider => ({
         name: provider.name,

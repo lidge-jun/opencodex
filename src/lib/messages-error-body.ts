@@ -13,7 +13,6 @@ const STATUS_TYPES: ReadonlyMap<number, string> = new Map([
   [404, "not_found_error"], [409, "conflict_error"], [413, "request_too_large"],
   [429, "rate_limit_error"], [504, "timeout_error"], [529, "overloaded_error"],
 ]);
-/** Select the owned sentence from the message this path previously delivered. */
 export function messagesOverflowPresentation(baselineMessage: unknown): boolean {
   if (typeof baselineMessage !== "string") return false;
   const message = baselineMessage.toLowerCase();

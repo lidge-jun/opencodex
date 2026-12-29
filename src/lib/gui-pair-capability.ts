@@ -85,7 +85,6 @@ export function standaloneGuiPairingOrigin(config: {
   return new URL(`http://${hostname === "::1" ? "[::1]" : hostname}:${config.port}`).origin;
 }
 
-/** Whether this is a standalone proxy listening on every interface. */
 export function isWildcardStandalone(config: { runtimeRole?: string; hostname?: string }): boolean {
   return (config.runtimeRole ?? "standalone") === "standalone" && isWildcardHostname(config.hostname);
 }

@@ -47,7 +47,6 @@ async function liveRegistration(): Promise<Awaited<ReturnType<NonNullable<RouteS
   return { scheduler, winsw };
 }
 
-/** The record still describes this machine: the same managers are registered. */
 export function partARecordMatchesRegistration(
   record: PendingTeardownPartA,
   current: Awaited<ReturnType<NonNullable<RouteServiceStopIo["registration"]>>>,
@@ -68,7 +67,6 @@ export async function routeServiceStop(url: URL, holdsReceipt: boolean, io: Rout
     if (record && partARecordMatchesRegistration(record, await (io.registration ?? liveRegistration)())) {
       return record.partA;
     }
-    // The route runs inside the proxy its wrapper supervises: ending that wrapper is the point.
     return stop({ capMs: ROUTE_PART_A_CAP_MS, allowUnderOwnWrapper: true });
   }
   const winsw = await import("../lib/winsw");

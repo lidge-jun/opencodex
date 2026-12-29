@@ -13,10 +13,6 @@ export type ServiceChildOwnershipDecision =
   | Readonly<{ kind: "proceed" }>
   | Readonly<{ kind: "stay-out"; refusal: string }>;
 
-/**
- * Test seams for the marker-less supervisor detection below. Production callers
- * pass nothing; every default is the real process query.
- */
 export type ServiceChildOwnershipDeps = {
   platform?: NodeJS.Platform;
   /** Defaults to process.ppid — the service child's direct supervisor. */
@@ -31,11 +27,6 @@ export type ServiceChildOwnershipDeps = {
   serviceHostPaths?: () => readonly string[];
 };
 
-/**
- * The env markers a current supervisor writes that an `ocx claude`/`ocx opencode` child does not.
- * Exported for the client restart (src/client/runtime-restart.ts), which takes only these markers as
- * manager evidence; the parent-command-line inference below stays with the start-time ownership check.
- */
 export function isMarkedSupervisedServiceChild(env: NodeJS.ProcessEnv): boolean {
   return env[SERVICE_MANAGED_ENV] === "1" || env[WINDOWS_WRAPPER_PROTOCOL_ENV] === "1";
 }

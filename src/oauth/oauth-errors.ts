@@ -37,7 +37,6 @@ export class OAuthProviderPublicationError extends Error {
   }
 }
 
-/** A local configuration conflict found before any credential is written; its text is fixed. */
 export class OAuthProviderNamespaceCollisionError extends Error {
   constructor(message: string) {
     super(message);

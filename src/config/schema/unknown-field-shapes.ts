@@ -44,15 +44,7 @@ function objectShape(shape: FieldShape | undefined): ObjectShape {
   return shape;
 }
 
-/**
- * The closed objects of `config.json`. Most come straight from the zod schema. The rest are checked
- * by hand-written validators behind `z.unknown()`, or not by the schema at all, and are named here
- * from the key lists those validators use.
- *
- * A block is contained when an unknown key in it costs at most that block, or its row. Most settings
- * blocks are: they read as unset, which keeps an opt-in off when a later build added a condition this
- * one cannot honour. The others would take a combo, a provider or the whole document with them.
- */
+/** The closed objects of `config.json`. */
 function buildConfigFieldShape(): ObjectShape {
   const root = objectShape(shapeOfSchema(configSchema));
   const providers = root.fields.get("providers");

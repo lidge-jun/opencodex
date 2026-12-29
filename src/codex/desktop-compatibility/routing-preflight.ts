@@ -23,7 +23,6 @@ function routingDigest(text: string, owner: NativeCompatibilityOwner): string {
   if (Buffer.byteLength(serialized) > 1048576) throw new Error("Routing snapshot too large");
   return createHash("sha256").update(serialized).digest("hex");
 }
-/** Validates the effective root/profile routing only; it does not prove a thread's selected provider. */
 export function matchesNativeCompatibilityRouting(text: string, owner: NativeCompatibilityOwner | null): boolean {
   if (!owner || owner.config.codexDesktopAuthless === true || owner.config.runtimeRole === "client") return false;
   try {
