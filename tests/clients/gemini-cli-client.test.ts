@@ -207,6 +207,17 @@ describe("gemini-cli settings the person changes while connected", () => {
     expect(both()).toEqual({ env: null, settings: null });
   });
 
+  test("a damaged path in the ownership record is reported, not thrown", async () => {
+    await connect();
+    const file = join(home, "store", "integrations", "records.json"), before = both();
+    writeFileSync(file, readFileSync(file, "utf8").replace('"GEMINI_API_KEY"', '"[v2:bad"'));
+    expect(status()).toMatchObject({ state: "unsafe", reason: "unparseable" });
+    for (const change of [applyIntegrationCoordinated, overwriteIntegrationCoordinated, disableIntegrationCoordinated]) {
+      expect(await change(input())).toMatchObject({ ok: false });
+    }
+    expect(both()).toEqual(before);
+  });
+
   test("a value the person deleted does not block disconnect", async () => {
     await connect();
     write(".env", LINES.split("\n")[0]! + "\n");

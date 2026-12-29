@@ -14,7 +14,7 @@ import {
 } from "../clients/config-export";
 import { canonicalContribution, fingerprint, semanticContribution, type OwnershipRecord } from "./ownership";
 import type { IntegrationClientId } from "./registry";
-import { readPath } from "./merge";
+import { AmbiguousSelectorError, InvalidSelectorError, readPath } from "./merge";
 import { serializeDocument } from "./serialize";
 
 type JsonObject = Record<string, unknown>;
@@ -97,6 +97,16 @@ export function ownedRemainder(
   const theirs = new Set(released.map(path => path.join("\u0000")));
   return narrowRecord(record, document, (fragment, index) => !theirs.has(fragment.path.join("\u0000"))
     && (fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
+}
+
+/** The recorded paths that still hold what was written. For a damaged path that is every one, and the classification refuses it. */
+export function unchangedPaths(record: OwnershipRecord, document: unknown): readonly (readonly string[])[] {
+  if (record.fragmentFingerprints === undefined) return record.fragmentPaths;
+  try { return ownedRemainder(record, document)?.fragmentPaths ?? []; }
+  catch (error) {
+    if (error instanceof InvalidSelectorError || error instanceof AmbiguousSelectorError) return record.fragmentPaths;
+    throw error;
+  }
 }
 
 /** The recorded paths an overwrite takes out of the document. A setting the user changed stays, unless "next" replaces it. */
