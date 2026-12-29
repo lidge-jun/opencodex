@@ -44,28 +44,11 @@ newer than the catalog and perfectly correct.
 
 ### `src/codex/app-server-processes.ts` — ADD
 
-A startup-safe helper beside the existing handler:
-
-```ts
-export function warnIfStaleCodexAppServersAfterStartupWrite(
-  opts: {
-    log?: Pick<Console, "error">;
-    io?: CodexAppServerProcessIo;   // the real seam, src/codex/app-server-processes.ts:79-89
-  } = {},
-): { warned: boolean } {
-  try {
-    // Pass `io` through: tests inject listSnapshots/readStartMs/catalogMtimeMs/now,
-    // and supplying any field also bypasses the 5s memo (`fullyDefault` at :580),
-    // which is what stops a pre-write `fresh` reading from masking this check.
-    const status = collectCodexAppServerCatalogState(opts.io ?? {});
-    if (status.state !== "stale") return { warned: false };
-    (opts.log ?? console).error(formatStaleCodexAppServerWarning(status.processes));
-    return { warned: true };
-  } catch {
-    return { warned: false };   // startup sync is best-effort; never fail boot
-  }
-}
-```
+The original proposal placed a synchronous warning beside the existing handler.
+The current implementation, `warnIfStaleCodexAppServersAfterStartupWriteAsync`,
+invalidates the cache and awaits the request collector so the proxy can serve
+HTTP during Windows discovery. Only stale processes trigger a warning. A failed
+scan returns `{ warned: false }` and startup continues.
 
 Three corrections the audit forced, all verified against the real source:
 
@@ -143,8 +126,8 @@ start path:
   (currently the `try` block discards that). It stays silent.
 - `syncCodexOnStartIfEnabled` returns the typed sync result (the seam fix above).
   It stays silent.
-- `handleStart` ORs the two write flags and calls
-  `warnIfStaleCodexAppServersAfterStartupWrite()` at most once, after both.
+- `handleStart` checks both write results and awaits the startup warning at
+  most once, after both.
 
 That ordering matters for correctness, not just tidiness: warning after the
 *first* write would read a catalog mtime that the *second* write is about to
