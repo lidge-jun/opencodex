@@ -283,6 +283,152 @@ test("a multipart reply is compared with its whole text in JSON and SSE", async 
     stream("first second", "WRONG ", "WRONG ")]) expect(await sse(raw)).toBe(raw);
 });
 
+const twoParts = () => message(value, { content: ["first ", "second"].map((text) => ({ type: "output_text", text })) });
+const partClosure = (text: string) =>
+  ({ type: "response.output_text.done", content_index: 0, item_id: "msg", output_index: 0, text });
+/** A two-part streamed reply with both part openings, changed by `change` before numbering. */
+function twoPartStream(change: (a: any[]) => unknown = () => {}, numbered = true) {
+  const at = (content_index: number) => ({ content_index, item_id: "msg", output_index: 0 });
+  const empty = () => ({ type: "output_text", text: "" });
+  const done = twoParts();
+  const a: any[] = [
+    { type: "response.created", response: { id: "resp", status: "in_progress", output: [] } },
+    { type: "response.output_item.added", output_index: 0, item: { ...done, content: [], status: "in_progress" } },
+    { type: "response.content_part.added", ...at(0), part: empty() },
+    { type: "response.output_text.delta", ...at(0), delta: "first " },
+    { type: "response.output_text.done", ...at(0), text: "first " },
+    { type: "response.content_part.done", ...at(0), part: { type: "output_text", text: "first " } },
+    { type: "response.content_part.added", ...at(1), part: empty() },
+    { type: "response.output_text.delta", ...at(1), delta: "second" },
+    { type: "response.output_text.done", ...at(1), text: "second" },
+    { type: "response.content_part.done", ...at(1), part: { type: "output_text", text: "second" } },
+    { type: "response.output_item.done", output_index: 0, item: done },
+    { type: "response.completed", response: { ...response(structuredClone(done)), output_text: "first second" } },
+  ];
+  change(a);
+  // An explicit sequence number set by a case wins over the position. A keepalive carries only its type.
+  return encode(a.map((v, sequence_number) => (v.type === "keepalive" || !numbered ? v : { sequence_number, ...v })));
+}
+
+test("every earlier part of a streamed multipart reply must close at the finished item's position", async () => {
+  const build = twoPartStream;
+  const labeled = async (raw: string) => {
+    const out = await sse(raw);
+    if (out === raw) return false;
+    const events = out.split("\n").filter((v) => v.startsWith("data: {")).map((v) => JSON.parse(v.slice(6)));
+    const reply = events.at(-1).response.output.find((i: any) => i.id === "msg");
+    expect(reply.content.map((p: any) => p.text)).toEqual(["first ", "second" + suffix]);
+    expect(events.filter((e) => e.delta === suffix)).toHaveLength(1);
+    // Everything up to the last part's closures is forwarded byte for byte.
+    const cut = raw.indexOf("event: response.output_text.done", raw.indexOf("second"));
+    expect(out.slice(0, cut)).toBe(raw.slice(0, cut));
+    return true;
+  };
+  // A complete multipart stream keeps its label, also with a keepalive or a bare notice between the parts.
+  expect(await labeled(build())).toBe(true);
+  expect(await labeled(build((a) => a.splice(6, 0, { type: "keepalive" })))).toBe(true);
+  expect(await labeled(build((a) => a.splice(6, 0, { type: "response.metadata", metadata: { type: "safety_buffering" } }))))
+    .toBe(true);
+  const leaked: number[] = [];
+  for (const [index, change] of [
+    // Identity, decisions and unknown events among the earlier part's closures.
+    (a: any[]) => (a[4].response_id = "other"),
+    (a: any[]) => (a[5].response_id = "other"),
+    (a: any[]) => (a[5].replayUnsafe = true),
+    (a: any[]) => (a[4].replayUnsafe = "yes"),
+    (a: any[]) => (a[5].requires_review = true),
+    (a: any[]) => (a[5].part.flagged = true),
+    (a: any[]) => (a[6].part.flagged = true),
+    (a: any[]) => (a[6].response_id = "other"),
+    (a: any[]) => a.splice(6, 0, { type: "response.unknown_event" }),
+    (a: any[]) => a.splice(6, 0, { type: "response.metadata", metadata: { type: "other" } }),
+    (a: any[]) => a.splice(6, 0, { type: "codex.response.metadata", headers: { "openai-model": "other" } }),
+    // Closure evidence for the earlier part.
+    (a: any[]) => a.splice(4, 2),
+    (a: any[]) => a.splice(4, 1),
+    (a: any[]) => a.splice(5, 1),
+    (a: any[]) => a.splice(5, 0, structuredClone(a[4])),
+    // The earlier part's position must be the finished item's.
+    (a: any[]) => (a[3].output_index = a[4].output_index = a[5].output_index = a[6].output_index = 5),
+    (a: any[]) => (a[3].output_index = 5),
+    (a: any[]) => a.splice(3, 1, { ...a[3], delta: "fir" }, { ...a[3], delta: "st ", output_index: 5 }),
+    (a: any[]) => a.splice(3, 1, { ...a[3], delta: "fir" }, { ...a[3], delta: "st ", item_id: "other" }),
+    (a: any[]) => (a[7].output_index = 5),
+    (a: any[]) => (a[3].item_id = a[4].item_id = a[5].item_id = a[6].item_id = "other"),
+    (a: any[]) => (a[4].output_index = 5),
+    (a: any[]) => (a[5].item_id = "other"),
+    (a: any[]) => (a[6].content_index = 2),
+    (a: any[]) => (a[6].part = { type: "output_text", text: "x" }),
+    // Sequence numbers among the released closures must still rise.
+    (a: any[]) => (a[5].sequence_number = 1),
+    (a: any[]) => (a[7].sequence_number = 2),
+    // A closure followed by more text of the same part, or before the first delta.
+    (a: any[]) => a.splice(3, 1, { ...a[3], delta: "fir" },
+      { ...partClosure("fir"), replayUnsafe: true }, { ...a[3], delta: "st " }),
+    (a: any[]) => a.splice(3, 1, { ...a[3], delta: "fir" },
+      partClosure("fir"), { type: "response.unknown_event" }, { ...a[3], delta: "st " }),
+    (a: any[]) => a.splice(3, 0, { ...partClosure(""), replayUnsafe: true }),
+    // Another message opened while closures of this one are held.
+    (a: any[]) => a.splice(6, 0, { type: "response.output_item.added", output_index: 1,
+      item: { type: "message", role: "assistant", id: "msg2", content: [], status: "in_progress" } }),
+  ].entries()) {
+    const raw = build(change);
+    if ((await sse(raw)) !== raw) leaked.push(index);
+  }
+  // Each of these keeps the original bytes. The indexes name any case that did not.
+  expect(leaked).toEqual([]);
+  // A part-0 delta split in two at one position still counts as one streamed part.
+  expect(await labeled(build((a) => a.splice(3, 1, { ...a[3], delta: "fir" }, { ...a[3], delta: "st " })))).toBe(true);
+  // Without sequence numbers, and after a finished commentary message, the reply keeps its label.
+  expect(await labeled(build(() => {}, false))).toBe(true);
+  const note = { type: "message", role: "assistant", phase: "commentary", id: "note", status: "completed",
+    content: [{ type: "output_text", text: "looking" }] };
+  const pos = { item_id: "note", output_index: 0, content_index: 0 };
+  expect(await labeled(build((a) => {
+    a.splice(1, 0,
+      { type: "response.output_item.added", output_index: 0, item: { ...note, content: [], status: "in_progress" } },
+      { type: "response.output_text.delta", ...pos, delta: "looking" },
+      { type: "response.output_text.done", ...pos, text: "looking" },
+      { type: "response.content_part.done", ...pos, part: note.content[0] },
+      { type: "response.output_item.done", output_index: 0, item: note });
+    for (const e of a.slice(6)) if (e.output_index === 0) e.output_index = 1;
+    a.at(-1).response.output.unshift(note);
+  }))).toBe(true);
+});
+
+test("a single-part reply keeps its original bytes when text follows a held closure", async () => {
+  const a = frames();
+  // The streamed text still equals the finished text, so only the held closure decides.
+  const head = "text ";
+  const split = [{ ...a[2], delta: head }, partClosure(head), { ...a[2], delta: value.slice(head.length) }];
+  for (const changed of [
+    [...a.slice(0, 2), ...split, ...a.slice(3)],
+    [...a.slice(0, 2), partClosure(""), ...a.slice(2)],
+  ]) {
+    const raw = encode(changed.map((v, sequence_number) => ({ ...v, sequence_number })));
+    expect(await sse(raw)).toBe(raw);
+  }
+  expect(await sse(encode(a))).toContain(JSON.stringify(suffix).slice(1, -1));
+});
+
+test("a streamed multipart message without text deltas keeps its original bytes, JSON keeps its label", async () => {
+  // Streaming has no evidence for the earlier parts, so it stays conservative.
+  const silent = twoPartStream((a) => a.splice(2, 8));
+  expect(await sse(silent)).toBe(silent);
+  const closedOnly = twoPartStream((a) => (a.splice(7, 1), a.splice(3, 1)));
+  expect(await sse(closedOnly)).toBe(closedOnly);
+  // The JSON body carries every part, so it is compared with its whole text.
+  const whole = { ...response(twoParts()), output_text: "first second" };
+  expect(JSON.parse(await json(whole)).output_text).toBe("first second" + suffix);
+  // A single part that streamed no text still receives its label.
+  const single = encode([
+    { type: "response.created", response: { id: "resp", status: "in_progress", output: [] } },
+    { type: "response.output_item.done", output_index: 0, item: message() },
+    { type: "response.completed", response: response() },
+  ]);
+  expect(await sse(single)).toContain(JSON.stringify(suffix).slice(1, -1));
+});
+
 test("a conflicting identity or decision on a core closing event keeps the original bytes", async () => {
   for (const mutate of [
     (a: any[]) => (a[3].response_id = "other"),

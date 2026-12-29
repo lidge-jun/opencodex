@@ -113,9 +113,46 @@ function consistentText(tail: Frame[], delta: Row | undefined, closed: Row, sour
 type Closing = {
   tail: Frame[]; adverse: Set<string>; delta: Row | undefined;
   identity: StreamIdentity; omit: Set<string>; lastSequence: number;
-  /** Streamed text of the parts before the last one, by content index. */
-  earlier: Map<unknown, string>;
+  /** Streamed and closed parts before the last one, by content index. */
+  earlier: Map<unknown, Earlier>;
 };
+type Earlier = { text: string; item_id: unknown; output_index: unknown };
+
+/**
+ * A delta for the next part releases the closures held for the previous one,
+ * so they get the checks `amend` applies to the last part's closures here.
+ * Exactly one text closure and one part closure, both at the streamed position
+ * and with the streamed text, and at most the next part's empty opening.
+ * Returns the last sequence number among them, or undefined when they fail.
+ */
+function closesPart(tail: Frame[], delta: Row, next: Row, identity: StreamIdentity, lastSequence: number) {
+  let sequence = lastSequence, text = 0, part = 0, opened = 0;
+  const at = (e: Row, index: unknown) =>
+    e.item_id === delta.item_id && e.output_index === delta.output_index && e.content_index === index;
+  for (const { e } of tail) {
+    if (e.type === ":comment") continue;
+    if (e.sequence_number !== undefined) {
+      if (!Number.isSafeInteger(e.sequence_number) || e.sequence_number <= sequence
+        || e.sequence_number >= Number.MAX_SAFE_INTEGER) return;
+      sequence = e.sequence_number;
+    }
+    // Control events that would change the final decision stay with the last part.
+    if (outputFree(e, identity)) {
+      if (needsBinding(e) || e.type === "codex.response.metadata") return;
+      continue;
+    }
+    if ((e.response_id !== undefined && e.response_id !== identity.id)
+      || (e.replayUnsafe !== undefined && e.replayUnsafe !== false)
+      || adverseTargets(e, 0).length) return;
+    if (e.type === "response.output_text.done" && at(e, delta.content_index) && e.text === delta.text) ++text;
+    else if (e.type === "response.content_part.done" && at(e, delta.content_index)
+      && e.part?.type === "output_text" && e.part.text === delta.text) ++part;
+    else if (e.type === "response.content_part.added" && at(e, next.content_index)
+      && e.part?.type === "output_text" && e.part.text === "") ++opened;
+    else return;
+  }
+  return text === 1 && part === 1 && opened <= 1 ? sequence : undefined;
+}
 function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: Closing, find: Find) {
   let closed: Row | undefined, terminal: Row | undefined;
   let sequence = lastSequence, bindingNeeded = false, echoedModel = false;
@@ -181,9 +218,12 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: 
   if (!source || copy === null) return;
   const whole = wholeText(item);
   if (!topMatches(r, whole)) return;
-  // Once anything streamed, each earlier part must have streamed the finished text.
-  if ((delta || earlier.size) && (earlier.size !== item.content.length - 1
-    || item.content.slice(0, -1).some((p: Row, i: number) => earlier.get(i) !== p.text))) return;
+  // Each earlier part must have streamed and closed the finished text at this
+  // item's position. A multipart message that streamed no text has no such evidence.
+  if (earlier.size !== item.content.length - 1 || item.content.slice(0, -1).some((p: Row, i: number) => {
+    const s = earlier.get(i);
+    return !s || s.text !== p.text || s.item_id !== item.id || s.output_index !== closed.output_index;
+  })) return;
   // A decision against this reply counts wherever it arrived in the stream.
   if (adverse.has("") || adverse.has(item.id)) return;
   if (notices.some(({ e, raw }) => reviewNotice(e, identity, item.id, raw.length) !== "neutral")) return;
@@ -266,7 +306,7 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
     terminal = false,
     messages = 0;
   let currentItem: string | undefined, lastSequence = -1;
-  const earlier = new Map<unknown, string>();
+  const earlier = new Map<unknown, Earlier>();
   let earlierSize = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   function cancelTimeout() {
@@ -318,16 +358,22 @@ function frames(find: Find, identity: StreamIdentity, omit: Set<string>): Stage 
       tail.length >= maxFrames || adverse.size >= maxFrames || earlier.size >= maxFrames
     )
       passthrough = true;
-    // A delta for another part finishes the previous one. Its text closures are
-    // about to be released, so they must already agree with what streamed.
+    // Every delta of the message names the same item and output position.
+    if (!passthrough && kind === "response.output_text.delta" && delta
+      && (e.item_id !== delta.item_id || e.output_index !== delta.output_index)) passthrough = true;
+    // A delta for another part finishes the previous one. Its closures are about
+    // to be released, so they must already show that the part closed cleanly,
+    // and the new delta must follow them.
     if (!passthrough && kind === "response.output_text.delta" && delta && delta.content_index !== e.content_index) {
-      if (earlier.has(delta.content_index) || tail.some(({ e: held }) =>
-        (held.type === "response.output_text.done" && (held.content_index !== delta!.content_index || held.text !== delta!.text))
-        || (held.type === "response.content_part.done"
-          && (held.content_index !== delta!.content_index || held.part?.text !== delta!.text)))) passthrough = true;
-      earlier.set(delta.content_index, delta.text);
+      const closedAt = earlier.has(delta.content_index) ? undefined : closesPart(tail, delta, e, identity, lastSequence);
+      if (closedAt === undefined || (e.sequence_number !== undefined && !(e.sequence_number > closedAt))) passthrough = true;
+      earlier.set(delta.content_index, { text: delta.text, item_id: delta.item_id, output_index: delta.output_index });
       earlierSize += delta.text.length;
-    }
+    } else if (!passthrough && tail.some(f => f.e.type !== ":comment")
+      && (kind === "response.output_text.delta" || (kind === "response.output_item.added" && e.item?.type === "message")))
+      // Anything else that would release held closures unchecked: more text after a
+      // part closed, or another message before this one finished.
+      passthrough = true;
     if (passthrough) {
       emit(c);
       c.enqueue(raw);

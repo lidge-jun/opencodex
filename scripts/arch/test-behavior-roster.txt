@@ -3088,6 +3088,7 @@
 1	a confirmed reap stops tracking at once
 1	a confirmed untracked installer releases its fence only after finalization
 1	a conflicting file route keeps the stopping listener until repair and a second signal
+1	a conflicting identity or decision on a core closing event keeps the original bytes
 1	a conflicting live Batch policy cannot replace a valid file on an ordinary save
 1	a connect refused before admission leaves a config with a removed provider and its directory untouched
 1	a connect timeout on this machine's own address is dead when the address can be bound (#8318)
@@ -3800,6 +3801,7 @@
 1	a model change keeps both warm sockets when reuse is on
 1	a model edited before reinjection never becomes cleanup-owned
 1	a model file recreated after the absence proof keeps its ownership
+1	a model name that OCX wrote into the stream is not a conflicting model
 2	a model refusal on %s does not mask another account's temporary hold
 1	a model with no native field keeps its emulated path, so a pinned ultra is dropped silently
 2	a model's reset in the error text does not block the account after two rejections (%i accounts)
@@ -3814,6 +3816,7 @@
 1	a multi-route pidfile without a start time is never signalled while its pid lives, and blocks the link
 1	a multi-route record parses and keeps its order, direct routes first
 1	a multipart call-create states its model in the session field
+1	a multipart reply is compared with its whole text in JSON and SSE
 1	a mutation after the stable revision check retains its own pending pass
 1	a named Hermes profile is settled in its own store, and the default profile's is left alone
 1	a named frame without data commits combo preflight before a retryable error
@@ -4531,6 +4534,7 @@
 1	a save that published before failing keeps the new value, so a later On is a real transition
 1	a save that stays late for minutes keeps serving its result until that expires
 1	a saved deferred move requires successful source cleanup before deletion
+1	a saved preference is not replayed over a newer disk opt-out by an unrelated save
 1	a saved reading with malformed model refusals counts as never checked
 2	a saved suggestion uses the account of the file or is not confirmed (account edited in the %s config)
 1	a scheduled disconnect waits for a busy config transaction without tearing down twice
@@ -4640,6 +4644,7 @@
 1	a signalable PID with a differing creation identity is gone; other errors and malformed PIDs are unknown
 1	a single argument fragment one byte over the limit is rejected
 1	a single-ACE unprotected recovery is preserved and gets a protected sibling
+1	a single-part reply keeps its original bytes when text follows a held closure
 1	a slot bound only by matching email adopts the rotated key
 1	a slot recorded from the key's `sub` claim still matches the minted identity
 1	a slot whose recorded identity matches adopts the rotated key
@@ -4742,6 +4747,7 @@
 1	a stream error preserves credits already reported
 1	a stream-owned retry whose reading is already combined contributes only once
 1	a streamed Messages terminal retains the explicit veto on both coded and ordinary failures
+1	a streamed multipart message without text deltas keeps its original bytes, JSON keeps its label
 1	a streamed official-API combo accepts a forced plaintext send_message and still rejects another tool
 1	a streamed sidecar response keeps the search probe until the stream settles
 1	a strict model route keeps its declared account order
@@ -5549,6 +5555,7 @@
 1	an older record naming this PID is not taken as reentrant; its age bound still releases it
 1	an older server that omits the report never warns
 1	an omission pass that drops nothing leaves control-plane rows in place
+1	an omitted effort describes only the send that dropped it
 1	an omitted-account dashboard retry recovers the operation's recorded account
 1	an onUnservable change during the paid decision applies to the next request
 1	an onboarding failure keeps the tier loadCodeAssist already reported
@@ -7147,6 +7154,7 @@
 1	every cooperating writer bumps only when its committed bytes change
 1	every credentialGroups issue shape keeps operator strings out of the warning
 1	every damaged record is kept, not only the last one
+1	every earlier part of a streamed multipart reply must close at the finished item's position
 1	every entry form Bun 1.5.0 treats as a bypass is a bypass here
 1	every enumerated child deletion writer records field-scoped rebase provenance
 1	every enumerated top-level deletion writer records config rebase provenance
@@ -7678,6 +7686,7 @@
 3	healthy sidecar settings keep their activation and targets (enabled: %s)
 1	healthy writes succeed while an earlier write is paused before rename
 1	held cleanup retains the original 60s watchdog and ignores late completion
+1	held closing frames reach the client before a source error
 1	held ordinary text survives malformed SSE and pending-call truncation
 1	held response stays pending until its owner releases it
 4	help resolves executable route-to leaves: $path
@@ -8894,6 +8903,7 @@
 1	normal response activity refreshes only idle liveness
 1	normal stdin command and nonzero exit preserve output and clear the deadline
 1	normal transient detour returns to the original and refreshes idle lifetime
+1	normalized JEV picker suffixes keep the JEV Auto label
 7	normalizes local host %s to numeric loopback
 1	not activated: off for every chat, even with the switch on
 1	nothing is sent while a server of another engine owns the home, and the login is not blamed
@@ -9060,6 +9070,7 @@
 1	only a newer published version is installed
 2	only a physical native Messages 429 cools the sending key (synthetic=%s)
 1	only a refusal written after the mark is reported
+1	only a selection whose routed model is already named skips decoration
 1	only a zero device on the path side is tolerated, and the file id must still match
 1	only acknowledged output anchors an exact prefix and new turn metadata permits delta
 1	only an all-hostkey link is terminal
@@ -9762,6 +9773,7 @@
 1	publishFeedback is a stable useCallback with an empty dependency list
 1	published Node CLI plans with the production inspector and prefix-local toolchain
 1	published Node CLI plans with the production inspector and separate PATH toolchain
+1	published label preferences become live even if bookkeeping fails
 1	published provider deletion removes the row from every active live owner
 1	published recovery adopts a newer subtree over historical deletion provenance
 1	published recovery refreshes derived registries from merged live pricing
