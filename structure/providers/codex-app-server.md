@@ -168,6 +168,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   discovered host/profile skills (`method: "skills/list"`) and refuses the turn fail-closed if either
   read fails. Active clients and PIDs stay tracked until process-tree reap finishes so concurrent
   `runOptionalShutdownHooks` awaits full teardown, and spawns during/after shutdown are refused.
+- On Windows `codex` is usually the `codex.cmd` of npm, started as described under
+  [Windows batch launchers](../home-lease.md#windows-batch-launchers). `close()` kills the process tree before it ends
+  the input there. Codex exits at the end of its input, and `taskkill` can only confirm the tree of a live leader.
 - `src/adapters/codex-app-server/adapter.ts` exposes the `runTurn`-only `codex-app-server`
   `ProviderAdapter`, reserves physical sends against `IncomingMeta.sendBudget`, propagates
   `beforePhysicalSend` exceptions directly, maps `TurnError` failures to fixed non-retryable proxy

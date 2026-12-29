@@ -253,7 +253,7 @@ describe("U-06 Node state snapshots", () => {
     ];
     const NEVER_STARTS = [
       "__refresh-version", "__startup-health", "__tray-host", "__update-badge", "access", "account", "advisor", "agent", "agy-task", "alias", "api",
-      "api-key", "batch", "budget", "capabilities", "catalog", "chatgpt", "claude-shim", "client", "cmd", "codex-provider", "codex-shim", "combo",
+      "api-key", "batch", "budget", "capabilities", "catalog", "chatgpt", "claude-shim", "client", "cmd", "codex-provider", "codex-shim", "colab", "combo",
       "commandcode", "companion", "config", "connect", "connections", "debug", "doctor", "effort", "eject", "export", "fallback", "grok", "health",
       "hub", "init", "inspect", "integration", "lab", "link", "login", "logout", "logs", "media", "memory", "message", "model", "models", "observe",
       "provider", "quota", "ready", "recover-history", "remote-workspace", "remove", "resolve", "restore", "route", "safety", "setup", "skills",

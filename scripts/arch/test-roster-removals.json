@@ -784,6 +784,12 @@
       "replacedBy": "file-size ratchet: exemption classification > 분류: 두 목록은 서로소이고 합집합이 면제 목록이다"
     },
     {
+      "name": "Gemini CLI recovery, for every stop and kind of edit > operation.name",
+      "count": 8,
+      "reason": "split by stop: one case for all stops of a change ran into its 120 s limit on Windows. All combinations stay",
+      "replacedBy": "Gemini CLI recovery, for every stop and kind of edit > operation.name > at"
+    },
+    {
       "name": "the account commands > the guarded command prevents a competing switch until removal commits",
       "reason": "The reservation test now exercises the guard directly because an agent cannot start named removal.",
       "replacedBy": "the account commands > the guarded reservation prevents a competing switch until removal commits"
