@@ -304,9 +304,8 @@ async function publishedDeleteResponse(
   clearConfigObjectChildDeletionIntent(config, "combos", [id]);
   const finalDelete = config.combos === undefined || Object.keys(config.combos).length === 0;
   if (finalDelete && Object.keys(persisted).length > 0) {
-    // The deleted row was published, but a newer cooperating writer created a
-    // combo before recovery read disk. Consume the deletion tombstone first so
-    // authoritative adoption retains that newer combo map.
+    // Another writer created a combo before recovery read disk. Consume an older deletion
+    // of the whole block first so authoritative adoption retains that newer combo map.
     clearConfigTopLevelDeletionIntent(config, ["combos"]);
     adoptPublishedCombos(config, persistedConfig, persisted, [id], clearSelection, clearCooldown);
     adoptPersistedCombos(config, persisted, Object.keys(persisted));
@@ -324,8 +323,7 @@ async function publishedDeleteResponse(
     await followUp();
     return configSaveStateUnknownResponse(req, config);
   }
-  // The final-combo deletion was confirmed on disk. Consume only this field's tombstone so a
-  // later cooperating save cannot reapply the already-committed top-level deletion to a new combo.
+  // A later cooperating save must not apply an older deletion of the whole block to a new combo.
   clearConfigTopLevelDeletionIntent(config, ["combos"]);
   const catalogRefresh = await followUp();
   return jsonResponse({ id, ...publishedComboWarning(catalogRefresh) }, 200, req, config);

@@ -342,7 +342,6 @@ export async function handleRoutingProfileRoutes(ctx: ManagementContext): Promis
     }
 
     config.routingProfiles = { ...config.routingProfiles };
-    // Not the whole block, even for the last one: another process may have stored a profile this one has not seen.
     deleteConfigObjectChildKey(config, "routingProfiles", id);
     const saveConfigPreservingClaudeCodeSafe = deps.saveConfigPreservingClaudeCode ?? saveConfigPreservingClaudeCode;
     saveConfigPreservingClaudeCodeSafe(config);
