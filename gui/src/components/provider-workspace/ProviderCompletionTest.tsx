@@ -86,7 +86,7 @@ export default function ProviderCompletionTest({
   return (
     <section className="pws-completion-test" aria-label={t("pws.completion.title")}>
       <h4 className="pws-section-title">{t("pws.completion.title")}</h4>
-        <Select label={t("pws.completion.model")} value={selectedModel}
+        <Select fullWidth label={t("pws.completion.model")} value={selectedModel}
           options={[{ value: "", label: t("pws.completion.choose") }, ...models.map(value => ({ value, label: value }))]}
           onChange={next => {
             if (next === selectedModel) return;

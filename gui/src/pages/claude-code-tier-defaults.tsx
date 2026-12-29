@@ -73,7 +73,7 @@ export function ClaudeCodeTierDefaults({ state, options, onChange, apiBase, dirt
         />
       );
     })}
-    <div className="btn-row">
+    <div className="row" style={{ gap: "var(--space-2)", marginTop: "var(--space-3)", flexWrap: "wrap" }}>
       <button type="button" className="btn btn-ghost" disabled={busy || dirty} onClick={() => void request(false)}>
         <IconList /> {t("claude.tierDefaults.preview")}
       </button>
@@ -81,8 +81,8 @@ export function ClaudeCodeTierDefaults({ state, options, onChange, apiBase, dirt
         <IconCheck /> {t("claude.tierDefaults.apply")}
       </button>}
     </div>
-    {preview && <pre>{preview.changes.length ? preview.changes.map(change => `${change.key}\n${change.before ?? "-"} -> ${change.after}`).join("\n\n") : t("claude.tierDefaults.applied")}</pre>}
+    {preview && <pre className="api-code" style={{ marginTop: "var(--space-2)" }}>{preview.changes.length ? preview.changes.map(change => `${change.key}\n${change.before ?? "—"} -> ${change.after}`).join("\n\n") : t("claude.tierDefaults.applied")}</pre>}
     {message && <p role={failed ? "alert" : "status"}>{message}</p>}
-    {recoveryPath && <pre>{recoveryPath}</pre>}
+    {recoveryPath && <pre className="api-code" style={{ marginTop: "var(--space-2)" }}>{recoveryPath}</pre>}
   </>;
 }

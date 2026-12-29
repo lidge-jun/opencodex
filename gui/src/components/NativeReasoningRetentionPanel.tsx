@@ -90,9 +90,9 @@ function NativeReasoningRetentionControls({ apiBase }: { apiBase: string }) {
           onClick={() => { setAccountSwitch(value => !value); setFeedback(null); }} />
       </div>
       <p className="muted setting-hint">{t("nativeReasoningRetention.accountHint")}</p>
-      <div className="row">
-        <button type="button" className="btn btn-primary" disabled={disabled || !changed} onClick={() => { void save(); }}>{t("common.save")}</button>
+      <div className="row" style={{ justifyContent: "flex-end", flexWrap: "wrap", gap: "var(--space-2)" }}>
         <button type="button" className="btn btn-ghost" disabled={disabled || (!changed && !saved?.modelSwitch && !saved?.accountSwitch)} onClick={() => { void save(true); }}>{t("nativeReasoningRetention.reset")}</button>
+        <button type="button" className="btn btn-primary" disabled={disabled || !changed} onClick={() => { void save(); }}>{t("common.save")}</button>
       </div>
     </div>
     {loadError && <div className="notice notice-err" role="alert">{t("nativeReasoningRetention.loadFailed")} <button type="button" className="btn btn-ghost btn-sm" onClick={() => { void load(); }}>{t("common.retry")}</button></div>}

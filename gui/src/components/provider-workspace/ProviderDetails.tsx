@@ -346,7 +346,7 @@ export default function ProviderDetails({
           {onRemoveProvider && (
             <button
               type="button"
-              className="btn btn-ghost btn-sm btn-icon-only"
+              className="btn btn-ghost btn-sm btn-icon-only pws-detail-delete-btn"
               onClick={() => onRemoveProvider(item.name)}
               aria-label={t("pws.removeConfirmTitle")}
               title={t("pws.removeConfirmTitle")}

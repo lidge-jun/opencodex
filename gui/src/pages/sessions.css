@@ -138,10 +138,10 @@
   }
 }
 
-@media (max-width: 980px) {
+@media (max-width: 1080px) {
   .si-workspace,
   .si-workspace--rail-collapsed {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     height: auto;
     min-height: 0;
   }
