@@ -59557,6 +59557,12 @@
 # rows that arrive while a restore runs
 1	a crash after the switch does not lose a row that reached an old file
 5	into a renamed file at %s
+# run-bun-test-batches.sh large-selection & cross-platform pipe safety
+1	flaky batch repeat parses CRLF failure lists and reports every flaky file without empty entries
+1	isolated manifest parsing rejects producer errors and strips CRLF line endings
+1	run-bun-test-batches.sh avoids here-strings that can self-deadlock Git Bash 5.2
+2	windows scope handles a %d-byte selection inside the Git Bash 5.2 64 KiB pipe window without deadlocking
+1	windows scope stops before running tests when selection is empty or fails
 # run-turn adapter event preflight
 1	10,000 leading heartbeats retain only the bounded tail and still complete
 1	a cooldown heartbeat commits preflight while preserving later output
