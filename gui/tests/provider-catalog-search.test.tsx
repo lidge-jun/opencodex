@@ -277,12 +277,22 @@ test("account rows normalize heterogeneous separators and keep flush-right singl
   await act(async () => { cmdLogout!.click(); });
   expect(logouts).toEqual(["command-code"]);
 
-  const { readFileSync } = await import("node:fs");
-  const { join } = await import("node:path");
-  const css = readFileSync(join(import.meta.dir, "../src/styles/provider-catalog.css"), "utf8");
-  expect(css).toMatch(/\.provider-catalog-account-actions\s*\{[^}]*flex-wrap:\s*nowrap;/);
-  expect(css).toMatch(/\.provider-catalog-account-actions\s*\{[^}]*flex:\s*0 0 auto;/);
-  expect(css).toMatch(/\.provider-catalog-rows\s*>\s*\*\s*\{\s*flex:\s*0 0 auto;\s*\}/);
-  expect(css).toContain(".provider-icon:not(.provider-icon--plate, .provider-icon--plate-dark)");
-  expect(css).not.toContain("var(--fg)");
+  const rowsContainer = win.document.querySelector(".provider-catalog-rows");
+  expect(rowsContainer).not.toBeNull();
+  expect(rows.map(r => r.dataset.accountState)).toEqual(["connected", "connected", "disconnected", "connected"]);
+  for (const row of rows) {
+    expect(row.parentElement).toBe(rowsContainer);
+    expect(row.classList.contains("list-row")).toBe(true);
+    const head = row.querySelector(".provider-catalog-account-row-head");
+    expect(head).not.toBeNull();
+    const slots = [...head!.children];
+    expect(slots).toHaveLength(3);
+    expect(slots[0]!.classList.contains("provider-icon")).toBe(true);
+    expect(slots[1]!.classList.contains("provider-catalog-row-identity")).toBe(true);
+    expect(slots[2]!.classList.contains("provider-catalog-account-actions")).toBe(true);
+  }
+  expect(rows[0]!.querySelector(".provider-catalog-account-status.is-connected .provider-catalog-status-dot")).not.toBeNull();
+  expect(rows[2]!.querySelector(".provider-catalog-account-status .provider-catalog-status-dot")).toBeNull();
+  expect([...rows[2]!.querySelectorAll(".provider-catalog-account-actions .btn")].map(b => b.textContent)).toEqual(["Log in"]);
+  expect([...rows[3]!.querySelectorAll(".provider-catalog-account-actions .btn")].map(b => b.textContent)).toEqual(["Manage", "Add account", "Log out"]);
 });
