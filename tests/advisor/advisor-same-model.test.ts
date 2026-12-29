@@ -290,6 +290,46 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
     expect(resolveAdvisorModelForReportedWorker("combo/mine", cfg, { model: "combo/mine", fallbackModel: "gpt-6-astra" })).toEqual({ model: "combo/mine", sameModel: false });
   });
 
+  test.each([
+    ["with a usable target", false],
+    ["while no target can be used", true],
+  ])("a combo or policy names no model, %s", (_name, disabled) => {
+    const cfg = config({});
+    cfg.providers = {
+      ...routes, custom: { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["mine", "claude-opus-5-5"] },
+      target: { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["m"], disabled },
+    } as unknown as OcxConfig["providers"];
+    cfg.combos = { mine: { strategy: "failover", targets: [{ provider: "target", model: "m" }] }, named: { alias: "claude-opus-5-5", strategy: "failover", targets: [{ provider: "target", model: "m" }] } } as unknown as OcxConfig["combos"];
+    cfg.routingProfiles = { mine: { candidates: [{ provider: "target", model: "m" }] } } as unknown as OcxConfig["routingProfiles"];
+    const ask = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, cfg, { model, fallbackModel: "gpt-6-astra" });
+    for (const selector of ["combo/mine", "policy/mine", "policy/missing"]) {
+      expect(ask("mine", selector)).toEqual({ model: selector, sameModel: false });
+      expect(ask(selector, "custom/mine")).toEqual({ model: "custom/mine", sameModel: false });
+    }
+    // The client may mean the model itself and not the combo that has its name here.
+    expect(ask("claude-opus-5-5", "custom/claude-opus-5-5").model).toBe("gpt-6-astra");
+  });
+
+  test("the command prints the warning beside the advice, with and without --json", async () => {
+    const printed = async (body: Record<string, unknown>, ...flags: string[]) => {
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      try {
+        expect(await handleAdvisorCommand(["consult", "--question", "Right?", ...flags], {
+          baseUrl: "http://127.0.0.1:14599",
+          fetchImpl: (async () => Response.json({ ok: true, status: "completed", advisorModel: "expert", advice: "Yes.", ...body })) as unknown as typeof fetch,
+        })).toBe(0);
+        return log.mock.calls.flat().join("\n");
+      } finally {
+        log.mockRestore();
+      }
+    };
+    const text = await printed({ sameModelAsWorker: true });
+    expect(text).toContain("Yes.");
+    expect(text).toContain("no independent second opinion");
+    expect(await printed({ sameModelAsWorker: true }, "--json")).toContain('"sameModelAsWorker": true');
+    expect(await printed({})).not.toContain("independent");
+  });
+
   test("a name that is an alias here counts as itself and as its destination", () => {
     const cfg = config({});
     const provider = (alias: string, models: string[]) => ({ adapter: "openai-chat", baseUrl: "https://example.test/v1", models, modelAliases: { "claude-opus-5-5": alias } });

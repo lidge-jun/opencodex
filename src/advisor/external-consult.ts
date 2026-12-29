@@ -19,10 +19,10 @@ import { advisorActivityStore } from "./activity";
 import { createAdvisorTaskBudget, type AdvisorTaskBudget } from "./budget";
 import { consultAdvisor, type AdvisorConsultationResult } from "./consult";
 import { formatAdvisorAdvice, formatAdvisorUnavailable, stripHarnessSystemReminders } from "./context";
+import { ADVISOR_SAME_MODEL_NOTE } from "./disclosure";
 import { resolveAdvisorSettings, type AdvisorContextMode, type AdvisorSettings } from "./settings";
 import { MAX_TRANSCRIPT_FILE_BYTES, readBoundedTranscriptFile } from "./transcript-read";
 
-const SAME_MODEL_NOTE = "This advice comes from the worker's own model, so it is no independent second opinion. The user can set a different fallback model for the Advisor.";
 const MAX_QUESTION_CHARS = 32_000;
 const MAX_CONTEXT_CHARS = 400_000;
 const DEFAULT_CONTEXT_CHUNK_CHARS = 3_800;
@@ -528,7 +528,7 @@ function settleConsultationBody(
           reason: "manual",
           advice: result.advice,
           channel: "manual",
-          ...(sameModel ? { note: SAME_MODEL_NOTE } : {}),
+          ...(sameModel ? { note: ADVISOR_SAME_MODEL_NOTE } : {}),
         }),
         ...(sameModel ? { sameModelAsWorker: true } : {}),
         durationMs: result.durationMs,

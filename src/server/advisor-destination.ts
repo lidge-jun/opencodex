@@ -1,4 +1,6 @@
+import { parseComboModelId, preservesPhysicalComboProvider, resolveComboId } from "../combos/identifiers";
 import { previewRouteModel, type RouteResult } from "../router";
+import { parsePolicyModelId, resolvePolicyProfileId } from "../routing/profile";
 import type { OcxConfig } from "../types";
 import { advisorModelMatchesWorker, resolveEffectiveAdvisorModel, type AdvisorWorkerRoute } from "../lib/advisor-model";
 
@@ -51,18 +53,22 @@ export function resolveAdvisorModelForReportedWorker(
   /** Claude Code marks a long context window in the name. */
   const normalized = (id: string): string => id.trim().replace(/\[1m\]$/i, "").toLowerCase();
   const bareId = (ref: string): string => normalized(ref.slice(ref.indexOf("/") + 1));
-  /** Undefined for a combo or policy, which has no single model. */
+  const combos = !preservesPhysicalComboProvider(config);
+  /** Undefined for a combo or policy, which has no single model, also while none of its targets can be used. */
   const resolvedId = (ref: string): string | undefined => {
+    const selector = ref.trim();
+    if (resolvePolicyProfileId(config, selector) !== null || (combos && resolveComboId(config, selector) !== null)) return undefined;
     try {
-      const destination = previewRouteModel(config, ref.trim());
-      if (destination.combo || destination.routeKind === "combo" || destination.routeKind === "policy") return undefined;
-      return normalized(destination.modelId);
+      return normalized(previewRouteModel(config, selector).modelId);
     } catch {
       return bareId(ref);
     }
   };
   // A client may name an alias of this proxy, or a model it reaches without the proxy, where that alias means nothing.
-  const worker = reported.trim() === "" ? [] : [bareId(reported), resolvedId(reported)];
+  // So a name counts as itself even if a combo or policy here has it as an alias. `combo/` and `policy/` are no model names.
+  const name = reported.trim();
+  const isSelector = parsePolicyModelId(name) !== null || (combos && parseComboModelId(name) !== null);
+  const worker = name === "" || isSelector ? [] : [bareId(name), resolvedId(name)];
   const isWorker = (ref: string): boolean => {
     const id = resolvedId(ref);
     return id !== undefined && id !== "" && worker.includes(id);
