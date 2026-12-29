@@ -1,5 +1,5 @@
 import { modelInList, type OcxProviderConfig, type OcxReasoningReplayScopeRef } from "../../types";
-import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
+import { peekReasoningForCall, REASONING_REPLAY_MAX_TOTAL_BYTES } from "../../responses/reasoning-replay-cache";
 import { jsonStringPartsUtf8Bytes, jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { isTranslatorBudgetExceededError, TranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { isCanonicalMistralChat } from "../../providers/mistral-transport";
@@ -49,6 +49,64 @@ export interface NativeChatReasoningReplayPlan {
   apply(): unknown[];
 }
 
+export interface ReasoningReplayBudget {
+  /** Reserve escaped JSON UTF-8 bytes for cached replay parts, or return undefined when over budget. */
+  take(parts: readonly string[]): readonly string[] | undefined;
+}
+
+const NEWLINE_ESCAPED_BYTES = 2; // "\n" serializes as \\n in JSON.
+
+/**
+ * Per-request budget bounding expanded cached-reasoning replay independently of
+ * deduplicated cache storage, so parallel turns referencing one shared blob
+ * cannot multiply it into an oversized JSON body.
+ */
+export function createReasoningReplayBudget(
+  limit = REASONING_REPLAY_MAX_TOTAL_BYTES,
+  measureParts: (parts: readonly string[], limitBytes: number) => number = jsonStringPartsUtf8Bytes,
+): ReasoningReplayBudget {
+  let remainingBytes = limit;
+  // Escaped UTF-8 byte count per unique cached text (or null once proved > remainingBytes).
+  // Because "\n" is ASCII, UTF-16 surrogate state never crosses a separator, so the escaped
+  // size of `parts.join("\n")` equals the sum of individual escaped sizes plus 2 * (n - 1).
+  const escapedBytesByText = new Map<string, number | null>();
+  return {
+    take(parts: readonly string[]): readonly string[] | undefined {
+      if (parts.length === 0 || remainingBytes <= 0) return undefined;
+      const separatorBytes = (parts.length - 1) * NEWLINE_ESCAPED_BYTES;
+      if (separatorBytes > remainingBytes) return undefined;
+      for (const text of parts) {
+        if (escapedBytesByText.get(text) === null) return undefined;
+      }
+      let total = separatorBytes;
+      for (const text of parts) {
+        let escaped = escapedBytesByText.get(text);
+        if (escaped === undefined) {
+          try {
+            const measured = measureParts([text], remainingBytes + 2) - 2;
+            if (measured > remainingBytes) {
+              escapedBytesByText.set(text, null);
+              return undefined;
+            }
+            escaped = measured;
+            escapedBytesByText.set(text, escaped);
+          } catch (error) {
+            if (isTranslatorBudgetExceededError(error)) {
+              escapedBytesByText.set(text, null);
+              return undefined;
+            }
+            throw error;
+          }
+        }
+        if (escaped === null || escaped > remainingBytes - total) return undefined;
+        total += escaped;
+      }
+      remainingBytes -= total;
+      return parts;
+    },
+  };
+}
+
 /** Preflight escaped replay growth before allocating the copied messages or serialized body. */
 export function planNativeChatReasoningReplay(
   messages: unknown,
@@ -65,6 +123,7 @@ export function planNativeChatReasoningReplay(
       || modelInList(provider.reasoningDetailsModels, modelId)) {
     return { serializedBytes: 0, hasChanges: false, apply: () => messages as unknown[] };
   }
+  const cachedReplayBudget = createReasoningReplayBudget();
   const plans: ReplayMessagePlan[] = [];
   let serializedBytes = 0;
   for (const message of messages) {
@@ -84,8 +143,9 @@ export function planNativeChatReasoningReplay(
         const text = peekReasoningForCall(tool.id, scope);
         if (text) cached.add(text);
       }
-      parts = cached.size > 0
-        ? [...cached]
+      const replayed = cached.size > 0 ? cachedReplayBudget.take([...cached]) : undefined;
+      parts = replayed
+        ? [...replayed]
         : policy.placeholder ? [" "] : [];
     }
     if (parts.length === 0) continue;

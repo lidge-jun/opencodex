@@ -50,6 +50,10 @@ export function reasoningCiphertextFingerprint(blob: string): string {
 }
 const MAX_TOTAL_BYTES = 256 * 1024;
 const TTL_MS = 60 * 60 * 1000;
+export const REASONING_REPLAY_MAX_ENTRIES = 512;
+export const REASONING_REPLAY_MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+export const REASONING_REPLAY_IDLE_TTL_MS = 60 * 60 * 1000;
+export const REASONING_REPLAY_MAX_TTL_MS = 6 * 60 * 60 * 1000;
 const OPAQUE_BLOB_REJECTION_TTL_MS = 5 * 60 * 1000;
 export const MAX_OPAQUE_BLOB_REJECTION_FINGERPRINTS = 256;
 const replayIdentityKey = randomBytes(32);
@@ -69,10 +73,18 @@ const CREDENTIAL_HEADER_NAMES = new Set([
   "x-openai-project",
 ]);
 
-interface CacheEntry {
+interface ReasoningBlob {
   text: string;
   bytes: number;
-  at: number;
+  refs: number;
+}
+
+interface CacheEntry {
+  scopePrefix: string;
+  blob: ReasoningBlob;
+  createdAt: number;
+  lastUsedAt: number;
+  lastAccessSeq: number;
 }
 
 interface ServingIdentityEntry {
@@ -104,9 +116,11 @@ export function wasReasoningDisplayCopyStrippedForSend(record: object): boolean 
 }
 
 const entries = new Map<string, CacheEntry>();
+const reasoningBlobsByScope = new Map<string, Map<string, ReasoningBlob>>();
 const servingIdentities = new Map<string, ServingIdentityEntry>();
 const opaqueBlobRejections = new Map<string, OpaqueBlobRejectionEntry>();
 let totalBytes = 0;
+let accessSeq = 0;
 let servingIdentityTotalBytes = 0;
 let opaqueBlobRejectionTotalBytes = 0;
 let clockForTests: (() => number) | null = null;
@@ -157,6 +171,16 @@ function tupleForServingIdentity(
   ];
 }
 
+function scopePrefixFor(scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
+  const identity = tupleForIdentity(scope?.current);
+  if (!nonEmpty(scope?.clientPrincipalId) || !nonEmpty(scope.clientThreadId) || !identity) return undefined;
+  return JSON.stringify([
+    scope.clientPrincipalId,
+    scope.clientThreadId,
+    ...identity,
+  ]);
+}
+
 function keyFor(callId: string, scope: OcxReasoningReplayScopeRef | undefined): string | undefined {
   const identity = tupleForIdentity(scope?.current);
   if (!nonEmpty(callId) || !nonEmpty(scope?.clientPrincipalId) || !nonEmpty(scope.clientThreadId) || !identity) return undefined;
@@ -166,6 +190,24 @@ function keyFor(callId: string, scope: OcxReasoningReplayScopeRef | undefined): 
     ...identity,
     callId,
   ]);
+}
+
+function isEntryExpired(entry: CacheEntry, at: number): boolean {
+  return at - entry.lastUsedAt >= REASONING_REPLAY_IDLE_TTL_MS
+    || at - entry.createdAt >= REASONING_REPLAY_MAX_TTL_MS;
+}
+
+function deleteEntry(entryKey: string): void {
+  const entry = entries.get(entryKey);
+  if (!entry) return;
+  entries.delete(entryKey);
+  entry.blob.refs -= 1;
+  if (entry.blob.refs <= 0) {
+    const scopeBlobs = reasoningBlobsByScope.get(entry.scopePrefix);
+    scopeBlobs?.delete(entry.blob.text);
+    if (scopeBlobs && scopeBlobs.size === 0) reasoningBlobsByScope.delete(entry.scopePrefix);
+    totalBytes -= entry.blob.bytes;
+  }
 }
 
 function deleteServingIdentity(threadId: string): void {
@@ -570,44 +612,68 @@ export function rememberReasoningForCall(
   // same id.
   // Empty provider deltas are absence of new reasoning, not a request to erase a candidate.
   const key = keyFor(callId, scope);
-  if (!key || typeof text !== "string" || text.length === 0) return;
-  const bytes = Buffer.byteLength(text, "utf8");
+  const scopePrefix = scopePrefixFor(scope);
+  if (!key || !scopePrefix || typeof text !== "string" || text.length === 0) return;
+  // Reuse the already-measured UTF-8 byte length when an identical blob is already
+  // live in this scope so parallel tool-call aliases avoid re-scanning or hashing.
+  const preExistingBlob = reasoningBlobsByScope.get(scopePrefix)?.get(text);
+  const bytes = preExistingBlob ? preExistingBlob.bytes : Buffer.byteLength(text, "utf8");
   // A single entry larger than the whole budget would immediately evict itself.
-  if (bytes > MAX_TOTAL_BYTES) return;
+  if (bytes > REASONING_REPLAY_MAX_TOTAL_BYTES) return;
   const at = now();
   // Delete every due entry first so expired reasoning cannot linger until a
   // later peek or capacity eviction.
-  for (const [key, entry] of entries) {
-    if (at - entry.at >= TTL_MS) {
-      entries.delete(key);
-      totalBytes -= entry.bytes;
-    }
+  for (const [candidateKey, entry] of entries) {
+    if (isEntryExpired(entry, at)) deleteEntry(candidateKey);
   }
-  const previous = entries.get(key);
-  if (previous) totalBytes -= previous.bytes;
-  entries.set(key, { text, bytes, at });
-  totalBytes += bytes;
-  // Evict oldest-first until both caps hold (never evict the entry just written
-  // while it is the only one — the loop guards on size > 1).
-  while ((totalBytes > MAX_TOTAL_BYTES || entries.size > MAX_ENTRIES) && entries.size > 1) {
+  if (entries.has(key)) deleteEntry(key);
+  // Deduplicate identical reasoning blocks within the same scope so parallel tool
+  // calls from one assistant turn — or separate responses with equal reasoning —
+  // share one canonical string allocation and charge its bytes only once.
+  let scopeBlobs = reasoningBlobsByScope.get(scopePrefix);
+  let blob = scopeBlobs?.get(text);
+  if (blob) {
+    blob.refs += 1;
+  } else {
+    if (!scopeBlobs) {
+      scopeBlobs = new Map<string, ReasoningBlob>();
+      reasoningBlobsByScope.set(scopePrefix, scopeBlobs);
+    }
+    blob = { text, bytes, refs: 1 };
+    scopeBlobs.set(text, blob);
+    totalBytes += bytes;
+  }
+  entries.set(key, { scopePrefix, blob, createdAt: at, lastUsedAt: at, lastAccessSeq: ++accessSeq });
+  // Evict least-recently-used entries until both caps hold (never evict the entry
+  // just written while it is the only one — the loop guards on size > 1).
+  while (
+    (totalBytes > REASONING_REPLAY_MAX_TOTAL_BYTES || entries.size > REASONING_REPLAY_MAX_ENTRIES)
+    && entries.size > 1
+  ) {
     let oldestKey: string | undefined;
     let oldestAt = Infinity;
+    let oldestSeq = Infinity;
     for (const [candidateKey, entry] of entries) {
-      if (entry.at < oldestAt) {
-        oldestAt = entry.at;
+      if (candidateKey === key) continue;
+      if (
+        entry.lastUsedAt < oldestAt
+        || (entry.lastUsedAt === oldestAt && entry.lastAccessSeq < oldestSeq)
+      ) {
+        oldestAt = entry.lastUsedAt;
+        oldestSeq = entry.lastAccessSeq;
         oldestKey = candidateKey;
       }
     }
     if (oldestKey === undefined) break;
-    const evicted = entries.get(oldestKey)!;
-    totalBytes -= evicted.bytes;
-    entries.delete(oldestKey);
+    deleteEntry(oldestKey);
   }
 }
 
 /**
  * Read the recorded reasoning for a call id without removing it: retries after
- * a failed continuation reuse the same fallback.
+ * a failed continuation reuse the same fallback. Refreshes idle LRU/TTL up to
+ * the absolute creation ceiling so active long-running tool turns do not lose
+ * earlier reasoning mid-turn.
  */
 export function peekReasoningForCall(
   callId: string,
@@ -617,20 +683,24 @@ export function peekReasoningForCall(
   if (!key) return undefined;
   const entry = entries.get(key);
   if (!entry) return undefined;
-  if (now() - entry.at >= TTL_MS) {
-    entries.delete(key);
-    totalBytes -= entry.bytes;
+  const at = now();
+  if (isEntryExpired(entry, at)) {
+    deleteEntry(key);
     return undefined;
   }
-  return entry.text;
+  entry.lastUsedAt = at;
+  entry.lastAccessSeq = ++accessSeq;
+  return entry.blob.text;
 }
 
 /** Test-only: reset the cache and optionally pin the clock. */
 export function clearReasoningReplayCacheForTests(clock?: (() => number) | null): void {
   entries.clear();
+  reasoningBlobsByScope.clear();
   servingIdentities.clear();
   opaqueBlobRejections.clear();
   totalBytes = 0;
+  accessSeq = 0;
   servingIdentityTotalBytes = 0;
   opaqueBlobRejectionTotalBytes = 0;
   clockForTests = clock ?? null;

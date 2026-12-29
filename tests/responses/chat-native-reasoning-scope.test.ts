@@ -4,7 +4,7 @@ import { chatReasoningReplayPolicy, planNativeChatReasoningReplay } from "../../
 import { nativeChatReplayScope, bindNativeChatReplayScope, nativeChatReasoningCapture } from "../../src/server/chat-native-reasoning";
 import { nativeChatSse } from "../../src/server/chat-native-sse";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { clearReasoningReplayCacheForTests } from "../../src/responses/reasoning-replay-cache";
+import { clearReasoningReplayCacheForTests, REASONING_REPLAY_MAX_TOTAL_BYTES } from "../../src/responses/reasoning-replay-cache";
 import type { OcxProviderConfig, OcxReasoningReplayScopeRef } from "../../src/types";
 
 const MODEL = "deepseek-v4.1-flash";
@@ -221,6 +221,52 @@ describe("native Chat reasoning policy and physical replay ownership", () => {
     const messages = [{ role: "assistant", content: "Earlier plain answer" }];
     const request = buildOpenAIChatPassthroughRequest(PROVIDER, { messages, tools: [] }, "reflection/beam", false);
     expect(JSON.parse(request.body).messages[0].reasoning_content).toBe(" ");
+  });
+  test("native Chat cached replay stays bounded across repeated deduplicated hits and degrades like a cache miss", () => {
+    const owner = scope();
+    const budget = createTranslatorBudget();
+    const capture = nativeChatReasoningCapture(PROVIDER, MODEL, owner, budget);
+    const shared = "r".repeat(1024 * 1024);
+    const turnCount = 32;
+    const callIds = Array.from({ length: turnCount }, (_, i) => `call_native_shared_${i}`);
+    const messages = callIds.flatMap(id => [
+      { role: "assistant", content: null, tool_calls: [tool(id)] },
+      { role: "tool", tool_call_id: id, content: "ok" },
+    ]);
+
+    // Cache-miss baseline builds cleanly with placeholders.
+    const missReq = buildOpenAIChatPassthroughRequest(
+      PROVIDER, { messages }, MODEL, false, undefined, undefined, "fixture", owner,
+    );
+    const missParsed = JSON.parse(missReq.body) as { messages: Array<Record<string, unknown>> };
+    expect(missParsed.messages.filter(m => m.role === "assistant" && m.reasoning_content === " ")).toHaveLength(turnCount);
+
+    // Record the shared 1 MiB blob under all 32 parallel call ids, then build the same continuation.
+    capture.json({ choices: [{ message: { reasoning_content: shared, tool_calls: callIds.map(tool) } }] });
+    const hitReq = buildOpenAIChatPassthroughRequest(
+      PROVIDER, { messages }, MODEL, false, undefined, undefined, "fixture", owner,
+    );
+    expect(Buffer.byteLength(hitReq.body, "utf8")).toBeLessThan(REASONING_REPLAY_MAX_TOTAL_BYTES + 256 * 1024);
+    const hitParsed = JSON.parse(hitReq.body) as { messages: Array<Record<string, unknown>> };
+    const assistantMessages = hitParsed.messages.filter(m => m.role === "assistant");
+    expect(assistantMessages.filter(m => m.reasoning_content === shared)).toHaveLength(4);
+    expect(assistantMessages.filter(m => m.reasoning_content === " ")).toHaveLength(turnCount - 4);
+
+    // Distinct companion blocks paired with one NUL-heavy (>4 MiB escaped) block
+    // all degrade to placeholders cleanly without exhausting the request limit.
+    const nulHeavy = "\u0000".repeat(1024 * 1024);
+    capture.json({ choices: [{ message: { reasoning_content: nulHeavy, tool_calls: [tool("call_nul_shared")] } }] });
+    const companionMessages = Array.from({ length: 16 }, (_, i) => {
+      const compId = `call_comp_${i}`;
+      capture.json({ choices: [{ message: { reasoning_content: `small_${i}`, tool_calls: [tool(compId)] } }] });
+      return { role: "assistant", content: null, tool_calls: [tool(compId), tool("call_nul_shared")] };
+    });
+    const compReq = buildOpenAIChatPassthroughRequest(
+      PROVIDER, { messages: companionMessages }, MODEL, false, undefined, undefined, "fixture", owner,
+    );
+    const compParsed = JSON.parse(compReq.body) as { messages: Array<Record<string, unknown>> };
+    expect(compParsed.messages.every(m => m.reasoning_content === " ")).toBe(true);
+    budget.dispose();
   });
   test("replays captured reasoning from delta.reasoning and message.reasoning rather than placeholder", async () => {
     const replayModel = "reflection/beam";

@@ -1,11 +1,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { createReasoningReplayBudget } from "../../src/adapters/openai-chat/reasoning-replay";
+import { jsonStringPartsUtf8Bytes } from "../../src/lib/json-byte-size";
 import { buildResponseJSON } from "../../src/bridge";
 import { parseRequest } from "../../src/responses/parser";
 import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import {
   clearReasoningReplayCacheForTests,
   peekReasoningForCall as peekReasoningForCallRaw,
+  REASONING_REPLAY_IDLE_TTL_MS,
+  REASONING_REPLAY_MAX_ENTRIES,
+  REASONING_REPLAY_MAX_TOTAL_BYTES,
+  REASONING_REPLAY_MAX_TTL_MS,
   rememberReasoningForCall as rememberReasoningForCallRaw,
 } from "../../src/responses/reasoning-replay-cache";
 import { routeModel } from "../../src/router";
@@ -422,10 +428,27 @@ describe("issue #950 — reasoning replay cache bounds", () => {
   test("entries expire after the TTL", () => {
     let clock = 1_000;
     clearReasoningReplayCacheForTests(() => clock);
-    rememberReasoningForCall("call_ttl", "stale reasoning");
-    expect(peekReasoningForCall("call_ttl")).toBe("stale reasoning");
-    clock += 60 * 60 * 1000 + 1;
-    expect(peekReasoningForCall("call_ttl")).toBeUndefined();
+    rememberReasoningForCall("call_idle", "idle reasoning");
+    rememberReasoningForCall("call_active", "active reasoning");
+
+    // Touch call_active halfway through the idle window; call_idle is untouched.
+    clock += REASONING_REPLAY_IDLE_TTL_MS / 2;
+    expect(peekReasoningForCall("call_active")).toBe("active reasoning");
+
+    // Advance past the initial idle TTL: call_idle expires, call_active survives.
+    clock += REASONING_REPLAY_IDLE_TTL_MS / 2 + 1;
+    expect(peekReasoningForCall("call_idle")).toBeUndefined();
+    expect(peekReasoningForCall("call_active")).toBe("active reasoning");
+
+    // Repeated peeks cannot extend past REASONING_REPLAY_MAX_TTL_MS from creation.
+    while (clock - 1_000 < REASONING_REPLAY_MAX_TTL_MS - 1_000) {
+      clock += REASONING_REPLAY_IDLE_TTL_MS / 2;
+      if (clock - 1_000 < REASONING_REPLAY_MAX_TTL_MS) {
+        expect(peekReasoningForCall("call_active")).toBe("active reasoning");
+      }
+    }
+    clock = 1_000 + REASONING_REPLAY_MAX_TTL_MS + 1;
+    expect(peekReasoningForCall("call_active")).toBeUndefined();
     clearReasoningReplayCacheForTests();
   });
 
@@ -433,7 +456,7 @@ describe("issue #950 — reasoning replay cache bounds", () => {
     let clock = 1_000;
     clearReasoningReplayCacheForTests(() => clock);
     rememberReasoningForCall("call_stale", "old reasoning");
-    clock += 60 * 60 * 1000 + 1;
+    clock += REASONING_REPLAY_IDLE_TTL_MS + 1;
     rememberReasoningForCall("call_fresh", "new reasoning");
     expect(peekReasoningForCall("call_stale")).toBeUndefined();
     expect(peekReasoningForCall("call_fresh")).toBe("new reasoning");
@@ -441,30 +464,191 @@ describe("issue #950 — reasoning replay cache bounds", () => {
   });
 
   test("older entries are evicted when the entry cap is exceeded", () => {
-    for (let i = 0; i < 70; i++) rememberReasoningForCall(`call_${i}`, `reasoning ${i}`);
-    const oldest = peekReasoningForCall("call_0");
-    // Exactly 70 - 64 = 6 entries must be evicted: call_5 is the last evicted
-    // entry and call_6 must survive — proving MAX_ENTRIES is 64, not larger.
-    expect(oldest).toBeUndefined();
-    expect(peekReasoningForCall("call_5")).toBeUndefined();
-    expect(peekReasoningForCall("call_6")).toBe("reasoning 6");
-    expect(peekReasoningForCall("call_63")).toBe("reasoning 63");
-    expect(peekReasoningForCall("call_69")).toBe("reasoning 69");
+    let clock = 1_000;
+    clearReasoningReplayCacheForTests(() => clock);
+    const total = REASONING_REPLAY_MAX_ENTRIES + 6;
+    for (let i = 0; i < total; i++) {
+      clock += 1;
+      rememberReasoningForCall(`call_${i}`, `reasoning ${i}`);
+      // Touch call_0 mid-way so it stays hot while call_1..call_6 become LRU.
+      if (i === 10) expect(peekReasoningForCall("call_0")).toBe("reasoning 0");
+    }
+    expect(peekReasoningForCall("call_0")).toBe("reasoning 0");
+    expect(peekReasoningForCall("call_1")).toBeUndefined();
+    expect(peekReasoningForCall("call_6")).toBeUndefined();
+    expect(peekReasoningForCall("call_7")).toBe("reasoning 7");
+    expect(peekReasoningForCall(`call_${total - 1}`)).toBe(`reasoning ${total - 1}`);
+    clearReasoningReplayCacheForTests();
+  });
+
+  test("equal-timestamp entries still evict in access order", () => {
+    const clock = 1_000;
+    clearReasoningReplayCacheForTests(() => clock);
+    rememberReasoningForCall("call_0", "reasoning 0");
+    rememberReasoningForCall("call_1", "reasoning 1");
+    expect(peekReasoningForCall("call_0")).toBe("reasoning 0");
+    for (let i = 2; i <= REASONING_REPLAY_MAX_ENTRIES; i++) {
+      rememberReasoningForCall(`call_${i}`, `reasoning ${i}`);
+    }
+    expect(peekReasoningForCall("call_0")).toBe("reasoning 0");
+    expect(peekReasoningForCall("call_1")).toBeUndefined();
+    expect(peekReasoningForCall(`call_${REASONING_REPLAY_MAX_ENTRIES}`)).toBe(`reasoning ${REASONING_REPLAY_MAX_ENTRIES}`);
+    clearReasoningReplayCacheForTests();
   });
 
   test("oldest valid entries are evicted when their combined size exceeds 256 KiB", () => {
-    const chunk = "x".repeat(65 * 1024);
-    for (let i = 0; i < 4; i++) rememberReasoningForCall(`call_bytes_${i}`, chunk);
+    let clock = 1_000;
+    clearReasoningReplayCacheForTests(() => clock);
+    const chunkSize = Math.floor(REASONING_REPLAY_MAX_TOTAL_BYTES / 3) + 1024;
+    for (let i = 0; i < 3; i++) {
+      clock += 1;
+      rememberReasoningForCall(`call_bytes_${i}`, `${i}` + "x".repeat(chunkSize - 1));
+    }
+    // 3 distinct blobs > REASONING_REPLAY_MAX_TOTAL_BYTES: oldest blob is evicted.
     expect(peekReasoningForCall("call_bytes_0")).toBeUndefined();
-    expect(peekReasoningForCall("call_bytes_1")).toBe(chunk);
-    expect(peekReasoningForCall("call_bytes_3")).toBe(chunk);
+    expect(peekReasoningForCall("call_bytes_1")).toBe("1" + "x".repeat(chunkSize - 1));
+    expect(peekReasoningForCall("call_bytes_2")).toBe("2" + "x".repeat(chunkSize - 1));
+    clearReasoningReplayCacheForTests();
+  });
+
+  test("parallel tool calls sharing one reasoning block charge bytes once within a scope", () => {
+    const shared = "p".repeat(REASONING_REPLAY_MAX_TOTAL_BYTES);
+    // 512 parallel aliases sharing a full 4 MiB reasoning block charge the shared
+    // blob once without re-hashing or evicting earlier aliases.
+    for (let i = 0; i < REASONING_REPLAY_MAX_ENTRIES; i++) {
+      rememberReasoningForCall(`call_par_${i}`, shared);
+    }
+    expect(peekReasoningForCall("call_par_0")).toBe(shared);
+    expect(peekReasoningForCall(`call_par_${REASONING_REPLAY_MAX_ENTRIES - 1}`)).toBe(shared);
+  });
+
+  test("unpaired UTF-16 surrogates do not collide with U+FFFD in blob deduplication", () => {
+    const surrogate = "x\uD800";
+    const replacement = "x\uFFFD";
+    rememberReasoningForCall("call_surr_first_a", surrogate);
+    rememberReasoningForCall("call_surr_first_b", replacement);
+    expect(peekReasoningForCall("call_surr_first_a")).toBe(surrogate);
+    expect(peekReasoningForCall("call_surr_first_b")).toBe(replacement);
+
+    clearReasoningReplayCacheForTests();
+    rememberReasoningForCall("call_repl_first_a", replacement);
+    rememberReasoningForCall("call_repl_first_b", surrogate);
+    expect(peekReasoningForCall("call_repl_first_a")).toBe(replacement);
+    expect(peekReasoningForCall("call_repl_first_b")).toBe(surrogate);
+  });
+
+  test("orphan parallel tool results referencing one deduplicated blob bound expanded request size", () => {
+    const shared = "r".repeat(1024 * 1024);
+    const orphanCount = 32;
+    const input: unknown[] = [userMessage()];
+    for (let i = 0; i < orphanCount; i++) {
+      const callId = `call_orphan_shared_${i}`;
+      rememberReasoningForCall(callId, shared);
+      input.push({ type: "function_call_output", call_id: callId, output: "ok" });
+    }
+    const parsed = parseRequest({ model: MODEL, input, stream: true });
+    parsed._clientThreadId = REPLAY_SCOPE.clientThreadId;
+    parsed._reasoningReplayScope = REPLAY_SCOPE;
+    const route = routeModel(configFor(), parsed.modelId);
+    parsed.modelId = route.modelId;
+    const req = createOpenAIChatAdapter(route.provider).buildRequest(parsed as OcxParsedRequest);
+    const bodyText = req.body as string;
+    expect(Buffer.byteLength(bodyText, "utf8")).toBeLessThan(REASONING_REPLAY_MAX_TOTAL_BYTES + 256 * 1024);
+
+    const parsedBody = JSON.parse(bodyText) as { messages: Array<Record<string, unknown>> };
+    const assistantMessages = parsedBody.messages.filter(m => m.role === "assistant");
+    expect(assistantMessages).toHaveLength(orphanCount);
+    const fullReplays = assistantMessages.filter(m => m.reasoning_content === shared);
+    const placeholders = assistantMessages.filter(m => m.reasoning_content === " ");
+    expect(fullReplays).toHaveLength(4);
+    expect(placeholders).toHaveLength(orphanCount - 4);
+  });
+
+  test("escaped-byte replay budget prevents control-char expansion past cap", () => {
+    // 1 MiB of NUL chars expands 6x to 6 MiB in JSON escaping (> 4 MiB cap).
+    const controlHeavy = "\u0000".repeat(1024 * 1024);
+    rememberReasoningForCall("call_escaped_heavy", controlHeavy);
+    const body = wireFor(
+      [userMessage(), { type: "function_call_output", call_id: "call_escaped_heavy", output: "ok" }],
+      REPLAY_SCOPE,
+    );
+    const assistant = body.messages.find(m => m.role === "assistant");
+    expect(assistant?.reasoning_content).toBe(" ");
+  });
+
+  test("repeated over-budget multi-part reasoning combinations are memoized while later smaller replays still succeed", () => {
+    // Deterministic text-level measurement-count + byte-accounting check:
+    let measureCalls = 0;
+    const countingMeasure = (parts: readonly string[], limitBytes: number): number => {
+      measureCalls += 1;
+      return jsonStringPartsUtf8Bytes(parts, limitBytes);
+    };
+    const replayBudget = createReasoningReplayBudget(12, countingMeasure);
+    // "aaaa" (4) + "\n" (2) + "bbbb" (4) = 10 escaped bytes <= 12 -> accepted, 2 bytes remaining.
+    expect(replayBudget.take(["aaaa", "bbbb"])).toEqual(["aaaa", "bbbb"]);
+    expect(measureCalls).toBe(2);
+    // "ccc" (3 > 2 remaining) fails once and is cached as over-budget; repeated pairs —
+    // even with distinct companion blocks — short-circuit without rescanning.
+    expect(replayBudget.take(["ccc", "ddd"])).toBeUndefined();
+    expect(replayBudget.take(["ccc", "ddd"])).toBeUndefined();
+    expect(replayBudget.take(["ee", "ccc"])).toBeUndefined();
+    expect(measureCalls).toBe(3);
+    // Smaller single-part "ee" (2 bytes) still fits and exhausts the remaining budget.
+    expect(replayBudget.take(["ee"])).toEqual(["ee"]);
+    expect(measureCalls).toBe(4);
+    // With 0 bytes remaining, further calls short-circuit without measuring.
+    expect(replayBudget.take(["f"])).toBeUndefined();
+    expect(measureCalls).toBe(4);
+
+    // Pair that overflows together while each constituent fits alone still preserves
+    // per-text counts so a later solo call succeeds without rescanning.
+    let pairCalls = 0;
+    const pairBudget = createReasoningReplayBudget(6, (parts, limitBytes) => {
+      pairCalls += 1;
+      return jsonStringPartsUtf8Bytes(parts, limitBytes);
+    });
+    expect(pairBudget.take(["xxxx", "yyyy"])).toBeUndefined(); // 4 + 2 + 4 = 10 > 6
+    expect(pairBudget.take(["xxxx", "yyyy"])).toBeUndefined();
+    expect(pairCalls).toBe(2);
+    expect(pairBudget.take(["xxxx"])).toEqual(["xxxx"]); // 4 <= 6, served from memo
+    expect(pairCalls).toBe(2);
+
+    // End-to-end wire check: each blob fits alone (~2.1 MiB escaped), together ~4.2 MiB (> 4 MiB cap).
+    const blobA = "a\n".repeat(700 * 1024);
+    const blobB = "b\n".repeat(700 * 1024);
+    const small = "small surviving reasoning";
+    rememberReasoningForCall("call_combo_a", blobA);
+    rememberReasoningForCall("call_combo_b", blobB);
+    rememberReasoningForCall("call_combo_small", small);
+
+    const input: unknown[] = [userMessage()];
+    for (let i = 0; i < 6; i++) {
+      input.push(
+        { type: "function_call", call_id: "call_combo_a", name: "inspect", arguments: "{}" },
+        { type: "function_call", call_id: "call_combo_b", name: "inspect", arguments: "{}" },
+        { type: "function_call_output", call_id: "call_combo_a", output: "ok" },
+        { type: "function_call_output", call_id: "call_combo_b", output: "ok" },
+      );
+    }
+    input.push(
+      { type: "function_call", call_id: "call_combo_small", name: "inspect", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_combo_small", output: "ok" },
+    );
+
+    const body = wireFor(input, REPLAY_SCOPE);
+    const assistants = body.messages.filter(m => m.role === "assistant");
+    expect(assistants).toHaveLength(7);
+    for (let i = 0; i < 6; i++) {
+      expect(assistants[i]?.reasoning_content).toBe(" ");
+    }
+    expect(assistants[6]?.reasoning_content).toBe(small);
   });
 
   test("empty and oversized entries are ignored", () => {
     rememberReasoningForCall("", "no id");
     rememberReasoningForCall("call_empty", "");
     expect(peekReasoningForCall("call_empty")).toBeUndefined();
-    const huge = "x".repeat(300 * 1024);
+    const huge = "x".repeat(REASONING_REPLAY_MAX_TOTAL_BYTES + 1024);
     rememberReasoningForCall("call_huge", huge);
     expect(peekReasoningForCall("call_huge")).toBeUndefined();
   });
