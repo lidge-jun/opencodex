@@ -25786,6 +25786,7 @@
 1	fails closed when config was absent before update and N creates incompatible credentials
 1	fails closed when current routing sections reference a deleted provider
 1	fails closed when the current Child key no longer matches the snapshotted Child state
+1	hardens Windows ACLs for >260-char snapshot and restore paths
 1	journal snapshots survive legacy retirement and creation until a terminal outcome
 1	keeps a newly added provider structurally valid while restoring incompatible config
 1	keeps defaultProvider aligned with providers retained during restore
@@ -25798,6 +25799,7 @@
 1	only a newer rollback or commit supersedes a rolled back snapshot, even with reversed clocks
 1	preserves and deletes artificial-analysis API keys during incompatible config restore
 1	preserves current readable config and newer credentials while restoring idempotently
+1	preserves non-secret icacls exit and error diagnostics for snapshot and restore failures
 1	recovery required before or after swap survives later rollbacks and commits
 1	recovery required during snapshot creation protects the unfinished attempt
 1	refuses a known reader range for an unknown derived store at a newer format
