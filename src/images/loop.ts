@@ -5,6 +5,7 @@ import type { AnthropicImageRecovery } from "../server/responses/image-context-r
 import type { createAnthropicThinkingRecovery } from "../server/responses/anthropic-thinking-recovery";
 import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
+import { browserAnswerMissingEvent, HostedBrowserTurn } from "../server/responses/terminal-guard";
 import { bindAnthropicRejectionResponse } from "../adapters/anthropic-rejection-memo";
 /**
  * Media bridge agentic loop — supports both image and video generation sidecars.
@@ -328,6 +329,8 @@ export interface ImageBridgeDeps {
   parsed: OcxParsedRequest;
   /** Chat delivery only; never copied into parsed generation options. */
   chatRawReasoningVisible?: boolean;
+  /** Anthropic Responses turns only: keep a Browser Use completion marker out of the final answer. */
+  browserCompletionGuard?: boolean;
   clientToolCatalogRestriction?: ClientToolCatalogRestriction;
   adapter: ProviderAdapter;
   incomingMeta: IncomingMeta;
@@ -426,6 +429,9 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   let adapter = deps.adapter;
   const maxRounds = clampImageMaxRounds(deps.maxRounds ?? DEFAULT_MAX_ROUNDS);
   const HARD_CAP = maxRounds + 1;
+  const browserTurn = deps.browserCompletionGuard && adapter.name === "anthropic"
+    ? HostedBrowserTurn.forRequest(parsed) : undefined;
+  let browserReasks = 0;
   const connectTimeoutMs = typeof deps.connectTimeoutMs === "number" && Number.isFinite(deps.connectTimeoutMs) && deps.connectTimeoutMs >= 0
     ? Math.floor(deps.connectTimeoutMs)
     : CONNECT_TIMEOUT_MS;
@@ -531,7 +537,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   // configured replay count in total (a per-round reset would multiply it by maxRounds).
   const rateLimitRetryPolicy = deps.retryOn429Policy ?? null;
   deps.configureModelSendAllowance?.((adapter.hostedIterationSendLimit ?? RESET_RETRY_MAX_ATTEMPTS)
-    * (HARD_CAP + (rateLimitRetryPolicy?.attempts ?? 0)));
+    * (HARD_CAP + Number(browserTurn !== undefined) + (rateLimitRetryPolicy?.attempts ?? 0)));
   let rateLimitRetries = 0;
 
   // Acquire one iteration's final response headers. The first call is drained eagerly so an initial
@@ -1062,8 +1068,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   async function* produce(): AsyncGenerator<AdapterEvent> {
     let prepared = firstPrepared;
     try {
-      for (let i = 0; i < HARD_CAP; i++) {
-        const forceFinal = i >= maxRounds;
+      for (let i = 0; i < HARD_CAP + browserReasks; i++) {
+        const forceFinal = i - browserReasks >= maxRounds;
         try {
           // First loop turn reuses the eager HEADERS when present. runTurn (and later iterations)
           // acquire headers inside the live SSE stream so clients already have the response open.
@@ -1075,6 +1081,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           }
           // Raw-byte progress heartbeats reach the bridge; semantic events remain buffered.
           const split = yield* consumeIterationEvents(prepared);
+          const replayBlocked = isAutomaticReplayBlocked(prepared.response);
           prepared = undefined;
 
           // Loop (fulfill + re-ask) ONLY when the model's actionable output is purely image_gen. A
@@ -1085,16 +1092,29 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           const shouldLoop = split.calls.length > 0 && !split.hasRealToolCall && !split.hasIncompleteToolCall && !forceFinal
             && !split.passthrough.some(event => event.type === "incomplete" || event.type === "error"
               || (event.type === "done" && isTruncatedStopReason(event.stopReason)));
-          const terminalIndex = split.passthrough.findLastIndex(e => e.type === "done" || e.type === "incomplete");
-          const terminal = split.passthrough[terminalIndex];
+          const terminal = split.passthrough.findLast(e => e.type === "done" || e.type === "incomplete");
           if (terminal?.type === "done" || terminal?.type === "incomplete") takeUsage(terminal.usage);
           if (!shouldLoop) {
+            browserTurn?.beginIteration();
+            const delivered = browserTurn ? [...browserTurn.deliver(split.passthrough, translatorBudget)] : split.passthrough;
+            // The marker alone is commentary, so the user still has no answer. Ask for it once.
+            if (browserTurn?.owesAnswer(terminal) && !signal.aborted && split.calls.length === 0
+              && !split.hasRealToolCall && !split.hasIncompleteToolCall) {
+              yield* replay(delivered.filter(event => event.type !== "done"));
+              const request = replayBlocked ? undefined
+                : browserTurn.askForAnswer({ ...parsed, context: { ...parsed.context, messages } }, split.passthrough);
+              if (!request) throw new LoopError(502, browserAnswerMissingEvent().message,
+                { ...browserAnswerMissingEvent(), ...(replayBlocked ? { retryable: false } : {}) });
+              messages.push(...request);
+              browserReasks++;
+              continue;
+            }
             ledgerUsage = hiddenUsage;
             if (terminal?.type === "done" || terminal?.type === "incomplete") {
               const usage = addUsage(rotatedUsage, ledgerUsage, rotatedLegs > 0 && hiddenLegs > 0);
-              split.passthrough[terminalIndex] = { ...terminal, usage };
+              delivered[delivered.lastIndexOf(terminal)] = { ...terminal, usage };
             }
-            yield* replay(split.passthrough);
+            yield* replay(delivered);
             return;
           }
 

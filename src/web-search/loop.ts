@@ -17,7 +17,7 @@ import { bridgeToResponsesSSE } from "../bridge";
 import { guardEmptyToolCatalogStream, type ClientToolCatalogRestriction } from "../lib/empty-tool-catalog";
 import { withIncompleteCharges } from "../usage/provider-cost";
 import { emptyCompletionRetryFailedEvent, mergeUsage } from "../server/responses/empty-completion-guard";
-import { analyzeTerminalTurn, buildContinuationRequest } from "../server/responses/terminal-guard";
+import { analyzeTerminalTurn, browserAnswerMissingEvent, buildContinuationRequest, HostedBrowserTurn } from "../server/responses/terminal-guard";
 import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, UNDECLARED_TOOL_CALL_ERROR_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
 import { runWebSearch, type SidecarOutcome, type SidecarOutcomeRecorder, type SidecarSettings } from "./executor";
@@ -385,6 +385,8 @@ export interface WebSearchLoopDeps {
   /** The global emptyCompletionRetry opt-in; the loop applies it only to final openai-chat iterations. */
   emptyCompletionRetry?: boolean;
   terminalContinuationGuard?: boolean;
+  /** Anthropic Responses turns only: keep a Browser Use completion marker out of the final answer. */
+  browserCompletionGuard?: boolean;
   advisor?: AdvisorSidecarStep;
   /** Chat delivery only; never copied into parsed generation options. */
   chatRawReasoningVisible?: boolean;
@@ -573,6 +575,8 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   let completionRetries = 0;
   let terminalContinuations = 0;
   let pendingContinuationMessages: OcxMessage[] | undefined;
+  const browserTurn = deps.browserCompletionGuard && deps.adapter.name === "anthropic"
+    ? HostedBrowserTurn.forRequest(parsed) : undefined;
   // Every iteration re-sends the full context, but only the last one's terminal reaches the bridge.
   // Search-calling passes and the discarded empty forced answer are summed here and added to what
   // onUsage reports, so the request log meters what was actually sent. The client-facing terminal
@@ -641,6 +645,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   deps.configureModelSendAllowance?.((deps.adapter.hostedIterationSendLimit ?? RESET_RETRY_MAX_ATTEMPTS) * (
     HARD_CAP + Number(Boolean(deps.emptyCompletionRetry))
     + Number(deps.terminalContinuationGuard === true && deps.adapter.name === "openai-chat")
+    + Number(browserTurn !== undefined)
     + (rateLimitRetryPolicy?.attempts ?? 0) + Number(Boolean(deps.thinkingRecovery))
   ));
 
@@ -1016,6 +1021,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
   // the live window closes permanently at the first buffer-only event (see LIVE_STREAMABLE).
   const consumeIterationEvents = async function* (prepared: IterationResponse): AsyncGenerator<AdapterEvent, IterationSplit> {
     const events: AdapterEvent[] = [];
+    browserTurn?.beginIteration();
     let liveWindowOpen = deps.streamRoutedModelOutput === true;
     let streamedPassthroughCount = 0;
     let anthropicReplay: AnthropicReplaySnapshot | undefined;
@@ -1063,7 +1069,9 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           // Live events are ALSO buffered: the scanner still needs them for thinking extraction
           // and the forced-answer output check; only the terminal replay skips them (by count).
           accountRefusalOutputStarted = true;
-          yield event;
+          // The buffered copy stays as the provider sent it, so the count and the history still match.
+          if (browserTurn) yield* browserTurn.deliver([event], translatorBudget);
+          else yield event;
           streamedPassthroughCount++;
           events.push(event);
         } else {
@@ -1379,6 +1387,10 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
             // Validate every final Chat iteration, even when no search was called. Retry
             // only this model leg: already executed search results stay in messages.
             const final = split.passthrough.find(event => event.type === "done");
+            // Live-streamed leading events are exactly the first N passthrough entries. Only the
+            // buffered tail is left to deliver, so nothing reaches the client twice.
+            const buffered = split.passthrough.slice(split.streamedPassthroughCount);
+            const undelivered = browserTurn ? [...browserTurn.deliver(buffered, translatorBudget)] : buffered;
             if (deps.emptyCompletionRetry && !forceAnswer && adapter.name === "openai-chat"
               && final?.type === "done" && !isTruncatedStopReason(final.stopReason)
               && !split.passthrough.some(event => event.type === "error" || event.type === "incomplete")
@@ -1392,8 +1404,24 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
               if (completionRetries++ === 0) { yield { type: "heartbeat" }; continue; }
               throw new LoopError(502, "Provider completed without usable output after one retry", emptyCompletionRetryFailedEvent());
             }
-            // Use the existing action/plan classifier and keep all hosted tool results.
             const currentParsed = prepared.parsed;
+            // Codex shows the Browser Use marker as commentary, so a turn that ends on it alone has
+            // given the user nothing. Ask once more, with every search result still in the history.
+            if (browserTurn?.owesAnswer(final) && !signal.aborted && split.calls.length === 0
+              && !split.hasRealToolCall && !split.hasMalformedToolCall) {
+              takeUsage(terminalUsage(split.passthrough));
+              yield* replay(undelivered.filter(event => event.type !== "done"));
+              const replayBlocked = isAutomaticReplayBlocked(prepared.response);
+              const request = replayBlocked ? undefined : browserTurn.askForAnswer({
+                ...currentParsed, context: { ...currentParsed.context, messages },
+              }, split.passthrough);
+              if (!request) throw new LoopError(502, browserAnswerMissingEvent().message,
+                { ...browserAnswerMissingEvent(), ...(replayBlocked ? { retryable: false } : {}) });
+              terminalContinuations++;
+              pendingContinuationMessages = request;
+              continue;
+            }
+            // Use the existing action/plan classifier and keep all hosted tool results.
             if (deps.terminalContinuationGuard && adapter.name === "openai-chat"
               && final?.type === "done" && !isTruncatedStopReason(final.stopReason)
               && !signal.aborted && !split.hasMalformedToolCall && split.calls.length === 0
@@ -1423,7 +1451,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
                 && isTruncatedStopReason(terminalEvent.stopReason)) {
                 // A provider refusal or truncation is authoritative, even without text.
                 // Preserve it once; neither an empty-answer retry nor a generic 502 applies.
-                yield* replay(withReaskSum(split.passthrough.slice(split.streamedPassthroughCount)));
+                yield* replay(withReaskSum(undelivered));
                 return;
               }
               if (terminalEvent?.type === "done"
@@ -1463,9 +1491,7 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
                 + `, ${i + 1} iteration${i > 0 ? "s" : ""}, ${Date.now() - loopT0}ms`,
               );
             }
-            // Live-streamed leading events are exactly the first N passthrough entries — replay
-            // only the buffered tail so nothing reaches the client twice.
-            yield* replay(withReaskSum(split.passthrough.slice(split.streamedPassthroughCount)));
+            yield* replay(withReaskSum(undelivered));
             return;
           }
           takeUsage(terminalUsage(split.passthrough));
@@ -1544,10 +1570,11 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
                 ? { type: "error", status: e.status, errorType: "upstream_error", message: e.message }
                 : { type: "error", message: e instanceof Error ? e.message : String(e) }));
           // The bridge reports an error only if it carries usage. Settle exactly once: after a
-          // terminal re-ask the failed terminal itself carries the sum (#8877), and the bridge
-          // reports it; otherwise the hidden legs are reported here.
-          if (!event.usage && hiddenUsage && terminalContinuations > 0 && event.type === "error") {
-            yield { ...event, usage: withTerminalUsageMetadata(hiddenUsage, errorUsage) };
+          // terminal re-ask the failed terminal itself carries the sum (#8877), also when the
+          // adapter's error brought its own reading, and the bridge reports it; otherwise the
+          // hidden legs are reported here.
+          if (hiddenUsage && terminalContinuations > 0 && event.type === "error") {
+            yield { ...event, usage: withTerminalUsageMetadata(hiddenUsage, event.usage ?? errorUsage) };
             return;
           }
           if (!event.usage && hiddenUsage) deps.onUsage?.(withTerminalUsageMetadata(hiddenUsage, errorUsage));

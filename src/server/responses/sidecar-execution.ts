@@ -733,6 +733,8 @@ export async function executeResponsesSidecars(
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
     ? (baseSends: number) => expandInferenceSearchSendBudget(options.sendBudget, baseSends)
     : undefined;
+  // Both hosted loops deliver the turn themselves, so the terminal guard of the direct path never sees it.
+  const browserCompletionGuard = inboundWire === "responses" && !options.comboAttempt && !routedCompaction;
   if (imgPlan || vidPlan) {
     // Replace any pre-existing image_gen/video_gen aliases instead of appending duplicate wire names.
     const priorTools = parsed.context.tools ?? [];
@@ -772,6 +774,7 @@ export async function executeResponsesSidecars(
     );
     const imgLoopResponse = await runWithImageBridge({
       configureModelSendAllowance,
+      browserCompletionGuard,
       parsed, adapter: transportState.adapter,
       chatRawReasoningVisible: options.chatRawReasoningVisible,
       ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
@@ -900,6 +903,7 @@ export async function executeResponsesSidecars(
     const loopResponse = await runWithWebSearch({
       terminalContinuationGuard: route.provider.terminalContinuationGuard === true
         && !options.comboAttempt && !routedCompaction,
+      browserCompletionGuard,
       configureModelSendAllowance,
       emptyCompletionRetry: emptyCompletionRetryEnabled(config) && !options.comboAttempt && !routedCompaction,
       dispatchSidecarSend: sendBudgetState.dispatchSidecarSend,

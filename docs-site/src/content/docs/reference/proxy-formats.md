@@ -634,6 +634,8 @@ after Codex Browser Use is delivered as commentary. An answer following the mark
 separately. If the provider ends the turn with just the marker, the terminal guard can ask for
 the answer once. This extra request counts toward the send and spend limits. If the provider
 again ends without an answer or a tool call, the client receives `terminal_continuation_failed`.
+Turns that offer hosted web search or image and video generation are handled the same way, and the
+request for the answer keeps the search and media results already gathered.
 
 When the terminal continuation guard re-asks within a turn, a successful completion that reports
 usage shows the final leg's usage for that re-ask. In Chat Completions, this includes

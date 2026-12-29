@@ -8,6 +8,7 @@ import { sumProviderCosts, withIncompleteCharges } from "../../usage/provider-co
 import type {
   AdapterEvent,
   OcxAssistantMessage,
+  OcxMessage,
   OcxParsedRequest,
   OcxUsage,
 } from "../../types";
@@ -83,6 +84,59 @@ class BrowserCompletion {
     }
     yield* output;
   }
+}
+
+/**
+ * The same marker rules for a hosted tool loop, which collects each model iteration itself and so
+ * never passes through `guardTerminalEventStream`. One instance covers one client request.
+ */
+export class HostedBrowserTurn {
+  private completion: BrowserCompletion | undefined;
+  private awaitingAnswer = false;
+
+  /** Undefined unless the current turn already holds a Browser Use result. */
+  static forRequest(parsed: OcxParsedRequest): HostedBrowserTurn | undefined {
+    return hasCurrentBrowserResult(parsed) ? new HostedBrowserTurn() : undefined;
+  }
+
+  beginIteration(): void {
+    this.completion = new BrowserCompletion();
+  }
+
+  /** Splits the marker from the events of one iteration on their way to the client. */
+  *deliver(events: Iterable<AdapterEvent>, budget?: TranslatorBudget): Generator<AdapterEvent> {
+    for (const event of events) {
+      if (event.type === "tool_call_start") this.completion = undefined;
+      if (this.completion && event.type === "text_delta") yield* this.completion.forward(event, budget);
+      else yield event;
+    }
+  }
+
+  /** Whether the delivered iteration, which ended cleanly without a tool call, still owes an answer. */
+  owesAnswer(terminal: AdapterEvent | undefined): boolean {
+    return this.completion !== undefined && terminal?.type === "done" && terminal.stopReason === "end_turn"
+      && (this.completion.matched || this.awaitingAnswer) && !this.completion.hasAnswer;
+  }
+
+  /**
+   * The messages that ask for the missing answer. Returns undefined when the turn was already asked
+   * once: the caller then fails it with `browserAnswerMissingEvent`.
+   */
+  askForAnswer(parsed: OcxParsedRequest, events: readonly AdapterEvent[]): OcxMessage[] | undefined {
+    if (this.awaitingAnswer) return undefined;
+    this.awaitingAnswer = true;
+    const added = buildContinuationRequest(parsed, events, BROWSER_ANSWER_NUDGE).context.messages
+      .slice(parsed.context.messages.length);
+    // A later iteration may sign its thinking over this request. Block form keeps the nudge's wire
+    // bytes the same once it is no longer the last message, like the search loop's own nudges.
+    return added.map(message => message.role === "developer" && typeof message.content === "string"
+      ? { ...message, content: [{ type: "text" as const, text: message.content }] } : message);
+  }
+}
+
+export function browserAnswerMissingEvent(): Extract<AdapterEvent, { type: "error" }> {
+  return { type: "error", status: 502, code: "terminal_continuation_failed",
+    message: "Provider ended the browser turn without an answer", errorType: "server_error" };
 }
 
 export type TerminalGuardDecision = "pass" | "continue" | "ambiguous";
