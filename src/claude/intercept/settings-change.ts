@@ -18,7 +18,7 @@ import { releaseWriterLockSync, tryHoldWriterLockSync, writerLockInUse } from ".
 import { removeAtomicLeftovers } from "../../lib/atomic-leftovers";
 import { ownRecordedOwner, recordedOwnerGone, type RecordedOwner } from "../../integrations/writer-lock-machine";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
-import { invalidateNoProxyReceipt, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
+import { invalidateNoProxyReceipt, noProxyReceiptDescribes, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
 
 const CHANGE_FILE = "opencodex-settings-change.json";
 /** Every holder is done in a few milliseconds. */
@@ -149,7 +149,9 @@ function settle(configDir: string, target: string): void {
   } else if (landed) {
     // The entries it described are gone. A failed step may have put it back.
     if (receipt !== null && receipt === change.receipt.before && !invalidateNoProxyReceipt(configDir)) throw new Error("the outdated NO_PROXY receipt cannot be removed");
-  } else if (receipt === null && change.receipt.before !== null && change.receipt.beforeValid && current === change.before) {
+  } else if (receipt === null && change.receipt.before !== null && change.receipt.beforeValid
+    // Whoever saved the file since has not touched NO_PROXY, so the receipt is still needed to put it back.
+    && (current === change.before || (text !== null && noProxyReceiptDescribes(change.receipt.before, text)))) {
     writeNoProxyReceiptBytes(configDir, change.receipt.before);
   }
   removeAtomicLeftovers(target, change.holder.pid);

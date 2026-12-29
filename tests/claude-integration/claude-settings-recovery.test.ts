@@ -205,6 +205,19 @@ test("what Claude Code saves while a change is prepared stays, and the change is
   expectNoLeftovers();
 });
 
+test("a disconnect that starts over still puts NO_PROXY back when its receipt could not be restored at once", () => {
+  write({ NO_PROXY: "corp.example" });
+  apply();
+  let failures = 1;
+  const restore = setNoProxyReceiptIoForTests({ write: (path, content) => {
+    if (failures-- > 0) throw Object.assign(new Error("injected"), { code: "EBUSY" });
+    atomicWriteFile(path, content);
+  } });
+  try { whileClaudeSaves(1, () => expect(remove()).toMatchObject({ ok: true, changed: true })); } finally { restore(); }
+  expect(read()).toEqual({ model: "opus", env: { NO_PROXY: "corp.example" }, permissions: { allow: ["Saved 1"] } });
+  expectNoLeftovers();
+});
+
 /** The values of a change, during whose preparation "save" runs once: they are read after settings.json is. */
 function valuesDuringWhich(save: () => void, port?: number): ReturnType<typeof target> {
   const values = target(port);

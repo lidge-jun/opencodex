@@ -152,6 +152,15 @@ export function writeNoProxyReceiptBytes(configDir: string, content: string): vo
   receiptIo.write(path, content);
 }
 
+/**
+ * Whether a valid receipt still tells what NO_PROXY in this settings.json was before the apply. Throws for a file that
+ * cannot be parsed, for example a half-saved one.
+ */
+export function noProxyReceiptDescribes(receipt: string, settings: string): boolean {
+  const env = (JSON.parse(settings) as { env?: { NO_PROXY?: unknown } | null } | null)?.env;
+  return env?.NO_PROXY === (JSON.parse(receipt) as NoProxyReceipt).written;
+}
+
 export function serializeNoProxyReceipt(receipt: NoProxyReceipt): string {
   return `${JSON.stringify(receipt, null, 2)}\n`;
 }

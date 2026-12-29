@@ -263,9 +263,10 @@ dashboard renders the code in its own language (`gui/src/pages/integrations/reco
 | Claude Code | `opencodex-settings-change.json` beside the `settings.json` it changes, through links (`src/claude/intercept/settings-change.ts`) | The receipt for `NO_PROXY` |
 | Grok Build | None | Nothing: one file, replaced in one step, is the old or the new one |
 
-**Claude Code.** Claude Code and editors save `settings.json` without the lock. A change is made from one text of the file and
-written only while the file still holds that text. Otherwise it starts over from the new text, three times at most, and then
-reports `busy`.
+**Claude Code.** Claude Code and editors save `settings.json` without the lock. A change is made from one text of the file, and
+the file is compared with that text right before the rename. When it differs, the change starts over from the new text, three
+times at most, and then reports `busy`. What such a program saves between that comparison and the rename is still replaced. A
+disconnect that did not happen puts its receipt back while `NO_PROXY` holds the value that the receipt names.
 
 **Connecting Codex.** The finished journal text is computed before `config.toml` is replaced and kept in the record. The write is
 proven when it was confirmed after the rename, or when the file still has the recorded identity (device, inode, size and
