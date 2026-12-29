@@ -1659,10 +1659,16 @@ export function createAgyDelegationSessionPool(poolOptions: {
           if (launchBlock) return launchBlock;
           return childLaunchFailure();
         }
-        const child = (activeDeps.spawn ?? defaultAgyAcpSpawn)(execInfo.path, [...AGY_DELEGATION_ARGS], {
-          cwd: ws.workspacePath,
-          env: childEnv,
-        });
+        let child: AgyAcpChild;
+        try {
+          child = (activeDeps.spawn ?? defaultAgyAcpSpawn)(execInfo.path, [...AGY_DELEGATION_ARGS], {
+            cwd: ws.workspacePath,
+            env: childEnv,
+          });
+        } catch (error) {
+          await tempWorkspace.remove().catch(() => {});
+          throw error;
+        }
         const onEarlyError = (error: NodeJS.ErrnoException) => {
           earlyChildError = error;
           spawnFailed = agySpawnCreatedNoProcess(child, error);

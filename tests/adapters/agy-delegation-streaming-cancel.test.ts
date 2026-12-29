@@ -354,7 +354,10 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
         runTask: async (_req, opts) => {
           opts.onEvent?.({ type: "phase", phase: "running", sessionId: "sess-mcp-1", toolCallsObserved: 0 });
           opts.onEvent?.({ type: "tool_call", toolCallId: "tc-1", title: "Edit file", toolCallsObserved: 1 });
-          opts.onEvent?.({ type: "text_delta", text: "Applied fix" });
+          for (let i = 0; i < 1000; i++) {
+            opts.onEvent?.({ type: "text_delta", text: "Applied fix" });
+            opts.onEvent?.({ type: "thought_delta", text: "Thinking" });
+          }
           opts.onEvent?.({ type: "phase", phase: "completed", sessionId: "sess-mcp-1", toolCallsObserved: 1 });
           return {
             status: "completed",
@@ -409,6 +412,8 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
       expect(progressMessages.some(m => m.includes("running"))).toBe(true);
       expect(progressMessages.some(m => m.includes("Edit file"))).toBe(true);
       expect(progressMessages).toContain("Antigravity output streaming");
+      expect(progressMessages.filter(m => m === "Antigravity output streaming")).toHaveLength(1);
+      expect(progressMessages.filter(m => m === "Antigravity reasoning streaming")).toHaveLength(1);
       expect(progressMessages.some(m => m.includes("Applied fix"))).toBe(false);
     } finally {
       host.stop();

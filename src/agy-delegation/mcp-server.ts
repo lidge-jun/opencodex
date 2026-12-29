@@ -138,6 +138,7 @@ export function createAgyDelegationMcpServer(
       const combinedSignal = AbortSignal.any([extra.signal, controller.signal]);
       const progressToken = extra._meta?.progressToken;
       let progressCount = 0;
+      const announcedStreams = new Set<string>();
       let lastToolCalls = 0;
       let progressTimer: ReturnType<typeof setInterval> | undefined;
       const sendProgressMessage = (message: string): void => {
@@ -173,6 +174,10 @@ export function createAgyDelegationMcpServer(
         },
         onEvent: (event: AgyDelegationStreamEvent) => {
           if ("toolCallsObserved" in event) lastToolCalls = event.toolCallsObserved;
+          if (event.type === "text_delta" || event.type === "thought_delta") {
+            if (announcedStreams.has(event.type)) return;
+            announcedStreams.add(event.type);
+          }
           sendProgressMessage(formatStreamEventProgressMessage(event));
         },
       };

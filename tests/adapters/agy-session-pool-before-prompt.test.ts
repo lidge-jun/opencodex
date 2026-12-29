@@ -511,6 +511,9 @@ describe("AGY session pool per-prompt admission", () => {
       expect(configuredValues.filter(({ configId }) => configId === "model").map(({ value }) => value)).toEqual(
         initialModel === requestedModel ? [] : [requestedModel],
       );
+      expect(configuredValues.filter(({ configId }) => configId === "thought_level")).toEqual(
+        requestedModel === "gemini-pro-orchestrator" ? [] : [{ configId: "thought_level", value: "high" }],
+      );
     } finally {
       await pool.closeAll();
     }
@@ -1345,6 +1348,30 @@ describe("AGY session pool per-prompt admission", () => {
     expect(result.status).toBe("invalid_request");
     expect(result.diagnostics.code).toBe("agy_binary_invalid");
     expect(spawned).toBe(false);
+  });
+
+  test("removes the temporary workspace when spawning throws synchronously", async () => {
+    const root = createTestRoot("ocx-agy-sync-spawn-failure-");
+    const workspace = join(root, "workspace"), configDir = join(root, "config");
+    mkdirSync(workspace); mkdirSync(configDir);
+    let removed = false;
+    const pool = createAgyDelegationSessionPool();
+    const result = await pool.runTurn({ task: "Do not launch", workspace }, {
+      config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir,
+    }, {
+      resolveBinary: () => process.execPath,
+      probeVersion: async () => ({ ok: true, version: "1.6.4" }),
+      createTempWorkspace: async () => {
+        const dir = join(root, "turn"); mkdirSync(dir);
+        return { dir, tmp: dir, remove: async () => { removed = true; rmSync(dir, { recursive: true, force: true }); } };
+      },
+      spawn: () => { throw new Error("fixture spawn failure"); },
+      runGit: async () => null,
+      limiter: createAgyDelegationLimiter(),
+    });
+    expect(result.status).toBe("failed");
+    expect(removed).toBe(true);
+    expect(pool.size()).toBe(0);
   });
 
   test("a failed child-idle lock transition reaps instead of retaining the session", async () => {
