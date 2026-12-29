@@ -167,6 +167,19 @@ export async function executeCleanupPolicyRun({
     return;
   }
 
+  reportCleanupOutcome(outcome, { locale, t, setStatus, setError, onDone });
+}
+
+function reportCleanupOutcome(
+  outcome: NonNullable<NonNullable<CleanupPolicy["job"]>["lastOutcome"]>,
+  { locale, t, setStatus, setError, onDone }: {
+    locale: Locale;
+    t: TFn;
+    setStatus: (message: string) => void;
+    setError: (message: string) => void;
+    onDone: () => void;
+  },
+): void {
   if (outcome.skipped === "disabled") {
     setStatus(t("storage.policy.skippedDisabled"));
   } else if (outcome.ok && outcome.metadataPersistenceError) {
