@@ -145,7 +145,7 @@ for (const platform of ["win32", "linux"] as const) {
           },
           transactionalNpmUpdateAsync,
           // The preparation has tests of its own. Here the package arrives after the stop, and with it the change.
-          releaseOpenStages() {}, prepareNpmUpdate: async () => ({ ok: true, prepared: {} }),
+          npmPrepareEnvironment: (env: object) => env, releaseOpenStages() {}, prepareNpmUpdate: async () => ({ ok: true, prepared: {} }),
           transactionAdapter: () => ({ runNpm: stage, mayReplacePackage: () => true, deps: {} }),
           activatePreparedNpmUpdate: async ({ stopRuntime, resumeRuntime, standDown, swap }: { standDown: () => { blocked?: string }; stopRuntime: (call: object) => Promise<object>; resumeRuntime: (cause: object) => { ok: boolean; blocked?: string }; swap: (handoff: object) => Promise<{ ok: boolean }> }) => {
             await stopRuntime({ stops: 0, version: "2.0.0", live: { version: "1.0.0" } });
