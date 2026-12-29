@@ -238,7 +238,7 @@ export async function prepareResponsesRequest(
       || options.visionDescribeTerminal || options.shadowCallIntercepted ? undefined
       : body && typeof body === "object" ? (body as { model?: unknown }).model : undefined);
   options.clientModelLabel ??= clientFacingModelLabel(originalSelector);
-  cleanClientHistory(body, req.headers, config, options.admission, inboundWire === "responses" && !concreteSelection);
+  cleanClientHistory(body, req.headers, config, options.admission, { inboundWire, concreteSelection });
   observeCacheDiagnosticInbound(
     logCtx,
     body,

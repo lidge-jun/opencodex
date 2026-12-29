@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { isReplyLabelLocale, type ReplyLabelLocale } from "../../src/combos/reply-label";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "./api";
 import { useI18n, type Locale } from "./i18n/shared";
+import { useRenderTargetCapture } from "./use-render-target-capture";
 
 export type LabelState = { enabled: false; locale: ReplyLabelLocale | null } | { enabled: true; locale: ReplyLabelLocale };
 type Change = { locale: ReplyLabelLocale; enabled?: boolean; expectedEnabled?: boolean };
@@ -74,4 +75,15 @@ export function useReplyLabelLanguage(target: ApiTargetCapture, ready: boolean) 
     }
     setLocale(next);
   };
+}
+
+type HubState = { settled: boolean; targetError: unknown; connected: boolean; sessionReady: boolean };
+
+/**
+ * The sidebar picker's handler. Call it from App: the picker can close or move before
+ * the catalog loads, and the pending choice must outlive it.
+ */
+export function useSidebarLanguage(apiBase: string, targetKey: string, hub: HubState) {
+  const ready = hub.settled && !hub.targetError && (!hub.connected || hub.sessionReady);
+  return useReplyLabelLanguage(useRenderTargetCapture(apiBase, targetKey), ready);
 }

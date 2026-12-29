@@ -813,15 +813,9 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...(isLabRouteSubjectId(attempt.labRouteSubjectId)
       ? { labRouteSubjectId: attempt.labRouteSubjectId }
       : {}),
-    ...(typeof attempt.requestedEffort === "string" && attempt.requestedEffort
-      ? { requestedEffort: capMetadataString(attempt.requestedEffort) }
-      : {}),
-    ...(typeof attempt.effectiveEffort === "string" && attempt.effectiveEffort
-      ? { effectiveEffort: capMetadataString(attempt.effectiveEffort) }
-      : {}),
-    ...(typeof attempt.reasoningWireField === "string" && attempt.reasoningWireField
-      ? { reasoningWireField: capMetadataString(attempt.reasoningWireField) }
-      : {}),
+    ...cappedStringField("requestedEffort", attempt.requestedEffort),
+    ...cappedStringField("effectiveEffort", attempt.effectiveEffort),
+    ...cappedStringField("reasoningWireField", attempt.reasoningWireField),
     ...(isValidReasoningWireValue(attempt.reasoningWireField, attempt.reasoningWireValue)
       ? typeof attempt.reasoningWireValue === "string"
         ? { reasoningWireValue: capMetadataString(attempt.reasoningWireValue) }
@@ -919,6 +913,11 @@ export function normalizedAttempts(raw: unknown): PersistedUsageAttempt[] {
 const MAX_METADATA_STRING_LEN = 64;
 function capMetadataString(s: string): string {
   return s.length > MAX_METADATA_STRING_LEN ? s.slice(0, MAX_METADATA_STRING_LEN) : s;
+}
+
+/** A non-empty string field, bounded like other metadata. Absent otherwise. */
+function cappedStringField<K extends string>(key: K, value: unknown): Partial<Record<K, string>> {
+  return typeof value === "string" && value ? { [key]: capMetadataString(value) } as Partial<Record<K, string>> : {};
 }
 
 /** Served and resolved models on a row use the shared model-identity bound (src/lib/model-identity.ts). */

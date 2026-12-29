@@ -131,7 +131,7 @@ function hiddenItem(item: unknown, allowMissing = false): item is Row {
     && ((allowMissing && !Object.hasOwn(item, "encrypted_content"))
       || (typeof item.encrypted_content === "string" && !!item.encrypted_content.trim()));
 }
-export function sameHidden(item: unknown, expected: Row) {
+function sameHidden(item: unknown, expected: Row) {
   return hiddenItem(item) && item.id === expected.id
     && (!Object.hasOwn(expected, "encrypted_content") || item.encrypted_content === expected.encrypted_content);
 }

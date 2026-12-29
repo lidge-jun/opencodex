@@ -1,4 +1,4 @@
-import type { ReplyLabelSettings } from "../combos/reply-label";
+import type { OcxComboPageConfig } from "./combo-page";
 import type { OcxProviderConfig } from "./provider";
 import type { CodexAccount, CodexAccountLoginConfig } from "./accounts";
 import type { AnthropicAccountPoolConfig, OcxAccountPoolRotationStrategy } from "./anthropic-account-pool";
@@ -236,7 +236,7 @@ export interface OcxClientConnectionConfig {
   };
 }
 
-export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
+export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig, OcxComboPageConfig {
   /** Exact whole-proxy preference, including engine names from newer builds. */
   engine?: string;
   /** Experimental macOS app-server stdout shim; absent or false disables it. */
@@ -414,10 +414,6 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   experimentalRealtimeWsBaseUrl?: string;
   /** Model ids the user has EXCLUDED from the Grok Build managed block. */
   grokExcludedModels?: string[];
-  /** Provider names the dashboard's suggested combos leave out (Combos page). */
-  comboSuggestionExcludedProviders?: string[];
-  /** Explicit opt-in for final Codex HTTP replies. Kept on disable to recognize replayed labels. */
-  routedReplyLabels?: ReplyLabelSettings;
   /** When true, OpenAI-routed requests include `service_tier: "priority"` (fast inference). */
   fastMode?: boolean;
   /**

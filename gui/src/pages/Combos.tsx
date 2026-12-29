@@ -24,7 +24,8 @@ import { withFetchDeadline } from "../bounded-fetch";
 import { comboLoadOrder, type CachedCombosPage } from "../combo-load-order";
 import { clearSessionListCache, readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { RetryNotice } from "../components/shared/FeedbackBanner";
-import { Notice, type NoticeTone } from "../ui";
+import { type NoticeTone } from "../ui";
+import { CombosShellBanners } from "./combos-shell-banners";
 import { catalogRefreshPending } from "../provider-workspace/model-inventory";
 import { useT } from "../i18n/shared";
 import { useDataSurface } from "../data-surface";
@@ -846,26 +847,8 @@ function CombosPage({ apiBase, targetKey, active = true, onCountChange }: Combos
 
   return (
     <div className="combos-workspace-shell">
-      {unknownLatched && (
-        <div className="combos-workspace-shell-banner">
-          <RetryNotice
-            message={t("cws.saveOutcomeUnknownBanner")}
-            onRetry={() => { void verifiedRefresh(); }}
-            retryLabel={t("common.retry")}
-            tone="warn"
-          />
-        </div>
-      )}
-      {status && (
-        <div className="combos-workspace-shell-banner">
-          <Notice tone={status.tone}>{status.message}</Notice>
-        </div>
-      )}
-      {state.showError && (
-        <div className="combos-workspace-shell-banner">
-          <Notice tone="err">{t("cws.loadFailed")}</Notice>
-        </div>
-      )}
+      <CombosShellBanners outcomeUnknown={unknownLatched} status={status} loadFailed={state.showError}
+        onVerify={() => { void verifiedRefresh(); }} />
       {/* Revalidation is silent by design: existing combos stay visible, and the
           shell announces the in-flight refresh to assistive tech only. */}
       <div className="combos-workspace-shell-body" aria-busy={state.refreshing}>

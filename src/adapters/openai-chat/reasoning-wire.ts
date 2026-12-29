@@ -15,6 +15,18 @@ function isThinkingToggleType(value: string | undefined): value is "enabled" | "
   return value === "enabled" || value === "disabled" || value === "adaptive";
 }
 
+/** The exact reasoning record, or a marker that a requested effort left no reasoning control in the body. */
+export function chatReasoningRequestFields(
+  reasoningLog: AdapterRequest["reasoningLog"],
+  requested: unknown,
+  body: Record<string, unknown>,
+): Pick<AdapterRequest, "reasoningLog" | "reasoningOmitted"> {
+  if (reasoningLog) return { reasoningLog };
+  return requested !== undefined
+    && [body.reasoning_effort, body.reasoning, body.thinking, body.thinking_budget].every(v => v === undefined)
+    ? { reasoningOmitted: true } : {};
+}
+
 /** A legacy ladder alone must not opt a translated toggle wire into a second control. */
 export function declaresIndependentChatReasoningEffort(provider: OcxProviderConfig, modelId: string): boolean {
   const explicit = declaredModelCapabilities(provider.modelCapabilities, modelId)?.supportsReasoningEffort;

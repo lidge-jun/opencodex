@@ -24,6 +24,7 @@ const reserved = new Set([
 ]);
 
 type Scope = { left: number; itemId: string; responseId?: string };
+type Section = "root" | "classifier";
 /** `against` is an explicit decision about this reply. `unknown` is anything unreviewed. */
 type Verdict = "neutral" | "against" | "unknown";
 
@@ -49,7 +50,40 @@ function inactive(flags: unknown, scope: Scope): Verdict {
 }
 
 const blank = (v: unknown) => record(v) && !Object.keys(v).length;
-function sideband(value: unknown, scope: Scope, depth = 0, section?: "root" | "classifier"): Verdict {
+// Strings such as "false" never count as the neutral value.
+function fieldVerdict(name: string, v: unknown, scope: Scope): Verdict | undefined {
+  switch (name) {
+    case "itemid":
+      return v === scope.itemId ? "neutral" : "unknown";
+    case "responseid":
+      return scope.responseId && v === scope.responseId ? "neutral" : "unknown";
+    case "safetyblock": case "safetyrecourse":
+      return v === null ? "neutral" : "against";
+    case "requiresreview": case "moderated": case "blocked": case "isblocked": case "flagged":
+      return v === false ? "neutral" : "against";
+    case "display":
+      return visible(v) ? "neutral" : "against";
+    case "status":
+      return v === "completed" || v === "ok" ? "neutral" : "against";
+  }
+}
+
+function sidebandEntry(value: Row, key: string, v: unknown, scope: Scope, depth: number, section?: Section): Verdict {
+  if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(key)) return "unknown";
+  // Classifier records carry one slot per section. An empty pair is unused.
+  if (section === "root" && (key === "tool_call" || key === "tool_response"))
+    return !blank(value.tool_call) || !blank(value.tool_response) || !record(value.prompt) || !record(value.generation)
+      ? "unknown" : "neutral";
+  const name = key.toLowerCase().replace(/[_.-]/g, "");
+  if (section === "classifier" && name === "categoryflags") return inactive(v, scope);
+  const fixed = fieldVerdict(name, v, scope);
+  if (fixed) return fixed;
+  if (reserved.has(name)) return "unknown";
+  const inner = section === "classifier" ? section : undefined;
+  return sideband(v, scope, depth + 1, section === "root" && (key === "prompt" || key === "generation") ? "classifier" : inner);
+}
+
+function sideband(value: unknown, scope: Scope, depth = 0, section?: Section): Verdict {
   if (--scope.left < 0 || depth > 8) return "unknown";
   if (value === null || typeof value === "boolean" || simple(value)
     || (typeof value === "number" && Math.abs(value) <= Number.MAX_SAFE_INTEGER)) return "neutral";
@@ -63,46 +97,8 @@ function sideband(value: unknown, scope: Scope, depth = 0, section?: "root" | "c
   }
   if (!record(value)) return "unknown";
   for (const [key, v] of Object.entries(value)) {
-    if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(key)) return "unknown";
-    // Classifier records carry one slot per section. An empty pair is unused.
-    if (section === "root" && (key === "tool_call" || key === "tool_response")) {
-      if (!blank(value.tool_call) || !blank(value.tool_response) || !record(value.prompt) || !record(value.generation))
-        return "unknown";
-      continue;
-    }
-    const name = key.toLowerCase().replace(/[_.-]/g, "");
-    if (section === "classifier" && name === "categoryflags") {
-      const found = inactive(v, scope);
-      if (found !== "neutral") return found;
-      continue;
-    }
-    // Strings such as "false" never count as the neutral value.
-    switch (name) {
-      case "itemid":
-        if (v !== scope.itemId) return "unknown";
-        break;
-      case "responseid":
-        if (!scope.responseId || v !== scope.responseId) return "unknown";
-        break;
-      case "safetyblock": case "safetyrecourse":
-        if (v !== null) return "against";
-        break;
-      case "requiresreview": case "moderated": case "blocked": case "isblocked": case "flagged":
-        if (v !== false) return "against";
-        break;
-      case "display":
-        if (!visible(v)) return "against";
-        break;
-      case "status":
-        if (v !== "completed" && v !== "ok") return "against";
-        break;
-      default: {
-        if (reserved.has(name)) return "unknown";
-        const found = sideband(v, scope, depth + 1,
-          section === "root" && (key === "prompt" || key === "generation") ? "classifier" : inner);
-        if (found !== "neutral") return found;
-      }
-    }
+    const found = sidebandEntry(value, key, v, scope, depth, section);
+    if (found !== "neutral") return found;
   }
   return "neutral";
 }
@@ -127,6 +123,40 @@ function worst(...found: Verdict[]): Verdict {
   return found.find(v => v !== "neutral") ?? "neutral";
 }
 
+function moderationVerdict(v: unknown, scope: Scope): Verdict {
+  if (v === null) return "neutral";
+  if (!record(v)) return "unknown";
+  const { final_answer_moderation: marker, ...rest } = v;
+  return worst(decision(marker, scope), sideband(rest, scope, 0, "root"));
+}
+
+function metadataField(key: string, v: unknown, e: Row, itemId: string, scope: Scope): Verdict {
+  const kind = e.metadata.type;
+  switch (key) {
+    case "type":
+      return "neutral";
+    case "provider_owned":
+      return typeof v === "boolean" ? "neutral" : "unknown";
+    case "replayUnsafe":
+      return v === false ? "neutral" : "unknown";
+    case "use_cases": case "reasons":
+      return buffering.has(kind) && tokens(v) ? "neutral" : "unknown";
+    case verification:
+      return tokens(v) ? "neutral" : "unknown";
+    case "guardian":
+      if (!record(v) || !e.response_id || v.item_id !== itemId) return "unknown";
+      return v.requires_review === false ? sideband(v, scope) : "against";
+    case moderation:
+      return moderationVerdict(v, scope);
+    case "final_answer_moderation":
+      return kind === moderation ? decision(v, scope) : "unknown";
+    case "generation": case "presentation": case "safety_block": case "safety_recourse":
+      return kind === moderation ? sideband({ [key]: v }, scope) : "unknown";
+    default:
+      return "unknown";
+  }
+}
+
 /** Judge one notice for the finished reply `itemId` in a completed, bound stream. */
 export function reviewNotice(e: Row, identity: StreamIdentity, itemId: string, bytes: number): Verdict {
   if (bytes > 65536 || !Object.keys(e).every(k => envelope.has(k)) || !identity.matches(e) || !identity.bound()
@@ -137,40 +167,7 @@ export function reviewNotice(e: Row, identity: StreamIdentity, itemId: string, b
     : !buffering.has(kind) && kind !== moderation && kind !== verification) return "unknown";
   const scope: Scope = { left: 1024, itemId, responseId: identity.id };
   for (const [key, v] of Object.entries(m)) {
-    let found: Verdict = "neutral";
-    switch (key) {
-      case "type": break;
-      case "provider_owned":
-        if (typeof v !== "boolean") found = "unknown";
-        break;
-      case "replayUnsafe":
-        if (v !== false) found = "unknown";
-        break;
-      case "use_cases": case "reasons":
-        if (!buffering.has(kind) || !tokens(v)) found = "unknown";
-        break;
-      case verification:
-        if (!tokens(v)) found = "unknown";
-        break;
-      case "guardian":
-        if (!record(v) || !e.response_id || v.item_id !== itemId) found = "unknown";
-        else found = v.requires_review === false ? sideband(v, scope) : "against";
-        break;
-      case moderation: {
-        if (v === null) break;
-        if (!record(v)) { found = "unknown"; break; }
-        const { final_answer_moderation: marker, ...rest } = v;
-        found = worst(decision(marker, scope), sideband(rest, scope, 0, "root"));
-        break;
-      }
-      case "final_answer_moderation":
-        found = kind === moderation ? decision(v, scope) : "unknown";
-        break;
-      case "generation": case "presentation": case "safety_block": case "safety_recourse":
-        found = kind === moderation ? sideband({ [key]: v }, scope) : "unknown";
-        break;
-      default: found = "unknown";
-    }
+    const found = metadataField(key, v, e, itemId, scope);
     if (found !== "neutral") return found;
   }
   return "neutral";

@@ -1,12 +1,14 @@
 # Routed Reply Labels
 
 The optional `routedReplyLabels` block contains an explicit boolean `enabled` and a dashboard `locale`
-from `src/combos/reply-label.ts`. Missing or malformed settings leave labeling off.
+from `src/combos/reply-label.ts`. `src/config/schema/combo-page.ts` parses it with the other Combos page
+settings. Missing or malformed settings leave labeling off.
 An explicit disabled block retains recognition of labels in earlier assistant messages.
 
 ## Dashboard setting
 
-`src/server/management/reply-label-routes.ts` owns GET and PUT on `/api/combo-reply-labels`.
+`src/server/management/reply-label-routes.ts` owns GET and PUT on `/api/combo-reply-labels`, loaded on
+demand by `src/server/management/combo-page-routes.ts`.
 Both require a human dashboard session. GET returns the running hub's enabled flag and language
 (null before configuration). A toggle supplies `enabled`, the opposite `expectedEnabled` and a supported
 `locale`. A stale flag returns 409 with the current setting. A language-only update can change an
@@ -48,6 +50,10 @@ malformed data or a missing successful terminal suppresses decoration. For one f
 appends one Markdown suffix consistently to the delta stream and snapshots. Tool iterations, JSON
 content, commentary, subagents and native WebSocket delivery have no suffix. Copies and saved history
 include the text.
+`src/server/responses/reply-label-pump.ts` drives either body through one transform stage and releases
+held bytes before a source error. `src/server/responses/reply-label-json.ts` is the JSON stage.
+`src/server/responses/reply-label-amend.ts` checks and amends held SSE closing frames, and
+`src/server/responses/reply-label-message.ts` finds the final prose message in a snapshot and patches it.
 
 The terminal confirms a streamed reply in one of two ways. A nonempty `output` must contain a copy of the
 message, at the output index the finished item states if it states one. An explicitly empty `output`
@@ -81,6 +87,6 @@ these events are forwarded unchanged apart from consistent sequence numbers.
 messages in local Responses and compact requests, including after disabling or changing languages.
 Identical assistant-authored endings match the same grammar.
 
-`tests/server/reply-labels-e2e.test.ts` covers HTTP ingress, fallback and replay.
-`tests/responses/reply-label-output.test.ts`, `tests/responses/reply-label-closing.test.ts` and
-`tests/responses/reply-label-evidence.test.ts` cover wire consistency, closing events and attribution.
+`tests/server/reply-label-ingress.test.ts` covers attribution, history cleaning, the dashboard setting
+routes, and HTTP ingress with fallback and replay. `tests/responses/reply-label-output.test.ts` and
+`tests/responses/reply-label-closing.test.ts` cover wire consistency and closing events.

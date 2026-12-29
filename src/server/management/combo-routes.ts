@@ -88,6 +88,7 @@ import { COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS } from "../../combos";
 import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenance";
 import { preservedProviderOwnerConfigs, refreshPreservedProviderOwner } from "../../usage/user-cost-overlays";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
+import { handleComboPageRoutes } from "./combo-page-routes";
 
 
 /**
@@ -424,15 +425,8 @@ async function comboListResponse(config: OcxConfig, notAdopted: readonly string[
 export async function handleComboRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
 
-  if (url.pathname === "/api/combo-reply-labels") {
-    const { handleReplyLabelRoutes } = await import("./reply-label-routes");
-    return handleReplyLabelRoutes(ctx);
-  }
-  // Only the Combos page reads the suggested combos' excluded-provider list; load it on demand.
-  if (url.pathname === "/api/combo-suggestions" || url.pathname === "/api/combo-suggestions/save") {
-    const { handleComboSuggestionRoutes } = await import("./combo-suggestion-routes");
-    return handleComboSuggestionRoutes(ctx);
-  }
+  const pageResponse = handleComboPageRoutes(ctx);
+  if (pageResponse) return pageResponse;
 
   // A POST, so that a dashboard session needs its CSRF token: this replaces the write fence and changes the live config.
   if (url.pathname === "/api/combos/verify" && req.method === "POST") {

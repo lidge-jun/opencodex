@@ -6,6 +6,7 @@ import { replyLabelLocales } from "../../src/combos/reply-label";
 import { captureApiTarget, configureApiTargets } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 import { ReplyLabelSetting } from "../src/components/route-board/ReplyLabelSetting";
+import { loadLocaleCatalog } from "../src/i18n/loader";
 import { LanguageProvider } from "../src/i18n/provider";
 import { DICTS, LOCALES, useI18n, type Locale } from "../src/i18n/shared";
 import { observeReplyLabels, replyLabelHub, updateReplyLabels, useReplyLabelLanguage } from "../src/reply-label-settings";
@@ -157,7 +158,8 @@ test("a language picked for one hub is not saved to its replacement when the cat
     return <output>{locale}</output>;
   }
   const settled = async (locale: Locale) => {
-    for (let i = 0; i < 200 && container.textContent !== locale; i++) await act(() => Bun.sleep(5));
+    // The provider displays a language once the shared catalog load settles.
+    await act(async () => { await loadLocaleCatalog(locale); });
     expect(container.textContent).toBe(locale);
   };
   relayTo("a");

@@ -132,6 +132,7 @@ import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type
 import { clientDeliveryField } from "../usage/client-delivery";
 import type { ClientDeliveryEntryField, ClientDeliveryLogContext } from "./client-delivery";
 import { clearClientDeliveryLiveForTests, endClientDeliveryLive } from "./client-delivery-live";
+import { clearSentReasoning, setSentReasoning } from "./request-log-sent-reasoning";
 import type {
   CacheDiagnosticDraft,
   CacheDiagnosticFinalFacts,
@@ -915,18 +916,10 @@ export function recordAdapterReasoning(
   request: AdapterRequest,
 ): void {
   if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
-  delete logCtx.effectiveEffort;
-  delete logCtx.reasoningWireField;
-  delete logCtx.reasoningWireValue;
+  clearSentReasoning(logCtx);
   const attempt = logCtx.activeAttempt;
-  if (attempt) {
-    delete attempt.effectiveEffort;
-    delete attempt.reasoningWireField;
-    delete attempt.reasoningWireValue;
-    // What the adapter dropped is true of this request only.
-    if (request.reasoningOmitted) attempt.reasoningOmitted = true;
-    else delete attempt.reasoningOmitted;
-  }
+  // What the adapter dropped is true of this request only.
+  if (attempt) clearSentReasoning(attempt, request.reasoningOmitted === true);
   recordAttemptRequestedEffort(logCtx);
 
   // Diagnostics must never make an otherwise valid upstream request fail. Config files
@@ -950,16 +943,9 @@ export function recordAdapterReasoning(
     const wireValue = typeof reasoning.wireValue === "string"
       ? redactSecretString(reasoning.wireValue).slice(0, 64)
       : reasoning.wireValue;
-    logCtx.effectiveEffort = effectiveEffort;
-    logCtx.reasoningWireField = reasoning.wireField;
-    logCtx.reasoningWireValue = wireValue;
-    delete logCtx.reasoningOmitted;
-    if (attempt) {
-      delete attempt.reasoningOmitted;
-      attempt.effectiveEffort = effectiveEffort;
-      attempt.reasoningWireField = reasoning.wireField;
-      attempt.reasoningWireValue = wireValue;
-    }
+    const sent = { effectiveEffort, reasoningWireField: reasoning.wireField, reasoningWireValue: wireValue };
+    setSentReasoning(logCtx, sent);
+    if (attempt) setSentReasoning(attempt, sent);
   } catch {
     // Request logging is best-effort and must not affect request delivery.
   }

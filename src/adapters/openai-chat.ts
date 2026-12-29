@@ -6,7 +6,7 @@ import { prepareOpenAIChatImages } from "./openai-chat-images";
 import { registryEntryForProviderDestination } from "../providers/registry";
 import { protectGlmSummaryBudget, resolveMaxTokens } from "./openai-chat/summary-budget";
 import { chatParallelToolCallsWireValue } from "./openai-chat/parallel-tool-calls";
-import { applyExplicitChatReasoningWirePolicy, declaresIndependentChatReasoningEffort } from "./openai-chat/reasoning-wire";
+import { applyExplicitChatReasoningWirePolicy, chatReasoningRequestFields, declaresIndependentChatReasoningEffort } from "./openai-chat/reasoning-wire";
 import type { AdapterRequest, IncomingMeta, ProviderAdapter } from "./base";
 import { modelInList, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage } from "../types";
 import { mapReasoningEffort } from "../reasoning-effort";
@@ -259,9 +259,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           headers,
           body: bodyJson,
           outboundServiceTier: captureServiceTier(bodyJson, wireBody),
-          ...(reasoningLog ? { reasoningLog } : parsed.options.reasoning !== undefined
-            && [body.reasoning_effort, body.reasoning, body.thinking, body.thinking_budget].every(v => v === undefined)
-            ? { reasoningOmitted: true as const } : {}),
+          ...chatReasoningRequestFields(reasoningLog, parsed.options.reasoning, body),
           ...(tierLog ? { tierLog } : {}),
         };
       };

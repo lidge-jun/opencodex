@@ -32,7 +32,7 @@ export function replyIdentity(h: Headers, input: unknown): Identity | undefined 
 
 // OCX itself parses JSON. Only change a previously tagged final assistant
 // message. Never match a suffix in a prompt, a nested tool value or commentary.
-export function cleanReplyLabels(input: unknown, headers: Headers) {
+function cleanReplyLabels(input: unknown, headers: Headers) {
   const b = input as Row | null;
   if (!uuid(headers.get("thread-id"))) return false;
   let changed = false;
@@ -63,14 +63,15 @@ export function cleanReplyLabels(input: unknown, headers: Headers) {
   return changed;
 }
 
-// Both the initial Responses request and explicit compaction replay client
-// history. Keep the existing image redaction unconditional for every request.
+// Both the initial Responses request and explicit compaction replay client history. Keep the
+// existing image redaction unconditional. Only an original Responses request (no `origin`, or a
+// Responses inbound without a concrete combo or fallback selection) has labels removed.
 export function cleanClientHistory(
   body: unknown, headers: Headers, config: OcxConfig,
-  admission?: DataPlaneAdmission, originalResponses = true,
-) {
+  admission?: DataPlaneAdmission, origin?: { inboundWire: string; concreteSelection: unknown },
+): boolean {
   redactHostedImageDisplayPaths(body);
-  if (originalResponses && config.routedReplyLabels && admission?.kind === "loopback") {
-    cleanReplyLabels(body, headers);
-  }
+  const originalResponses = !origin || (origin.inboundWire === "responses" && !origin.concreteSelection);
+  return originalResponses && !!config.routedReplyLabels && admission?.kind === "loopback"
+    && cleanReplyLabels(body, headers);
 }
