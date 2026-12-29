@@ -48,7 +48,8 @@ recognizes a leading `::browser-complete{title="…"}` across text deltas. It cl
 commentary with an assistant boundary, whatever the length of its title. Reasoning that arrives
 before the marker is complete waits for the next text, for the end of the turn, or until 1,024 events
 or more than 64 Ki characters wait. A heartbeat takes the place of each waiting event. Text that follows
-takes the search sources, otherwise the message before the reasoning keeps them. Signed progress
+takes the search sources, otherwise the message before the reasoning keeps them. Reasoning that went
+out at that limit has closed this message, so the sources then only wait for later text. Signed progress
 stays intact for replay and does not count as an answer. Inline answer text needs no extra send. A
 marker-only `end_turn` uses the existing bounded continuation with a separate prompt that preserves
 completed work. A second empty or marker-only end fails with `terminal_continuation_failed`.
