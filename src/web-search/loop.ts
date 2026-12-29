@@ -1075,11 +1075,13 @@ export async function runWithWebSearch(deps: WebSearchLoopDeps): Promise<Respons
           streamedPassthroughCount++;
           events.push(event);
         } else {
+          if (liveWindowOpen && browserTurn) yield* browserTurn.release();
           liveWindowOpen = false;
           events.push(event);
         }
       }
     } catch (error) {
+      if (browserTurn) yield* browserTurn.release();
       if (isTranslatorBudgetExceededError(error) || error instanceof SendBudgetExhaustedError || isLocalOAuthPoolRefusal(error)) throw error;
       if (signal.aborted) throw new LoopError(499, "client closed request during web-search");
       if (error instanceof WebSearchAdapterEventError) {

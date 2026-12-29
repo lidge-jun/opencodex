@@ -43,12 +43,13 @@ both JSON and SSE conversions; ordinary locally hidden envelope text remains und
 `src/responses/assistant-replay.ts` preserves text, empty signed blocks, signature updates and
 redacted blocks in order for the internal continuation builders in
 `src/server/responses/terminal-guard.ts` and `src/server/responses/advisor-slot.ts`.
-On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal
-guard recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the
-marker as commentary with an assistant boundary. Reasoning that arrives before the marker is
-complete ends the open message with the same boundary, so that search sources stay for the answer. Signed progress stays intact for replay
-and does not count as an answer. Inline answer text needs no extra send. A marker-only
-`end_turn` uses the existing bounded continuation with a separate prompt that preserves
+On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal guard
+recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the marker as
+commentary with an assistant boundary, whatever the length of its title. Reasoning that arrives
+before the marker is complete waits for the next text or for the end of the turn. Text that follows
+takes the search sources, otherwise the message before the reasoning keeps them. Signed progress
+stays intact for replay and does not count as an answer. Inline answer text needs no extra send. A
+marker-only `end_turn` uses the existing bounded continuation with a separate prompt that preserves
 completed work. A second empty or marker-only end fails with `terminal_continuation_failed`.
 `tests/server/terminal-guard-server.test.ts` exercises both SSE and JSON delivery.
 

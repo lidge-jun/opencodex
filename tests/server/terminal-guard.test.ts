@@ -656,6 +656,36 @@ describe("Codex browser completion", () => {
     }
   });
 
+  test("recognizes the marker whatever the length and the escapes of its title", async () => {
+    const long = `::browser-complete{title="${'Checked \\"it\\" '.repeat(40)}\\\\"}`;
+    const asked = await run([...Array.from(long, text), done]);
+    expect(asked.requests).toHaveLength(1);
+    expect(asked.requests[0]!.context.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ type: "text", text: long }] });
+    expect(asked.output.at(-2)).toEqual(text("Réponse."));
+    expect((await run([text(`${long} Oui.`), done])).output)
+      .toEqual([text(long), { type: "assistant_boundary", keepSources: true }, text("Oui."), done]);
+    // A title that never ends, or that the marker does not allow, stays the answer it always was.
+    for (const value of [long.slice(0, -1), long.slice(0, -2) + "\n", '::browser-complete{title=""}']) {
+      expect((await run([text(value), done])).output).toEqual([text(value), done]);
+    }
+  });
+
+  test("reasoning inside a possible marker leaves the sources to the text after it, if any", async () => {
+    const head = text(marker.slice(0, 9)), rest = text(marker.slice(9));
+    const thinking: AdapterEvent[] = [{ type: "thinking_delta", thinking: "Hm." }, { type: "thinking_signature", signature: "sig" }];
+    const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
+    expect((await run([head, ...thinking, rest, text("Oui."), done])).output)
+      .toEqual([head, boundary, ...thinking, rest, boundary, text("Oui."), done]);
+    const visible = (events: AdapterEvent[]) => events.filter(event => event.type !== "text_delta" || event.text);
+    const tool: AdapterEvent = { type: "tool_call_start", name: "exec_command", id: "call_2" };
+    for (const end of [[done], [text(""), done], [{ ...done, stopReason: "max_tokens" }], [tool, { type: "tool_call_end" }, done], []] as AdapterEvent[][]) {
+      expect(visible((await run([head, ...thinking, ...end])).output)).toEqual(visible([head, ...thinking, ...end]));
+    }
+    // Long reasoning is not held back until the turn ends.
+    const long = Array.from({ length: 1_100 }, (): AdapterEvent => ({ type: "thinking_delta", thinking: "Hm." }));
+    expect((await run([head, ...long, done])).output).toEqual([head, boundary, ...long, done]);
+  });
+
   test("does not rebuild a partial browser turn after signed progress exceeds retention", async () => {
     const { output, requests } = await run([
       { type: "text_delta", phase: "commentary", text: "Progress", anthropicThinkingSignature: "s".repeat(65_536) },

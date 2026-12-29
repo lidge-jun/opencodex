@@ -151,6 +151,15 @@ for (const { hosted, live, streams = [true, false] } of loops) for (const stream
     expect(final.usage.input_tokens).toBe(hosted === "web_search" ? 10 : 20);
   });
 
+  test(`${name}: a marker with a long title asks for the answer too`, async () => {
+    const long = marker.replace("Checked", "Checked ".repeat(60).trim());
+    const { final, messages } = await run([{ text: long }, { text: answer }], { hosted, live, stream });
+    expect(final.status).toBe("completed");
+    expect(messages).toEqual([["commentary", long], ["final_answer", answer]]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ type: "text", text: long }] });
+  });
+
   for (const [again, text] of [["marker", marker], ["empty reply", ""]] as const) {
     test(`${name}: a second ${again} fails the turn`, async () => {
       const { final, log } = await run([{ text: marker }, { text }], { hosted, live, stream });
@@ -236,9 +245,19 @@ for (const [kind, baseUrl] of [["a progress update", "https://api.anthropic.com"
         expect(sources.at(-1)).toEqual(["https://example.invalid/fixture"]);
         expect(sources.slice(0, -1).flat()).toEqual([]);
       }
-      // A reply that cannot be the marker keeps its sources, also when no answer follows.
-      bodies = [];
-      expect((await run([{ search: "price" }, { text: ":)", thinkingAt: 2 }], { live, stream, baseUrl })).sources.flat()).toEqual(["https://example.invalid/fixture"]);
+      // A reply that is not the marker, or never completes it, keeps its sources when no answer follows.
+      for (const reply of [{ text: ":)" }, { text: marker.slice(0, 30), stop: "max_tokens" }]) {
+        bodies = [];
+        const { sources } = await run([{ search: "price" }, { ...reply, thinkingAt: reply.text.length }], { live, stream, baseUrl });
+        expect(sources[0]).toEqual(["https://example.invalid/fixture"]);
+      }
+      // Live reasoning that waited for more text is not lost when the reply breaks off or a search follows.
+      const cut = { text: marker.slice(0, 30), thinkingAt: 30 };
+      if (live) for (const replies of [[{ ...cut, stop: "error" }], [{ ...cut, search: "price" }, { text: answer }]]) {
+        bodies = [];
+        const { final } = await run(replies, { live, stream, baseUrl });
+        expect(JSON.stringify(final.output)).toContain(kind === "a progress update" ? progress : '"type":"reasoning"');
+      }
     });
   }
 }

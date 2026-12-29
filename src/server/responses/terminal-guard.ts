@@ -32,13 +32,32 @@ export const TERMINAL_GUARD_NUDGE =
 const BROWSER_ANSWER_NUDGE =
   "The browser completion marker was delivered as commentary. Continue from the results already obtained. " +
   "If finished or blocked, give the user your answer now. Do not repeat the marker or redo completed work.";
-const BROWSER_COMPLETION = /^\s*::browser-complete\{title="(?:[^"\\\r\n]|\\["\\])+"\}/;
 const BROWSER_COMPLETION_START = '::browser-complete{title="';
 
-/** Whether more text can still turn this start of a reply into the marker. */
-function canBecomeMarker(text: string): boolean {
-  const start = text.trimStart();
-  return BROWSER_COMPLETION_START.startsWith(start) || start.startsWith(BROWSER_COMPLETION_START);
+/** Reads a leading marker across deltas one character at a time, so a title of any length needs no buffer. */
+class MarkerReader {
+  private matched = 0;
+  private title: "empty" | "text" | "escape" | "closed" = "empty";
+
+  /** The index after the marker in this delta, "open" while more text can still complete it, or "other". */
+  read(text: string): number | "open" | "other" {
+    for (let i = 0; i < text.length; i++) {
+      const char = text[i]!;
+      if (this.matched < BROWSER_COMPLETION_START.length) {
+        if (this.matched === 0 && /\s/.test(char)) continue;
+        if (char !== BROWSER_COMPLETION_START[this.matched++]) return "other";
+      } else if (this.title === "closed") {
+        return char === "}" ? i + 1 : "other";
+      } else if (this.title === "escape") {
+        if (char !== '"' && char !== "\\") return "other";
+        this.title = "text";
+      } else if (char === "\\") this.title = "escape";
+      else if (char === '"' && this.title === "text") this.title = "closed";
+      else if (/["\r\n]/.test(char)) return "other";
+      else this.title = "text";
+    }
+    return "open";
+  }
 }
 
 function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
@@ -55,42 +74,63 @@ function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
  * bridges infer that phase at assistant_boundary, so even fragmented prefixes can
  * stream immediately. A provider can put the answer in the very same delta. */
 class BrowserCompletion {
-  private prefix: string | undefined = "";
+  private reader: MarkerReader | undefined = new MarkerReader();
   /** The client has an open message that can still turn out to be the marker. */
   private headOpen = false;
+  /**
+   * Reasoning after that message. It closes the message, and a closed message can no longer take the
+   * sources of a search. So it waits until text follows, which takes them, or nothing does.
+   */
+  private held: AdapterEvent[] = [];
   matched = false;
   hasAnswer = false;
 
+  /** Whether all text so far is the marker or can still become it. */
+  get markerOnly(): boolean {
+    return this.reader !== undefined || (this.matched && !this.hasAnswer);
+  }
+
+  /** Sends the held reasoning. `textFollows` leaves the sources to that text instead of the message before. */
+  *release(textFollows = false, budget?: TranslatorBudget): Generator<AdapterEvent> {
+    if (this.held.length === 0) return;
+    this.headOpen = false;
+    if (textFollows) {
+      const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
+      if (budget) retainTranslatedEventBatch([boundary], budget);
+      yield boundary;
+    }
+    yield* this.held.splice(0);
+  }
+
   *forward(event: AdapterEvent, budget?: TranslatorBudget): Generator<AdapterEvent> {
-    if (event.type === "thinking_delta" || event.type === "redacted_thinking"
-      || (event.type === "text_delta" && event.anthropicThinkingSignature)) {
-      // Reasoning closes the message before it, which would then take the search sources of the answer.
-      if (this.headOpen) {
-        this.headOpen = false;
-        const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
-        if (budget) retainTranslatedEventBatch([boundary], budget);
-        yield boundary;
+    if (event.type === "heartbeat") { yield event; return; }
+    if (event.type !== "text_delta" || event.anthropicThinkingSignature) {
+      const closesMessage = event.type === "thinking_delta" || event.type === "redacted_thinking" || event.type === "text_delta";
+      if (this.headOpen && (closesMessage || (event.type === "thinking_signature" && this.held.length > 0))) {
+        this.held.push(event);
+        // Long reasoning must not stay hidden. The marker usually completes, so the answer gets the sources.
+        if (this.held.length === MAX_RETAINED_EVENTS) yield* this.release(true, budget);
+        return;
       }
+      yield* this.release();
       yield event;
       return;
     }
-    if (event.type !== "text_delta") { yield event; return; }
+    if (event.text) yield* this.release(true, budget);
     let cut = 0;
-    if (this.prefix !== undefined) {
-      const prev = this.prefix.length;
-      this.prefix += event.text.slice(0, MAX_ANNOUNCEMENT_CHARS - prev);
-      const marker = BROWSER_COMPLETION.exec(this.prefix);
-      if (!marker) {
+    if (this.reader) {
+      const end = this.reader.read(event.text);
+      if (typeof end === "string") {
         this.hasAnswer ||= /\S/.test(event.text);
-        if (this.prefix.length === MAX_ANNOUNCEMENT_CHARS || !canBecomeMarker(this.prefix)) this.prefix = undefined;
-        this.headOpen = Boolean(this.prefix);
+        if (end === "other") this.reader = undefined;
+        this.headOpen = end === "open" && (this.headOpen || event.text.length > 0);
         yield event;
         return;
       }
       this.matched = true;
       this.headOpen = false;
-      cut = marker[0].length - prev;
-      this.prefix = undefined;
+      cut = end;
+      this.reader = undefined;
     } else if (!this.matched || this.hasAnswer) {
       this.hasAnswer ||= /\S/.test(event.text);
       yield event;
@@ -129,10 +169,18 @@ export class HostedBrowserTurn {
   /** Splits the marker from the events of one iteration on their way to the client. */
   *deliver(events: Iterable<AdapterEvent>, budget?: TranslatorBudget): Generator<AdapterEvent> {
     for (const event of events) {
-      if (event.type === "tool_call_start") this.completion = undefined;
+      if (event.type === "tool_call_start") {
+        yield* this.release();
+        this.completion = undefined;
+      }
       if (this.completion) yield* this.completion.forward(event, budget);
       else yield event;
     }
+  }
+
+  /** Sends what still waited for more text. Needed when the rest of the iteration is not delivered here. */
+  *release(): Generator<AdapterEvent> {
+    if (this.completion) yield* this.completion.release();
   }
 
   /** Whether the delivered iteration, which ended cleanly without a tool call, still owes an answer. */
@@ -424,6 +472,8 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
         yield event;
         continue;
       }
+      if (event.type === "tool_call_start" || event.type === "web_search_call_begin"
+        || event.type === "done" || event.type === "incomplete" || event.type === "error") yield* browser?.release() ?? [];
       if (event.type === "done") {
         terminalSeen = true;
         const recoverBrowser: boolean = browser !== undefined && event.stopReason === "end_turn"
@@ -482,6 +532,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
         return;
       }
       if (event.type === "tool_call_start" || event.type === "web_search_call_begin") browser = undefined;
+      const delivered = browser ? [...browser.forward(event, options.bufferedBudget)] : [event];
       if (analysisEnabled) {
         if (event.type === "tool_call_start") {
           // A real tool call permanently rules out a no-tool continuation for this turn.
@@ -510,7 +561,8 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
             retainedContentChars += retainedLength;
             if (event.type === "text_delta" && !(browser && event.anthropicThinkingSignature)) retainedText += content;
             // Match analyzeTerminalTurn's trimmed-text semantics, including split padding.
-            if (retainedText.trim().length > MAX_ANNOUNCEMENT_CHARS) {
+            // The marker is no announcement, and its re-ask needs the history whatever its title length.
+            if (!browser?.markerOnly && retainedText.trim().length > MAX_ANNOUNCEMENT_CHARS) {
               analysisEnabled = false;
             } else {
               seen.push(event);
@@ -523,9 +575,11 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           retainedText = "";
         }
       }
-      if (browser) yield* browser.forward(event, options.bufferedBudget);
-      else yield event;
+      yield* delivered;
     }
-    if (!terminalSeen) return;
+    if (!terminalSeen) {
+      yield* browser?.release() ?? [];
+      return;
+    }
   }
 }
