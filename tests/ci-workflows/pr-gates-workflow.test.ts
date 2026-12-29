@@ -126,7 +126,7 @@ describe("PR gates caller (#7654)", () => {
       ));
     };
     for (const action of ["labeled", "unlabeled"]) {
-      for (const label of ["ci:full", "ci:windows", "ci:macos"]) expect(starts("pull_request_target", action, label)).toBe(true);
+      for (const label of ["ci:full", "ci:train", "ci:windows", "ci:macos", "ci:no-reuse"]) expect(starts("pull_request_target", action, label)).toBe(true);
       for (const label of ["bug", "enhancement", "ci:other", undefined]) expect(starts("pull_request_target", action, label)).toBe(false);
     }
     expect(starts("pull_request_target", "edited", "ci:full")).toBe(false);

@@ -15014,6 +15014,9 @@
 # CRLF config files with trailing comments
 1	keeps commented project trust entries
 1	reads the same document as the LF file
+# Central-Directory ZIP manifest parser
+1	parses stored, deflated, and bit-3 data-descriptor ZIPs produced by actions/upload-artifact
+1	rejects CRC tampering, multi-entry ZIPs, path traversal, and zip bombs
 # Chat -> IR direct decode parity with the Responses bridge
 1	a model the core settled differently is decoded again for that model
 14	name
@@ -20645,6 +20648,8 @@
 1	the refresh lock stays held while the Copilot exchange is slow
 1	the rotated token is on disk before the second call, and the final save lands
 1	the rotated token is on disk before the second call, and the final save still lands
+# GitHub artifact download redirect security
+1	strips Authorization header on cross-origin 302 Azure Blob redirect and refuses non-HTTPS redirects
 # Go upgrade boundaries
 1	does not erase previously invalid or denied hosted preferences on repeated passes
 1	leaves historical pins, unknown ids, case variants and invalid override values to validation
@@ -25748,6 +25753,13 @@
 # SiliconFlow provider
 1	registers canonical GUI display names for both providers
 1	uses the official live OpenAI-compatible endpoint without frozen reasoning claims
+# Stage 1 affected GUI test selector
+1	checkStateRegistry pre-filter still catches escaped data extensions (\\j, \\., line continuations)
+1	covers every directory- and glob-scanning GUI test including v2 components, pages, and unimported i18n modules
+1	falls back to full gui/tests on GUI config, CSS, helper, fixture, lockfile, or CI harness changes
+1	gui/package.json defines build:bundle and ci.yml keeps full tsc -b build in gates while shards use build:bundle
+1	returns none when only unrelated non-GUI modules changed
+1	traces reverse imports across src/ -> gui/src/ -> gui/tests/ including @/ aliases
 # Step SDK tool bridge
 1	keeps a namespaced client tool distinct under its flattened wire name
 1	passes through a required-tool choice so the catalog is not silently widened
@@ -38605,6 +38617,12 @@
 1	reset-window treats non-finite reset timestamps as unknown
 1	routes a concrete combo target without re-entering its shadowing alias
 1	smooth weights and sticky successes have a deterministic sequence
+# deterministic slice hashing and invalidation
+1	adding or modifying root Cargo.toml or Cargo.lock invalidates every Cargo-running slice
+1	editing one test file invalidates only its owning Linux shard (and static/test-changed), keeping other shards, gates, and smokes identical
+1	guiChanged keeps gates fresh across follow-up commits so dashboard-preview-<sha> is always uploaded
+1	lockfile, workflow, and shared test helper changes invalidate every slice; Stage 1 vs Stage 2 gates hashes differ
+1	rust-crates slice hashes keep netns-parity reusable across unrelated tests/ edits and invalidate on src/ or e2e edits
 # dev release helper
 1	acquires gh authentication for the resolver without exporting it to dispatch
 1	dispatches the selected green source from dev with dry-run by default
@@ -38948,6 +38966,10 @@
 1	the ingress gate is off by default and only takes one non-Responses target
 # direct generic HTTP sidecar send accounting
 4	`${tool}: charges the first send and gates the reset retry with cap ${cap}`
+# direct-witness planning and fail-closed verification
+1	adversarial: rejects transitive skipped witnesses, failed/cancelled runs, cross-PR spoofing, fork PRs, and forged hashes
+1	lookup deadline aborts slow in-flight requests cleanly and fails open to empty reuse
+1	reuses and verifies direct green witnesses (including Re-run failed jobs where jobAttempt exceeds manifestAttempt)
 # disable
 1	disabling a config we never touched is a no-op, not an error
 1	kimi loses its provider AND every model entry it owns
@@ -40753,6 +40775,7 @@
 1	a deleted file still reaches the tests that name it
 1	a new file reaches the tests that scan its folder
 1	an imported file also reaches the tests that read its source
+1	ordinary and escape-bearing filenames both match after transpilation
 1	reach the tests that name them, directly or through a helper
 1	text inside a template string counts, a comment does not
 # filling the ocx-child cache for the running version
@@ -60196,6 +60219,9 @@
 1	run-bun-test-batches.sh avoids here-strings that can self-deadlock Git Bash 5.2
 2	windows scope handles a %d-byte selection inside the Git Bash 5.2 64 KiB pipe window without deadlocking
 1	windows scope stops before running tests when selection is empty or fails
+# run-static-checks planner and concurrent runner
+1	docs-only pull request runs privacy and structure checks; ci-scoped PR runs all 11 checks with base roster comparison
+1	runs Track A and Track B concurrently without short-circuiting on failure and preserves deterministic order
 # run-turn adapter event preflight
 1	10,000 leading heartbeats retain only the bounded tail and still complete
 1	a cooldown heartbeat commits preflight while preserving later output
@@ -62362,6 +62388,9 @@
 1	a NaN heartbeat interval waits the full duration instead of aborting after one beat
 1	a non-positive heartbeat interval is clamped instead of spinning forever
 1	zero wait yields nothing
+# slice-reuse eligibility and trust boundary
+1	admits only same-repo non-bot pull_request runs without ci:no-reuse
+1	rejects external forks, Dependabot/Renovate, non-PR events, unsupported workflows, and ci:no-reuse
 # slimCodexHistoryJson
 1	a 20 MiB prefix of screenshots falls under 1 MiB
 1	a single user message is sent unchanged, including its image
@@ -68680,6 +68709,12 @@
 1	distinct children are capped
 1	physical starts claim the root allowance atomically
 1	the physical-send ceiling refuses before dispatch
+# workflow security invariants for slice reuse and release evidence
+1	assert-requested-jobs.sh rejects reuse on workflow_dispatch and requires Windows on Windows-sensitive ci:train
+1	every lidge runs-on expression in ci.yml and rust-crates.yml excludes external forks and Dependabot
+1	release, windows-full, and service-lifecycle workflows never enable or mention slice reuse
+1	run-bun-test-batches.sh excludes the exact 9 repo-wide tests/ guards in general scope while static runs them
+1	test, platform-windows, and platform-macos matrices always expand to hardcoded full shards on workflow_dispatch and schedule
 # workflow spend reservation
 1	a spend-exhausted idle root survives eviction pressure
 1	a turn that never reached upstream books no spend at all

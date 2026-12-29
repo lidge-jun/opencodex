@@ -1,7 +1,7 @@
 name: PR CI labels
 
 # Called by pr-gates.yml, which owns the pull_request_target trigger and starts this job only when
-# ci:full, ci:windows or ci:macos was added or removed.
+# ci:full, ci:train, ci:windows, ci:macos or ci:no-reuse was added or removed.
 #
 # Trust boundary. `actions: write` is needed to cancel and re-run the CI run of this pull request. The
 # script comes from the default branch, no pull request code is checked out, and the event is read as data.
@@ -19,7 +19,7 @@ jobs:
     # Up to 6 minutes for the labels step and 4 for each stop. A second stop follows when a push comes in between.
     timeout-minutes: 20
     # Never cancel this job: it could stop between the cancel and the restart of a run. Each job answers
-    # for the newest change of all three labels, so only the last waiting one is needed.
+    # for the newest change of all five CI labels, so only the last waiting one is needed.
     concurrency:
       group: pr-ci-labels-${{ github.event.pull_request.number }}
       cancel-in-progress: false
@@ -38,4 +38,5 @@ jobs:
             await applyCiLabels({
               github, core, owner: context.repo.owner, repo: context.repo.repo,
               pull: context.payload.pull_request,
+              changedLabel: context.payload.label?.name,
             });

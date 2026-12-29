@@ -9,7 +9,7 @@
 #   gh workflow run rust-crates.yml --ref dev
 # The CI policy in AGENTS.md allows no push trigger. This workflow is not release evidence.
 name: Rust crates
-run-name: Rust crates sha=${{ github.sha }}
+run-name: Rust crates sha=${{ github.sha }}${{ github.event_name == 'pull_request' && format(' pr={0}', github.event.pull_request.number) || '' }}
 
 on:
   pull_request:
@@ -32,6 +32,10 @@ jobs:
     name: select rust crates
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     outputs:
       crates: ${{ steps.select.outputs.crates }}
       bun: ${{ steps.select.outputs.bun }}
@@ -39,6 +43,15 @@ jobs:
       package: ${{ steps.select.outputs.package }}
       parity: ${{ steps.select.outputs.parity }}
       netns: ${{ steps.select.outputs.netns }}
+      want_no_reuse: ${{ steps.labels.outputs.no_reuse }}
+      reuse_allowed: ${{ steps.reuse_final.outputs.reuse_allowed }}
+      manifest_artifact_name: ${{ steps.reuse_final.outputs.manifest_artifact_name }}
+      manifest_sha256: ${{ steps.reuse_final.outputs.manifest_sha256 }}
+      reuse_plan: ${{ steps.reuse_final.outputs.reuse_plan }}
+      run_check: ${{ steps.reuse_final.outputs.run_check }}
+      run_package: ${{ steps.reuse_final.outputs.run_package }}
+      run_parity: ${{ steps.reuse_final.outputs.run_parity }}
+      run_netns_parity: ${{ steps.reuse_final.outputs.run_netns_parity }}
     steps:
       - name: Validate dispatch source
         shell: bash
@@ -133,12 +146,97 @@ jobs:
             bun scripts/ci/rust-crates.ts --all
           fi
 
+      - name: Read the opt-in labels
+        id: labels
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/pull-request-labels.sh
+
+      - name: Plan incremental slice reuse
+        id: reuse
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          NO_REUSE_LABEL: ${{ steps.labels.outputs.no_reuse }}
+          RUST_CRATES: ${{ steps.select.outputs.crates }}
+          RUST_BUN: ${{ steps.select.outputs.bun }}
+          RUST_WASM: ${{ steps.select.outputs.wasm }}
+          RUST_PACKAGE: ${{ steps.select.outputs.package }}
+          RUST_PARITY: ${{ steps.select.outputs.parity }}
+          RUST_NETNS: ${{ steps.select.outputs.netns }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/slice-reuse.mjs plan --workflow rust-crates.yml --manifest-out .tmp/rust-crates-slice-manifest.json
+
+      - name: Upload slice reuse manifest
+        id: upload_manifest
+        if: steps.reuse.outputs.manifest_ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          path: .tmp/rust-crates-slice-manifest.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Finalize slice reuse outputs (fail open if manifest upload failed)
+        id: reuse_final
+        shell: bash
+        env:
+          MANIFEST_READY: ${{ steps.reuse.outputs.manifest_ready }}
+          UPLOAD_OUTCOME: ${{ steps.upload_manifest.outcome }}
+          REUSE_ALLOWED: ${{ steps.reuse.outputs.reuse_allowed }}
+          MANIFEST_ARTIFACT_NAME: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ steps.reuse.outputs.manifest_sha256 }}
+          REUSE_PLAN: ${{ steps.reuse.outputs.reuse_plan }}
+          RUN_CHECK: ${{ steps.reuse.outputs.run_check }}
+          RUN_PACKAGE: ${{ steps.reuse.outputs.run_package }}
+          RUN_PARITY: ${{ steps.reuse.outputs.run_parity }}
+          RUN_NETNS_PARITY: ${{ steps.reuse.outputs.run_netns_parity }}
+        run: |
+          set -euo pipefail
+          if [ "$MANIFEST_READY" = "true" ] && [ "$UPLOAD_OUTCOME" != "success" ]; then
+            echo "::warning::slice reuse manifest upload failed (${UPLOAD_OUTCOME}); failing open to 100% fresh execution."
+            {
+              echo "reuse_allowed=false"
+              echo "manifest_artifact_name="
+              echo "manifest_sha256="
+              echo "reuse_plan={}"
+              echo "run_check=true"
+              echo "run_package=true"
+              echo "run_parity=true"
+              echo "run_netns_parity=true"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "reuse_allowed=${REUSE_ALLOWED}"
+            echo "manifest_artifact_name=${MANIFEST_ARTIFACT_NAME}"
+            echo "manifest_sha256=${MANIFEST_SHA256}"
+            echo "reuse_plan=${REUSE_PLAN}"
+            echo "run_check=${RUN_CHECK}"
+            echo "run_package=${RUN_PACKAGE}"
+            echo "run_parity=${RUN_PARITY}"
+            echo "run_netns_parity=${RUN_NETNS_PARITY}"
+          } >> "$GITHUB_OUTPUT"
+
   check:
     name: rust crates ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.crates != ''
+    if: needs.changes.outputs.crates != '' && (github.event_name != 'pull_request' || needs.changes.outputs.run_check != 'false')
     # The Linux leg may use the self-hosted pool, under the condition that the static job of ci.yml explains.
-    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || matrix.os }}
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || matrix.os }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -187,8 +285,8 @@ jobs:
   package:
     name: packaged rust sources
     needs: changes
-    if: needs.changes.outputs.package == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    if: needs.changes.outputs.package == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_package != 'false')
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 10
     steps:
       - name: Checkout
@@ -221,7 +319,7 @@ jobs:
   parity:
     name: native parity
     needs: changes
-    if: needs.changes.outputs.parity == 'true'
+    if: needs.changes.outputs.parity == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_parity != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -262,7 +360,7 @@ jobs:
   netns-parity:
     name: netns parity
     needs: changes
-    if: needs.changes.outputs.netns == 'true'
+    if: needs.changes.outputs.netns == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_netns_parity != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -305,10 +403,20 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     steps:
+      - name: Checkout slice reuse verifier
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
       - name: Require the selected checks
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           CHANGES_RESULT: ${{ needs.changes.result }}
           CRATES: ${{ needs.changes.outputs.crates }}
           CHECK_RESULT: ${{ needs.check.result }}
@@ -318,7 +426,52 @@ jobs:
           PARITY_RESULT: ${{ needs.parity.result }}
           NETNS: ${{ needs.changes.outputs.netns }}
           NETNS_RESULT: ${{ needs.netns-parity.result }}
+          WANT_NO_REUSE: ${{ needs.changes.outputs.want_no_reuse }}
+          REUSE_ALLOWED: ${{ needs.changes.outputs.reuse_allowed }}
+          REUSE_PLAN: ${{ needs.changes.outputs.reuse_plan }}
+          MANIFEST_ARTIFACT_NAME: ${{ needs.changes.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ needs.changes.outputs.manifest_sha256 }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
+          reuse_plan_json="${REUSE_PLAN:-}"
+          if [ -z "$reuse_plan_json" ]; then reuse_plan_json="{}"; fi
+          if ! printf '%s' "$reuse_plan_json" | jq -e 'type == "object"' >/dev/null 2>&1; then
+            echo '::error::REUSE_PLAN is malformed JSON'
+            exit 1
+          fi
+          reuse_count="$(printf '%s' "$reuse_plan_json" | jq 'length')"
+          reuse_active=false
+          if [ "${EVENT_NAME:-}" = "pull_request" ] && [ "${REUSE_ALLOWED:-false}" = "true" ] && [ "${WANT_NO_REUSE:-false}" != "true" ]; then
+            reuse_active=true
+          fi
+          if [ "$reuse_count" -gt 0 ] && [ "$reuse_active" != "true" ]; then
+            echo "::error::REUSE_PLAN is non-empty when reuse is forbidden (event=${EVENT_NAME:-unset})"
+            exit 1
+          fi
+          is_reused() {
+            [ "$reuse_active" = "true" ] && printf '%s' "$reuse_plan_json" | jq -e --arg id "$1" 'has($id)' >/dev/null 2>&1
+          }
+          used_reuse=0
+          accept_selected() {
+            local actual="$1" slice_id="$2"
+            if [ "$actual" = "success" ]; then
+              return 0
+            elif [ "$actual" = "skipped" ] && is_reused "$slice_id"; then
+              used_reuse=1
+              return 0
+            fi
+            return 1
+          }
           check=success
           if [ -z "$CRATES" ]; then check=skipped; fi
           package=skipped
@@ -337,7 +490,25 @@ jobs:
           echo "selection: $CHANGES_RESULT, crates: ${CRATES:-none}"
           echo "checks: $CHECK_RESULT (expected $check), package: $PACKAGE_RESULT (expected $package)"
           echo "parity: $PARITY_RESULT (expected $parity), netns parity: $NETNS_RESULT (expected $netns)"
-          if [ "$CHANGES_RESULT" != success ] || [ "$CHECK_RESULT" != "$check" ] || [ "$PACKAGE_RESULT" != "$package" ] || [ "$PARITY_RESULT" != "$parity" ] || [ "$NETNS_RESULT" != "$netns" ]; then
+          ok=true
+          [ "$CHANGES_RESULT" = success ] || ok=false
+          if [ "$check" = success ]; then accept_selected "$CHECK_RESULT" rust-check || ok=false; else [ "$CHECK_RESULT" = skipped ] || ok=false; fi
+          if [ "$package" = success ]; then accept_selected "$PACKAGE_RESULT" rust-package || ok=false; else [ "$PACKAGE_RESULT" = skipped ] || ok=false; fi
+          if [ "$parity" = success ]; then accept_selected "$PARITY_RESULT" rust-parity || ok=false; elif [ "$parity" = skipped ]; then [ "$PARITY_RESULT" = skipped ] || ok=false; else ok=false; fi
+          if [ "$netns" = success ]; then accept_selected "$NETNS_RESULT" rust-netns-parity || ok=false; elif [ "$netns" = skipped ]; then [ "$NETNS_RESULT" = skipped ] || ok=false; else ok=false; fi
+          if [ "$ok" != true ]; then
             echo '::error::the Rust crate checks did not finish as selected'
             exit 1
           fi
+          if [ "$reuse_count" -gt 0 ] || [ "$used_reuse" -eq 1 ]; then
+            node scripts/ci/slice-reuse.mjs verify --workflow rust-crates.yml
+          fi
+      - name: Assert ci:no-reuse label is still the one this run read
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          USED_NO_REUSE: ${{ needs.changes.outputs.want_no_reuse }}
+        run: bash scripts/ci/pull-request-labels.sh --unchanged-no-reuse "$USED_NO_REUSE"

@@ -1322,6 +1322,11 @@
       "name": "work that outlives a contended refresh > a quota claim stays held until the late commit settles it",
       "reason": "OCP1: the outcome is known before the save, so the claim is settled at once.",
       "replacedBy": "work that outlives a contended refresh > a quota claim is settled with the generation that a late save will store"
+    },
+    {
+      "name": "the self-hosted Linux pool > `${name} uses it for trusted runs only and falls back to a hosted runner`",
+      "count": 1,
+      "reason": "full Linux `test` shards moved from the 2-slot self-hosted `lidge` pool to 4 hosted `ubuntu-latest` shards in the CI bottleneck revamp so full shards never starve Stage 1 PR checks; `test` hosted routing is pinned in `jobs that need Docker, a credential store or a clean global prefix never use it` and `tests/ci-workflows/ci-slice-reuse.test.ts`"
     }
   ]
 }
