@@ -1644,8 +1644,8 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
       weeklyPercent: 45,
     }) as never);
     expect(line).toContain("anthropic");
-    expect(line).toContain("5h 9%");
-    expect(line).toContain("weekly 45%");
+    expect(line).toContain("5h 91% left");
+    expect(line).toContain("weekly 55% left");
     expect(line).toContain("resets ");
   });
 
@@ -1657,9 +1657,9 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
         { label: "API usage", percent: 0.19 },
       ],
     }) as never);
-    expect(line).toContain("monthly 0.69%");
-    expect(line).toContain("First-party models 0.77%");
-    expect(line).toContain("API usage 0.19%");
+    expect(line).toContain("monthly 100% left");
+    expect(line).toContain("First-party models 100% left");
+    expect(line).toContain("API usage 100% left");
   });
 
   test("a display-only window prints after routed windows with its weekly share, marked not in effect", () => {
@@ -1669,14 +1669,14 @@ describe("#2565 ocx provider quota renders bars, not a count", () => {
       displayWindows: [{ label: "Fable", percent: 4, weeklyAllowancePercent: 50 }, { label: "Opus", percent: 99 }],
     }) as never);
     // A routed row with the same label wins, as on the dashboard.
-    expect(line).toBe("anthropic weekly 91% Opus 10% Fable 4% (up to 50% of weekly; not in effect)");
+    expect(line).toBe("anthropic weekly 9% left Opus 90% left Fable 96% left (up to 50% of weekly; not in effect)");
   });
 
   test("a weekly share outside (0, 100] is not printed", () => {
     const line = providerQuotaLine("anthropic", report("anthropic", {
       displayWindows: [{ label: "Fable", percent: 4, weeklyAllowancePercent: 1e9 }],
     }) as never);
-    expect(line).toBe("anthropic Fable 4% (not in effect)");
+    expect(line).toBe("anthropic Fable 96% left (not in effect)");
   });
 
   test("a report with no windows still names its provider", () => {
@@ -1705,9 +1705,9 @@ describe("#2566 per-account quota in ocx account list", () => {
     // The per-account provider probe reports fiveHourPercent; the Codex pool reports the same
     // idea as shortPercent.
     expect(formatAccountTable([row({ quota: { fiveHourPercent: 7, weeklyPercent: 62 } })] as never, true))
-      .toContain("5h 7% wk 62%");
+      .toContain("5h 93% left wk 38% left");
     expect(formatAccountTable([row({ quota: { shortPercent: 3, weeklyPercent: 10 } })] as never, true))
-      .toContain("5h 3% wk 10%");
+      .toContain("5h 97% left wk 90% left");
   });
 
   test("a provider without per-account quota is blank, not zero", () => {
@@ -1719,13 +1719,13 @@ describe("#2566 per-account quota in ocx account list", () => {
     // Kiro bills a monthly window and reports no shorter one. Without the monthly arm a
     // healthy account rendered "-", which is the same output as "never probed".
     expect(formatAccountTable([row({ provider: "kiro", quota: { monthlyPercent: 15 } })] as never, true))
-      .toContain("mo 15%");
+      .toContain("mo 85% left");
   });
 
   test("a fractional monthly percentage is rounded for the column", () => {
     // The column is a glance surface; the exact figure stays in --json.
     expect(formatAccountTable([row({ provider: "kiro", quota: { monthlyPercent: 14.782 } })] as never, true))
-      .toContain("mo 15%");
+      .toContain("mo 86% left");
   });
 
   test("an account whose probe failed says so instead of reading as empty", () => {

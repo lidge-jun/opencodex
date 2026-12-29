@@ -618,7 +618,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
       ] }],
     })) as typeof fetch });
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("2027-01-15T08:00:00.000Z\twham\taccount/weekly\t20%\tunknown");
+    expect(result.stdout).toContain("2027-01-15T08:00:00.000Z\twham\taccount/weekly\t80%\tunknown");
   });
 
   test("history reads one cached endpoint and rejects invalid arguments before I/O", async () => {
@@ -965,8 +965,8 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     expect(requests.some(request =>
       request.path === "/api/codex-auth/accounts/refresh" && request.method === "POST"
     )).toBe(true);
-    expect(human.stdout).toContain("weekly 42%");
-    expect(human.stdout).toContain("monthly 17%");
+    expect(human.stdout).toContain("weekly 58% left");
+    expect(human.stdout).toContain("monthly 83% left");
     expect(human.stdout).toContain("resets 2027-");
     expect(human.stdout).toContain("chatgpt_1 j***@example.com pro quota: unknown needs-reauth");
     expect(parsed.accounts.find(row => row.id === "__main__")?.quota).toEqual({
@@ -985,7 +985,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const keyPoolJson = await run(["refresh", "openrouter", "--json"]);
 
     expect(oauth.code).toBe(0);
-    expect(oauth.stdout).toContain("5h 31%");
+    expect(oauth.stdout).toContain("5h 69% left");
     expect(oauth.stdout).toContain("resets 2027-");
     expect(JSON.parse(oauthJson.stdout)).toEqual({
       provider: "anthropic",
@@ -1036,7 +1036,7 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     const human = await run(["refresh", "meta-muse"]);
 
     expect(human.code).toBe(0);
-    expect(human.stdout).toContain("5h 21%");
+    expect(human.stdout).toContain("5h 79% left");
     expect(human.stdout).not.toContain("nothing to refresh");
   });
 

@@ -4,6 +4,7 @@ import { writeFileSync } from "node:fs";
 import { cmdPoolThreshold } from "../../src/cli/account-policy";
 import { cmdAccountObservation } from "../../src/cli/account-observations";
 import { handleQuotaCommand } from "../../src/cli/quota";
+import { childQuotaLines } from "../../src/cli/link-status-child";
 import { quotaLines } from "../../src/cli/quota-table";
 import type { RuntimeApiDeps } from "../../src/cli/runtime-api";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
@@ -31,7 +32,12 @@ const failed = (): string => errors.mock.calls.flat().join("\n");
 
 function window(kind: UnifiedQuotaWindow["kind"], usedPercent: number | undefined, extra: Partial<UnifiedQuotaWindow> = {}): UnifiedQuotaWindow {
   const label = { five_hour: "5h", weekly: "Weekly", monthly: "Monthly", credits: "Credits", model_family: "Family", custom: "Custom" }[kind];
-  return { id: kind, kind, label, ...(usedPercent !== undefined ? { usedPercent, remainingPercent: 100 - usedPercent } : {}), ...extra };
+  const remainingPercent = usedPercent === undefined
+    ? undefined
+    : usedPercent >= 99.5
+      ? 0
+      : Math.max(0, 100 - Math.floor(Math.max(0, Math.min(100, usedPercent))));
+  return { id: kind, kind, label, ...(usedPercent !== undefined ? { usedPercent, remainingPercent } : {}), ...extra };
 }
 function account(accountId: string, windows: UnifiedQuotaWindow[], extra: Partial<UnifiedAccountQuota> = {}): UnifiedAccountQuota {
   return { accountId, label: accountId, active: false, paused: false, needsReauth: false, quotaMode: "probe", updatedAt: NOW - 5 * 60_000, windows, ...extra };
@@ -125,8 +131,8 @@ describe("ocx quota table", () => {
       account("spare", []),
     ] })), { now: NOW });
     const width = (text: string, needle: string) => Bun.stringWidth(text.slice(0, text.indexOf(needle)));
-    expect(width(lines[1]!, "72% / 28%")).toBe(width(lines[0]!, "5H LEFT/USED"));
-    expect(lines[1]).toContain("9% / 91%");
+    expect(width(lines[1]!, "72% left")).toBe(width(lines[0]!, "5H LEFT"));
+    expect(lines[1]).toContain("9% left");
     expect(lines[1]).toContain("5h 2h10m, weekly 3d4h");
     expect(lines[1]).toContain("[critical]");
     expect(lines[1]).toContain("5m ago");
@@ -140,7 +146,7 @@ describe("ocx quota table", () => {
     for (const [used, status] of [[69.9, "[ok]"], [70, "[warn]"], [90, "[critical]"], [99.4, "[critical]"], [99.5, "[exhausted]"]] as const) {
       expect(statusOf(account("a", [window("weekly", used)]))).toBe(status);
     }
-    expect(table(snapshot(provider("p", { accounts: [account("a", [window("weekly", 99.6)])] })))[0]!["WEEKLY LEFT/USED"]).toBe("0% / 100%");
+    expect(table(snapshot(provider("p", { accounts: [account("a", [window("weekly", 99.6)])] })))[0]!["WEEKLY LEFT"]).toBe("0% left");
   });
 
   test("sign-in, pause and a failed read come before the percentages, and an open circuit is named", () => {
@@ -172,8 +178,8 @@ describe("ocx quota table", () => {
       window("five_hour", 5, { id: "idle", notInEffect: true }),
     ])] })))[0]!;
     expect(row.STATUS).toBe("[exhausted]");
-    expect(row["WEEKLY LEFT/USED"]).toBe("40% / 60%, limit reached");
-    expect(row.OTHER).toBe("Fable 40% / 60%, limit reached; 5h 95% / 5% (not in effect)");
+    expect(row["WEEKLY LEFT"]).toBe("40% left, limit reached");
+    expect(row.OTHER).toBe("Fable 40% left, limit reached; 5h 95% left (not in effect)");
   });
 
   test("the Kiro trial pool is ignored beside the monthly window and counts without one", () => {
@@ -188,8 +194,8 @@ describe("ocx quota table", () => {
       window("custom", 99.99, { id: "Bonus credits", label: "Bonus credits" }),
     ])] })))[0]!;
     expect(row.STATUS).toBe("[ok]");
-    expect(row["CREDITS LEFT/USED"]).toBe("880 / 120 credits");
-    expect(row.OTHER).toContain("Bonus credits 0% / 100%");
+    expect(row["CREDITS LEFT"]).toBe("880 credits left");
+    expect(row.OTHER).toContain("Bonus credits 0% left");
   });
 
   test("one spent Antigravity family is named and only all of them exhaust the account", () => {
@@ -207,13 +213,13 @@ describe("ocx quota table", () => {
     const weekly = (used: number, resetAt = NOW + 48 * HOUR) => [window("weekly", used, { resetAt })];
     const rows = (updatedAt: number | undefined, windows: UnifiedQuotaWindow[], extra: Partial<UnifiedAccountQuota> = {}) =>
       table(snapshot(provider("xai", { updatedAt, windows, accounts: [account("a", weekly(40), { active: true, ...extra }), account("b", weekly(40))] })))
-        .map(row => [row.ACCOUNT, row["WEEKLY LEFT/USED"], row.STATUS, row.READ]);
-    const spare = ["b", "60% / 40%", "[ok]", "5m ago"];
-    const active = ["a *", "60% / 40%", "[ok]", "5m ago"];
-    expect(rows(NOW, weekly(95))).toEqual([["(provider)", "5% / 95%", "[critical]", "just now"], active, spare]);
+        .map(row => [row.ACCOUNT, row["WEEKLY LEFT"], row.STATUS, row.READ]);
+    const spare = ["b", "60% left", "[ok]", "5m ago"];
+    const active = ["a *", "60% left", "[ok]", "5m ago"];
+    expect(rows(NOW, weekly(95))).toEqual([["(provider)", "5% left", "[critical]", "just now"], active, spare]);
     // Same share: the row still carries the newer age, and a moved reset or a failed account read stays visible.
-    expect(rows(NOW, weekly(40))).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], active, spare]);
-    expect(rows(NOW, weekly(40), { quotaUnavailable: true })).toEqual([["(provider)", "60% / 40%", "[ok]", "just now"], ["a *", "60% / 40%", "[read failed]", "5m ago"], spare]);
+    expect(rows(NOW, weekly(40))).toEqual([["(provider)", "60% left", "[ok]", "just now"], active, spare]);
+    expect(rows(NOW, weekly(40), { quotaUnavailable: true })).toEqual([["(provider)", "60% left", "[ok]", "just now"], ["a *", "60% left", "[read failed]", "5m ago"], spare]);
     expect(rows(NOW, weekly(40), { updatedAt: undefined })[0]![0]).toBe("(provider)");
     expect(rows(NOW, weekly(40), { active: false })[0]![0]).toBe("(provider)");
     expect(rows(NOW - 5 * 60_000 + 11_000, weekly(40))).toHaveLength(3);
@@ -236,7 +242,7 @@ describe("ocx quota table", () => {
     expect(count({ usedPercent: 40.9 })).toBe(1);
     expect(count({ usedPercent: 39.9 })).toBe(2);
     expect(count({ usedPercent: 95, remainingPercent: 5 })).toBe(2);
-    expect(count({ usedPercent: undefined })).toBe(2);
+    expect(count({ usedPercent: undefined, remainingPercent: undefined })).toBe(2);
     expect(count({ resetAt: undefined })).toBe(2);
     expect(count({ rejected: true })).toBe(2);
     expect(count({ notInEffect: true })).toBe(2);
@@ -303,7 +309,7 @@ describe("ocx quota table", () => {
   test("a balance without numbers prints unknown instead of failing the table", () => {
     const rows = table(snapshot(provider("a", { creditsUsd: { used: 1, limit: 2, remaining: null, percent: 50 } as never }),
       provider("b", { workbuddyCredits: { total: 1, used: null, remaining: 1 } as never })));
-    expect(rows.map(row => row["CREDITS LEFT/USED"])).toEqual(["unknown", "unknown"]);
+    expect(rows.map(row => row["CREDITS LEFT"])).toEqual(["unknown", "unknown"]);
   });
 
   test("balances, an unlimited plan and WorkBuddy credits keep their own units", () => {
@@ -313,9 +319,9 @@ describe("ocx quota table", () => {
       provider("b", { creditsUsd: { used: 0, limit: 0, remaining: 0, percent: 0, unlimited: true } }),
       provider("c", { workbuddyCredits: { total: 500, used: 125.5, remaining: 374.5, frozen: 0, groups: [] } }),
     ));
-    expect(balance).toMatchObject({ "CREDITS LEFT/USED": "$28.00 / $12.00", "RESETS IN": "credits expire 2d", STATUS: "[ok]" });
-    expect(unlimited!["CREDITS LEFT/USED"]).toBe("unlimited");
-    expect(workbuddy).toMatchObject({ "CREDITS LEFT/USED": "374.50 / 125.50 credits", STATUS: "[unknown]" });
+    expect(balance).toMatchObject({ "CREDITS LEFT": "$28.00 left", "RESETS IN": "credits expire 2d", STATUS: "[ok]" });
+    expect(unlimited!["CREDITS LEFT"]).toBe("unlimited");
+    expect(workbuddy).toMatchObject({ "CREDITS LEFT": "374.50 credits left", STATUS: "[unknown]" });
   });
 
   test("header limits give one row per key and model, and an old counter without a reset sets no status", () => {
@@ -423,5 +429,18 @@ describe("ocx quota on a Remote Link Child", () => {
     expect(await cmdAccountObservation("diagnostics", ["xai"], deps)).toBe(1);
     expect(seen).toEqual([]);
     expect(failed()).toContain("GET /api/unified-quotas runs on the Home");
+    // Remote-link child quota must not round 0.005000001 down to 0% left before flooring.
+    const childLines = childQuotaLines([{
+      id: LINK_ID, alias: "build-box",
+      child: { acpQuota: {
+        provider: "antigravity", status: "ok", source: "agy_usage_json", detail: null, receivedAt: NOW, ageMs: 60_000, fresh: true,
+        groups: [{ family: "gemini", name: "Gemini", buckets: [
+          { id: "near", window: "five_hour", remainingFraction: 0.005000001 },
+          { id: "cut", window: "weekly", remainingFraction: 0.005 },
+          { id: "drift", window: "other", remainingFraction: 0.92 },
+        ] }],
+      } } as never,
+    }]);
+    expect(childLines[1]).toBe("  Gemini: 5-hour 1% left, weekly 0% left, drift 92% left");
   });
 });

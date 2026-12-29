@@ -29,7 +29,7 @@ mod macos {
         window_label: String,
         percent: Option<f64>,
         reset_at: Option<f64>,
-        /// `remaining` for OpenAI (Codex login); absent means the consumed share is shown.
+        /// `remaining` for every provider; absent in older host snapshots.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quota_display: Option<String>,
     }
@@ -176,8 +176,7 @@ mod macos {
                         window_label: window_label.to_owned(),
                         percent,
                         reset_at: reset,
-                        quota_display: crate::formatting::shows_quota_left(provider)
-                            .then(|| "remaining".to_owned()),
+                        quota_display: Some("remaining".to_owned()),
                     });
                 }
             };
@@ -659,7 +658,7 @@ mod macos {
         }
 
         #[test]
-        fn quota_rows_ask_for_the_remaining_display_only_for_codex() {
+        fn quota_rows_ask_for_the_remaining_display_for_every_provider() {
             let reports = json!({ "reports": [
                 { "provider": "openai", "quota": { "weeklyPercent": 90 } },
                 { "provider": "kimi", "quota": { "weeklyPercent": 90 } }
@@ -667,10 +666,11 @@ mod macos {
             let rows = quotas(&reports, &json!({ "settings": {} }));
             assert_eq!(rows[0].quota_display.as_deref(), Some("remaining"));
             assert_eq!(rows[0].percent, Some(90.0));
-            assert_eq!(rows[1].quota_display, None);
+            assert_eq!(rows[1].quota_display.as_deref(), Some("remaining"));
+            assert_eq!(rows[1].percent, Some(90.0));
             let wire = serde_json::to_value(&rows).unwrap();
             assert_eq!(wire[0]["quotaDisplay"], "remaining");
-            assert!(wire[1].get("quotaDisplay").is_none());
+            assert_eq!(wire[1]["quotaDisplay"], "remaining");
         }
 
         #[test]

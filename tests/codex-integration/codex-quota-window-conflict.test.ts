@@ -218,7 +218,7 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { parseWeeklyWindowConflicts } = await import("../../src/codex/quota-window-conflict");
     const row = { provider: "openai", type: "codex" as const, id: "pool-flip", label: "prolite", active: false, paused: false, priority: 0,
       quota: { weeklyPercent: 24, shortPercent: 5 }, weeklyQuotaConflicts: parseWeeklyWindowConflicts(conflict) };
-    expect(formatAccountTable([row as never], true)).toContain("wk 24% (weekly windows conflict)");
+    expect(formatAccountTable([row as never], true)).toContain("wk 76% left (weekly windows conflict)");
     expect(parseWeeklyWindowConflicts([{ family: "account", windows: [conflict[0]!.windows[0], { ...conflict[0]!.windows[1], source: "made-up" }] }])).toBeUndefined();
     expect(parseWeeklyWindowConflicts("conflict")).toBeUndefined();
   });

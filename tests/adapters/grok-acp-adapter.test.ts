@@ -277,6 +277,14 @@ describe("grok-acp error classification and quota probe", () => {
     expect(monthly?.quota.monthlyPercent).toBe(25);
     expect(monthly?.quota.creditsUsd?.remaining).toBe(15);
 
+    for (const [usedCents, expectedPct, expectedRem] of [[2900, 29, 71], [5800, 58, 42]] as const) {
+      const scaled = parseGrokUsageOutput(JSON.stringify({
+        config: { monthlyLimit: 10000, used: usedCents, billingPeriodEnd: "2027-01-01T00:00:00Z" },
+      }));
+      expect(scaled?.quota.monthlyPercent).toBe(expectedPct);
+      expect(scaled?.quota.creditsUsd?.remaining).toBe(expectedRem);
+    }
+
     expect(parseGrokUsageOutput(JSON.stringify({
       num_turns: 1,
       config: { creditUsagePercent: 10, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY" } },

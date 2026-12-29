@@ -1007,7 +1007,7 @@ export async function probeGrokLegacyCreditsQuota(
       checkedAtMs: now(),
     };
   }
-  const percent = normalizePercent((usedCents / limitCents) * 100);
+  const percent = normalizePercent((usedCents * 100) / limitCents);
   if (percent === undefined) {
     return {
       provider: GROK_LEGACY_OAUTH_PROVIDER_ID,
