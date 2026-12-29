@@ -460,7 +460,7 @@
   "src/oauth/account-auto-pause.ts::captureAccountAutoPauseAttempt": {"lines":144,"branches":52},
   "src/oauth/anthropic-account-refusal.ts::rotateAnthropicAccountOnResponseForInstance": {"lines":118,"branches":97},
   "src/oauth/credential-protocol/drain.mjs::decide": {"lines":113,"branches":72},
-  "src/oauth/credential-protocol/drain.mjs::readStores": {"lines":66,"branches":53},
+  "src/oauth/credential-protocol/drain.mjs::readStores": {"lines":65,"branches":53},
   "src/oauth/generic-account-failover.ts::preferredInitialAccount": {"lines":92,"branches":61},
   "src/oauth/generic-account-failover.ts::rotateGenericOAuthAccountOnRefusal": {"lines":60,"branches":48},
   "src/oauth/index.ts::resolveAccessSnapshotForAccount": {"lines":103,"branches":53},

@@ -130,7 +130,6 @@ describe("going back to an older version after a kill", () => {
     expect(now()).toBe(written);
     expect(JSON.parse(run.stdout.toString())).toMatchObject({ status: "recovery_required", reason: "login-busy" });
     expect(recordOf(native)).toBe("rotated");
-    // The next run decides from what is there now.
     expect(drain().refused).toBeNull();
     expect(now()).toBe(written);
   });

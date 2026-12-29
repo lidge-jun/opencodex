@@ -211,8 +211,7 @@ export async function settleCredentialRecord(
       replaceCredentialRecord(wider, home);
       return late.some(mayWrite) ? await settleCredentialRecord(wider, stores, home) : "held";
     }
-    // Only a login that nothing proves to be the same account still has the token, and no login has the new one. The
-    // record is its only place, so it stays until that login is gone.
+    // Only a login that nothing proves to be the same account has the token, so its record stays until that login is gone.
     if (next !== null && !rows.some(row => row.grant === next) && !isCredentialGrantRetired(next, home)) return "held";
   }
   const behind = record.targets.filter(target => rows.some(row => standsBehind({ ...record, targets: [target] }, row)));

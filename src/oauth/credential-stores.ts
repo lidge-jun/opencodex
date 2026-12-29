@@ -80,8 +80,7 @@ function readAuthStore() {
     if (!lstatSync(path, { throwIfNoEntry: false })) return {};
     const snapshot = normalizeAuthStoreBuffer(readFileSync(path));
     if (snapshot.kind === "ready") return snapshot.store;
-    // With one directory for OpenCodex and Codex this is Codex's file, and nativeRows reads the login in it. Either path
-    // can lead there through a link.
+    // With one directory for OpenCodex and Codex, also through a link, this is Codex's file, and nativeRows reads its login.
     if (resolveWriteTarget(path) === nativeMainAuthPath() && nativeLoginIsReadable()) return {};
   } catch (cause) { throw new CredentialStoreUnreadableError("auth.json", { cause }); }
   throw new CredentialStoreUnreadableError("auth.json");
@@ -326,9 +325,8 @@ async function releaseLegacyLocks(locks: LegacyLocks, issuer: string, rows: Cred
           locks.release(new Set(keep));
           released = true;
         };
-        // A pool login is stored under the configuration lock, so none can come between this look and the release. A
-        // process that lost the home does not get that lock again, and the new owner sees the record. A token that may
-        // be sent needs no lasting lock.
+        // A pool login is stored under the configuration lock, which a process that lost the home does not get again, so none
+        // can come between this look and the release. A token that may be sent needs no lasting lock.
         if (issuer === CHATGPT_CREDENTIAL_ISSUER && !superseded && mustNotSend(grant)) withConfigMutationLockSync(giveBack); else giveBack();
         if (released) return;
       } else await pauseForOlder(wrong);

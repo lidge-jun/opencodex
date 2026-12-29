@@ -275,8 +275,7 @@ function isOwnerGone({ pid }) {
   return filled(command) && !/bun|node|ocx|opencodex/i.test(command);
 }
 
-// A lock file of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay,
-// with a time in the far future, and the file is never replaced.
+// Of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay with a time far in the future.
 function lockFile(path, staleMs, isFree) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   const ownerId = randomUUID();
