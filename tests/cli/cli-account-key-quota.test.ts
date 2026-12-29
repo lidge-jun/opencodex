@@ -106,7 +106,7 @@ test("account refresh strips terminal controls from custom window labels", async
   expect(await cmdAccount(["refresh", "openrouter"], depsFor({ reports: [report] }))).toBe(0);
   const output = logs.join("\n");
   expect(output).toContain("window");
-  expect(output).toContain("12%");
+  expect(output).toContain("88% left");
   expect(output).not.toContain(escape);
 });
 
@@ -193,9 +193,11 @@ test("human quota distinguishes unsupported, unmeasured, unavailable, passive an
     row({ quotaMode: "passive" }), row({ quotaMode: "passive", quota: { updatedAt: 0, weeklyPercent: 0 } }),
     row({ quota: { updatedAt: 0, monthlyPercent: 0, kiroCreditsUsed: 0, kiroCreditsLimit: 100,
       customWindows: [{ label: "budget\nline", percent: 0 }], creditsUsd: { used: 0, limit: 10, remaining: 10, percent: 0 } } }),
+    row({ quota: { updatedAt: 0, creditsUsd: { used: 0, limit: 0, remaining: 0, percent: 0, unlimited: true } } }),
   ]), "openrouter").rows;
   const text = formatAccountTable(rows, true);
-  for (const expected of ["unsupported", "probe: not measured", "probe: unavailable (timeout)", "passive: not measured", "passive: wk 0%", "mo 0%", "USD 0/10 used; 10 remaining (0%)", "credits 0/100"]) expect(text).toContain(expected);
+  for (const expected of ["unsupported", "probe: not measured", "probe: unavailable (timeout)", "passive: not measured", "passive: wk 100% left", "mo 100% left", "USD 10/10 left (100% left)", "USD unlimited", "credits 100/100 left"]) expect(text).toContain(expected);
+  expect(text).not.toContain("0/unlimited");
   expect(text.split("\n")).toHaveLength(rows.length + 1);
   expect(formatAccountTable(rows)).not.toContain("QUOTA");
 });
@@ -333,7 +335,7 @@ test("#8397 probe rows report when the balance was read, and read_failed when th
     expect(failed.quotaReadAt).toBeGreaterThanOrEqual(before);
     expect(await cmdAccount(["list", "openrouter", "--quota"], deps)).toBe(0);
     const text = logs.join("\n");
-    expect(text).toContain("probe: mo 0%; read just now");
+    expect(text).toContain("probe: mo 100% left; read just now");
     expect(text).toContain("probe: unavailable; balance UNKNOWN (read failed); read just now");
   } finally { quotaSpy.mockRestore(); }
 });
@@ -354,7 +356,7 @@ test("#8397 human text gives the reason and the age of the last read; unknown re
   expect(rows[4]!.quotaUnknownReason).toBeUndefined();
   const lines = formatAccountTable(rows, true).split("\n");
   expect(lines[1]).toContain("unsupported: balance UNKNOWN (no balance source)");
-  expect(lines[2]).toContain("probe: mo 12%; read 3 min ago");
+  expect(lines[2]).toContain("probe: mo 88% left; read 3 min ago");
   expect(lines[3]).toContain("probe: unavailable (timeout); balance UNKNOWN (read failed); read 2 h ago");
   expect(lines[4]).toContain("passive: balance UNKNOWN (not observed yet)");
   expect(lines[5]).toContain("unsupported: balance UNKNOWN (no balance source)");

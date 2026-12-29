@@ -11,6 +11,7 @@ import type {
   QuotaUnknownReason,
 } from "../quota-types";
 import { parseQuotaFailureCode } from "../quota-types";
+import { remainingPercentFromUsed } from "./types";
 import type { WorkBuddyCreditBalance } from "../workbuddy-credit-balance";
 import type { CodexCapacityAggregation } from "../codex-capacity";
 import type { StoredAccountQuota } from "../../codex/quota-types";
@@ -196,7 +197,7 @@ function clampPercent(value: number): number {
 }
 
 function remainingFromUsed(usedPercent: number): number {
-  return Math.max(0, Math.min(100, Math.round((100 - clampPercent(usedPercent)) * 100) / 100));
+  return remainingPercentFromUsed(usedPercent) ?? 0;
 }
 
 function classifyAntigravityFamily(label: string, modelId?: string): AntigravityModelFamilyId {

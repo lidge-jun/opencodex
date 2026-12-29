@@ -4,6 +4,7 @@ import { formatUsageReport } from "../../src/cli/usage-report";
 /** formatUsageReport returns lines; assertions here are about rendered text. */
 const joinReport = (input: Parameters<typeof formatUsageReport>[0]): string => formatUsageReport(input).join("\n");
 import { formatAccountTable, type AccountRowForTest } from "../../src/cli/account";
+import { providerQuotaLine } from "../../src/cli/account-extended";
 import { fetchRows, type AccountDeps } from "../../src/cli/account-api";
 
 describe("#2700 usage report renders per-account totals", () => {
@@ -112,7 +113,8 @@ describe("#2703 paused state and the 5h window reach the operator", () => {
 
   test("a 5h-only quota renders instead of collapsing to a dash", () => {
     const out = formatAccountTable([row({ quota: { fiveHourPercent: 42 } })], true);
-    expect(out).toContain("5h 42%");
+    expect(out).toContain("5h 58% left");
+    expect(providerQuotaLine("openai", { provider: "openai", quota: { shortPercent: 42 } })).toContain("5h 58% left");
   });
 });
 

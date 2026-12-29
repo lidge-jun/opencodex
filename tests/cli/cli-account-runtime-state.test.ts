@@ -289,7 +289,7 @@ describe("ocx account low-quota-events", () => {
     stdout.mockClear();
     expect(await cmdAccount(["low-quota-events", "--limit=101"], f.deps)).toBe(0);
     expect(f.calls[1]?.key).toBe("GET /api/codex-auth/low-quota-events?limit=101");
-    expect(printed()).toMatch(/main +weekly +96.5% +- +notice +delivered/);
+    expect(printed()).toMatch(/main +weekly +4% +- +notice +delivered/);
     expect(printed()).toContain("2027-01-15T08:00:00.000Z");
   });
 

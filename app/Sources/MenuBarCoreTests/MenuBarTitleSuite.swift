@@ -15,7 +15,7 @@ enum MenuBarTitleSuite {
         t.test("menu title: quota picks the highest percent matching ProxyModels.normalized()") {
             let settings = CompanionSettings(menuBarMetric: .quota)
             let quotas = try! JSONDecoder().decode([QuotaReport].self, from: Data(#"[{"provider":"a","quota":{"weeklyPercent":80}},{"provider":"b","quota":{"weeklyPercent":20}}]"#.utf8)).map { $0.normalized() }
-            t.equal(MenuBarTitle.render(settings: settings, today: report, quotas: quotas), "80%")
+            t.equal(MenuBarTitle.render(settings: settings, today: report, quotas: quotas), "20% left")
         }
         t.test("menu title: template quotaPercent uses highest provider pressure and skips model-scoped rows") {
             let settings = CompanionSettings(menuBarTemplate: "{quotaPercent}")
