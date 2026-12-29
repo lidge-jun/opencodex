@@ -1,8 +1,6 @@
 import { draftEquals, type ComboItem } from "./combo-workspace-data";
 import type { ModelOption } from "./components/combo-workspace-types";
 
-export const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed";
-
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
@@ -43,10 +41,6 @@ function normalizeSerializedCombo(item: ComboItem): ComboItem {
   };
 }
 
-/**
- * Find the live row that can safely replace a failed draft. The quota signal is the
- * privacy-sensitive state this reconciliation must prove before claiming the save took effect.
- */
 export function reconciledComboFromLive(
   requested: ComboItem,
   live: readonly ComboItem[],

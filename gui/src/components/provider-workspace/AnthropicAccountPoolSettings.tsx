@@ -1,10 +1,4 @@
 import type { AnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
-/**
- * Opt-in Anthropic OAuth account pool controls (#294).
- * Experimental. The conditions it is meant for are static helper text next to the toggle,
- * with the selection details behind a disclosure: the notice describes how to use the pool,
- * so it is not announced as a live alert. Load and save failures keep their own messages.
- */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
 import { useUnifiedPoolCopy } from "../../i18n/unified-pool-copy";
@@ -56,14 +50,6 @@ type PoolState = {
   circuitState: PoolCircuitState;
 };
 
-/**
- * The enabled status line names only what the selected strategy actually reads
- * (src/oauth/anthropic-routing.ts). Round-robin rotates new sessions and refusal recovery
- * through the ring and reads no usage, threshold or window. Fill-first drains the active
- * account to its threshold in the window, then advances in stable order; at threshold 0 it
- * stays until cooldown or sign-in. Quota keeps a healthy active account under the threshold
- * and otherwise, and during recovery, picks the lowest usage in the window.
- */
 function enabledStatus(
   t: ReturnType<typeof useT>,
   strategy: AccountPoolStrategy,
@@ -141,11 +127,6 @@ export default function AnthropicAccountPoolSettings({
     // Promise chain rather than async/await: every setter then lives in a `.then`
     // callback guarded by the same `cancelled` flag, which is the shape static analysis
     // (react-doctor no-set-state-after-await-in-effect) can actually verify. The
-    // behaviour is unchanged — the guard and the abort controller were already here.
-    //
-    // Deferred by a microtask, not a timer: a timer had to be cancelled in cleanup, so a
-    // mount-then-unmount dropped the request entirely. The abort controller already covers
-    // in-flight cancellation, which is the part that actually needs to be cancellable.
     void Promise.resolve()
       // Through the shared pool client, which speaks the one contract every kind answers on.
       .then(() => getPoolSettings(apiBase, provider, (input, init) => fetch(input, init), { signal: ac.signal }))
@@ -283,12 +264,6 @@ export default function AnthropicAccountPoolSettings({
   const quotaWindow = state?.quotaWindow ?? DEFAULT_ACCOUNT_POOL_QUOTA_WINDOW;
   const nativeMessages = state?.nativeMessages ?? true;
   const usesConfigurableQuotaWindow = strategy !== "reset-near-weighted";
-  // The window is inert ONLY under round-robin, which never scores a usage bar at any stage.
-  //
-  // A 0 threshold is not inertness: it disables PROACTIVE usage-based switching, but
-  // new-session selection and 429 recovery still consult the configured window (see
-  // pickLowestUsage / rotateAnthropicAccountOn429). Treating fill-first + threshold 0 as
-  // inert told operators the window had no effect when it still governed two routing stages.
   const quotaWindowInert = strategy === "round-robin";
   const loading = reloading || (state === null && !loadError && !reloadRequired);
   // Always allow turning the pool off; only block enabling when fewer than 2 accounts.

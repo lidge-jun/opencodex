@@ -3,18 +3,12 @@ import { formatProviderDisplayName } from "../../provider-icons";
 import { cn } from "@/lib/utils";
 import { ProviderMark } from "./provider-mark";
 
-export interface RailItem {
+interface RailItem {
   provider: string;
   active: number;
   total: number;
 }
 
-/*
- * The Models catalog's provider list (React Bits app-sidebar pattern): one row per
- * provider with its logo, name and "on / total" count, plus "All providers" on top. The
- * selected row takes the raised plate the app sidebar uses; a thin meter under the name
- * shows at a glance how much of each provider is switched on.
- */
 export function ModelsProviderRail({ items, all, selected, onSelect }: {
   items: RailItem[];
   all: { active: number; total: number };

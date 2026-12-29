@@ -19,10 +19,6 @@ export interface AcpAccountCardProps {
   current: boolean;
   now: number;
   actions?: ReactNode;
-  /**
-   * Starts a new sign-in for this existing label. Without it the card has no Re-login button. The button stays busy
-   * until this settles and while `account.relogin` is `running`. A rejection shows the same message as a failed sign-in.
-   */
   onRelogin?: (label: string) => void | Promise<void>;
   /** Stops a sign-in that is still open. */
   onCancelRelogin?: (label: string) => void | Promise<void>;

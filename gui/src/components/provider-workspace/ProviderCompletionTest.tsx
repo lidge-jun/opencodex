@@ -20,13 +20,8 @@ export type CompletionTestResult =
       error: { code: string; status?: number; message: string } | null };
 
 export type CompletionProbeStatus = "untested" | "testing" | "ok" | "failed" | "not-applicable";
-export type CompletionFailureRecovery = "aborted" | "concurrency" | "auth" | "rate_limit" | "connection" | "model" | "upstream";
+type CompletionFailureRecovery = "aborted" | "concurrency" | "auth" | "rate_limit" | "connection" | "model" | "upstream";
 
-/**
- * The server admits one completion test per provider at a time and answers an overlap with 409.
- * Both probes share this gate so neither control can start while the other is confirming or running.
- * Each probe gets a stable gate; whether the other probe holds it arrives as the `blocked` prop.
- */
 export type ProbeGate = {
   claim(): boolean;
   release(): void;

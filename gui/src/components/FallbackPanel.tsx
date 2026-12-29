@@ -6,11 +6,6 @@ import { Notice } from "../ui";
 import { parseFallbackState, type FallbackState, type FallbackSwitches, type FallbackWrite } from "../fallback-api";
 import "../styles-fallback.css";
 
-/**
- * OCX-11 fallback controls. `routing` shows the global switches, scoped overrides and the last
- * fallback; `devices` shows per-device local fallback and chains (read-only on a Child, whose
- * settings live on its Home).
- */
 export default function FallbackPanel({ apiBase, section, readOnly = false, embedded = false }: {
   apiBase: string; section: "routing" | "devices"; readOnly?: boolean;
   /** Inside a titled settings section (Proxy details): the section already names it, so no own heading. */

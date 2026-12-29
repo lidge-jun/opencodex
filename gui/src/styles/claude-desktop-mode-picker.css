@@ -1,4 +1,3 @@
-/* ── Desktop connection mode picker (gateway default / first-party risk opt-in) ── */
 .claude-mode-picker {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px;
   margin: 0 0 14px; padding: 10px 14px 12px; border: 1px solid var(--border); border-radius: var(--radius);

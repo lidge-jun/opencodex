@@ -5,13 +5,6 @@ import { IconAlert, IconCheck, IconInfo } from "../../icons";
 import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
 
-/*
- * v2 building blocks shared by the Startup protection, Remote Link and Remote Workspace pages,
- * after the React Bits Pro Application UI panels: an outer surface that carries the heading,
- * an inset body one step closer to the canvas, hairline rules, quiet neutrals. Colour only
- * ever marks state, and never alone: a badge carries a word, a banner an icon shape.
- */
-
 export type Tone = "ok" | "warn" | "err" | "neutral";
 
 const BADGE_TONE: Record<Tone, string> = {

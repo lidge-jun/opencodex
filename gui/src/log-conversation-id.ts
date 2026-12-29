@@ -1,8 +1,3 @@
-/**
- * Client-side conversation filter matching for Logs (#330).
- * Mirrors src/server/request-log-conversation.matchesLogConversationId without Node crypto.
- */
-
 const LOG_CONVERSATION_ID_LEN = 32;
 
 function toHex(bytes: ArrayBuffer): string {
@@ -20,11 +15,6 @@ function hasControlChars(value: string): boolean {
 const CODEX_THREAD_LINK_PREFIX = "codex://threads/";
 const LOG_CONVERSATION_LINK_MAX = 512;
 
-/**
- * Unwrap a pasted `codex://threads/<id>` deep link to the bare thread id; query/fragment
- * metadata (e.g. `?hostId=…`) is dropped. Bounded linear scan — no ambiguous regex.
- * Mirrors src/server/request-log-conversation.unwrapLogConversationQuery.
- */
 export function unwrapLogConversationQuery(query: string): string {
   const trimmed = query.trim();
   if (
@@ -40,12 +30,6 @@ export function unwrapLogConversationQuery(query: string): string {
   return segment !== "" && !/[/\s]/.test(segment) ? segment : trimmed;
 }
 
-/**
- * The candidate ids a conversation query may legitimately match: the unwrapped link id
- * and the untouched paste — a client may literally send a `codex://threads/…` session
- * id, hashed whole for storage, and a Claude Code user_id is stored without `tk`.
- * Mirrors the server matcher's candidate set.
- */
 function logConversationQueryCandidates(query: string): string[] {
   const trimmed = query.trim();
   const unwrapped = unwrapLogConversationQuery(trimmed);

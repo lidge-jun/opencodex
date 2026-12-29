@@ -1,11 +1,3 @@
-/**
- * Delegation settings (`/api/injection-model`) as a standalone hook.
- *
- * These controls used to live only on the Dashboard, where they were the one panel on an
- * otherwise read-only status page. They belong with the rest of the sub-agent settings, and
- * the Dashboard keeps a one-line summary that links here. Both surfaces read the same
- * endpoint, so this hook is the single owner of the fetch/patch pair.
- */
 import { useCallback, useEffect, useState } from "react";
 import { requireJson } from "./dashboard-shared";
 import { normalizeInjectionSelection } from "./dashboard-core-poll";
@@ -22,7 +14,7 @@ export type DelegationPatch = {
 };
 
 /** Ultra mode (Proactive delegation for every model/effort) via /api/v2. */
-export type UltraModeHintRecommendation = {
+type UltraModeHintRecommendation = {
   text: string;
   revision: string;
 };
@@ -38,11 +30,6 @@ export type UltraModeState = {
   multiAgentMode: SubagentSurfaceMode;
   /** True only on runtimes new enough to accept 'v2-plaintext'. */
   supportsPlaintextV2Mode?: boolean;
-  /**
-   * The plaintext-delivery SETTING is on (the mode, or the legacy experimental flag).
-   * Not a claim that any particular message left in plaintext — an unrewritable
-   * request still goes out with its original encryption.
-   */
   plaintextAgentMessagesEnabled?: boolean;
 };
 
@@ -52,10 +39,6 @@ export type UltraModePatch = {
   multiAgentMode?: SubagentSurfaceMode;
   /** Answers the one-time surface advisory in the same request as a mode change. */
   multiAgentSurfaceAdvisoryAcknowledged?: true;
-  /**
-   * Required by the server when entering 'v2-plaintext'; nothing is persisted for it —
-   * the stored mode is itself the operator's opt-in record.
-   */
   plaintextAgentMessagesAcknowledged?: true;
 };
 

@@ -1,17 +1,17 @@
 // Contract helpers for model-cost rows and prompt-length pricing.
 export const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 export type RateField = (typeof RATE_FIELDS)[number];
-export type Rates = Record<RateField, number>;
+type Rates = Record<RateField, number>;
 export type RateDraft = Record<RateField, string>;
-export type Comparison = "gt" | "gte";
-export type PromptLengthPricing =
+type Comparison = "gt" | "gte";
+type PromptLengthPricing =
   | { mode: "flat" }
   | { mode: "custom"; thresholdTokens: number; comparison: Comparison; rates: Rates };
 export type ModelCost = Rates & { promptLengthPricing?: PromptLengthPricing };
 export type PricingMode = "automatic" | "flat" | "custom";
 export interface CustomDraft extends RateDraft { threshold: string; comparison: Comparison }
 export type InvalidField = RateField | "threshold" | "customInput" | "customOutput" | "customCacheRead" | "customCacheWrite";
-export type DraftOutcome = { cost: ModelCost } | { field: InvalidField };
+type DraftOutcome = { cost: ModelCost } | { field: InvalidField };
 
 export const MAX_RATE = 1_000_000;
 export const EMPTY_RATES: RateDraft = { input: "", output: "", cacheRead: "", cacheWrite: "" };
@@ -56,7 +56,7 @@ export function parseModelCost(value: unknown): ModelCost | typeof INVALID {
   return promptLengthPricing === undefined ? rates : { ...rates, promptLengthPricing };
 }
 
-export function sameModelCost(left: ModelCost, right: ModelCost): boolean {
+function sameModelCost(left: ModelCost, right: ModelCost): boolean {
   if (!RATE_FIELDS.every(field => left[field] === right[field])) return false;
   const a = left.promptLengthPricing ?? { mode: "automatic" as const };
   const b = right.promptLengthPricing ?? { mode: "automatic" as const };

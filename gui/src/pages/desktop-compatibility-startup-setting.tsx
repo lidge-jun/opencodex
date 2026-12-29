@@ -34,10 +34,6 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
     };
     window.addEventListener(SESSION_CHANGED_EVENT, expire);
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, expire); owned.alive = false; invalidate(); }; }, []);
-  /**
-   * `routed` saves the routed preference too and moves a running service into (or out of) that policy now.
-   * `runtimeOnly` retries just that runtime step after a saved preference; the settings POST is never replayed.
-   */
   async function run(toggle: boolean, routed?: boolean, runtimeOnly = false) {
     const owner = ownership.current;
     if (!owner.alive || owner.pending || (toggle && !runtimeOnly && (owner.refreshRequired || !resource.data || !authorized))

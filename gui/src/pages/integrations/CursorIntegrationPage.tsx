@@ -10,17 +10,6 @@ import { Notice } from "../../ui";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-workspace/usage";
 import { loadCursorIntegrationStatus, loadCursorLocalInstaller, type CursorIntegrationStatus, type CursorLocalInstaller } from "./cursor-api";
 
-/**
- * The Cursor tab is a read-only companion, not a switch.
- *
- * Cursor Private Inference keeps its gateway settings in a SQLite database the running app
- * rewrites and its API key in the OS keychain, both out of bounds for this proxy. So the page
- * does the three things it can do honestly: say which Cursor builds are installed, hand the
- * user the two values Cursor's own form wants, and report whether a Cursor client has called
- * us since the proxy started. Everything shown is a GET of one status route, except the
- * installer lookup, which runs only when the user asks for it.
- */
-
 function CopyValue({ value, label }: { value: string; label: string }) {
   const t = useT();
   const [copied, setCopied] = useState(false);
@@ -65,13 +54,6 @@ function DetectionRow({ labelKey, installed, path, version }: { labelKey: TKey; 
   );
 }
 
-/**
- * The regular-only notice for #5679: instead of a dead end, offer to ask Cursor's cursor-local
- * update channel for the Private Inference installer. The lookup is a remote request made by the
- * hub, so it runs only when the user presses the button — never on page load or on the status
- * poll — and the page then renders the advertised link, or says honestly that none was found.
- * The installer URL itself is never fetched: the user follows the link.
- */
 function CursorInstallerLookup({ apiBase }: { apiBase: string }) {
   const t = useT();
   const [state, setState] = useState<"idle" | "checking" | "done">("idle");

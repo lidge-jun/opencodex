@@ -1,39 +1,29 @@
-/**
- * Unified frontend quota model, formatting, and 3-tier threshold logic.
- *
- * Single source of truth for:
- * - Remaining vs. used percentage normalization and consistent rounding
- * - 3-tier severity thresholds (normal < 70%, warn 70..89%, critical >= 90%, exhausted >= 99.5%)
- * - Timestamp normalization (seconds vs. ms) and countdown formatting
- * - Runtime parsing of `GET /api/unified-quotas` (`ocx.unified-quotas/1`)
- * - Projection from legacy `ProviderQuotaReportView` into the unified card model
- */
 import type { QuotaWindowReading } from "../codex-quota-utils";
 import type { Locale } from "../i18n/shared";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";
 
-export type UnifiedCapacityAggregationView = NonNullable<ReturnType<typeof capacityAggregationFromReport>>;
+type UnifiedCapacityAggregationView = NonNullable<ReturnType<typeof capacityAggregationFromReport>>;
 
 export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
 
-export const UNIFIED_QUOTA_WARN_PERCENT = 70;
-export const UNIFIED_QUOTA_CRITICAL_PERCENT = 90;
-export const UNIFIED_QUOTA_EXHAUSTED_PERCENT = 99.5;
+const UNIFIED_QUOTA_WARN_PERCENT = 70;
+const UNIFIED_QUOTA_CRITICAL_PERCENT = 90;
+const UNIFIED_QUOTA_EXHAUSTED_PERCENT = 99.5;
 
 export type UnifiedQuotaTier = "normal" | "warn" | "critical" | "exhausted" | "unknown";
 export type UnifiedQuotaDisplayMode = "used" | "remaining";
-export type UnifiedQuotaWindowKind =
+type UnifiedQuotaWindowKind =
   | "five_hour"
   | "weekly"
   | "monthly"
   | "credits"
   | "model_family"
   | "custom";
-export type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
+type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
 
-export interface UnifiedQuotaCreditsUsd {
+interface UnifiedQuotaCreditsUsd {
   used: number;
   limit: number;
   remaining: number;
@@ -60,13 +50,13 @@ export interface UnifiedQuotaWindowView {
   creditPair?: { used: number; limit: number };
 }
 
-export interface UnifiedAntigravityGroupView {
+interface UnifiedAntigravityGroupView {
   id: AntigravityModelFamilyId;
   label: string;
   windows: UnifiedQuotaWindowView[];
 }
 
-export interface UnifiedProviderExtensionsView {
+interface UnifiedProviderExtensionsView {
   antigravityGroups?: UnifiedAntigravityGroupView[];
   claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
   codexWindows?: {
@@ -82,7 +72,7 @@ export interface UnifiedProviderExtensionsView {
   };
 }
 
-export interface UnifiedAccountQuotaView {
+interface UnifiedAccountQuotaView {
   accountId: string;
   label: string;
   plan?: string;
@@ -97,7 +87,7 @@ export interface UnifiedAccountQuotaView {
   windows: UnifiedQuotaWindowView[];
 }
 
-export interface UnifiedPassiveKeyWindowView {
+interface UnifiedPassiveKeyWindowView {
   dimension: "requests" | "tokens" | "input-tokens" | "output-tokens";
   window?: "minute" | "day" | "month";
   observedAt: number;
@@ -107,7 +97,7 @@ export interface UnifiedPassiveKeyWindowView {
   stale: boolean;
 }
 
-export interface UnifiedPassiveKeyLimitView {
+interface UnifiedPassiveKeyLimitView {
   provider: string;
   keyId: string;
   model: string;
@@ -164,19 +154,9 @@ export function bcp47ForLocale(locale: Locale): string {
 }
 
 /** Clamp a raw utilization percentage into [0, 100]. */
-export function clampQuotaPercent(value: number): number {
+function clampQuotaPercent(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.max(0, Math.min(100, value));
-}
-
-/** Consistent whole-percent rounding used across quota bars and cards. */
-export function roundQuotaPercent(value: number): number {
-  return Math.round(clampQuotaPercent(value));
-}
-
-/** Threshold-aligned flooring used where chip color and displayed number must stay on the same side. */
-export function floorQuotaPercent(value: number): number {
-  return Math.floor(clampQuotaPercent(value));
 }
 
 /** Remaining share complementary to used percent so used + remaining stay aligned. */
@@ -189,10 +169,6 @@ export function isQuotaPercentExhausted(usedPercent: number | undefined): boolea
   return isFiniteNumber(usedPercent) && usedPercent >= UNIFIED_QUOTA_EXHAUSTED_PERCENT;
 }
 
-/**
- * Canonical 3-tier severity classification (normal / warn / critical) plus exhausted & unknown.
- * Optional per-account thresholds override the warn cutoff without weakening critical/exhausted.
- */
 export function classifyQuotaTier(
   usedPercent: number | undefined,
   options: { warnThreshold?: number; criticalThreshold?: number } = {},
@@ -206,11 +182,6 @@ export function classifyQuotaTier(
   return "normal";
 }
 
-/**
- * Format a utilization share in either `"used"` or `"remaining"` mode so the displayed
- * integer always stays on the same side of the 70/90 severity thresholds as `classifyQuotaTier`
- * (e.g. 69.6% displays 69% normal rather than 70% green; >= 99.5% displays 100% used / 0% left).
- */
 export function formatQuotaSharePercent(
   usedPercent: number | undefined,
   options: { mode?: UnifiedQuotaDisplayMode; rounding?: "round" | "floor" } = {},
@@ -225,20 +196,10 @@ export function formatQuotaSharePercent(
   return options.mode === "remaining" ? Math.max(0, 100 - usedDisplay) : usedDisplay;
 }
 
-/**
- * Which share a provider's quota surfaces display. OpenAI (Codex login) shows what is left, as
- * Codex itself does (#10204); every other provider shows the consumed share. Severity always
- * follows the consumed share, so the mode never moves a warning.
- */
 export function quotaDisplayModeForProvider(provider: string): UnifiedQuotaDisplayMode {
   return provider === "openai" ? "remaining" : "used";
 }
 
-/**
- * Visible bar width (0 stays 0; tiny positive usage gets a 4% floor so 1–2% stays legible).
- * `"remaining"` mode fills to the displayed integer, so bar and label always agree, and an
- * exhausted quota (>= 99.5% used) or a missing reading never paints a filled bar.
- */
 export function unifiedBarWidthPercent(usedPercent: number, mode: UnifiedQuotaDisplayMode = "used"): number {
   const share = mode === "remaining"
     ? formatQuotaSharePercent(usedPercent, { mode }) ?? 0

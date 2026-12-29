@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { formatBytes } from "../../format-bytes";
 import type { Locale, TFn } from "../../i18n/shared";
 
-export interface UsageLedgerStatusDto {
+interface UsageLedgerStatusDto {
   compression: boolean;
   historyBytes: number;
   storedBytes: number;

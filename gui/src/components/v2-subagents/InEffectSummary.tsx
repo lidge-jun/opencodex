@@ -1,8 +1,3 @@
-/*
- * "In effect now": the three answers people open this page for, before any control — what
- * Codex offers first, which model it calls first, and whether Claude Code is pinned. Each
- * tile jumps to the place that changes it. It summarises; it never lists the order twice.
- */
 import type { ReactNode } from "react";
 import { IconChevron } from "../../icons";
 import { useT } from "../../i18n/shared";

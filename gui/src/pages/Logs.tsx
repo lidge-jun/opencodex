@@ -126,22 +126,10 @@ type CostResult =
 
 interface LogDisplayMetrics {
   tokPerSecond: TokPerSecondResult;
-  /**
-   * Estimated decode throughput (#4038). Optional because a row cached by an older build has no
-   * such field; absent renders nothing rather than an empty slot.
-   */
   decodeTokPerSecond?: DecodeTokPerSecondResult;
   cost: CostResult;
 }
 
-/**
- * The durable attribution and the verdict the API derives from it.
- *
- * `resendPermission` arrives computed rather than stored: the tables that decide it live in the
- * proxy and a row must not be able to assert a permission the current tables would refuse. The
- * page renders the answer and derives nothing of its own, which is the same rule that keeps the
- * outcome class agreeing with the exporter.
- */
 interface LogFailureAttribution {
   failureStage?: RequestFailureStage;
   failureCause?: RequestFailureCause;
@@ -190,14 +178,6 @@ export interface LogEntry extends LogFailureAttribution {
   /** Closed client classification from the proxy; validate API and cached values before display. */
   client?: unknown;
   conversationId?: string;
-  /**
-   * The original helper model, when Shadow Call Intercept rewrote this request.
-   *
-   * Present ONLY for an intercepted request. A helper request that was not intercepted --
-   * interception off, no replacement model, or a slug the matcher does not recognize -- is
-   * indistinguishable here from ordinary traffic, which is why the filter below says
-   * "intercepted" rather than "helper".
-   */
   shadowCallRewrittenFrom?: string;
   requestedEffort?: string;
   effectiveEffort?: string;
@@ -225,11 +205,6 @@ export interface LogEntry extends LogFailureAttribution {
   /** Classified upstream condition (closed enum) and proxy-authored failure text; never upstream text. */
   upstreamCondition?: string;
   failureDetail?: unknown;
-  /**
-   * Semantic terminal facts. `/api/logs` has always carried these -- `requestLogDto` spreads the
-   * whole durable entry -- but this page declared neither, so it classified every request by its
-   * numeric HTTP status alone and reported an incomplete 200 as a plain success.
-   */
   terminalStatus?: string;
   terminalSource?: string;
   transportPhase?: string;
@@ -287,16 +262,6 @@ function displayTokenTotal(log: LogEntry): number | undefined {
   return typeof explicitTotal === "number" ? Math.max(explicitTotal, baseTotal) : baseTotal;
 }
 
-/**
- * Row/detail display total that also honors an absolute context checkpoint.
- *
- * Stateful providers (Kiro) report per-attempt usage only, so their per-request total stays
- * small while the real active context grows. `contextTotalTokens` is that absolute snapshot.
- *
- * NEVER SUM THIS ACROSS REQUESTS. A checkpoint is not a per-request delta: adding it up over
- * a conversation counts the same context once per request and inflates aggregates wildly.
- * Aggregate rollups must keep using `displayTokenTotal`.
- */
 function displayContextTokenTotal(log: LogEntry): number | undefined {
   const base = displayTokenTotal(log);
   const contextTotal = log.usage?.contextTotalTokens;
@@ -358,16 +323,6 @@ const ESTIMATE_REASON_KEYS = {
   service_tier_transmitted: "logs.detail.estimate.service_tier_transmitted",
 } as const satisfies Record<CostEstimateReason, string>;
 
-/**
- * i18n keys for every {@link AttemptRecoveryKind}, so the logs detail dialog renders a
- * localized label instead of the raw wire value (e.g. `rate-limit-429`).
- *
- * The union is now the durable roster rather than a copy of it. The copy had drifted to nine of
- * thirteen members, so `key-401`, `oauth-account-429`, `opaque-blob-rejection` and
- * `reasoning-effort-downgrade` all reached the operator as "Unknown recovery reason" -- four real
- * causes rendered as an absence of information. `satisfies Record<AttemptRecoveryKind, string>` is
- * what now makes the next added kind a typecheck failure here instead of a silent blank.
- */
 const RECOVERY_KIND_KEYS = {
   "transient-5xx": "logs.detail.attempt.recovery.transient5xx",
   "connection-reset": "logs.detail.attempt.recovery.connectionReset",
@@ -398,9 +353,6 @@ function estimateReasonKey(reason: CostEstimateReason) {
   return ESTIMATE_REASON_KEYS[reason];
 }
 
-/**
- * Map one attempt recovery kind to its i18n key for the logs detail dialog.
- */
 function recoveryKindKey(kind: AttemptRecoveryKind) {
   // A stale/malformed cached row can carry a kind outside the known set; fall back to a
   // localized label instead of handing `t()` an undefined key.
@@ -419,17 +371,9 @@ const OUTCOME_KEYS = {
   aborted: "logs.detail.outcome.aborted",
 } as const satisfies Record<RequestOutcomeClass, string>;
 
-/**
- * How this request ended, using the same classifier the Prometheus exporter uses.
- *
- * Calling the shared function rather than reimplementing the precedence is the point: the numeric
- * status beside it can be 200 while the answer was never delivered, and reading the status first
- * is exactly the disagreement this removes.
- */
 function outcomeKey(entry: Pick<LogEntry, "status" | "terminalStatus" | "closeReason">) {
   return OUTCOME_KEYS[classifyRequestOutcome(entry)];
 }
-
 
 /** Date and time as separate locale strings (no joining comma) for stacked table cells. */
 function formatLogDateParts(ts: number, localeTag?: string, timeZone?: string): { date: string; time: string } {
@@ -524,10 +468,6 @@ export default function Logs({ apiBase }: { apiBase: string }) {
     { key: resourceKey, failures: 0, nextAttemptAt: 0, error: null },
   );
   const localeTag = LOCALES.find(l => l.code === locale)?.htmlLang;
-  // The proxy's own zone, so timestamps read the same as the server's logs rather than being
-  // silently shifted into the viewer's zone (#725). Fetched once: it cannot change while the
-  // page is open, so it must not join the 2s log poll. Undefined until it arrives, which
-  // formats browser-local exactly as before.
   const [serverTimeZone, setServerTimeZone] = useState<string | undefined>();
   useEffect(() => {
     const controller = new AbortController();
@@ -668,10 +608,6 @@ export default function Logs({ apiBase }: { apiBase: string }) {
   // up once it is clearly not transient.
   const settledFailure = !logsResource.refreshing && logsState.showError;
   const settledSuccess = !logsResource.refreshing && !logsState.showError && logsState.data !== undefined;
-  // Derived from the settlement itself, so there is no second copy of this state to keep
-  // in sync and no frame painted with a stale banner. `streak` counts CONSECUTIVE failed
-  // settlements: it is stored keyed by the error identity that produced it, so repeated
-  // renders of the same failure do not inflate the count and a success clears it.
   if (settledSuccess && failureStreak.count !== 0) {
     setFailureStreak({ error: null, count: 0 });
   } else if (settledFailure && failureStreak.error !== logsState.error) {
@@ -1536,10 +1472,6 @@ function LogDetailDialog({
                     : undefined;
                   const attemptFailure = failureAttributionLabels(attempt, t);
                   const wireSummary = attemptWireSummary(attempt.wire, t, localeCode);
-                  // The derived cause leads, because it is the one value in this row that says
-                  // WHY in a vocabulary an operator can act on. `errorCode` stays behind it
-                  // rather than being dropped: it is the exact wire code, which is what a bug
-                  // report needs.
                   const recovery = attempt.recoveryKinds.map(kind => t(recoveryKindKey(kind))).join(", ");
                   const reason = attemptFailure.cause ?? attempt.errorCode
                     ?? (recovery || attemptCost?.kind !== "unavailable"

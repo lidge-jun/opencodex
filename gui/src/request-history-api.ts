@@ -1,5 +1,5 @@
-export type HistoryClassifierStage = "unfiltered" | "all" | "stage1" | "stage2";
-export type HistoryFallbackFilter = "all" | "true" | "false";
+type HistoryClassifierStage = "unfiltered" | "all" | "stage1" | "stage2";
+type HistoryFallbackFilter = "all" | "true" | "false";
 
 export interface RequestHistoryFilters {
   classifierStage: HistoryClassifierStage;
@@ -145,7 +145,7 @@ export function parseRequestHistoryPage(value: unknown): RequestHistoryPageView 
   };
 }
 
-export function parseRouteDecisionExplanation(value: unknown): RouteDecisionExplanation {
+function parseRouteDecisionExplanation(value: unknown): RouteDecisionExplanation {
   if (!record(value) || typeof value.requestId !== "string" || !Array.isArray(value.attemptSequence)
     || value.requestId.length === 0 || !record(value.outcome) || !record(value.summary) || (value.routeDecision !== null && !record(value.routeDecision))
     || (value.affinity !== undefined && value.affinity !== null && !record(value.affinity))) {

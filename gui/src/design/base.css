@@ -1,13 +1,3 @@
-/* ============================================================================
-   Base layer: the floor under every page.
-   Sits below `legacy`, so any rule a page or component writes wins; these only
-   paint what nothing else claims. Today that is native form fields: an
-   unclassed <input>, <textarea> or <select> used to render as the browser's
-   default grey box, which is unreadable in dark mode. With this floor it
-   renders as a v2 field instead (gui/tests/form-controls-rule.test.ts also
-   rejects unclassed fields, so this is the safety net, not the plan).
-   ============================================================================ */
-
 :where(
   input:not([type]),
   input:is([type="text"], [type="number"], [type="search"], [type="email"], [type="url"],
@@ -46,20 +36,10 @@
 :where(select) option { background-color: var(--ocx-raised); color: var(--ocx-fg); }
 :where(input, textarea, select):disabled { opacity: 0.5; cursor: not-allowed; }
 
-/* ---- line breaking --------------------------------------------------------
-   Korean breaks between words, not inside them ("백 / 그라운드" read as a typo);
-   overflow-wrap still lets a long token (a path, a model id) break so nothing
-   overflows. Running text wraps evenly instead of leaving one word alone on the
-   last line. Both are floors: a component that needs other behaviour sets it. */
 :root:lang(ko) body { word-break: keep-all; overflow-wrap: break-word; }
 :where(p, li, dd, summary, figcaption, label, .muted, .page-sub) { text-wrap: pretty; }
 :where(h1, h2, h3, h4) { text-wrap: balance; }
 
-/* ---- native <select> popup: never the OS list -------------------------------
-   Native selects are banned in source (form-controls-rule.test.ts; the app's
-   own Select replaces them). If one slips through, Chromium's customizable
-   select draws its open list in the v2 menu style instead of the OS popup with
-   its blue highlight. Browsers without it keep the closed-state look above. */
 @supports (appearance: base-select) {
   :where(select), :where(select)::picker(select) { appearance: base-select; }
   :where(select)::picker-icon { display: none; }
@@ -83,10 +63,6 @@
   :where(select) option:checked { background: var(--ocx-accent-soft); font-weight: 600; }
 }
 
-/* ---- hidden host / tab animation suspension ---------------------------------
-   Sits in the base layer so `!important` outranks animations declared in legacy,
-   bridge, components, utilities, and unlayered sheets. Prevents hidden desktop
-   tray and dashboard WebViews from requesting compositor frames (#9596). */
 html[data-host-hidden] *,
 html[data-host-hidden] *::before,
 html[data-host-hidden] *::after {

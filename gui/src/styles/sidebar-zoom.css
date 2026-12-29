@@ -1,16 +1,5 @@
-/* ── Desktop shell and sidebar foot: theme switch, page-zoom stepper, and a footer that stays reachable ──
-   Kept out of styles.css, which is under a file-size cap that only moves down. Loaded after it
-   (see main.tsx), so these rules follow the base .sidebar and .sidebar nav rules in the cascade. */
-
-/* Theme and zoom share one row on macOS and Linux, where the desktop shell manages zoom. The row
-   keeps the foot's row height (3px + 28px pill + 3px) and its right edge sits on the same 10px
-   inset as the proxy orbs below. The 4px left inset puts the first theme icon on the same vertical
-   line as the language globe above it. Elsewhere the switch sits in a .sidebar-action-row behind a
-   "Theme" label, like the proxy row. */
 .sidebar-display-row { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-width: 0; padding: 3px 10px 3px 4px; }
 
-/* Both controls are one bordered pill in the .sidebar-orb material. Children carry no borders of
-   their own; the current theme is shown by a fill. */
 .theme-switch, .zoom-control {
   display: inline-flex; align-items: center; flex: 0 0 auto; height: 28px; padding: 0 1px;
   color: var(--muted); font-size: var(--text-control);
@@ -31,18 +20,11 @@
 .theme-switch__btn:hover:not([aria-pressed="true"]), .zoom-control__btn:hover:not(:disabled), .zoom-control__value:hover { background: var(--accent-soft); color: var(--text); }
 .theme-switch__btn:focus-visible, .zoom-control__btn:focus-visible, .zoom-control__value:focus-visible { outline: 2px solid var(--accent-ring); outline-offset: 1px; }
 .zoom-control__btn:disabled { opacity: 0.4; cursor: default; }
-/* The drawer layout follows the 44px mobile touch height (design-system/components.md). The
-   drawer is up to 280px wide, so three 40px theme buttons still share the row with the zoom
-   stepper; the pill grows with its buttons instead of clipping a choice. */
 @media (max-width: 760px) {
   .theme-switch { height: auto; }
   .theme-switch__btn { width: 40px; height: 44px; }
 }
 
-/* The desktop menu scrolls without moving the footer in normal windows. Keep about three
-   rows visible even when page zoom shrinks the viewport; short windows can scroll the whole
-   sidebar once brand + menu + footer no longer fit. Padding and the equal negative margin
-   protect focus rings without moving anything. The narrow drawer keeps its own scrolling. */
 @media (min-width: 761px) {
   .sidebar nav {
     flex: 1 1 auto;
@@ -54,10 +36,7 @@
 }
 
 @media (min-width: 761px) and (max-height: 480px) {
-  /* The rail drops its glass here: a backdrop-filter would make it the containing block of the
-     language menu below, and that menu would then scroll and clip with the rail in every engine
-     that treats a scroll container's fixed descendants like absolute ones. Opaque, the rail
-     leaves the menu anchored to the window. */
+  /* Keep rail opaque: backdrop-filter would trap fixed-position language menus inside the scroll container. */
   .sidebar {
     overflow-y: auto; scroll-padding-top: calc(var(--titlebar-h, 40px) + 4px);
     background: var(--rail); backdrop-filter: none; -webkit-backdrop-filter: none;

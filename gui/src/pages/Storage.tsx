@@ -3,6 +3,7 @@ import { useI18n, type TFn, type Locale } from "../i18n/shared";
 import { EmptyState, Select } from "../ui";
 import { IconRefresh } from "../icons";
 import { formatBytes } from "../format-bytes";
+import { formatTimestamp } from "../intl-formatters";
 import { NumberStepper } from "../components/NumberStepper";
 import { clampNumberDraft } from "../clamp-draft";
 import StorageWorkspace, {
@@ -457,12 +458,6 @@ function QuarantineTrashPanel({
     }
   };
 
-  const formatWhen = (entry: TrashEntry) => {
-    const ms = entry.quarantinedAt ?? Number(entry.epoch.split("-")[0]);
-    if (!Number.isFinite(ms) || ms <= 0) return "—";
-    return new Date(ms).toLocaleString(locale);
-  };
-
   const modeLabel = (mode: TrashEntry["mode"]) => {
     if (mode === "permanent") return t("storage.trash.mode.permanent");
     if (mode === "quarantine") return t("storage.trash.mode.quarantine");
@@ -504,7 +499,7 @@ function QuarantineTrashPanel({
             <tbody>
               {entries.map(entry => (
                 <tr key={entry.id}>
-                  <td className="muted">{formatWhen(entry)}</td>
+                  <td className="muted">{formatTimestamp(entry.quarantinedAt ?? Number(entry.epoch.split("-")[0]), locale)}</td>
                   <td className="num">{entry.fileCount}</td>
                   <td className="num mono">{formatBytes(entry.bytes, locale)}</td>
                   <td className="muted">{modeLabel(entry.mode)}</td>
@@ -928,9 +923,6 @@ function AutoCleanupPolicyPanel({
     }
   };
 
-  const formatWhen = (ms: number | undefined) =>
-    ms === undefined ? t("storage.policy.never") : new Date(ms).toLocaleString(locale);
-
   if (loading && !policy) {
     return (
       <section className="storage-cleanup-pane">
@@ -1193,7 +1185,7 @@ function AutoCleanupPolicyPanel({
         <div className="storage-policy-meta-item">
           <span className="muted">{t("storage.policy.lastRun")}</span>
           <span className="storage-policy-meta-value">
-            {formatWhen(policy.lastRun?.at)}
+            {formatTimestamp(policy.lastRun?.at, locale, t("storage.policy.never"))}
             {policy.lastRun
               ? ` · ${t("storage.policy.lastRunDetail", {
                 count: String(policy.lastRun.removed),
@@ -1204,7 +1196,7 @@ function AutoCleanupPolicyPanel({
         </div>
         <div className="storage-policy-meta-item">
           <span className="muted">{t("storage.policy.nextRun")}</span>
-          <span className="storage-policy-meta-value">{formatWhen(policy.nextRun)}</span>
+          <span className="storage-policy-meta-value">{formatTimestamp(policy.nextRun, locale, t("storage.policy.never"))}</span>
         </div>
       </div>
 

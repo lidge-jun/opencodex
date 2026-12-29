@@ -1,17 +1,8 @@
-/**
- * The protocol pair of each Lab subject the compatibility matrix shows, for its protocol
- * filters.
- *
- * The Lab subject list carries only ids and kinds; the pair lives in each subject's detail.
- * Details are read only while a protocol filter is active, for the subjects the matrix shows,
- * a few at a time and at most `SUBJECT_DETAIL_LIMIT` of them, and cached per target because a
- * subject id is a digest of the subject and never changes meaning.
- */
 import { useEffect, useState } from "react";
 import { fetchSubjectDetail } from "./compatibility-matrix-api";
 import { subjectProtocolPair, type SubjectProtocolPair } from "./compatibility-matrix-shared";
 
-export const SUBJECT_DETAIL_LIMIT = 200;
+const SUBJECT_DETAIL_LIMIT = 200;
 const DETAIL_CONCURRENCY = 6;
 const CACHE_LIMIT = 2000;
 const LIST_SEPARATOR = "\n";
@@ -21,11 +12,6 @@ const pairCache = new Map<string, SubjectProtocolPair | null>();
 
 function cacheKey(apiBase: string, subjectId: string): string {
   return JSON.stringify([apiBase, subjectId]);
-}
-
-/** Test seam. */
-export function clearSubjectProtocolPairCache(): void {
-  pairCache.clear();
 }
 
 function remember(key: string, value: SubjectProtocolPair | null): void {
