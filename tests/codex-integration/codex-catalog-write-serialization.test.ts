@@ -54,7 +54,6 @@ test("K's database is never the native coordinator's database", () => {
   const nPath = resolveCodexCoordinatorDatabasePath(identity, codexHome);
 
   expect(kPath).not.toBe(nPath);
-  // Same identity namespace, different exclusion surface.
   expect(kPath.endsWith(".sqlite")).toBe(true);
   expect(kPath).toContain("catalog-write-locks");
   expect(nPath).toContain("native-write-locks");

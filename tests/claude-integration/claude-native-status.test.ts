@@ -1,4 +1,3 @@
-/** The six states of Claude Code in GET /api/native-integrations, each from real files. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +136,6 @@ test("switching Claude Code on writes the first-party settings an interrupted wr
   };
   writeFileSync(settings, "{}");
   interrupted();
-  // The proxy listens elsewhere than the settings would say, so they are not written, and the answer does not claim it.
   expect(await put()).toMatchObject({ status: 200, changed: false, state: "stale", interceptReason: "port_mismatch", reason: "apply_incomplete" });
   expect(await claude(current)).toMatchObject({ unifiedState: "modified" });
   proxyPort = 10200;
@@ -193,7 +191,6 @@ test.each([true, false])("another process writing Claude Code's settings: switch
       ensureClaudeIntercept: async () => ({ ok: true, state: { proxyPort: 10200, caCertPath: join(root, "ca.pem"), pickerProxyPort: null } }),
     }, "admin-token", undefined, { trustedLoopback: true }))!;
     expect(response.status).toBe(409);
-    // The dashboard shows this message. It has a text of its own for "config_busy", which says that nothing was changed.
     expect(await response.json()).toMatchObject({ reason: "write_failed", desiredEnabled: enabled, message: expect.stringMatching(/^The (switch|choice) was saved, but/) });
     expect(current.claudeCode?.enabled).toBe(enabled);
   } finally { releaseWriterLockSync(other.lock); }

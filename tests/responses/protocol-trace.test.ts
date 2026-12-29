@@ -1,6 +1,3 @@
-/**
- * Observed protocol trace derivation (src/protocols/trace.ts, PF-02).
- */
 import { describe, expect, test } from "bun:test";
 import { PROTOCOL_CONTRACT_VERSION } from "../../src/protocols/contract";
 import { isProtocolTraceV1, PROTOCOL_DTO_LIMITS } from "../../src/protocols/dto";
@@ -139,7 +136,6 @@ describe("protocolTraceForRequest", () => {
       lane: "bridge",
       features: () => { throw new Error("boom"); },
     });
-    // The mark is dropped, not half-written; the request carries on.
     expect(protocolTraceForRequest(ctx, [attempt(1, "anthropic")])).toBeUndefined();
 
     const many = {};

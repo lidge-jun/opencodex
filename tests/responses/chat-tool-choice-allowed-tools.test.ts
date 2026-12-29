@@ -3,14 +3,6 @@ import { chatCompletionsToResponsesBody, ChatCompletionsRequestError } from "../
 import { parseRequest } from "../../src/responses/parser";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 
-/**
- * #5211 case 1. A Chat Completions caller narrows the catalogue with
- * `tool_choice.allowed_tools`, and the translated path used to let that object fall past every
- * branch of `toolChoiceToResponses`: the request kept its full tool list, carried no tool choice
- * at all, and still answered 200. Asserting on the translated body alone would not catch a
- * later regression on the way out, so each case here follows the value into the request the
- * adapter actually sends.
- */
 
 const CHAT_TOOLS = [
   { type: "function", function: { name: "tool_a", parameters: { type: "object", properties: {} } } },

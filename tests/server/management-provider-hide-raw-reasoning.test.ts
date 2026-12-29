@@ -1,4 +1,3 @@
-/** Provider display policy survives dashboard saves and is editable through PATCH. */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

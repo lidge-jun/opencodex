@@ -14,8 +14,6 @@ const routed = { baseUrl: "https://example.test" } as OcxProviderConfig;
 describe("passive route linker slot", () => {
   beforeEach(() => resetPassiveRouteLinkerForTests());
 
-  // The property the whole decoupling exists for: an install that never activates an
-  // optional subsystem does no work on the request path.
   test("resolves to null with no linker registered", () => {
     expect(hasPassiveRouteLinker()).toBe(false);
     expect(resolvePassiveRouteSubjectId(config, "anthropic", "claude", routed, "responses")).toBeNull();
@@ -32,7 +30,6 @@ describe("passive route linker slot", () => {
     expect(seen).toEqual([config, "anthropic", "claude", routed, "responses"]);
   });
 
-  // Identity linkage is best-effort metadata: it must never surface as a request failure.
   test("a throwing linker yields null instead of propagating", () => {
     setPassiveRouteLinker(() => { throw new Error("subject construction failed"); });
     expect(() => resolvePassiveRouteSubjectId(config, "p", "m", routed, "responses")).not.toThrow();
@@ -52,7 +49,6 @@ describe("passive route linker slot", () => {
     expect(resolvePassiveRouteSubjectId(config, "p", "m", routed, "responses")).toBeNull();
   });
 
-  // A stale detach belongs to a replaced registration and must not remove the live one.
   test("a stale detach after replacement is inert", () => {
     const staleDetach = setPassiveRouteLinker(() => "old".padEnd(64, "0"));
     setPassiveRouteLinker(() => "new".padEnd(64, "0"));

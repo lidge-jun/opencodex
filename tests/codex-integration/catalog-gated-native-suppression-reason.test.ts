@@ -108,8 +108,6 @@ describe("gated native suppression reason", () => {
   });
 
   test("counts only accounts the caller considers eligible", () => {
-    // Direct mode narrows the eligible set to main. A broken pool account outside that set did
-    // not cause this omission.
     expect(gatedNativeReauthSuppressionReason({
       snapshot: snapshot([{ id: "pool-a" }, { id: "main" }]),
       slug: SLUG,
@@ -130,8 +128,6 @@ describe("gated native suppression reason", () => {
   });
 
   test("orders names so the same failure produces the same sentence", () => {
-    // The warning is emitted once per distinct sentence, so an unstable order would re-warn
-    // about a situation that had not changed.
     const forwards = gatedNativeReauthSuppressionReason({
       snapshot: snapshot([{ id: "pool-b" }, { id: "pool-a" }]),
       slug: SLUG,

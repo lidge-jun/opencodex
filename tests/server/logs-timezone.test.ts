@@ -19,8 +19,6 @@ describe("log timestamp timezone (#725)", () => {
     expect(response?.status).toBe(200);
     const body = await response!.json() as { timeZone?: unknown };
     expect(typeof body.timeZone).toBe("string");
-    // Must be a zone Intl accepts, not just any string: the GUI feeds it straight to
-    // toLocaleTimeString, where an unknown zone throws RangeError.
     expect(() => new Intl.DateTimeFormat("en-US", { timeZone: body.timeZone as string })).not.toThrow();
   });
 
@@ -68,16 +66,12 @@ describe("timestamp formatting", () => {
   test("renders in the server zone, not the viewer's", () => {
     const seoul = formatLogTimestamp(ts, "en-US", "Asia/Seoul");
     const utc = formatLogTimestamp(ts, "en-US", "UTC");
-    // 00:30 UTC is 09:30 KST. If the argument were dropped both calls would agree, which is
-    // exactly the failure #790's own test could not catch -- it compared a value to itself.
     expect(seoul).not.toBe(utc);
     expect(seoul).toContain("9:30");
     expect(utc).toContain("12:30");
   });
 
   test("falls back to browser-local for a zone the runtime does not know", () => {
-    // An ICU build without this zone throws RangeError, which would take the whole row
-    // render down. A wrong hour beats an empty log list.
     expect(() => formatLogTimestamp(ts, "en-US", "Mars/Olympus_Mons")).not.toThrow();
     expect(formatLogTimestamp(ts, "en-US", "Mars/Olympus_Mons"))
       .toBe(formatLogTimestamp(ts, "en-US", undefined));

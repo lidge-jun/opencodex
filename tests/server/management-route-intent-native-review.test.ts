@@ -57,7 +57,6 @@ test("legacy dashboard toggles durably decide Home intent without changing Child
       expect(row.status).toBe(200);
       expect(row.desired).toBe(false);
       expect(row.home).toBe(false);
-      // Captured once from the switches: Codex and Claude Code on; Grok and Desktop are never captured on.
       expect(row.child).toBe(row.client === "codex" || row.client === "claude");
       expect(row.homeEntry).toBeNull();
     }

@@ -93,7 +93,6 @@ type RuntimeRecord = { pid: number; port: number; hostname?: string };
 type StartedServer = {
   process: ReturnType<typeof Bun.spawn>;
   runtime: RuntimeRecord;
-  /** Captured during start(): the child's streams can only be read once. */
   stdout: Promise<string>;
   stderr: Promise<string>;
   stdoutSnapshot: () => string;
@@ -128,7 +127,6 @@ function captureChildStream(stream: ReadableStream<Uint8Array>): CapturedChildSt
   return { completed, snapshot: () => text, closed: () => closed };
 }
 
-/** A byte manifest: paths plus bytes, not mtimes or parsed JSON. */
 function manifest(root: string): Record<string, string> {
   const entries: Record<string, string> = {};
   const walk = (dir: string) => {
@@ -145,7 +143,6 @@ function manifest(root: string): Record<string, string> {
   return entries;
 }
 
-/** The catalog/cache artifacts an explicit side-profile sync may legitimately write while OFF. */
 function manifestWithoutCatalogArtifacts(entries: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(entries).filter(([key]) => !key.includes("opencodex-catalog") && key !== "models_cache.json"),
@@ -457,8 +454,6 @@ class Fixture {
         new Promise<void>(resolve => setTimeout(resolve, 2_000)),
       ]);
     }
-    // Re-resolve before the limited four-name removal: never glob or inspect a
-    // shared runtime namespace beyond the exact identities this case created.
     const identity = resolveEffectiveUserIdentity();
     const canonicalCodexHome = realpathSync.native(this.codex);
     const checked = resolveCodexCoordinatorDatabasePath(identity, canonicalCodexHome);
@@ -495,7 +490,6 @@ afterEach(async () => {
 });
 
 describe("WP13 composed toggle acceptance", () => {
-  /** RED: read the server's startup config snapshot in the /api/sync route; a hand edit made after start is lost. */
   test("#1802: /api/sync applies the on-disk config, not the server's startup snapshot", async () => {
     const fx = fixture();
     fx.writeConfig({ clientIntegrations: { codex: false } });
@@ -519,8 +513,6 @@ describe("WP13 composed toggle acceptance", () => {
       const sync = await fx.request(server.runtime, "/api/sync", { method: "POST" });
       expect(sync.status).toBe(200);
 
-      // Assert against DISK, not the response body: the failure this pins is the route
-      // persisting a stale snapshot back over the file.
       const after = JSON.parse(readFileSync(configPath, "utf-8")) as Record<string, any>;
       expect(after.providers["hand-edited"]).toMatchObject({ apiKey: "hand-edited-key" });
       expect(after.modelCosts).toEqual({ "fixture/fixture-model": { input: 7, output: 11 } });
@@ -824,7 +816,6 @@ describe("WP13 composed toggle acceptance", () => {
     expect(await holder.exited).toBe(0);
   }, CASE_TIMEOUT_MS);
 
-  /** RED: remove the corresponding handleStart admission term; discovery recreates the fence. */
   test.each(["persisted-off", "shutdown"] as const)("Grok E2E: held startup discovery respects %s", async boundary => {
     const fx = fixture();
     let turnEntered = false;
@@ -906,7 +897,6 @@ describe("WP13 composed toggle acceptance", () => {
     }
   }, CASE_TIMEOUT_MS);
 
-  /** RED: delete the durable Grok intent or bypass `shouldSyncGrokOnStart`; startup recreates the fence. */
   test("Grok E2E: route-disabled Grok stays absent across a real startup", async () => {
     const fx = fixture();
     fx.writeConfig();

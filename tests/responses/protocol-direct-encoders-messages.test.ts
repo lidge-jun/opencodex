@@ -12,11 +12,6 @@ import { encodeAnthropicMessageSse, foldAnthropicMessage } from "../../src/proto
 import type { AdapterEvent } from "../../src/types";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-/**
- * PF-09 golden parity: one AdapterEvent sequence through (a) the Responses bridge plus the
- * Responses-to-Anthropic converter and (b) the direct Messages encoder must reach the client as
- * the same events. Only the message id and the server-side search ids are normalized.
- */
 
 interface ToolOptions {
   hideThinkingSummary?: boolean;
@@ -41,7 +36,6 @@ function legacyMessagesStream(events: AdapterEvent[], options: ToolOptions = {})
       ...(options.hideThinkingSummary ? { hideThinkingSummary: true } : {}),
       ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
       ...(options.toolParameterSchemas ? { toolParameterSchemas: options.toolParameterSchemas } : {}),
-      // The Anthropic inbound wire never enforces the declared catalog (#4735).
       enforceDeclaredToolNames: false,
     },
   );
@@ -65,7 +59,6 @@ function directOptions(options: ToolOptions = {}) {
   };
 }
 
-/** Replace generated ids with stable placeholders, numbered by first appearance. */
 function normalizeIds(value: unknown, ids: Map<string, string>): unknown {
   if (typeof value === "string") {
     if (/^(ws|msg)_[0-9a-f]{32}$/.test(value)) {
@@ -81,7 +74,6 @@ function normalizeIds(value: unknown, ids: Map<string, string>): unknown {
   return value;
 }
 
-/** Comment-only SSE blocks are keepalive frames: compared like any other frame, never dropped. */
 function normalizeEvents(text: string): unknown[] {
   const ids = new Map<string, string>();
   return text.split("\n\n").filter(block => block.trim().length > 0).map(block => {
@@ -100,7 +92,6 @@ async function expectStreamParity(events: AdapterEvent[], options: ToolOptions =
   return direct as { event?: string; data: any }[];
 }
 
-/** The Messages ingress's non-stream mapping over the legacy collector. */
 async function legacyFold(events: AdapterEvent[], options: ToolOptions = {}): Promise<Response> {
   const { stream, translatorBudget } = legacyMessagesStream(events, options);
   let message: Record<string, unknown>;
@@ -407,8 +398,6 @@ describe("direct Messages fold matches bridge + collector (non-stream)", () => {
 
 describe("direct Messages encoder stream lifecycle", () => {
   test("wire-silence heartbeats reach the client as the converter's pings", async () => {
-    // Only the 1 s beat is driven (not the 20 s keepalive); relayed/first-output hooks must
-    // ignore the pings.
     const beats: (() => void)[] = [];
     const timers = {
       setInterval: (handler: () => void, ms: number) => { if (ms === 1_000) beats.push(handler); return beats.length; },

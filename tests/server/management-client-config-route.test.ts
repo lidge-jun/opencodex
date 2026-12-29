@@ -237,21 +237,6 @@ describe("native Anthropic image input reaches client documents", () => {
 });
 
 describe("native Anthropic effort ladder reaches the Aside document", () => {
-  /**
-   * The end-to-end guard for the defect: native Anthropic rows used to reach Aside with no
-   * effort control, while the SAME Claude models routed through cursor or google-antigravity
-   * had one. Every other test for this fix starts from a hand-built ExportModel or registry
-   * lookup, so all of them would stay green if enrichment, CatalogModel, ManagementModelRow
-   * or toExportModel dropped the field tomorrow. This one starts from a bare PROVIDER CONFIG
-   * and asserts the emitted document, so it covers the whole chain:
-   *
-   *   registry -> enrichProviderFromRegistry -> CatalogModel -> ManagementModelRow
-   *   -> toExportModel -> buildClientConfig("aside")
-   *
-   * It calls the production loader directly rather than the ?client=aside route, because that
-   * route resolves ~/.aside/accounts.json for its destination and this must not depend on the
-   * developer's real Aside install.
-   */
   test("a bare Anthropic provider config emits reasoning and a thinkingLevelMap", async () => {
     const config = {
       port: 10100,
@@ -283,7 +268,6 @@ describe("native Anthropic effort ladder reaches the Aside document", () => {
       expect(row.thinkingLevelMap!.low).toBe("low");
       expect(row.thinkingLevelMap!.high).toBe("high");
       expect(row.thinkingLevelMap!.max).toBe("max");
-      // The ladder declares neither sentinel, so neither is offered as a selectable level.
       expect(row.thinkingLevelMap!.off).toBeNull();
       expect(row.thinkingLevelMap!.minimal).toBeNull();
     }
@@ -405,8 +389,6 @@ describe("GET /api/client-config", () => {
     // m2 declares text-only in `modelInputModalities`, which is exactly what routes it through
     // the vision sidecar: the catalog advertises image so the attachment can reach the proxy.
     expect(models["a/m2"]!.modalities).toEqual({ input: ["text", "image"], output: ["text"] });
-    // b/no-context sits on a direct openai-chat route, so it opts into Chat per model (#8856);
-    // the provider default stays Responses for every other model.
     expect(models["b/no-context"]).toEqual({ name: "no-context (b)", tool_call: true, provider: { npm: "@ai-sdk/openai-compatible" } });
   }, 15_000);
 
@@ -485,7 +467,6 @@ describe("GET /api/client-config", () => {
 
     expect(Bun.YAML.parse(body.text)).toEqual(body.config as Record<string, unknown>);
     expect(models["a/m1"]).toEqual({ supports_vision: true });
-    // Effective catalog hints may widen ordinary text rows to image-capable.
     expect(models["a/m2"]).toEqual({ supports_vision: true });
     expect(models["b/no-context"]).toEqual({});
     expect(body.modelCount).toBe(Object.keys(models).length);
@@ -572,7 +553,6 @@ describe("GET /api/client-config", () => {
 
     expect(opencode.modelCount).toBe(entries.length);
     expect(opencode.modelsWithoutLimits).toBe(entries.filter(entry => entry.limit === undefined).length);
-    // Non-zero, or the assertion above would hold vacuously for a fixture with limits everywhere.
     expect(opencode.modelsWithoutLimits).toBeGreaterThan(0);
 
     const pi = await (await clientConfigApi(config, "?client=pi")).json() as ClientConfigEnvelope;
@@ -598,7 +578,6 @@ describe("GET /api/client-config", () => {
 
   test("manual OpenAI replacement, disable, and removal reach the loader and exported selectors", async () => {
     const config = baseConfig({
-      // Test base-selector identity here; the Fast projection has its own regressions below.
       fastRows: false,
       providers: {
         ...baseConfig().providers,
@@ -738,8 +717,6 @@ describe("GET /api/client-config", () => {
   }, 15_000);
 
   test("a refused override wins over a failing catalog, and skips the catalog work", async () => {
-    // The refusal is a property of the request, not of the catalog. Validating
-    // it after the load let 503 answer first and hid the corrective message.
     const config = baseConfig();
     let providersRead = 0;
     Object.defineProperty(config, "providers", {
@@ -754,7 +731,6 @@ describe("GET /api/client-config", () => {
       const body = await response.json() as { error: string };
       expect(body.error).toContain("PI_CODING_AGENT_DIR");
       expect(body.error).not.toContain("catalog offline");
-      // Nothing enumerated the catalog for input that was going to be rejected.
       expect(providersRead).toBe(0);
     } finally {
       if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;

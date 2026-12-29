@@ -57,7 +57,6 @@ describe("native Anthropic passthrough URL normalization (cc-switch 49e07f6 pari
       .toBe("https://host.example/v1/messages");
     expect(joinMessages("https://host.example/v1/messages/", "/v1/messages/count_tokens"))
       .toBe("https://host.example/v1/messages/count_tokens");
-    // Gateway prefixes including /claude must be preserved on both Messages and count_tokens.
     expect(joinMessages("https://gateway.example/claude/v1/messages"))
       .toBe("https://gateway.example/claude/v1/messages");
     expect(joinMessages("https://gateway.example/claude/v1/messages", "/v1/messages/count_tokens"))
@@ -70,7 +69,6 @@ describe("native Anthropic passthrough URL normalization (cc-switch 49e07f6 pari
       .toBe("https://host.example/v1/messages?beta=true");
     expect(joinMessages("https://opencode.ai/zen/go/v1/"))
       .toBe("https://opencode.ai/zen/go/v1/messages");
-    // Plain prefixes without endpoint suffixes remain intact.
     expect(joinMessages("https://gateway.example/anthropic", "/v1/messages?beta=true"))
       .toBe("https://gateway.example/anthropic/v1/messages?beta=true");
     expect(joinMessages("https://openrouter.ai/api"))
@@ -226,7 +224,6 @@ describe("managed native Messages global cache scope normalization (CLIProxyAPI 
     expect((body.system as any)[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect((body.messages as any)[0].content[0].content[0].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(body.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
-    // Data field inside input_schema must stay untouched.
     expect((body.tools as any)[0].input_schema.properties.cache_control).toEqual({ type: "ephemeral", scope: "global" });
   });
 
@@ -300,7 +297,6 @@ describe("managed native Messages global cache scope normalization (CLIProxyAPI 
     const content = (body.messages as any)[0].content;
     // Opaque binary source is not traversed.
     expect(content[0].source.nested.cache_control).toEqual({ type: "ephemeral", scope: "global" });
-    // Content-backed document source breakpoints are normalized and advance narrower-scope state.
     expect(content[1].source.content[1].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(content[2].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   });

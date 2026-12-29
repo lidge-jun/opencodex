@@ -5,10 +5,6 @@ import type { OcxConfig } from "../../src/types";
 import { ManagementRequest as Request } from "../helpers/management-auth";
 
 function config(): OcxConfig {
-  // `adapter` and `baseUrl` are both required by the persisted-config schema, so a row without
-  // them cannot reach this handler in production. The fixture used to omit them and still crossed
-  // into the real catalog gather path, which builds a discovery request before the static-provider
-  // branch returns; that is how it reached a URL join at all.
   return {
     port: 10100,
     defaultProvider: "vendor",
@@ -68,7 +64,6 @@ describe("#8236 arrival status and the admit policy", () => {
     const get = await call(live, "/api/model-discovery");
     const states = Object.fromEntries((get.json.recentArrivals as Record<string, Array<{ id: string; state: string }>>).vendor!.map(row => [row.id, row.state]));
     expect(states).toEqual({
-      // A row written before this field existed keeps its old reading.
       legacy: "auto-disabled",
       mine: "disabled",
       auto: "auto-disabled",

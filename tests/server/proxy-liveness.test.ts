@@ -173,9 +173,6 @@ describe("isConnectionRefused", () => {
   });
 
   test("a mixed aggregate is not proof of absence", () => {
-    // Happy-eyeballs style fan-out puts every address in one error. If one address refused and
-    // another never answered, the endpoint's state is unknown: the refusal speaks only for the
-    // address that produced it.
     const refused = Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
     const timedOut = Object.assign(new Error("timeout"), { code: "ETIMEDOUT" });
     expect(isConnectionRefused(new AggregateError([refused, timedOut]))).toBe(false);
@@ -266,7 +263,6 @@ describe("proxyIdentityAt", () => {
       }) as typeof fetch,
     });
     expect(identity).toBeNull();
-    // First attempt spends the budget; remaining retries must not fire.
     expect(calls).toBe(1);
   });
 });
@@ -279,12 +275,6 @@ describe("isHealthzVersion", () => {
   });
 });
 
-/**
- * #5004. A bare `ocx start` beside a healthy proxy printed the port-busy warning, hopped to
- * an ephemeral port, and left two proxies running with Codex pointed at the second. The hop
- * path never asked who held the port — it read this home's records, and a probe that came
- * back empty was enough. These pin the narrower question the start path now asks instead.
- */
 describe("probePortOwner asks the port itself who holds it", () => {
   test("a loopback bind is asked on both families; anything else is asked where it was configured", () => {
     expect(loopbackProbeHosts(undefined)).toEqual(["127.0.0.1", "[::1]"]);
@@ -488,7 +478,6 @@ describe("findLiveProxy", () => {
   });
 });
 
-// ── findLiveProxy single-deadline candidate gating ───────────────────────────
 // The absolute deadlineAt must gate EVERY internal candidate probe, not just
 // the first. proxyIdentityAt recomputes the remaining budget against the
 // injected nowFn before each attempt: a non-positive remaining aborts without
@@ -535,7 +524,6 @@ describe("findLiveProxy single-deadline candidate gating", () => {
       }) as typeof fetch,
     });
     expect(live).toBeNull();
-    // Only the runtime-record probe ran; the config-fallback fetch never started.
     expect(urls).toEqual(["http://127.0.0.1:58195/healthz"]);
     expect(urls).toHaveLength(1);
   });
@@ -621,7 +609,6 @@ describe("findLiveProxy single-deadline candidate gating", () => {
   });
 });
 
-// ── per-server readiness gate (closure, no module-global state) ────────────────
 
 describe("createReadinessGate", () => {
   test("a fresh gate starts pending", () => {
@@ -678,7 +665,6 @@ describe("createReadinessGate", () => {
   });
 });
 
-// ── runStartupReadinessSync drives the gate from the sync outcome ──────────────
 
 describe("runStartupReadinessSync", () => {
   test("ok=true with no warning → ready", async () => {
@@ -705,10 +691,6 @@ describe("runStartupReadinessSync", () => {
     expect(gate.getStatus()).toBe("failed");
   });
 
-  // #5181: a nonempty warning names a degradation of the LOCAL Codex home's artifacts that the
-  // sync itself continued past. Treating it as terminal permanently un-readied a proxy that was
-  // still serving every other provider, and in a single-replica Kubernetes deployment that
-  // removed the only Service endpoint. `ok` is the sync's verdict; `warning` is not.
   test.each([
     "catalog sync skipped: no Codex catalog source found; keeping Codex's native catalog.",
     "1 combo omitted from the catalog because member capabilities are incomplete.",
@@ -762,7 +744,6 @@ describe("runStartupReadinessSync", () => {
   });
 });
 
-// ── validateReadyzBody: strict contract (pure) ─────────────────────────────────
 
 const VALID_BODY = { service: "opencodex", version: "2.6.17", uptime: 12, pid: 4242, port: 10100, status: "ready" as const };
 
@@ -971,7 +952,6 @@ describe("remote readiness protocol metadata", () => {
   });
 });
 
-// ── probeReadiness: strict HTTP + contract enforcement ─────────────────────────
 
 function readyz(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });

@@ -104,7 +104,6 @@ function fixtureForManifest(manifest: CompatibilityManifestV1): CompatibilityFix
   return matches[0]!;
 }
 
-/** Effective adapter for one subject model, resolved the way routing resolves mixed-wire presets. */
 function subjectModelAdapter(subject: CompatibilitySubjectV1, modelId: string): string | undefined {
   const registry = getProviderRegistryEntry(subject.providerId);
   if (!registry) return undefined;
@@ -182,7 +181,6 @@ function expectAssertion(outbound: OutboundFixtureRequest, assertion: FixtureAss
   if (resolved.ok) expect(resolved.value, assertion.id).toEqual(assertion.expected);
 }
 
-/** The caller-supplied value an outbound selector corresponds to, if the selector has one. */
 function callerInputAt(fixtureCase: FixtureCase, path: string): { ok: true; value: unknown } | { ok: false } {
   if (path.startsWith("/body/")) {
     const resolved = resolveJsonPointer(fixtureCase.request, path.slice("/body".length));
@@ -197,23 +195,12 @@ function callerInputAt(fixtureCase: FixtureCase, path: string): { ok: true; valu
   return { ok: false };
 }
 
-/**
- * Passthrough means the caller's value reaches the upstream unchanged, so its evidence must be an
- * equality whose expected value IS the caller's value at the same place. An absence check, or an
- * equality against a rewritten value, proves a transformation and cannot back a lossless claim.
- */
 type PassthroughBinding = {
-  /** Outbound selectors that can prove this feature survived. */
   selector: RegExp;
   /** Extra requirement on the preserved value, so a partial value cannot stand in for the feature. */
   valueIssue?: (value: unknown) => string | undefined;
 };
 
-/**
- * Features that may be claimed as passthrough, and where their evidence must look. Evidence for an
- * unrelated field (the model id, say) preserves a caller value but proves nothing about the feature.
- * A new passthrough feature needs a binding here before it can be claimed.
- */
 const PASSTHROUGH_FEATURE_BINDINGS: Readonly<Record<string, PassthroughBinding>> = {
   "request.custom_tools": {
     selector: /^\/body\/tools\/\d+$/,
@@ -441,7 +428,6 @@ describe("custom-tool grammar evidence", () => {
       clone.claims[index]!.disposition = "passthrough";
       delete clone.claims[index]!.limitation;
       clone.claims[index]!.evidence = [{ kind: "fixture", id: openGatewayFixture.id, assertionIds }];
-      // Schema-valid on purpose: only the evidence gate can see that the value did not survive.
       expect(compatibilityManifestIssues(clone)).toEqual([]);
       return clone;
     };

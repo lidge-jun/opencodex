@@ -1,10 +1,3 @@
-/**
- * Undeclared historical custom-tool replay for destinations that deny native custom tools.
- *
- * Lives in its own file rather than in openai-responses-passthrough.test.ts: that file is
- * exactly at its file-size ratchet cap (4,809 lines in tests/fixtures/file-size-baseline.json),
- * and the cap only ever moves downward.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
 import { handleResponses } from "../../src/server/responses";

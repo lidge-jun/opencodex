@@ -5,8 +5,6 @@ import { configuredNativeOpenAiDisplayName, setConfiguredNativeOpenAiModels } fr
 import { neutralizeIdentity } from "../../src/adapters/identity";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
-// Carried from #8891 (nickdavis): before #8893 pinned GPT-6.2, a providers.openai.models entry for
-// it borrowed GPT-6.1 Sol's row. Sync must promote that unchanged fallback to the model's own pin.
 const HISTORICAL_DESCRIPTION = "OpenAI native model added through providers.openai.models; uses GPT-6-Sol capabilities.";
 
 function mergeRetained(row: RawEntry): RawEntry {
@@ -20,11 +18,6 @@ function mergeRetained(row: RawEntry): RawEntry {
   }).find(entry => entry.slug === row.slug)!;
 }
 
-/**
- * The row an earlier release wrote for a configured gpt-6.2-* slug: every GPT-6.1 Sol field,
- * identity-neutralized, plus the fields the catalog build derives (checked against rows generated
- * at c320932c19^, the commit before GPT-6.2 was pinned).
- */
 function historicalConfiguredRow(slug: string): RawEntry {
   const temporary = "gpt-6.2-before-registration";
   setConfiguredNativeOpenAiModels([temporary]);

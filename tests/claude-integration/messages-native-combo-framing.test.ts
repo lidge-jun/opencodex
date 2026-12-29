@@ -125,9 +125,7 @@ test("native combo preflight judges a moderation refusal on the whole event, lik
     return result.kind;
   };
   const error = { type: "invalid_request_error", code: "content_filter", message: "The input was refused by moderation." };
-  // A provider moderation verdict is target-local and advances the combo.
   expect(await run({ type: "error", error })).toBe("failed");
-  // A root verdict code beside it stops, as consumeComboFailure and the stream preflight decide.
   expect(await run({ type: "error", code: "invalid_request_error", error })).toBe("accepted");
   expect(await run({ type: "error", code: "cyber_policy", error })).toBe("accepted");
 });

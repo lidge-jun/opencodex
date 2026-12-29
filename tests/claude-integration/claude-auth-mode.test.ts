@@ -200,9 +200,6 @@ test("manual subscription withholds the marker even when auth is absent", () => 
   expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
 });
 
-// ---------------------------------------------------------------------------
-// #701 — project dotenv must not outrank a claude.ai subscription.
-//
 // Bun auto-loads `.env`/`.env.local` before any opencodex code runs, so process.env alone
 // cannot tell ambient pollution from a real shell export. The Node launcher runs BEFORE
 // that and supplies a proof-bound list through launcher-context.ts. Without a trusted
@@ -483,9 +480,6 @@ test("a stripped dotenv key lets detection fall through to the proxy marker", ()
   expect(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe("1");
 });
 
-// ---------------------------------------------------------------------------
-// H2 (040_hardening): the settings.json env-hijack defence, proven per resolution.
-//
 // Claude Code strips provider-managed vars from SETTINGS-sourced env when
 // CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST is set, so a leftover cc-switch/CCR
 // ~/.claude/settings.json env block cannot silently steal routing. But the same flag
@@ -493,7 +487,6 @@ test("a stripped dotenv key lets detection fall through to the proxy marker", ()
 // claude.ai subscription look logged out — that is the #253 failure. The flag is
 // therefore correct exactly when opencodex owns authentication, and the auto path has
 // to reach that conclusion on its own.
-// ---------------------------------------------------------------------------
 
 test("auto-resolved proxy emits the host-managed assertion with its token", () => {
   const env = buildClaudeEnv(cfg(), 10100, {}, {}, { authDetect: fileAuth("absent") });

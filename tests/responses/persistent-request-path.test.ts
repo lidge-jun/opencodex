@@ -35,8 +35,6 @@ test("native and routed Persistent effort respects model capability", () => {
     expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, route, "model")).toEqual({ reasoning: { effort: expected } });
   }
   expect(mapRoutedResponsesReasoningEffort({ reasoning: { effort: "disabled" } }, provider, "model")).toEqual({ reasoning: { effort: "max" } });
-  // Persistent resolves before alias lookup: a non-opted route uses its top rung's alias and never
-  // a Persistent spelling from the map; an opted route always receives Codex's wire value.
   expect(mapReasoningEffort({ ...provider, reasoningEffortMap: { disabled: "disabled" } }, "model", "disabled")).toBe("max");
   expect(mapReasoningEffort({ ...provider, reasoningEffortMap: { max: "high" } }, "model", "persistent")).toBe("high");
   expect(mapReasoningEffort({ ...opted, reasoningEffortMap: { persistent: "persistent" } }, "model", "persistent")).toBe("disabled");

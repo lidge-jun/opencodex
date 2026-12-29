@@ -220,7 +220,6 @@ test("connected CLI apply with client-writers off saves no intent and never reac
     writeFileSync(switches, JSON.stringify({ version: 1, disabled: ["client-writers"] }));
     return { version: 1, models: remoteModels };
   } });
-  // The setting was saved before the download and stays saved, and the answer says both.
   expect(late).toMatchObject({ ok: false, applied: false, desiredEnabled: true, reason: expect.stringContaining("on/off setting was left as it is") });
   expect(late.reason).toContain("ocx safety enable client-writers");
   expect(claudeDesktopIntegrationEnabledNow()).toBe(true);
@@ -606,9 +605,7 @@ test("apply delegates to the live proxy management API instead of writing locall
   expect(posted[0]!.profile).toEqual(state.profile);
   expect(result.ok).toBe(true);
   expect(result.path).toBe("/daemon-side/path");
-  // No local Desktop config write: the daemon performed it.
   expect(existsSync(join(dir, "desktop"))).toBe(false);
-  // The CLI still persisted the profile itself.
   expect(loadConfig().claudeCode?.desktopProfile).toBeDefined();
 });
 
@@ -827,7 +824,6 @@ test("picker trust forwards whether this run added trust", async () => {
       },
     });
     expect(result).toBe(0);
-    // GET status (which carries the server's caSha256) precedes the enable PUT.
     expect(calls).toHaveLength(2);
     expect(calls[0]!.body).toEqual({});
     expect(calls[1]!.body).toMatchObject({ enabled: true, persist: false, trustedLocally: true, callerAddedTrust: true });

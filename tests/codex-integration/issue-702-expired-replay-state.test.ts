@@ -439,10 +439,6 @@ describe("routed replay recovery", () => {
   }, SERVER_BUDGET_MS);
 
   test("a translated wire refuses an expired continuation instead of sending the delta alone", async () => {
-    // The reported symptom: Codex chained by previous_response_id, a gap longer than retention,
-    // and a Chat-wire destination that rebuilds the conversation from this request's input. The
-    // expansion misses, the id is stripped, and what reaches the model is the single line the
-    // user just typed -- with a normal 200 hiding it. Refuse, so the client resends everything.
     const upstreamRequests: Record<string, unknown>[] = [];
     const realNow = Date.now;
     let server: ReturnType<typeof startServer> | null = null;
@@ -779,8 +775,6 @@ describe("Issue #702 expired forward replay state", () => {
       expect(recovered).toMatchObject({ type: "response.completed", response: { id: "resp_issue_702_recovered" } });
       expect(upstreamRequests).toHaveLength(1);
       expect(upstreamRequests[0]!.previous_response_id).toBeUndefined();
-      // The canonical forward adapter removes item ids, but must preserve the call/result
-      // identity and every input item exactly once when the client supplies full history.
       const { id: _itemId, ...forwardedToolCall } = toolCall;
       expect(upstreamRequests[0]!.input).toEqual([history[0], forwardedToolCall, ...delta]);
     } finally {
@@ -848,7 +842,6 @@ describe("Issue #702 expired forward replay state", () => {
         reasoning: { effort },
         tools: [{ name: PLAINTEXT_V2_COLLABORATION_NAMESPACE }],
       });
-      // The proxy may prepend catalog guidance before the client's conversation.
       expect((upstreamRequests[1]!.input as unknown[]).slice(-4)).toEqual([
         history[0], inputMessage("Earlier plaintext agent reply."), history[2], ...delta,
       ]);
@@ -942,7 +935,6 @@ describe("Issue #702 expired forward replay state", () => {
             parameters: { type: "object", properties: { message: { type: "string" } } },
           }],
         }]);
-        // The proxy may prepend catalog guidance before the client's conversation.
         const trailingInput = body.input.slice(-5);
         expect(trailingInput.slice(0, 3)).toEqual([
           history[0],
@@ -1170,9 +1162,6 @@ describe("Issue #702 expired forward replay state", () => {
   }, SERVER_BUDGET_MS);
 
   test("missing, corrupt and mismatched local state answer identically on one route", async () => {
-    // All three mean the same thing to a client: replay in full. Each is produced for real here
-    // rather than inferred from the source strings - one spill deleted, one overwritten with
-    // bytes that do not parse, and one entry retained under a different task.
     setResponseStateByteCapForTests(1_024);
     const stored = async (id: string, threadId = "task-a"): Promise<string> => {
       rememberResponseState(
@@ -1231,7 +1220,6 @@ describe("Issue #702 expired forward replay state", () => {
         expect(outcome.status, label).toBe(400);
         expect(JSON.parse(outcome.body), label).toEqual(expected);
       }
-      // Byte-identical, not merely equivalent once parsed.
       expect(corrupt.body).toBe(missing.body);
       expect(mismatch.body).toBe(missing.body);
       expect(upstreamCalls).toBe(0);

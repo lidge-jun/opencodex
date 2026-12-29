@@ -71,7 +71,6 @@ test("an advisor registration and a refused ocx restore do not hide the interrup
     "opencodex_advisor", "owner", { command: "advisor", args: [], env: {} }).ok; console.log(JSON.stringify({ ok }));`;
   expect(run(register).out).toEqual({ ok: true });
   expect(reason()).not.toBeNull();
-  // Refused before it writes: somebody edits config.toml in place at that moment.
   expect(run(`
     require("./src/codex/inject/config-write-section").setBeforeCodexConfigPublishForTests(() => fs.appendFileSync(process.env.CODEX_HOME + "/config.toml", "# mine\\n"));
     const r = await require("./src/codex/inject").restoreNativeCodexAsync();
@@ -89,7 +88,6 @@ test("an advisor registration and a refused ocx restore do not hide the interrup
 test.each([10200, 10150])("a connection to port %s that is refused after an interrupted one leaves that one reported, and a finished one does not", port => {
   expect(inject()).toMatchObject({ success: true });
   dieAfter("config", 10150);
-  // With a gateway of their own in there, the routing cannot be taken out first.
   writeFileSync(config, text().replace(/^# Auto-injected.*\nopenai_base_url = .*$/m, 'openai_base_url = "https://mine.example/v1"'));
   const before = text();
   expect(run(`

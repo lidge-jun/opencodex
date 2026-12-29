@@ -1,10 +1,3 @@
-/**
- * The snapshot writer joins serialized UTF-8 entries without stringifying the whole
- * selection a second time. That is only safe if
- * the file bytes stay exactly what \`JSON.stringify({ version: 2, states })\` wrote before:
- * the unchanged-payload digest skip and every reader depend on them. The expected
- * strings below were produced by the previous implementation.
- */
 import { describe, expect, test } from "bun:test";
 import type { StoredResponseState } from "../../src/responses/state";
 import { selectSnapshotEntries, snapshotPayload } from "../../src/responses/state/snapshot-select";
@@ -47,8 +40,6 @@ describe("responses-state snapshot payload bytes", () => {
   });
 
   test("matches the previous serialization when the byte budget cuts residents off", () => {
-    // Stubs take 160 bytes, the newest resident 50; the multibyte resident's 102 UTF-8
-    // bytes then overflow 300, which ends the newest-first resident pass.
     expect(payload(fixtureStates(), 300)).toBe(
       '{"version":2,"states":[["resp_spill",{"kind":"spill","createdAt":2,"clientThreadId":"thr_1","spill":{"file":"a.json","bytes":10}}],["resp_failed",{"kind":"spill-failed","createdAt":3}],["resp_newest",{"createdAt":6,"items":["newest"]}]]}',
     );

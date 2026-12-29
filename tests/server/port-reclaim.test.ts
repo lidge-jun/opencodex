@@ -559,7 +559,6 @@ describe("parseTcpQuadsForLocalPort / IPv6", () => {
     expect(parseTcpQuadsForLocalPort(output, 10100, [18268]).map(row => row.remotePort)).toEqual([0, 60001]);
     expect(parseTcpQuadsForLocalPort(output, 10100, [20001]).map(row => row.remotePort)).toEqual([60002]);
     expect(parseTcpQuadsForLocalPort(output, 10100, [])).toEqual([]);
-    // No filter keeps every row, which is what the hard-kill path wants.
     expect(parseTcpQuadsForLocalPort(output, 10100)).toHaveLength(3);
   });
 

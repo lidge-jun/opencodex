@@ -13,7 +13,6 @@ const CANONICAL_FORWARD: OcxProviderConfig = {
   authMode: "forward",
 };
 
-/** A strict third-party Responses gateway: the Console Go shape reported in #4853. */
 const THIRD_PARTY_KEY: OcxProviderConfig = {
   adapter: "openai-responses",
   baseUrl: "https://opencode.ai/zen/go/v1",
@@ -28,7 +27,6 @@ const THIRD_PARTY_FORWARD: OcxProviderConfig = {
   authMode: "forward",
 };
 
-/** The official OpenAI API under a key: OpenAI-operated, but not the ChatGPT Codex surface. */
 const OPENAI_API_KEY: OcxProviderConfig = {
   adapter: "openai-responses",
   baseUrl: "https://api.openai.com/v1",

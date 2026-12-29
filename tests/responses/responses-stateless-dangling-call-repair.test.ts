@@ -55,9 +55,6 @@ describe("stateless Responses wire repairs orphaned tool calls", () => {
       { model: "", provider: "" },
     );
     const sent = requests[0] ?? { url: "", body: {} };
-    // A bare call turn also gains the fixed plaintext reasoning placeholder on this strict wire
-    // (#7298, covered in deepseek-bare-tool-call-replay.test.ts). These cases pin call/output
-    // repair, so read the input without that one item; real reasoning items are kept.
     if (Array.isArray(sent.body.input)) {
       sent.body.input = (sent.body.input as unknown[]).filter(item => JSON.stringify(item) !== PLACEHOLDER);
     }

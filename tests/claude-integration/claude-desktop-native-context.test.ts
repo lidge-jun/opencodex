@@ -13,11 +13,6 @@ import {
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * D1b: native Desktop models carry their real context window, and the DTO and the
- * desktop-3p writer resolve the SAME window for a native model. Before the fix the
- * DTO omitted context entirely, so Sol's 372k rendered as blank.
- */
 
 function tempHome(): string {
   return mkdtempSync(join(tmpdir(), "ocx-desktop-ctx-"));

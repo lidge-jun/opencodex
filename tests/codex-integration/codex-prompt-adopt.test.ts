@@ -49,7 +49,6 @@ describe("adopt preview", () => {
   test("decodes an external single-line basic string", () => {
     const preview = previewAdopt(fixture('developer_instructions = "line one\\nline two"\n'));
     expect(preview.reason).toBe("ok");
-    // The VALUE, not the syntax: an earlier design stored the raw source line.
     expect(preview.decodedBody).toBe("line one\nline two");
     expect(preview.rawLine).toContain("developer_instructions");
     expect(preview.line).toBe(1);
@@ -117,7 +116,6 @@ describe("adopt commit", () => {
 
   test("adopting a reshaped OWNED line clears the malformed drift", () => {
     const paths = fixture(`${MARKER}\ndeveloper_instructions = "recoverable"\nmodel = "x"\n`);
-    // Simulate the marker being lost while the value stays canonical.
     writeFileSync(paths.configPath, 'developer_instructions = "recoverable"\nmodel = "x"\n', "utf8");
     const before = readPromptLayers(paths);
     expect(before.drift).toBeNull();

@@ -53,7 +53,6 @@ function controlledListener(name: string, mode: "resolve" | "reject" = "resolve"
   };
 }
 
-/** Let the rollback's allSettled continuation run without inventing a duration. */
 async function drainContinuations(): Promise<void> {
   for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
 }
@@ -94,7 +93,6 @@ test("a listener whose stop rejects still stops the rest and still returns the d
 
   failing.settle();
   await drainContinuations();
-  // One refusal does not strand the directory, and it does not skip the other listener either.
   expect(spendLedgerOwnerSnapshot().ownership).toBe("held");
 
   healthy.settle();
@@ -136,7 +134,6 @@ test("live provider mutations and disk adoption refresh spend policy from the ac
     saveConfig(config);
     const baseline = structuredClone(config);
     saveConfig({ ...baseline, providers: { ...baseline.providers, fromdisk: added }, spend: { pool: { maxTokens: 140 } } });
-    // Detached reads/writes do not make disk-only providers live.
     expect(ledger.policy.canonicalProviderIds).toEqual(["stable"]);
     reconcileLiveConfigFromDisk(config, baseline);
     reconcileLiveStateStores();

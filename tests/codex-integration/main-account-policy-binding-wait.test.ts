@@ -88,7 +88,6 @@ interface PendingStartup {
   homeId: string;
   /** The request path's own read, so a case cannot pass against a gate nobody armed. */
   pending(): boolean;
-  /** Let recovery finish; the gate then completes its binding and publishes ready. */
   release(): void;
 }
 
@@ -329,7 +328,6 @@ describe("a caller-owned request waits out the startup policy binding", () => {
     const startup = await holdStartup(false);
     expect(startup.pending()).toBe(true);
 
-    // Resolves while the gate is still blocked: the opt-out skips the fence entirely.
     await expect(resolveCodexAuthContext(callerHeaders(), directConfig(false), "direct"))
       .resolves.toEqual({ kind: "main", accountId: null });
     expect(startup.pending()).toBe(true);

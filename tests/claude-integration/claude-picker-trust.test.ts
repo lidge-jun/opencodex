@@ -143,7 +143,6 @@ test("trust installs a private copy of the verified certificate, not the shared 
     expect(installedPath).not.toBe(shared);
     expect(installedPath).not.toBe("");
     expect(installedContent).toBe(pem);
-    // The private copy is cleaned up after the install.
     expect(existsSync(installedPath)).toBe(false);
   } finally {
     rmSync(dirname(shared), { recursive: true, force: true });

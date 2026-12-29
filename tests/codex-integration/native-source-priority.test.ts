@@ -10,7 +10,6 @@ import { readNativeBaseline, retainedNativeSourcePriorities } from "../../src/co
 import { stripUnsupportedReasoningSummaryDelivery } from "../../src/adapters/openai-responses/reasoning";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// Literal wire key lets these behavioral regressions run against the pre-fix tree too.
 const SOURCE = "opencodex_native_source_priority";
 const ids = ["gpt-9-priority-a", "gpt-9-priority-b", "gpt-9-priority-c"];
 const featured = ["fixture/f1", "fixture/f2", "fixture/f3", "fixture/f4"];

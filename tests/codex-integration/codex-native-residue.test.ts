@@ -577,7 +577,6 @@ test("a TOML datetime for model_catalog_json is never accepted as a usable catal
   const classification = classifyNativeRoutedResidue();
 
   expect(classification.kind).toBe("indeterminate");
-  // 1.3.14 blames the unreadable config; 1.4 blames the catalog path it parsed.
   expect(["config", "catalog"]).toContain(
     (classification as { surface: string }).surface,
   );
@@ -1020,10 +1019,6 @@ test("a missing coordinator with only the generated profile refuses initializati
   });
 });
 
-// Performance regression scenarios: small native history remains clean; routed
-// metadata remains residue; malformed history stays indeterminate; the existing
-// per-file limit stays intact; many individually valid files cannot cause an
-// unbounded aggregate scan. The original code fails the last scenario.
 test("history inspection refuses aggregate rollout work above 64 MiB", () => {
   createHistoryDatabase("openai");
   const event = JSON.stringify({ type: "event_msg", payload: { message: "x".repeat(1000) } }) + "\n";

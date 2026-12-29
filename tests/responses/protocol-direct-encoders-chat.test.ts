@@ -11,11 +11,6 @@ import { encodeChatCompletionSse, foldChatCompletion } from "../../src/protocols
 import type { AdapterEvent } from "../../src/types";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-/**
- * PF-09 golden parity: one AdapterEvent sequence through (a) the Responses bridge plus the
- * Responses-to-Chat converter and (b) the direct Chat encoder must reach the client as the same
- * frames. Only the completion id and the creation second are normalized.
- */
 
 interface ToolOptions {
   hideThinkingSummary?: boolean;
@@ -40,7 +35,6 @@ function legacyChatStream(events: AdapterEvent[], options: ToolOptions = {}) {
       ...(options.hideRawReasoning ? { hideRawReasoning: true } : {}),
       ...(options.declaredToolNames ? { declaredToolNames: options.declaredToolNames } : {}),
       ...(options.toolParameterSchemas ? { toolParameterSchemas: options.toolParameterSchemas } : {}),
-      // The Chat inbound wire never enforces the declared catalog (#4735).
       enforceDeclaredToolNames: false,
     },
   );
@@ -59,7 +53,6 @@ function directOptions(options: ToolOptions = {}) {
   };
 }
 
-/** Comment-only SSE blocks are keepalive frames: compared like any other frame, never dropped. */
 function normalizeFrames(text: string): unknown[] {
   return text.split("\n\n").filter(block => block.trim().length > 0).map(block => {
     const lines = block.split("\n");
@@ -80,7 +73,6 @@ async function expectStreamParity(events: AdapterEvent[], options: ToolOptions =
   return direct;
 }
 
-/** The Chat ingress's non-stream mapping over the legacy collector. */
 async function legacyFold(events: AdapterEvent[], options: ToolOptions = {}): Promise<Response> {
   const { stream, translatorBudget, failureVerdictSink } = legacyChatStream(events, options);
   try {
@@ -194,7 +186,6 @@ const SCENARIOS: Record<string, { events: AdapterEvent[]; options?: ToolOptions 
     ],
     options: { hideRawReasoning: true },
   },
-  // #7429: provider-issued thinking state reaches the client as reasoning_details on both lanes.
   "signed thinking before a tool call becomes reasoning_details": {
     events: [
       { type: "thinking_delta", thinking: "Plan the " },
@@ -390,7 +381,6 @@ describe("direct Chat encoder matches bridge + converter (stream)", () => {
     expect(await details("an Opus progress update is content plus its signed entry")).toEqual([
       { type: "reasoning.text", text: "Checking the index.", signature: "SyntheticChatSignatureEEEE==", format, index: 0 },
     ]);
-    // A value that is not an Anthropic signature (the existing fixtures' "sig-1") is never emitted.
     expect(await details("summary and raw reasoning become reasoning_content")).toEqual([]);
   });
 

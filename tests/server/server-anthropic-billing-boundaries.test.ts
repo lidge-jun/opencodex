@@ -130,7 +130,6 @@ for (const entry of ["messages", "responses", "chat"] as const) {
     const second = await send(entry, loadConfig());
     expect(second.status).toBe(200);
     await second.text();
-    // One refused probe in total: the second request starts on the committed sibling.
     expect(seen).toEqual([secret(0), secret(1), secret(1)]);
     expect(getKeyCooldownUntil("anth", "k1")).toBeNull();
   });
@@ -150,7 +149,6 @@ for (const entry of ["messages", "responses", "chat"] as const) {
     expect(recovered.result.status).toBe(200);
     expect(exhausted.result.status).toBe(400);
     expect(exhausted.result.body).toContain(entry === "responses" ? "credit balance is too low" : upstreamConditionMessage("billing_exhausted"));
-    // Non-vacuous: the rotation and exhaustion lines were captured, naming ids and the reason.
     expect(recovered.lines.some(line => line.includes("credit-balance refusal on key k0; rotating to key k1"))).toBe(true);
     expect(exhausted.lines.some(line => line.includes("keys in cooldown after credit-balance refusal"))).toBe(true);
     const observed = [...recovered.lines, ...exhausted.lines, recovered.result.body, exhausted.result.body].join("\n");

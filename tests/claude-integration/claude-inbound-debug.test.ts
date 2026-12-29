@@ -112,7 +112,6 @@ describe("claude inbound debug capture (devlog 130 B1)", () => {
     expect(entries.every(e => e.at === now)).toBe(true);
     const ids = entries.map(e => e.id);
     expect(new Set(ids).size).toBe(3);
-    // Newest-first snapshot; ids remain monotonic in capture order.
     expect(ids[0]!).toBeGreaterThan(ids[1]!);
     expect(ids[1]!).toBeGreaterThan(ids[2]!);
   });

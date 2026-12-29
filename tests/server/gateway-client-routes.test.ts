@@ -98,7 +98,6 @@ describe("gateway client management routes", () => {
     mkdirSync(join(gateway.home, ".antigravity"));
     const text = '{"models":{"defaultModelId":"too-large"}}';
     const path = settings();
-    // Keep the oversized file valid JSON: padding is whitespace rather than sparse NULs.
     writeFileSync(path, text + " ".repeat(4 * 1024 * 1024));
     const profile = join(gateway.home, ".bashrc");
     writeFileSync(profile, "# fixture");

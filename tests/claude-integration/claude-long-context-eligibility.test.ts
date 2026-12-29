@@ -22,7 +22,6 @@ describe("isLongContextWindow / claudeSurfaceSupportsOneMillion", () => {
     expect(claudeSurfaceSupportsOneMillion("anthropic", "claude-sonnet-5", 872_000)).toBe(false);
     expect(claudeSurfaceSupportsOneMillion("anthropic2", "claude-sonnet-5", 872_000)).toBe(false);
     expect(claudeSurfaceSupportsOneMillion("anthropic2", "claude-sonnet-5", 1_000_000)).toBe(true);
-    // A configured gateway named anthropic2 serving another vendor's model is not an Anthropic pool.
     expect(claudeSurfaceSupportsOneMillion("anthropic2", "kimi-k3", 900_000)).toBe(true);
     expect(routeSupportsOneMillion("native/gpt-6-astra", 872_000)).toBe(true);
     expect(routeSupportsOneMillion("kimi/k3", 262_144)).toBe(false);
@@ -80,7 +79,6 @@ describe("generated subagent markers", () => {
   });
 
   test("a capped Claude row on Pool 2 stays unmarked even when a connected window map lists it", () => {
-    // Connected launches read the published catalog, which keeps capped Anthropic rows.
     const pool2 = "ocx-claude-anthropic2--claude-sonnet-5";
     expect(withSubagentContextMarker(pool2, { [pool2]: 900_000 })).toBe(pool2);
     expect(withSubagentContextMarker(`${pool2}[1m]`, { [pool2]: 900_000 })).toBe(pool2);

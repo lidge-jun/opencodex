@@ -136,7 +136,6 @@ describe("spill files behind a linked config directory", () => {
     ["a directory that cannot be read", posixUser, () => chmodSync(b, 0)],
   ] as const) {
     test.skipIf(!runs)("a save stays pending while the link leads to " + name, async () => {
-      // Without spill files, whose absence at the new place would stop the save as well.
       setResponseStateByteCapForTests(null);
       clearResponseStateForTests();
       rememberSmall("resp_first");
@@ -218,7 +217,6 @@ describe("spill files behind a linked config directory", () => {
     });
   }
 
-  /** A save to a copy of the store reaches its file, but the link has moved back when that is checked. */
   async function interruptHandoff(prepare = () => cpSync(a, b, { recursive: true }), id = "resp_small"): Promise<void> {
     prepare();
     lead(b);
@@ -402,7 +400,6 @@ describe("spill files behind a linked config directory", () => {
     const spy = spyOn(fs, "renameSync").mockImplementation((from, to) => {
       rename(from, to);
       if (to !== snapshot(a)) return;
-      // Runs before the save goes on.
       queueMicrotask(() => {
         lead(b);
         setSpilledResponseByteCapForTests(1);
@@ -420,7 +417,6 @@ describe("spill files behind a linked config directory", () => {
   });
 
   describe("a spill file that a failed save did not publish", () => {
-    /** The link leads to another store, and nothing fits the size limit. */
     function evictElsewhere(): void {
       setSpilledResponseByteCapForTests(1);
       sweepExpiredResponseStates();

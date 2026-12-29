@@ -300,7 +300,6 @@ describe("declared short-window producer evidence", () => {
         expect(getMainPolicyQuota()).not.toHaveProperty("shortPercent");
         expect(getMainPolicyQuota()).not.toHaveProperty("shortObservedAt");
         expect(matchesMainQuotaCredential(accessToken, "fixture-main-a")).toBe(true);
-        // The unknown 5h reading cannot hide the retained weekly99: either window blocks alone.
         expect(getMainAccountHardLockStatus({ codexMainAccountHardLock: true })).toMatchObject({ enabled: true, state: "blocked" });
         // Unknown metadata replaces the legacy tuple but must retain trusted policy short99.
         const firstShortObservedAt = observationTime;
@@ -321,7 +320,6 @@ describe("declared short-window producer evidence", () => {
         expect(calls).toBe(5);
         expect(getMainPolicyQuota()).toMatchObject({ shortPercent: 0, shortResetAt: 4_000_000_000, shortObservedAt: observationTime });
         expect(getAccountQuota(MAIN)?.shortObservedAt).toBe(observationTime);
-        // A fresh 5h 0% releases only the 5h window; the retained weekly99 still blocks.
         expect(getMainPolicyQuota()?.weeklyPercent).toBe(99);
         expect(getMainAccountHardLockStatus(enabled, 3_000_000_000_000 - 1).state).toBe("blocked");
       } finally {

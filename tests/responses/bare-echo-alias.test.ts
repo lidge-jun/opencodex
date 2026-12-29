@@ -48,7 +48,6 @@ describe("bare echo alias for namespaced tools (#4679)", () => {
     const maps = buildToolBridgeMaps(parsed as any);
     expect(maps.declaredToolNames.has("list_agents")).toBe(false);
     expect(maps.toolNsMap.has("list_agents")).toBe(false);
-    // Both canonical spellings remain declared.
     expect(maps.declaredToolNames.has("collaboration__list_agents")).toBe(true);
     expect(maps.declaredToolNames.has("other__ns__list_agents")).toBe(true);
   });
@@ -97,10 +96,6 @@ describe("bare echo alias for namespaced tools (#4679)", () => {
       ],
     } as any);
     const maps = buildToolBridgeMaps(parsed as any);
-    // Tool B's bare name ("collaboration__list_agents") is also tool A's declared canonical
-    // spelling, so the bare alias is poisoned. The canonical spelling stays declared — but as
-    // tool A's wire name, never as an alias of tool B — so assert the identity via toolNsMap.
-    // Tool B's canonical and dotted spellings remain declared.
     expect(maps.toolNsMap.get("collaboration__list_agents")).toEqual({ namespace: "collaboration", name: "list_agents" });
     expect(maps.declaredToolNames.has("mcp__x__collaboration__list_agents")).toBe(true);
     expect(maps.declaredToolNames.has("mcp__x.collaboration__list_agents")).toBe(true);

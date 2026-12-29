@@ -39,10 +39,6 @@ let testDir = "";
 let previousOpencodexHome: string | undefined;
 let previousCodexHome: string | undefined;
 
-/**
- * Threshold 0 is the configuration #6334 came from: usage never moves an account off, so an
- * account that upstream keeps serving from credits stays selected until something else stops it.
- */
 function makeConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
   return {
     providers: {},
@@ -401,7 +397,6 @@ describe("codex credits after the usage limit", () => {
   });
 
   test("an elapsed reset releases the account without a new observation", () => {
-    // A held account receives no traffic, so nothing else would ever replace the 100% reading.
     const config = makeConfig();
     recordWeekly("spender", 100, Date.now() - 60_000);
     recordWeekly("saver", 40, Date.now() + DAY_MS);

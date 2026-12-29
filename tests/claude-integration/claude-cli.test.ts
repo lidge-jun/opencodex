@@ -247,7 +247,6 @@ describe("ocx claude proxy liveness", () => {
     const seen: (number | undefined)[] = [];
     const findLiveProxy = async (io?: LivenessIo): Promise<LiveProxy> => {
       seen.push(io?.attempts);
-      // retry semantics are covered by tests/server/proxy-liveness.test.ts:102-119; this pins that the launcher hands the stop-path budget down.
       return { pid: 4242, port: 10100, source: "runtime" };
     };
 
@@ -465,7 +464,6 @@ describe("ocx claude native fallback", () => {
         expect(buildNativeClaudeEnv(retainedOnly, { ANTHROPIC_MODEL: `${id}[1m]` }).ANTHROPIC_MODEL)
           .toBe(`${id}[1m]`);
         expect(nativeModelOverride(id, "opus", [], ["anthropic"], [id])).toEqual({});
-        // The same spelling without genuine-model evidence is still proxy-only.
         expect(isProxyOnlyModelId(id)).toBe(true);
       }
     } finally { buildDesktop3pRegistry([], []); }
@@ -581,32 +579,26 @@ describe("ocx claude native fallback", () => {
       const adjusted = adjustCatalogForCodex(hubCatalog, new Set(["low", "medium", "high", "xhigh"]), "0.137.0");
       expect(adjusted).toBeDefined();
       const parsed = JSON.parse(adjusted!.body);
-      // Add an invalid window and a conflicting entry for a present model to verify precedence & validation.
       parsed.opencodex_adjusted.omittedContextWindows["vendor/keep"] = 999_999;
       parsed.opencodex_adjusted.omittedContextWindows["vendor/bad"] = -1;
       const path = join(dir, "catalog.json");
       writeFileSync(path, JSON.stringify(parsed));
 
       const windows = readConnectedClaudeContextWindows(path);
-      // Present model wins over any omittedContextWindows entry.
       expect(windows["vendor/keep"]).toBe(128_000);
       expect(windows["ocx-claude-vendor--keep"]).toBe(128_000);
-      // Omitted routed model gets slug + current/legacy route aliases + desktop3p alias.
       expect(windows["vendor/new"]).toBe(1_000_000);
       expect(windows["ocx-claude-vendor--new"]).toBe(1_000_000);
       expect(windows["claude-ocx-vendor--new"]).toBe(1_000_000);
       expect(windows[desktop3pAlias("vendor", "new")]).toBe(1_000_000);
-      // Omitted routed model with slash in model id gets v2 escaped aliases + desktop3p alias.
       expect(windows["openrouter/org/nested"]).toBe(500_000);
       expect(windows["ocx-claude2-openrouter--org~snested"]).toBe(500_000);
       expect(windows["claude-ocx2-openrouter--org~snested"]).toBe(500_000);
       expect(windows[desktop3pAlias("openrouter", "org/nested")]).toBe(500_000);
-      // Omitted native model gets slug + current/legacy native aliases + desktop3p alias.
       expect(windows["gpt-future-native"]).toBe(400_000);
       expect(windows["ocx-claude-native--gpt-future-native"]).toBe(400_000);
       expect(windows["claude-ocx-native--gpt-future-native"]).toBe(400_000);
       expect(windows[desktop3pAlias("native", "gpt-future-native")]).toBe(400_000);
-      // Invalid window is ignored.
       expect(windows["vendor/bad"]).toBeUndefined();
     } finally {
       removeTreeWithRetry(dir);
@@ -625,8 +617,6 @@ describe("ocx claude native fallback", () => {
     expect(env.IS_SANDBOX).toBe("1");
   });
 
-  // A corrupt settings.json used to be indistinguishable from an absent one, so the
-  // "saved model requires the proxy" warning vanished exactly when the file was broken.
   test("an absent picker settings file is silent, a corrupt one warns and names the file", () => {
     const dir = mkdtempSync(join(tmpdir(), "ocx-claude-picker-"));
     const warnings: string[] = [];
@@ -735,13 +725,11 @@ describe("ocx claude env assembly", () => {
     // OAuth — the launcher must leave it unset on an open loopback proxy.
     expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
     expect(env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY).toBe("1");
-    // A legacy configured slot leaves in the current spelling (same route, real window).
     expect(env.ANTHROPIC_MODEL).toBe("ocx-claude-gemini--gemini-3-pro");
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("gemini/gemini-3-flash");
     expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe("gemini/gemini-3-flash");
     // Never both token vars (Claude Code auth-conflict warning, 003 E1).
     expect(env.ANTHROPIC_API_KEY).toBeUndefined();
-    // Do NOT set _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL — it disables gateway model discovery.
     expect(env._CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL).toBeUndefined();
   });
 
@@ -749,7 +737,6 @@ describe("ocx claude env assembly", () => {
     const env = buildClaudeEnv(cfg(), 10100, { ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5" }, buildClaudeContextWindows([], [], undefined, {}), AUTH_PRESENT);
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-5");
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("claude-opus-5-5[1m]");
-    // Claude Code names its own first-party ids; only an alias slot gets a label.
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME).toBeUndefined();
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL_NAME).toBeUndefined();
   });
@@ -767,12 +754,10 @@ describe("ocx claude env assembly", () => {
   test("an alias tier slot this launch writes carries its /model label (#6926)", () => {
     const config = cfg({ claudeCode: { tierModels: { opus: "ocx-claude-native--gpt-6.1-sol", haiku: "claude-ocx-cursor--gpt-5.6-luna" } } });
     const env = buildClaudeEnv(config, 10100, {}, {}, AUTH_PRESENT);
-    // The alias stays the submitted id; only the label is added.
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("ocx-claude-native--gpt-6.1-sol");
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL_NAME).toBe("gpt-6.1-sol (native)");
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("ocx-claude-cursor--gpt-5.6-luna");
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME).toBe("gpt-5.6-luna (cursor)");
-    // ANTHROPIC_SMALL_FAST_MODEL has no label variable in Claude Code.
     expect(env.ANTHROPIC_SMALL_FAST_MODEL_NAME).toBeUndefined();
 
     // A slot the user exported is theirs: no label is paired with a value opencodex did not write.
@@ -840,7 +825,6 @@ describe("ocx claude env assembly", () => {
     const env = buildClaudeEnv(cfg({ claudeCode: {} }), 10100, {
       CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: "0",
     }, {}, AUTH_PRESENT);
-    // isEnvTruthy("0") is false inside Claude Code, so "0" disables the strip.
     expect(env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST).toBe("0");
   });
 
@@ -862,9 +846,6 @@ describe("ocx claude env assembly", () => {
     expect(env.CLAUDE_CODE_ALWAYS_ENABLE_EFFORT).toBeUndefined();
     expect(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBeUndefined();
     expect(env.DISABLE_COMPACT).toBeUndefined();
-    // Auto-context IS on by default (devlog 020). The window now matches the auto-compaction
-    // limit the Codex catalog ships for the same native rows (829,800 under a 922,000 window),
-    // so one model does not compact at two different points depending on the client.
     expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe("829800");
   });
 
@@ -877,7 +858,6 @@ describe("ocx claude env assembly", () => {
     // Current ocx-claude ids do not start with claude-, so Claude Code honors
     // the window without DISABLE_COMPACT. Do not inject it.
     expect(env.DISABLE_COMPACT).toBeUndefined();
-    // maxContextTokens still disables the auto-compact window env.
     expect(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBeUndefined();
   });
 
@@ -923,9 +903,7 @@ describe("ocx claude env assembly", () => {
     expect(env.ANTHROPIC_MODEL).toBe("cursor/gpt-5.6-luna[1m]");
     expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("cursor/gpt-5.6-luna[1m]");
     expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("mock/small");
-    // already-marked value passes through unchanged (no double suffix).
     expect(env.ANTHROPIC_DEFAULT_FABLE_MODEL).toBe("cursor/gpt-5.6-luna[1m]");
-    // effective-haiku feeds both variables.
     expect(env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("mock/small");
     expect(env.ANTHROPIC_SMALL_FAST_MODEL).toBe("mock/small");
   });
@@ -1350,8 +1328,6 @@ describe("ocx claude tool-search deferral (#4838)", () => {
   });
 
   test("false, blank and absent inject nothing rather than forcing the variable off", () => {
-    // Claude Code reads a literal "false" as an explicit opt-out that also loses the
-    // auto/force forms, and the operator asked for the default, not for an override.
     for (const toolSearch of [false, "", "   "] as const) {
       expect(buildClaudeEnv(cfg({ claudeCode: { toolSearch } }), 10100, {}).ENABLE_TOOL_SEARCH)
         .toBeUndefined();

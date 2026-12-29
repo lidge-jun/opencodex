@@ -228,9 +228,6 @@ describe("deliverClientEncodedResponse", () => {
   });
 
   test("a hidden block that fits live delivery still reaches the replay cache under a tight budget", async () => {
-    // The fold used to build a client-bound ocxr1 envelope before the cache write. Envelope
-    // encoding reserves about ten times the text, so a block that fit the live stream overflowed
-    // only there; the delivery then reported success without writing the replay cache.
     const scope: OcxReasoningReplayScopeRef = {
       clientPrincipalId: "principal-direct-hidden-tight-budget",
       clientThreadId: "direct-hidden-tight-budget",

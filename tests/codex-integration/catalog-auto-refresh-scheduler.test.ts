@@ -324,8 +324,6 @@ describe("catalog auto-refresh scheduler", () => {
   });
 
   test("a tick with intervalMinutes:0 stays dormant even when enabled", async () => {
-    // 0 is configured-but-idle, not a missing interval: clamping it to the floor would
-    // start the /models fan-out the operator declined.
     writeCatalogAutoRefreshConfig({ enabled: true, intervalMinutes: 0 });
     await runCatalogAutoRefreshTickForTests();
     expect(catalogAutoRefreshTickCountForTests()).toBe(0);
@@ -360,7 +358,6 @@ describe("catalog auto-refresh scheduler", () => {
       onDisk.hostname = "127.0.0.2";
       onDisk.metricsExport = { enabled: true };
       writeFileSync(getConfigPath(), JSON.stringify(onDisk), "utf8");
-      // The same save convergeCodexCatalog performs after mutating discovery fields.
       config.disabledModels = ["xai:grok-0"];
       saveConfigPreservingClaudeCode(config);
       return COMMITTED_CATALOG_ONLY;
@@ -424,7 +421,6 @@ describe("catalog auto-refresh drift heal", () => {
     writeCatalogAutoRefreshConfig({ enabled: true, intervalMinutes: 60 });
     const fixture = JSON.parse(readFileSync(getConfigPath(), "utf8")) as Record<string, unknown>;
     fixture.apiKeys = [{ key: "fixture-key", name: "fixture", createdAt: "2026-01-01T00:00:00.000Z" }];
-    // The load path assigns a stable id to this legacy row without writing config.json.
     (fixture.providers as Record<string, Record<string, unknown>>).xai!.modelCosts = {
       "grok-fixture": { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
     };

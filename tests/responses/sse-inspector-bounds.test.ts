@@ -153,7 +153,6 @@ describe("createSseInspector frame bounds", () => {
     try {
       inspector.feed(oversized);
       expect(parses).toBe(0);
-      // The ≥cap candidate must never be decoded, not merely never parsed.
       expect(oversizedDecodedBytes).toBe(0);
       inspector.feed(frame(completedEvent("after-reject")));
       expect(parses).toBe(1);
@@ -328,14 +327,11 @@ describe("createSseInspector completed-item bounds", () => {
     const completed: Array<{ output?: unknown }> = [];
     const inspector = createSseInspector({ onCompletedResponse: response => completed.push(response) });
 
-    // 1. A retained item survives in the map.
     inspector.feed(frame(doneItemEvent(0, { type: "message", id: "kept" })));
-    // 2. An oversized candidate is rejected — it may have carried another item.
     const oversized = new Uint8Array(MAX_INSPECTION_SSE_FRAME_BYTES + 16).fill(0x61);
     inspector.feed(oversized);
     inspector.feed(new TextEncoder().encode("\n\n"));
     expect(getInspectionCounters().frameCapOverflows).toBe(1);
-    // 3. An empty-output terminal must NOT synthesize [kept] as the replay.
     inspector.feed(frame(completedEvent("partial-after-frame-reject")));
     expect(completed).toEqual([]);
 

@@ -65,7 +65,6 @@ describe("forward-mode replay keeps fail-closed behavior (no synthesized outputs
       _rawBody: { model: "gpt-5.5", input },
     }, { headers: new Headers({ authorization: "Bearer caller-secret" }) });
     const built = (JSON.parse(request.body) as { input: unknown[] }).input;
-    // Stateless upstreams strip item ids, but the guard must not synthesize an output.
     expect(built).toHaveLength(1);
     expect(built[0]).toMatchObject({ type: "function_call", call_id: "call_fwd_stateless" });
     expect(JSON.stringify(request.body)).not.toContain("no tool result was recorded");
