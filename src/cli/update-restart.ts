@@ -23,7 +23,7 @@ import { computeVersionSkew } from "./version-skew";
 import { createSupervisionLatch, inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { classifyUpdateRestartSystemdSupervision, linuxSystemdBooted, probeUpdateRestartSupervision, resolveUpdateRestartSupervisor, runBoundedUpdateRestartSupervisor, UPDATE_RESTART_SYSTEMD_ARGS, type UpdateRestartSupervisionDeps } from "./update-restart-supervision";
 
-export interface UpdateRestartChild { pid?: number; exitCode: number | null; signalCode: string | null }
+interface UpdateRestartChild { pid?: number; exitCode: number | null; signalCode: string | null }
 export interface UpdateRestartIo {
   inspectSupervision?: typeof inspectDesktopSupervision;
   now(): number;
@@ -42,7 +42,7 @@ export interface UpdateRestartIo {
 }
 const ELIGIBILITY_REASONS = ["windows", "unsupported_platform", "foreground", "service", "shared_or_client",
   "package_tree_fenced", "unverifiable_ancestry", "target_changed", "configuration_changed", "desktop", "blank_runtime_hostname"] as const;
-export type UpdateRestartEligibilityReason = (typeof ELIGIBILITY_REASONS)[number];
+type UpdateRestartEligibilityReason = (typeof ELIGIBILITY_REASONS)[number];
 
 /** Carries only a closed reason code across the eligibility/transport boundary. */
 export class UpdateRestartEligibilityError extends Error {

@@ -21,9 +21,6 @@ import { fastSwitchOff, providerFastOptInEntry } from "./fast-opt-in";
 /** OpenAI-compatible adapters that can carry the standard `service_tier` field. */
 export const SERVICE_TIER_ADAPTERS = new Set(["openai-chat", "openai-responses"]);
 
-/** @deprecated A1 evolves this snapshot into the complete FastPolicyAuthority. */
-export type CapturedServiceTierAdapterAuthority = FastPolicyAuthority;
-
 const capturedFastPolicyAuthorities = new WeakMap<object, FastPolicyAuthority>();
 
 type ServiceTierCapabilityProvider = Pick<
@@ -146,16 +143,6 @@ export function captureFastPolicyAuthority(
   return authority;
 }
 
-/** @deprecated Use captureFastPolicyAuthority. The legacy inbound argument is now snapshot data. */
-export function captureServiceTierAdapterAuthority(
-  providerName: string,
-  provider: ServiceTierCapabilityProvider,
-  registryTransportMatch: boolean,
-  _inbound: InboundWire = "responses",
-): FastPolicyAuthority {
-  return captureFastPolicyAuthority(providerName, provider, registryTransportMatch);
-}
-
 function authorityForProvider(
   provider: ServiceTierCapabilityProvider,
   providerName?: string,
@@ -227,15 +214,6 @@ export function supportsServiceTierForModel(
     registryWireDefaults: {},
   };
   return resolveFastPolicy(authority, modelId).capability;
-}
-
-/** Whether a Chat route may forward an arbitrary caller tier rather than canonical Fast. */
-export function canForwardForeignServiceTierForChatModel(
-  provider: Pick<OcxProviderConfig, "supportsServiceTier" | "modelSupportsServiceTier" | "chatServiceTier">,
-  modelId: string,
-): boolean {
-  const capability = supportsServiceTierForModel(provider, modelId);
-  return capability !== false && provider.chatServiceTier === true;
 }
 
 /** Final adapter selected by the Fast policy's four-level wire resolver. */

@@ -15,11 +15,9 @@ import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { terminalSafeText } from "../lib/terminal-safe-text";
 import { redactSecretArgs } from "./secret-args";
 import type { LinkHomeDeps } from "../client/link-home";
-export { redactSecretArgs };
-
 export type CliStdin = NodeJS.ReadableStream & { isTTY?: boolean; readableEnded?: boolean };
 
-export const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
+const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
 
 import type { AntigravityRiskSeams } from "../oauth/antigravity-risk";
 
@@ -322,7 +320,7 @@ export function csv(value: string | undefined): string[] | undefined {
   return [...new Set(value.split(",").map(item => item.trim()).filter(Boolean))];
 }
 
-export interface RejectArgsOptions {
+interface RejectArgsOptions {
   /**
    * Report bare leftovers as `<redacted>`. Set by commands where a stray
    * positional is plausibly the credential itself — `ocx account code <p>`

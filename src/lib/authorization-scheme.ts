@@ -17,11 +17,11 @@ export const AGENT_ASSERTION_HEADER = "x-openai-agent-assertion";
 /** Stable error code for `Authorization: AgentAssertion`, which opencodex does not route. */
 export const AGENT_ASSERTION_UNSUPPORTED_CODE = "agent_assertion_unsupported";
 
-export const AGENT_ASSERTION_UNSUPPORTED_MESSAGE = "Codex runtime agent assertion_only authentication "
+const AGENT_ASSERTION_UNSUPPORTED_MESSAGE = "Codex runtime agent assertion_only authentication "
   + "(Authorization: AgentAssertion) is not supported through opencodex pooling or routing. "
   + "Use dual_header mode, or turn off features.runtime_agent_instances.";
 
-export type AuthorizationScheme =
+type AuthorizationScheme =
   | { kind: "none" }
   | { kind: "bearer"; token: string }
   | { kind: "agent-assertion" }

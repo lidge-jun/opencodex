@@ -59,7 +59,7 @@ export function captureHomeRouteDefaults(fallback?: OcxConfig, options: CaptureH
 }
 
 /** A Home-only switch write refused because the Children's defaults could not be saved first. */
-export interface HomeRouteCaptureRefusal {
+interface HomeRouteCaptureRefusal {
   readonly ok: false;
   readonly reason: "unavailable";
   readonly retryable: boolean;

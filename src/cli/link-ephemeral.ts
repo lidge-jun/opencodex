@@ -19,7 +19,7 @@ const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 const API_KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
 const DATA_KEY = /^ocx_data_[0-9a-f]{40}$/;
 
-export interface EphemeralIssuePayload {
+interface EphemeralIssuePayload {
   linkId: string;
   apiKeyId: string;
   key: string;
@@ -58,7 +58,7 @@ function validLease(value: unknown, instanceId: string, generation: number): Lin
   return { instanceId, generation, expiresAt: value.expiresAt };
 }
 
-export function validateEphemeralIssue(value: unknown, instanceId: string, generation: number): EphemeralIssuePayload {
+function validateEphemeralIssue(value: unknown, instanceId: string, generation: number): EphemeralIssuePayload {
   // Never include the value in an error: it carries the one-time key.
   const invalid = () => new Error("invalid link API response: ephemeral issue");
   if (!isRecord(value) || !exactKeys(value, ["linkId", "apiKeyId", "key", "listenerPort", "lease", "replacedLinkId"])) throw invalid();

@@ -89,15 +89,10 @@ function usableResolvedApiKey(apiKey: string | undefined): string | undefined {
   return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : undefined;
 }
 
-/**
- * SECURITY: Open Design's OAuth store holds the control-plane quota key only, so model requests
- * always authenticate on the key plane with the configured inference key.
- */
 function openDesignKeyPlaneRest(providerName: string, rest: OcxProviderConfig): OcxProviderConfig {
   return providerName === "opendesign" && rest.authMode === "oauth" ? { ...rest, authMode: "key" } : rest;
 }
 
-/** A provider whose OAuth row is control-plane-only resolves to key auth, like an explicit override. */
 function keyPlaneAuthRequired(providerName: string, explicitKeyOverride: boolean): boolean {
   return providerName === "opendesign" || explicitKeyOverride;
 }

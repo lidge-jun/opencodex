@@ -49,7 +49,7 @@ export interface ExecuteCleanupOptions {
 }
 
 /** Serializable cleanup test hooks allowed on the management API wire. */
-export type CleanupWireTestHooks = Omit<
+type CleanupWireTestHooks = Omit<
   NonNullable<ExecuteCleanupOptions["_test"]>,
   "afterSatelliteMutations" | "beforeReconcileLock" | "beforeManifestReplace"
 >;

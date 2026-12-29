@@ -1,18 +1,3 @@
-/**
- * Open Design Cloud device-authorization login (control plane `amr-api.open-design.ai` only).
- * Protocol: nexu-io/open-design@84b2d94 daemon `integrations/vela*.ts` and @powerformer/vela-cli.
- * No published API reference exists, so responses parse defensively and errors carry status only.
- */
-/**
- * SECURITY: two planes, never crossed. Model requests (`amr-link.open-design.ai/v1`) use the
- * inference key pasted into provider config; quota reads use the `vela_ctrl_…` control key
- * from device authorization. The credential is static (the `meta-muse-device.ts` shape):
- * `access` and `refresh` hold the control key, `expires` is the never-due sentinel.
- */
-/**
- * POST /api/v1/cli/device-authorizations returns { deviceAuthorizationId, userCode,
- * verificationUrl, intervalMs, expiresIn }; polling /{id} resolves { status, controlKey }.
- */
 import type { OAuthController, OAuthCredentials } from "./types";
 
 export const OPENDESIGN_CONTROL_API_URL = "https://amr-api.open-design.ai";
@@ -20,18 +5,14 @@ export const OPENDESIGN_CONTROL_API_URL = "https://amr-api.open-design.ai";
 const DEVICE_AUTHORIZATION_PATH = "/api/v1/cli/device-authorizations";
 const REQUEST_TIMEOUT_MS = 20_000;
 const DEFAULT_FLOW_TTL_MS = 15 * 60_000;
-/** A hostile or corrupt `expiresAt` must not park a login for hours. */
 const MAX_FLOW_TTL_MS = 30 * 60_000;
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
-/** Floor: a zero or string interval would otherwise hot-loop an auth endpoint. */
 const MIN_POLL_INTERVAL_MS = 1_000;
 const MAX_POLL_INTERVAL_MS = 60_000;
 const SLOW_DOWN_INCREMENT_MS = 5_000;
-/** The control key is a `vela_ctrl_…` secret; only its shape is asserted, never its value. */
 const CONTROL_KEY_SHAPE = /^vela_ctrl_[A-Za-z0-9_-]{16,}$/;
 const ID_SHAPE = /^[A-Za-z0-9_-]{8,128}$/;
 const USER_CODE_SHAPE = /^\d{6}$/;
-/** C0/C1 controls plus bidi and zero-width formatting marks that can disguise a URL. */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/;
 
 type OpenDesignDeviceErrorKind =
@@ -53,7 +34,6 @@ class OpenDesignDeviceLoginError extends Error {
   }
 }
 
-/** Injected so tests never touch the network or a real clock. */
 export interface OpenDesignDeviceDeps {
   fetchImpl?: typeof fetch;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -90,10 +70,6 @@ function authorize(request: Request, url: string): void {
   }
 }
 
-/**
- * Interval arrives as seconds, number or string. A string reaches `setTimeout` as 0 and turns
- * the poll into a hot loop, so coerce, floor and cap it.
- */
 function normalizeIntervalMs(raw: unknown): number {
   const seconds = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
   if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_POLL_INTERVAL_MS;
@@ -106,7 +82,6 @@ function normalizeTtlMs(raw: unknown): number {
   return Math.min(MAX_FLOW_TTL_MS, Math.round(seconds * 1000));
 }
 
-/** RFC 7231 `Retry-After`: delta-seconds or an HTTP date. Clamped to the poll ceiling. */
 function retryAfterMs(header: string | null, now: number): number | undefined {
   const raw = text(header ?? undefined);
   if (!raw) return undefined;
@@ -163,7 +138,6 @@ function deviceUrl(...path: (string | number)[]): string {
   return path.length ? `${url}/${path.join("/")}` : url;
 }
 
-/** Step 1: ask the control plane for a user code. */
 async function requestOpenDesignDeviceAuthorization(
   deps: OpenDesignDeviceDeps = {},
   signal?: AbortSignal,
@@ -179,8 +153,6 @@ async function requestOpenDesignDeviceAuthorization(
     signal: request,
   });
   if (!response.ok) {
-    // The error body is never parsed, but it still has to be released: an unread
-    // response body keeps the underlying connection occupied.
     void response.body?.cancel().catch(() => undefined);
     throw new OpenDesignDeviceLoginError(
       "device-authorization",
@@ -211,10 +183,6 @@ async function requestOpenDesignDeviceAuthorization(
   };
 }
 
-/**
- * Step 2: poll until approval. A 401/403 stops instead of retrying: the daemon treats them as
- * terminal authorization failures on every control-plane read (vela-billing.ts).
- */
 async function pollOpenDesignDeviceAuthorization(
   authorization: OpenDesignDeviceAuthorization,
   deps: OpenDesignDeviceDeps = {},
@@ -225,8 +193,6 @@ async function pollOpenDesignDeviceAuthorization(
   let intervalMs = authorization.intervalMs;
   while (true) {
     if (signal?.aborted) throw cancelled();
-    // Poll FIRST, then decide whether there is time to sleep again: a sleep ending exactly
-    // at the deadline must not discard an approval the user already completed.
     const request = requestSignal(signal);
     const url = deviceUrl(authorization.deviceAuthorizationId);
     const response = await (deps.fetchImpl ?? fetch)(url, {
@@ -244,7 +210,6 @@ async function pollOpenDesignDeviceAuthorization(
       if (status === "denied" || status === "rejected" || text(payload?.error)?.toLowerCase() === "access_denied") {
         throw new OpenDesignDeviceLoginError("device-denied", "Open Design login was denied", { status: response.status });
       }
-      // A 200 without a key and without a denial is still pending.
     } else {
       const code = text(payload?.error)?.toLowerCase() ?? text(payload?.code)?.toLowerCase();
       if (code === "access_denied" || code === "authorization_denied" || response.status === 403) {
@@ -257,7 +222,6 @@ async function pollOpenDesignDeviceAuthorization(
         const advised = retryAfterMs(response.headers.get("retry-after"), now());
         intervalMs = Math.min(MAX_POLL_INTERVAL_MS, Math.max(advised ?? 0, intervalMs + SLOW_DOWN_INCREMENT_MS));
       } else if (response.status >= 500 || response.status === 408) {
-        // Transport-shaped failure: keep polling within the grant window.
       } else if (code !== "authorization_pending" && code !== "pending") {
         throw new OpenDesignDeviceLoginError(
           "device-token",
@@ -266,7 +230,6 @@ async function pollOpenDesignDeviceAuthorization(
         );
       }
     }
-    // The deadline is checked ONLY here, before sleeping: reaching it means the grant is spent.
     const remaining = authorization.expiresAtMs - now();
     if (remaining <= 0) {
       throw new OpenDesignDeviceLoginError("device-expired", "Open Design device authorization expired before approval");
@@ -275,7 +238,6 @@ async function pollOpenDesignDeviceAuthorization(
   }
 }
 
-/** Run the whole grant and return the storable credential. */
 export async function loginOpenDesign(ctrl: OAuthController = {}, deps: OpenDesignDeviceDeps = {}): Promise<OAuthCredentials> {
   const authorization = await requestOpenDesignDeviceAuthorization(deps, ctrl.signal);
   ctrl.onAuth?.({
@@ -286,12 +248,9 @@ export async function loginOpenDesign(ctrl: OAuthController = {}, deps: OpenDesi
   ctrl.onProgress?.("Waiting for approval in your browser...");
   const controlKey = await pollOpenDesignDeviceAuthorization(authorization, deps, ctrl.signal);
   ctrl.onProgress?.("Approved. Verifying the control key...");
-  // Verify the key can list workspaces before storing it: a key that cannot read the control
-  // plane would produce an account row that shows no quota forever.
   const identity = await readOpenDesignAccountIdentity(controlKey, deps, ctrl.signal);
   return {
     access: controlKey,
-    // Static key: there is nothing to exchange, so refresh carries the same value.
     refresh: controlKey,
     expires: Number.MAX_SAFE_INTEGER,
     source: "oauth",
@@ -299,11 +258,6 @@ export async function loginOpenDesign(ctrl: OAuthController = {}, deps: OpenDesi
   };
 }
 
-/**
- * The account identity behind a control key, read from the workspace directory. The store
- * keys a slot on `accountId ?? email`, so the user id (not a workspace id — workspace ids 403)
- * is what keeps one human to one account row.
- */
 async function readOpenDesignAccountIdentity(
   controlKey: string,
   deps: OpenDesignDeviceDeps = {},
@@ -324,11 +278,6 @@ interface OpenDesignWorkspaceSummary {
   workspaceMemberId: string;
 }
 
-/**
- * Workspace directory read, `GET /api/v1/workspaces` with the control key. The daemon's own
- * mapping drops any row that lacks workspaceId/workspaceName/workspaceMemberId
- * (vela-workspace-context.ts mapVelaWorkspaceDirectoryItem); this reader does the same.
- */
 export async function listOpenDesignWorkspaces(
   controlKey: string,
   deps: OpenDesignDeviceDeps = {},

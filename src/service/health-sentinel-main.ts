@@ -58,7 +58,7 @@ const LEASE_WAIT_MS = 500;
 export type SentinelRuntimeRecord = { pid: number; port: number; hostname?: string; sibling: boolean };
 
 export type RecoveryEntry = { at: number; pid: number; state: RecoveryState };
-export type RecoveryState = "intent" | "terminated" | "unconfirmed" | "failed" | "skipped";
+type RecoveryState = "intent" | "terminated" | "unconfirmed" | "failed" | "skipped";
 const RECOVERY_STATES: readonly RecoveryState[] = ["intent", "terminated", "unconfirmed", "failed", "skipped"];
 
 export type TerminateResult = "terminated" | "not_target" | "failed";
@@ -85,7 +85,7 @@ export type HealthSentinelDeps = {
   timing?: Partial<HealthSentinelTiming>;
 };
 
-export type HealthSentinelResult =
+type HealthSentinelResult =
   | { outcome: "target_exited" }
   | { outcome: "stood_down"; reason: string }
   | { outcome: "recovered"; state: RecoveryState };
@@ -323,7 +323,7 @@ export function syncDirectory(path: string, io: { open?: typeof openSync; fsync?
   }
 }
 
-export function appendBoundedLog(path: string, line: string, now = new Date()): void {
+function appendBoundedLog(path: string, line: string, now = new Date()): void {
   try {
     mkdirSync(dirname(path), { recursive: true });
     let size = 0;

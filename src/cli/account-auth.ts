@@ -570,5 +570,3 @@ export async function handleAccountAuthCommand(sub: string, argv: string[], deps
   if (!action) return null;
   return runAccountAction(sub, argv, action, runCliAction);
 }
-
-export const ACCOUNT_AUTH_USAGE = USAGE;

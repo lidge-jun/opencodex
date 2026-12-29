@@ -33,7 +33,7 @@ const DEFAULT_SERVICE_TIER_FAST_WIRE: FastWire = Object.freeze({
   foreignCallerTiers: "verbatim" as const,
 });
 
-export type FastPolicyAuthTransport =
+type FastPolicyAuthTransport =
   | "oauth_bearer"
   | "forwarded_authorization"
   | "none"
@@ -124,7 +124,7 @@ export function resolveProviderAuthTransport(
 }
 
 /** Adapter-derived declaration. This runs only after the final model wire is known. */
-export function defaultFastWireForAdapter(adapter: string): FastWire | null {
+function defaultFastWireForAdapter(adapter: string): FastWire | null {
   return SERVICE_TIER_ADAPTERS.has(adapter) ? DEFAULT_SERVICE_TIER_FAST_WIRE : null;
 }
 

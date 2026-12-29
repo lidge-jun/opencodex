@@ -174,6 +174,10 @@ jobs:
               - '.github/workflows/**'
               - '.gitattributes'
               - '.npmignore'
+              - '.oxlintrc.json'
+              - 'bunfig.toml'
+              - '**/*baseline*.json'
+              - '**/*ratchet*.json'
               - 'package.json'
               - 'bun.lock'
               - 'tsconfig.json'
@@ -577,7 +581,7 @@ jobs:
     # non-Dependabot owner/member/collaborator PRs to the self-hosted Linux pool. External forks,
     # Dependabot PRs, and every run while LIDGE_RUNNERS is off stay 100% on ubuntu-latest.
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -592,7 +596,19 @@ jobs:
         name: Install dependencies
         id: install
         run: bash scripts/ci/bun-install-frozen.sh . gui
-      - name: Run static checks (typecheck, privacy, structure, arch, roster, i18n, state-registry, skill, lint)
+      - name: Guard baselines from trusted base
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE_SHA="$(git rev-parse --verify 'HEAD^1^{commit}')"
+          TRUSTED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/trusted-baseline-tamper.XXXXXX")"
+          trap 'rm -rf "$TRUSTED_DIR"' EXIT
+          git archive "$BASE_SHA" -- scripts/check-baseline-tamper.ts scripts/lib/repo-snapshot.ts scripts/git-repository-env.ts | tar -x -C "$TRUSTED_DIR"
+          REPO_ROOT="${GITHUB_WORKSPACE:-$PWD}"
+          (cd "$TRUSTED_DIR" && bun -e 'const { checkBaselines } = await import(process.argv[1]); checkBaselines(process.argv[2], ["--base", process.argv[3]]);' \
+            "$TRUSTED_DIR/scripts/check-baseline-tamper.ts" "$REPO_ROOT" "$BASE_SHA")
+      - name: Run static checks (typecheck, privacy, structure, arch, roster, anti-bloat, lint)
         if: &every_run ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash
         env:
@@ -720,7 +736,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: bun scripts/ci/windows-test-set.ts --left 'HEAD^1'
       - name: Test release evidence, history and docs deployment
-        run: node --test .github/scripts/release-dispatch-guard.test.cjs .github/scripts/release-evidence.test.cjs .github/scripts/release-history.test.cjs .github/scripts/release-resume.test.cjs .github/workflows/deploy-docs.test.cjs
+        run: node --test .github/scripts/*.test.cjs .github/workflows/deploy-docs.test.cjs
       - name: Check release helper syntax
         run: bun build scripts/release.ts --target=bun --outdir=.tmp/ci-release-script-check
       - &cli_help
@@ -773,6 +789,16 @@ jobs:
             fi
           fi
           cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests
+      - name: React Doctor (scoped GUI gate)
+        if: ${{ !cancelled() && steps.gui_build.outcome == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.gui == 'true' }}
+        working-directory: gui
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/ocx-react-doctor-npm-cache
+        run: |
+          set -euo pipefail
+          base_sha="$(git rev-parse 'HEAD^1^{commit}')"
+          npx --yes react-doctor@0.9.11 --verbose --scope changed --base "$base_sha" --no-telemetry
       - name: Record dashboard preview source
         if: needs.changes.outputs.gui == 'true'
         run: |

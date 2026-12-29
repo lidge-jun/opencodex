@@ -11,7 +11,7 @@ export interface PackageTreeObservation {
   readonly size: bigint;
 }
 
-export type PackageTreeIntegrityStatus =
+type PackageTreeIntegrityStatus =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: "package_tree_replaced" | "package_tree_unreadable" };
 

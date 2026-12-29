@@ -10,7 +10,7 @@ import { commitProviderApiKeySelection } from "./api-key-selection";
 import { captureProviderApiKeySelection } from "./api-key-selection-capture";
 import { cleanupRemovedGcpCredentials } from "./gcp-credential-cleanup";
 
-export interface ProviderApiKeyInfo extends AccountQuotaFields {
+interface ProviderApiKeyInfo extends AccountQuotaFields {
   id: string;
   label?: string;
   /** First/last 4 chars only; env references (`${VAR}`) are shown verbatim (not secrets). */

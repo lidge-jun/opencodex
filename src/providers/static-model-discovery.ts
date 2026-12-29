@@ -10,7 +10,7 @@ export function registryEntrySupportsLiveModelDiscovery(entry: ProviderRegistryE
 }
 
 /** Static-catalog authority is tied to canonical provider identity and exact transport. */
-export function staticModelCatalogEntryForProvider(
+function staticModelCatalogEntryForProvider(
   name: string,
   provider: OcxProviderConfig,
 ): ProviderRegistryEntry | undefined {

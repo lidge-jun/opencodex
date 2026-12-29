@@ -31,7 +31,7 @@ export const RESEND_REFUSALS = Object.freeze([
   "ambiguous-allowance-spent",
 ] as const);
 
-export type ResendRefusal = typeof RESEND_REFUSALS[number];
+type ResendRefusal = typeof RESEND_REFUSALS[number];
 
 /**
  * The operator-granted replacement for ONE logical request.

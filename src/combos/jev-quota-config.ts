@@ -9,7 +9,7 @@ export interface ResolvedJevQuotaTiers {
   limited: number;
   nearlyExhausted: number;
 }
-export const JEV_QUOTA_TIERS = ["unknown", "healthy", "moderate", "limited", "nearly_exhausted"] as const;
+const JEV_QUOTA_TIERS = ["unknown", "healthy", "moderate", "limited", "nearly_exhausted"] as const;
 export type JevQuotaTier = typeof JEV_QUOTA_TIERS[number];
 export const JEV_QUOTA_DEFAULT_TIERS: ResolvedJevQuotaTiers = { limited: 70, nearlyExhausted: 90 };
 export const JEV_QUOTA_TIER_KEYS = ["moderate", "limited", "nearlyExhausted"] as const satisfies readonly (keyof JevQuotaTiers)[];

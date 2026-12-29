@@ -4,13 +4,13 @@ import { posix, win32 } from "node:path";
 import { readDesktopCliRecord, type DesktopCliRecordRead, desktopCliRecordPath, DESKTOP_CLI_RECORD_MAX_BYTES } from "../lib/desktop-cli-record.mjs";
 import { redactUserPath } from "../lib/redact";
 
-export type CliCommandIssue = Extract<DesktopCliRecordRead, { issue: string }>["issue"]
+type CliCommandIssue = Extract<DesktopCliRecordRead, { issue: string }>["issue"]
   | "cleanup-pending"
   | "desktop-target-missing" | "desktop-target-unusable"
   | "expected-command-missing" | "expected-command-unusable"
   | "path-missing" | "path-first-not-desktop" | "path-unreadable"
   | "path-scan-truncated" | "windows-current-directory-shadow";
-export type CliPathCandidate = {
+type CliPathCandidate = {
   path: string; realpath: string; pathIndex: number; extension: string;
 };
 export type CliPathDiagnostics = {

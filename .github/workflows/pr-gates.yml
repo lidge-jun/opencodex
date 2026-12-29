@@ -56,8 +56,13 @@ jobs:
   bloat-review:
     if: >-
       github.event_name == 'pull_request_target' &&
-      contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action)
+      (contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action) ||
+       (github.event.action == 'edited' && github.event.changes.base != null))
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: bloat-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read

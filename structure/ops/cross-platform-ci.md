@@ -37,20 +37,24 @@ The [desktop membership contract](../runtime.md#codex-desktop-process-membership
 schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
 dependency changes select the full Linux suite instead of `test changed`.
 
-`static` has the checks that need seconds, executed concurrently across Track A (typechecks) and Track B
-(scanners/linters) by `scripts/ci/run-static-checks.ts` without short-circuiting: the privacy scan,
-`structure:check`, type checking, `check:arch`, `check:test-roster`, `check:i18n`, `check:state-registry`,
-the skill surface and, for GUI changes, the GUI lint, followed on `ci`-scoped runs by the JS semantics
-corpus and nine fast repo-wide `tests/`-scanning guards (`test-layout`, `file-size-ratchet`,
-`fixture-dir-uniqueness`, `ci-windows-test-set`, `ci-affected-tests`, `cold-spawn-warmup`,
-`test-home-guard`, `repo-hygiene`, `structure-ssot`). Privacy and
-structure run on every pull request regardless of paths; on a pull request the roster is compared with the
-base commit. `gates` has what needs minutes: release tooling, the full GUI build (`tsc -b && vite build`),
-the storage-policy and api-usage tests, each in a Bun process and with a limit of its own, and last the GUI
-tests (Stage 1 affected subset via `scripts/ci/affected-gui-tests.ts`; full `gui/tests` suite on Stage 2
-`ci:train`/`ci:full` and Stage 3 manual dispatches). Test shards use `gui`'s `build:bundle` (`vite build`)
-since `gates` already runs `tsc -b`. `tests/ci-workflows/ci-static-job.test.ts` and
-`tests/ci-workflows/ci-fast-stage1.test.ts` pin both.
+`static` has the checks that need seconds: on pull requests it first extracts `scripts/check-baseline-tamper.ts`
+(with `scripts/lib/repo-snapshot.ts` and `scripts/git-repository-env.ts`) from the trusted base commit (`HEAD^1`)
+via `git archive` and verifies proposed baselines as data, then executes Track A (typechecks) and Track B
+(scanners/linters) concurrently via `scripts/ci/run-static-checks.ts` without short-circuiting. Privacy,
+structure, `scripts/file-size-ratchet.ts`, `check:lint`, `check:function-budgets`, `check:ratchets`,
+`check:source-oracles`, `check:test-quality`, `check:vague-modules`, and `check:unused-exports` run
+unconditionally on every pull request and dispatch regardless of `filters.ci`, alongside PR-diff
+`check:baseline-tamper` and `check:comments` (`HEAD^1`, including stacked PRs, hashed into `slice-reuse.mjs`).
+`ci`-scoped runs add type checking, `check:arch`, `check:test-roster`, `check:i18n`, `check:state-registry`,
+the skill surface, GUI lint on GUI changes, the JS semantics corpus, and nine fast repo-wide `tests/`-scanning
+guards (`test-layout`, `file-size-ratchet`, `fixture-dir-uniqueness`, `ci-windows-test-set`, `ci-affected-tests`,
+`cold-spawn-warmup`, `test-home-guard`, `repo-hygiene`, `structure-ssot`). `gates` has what needs minutes:
+all `.github/scripts/*.test.cjs` and Pages deployment contract suites, the full GUI build (`tsc -b && vite build`),
+the storage-policy and api-usage tests, each in a Bun process and with a limit of its own, GUI tests (Stage 1
+affected subset via `scripts/ci/affected-gui-tests.ts`; full `gui/tests` suite on Stage 2 `ci:train`/`ci:full`
+and Stage 3 manual dispatches), and a hard PR-only scoped React Doctor check on GUI changes using
+`gui/doctor.config.json`. Test shards use `gui`'s `build:bundle` (`vite build`) since `gates` already runs
+`tsc -b`. `tests/ci-workflows/ci-static-job.test.ts` and `tests/ci-workflows/ci-fast-stage1.test.ts` pin both.
 
 Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
 `scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for and verifies

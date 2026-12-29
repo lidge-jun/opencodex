@@ -1,6 +1,6 @@
-export interface TrayProxyLive { port: number }
+interface TrayProxyLive { port: number }
 
-export interface TrayProxyServiceState {
+interface TrayProxyServiceState {
   installed: boolean;
   startable: boolean;
   summary: string;
@@ -59,7 +59,7 @@ export function restartStartOutcome(
   };
 }
 
-export interface ProxyRestartDiscoveryIo {
+interface ProxyRestartDiscoveryIo {
   findLive: () => Promise<ProxyRestartLive | null>;
   waitBetweenChecks?: () => Promise<void>;
   expired?: () => boolean;

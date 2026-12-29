@@ -1,20 +1,12 @@
-/**
- * Open Design Cloud account quota probe: one control key, many workspaces; each workspace's billing
- * preflight contributes `customWindows` to one account report. Protocol: nexu-io/open-design@84b2d94
- * daemon (`vela-billing.ts`, `vela-wallet.ts`); no published reference, so reports keep
- * `reverseEngineered: true`. `resetMode` stays `anchored_recurring`: resetsAt passes through untouched.
- */
 import type { ProviderQuota, ProviderQuotaWindow } from "../quota-types";
 import { TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
 import { OPENDESIGN_CONTROL_API_URL, listOpenDesignWorkspaces, type OpenDesignDeviceDeps } from "../../oauth/opendesign";
 
-/** The control key is a `vela_ctrl_…` secret; only its shape is asserted, never its value. */
 const CONTROL_KEY_SHAPE = /^vela_ctrl_[A-Za-z0-9_-]{16,}$/;
 
 const REQUEST_TIMEOUT_MS = 8_000;
 const MAX_WORKSPACES = 25;
 const MAX_WINDOWS_PER_WORKSPACE = 4;
-/** Billing preflight reads are advisory budget snapshots, never spend authority. */
 const WINDOW_LABELS: Record<number, string> = {
   18_000: "5-hour",
   604_800: "weekly",
@@ -43,7 +35,6 @@ function record(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-/** Credits arrive as digit strings ("1234"); the daemon asserts the same regex. */
 function credits(value: unknown): number | undefined {
   const raw = text(value);
   if (!raw || !/^\d+$/.test(raw)) return undefined;
@@ -68,12 +59,6 @@ type WorkspacePreflightResult =
   | { kind: "credential-failure" }
   | { kind: "no-evidence" };
 
-/**
- * One workspace's billing preflight. A 401 here is credential-level (the control key expired or
- * was revoked) and propagates as terminal; a 403 `workspace_forbidden` is workspace-scoped — seen
- * when a profile user id is used as a workspace id — and skips only that workspace. Anything else
- * (5xx, transport, malformed) is "no evidence" for this workspace.
- */
 async function fetchWorkspacePreflight(
   controlKey: string,
   workspaceId: string,
@@ -108,8 +93,6 @@ async function fetchWorkspacePreflight(
     return { kind: "no-evidence" };
   }
   if (!payload) return { kind: "no-evidence" };
-  // The daemon validates against the response's wrapper; the raw route returns the
-  // preflight object itself (contracts WorkspaceBillingPreflightResponse unwraps it).
   const preflight = record(payload.preflight) ?? payload;
   const plan = record(preflight.codingPlan);
   const rawWindows = Array.isArray(plan?.windows) ? plan.windows : [];
@@ -132,12 +115,6 @@ async function fetchWorkspacePreflight(
   return { kind: "windows", customWindows: windows };
 }
 
-/**
- * Fetch the account's quota: every workspace, every coding-plan window, ONE report.
- * The provider quota cache holds one row per provider (`byProvider`, `quotaCache.set`), so a
- * second `opendesign` report would overwrite the first and routing would rank on whichever
- * workspace landed last; windows therefore ride as `customWindows` labeled per workspace.
- */
 export async function fetchOpenDesignAccountQuota(
   provider: string,
   controlKey: string,
@@ -149,8 +126,6 @@ export async function fetchOpenDesignAccountQuota(
   try {
     workspaces = await listOpenDesignWorkspaces(controlKey, deps, signal);
   } catch (error) {
-    // `listOpenDesignWorkspaces` throws OpenDesignDeviceLoginError with a status; 401/403
-    // is the credential, every other failure is no evidence.
     if (error && typeof error === "object" && "status" in error
       && ((error as { status?: unknown }).status === 401 || (error as { status?: unknown }).status === 403)) {
       return TERMINAL_QUOTA_FAILURE;

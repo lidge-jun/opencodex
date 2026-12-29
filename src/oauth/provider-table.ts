@@ -85,8 +85,6 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     defaultRefreshPolicy: "disabled",
   }),
   "opendesign": () => ({
-    // Static control key from device authorization: no refresh token exists, so the
-    // shared refresh path is disabled the same way Command Code's is.
     login: (ctrl, _opts, _providerConfig) => loginOpenDesign(ctrl),
     refresh: async () => { throw new Error("Open Design control key does not refresh; log in again"); },
     providerConfig: oauthConfig("opendesign"),

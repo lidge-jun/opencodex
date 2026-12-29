@@ -1,11 +1,11 @@
 import { isIP } from "node:net";
 import { z } from "zod";
 
-export const DASHBOARD_TRUSTED_PROXY_HEADERS = ["x-forwarded-host", "x-forwarded-proto"] as const;
-export type DashboardTrustedProxyHeader = typeof DASHBOARD_TRUSTED_PROXY_HEADERS[number];
-export const MAX_DASHBOARD_PROXY_ADDRESSES = 16;
+const DASHBOARD_TRUSTED_PROXY_HEADERS = ["x-forwarded-host", "x-forwarded-proto"] as const;
+type DashboardTrustedProxyHeader = typeof DASHBOARD_TRUSTED_PROXY_HEADERS[number];
+const MAX_DASHBOARD_PROXY_ADDRESSES = 16;
 
-export interface DashboardTrustedProxySettings {
+interface DashboardTrustedProxySettings {
   /** Canonical `https://host[:port]` origin the browser uses. */
   origin: string;
   /** The origin's host as `URL.host` spells it (lowercase, default port removed). */

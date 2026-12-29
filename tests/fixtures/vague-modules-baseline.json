@@ -30,14 +30,12 @@
     "src/adapters/kiro.ts",
     "src/adapters/openai-responses.ts",
     "src/bridge.ts",
-    "src/cli/loopback-family.ts",
     "src/codex/catalog.ts",
     "src/codex/catalog/provider-fetch.ts",
     "src/codex/catalog/sync.ts",
     "src/codex/pool-rotation.ts",
     "src/server/management/route-handlers.ts",
     "src/service.ts",
-    "src/storage/cleanup.ts",
     "src/types.ts",
     "src/update/sync-update-mutex.ts"
   ]

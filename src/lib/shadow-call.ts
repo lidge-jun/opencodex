@@ -1,9 +1,9 @@
 export const DEFAULT_SHADOW_SOURCE_MODELS = ["gpt-6-luna", "gpt-5.6-luna"] as const;
 
 /** How the dashboard explains a selectable shadow source. */
-export type ShadowCallSourceRole = "helper" | "memory" | "legacy" | "custom";
+type ShadowCallSourceRole = "helper" | "memory" | "legacy" | "custom";
 
-export interface ShadowCallSourceOption {
+interface ShadowCallSourceOption {
   id: string;
   role: ShadowCallSourceRole;
   defaultIntercepted: boolean;
@@ -11,7 +11,7 @@ export interface ShadowCallSourceOption {
 
 // Every source the dashboard offers as an individual toggle. The runtime owns this list so the GUI
 // cannot drift from the prefixes the request path matches.
-export const SHADOW_SOURCE_MODEL_OPTIONS: readonly ShadowCallSourceOption[] = [
+const SHADOW_SOURCE_MODEL_OPTIONS: readonly ShadowCallSourceOption[] = [
   { id: "gpt-6-luna", role: "helper", defaultIntercepted: true },
   { id: "gpt-5.6-luna", role: "helper", defaultIntercepted: true },
   { id: "gpt-6.1-terra", role: "memory", defaultIntercepted: false },
@@ -84,7 +84,7 @@ export function shadowSourceModelPrefix(modelId: string, configured?: unknown): 
   return shadowSourceModels(configured).find(prefix => modelId.startsWith(prefix));
 }
 
-export interface ShadowCallModelIdentity {
+interface ShadowCallModelIdentity {
   providerName: string;
   modelId: string;
 }
