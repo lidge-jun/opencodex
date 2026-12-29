@@ -10443,6 +10443,7 @@
 1	rollout history preserves a multiline UTF-8 prior turn separately from the current action
 1	rollover uses current personal-plan evidence and still requires matching upstream usage
 1	rolls back unexpected foreign-key changes even when no session uses the provider
+1	root lint rejects debugger statements while isolating dashboard and generated sources
 1	root model edits revoke context but unrelated preference and object order do not
 1	root-only real foreign-owner directory and record are refused
 1	root/provider/per-model overrides keep precedence without stamping the reviewer
@@ -36223,6 +36224,11 @@
 1	check and apply always carry --json and the Home's version, run the gated script on POSIX only, and name no URL
 1	every Desktop hint fits the job document's 256-character strings
 1	the check needs a run whose document exit code is the process exit code
+# comment discipline
+1	checks new-side coordinates across commits, renames, index and working files
+1	only a real comment can document an exemption
+1	permits documented reasoning, license headers, linked work and plain JS type documentation
+1	rejects newly added low-value comments of every kind
 # commit fallback: untrusted-input and carry hardening
 1	a non-hex sha is dropped rather than rendered
 1	a unit separator in subject OR author cannot forge a field boundary
@@ -41397,6 +41403,18 @@
 1	explains the missing Windows drive and expands tilde with the selected platform
 6	preserves a Windows drive or UNC-qualified path %s
 7	refuses Windows current-drive/cwd-dependent path %s on every CI host
+# function budgets
+1	accepts both limits and rejects one extra code line or decision
+1	assigns decisions to their own scope and separates methods, callback arguments and arrows
+1	counts code inside braces, preserves literals and ignores only comment and blank lines
+1	counts inheritance through exported variable aliases
+1	follows class expressions, aliases and re-exports across files and rejects cycles
+1	keeps callback caps attached to their bindings when another call is inserted
+1	never trades one frozen metric for the other and never seeds new excess
+1	rejects edited or committed cap increases and new entries even when source counts agree
+1	repository caps match all outstanding debt
+1	resolves an exported class alias independently of a private class with the same name
+1	updates atomically and refuses mixed growth, new debt or invalid input
 # gajae
 1	emits only schema-known fields, because unknown ones fail validation
 1	exports a declared effort ladder as GJC reasoning metadata
