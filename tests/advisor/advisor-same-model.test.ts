@@ -14,7 +14,7 @@ import {
 } from "../../src/advisor/settings";
 import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
 import { aliasForNative, aliasForRoute, legacyAliasForRoute } from "../../src/claude/alias";
-import { buildDesktop3pRegistry, desktop3pAlias } from "../../src/claude/desktop-3p";
+import { buildDesktop3pRegistry, desktop3pAlias, legacyDesktop3pAlias } from "../../src/claude/desktop-3p";
 import { resolveAdvisorModelForReportedWorker } from "../../src/server/advisor-destination";
 import { handleAdvisorCommand } from "../../src/cli/advisor";
 import { parseRequest } from "../../src/responses/parser";
@@ -314,21 +314,28 @@ describe("a worker that only reports its model, through MCP or the CLI", () => {
     expect(ask("claude-opus-5-5", "custom/claude-opus-5-5").model).toBe("gpt-6-astra");
   });
 
-  test("the names this proxy generates for Claude clients count as the model they stand for", () => {
+  test.each([
+    ["with the list of Desktop names", true],
+    ["while that list is missing", false],
+  ])("the names this proxy generates for Claude clients count as the model they stand for, %s", (_name, listed) => {
     const cfg = config({});
     const custom = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["claude-opus-5-5", "vendor/large~1"], modelAliases: { "claude-opus-5-5": "quick" } };
     cfg.providers = { ...routes, custom } as unknown as OcxConfig["providers"];
     const asked = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, cfg, { model, fallbackModel: "other/expert" }).model;
-    buildDesktop3pRegistry(["gpt-6-astra"], [{ provider: "custom", id: "claude-opus-5-5" }]);
+    if (listed) buildDesktop3pRegistry(["gpt-6-astra"], [{ provider: "custom", id: "claude-opus-5-5" }]);
+    else buildDesktop3pRegistry([], []);
     try {
       for (const [model, names] of [
-        ["custom/claude-opus-5-5", ["custom/claude-opus-5-5", "custom/quick", aliasForRoute("custom", "claude-opus-5-5"), legacyAliasForRoute("custom", "claude-opus-5-5"), desktop3pAlias("custom", "claude-opus-5-5")]],
+        ["custom/claude-opus-5-5", ["custom/claude-opus-5-5", "custom/quick", aliasForRoute("custom", "claude-opus-5-5"), legacyAliasForRoute("custom", "claude-opus-5-5"), desktop3pAlias("custom", "claude-opus-5-5"), legacyDesktop3pAlias("custom", "claude-opus-5-5")]],
         ["custom/vendor/large~1", ["custom/vendor/large~1", aliasForRoute("custom", "vendor/large~1")]],
         ["gpt-6-astra", ["gpt-6-astra", aliasForNative("gpt-6-astra"), desktop3pAlias("native", "gpt-6-astra")]],
       ] as const) {
         for (const name of names) {
-          expect([name, asked(name!, model)]).toEqual([name, "other/expert"]);
-          expect([name, asked(`${name}[1m]`, model)]).toEqual([name, "other/expert"]);
+          for (const variant of ["", "--fast", "--persistent"]) for (const mark of ["", "[1m]"]) {
+            const reported = `${name}${variant}${mark}`;
+            expect([reported, asked(reported, model)]).toEqual([reported, "other/expert"]);
+          }
+          expect([name, asked(name!, `${model}--fast`)]).toEqual([name, "other/expert"]);
           // It stands for that model only.
           expect([name, asked(name!, "custom/different")]).toEqual([name, "custom/different"]);
         }
