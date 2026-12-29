@@ -95,7 +95,6 @@ describe("ocx config display redaction", () => {
       // Credentialed URL: userinfo stripped, host/port kept for diagnostics.
       expect(shown.openai.proxy).toBe("http://egress.test:3128/");
       expect(show.stdout).not.toContain("route_user");
-      // "direct" and credential-less URLs carry no secret and stay readable.
       expect(shown.blsc.proxy).toBe("direct");
       expect(shown.nocreds.proxy).toBe("http://127.0.0.1:7890");
 
@@ -130,15 +129,12 @@ describe("ocx config display redaction", () => {
       const hub = runCli(["config", "set", "hub", '{"managementPublicOrigin":"https://hub.test"}'], { OPENCODEX_HOME: dir });
       expect(hub.status).toBe(0);
       expect(hub.stdout).toContain("restart");
-      // The nested paths take the same note (#8495 review): the management listener and its origin
-      // are created when the hub starts.
       const origin = runCli(["config", "set", "hub.managementPublicOrigin", '"https://hub2.test"'], { OPENCODEX_HOME: dir });
       expect(origin.status).toBe(0);
       expect(origin.stdout).toContain("restart");
       const ingress = runCli(["config", "set", "hub.managementIngress", '{"enabled":false}'], { OPENCODEX_HOME: dir });
       expect(ingress.status).toBe(0);
       expect(ingress.stdout).toContain("restart");
-      // #8082: the Codex login route reads the running config, so the login policy needs a restart too.
       for (const args of [["set", "codexAuthMethod", '"device-only"'], ["unset", "codexAuthMethod"]]) {
         const login = runCli(["config", ...args], { OPENCODEX_HOME: dir });
         expect(login.status).toBe(0);
@@ -347,7 +343,6 @@ test.each(["set", "normalized set", "import"])("config %s cannot enter plaintext
     expect(runCli(["config", "set", "port", "10123", "--json"], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).port).toBe(10123);
 
-    // Leaving the mode never needs consent and never rewrites the independent legacy flag.
     expect(runCli(["config", "unset", "multiAgentMode", "--json"], { OPENCODEX_HOME: dir }).status).toBe(0);
     const exited = JSON.parse(readFileSync(configPath, "utf8"));
     expect(exited.multiAgentMode).toBeUndefined();

@@ -278,7 +278,6 @@ describe("saving", () => {
     renameSync(directory + ".away", directory);
     if (result.kind === "exchanged") await result.durable;
     expect(readCredentialRecord(OLD)).toMatchObject({ record: { state: "rotated", next: { refresh, access: "at-b", partial: false, unverified: true } } });
-    // A token that the provider kept is still valid. Only its record holds it back.
     expect([stores.get("a")!.access, isCredentialGrantRetired(OLD)]).toEqual(["at-a", refresh === "rt-b"]);
   });
   test("a new token that only this process has is kept while a login cannot be read, until its record is written", async () => {

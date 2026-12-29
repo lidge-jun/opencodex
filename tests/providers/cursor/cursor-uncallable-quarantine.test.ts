@@ -6,9 +6,6 @@ import {
 } from "../../../src/adapters/cursor/discovery";
 
 describe("cursor uncallable-model quarantine (devlog 260826 060)", () => {
-  // Umbrella merge (devlog 260828): the base row RETURNED to the seed because
-  // its umbrella defaults to the healthy THINKING variant; the quarantined
-  // regular wire id is still never sent for the bare slug (resolver-level).
   test("static seed carries claude-opus-5 under its thinking umbrella", () => {
     expect(CURSOR_STATIC_MODELS.some(model => model.id === "claude-opus-5")).toBe(true);
   });
@@ -20,7 +17,6 @@ describe("cursor uncallable-model quarantine (devlog 260826 060)", () => {
   test("the quarantined REGULAR variant is never sent for the bare slug (resolver-level quarantine)", async () => {
     const { resolveCursorSelection, CURSOR_CAPABILITIES } = await import("../../../src/adapters/cursor/catalog");
     expect(CURSOR_CAPABILITIES["claude-opus-5"]!.variants.regular?.quarantined).toBe(true);
-    // The bare slug routes the healthy thinking family, never claude-opus-5-<effort>.
     expect(resolveCursorSelection("claude-opus-5", "high").wireId).toBe("claude-opus-5-thinking-high");
   });
 

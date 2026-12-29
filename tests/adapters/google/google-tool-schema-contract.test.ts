@@ -838,7 +838,6 @@ describe("Google tool-schema loss report", () => {
         returnRawErrors: true,
       }, { toolSchemaPolicy: "reject-lossy" });
       expect(response.status).toBe(400);
-      // The returned body is the original upstream 400 payload, not a replacement.
       expect(await response.json()).toEqual({
         error: { code: 400, status: "INVALID_ARGUMENT", message: rawError },
       });

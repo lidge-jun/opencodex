@@ -127,7 +127,6 @@ describe("write-gate evidence is NOT pre-filtered (review F1 regression)", () =>
     ];
     const cfg = config({ providers: { openai: forward, claude: anthropicOAuth } });
     const candidates = await visionCandidateRows(cfg);
-    // The evidence row must survive into the candidates list...
     expect(candidates.map(c => c.id)).toContain("row-proven-blind");
     // ...so the gate can prove blindness from it (neither vendor table knows this id).
     expect(visionDescriberIsProvablyBlind(cfg, "row-proven-blind", candidates, undefined)).toBe(true);

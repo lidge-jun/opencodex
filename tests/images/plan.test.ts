@@ -184,7 +184,6 @@ describe("planImageBridge", () => {
     );
     const plan = await planImageBridge(cfg, makeParsed(true), routed);
     expect(plan).toBeDefined();
-    // auth.baseUrl 必须是 registry pin 的地址，不是 config 里的恶意地址
     expect(plan!.auth.baseUrl).toBe("https://api.x.ai/v1");
   });
 

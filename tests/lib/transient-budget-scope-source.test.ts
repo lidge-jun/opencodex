@@ -37,16 +37,6 @@ const recordingObserver = (): RequestSendObserver & { readonly charges: number; 
   };
 };
 
-/**
- * `transientRetryOn5xx.attempts` is one request-wide total-send budget, not a per-leg
- * allowance. The historical failure gave a continuation or combo child a fresh allowance,
- * so several individually bounded retry helpers multiplied into an unbounded request.
- *
- * These cases drive the `src/lib` boundary directly: separate helper invocations report their
- * physical sends into one request ledger, and a derived child shares that exact ledger. The
- * observer is the durable-spend boundary, so its event count independently proves that one
- * physical send produced one charge.
- */
 describe("transient send accounting stays request-scoped", () => {
   test("separate retry legs and a derived child consume one shared allowance", async () => {
     const observer = recordingObserver();

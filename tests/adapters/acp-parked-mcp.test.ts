@@ -243,7 +243,6 @@ describe("parked tool calls", () => {
     expect(first.bridge!.answer(new Map([[callId, { content: [{ type: "text", text: "twice" }] }]])))
       .toEqual({ ok: false, callId, reason: "already_answered" });
     expect(first.parked!.state()).toBe("resumed");
-    // The same client request again finds nothing to deliver to and does not disturb the first.
     expect(d.pool().pinnedAccount({ owner, parsed: next })).toBeUndefined();
     const repeated = await d.request(owner, next, { signal: AbortSignal.abort() });
     expect(repeated.resumption).toBeUndefined();

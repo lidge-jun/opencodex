@@ -236,8 +236,6 @@ describe("muse device poll", () => {
     expect(h.calls.token).toBe(1);
   });
 
-  // W4 and W3 together: the last seconds of a grant must still be polled, and a token
-  // the server issued in that window must not be thrown away by a local clock.
   test("polls once more inside the final seconds and accepts a late token", async () => {
     const h = harness({
       auth: { body: { ...AUTH_OK, expires_in: 3 } },

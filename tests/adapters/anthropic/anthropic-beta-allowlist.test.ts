@@ -1,8 +1,3 @@
-/**
- * The caller `anthropic-beta` allowlist of the managed native Messages lane (PF-10,
- * src/adapters/anthropic/beta-allowlist.ts) and how the builder applies it: per provider class,
- * unknown values dropped, allowlisted values re-spelled from the list, proxy-owned betas kept.
- */
 import { describe, expect, test } from "bun:test";
 import { ANTHROPIC_OAUTH_BETA } from "../../../src/oauth/anthropic";
 import {
@@ -177,7 +172,6 @@ describe("context management (#7042)", () => {
     expect((native.wireBody.tools as Array<{ name: string }>)[0]!.name).toBe("lookup");
     expect(native.wireBody.context_management).toBe(managed.context_management);
     expect(native.oauthToolNames?.size ?? 0).toBe(0);
-    // The caller's body is never mutated.
     expect(managed.context_management.edits[0]!.exclude_tools).toEqual(["lookup", "web_search", "undeclared"]);
     const key = buildAnthropicMessagesPassthroughRequest(provider(), "claude-wire", managed, undefined,
       { callerAnthropicBeta: CONTEXT_MANAGEMENT_BETA, clientIdentity: observed });

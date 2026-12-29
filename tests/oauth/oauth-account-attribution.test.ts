@@ -338,12 +338,6 @@ describe("Responses per-account attribution for non-Codex OAuth", () => {
   });
 });
 
-/**
- * Criterion 3: the label has to survive attribution into `ocx usage`, which is a separate gate
- * from persistence. `accountLabelForAttribution` used to accept only Codex labels and fall back to
- * a provider-string guess that returns null for anything non-openai, so a stamped xai row was
- * dropped from the account table even once it was being written.
- */
 describe("usage attribution for non-Codex OAuth rows", () => {
   const NOW = Date.UTC(2026, 5, 28, 12, 0, 0);
 

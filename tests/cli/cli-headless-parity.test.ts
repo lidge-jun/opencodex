@@ -292,7 +292,6 @@ describe("ocx agent sidecar --list (#2188)", () => {
     try {
       const code = await handleAgentCommand(["sidecar", "web", "--list"], deps);
       expect(code).toBe(0);
-      // Read-only: exactly one GET of the settings route, never a PUT.
       expect(requests).toHaveLength(1);
       expect(requests[0]!.method).toBe("GET");
       expect(requests[0]!.path).toBe("/api/sidecar-settings");
@@ -525,9 +524,6 @@ afterEach(async () => {
 function fakeRuntime(responder?: (req: Request, body: unknown) => unknown) {
   const requests: Recorded[] = [];
   const server = Bun.serve({
-    // Bind the exact address the CLI dials (#7416). A wildcard bind lets another process on a
-    // loaded host bind 127.0.0.1 on the same port; it then receives this fake's requests, and a
-    // real proxy there answers the management call with 404.
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
@@ -605,17 +601,11 @@ describe("headless GUI parity CLI", () => {
       // `ocx connect antigravity|agy [status]` and `ocx disconnect antigravity|agy`.
       ["/api/gateway-clients", "ocx connect/disconnect antigravity|agy"],
       ["/api/codex-agent-roles", "ocx agent roles"],
-      // #2463: both read and write reach the CLI. `ocx alias list` reads /api/aliases,
-      // `ocx alias defaults` writes /api/default-aliases, and the per-provider writes sit
-      // under /api/providers/:name/alias, already covered by the /api/providers prefix.
       ["/api/aliases", "ocx alias"],
       ["/api/default-aliases", "ocx alias defaults"],
       ["/api/claude-intercept/start", "ocx claude intercept start"],
       // The overview card switches for Claude, Claude Desktop, Codex and Grok.
       ["/api/native-integrations", "ocx integration native"],
-      // #3417: the dashboard's native main login disclosure reads and writes the same
-      // routes as `ocx account main` — list/doctor, register, switch and recover — so the
-      // GUI surface adds no endpoint the headless CLI cannot already reach.
       ["/api/native-main-profiles", "ocx account main"],
       ["/api/debug", "ocx debug/observe"],
       ["/api/diagnostics", "ocx system"],
@@ -634,19 +624,12 @@ describe("headless GUI parity CLI", () => {
       ["/api/config", "ocx config"],
       ["/api/advisor", "ocx advisor"],
       ["/api/companion", "ocx companion"],
-      // The client machine plane. These are served by the connected client's own loopback
-      // listener rather than the hub, and each one mirrors a connect-family command:
-      // status/clients -> `ocx connect status`, sync -> `ocx sync`, shim -> the client
-      // integration commands, disconnect -> `ocx disconnect`. hub-relay is the fixed-target
-      // relay those same commands use to reach the hub, so it has no separate CLI verb of
-      // its own — it is the transport selected by `--management-transport relay`.
       ["/api/machine", "ocx connect/disconnect/sync"],
       // The prompt composer is a GUI-first surface: it reads Codex's own layer
       // inventory and writes one config key. There is no headless equivalent
       // today, and claiming one would be worse than saying so here.
       ["/api/codex-prompt", "(none — GUI prompt-layer surface; keys live in config.toml)"],
       ["/api/combo-suggestions", "(none — Combos suggestions require a dashboard session)"],
-      // The opt-in Session Inspector (#9681) is inspected interactively; its routes are gui-only in the registry.
       ["/api/session-inspector", "(none — Session Inspector captures are read in the dashboard)"],
       // Claude reset grants: reading is an owed CLI verb (deferred-verb in the route
       // registry) and spending is dashboard-session-only by design.
@@ -1546,8 +1529,6 @@ describe("headless GUI parity CLI", () => {
 
 
   test("config set applies onto the disk state, not a snapshot read before the lock (#1835)", async () => {
-    // The read used to happen outside the mutation lock, so a concurrent edit landing
-    // between it and the whole-snapshot save was silently reverted.
     const home = mkdtempSync(join(tmpdir(), "ocx-cli-set-race-"));
     const previous = process.env.OPENCODEX_HOME;
     process.env.OPENCODEX_HOME = home;

@@ -105,7 +105,6 @@ describe("grok coupon attempt reconciliation", () => {
     expect(res!.status).toBe(409);
     const body = await res!.json();
     expect(body.error.code).toBe("attempt_in_progress");
-    // No upstream calls at all — the in-flight window is checked first.
     expect(remainingSpy).not.toHaveBeenCalled();
     expect(redeemSpy).not.toHaveBeenCalled();
   });

@@ -1,14 +1,3 @@
-/**
- * `chatCompletionsPath` is the mirror of `responsesPath`: a relative send path for the
- * openai-chat wire.
- *
- * It exists because a per-model wire override swaps `provider.adapter` and leaves
- * `provider.baseUrl` alone (src/server/adapter-resolve.ts). An upstream that serves Chat
- * Completions and Responses under different prefixes therefore cannot be reached by the
- * adapter swap by itself. Z.AI is exactly that shape: `/api/v1/responses` and
- * `/api/coding/paas/v4/chat/completions` on one host and one key, with
- * `/api/v1/chat/completions` answering 403.
- */
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../../src/adapters/openai-chat";
 import { routeModel } from "../../../src/router";
@@ -47,7 +36,6 @@ describe("openai-chat send path override", () => {
       providers: { zai: { adapter: "openai-responses", baseUrl: "https://api.z.ai" } },
     };
     const routed = routeModel(config, "zai/glm-5.3").provider;
-    // Both paths are seeded from the registry onto the resolved provider.
     expect(routed.responsesPath).toBe("/api/v1/responses");
     expect(routed.chatCompletionsPath).toBe("/api/coding/paas/v4/chat/completions");
     // Opting a model back into Chat only swaps the adapter; the path field is what keeps

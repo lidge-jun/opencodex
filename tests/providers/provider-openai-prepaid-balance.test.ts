@@ -1,4 +1,3 @@
-/** OpenAI API prepaid balance (#10201): honest availability, organization identity, no provider bleed. */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { openAiPrepaidBalanceLine } from "../../src/cli/openai-prepaid-balance-line";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";

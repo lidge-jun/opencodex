@@ -3,8 +3,6 @@ import { buildClientConfig, kimiModelAlias, type ExportContext, type ExportModel
 import { serializeDocument } from "../../src/integrations/serialize";
 import type { OcxConfig } from "../../src/types";
 
-// #8095: the Kimi Code export dropped the declared effort ladder and default, so routed models
-// such as kimi/k3.1-pro offered no thinking-effort selection in Kimi Code.
 const base = { provider: "kimi", contextWindow: 1_048_576 };
 const MODELS: ExportModel[] = [
   { ...base, namespaced: "kimi/k3.1-pro", id: "k3.1-pro", displayName: "K3.1 Pro", inputModalities: ["text", "image"],

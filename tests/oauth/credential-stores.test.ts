@@ -241,7 +241,6 @@ describe("locks for older versions", () => {
     await exchangeCredential({ policy, refreshToken: "rt-a", stores: credentialStores(), select: rows => rows.filter(row => row.provider === "xai"),
       send: async () => { held = paths.map(path => existsSync(path)); return next(); } });
     expect(held).toEqual([true, true]);
-    // The first login has the new token. The second one still has the used one.
     expect([onDisk("xai").paused, onDisk("grok-legacy-oauth").paused]).toEqual([undefined, true]);
     expect(paths.map(path => existsSync(path))).toEqual([false, false]);
   });

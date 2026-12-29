@@ -142,13 +142,6 @@ describe("send totals agree across surfaces", () => {
       status: 500, durationMs: 100, usageStatus: "unreported", failureCause: cause } as PersistedUsageEntry;
     expect(normalizeUsageEntryForTest(entry).failureCause).toBeUndefined();
   });
-  /**
-   * The budget charged four sends while the attempt rows account for three. Both numbers are
-   * real and they answer different questions, so the surfaces have to agree about WHICH one the
-   * send total is. An earlier draft returned max(sends, reserved) here, which is defensible on
-   * its own and made the dashboard say four while the exporter said three -- two defensible
-   * formulas are still two answers.
-   */
   const spend = { sends: 3, settled: 3, unresolved: 1, reserved: 4 };
 
   test("the reported total is the recorded one, with the unexplained part beside it", () => {
@@ -191,12 +184,6 @@ describe("send totals agree across surfaces", () => {
 });
 
 describe("the dashboard reaches only browser-safe contract modules", () => {
-  /**
-   * A type-only import still pulls the imported file's whole import graph into the dashboard's
-   * TypeScript project, and that project sets `erasableSyntaxOnly`. Importing these names from
-   * `src/usage/log.ts` dragged `node:fs`, `node:crypto` and the config barrel into the browser
-   * build, where a parameter property fails to compile. The page must reach the leaf instead.
-   */
   test("it imports the vocabulary from the contract leaf, not the ledger module", () => {
     const page = readFileSync(repoPath("gui", "src", "pages", "Logs.tsx"), "utf8");
     expect(page).toContain("src/usage/telemetry-contract");
@@ -282,12 +269,6 @@ describe("the exporter stays bounded", () => {
 });
 
 describe("the failure cause is derived once and reported everywhere", () => {
-  /**
-   * The recorder derives the cause; the exporter counts the value it was handed. Two derivations
-   * of one answer is the disagreement this batch exists to remove, so this asserts the exporter
-   * has no opinion of its own -- a fact carrying a cause the status alone would classify
-   * differently is still counted under the cause it was given.
-   */
   test("the exporter counts the recorder's cause rather than re-deriving one", () => {
     for (const cause of REQUEST_METRICS_FAILURE_CAUSES) {
       const metrics = createRequestMetricsOwner(1);

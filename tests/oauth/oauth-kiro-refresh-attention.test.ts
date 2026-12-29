@@ -71,7 +71,6 @@ function assertAttention(): void {
   expect(getLoginStatus("kiro").loggedIn).toBe(false);
   expect(getLoginStatus("kiro").accounts?.[0]?.needsReauth).toBe(true);
   expect(getLoginStatus("kiro").accounts?.[0]?.needsReauthReason).toBeUndefined();
-  // Status attention must never quarantine the credential from internal refresh.
   expect(getAccountSet("kiro")!.accounts[0]!.needsReauth).toBeUndefined();
 }
 

@@ -3,14 +3,6 @@ import { handleObserveCommand } from "../../src/cli/observe";
 import { queryRequestLogs } from "../../src/server/request-log-filter";
 import { log } from "../helpers/request-log-entry";
 
-/**
- * #4057: `ocx logs` gained an `--account` filter so an operator running several accounts behind
- * one provider can ask "which requests did this account serve?" without grepping usage.jsonl.
- *
- * The filter is applied SERVER-side, so these tests assert the query string rather than the rows:
- * filtering client-side after the row cap would silently hide older matches, and a test that only
- * checked the printed output would pass either way.
- */
 describe("ocx logs --account", () => {
   function capture(): { lines: string[]; restore: () => void } {
     const lines: string[] = [];
@@ -102,7 +94,6 @@ describe("ocx logs --account", () => {
     expect(captured.lines).toHaveLength(3);
     expect(captured.lines[0]).toContain("1136ms  via=ModelRun");
     expect(captured.lines[1]).not.toContain("via=");
-    // A value that could forge a second record in a line-oriented viewer is never printed.
     expect(captured.lines[2]).not.toContain("via=");
   });
 });

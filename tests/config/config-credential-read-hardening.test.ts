@@ -19,8 +19,6 @@ async function nextGeneration(inventory: Inventory, previous: string, deadlineMs
   return undefined;
 }
 
-// #9477: re-applying an unchanged mode still bumps ctime and emits a watch event, so a read path
-// that hardens unconditionally made the credential observer reconcile (and re-scan) on every read.
 describe.skipIf(process.platform === "win32")("read-path credential hardening", () => {
   test("repeated reads of private files at their intended modes do not advance the local credential generation", async () => {
     await withLocalCredentialFixture(async f => {
@@ -41,8 +39,6 @@ describe.skipIf(process.platform === "win32")("read-path credential hardening", 
       const after = await f.inventory.collectLocalCredentials();
       expect(after?.generation).toBeString();
       expect(after?.generation).toBe(before?.generation);
-      // Control: the same-mode chmod the read path used to perform does wake the observer here,
-      // so the unchanged generation above is not an artifact of a watcher that never fires.
       chmodSync(accounts, 0o600);
       expect(await nextGeneration(f.inventory, after!.generation)).toBeString();
     });

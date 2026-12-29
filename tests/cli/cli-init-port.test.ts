@@ -92,7 +92,6 @@ describe("setup port validation", () => {
     expect(run.config).toBeUndefined();
   }, 30_000);
 
-  // Windows process.kill does not deliver a POSIX SIGINT to readline.
   test.skipIf(process.platform === "win32")("SIGINT at the repeated port prompt cancels without saving", async () => {
     const run = await runWizard([...BEFORE_PORT, [PORT_PROMPT, "0"], [PORT_PROMPT, "<SIGINT>"]]);
     expect(run).toMatchObject({ answered: 8, exitCode: 130 });

@@ -26,9 +26,6 @@ function parsedFor(modelId: string, reasoning?: string): OcxParsedRequest {
 }
 
 describe("cursor ultra (-1m / Max Mode) toggle (devlog 260826 070)", () => {
-  // Umbrella merge (devlog 260828_cursor_umbrella_catalog): the synthetic
-  // kimi-k3-1m picker row folded into the kimi-k3 base row (1M context,
-  // maxModeVerified). The alias stays routable; the separate row is gone.
   test("kimi-k3 base row carries the 1M context; the synthetic -1m row is folded in", () => {
     const row = CURSOR_STATIC_MODELS.find(model => model.id === "kimi-k3");
     expect(row).toBeDefined();

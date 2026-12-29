@@ -38,7 +38,6 @@ describe("Command Code Claude wire pin validation", () => {
     expect(modelAdapterRecordConfigError(
       { "claude-opus-5-5": "openai-chat" }, "modelAdapters", "commandcode", custom,
     )).toBeNull();
-    // A trailing slash or host case on the canonical endpoint is still the same destination.
     expect(isWirePinnedModel("commandcode", "claude-opus-5-5", { baseUrl: "https://API.commandcode.ai/provider/v1/" })).toBe(true);
     // Without a provider to check, only exact pins apply.
     expect(isWirePinnedModel("commandcode", "claude-opus-5-5")).toBe(false);

@@ -619,7 +619,6 @@ describe("#2557 a failed probe is not an absent app", () => {
     })));
     expect(result.reason).toBe("process_probe_failed");
     expect(result.attempted).toBe(false);
-    // Fail closed: nothing was terminated and nothing was relaunched on unreadable evidence.
     expect(result.stopped).toEqual([]);
     expect(result.relaunch).toBe("skipped");
   });
@@ -792,10 +791,6 @@ describe("the cli-update selection gate covers the whole restart ladder", () => 
   });
 
   test("a lock-acquisition throw still releases the process-wide selection gate", () => {
-    // Regression for the gate-then-lock ordering: the lock's own mkdir/write
-    // can throw, and before the fix that throw sat outside the try/finally and
-    // left the shared gate held for the rest of the process. A lock path whose
-    // parent is a regular file makes that acquisition throw deterministically.
     const dir = mkdtempSync(join(tmpdir(), "ocx-desktop-restart-gate-"));
     try {
       const blocker = join(dir, "not-a-directory");
@@ -808,7 +803,6 @@ describe("the cli-update selection gate covers the whole restart ladder", () => 
       });
       io.lock = { lockPath: join(blocker, "lock") };
       expect(() => withTrustedExes(() => restartCodexDesktopApp(io))).toThrow();
-      // No discovery/quit/relaunch ran, and the gate is free again.
       expect(calls).toHaveLength(0);
       const parent = beginCodexCliSelectionParentWrite();
       try { expect(parent.entered).toBe(true); }

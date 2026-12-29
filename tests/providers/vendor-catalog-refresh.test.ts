@@ -13,7 +13,6 @@ describe("Google Gemini API preset (ai.google.dev models, deprecations and prici
   const google = getProviderRegistryEntry("google")!;
 
   test("defaults to the replacement Google names for the retired 3.5 Flash endpoint", () => {
-    // gemini-3.5-flash is no longer offered in AI Studio; its endpoint routes to gemini-3.6-flash.
     expect(google.defaultModel).toBe("gemini-3.6-flash");
   });
 
@@ -32,7 +31,6 @@ describe("Google Gemini API preset (ai.google.dev models, deprecations and prici
     expect(google.modelDefaultReasoningEfforts?.["gemini-helium"]).toBe("high");
     expect(google.models).not.toContain("gemini-3.5-flash");
     expect(google.models).not.toContain("gemini-3.7-flash");
-    // Saved selections of the redirected ids keep their metadata.
     expect(google.modelContextWindows?.["gemini-3.5-flash"]).toBeDefined();
     expect(google.modelContextWindows?.["gemini-3.7-flash"]).toBeDefined();
   });
@@ -113,7 +111,6 @@ describe("GLM-5.4 on the Z.ai / BigModel Coding Plan (docs.z.ai glm-5.4 + devpac
     for (const model of ids) {
       expect(row.models).toContain(model);
       expect(row.modelContextWindows?.[model]).toBe(context);
-      // Upstream input modality: video / image / text / file. Never through the vision sidecar.
       expect(row.modelInputModalities?.[model]).toEqual(["text", "image"]);
       expect(row.noVisionModels ?? []).not.toContain(model);
       expect(row.modelReasoningEfforts?.[model]).toEqual(["low", "high", "max"]);
@@ -180,7 +177,6 @@ describe("DeepSeek first-party seed (api-docs.deepseek.com create-chat-completio
 describe("OpenRouter seed (openrouter.ai/api/v1/models, 2026-11-26)", () => {
   test("seeds only OpenAI slugs OpenRouter's public catalog lists", () => {
     const openrouter = getProviderRegistryEntry("openrouter")!;
-    // OpenAI documents bare gpt-5.6 as an alias of gpt-5.6-sol; OpenRouter lists only the tiers.
     expect(openrouter.models).not.toContain("openai/gpt-5.6");
     for (const id of ["openai/gpt-5.6-sol", "openai/gpt-5.6-terra", "openai/gpt-5.6-luna", "openai/gpt-6.2-sol", "openai/gpt-6.2-astra"]) {
       expect(openrouter.models).toContain(id);

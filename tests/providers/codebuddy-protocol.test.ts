@@ -371,7 +371,6 @@ describe("codebuddy stream-json event mapping", () => {
     expect(deltaAt(1, "{\"cmd\":\"a")).toEqual([]);
     expect(deltaAt(2, "{\"cmd\":\"b")).toEqual([]);
     expect(deltaAt(1, "\"}")).toEqual([]);
-    // A stop for a non-tool block must not close an open tool block.
     expect(feed({ type: "content_block_stop", index: 0 })).toEqual([]);
     expect(feed({ type: "content_block_stop", index: 2 })).toEqual([
       { type: "tool_call_start", id: "tu_b", name: "exec" },
@@ -476,8 +475,6 @@ describe("codebuddy stream-json event mapping", () => {
   });
 
   test("Anthropic cache-exclusive input becomes the inclusive OpenCodex input, so the turn keeps its cost", () => {
-    // Reported shape (carried from #6566): 12 fresh, 150,000 cache-read and 4,000 cache-write
-    // tokens used to surface as inputTokens 12, and normalizeCostTokens then returned null.
     const usage = usageFromResult({
       type: "result",
       usage: { input_tokens: 12, output_tokens: 30, cache_read_input_tokens: 150_000, cache_creation_input_tokens: 4_000 },
@@ -636,7 +633,6 @@ describe("codebuddy conversation input builder (Strategy C projection)", () => {
     });
 
     const lines = buildConversationInput(parsed).map(line => JSON.parse(line));
-    // Must ONLY emit legal user message frames; zero assistant replay frames!
     expect(lines).toHaveLength(1);
     expect(lines[0].type).toBe("user");
     expect(lines[0].message.role).toBe("user");

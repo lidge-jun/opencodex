@@ -72,7 +72,6 @@ for (const maxTurnBytes of [2, 3]) {
       expect(events).toEqual([]);
     } else {
       await consume();
-      // Malformed NDJSON retains the existing skip-and-complete behavior.
       expect(events).toEqual([{ type: "done", usage: undefined, stopReason: undefined }]);
     }
     expect(budget.snapshot()).toMatchObject({ currentBytes: 0, overflows: maxTurnBytes === 2 ? 1 : 0 });

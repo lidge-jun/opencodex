@@ -1,8 +1,3 @@
-/**
- * OCX-6: the Child's apply record. Its `appliedAt` is the time a different Home settings document
- * was applied; an idempotent re-apply keeps it, a write failure is reported, and the apply lock
- * keeps two applies from interleaving.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,7 +109,6 @@ describe("withdrawing a record that is about to change", () => {
     expect(withdrawChangingHomeCodexSettingsRecord(LINK_ID, document(true, "renamed"))).toBe(false);
     expect(readHomeCodexSettingsRecord(LINK_ID)?.appliedAt).toBe("2026-10-21T01:00:01.000Z");
     expect(withdrawChangingHomeCodexSettingsRecord(LINK_ID, document(false))).toBe(true);
-    // A failed injection or record write now reports no applied digest, never the old one.
     expect(readHomeCodexSettingsRecord(LINK_ID)).toBeNull();
   });
 });

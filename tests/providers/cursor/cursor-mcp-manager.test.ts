@@ -294,7 +294,6 @@ describe("Cursor MCP deps via native-exec dispatcher", () => {
       if (content?.content.case === "image") {
         expect(content.content.value.mimeType).toBe("image/png");
         expect(content.content.value.data.length).toBeGreaterThan(0);
-        // PNG magic bytes prove the base64 was decoded, not echoed as text.
         expect(Array.from(content.content.value.data.slice(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
       }
     }

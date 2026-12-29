@@ -415,7 +415,6 @@ test("a spent-quota hold stays spent across a restart, so a quota-only Combo can
   setKeyCooldown("p", "b", until, true, "sk-beta-0002");
   expect(store.flush()).toBe(true);
   restart(cfg);
-  // The predicate core-combo-failure uses: every enabled key refused with a spent quota.
   expect(["a", "b"].every(id => isKeyQuotaSpent("p", id))).toBe(true);
   expect(isKeyInCooldown("p", "a")).toBe(true);
 });

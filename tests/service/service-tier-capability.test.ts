@@ -1,11 +1,3 @@
-/**
- * `service_tier` is an OpenAI-only Responses parameter. Fast mode used to inject it
- * for EVERY Responses provider; now a provider-level `supportsServiceTier` capability
- * gates it after the final route is settled (tri-state): canonical OpenAI providers
- * keep the fast-mode behavior (`true`), DeepSeek/Volcengine strip it (`false`), and
- * unclassified custom Responses providers preserve caller-supplied values untouched without
- * ever receiving an injection (PR #860 family).
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { applyProviderConfigHints, buildCatalogEntries, gatherRoutedModels } from "../../src/codex/catalog";
 import { applyCatalogModelMetadata } from "../../src/codex/catalog/effort";
@@ -122,8 +114,6 @@ describe("xAI Fast capability follows the captured authentication transport", ()
       chatServiceTier: true,
     });
     expect(entry.supportsServiceTier).toBeUndefined();
-    // OAuth is classified per-model after the 2026-09-13 live probe
-    // (devlog/_fin/260913_xai_oauth_fast/020_probe-evidence.md), never provider-wide.
     expect(entry.chatServiceTier).toBe(true);
     expect(entry.modelSupportsServiceTier).toEqual({
       "grok-4.7": true,

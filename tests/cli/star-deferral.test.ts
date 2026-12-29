@@ -30,7 +30,6 @@ describe("isDeferralCurrent", () => {
   });
 
   test("an unreadable version falls back to the weekly bound only", () => {
-    // A "?" record must not stick forever via the same-version rule.
     expect(isDeferralCurrent(record(30, "?"), "?", NOW)).toBe(false);
     expect(isDeferralCurrent(record(3, "?"), "?", NOW)).toBe(true);
   });
@@ -101,7 +100,6 @@ describe("maybeShowStarPrompt deferral flow (behavior)", () => {
       await maybeShowStarPrompt();
       const firstCalls = log.mock.calls.length;
       expect(firstCalls).toBeGreaterThan(0);
-      // The deferral record exists; the one-time marker does NOT.
       expect(existsSync(join(home, ".star-deferred"))).toBe(true);
       expect(existsSync(join(home, ".star-prompted"))).toBe(false);
       expect(readFileSync(join(home, ".star-deferred"), "utf-8")).toContain(" ");

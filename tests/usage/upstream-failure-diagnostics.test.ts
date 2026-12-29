@@ -192,7 +192,6 @@ test("final request rows keep the mapped status and closed condition; upstream d
     { terminalStatus: "failed", closeReason: "terminal" }, entry => rows.push(entry));
   expect(rows).toHaveLength(1);
   expect(rows[0]!.status).toBe(503);
-  // The context keeps the bounded upstream diagnostics; the row keeps only the closed condition.
   expect(log.upstreamErrorType).toBe("overloaded_error");
   expect(log.upstreamErrorCode).toBe("overloaded_error");
   expect(log.upstreamRequestId).toBe("req_diagnostic_fixture");
@@ -200,8 +199,6 @@ test("final request rows keep the mapped status and closed condition; upstream d
   expect(JSON.stringify(rows[0])).not.toContain("req_diagnostic_fixture");
 });
 
-// #6740: the Codex WebSocket wraps a backend failure as {type:"error", status|status_code, error}.
-// The native client maps that status; the canonical log path used to drop it and write 502.
 const wrappedError = (fields: Record<string, unknown>, error: Record<string, unknown> = {
   type: "server_error", code: "server_error", message: "An error occurred while processing your request.",
 }) => JSON.stringify({ type: "error", ...fields, error });
@@ -343,7 +340,6 @@ for (const field of ["error", "last_error", "response"] as const) {
   });
 }
 
-// ---- #6911: sent-credential registry (private instances; no global state) ----
 const noConfigured = { complete: true, matches: () => false };
 describe("outbound credential registry", () => {
   test("credential-named headers match at any length; other headers only at 8+ chars; correlation ids are skipped", () => {
@@ -463,7 +459,6 @@ describe("diagnostic wiring against a swapped registry", () => {
       expect(warnings.length).toBe(0);
       expect(log.upstreamRequestId).toBeUndefined();
       expect(row!.upstreamErrorCode).toBeUndefined();
-      // A closed vocabulary does not prove an evicted credential was not also a class name.
       expect(row!.upstreamErrorType).toBeUndefined();
       expect(row!.status).toBe(statusBefore);
     } finally {
@@ -491,7 +486,6 @@ describe("diagnostic wiring against a swapped registry", () => {
   });
 });
 
-// ---- #6911 regression block: base-compatible (imports only modules that exist before the fix) ----
 const secret = (label: string): string => `opaque-${label}-${randomBytes(16).toString("hex")}`;
 let regHome: string;
 let regRelease: (() => void) | undefined;
@@ -786,7 +780,6 @@ test("OAuth bearers of a reselected account (custom executor, 429 rotation) are 
   });
 });
 
-// ---- #6911: configured credential source (private home per test; no global registry state) ----
 describe("configured credential source", () => {
   let home: string;
   const previousHome = process.env.OPENCODEX_HOME;

@@ -63,7 +63,6 @@ describe("BigModel Responses preset quota eligibility", () => {
     // moves, this fails instead of silently proving eligibility for a URL nobody serves.
     expect(getProviderRegistryEntry(RESPONSES_ID)?.baseUrl).toBe(CANONICAL_BASE_URL);
     expect(providerApiKeyQuotaMode(RESPONSES_ID, keyProvider())).toBe("probe");
-    // The Chat preset keeps its existing eligibility; this is an addition, not a swap.
     expect(providerApiKeyQuotaMode("zhipu-bigmodel-coding", keyProvider({
       adapter: "openai-chat", baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4",
     }))).toBe("probe");
@@ -99,7 +98,6 @@ describe("BigModel Responses preset quota eligibility", () => {
     expect(result.reports[0]?.quota).toMatchObject({ fiveHourPercent: 30, weeklyPercent: 60 });
     expect(seen).toHaveLength(1);
     expect(seen[0]?.url).toBe(MONITOR_URL);
-    // No "Bearer " prefix: open.bigmodel.cn answers a Bearer header with an auth error (#1168).
     expect(seen[0]?.authorization).toBe("bigmodel-secret");
     expect(seen[0]?.redirect).toBe("error");
   });

@@ -1,9 +1,3 @@
-/**
- * One model id, three billing paths: an Anthropic OAuth subscription pool, Cursor's copy of the
- * same model, then a pay-per-use Anthropic API key. A failover combo whose alias is the model id
- * the clients already send gives that order; `metered` keeps issued keys off the API-key target,
- * and callers need explicit key consent or loopback-only operator consent to reach a metered target.
- */
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

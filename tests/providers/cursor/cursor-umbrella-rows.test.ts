@@ -41,7 +41,6 @@ describe("cursor umbrella picker rows (devlog 260828_cursor_umbrella_catalog)", 
     expect(ids).not.toContain("claude-fable-5.1");
     expect(ids).not.toContain("claude-5.1-fable");
     expect(ids.filter(id => id === "claude-fable-5-1")).toHaveLength(1);
-    // composer-2.5-fast has no umbrella base with effort dimensions; it stays.
     expect(ids).toContain("composer-2.5-fast");
   });
 

@@ -82,7 +82,6 @@ describe("Desktop runtime skew remedy (#8938)", () => {
     const skew = withDesktopSkewRemedy(cliNewer(), ctx({ service: state({ bunPath: "e:\\app\\OPENCODEX\\ocx.exe", cliPath: null }) }));
     expect(skew.remedy).toBe(OCX + " service restart");
     expect(skew.warning).toContain(OCX + " service restart");
-    // The call operator is PowerShell syntax; cmd.exe rejects it.
     expect(skew.warning.endsWith(" Run that command in PowerShell.")).toBe(true);
     const posix = withDesktopSkewRemedy(cliNewer(), ctx({
       bundle: { ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" },
@@ -200,7 +199,6 @@ describe("desktopBundleCli", () => {
       exists: exists(["/usr/bin/opencodex-desktop"]), debOwner: () => "open-codex", debVersion: () => "2.100.5", env: {},
     };
     expect(desktopBundleCli(deb)).toEqual({ ocx: "/usr/bin/ocx", desktop: "/usr/bin/opencodex-desktop", platform: "linux" });
-    // An AppImage has no stable ocx path, and a plain Bun is not a bundle.
     expect(desktopBundleCli({ ...deb, env: { APPIMAGE: "/home/u/OpenCodex.AppImage", APPDIR: "/tmp/.mount" }, execPath: "/tmp/.mount/usr/bin/ocx" })).toBeNull();
     expect(desktopBundleCli({ ...deb, execPath: "/usr/bin/bun" })).toBeNull();
   });

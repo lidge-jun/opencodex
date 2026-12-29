@@ -301,7 +301,6 @@ describe("routing profiles (RI-04)", () => {
       { provider: "a", model: "m1", capability: { contextWindow: 200000, tools: true } },
     ]);
     expect(result.candidates[0]!.requirements.some(requirement => requirement.id === "request-tools")).toBe(false);
-    // Profile `fast` still requires tools; the candidate satisfies it.
     expect(result.candidates[0]!.eligible).toBe(true);
     expect(result.selectedIndex).toBe(0);
   });
@@ -330,10 +329,6 @@ describe("routing profiles (RI-04)", () => {
       { provider: "b", model: "m2", capability: { contextWindow: 5000 } },
     ]);
     expect(result.selectedIndex).toBe(0);
-    // RI-06/07/08: unknown health/quota/cost under the default "penalize"
-    // policy folds penalized floors into the score. #1837: an unmeasured
-    // candidate takes the NEUTRAL latency score, so both tie and declaration
-    // order still decides -- which is correct when nothing distinguishes them.
     expect(result.trace.candidates[0]!.score).toMatchObject({
       components: { configuredPriority: 1, health: 0.3, quota: 0.3, cost: 0.3, latency: 0.5 },
     });

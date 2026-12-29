@@ -107,8 +107,6 @@ describe("logout explicit local/live target", () => {
     expect(await handleLogoutCommand(["anthropic", "--json"], f.deps)).toBe(1);
     expect(f.calls).toHaveLength(0); expect(f.probes()).toBe(0); expect(log).not.toHaveBeenCalled();
   });
-  // #8087: kimi-responses has no login of its own; logging out of it removes the active
-  // account of the shared kimi login, so the output must say both rows are affected.
   test("local kimi-responses logout removes the shared kimi login and names both rows", async () => {
     const f = fixture();
     f.store.add("kimi");

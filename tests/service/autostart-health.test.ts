@@ -37,11 +37,6 @@ describe("Codex startup health", () => {
     expect(startupHealthSummary(health)).toContain("ocx service install");
   });
 
-  // 260804 #970 follow-up: an already-REGISTERED service is refreshed in place. `install`
-  // re-registers, which needs elevation on Windows and can switch a WinSW backend to Task
-  // Scheduler, so recommending it to someone who already has a service costs them a UAC
-  // prompt they do not need. Ablate by restoring the unconditional installService and the
-  // stale/unhealthy cases below go red.
   test("an installed but unhealthy service is repaired, not re-registered", () => {
     for (const broken of [
       { serviceInstalled: true, serviceStale: true },
@@ -433,8 +428,6 @@ describe("routing visibility (#2411)", () => {
     expect(unusedProxyWarningLines({ proxyUp: true, routingKind: "unknown" })).toEqual([]);
   });
 
-  // #7563: `ocx start` never writes a connected client's routing, so naming it sent a Child's
-  // operator to "Proxy already running" with Codex still native.
   test("a connected client is told to re-point with ocx sync --restart-codex, never ocx start", () => {
     const link = { transport: "link" as const, serviceInstalled: true };
     const up = unusedProxyWarningLines({ proxyUp: true, routingKind: "native", connectedClient: link }).join("\n");
@@ -449,7 +442,6 @@ describe("routing visibility (#2411)", () => {
     expect(down).toContain("'ocx service start', then re-point with: ocx sync --restart-codex");
     expect(unusedProxyWarningLines({ proxyUp: false, routingKind: "native", connectedClient: { ...link, serviceInstalled: false } }).join("\n"))
       .toContain("'ocx start', then re-point with: ocx sync --restart-codex");
-    // Routing that is already ours needs no re-point.
     expect(unusedProxyWarningLines({ proxyUp: true, routingKind: "opencodex-local", connectedClient: link })).toEqual([]);
     expect(unusedProxyWarningLines({ proxyUp: false, routingKind: "opencodex-local", connectedClient: link })).toEqual([]);
     // Standalone: 'ocx start' refuses beside a live proxy (and under the desktop app), so the
@@ -502,7 +494,6 @@ describe("routing visibility (#2411)", () => {
     const joined = lines.join(" ");
     expect(joined).toContain("survives a restart");
     expect(joined).toContain(startupHealthSummary(atRisk));
-    // The way out that does not require the proxy to come back first.
     expect(joined).toContain("ocx restore");
 
     // A CLI-only shim still leaves Codex Desktop uncovered, which is the reported shape.
@@ -523,11 +514,6 @@ describe("routing visibility (#2411)", () => {
   });
 });
 
-// #4550: configured routing is not adopted routing. A Codex client that started
-// before the route was injected cannot have read it, so status must name the
-// stale pid instead of presenting config on disk as live traffic. Everything
-// here runs through the pure derivation and the injected lister/start-time
-// seams — no real process table or journal is touched.
 describe("routing adoption (#4550)", () => {
   const injectedAtMs = 1_700_000_000_000;
 
@@ -554,9 +540,6 @@ describe("routing adoption (#4550)", () => {
   });
 
   test("a start in the same wall-clock second as the injection is not stale", () => {
-    // ps -o lstart is second-granularity, so a millisecond lead inside the same
-    // second is a rounding artifact, not proof the client predates the route.
-    // Both values sit inside second 1700000000; the comparison must truncate.
     const evidence = deriveRoutingAdoption({
       routingKind: "opencodex-local",
       injectedAtMs: injectedAtMs + 900,
@@ -567,7 +550,6 @@ describe("routing adoption (#4550)", () => {
   });
 
   test("enumeration failure, a missing injection time, and an unreadable start all resolve to unknown", () => {
-    // "Could not tell" must never collapse into a clean bill of health.
     expect(deriveRoutingAdoption({
       routingKind: "opencodex-local",
       injectedAtMs,
@@ -647,8 +629,6 @@ describe("routing adoption (#4550)", () => {
     const plain = formatStartupRoutingDetail(deriveStartupHealth(base));
     expect(plain).toBe("routing=opencodex-local, service=absent, shim=absent");
 
-    // adopted evidence adds nothing — the string stays byte-identical, which is
-    // what keeps the pre-#4550 assertions above valid.
     const adopted = deriveRoutingAdoption({
       routingKind: "opencodex-local",
       injectedAtMs,

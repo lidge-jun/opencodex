@@ -132,7 +132,6 @@ describe("sidecar-settings vision model filter", () => {
     const response = await putSidecarSettings(config, { model: "" });
     expect(response.status).toBe(200);
     const body = await response.json() as { vision: { model: string } };
-    // Empty string clears the override; the effective reported model is the fallback.
     expect(config.visionSidecar?.model).toBeUndefined();
     expect(body.vision.model).toBe("gpt-6-luna");
   });
@@ -262,10 +261,6 @@ describe("sidecar-settings vision model filter", () => {
   });
 
   test("12. a blind model cannot be laundered by claiming the other backend", async () => {
-    // Regression: the gate used to synthesize the candidate's provider from the
-    // caller's `backend`, so `backend: "anthropic"` made a known text-only OpenAI
-    // model look merely unknown (absent from the Anthropic table) and it saved.
-    // The backend is a hint, never the authority.
     for (const backend of ["openai", "anthropic"] as const) {
       const config = emptyConfig();
       const response = await putSidecarSettings(config, { model: "o3-mini", backend });

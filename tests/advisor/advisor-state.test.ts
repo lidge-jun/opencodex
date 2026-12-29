@@ -67,7 +67,6 @@ describe("advisor preflight ledger — atomic claim", () => {
     const first = ledger.claim("k", 1_000);
     expect(first.state).toBe("claimed");
     expect(first.token).toBeDefined();
-    // A concurrent request for the same task must not start a second consultation.
     expect(ledger.claim("k", 1_001).state).toBe("inflight");
   });
 
@@ -157,7 +156,6 @@ describe("advisor preflight ledger — atomic claim", () => {
     }
     expect(saturated).toBe(88);
     expect(ledger.size()).toBe(512);
-    // Every admitted claim survived: the oldest is still in flight, not evicted.
     expect(ledger.claim("key-0", 599).state).toBe("inflight");
     expect(ledger.claim("key-511", 599).state).toBe("inflight");
     // A refused task is refused deterministically, and can claim once room exists.
@@ -494,7 +492,6 @@ describe("task identity digests", () => {
     const first = advisorLedgerKey(oriented("stable task text", "thread-S"), "m")!;
     const replay = advisorLedgerKey(oriented("stable task text", "thread-S"), "m")!;
     expect(replay).toBe(first);
-    // SHA-256-derived, fixed width, and the raw prompt never appears in the key.
     expect(first).toMatch(/^ak-[0-9a-f]{40}$/);
     expect(first).not.toContain("stable");
     expect(first).not.toContain("thread-S");

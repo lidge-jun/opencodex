@@ -61,11 +61,8 @@ describe("antigravity CCA envelope", () => {
     expect(req.headers["User-Agent"]).toBe(
       "antigravity/ide/2.5.5 (os_type=windows; arch=amd64; aidev_client; auth_method=oauth)",
     );
-    // The literal "antigravity" giveaway UA must no longer be sent.
     expect(req.headers["User-Agent"]).not.toBe("antigravity");
-    // x-goog-api-client is never sent — not on runtime requests, and (since #1889) not on onboarding either.
     expect(req.headers["x-goog-api-client"]).toBeUndefined();
-    // sessionId lives only at request.sessionId (no top-level / snake_case duplicate).
     expect(env.request.sessionId).toMatch(/^-/);
     expect(env.request.session_id).toBeUndefined();
     expect(env.sessionId).toBeUndefined();
@@ -121,7 +118,6 @@ describe("antigravity CCA envelope", () => {
 
     for (const modelId of ["gemini-3.6-flash-low", "gemini-3.6-flash-medium", "gemini-3.6-flash-high"]) {
       const req = await createGoogleAdapter(provider).buildRequest(parsed("x", false, modelId));
-      // The retired tier ids no longer exist upstream; they route to the live model.
       expect(JSON.parse(req.body).model).toBe("gemini-3.7-flash-tiered");
     }
   });
@@ -274,7 +270,6 @@ describe("antigravity CCA envelope", () => {
       "claude-sonnet-4-6",
       "gemini-nebula",
     ]);
-    // The display label still resolves an id Google renamed on the wire.
     expect(rows.find(model => model.id === "gemini-nebula")?.wireModelId).toBe("internal-codename-x7");
     expect(rows.find(model => model.id === "gemini-3.1-pro")?.effortWireModelIds).toEqual({
       low: "gemini-3.1-pro-low",
@@ -283,7 +278,6 @@ describe("antigravity CCA envelope", () => {
 
     const baseUrl = "https://cca.example";
     registerAntigravityDiscoveredWireModels(baseUrl, rows);
-    // A complete discovery preserves each discovered suffix for the requested effort.
     expect(resolveAntigravityEffortWireModel("gemini-3.1-pro", "low", baseUrl))
       .toEqual({ wireModelId: "gemini-3.1-pro-low" });
     expect(resolveAntigravityEffortWireModel("gemini-3.1-pro", "high", baseUrl))
@@ -425,9 +419,6 @@ describe("antigravity CCA envelope", () => {
     expect(antigravitySessionId(parsed("a"))).not.toBe(antigravitySessionId(parsed("b")));
   });
 
-  // #1297. The id must be identical on consecutive turns or the replay cache stops
-  // finding thought signatures. First-user text only holds while that message
-  // survives verbatim, and Codex compacts long histories.
   function threaded(text: string, threadId?: string): OcxParsedRequest {
     const base = parsed(text) as OcxParsedRequest & { _clientThreadId?: string };
     if (threadId) base._clientThreadId = threadId;
@@ -465,8 +456,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("#5058: the same child id under two different parents does not collide", () => {
-    // The half #5054 missed. A child id is only unique within its parent, so keying on it alone
-    // relocated the shared session rather than removing it.
     expect(antigravitySessionId(child("hi", "child-1", "parent-a")))
       .not.toBe(antigravitySessionId(child("hi", "child-1", "parent-b")));
   });
@@ -486,13 +475,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("#5058: a parentless root keeps the anchor it had before #5054", () => {
-    // `src/server/context-history.ts` is explicit that a root uses (session-id=root,
-    // thread-id=root) and does not fabricate a parent key, so a root carries an own thread and no
-    // parent. #5054 gave it an own-thread anchor on that basis and was wrong to.
-    //
-    // Durable Antigravity replay state is keyed by model plus session id, so moving a root's
-    // anchor on upgrade strands every signature stored under the old session. Asserted against
-    // the no-header form rather than a literal: what matters is that the value did not move.
     expect(antigravitySessionId(child("hi", "root-thread", undefined)))
       .toBe(antigravitySessionId(threaded("hi", undefined)));
   });
@@ -507,8 +489,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("#5058: a parent/child pair is stable across restart and compaction", () => {
-    // Both ids are Codex's own values rather than a process-random HMAC, so the pair survives a
-    // proxy restart; the compaction half is the #1297 property, re-asserted for the pair form.
     expect(antigravitySessionId(child("original first message", "child-1", "parent-a")))
       .toBe(antigravitySessionId(child("a summary of earlier turns", "child-1", "parent-a")));
   });
@@ -526,7 +506,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("#1297: the prefix separates a thread id from the bare same text", () => {
-    // Scope of the guarantee, stated exactly: prefixing stops the RAW-EQUAL case.
     expect(antigravitySessionId(threaded("thread-a", undefined)))
       .not.toBe(antigravitySessionId(threaded("anything", "thread-a")));
     // It is not full domain separation — a first message that is literally the
@@ -539,7 +518,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("#1297: clients without the thread header keep the text anchor", () => {
-    // A scoped repair, not a universal one — this behaviour is unchanged.
     expect(antigravitySessionId(threaded("same", undefined)))
       .toBe(antigravitySessionId(threaded("same", undefined)));
     expect(antigravitySessionId(threaded("a", undefined)))
@@ -678,8 +656,6 @@ describe("antigravity CCA envelope", () => {
   });
 
   test("retired suffix id with no effort routes to 3.7 carrying the tier it encoded", async () => {
-    // The suffix used to BE the effort. Now that the wire id is gone, the tier has to
-    // survive as an explicit thinkingLevel or the user silently loses their choice.
     const req = await createGoogleAdapter(effortProvider).buildRequest(parsedWithEffort("gemini-3.6-flash-low"));
     const env = JSON.parse(req.body);
     expect(env.model).toBe("gemini-3.7-flash-tiered");
@@ -801,12 +777,6 @@ describe("antigravity parseResponse unwraps response (non-streaming)", () => {
     expect((contents[0].parts[0] as { thoughtSignature?: string }).thoughtSignature).toBe("sig-nonstream0000000");
   });
 
-  // Guard for #1503: routing `thought: true` text to the reasoning channel must not disturb
-  // signature observation. Gemini 3 rejects a follow-up turn whose first function-call part
-  // lost its signature, so a classification change that also dropped replay would trade a
-  // visible-text bug for a hard 400. Asserting the signature survives a payload that mixes a
-  // thought part with a signed function call is the direct proof, rather than inferring it
-  // from unrelated fixtures that happen to still pass.
   test("a thought part alongside a signed function call does not disturb replay", async () => {
     const { __resetAntigravityReplayCache, applyAntigravityReplay } = await import("../../../src/adapters/google-antigravity-replay");
     __resetAntigravityReplayCache();
@@ -967,7 +937,6 @@ describe("isLikelyRealThoughtSignature", () => {
   test("accepts an opaque base64/base64url signature blob", () => {
     expect(isLikelyRealThoughtSignature("CisBVKhc7+abcDEF0123456789/xyz==")).toBe(true);
     expect(isLikelyRealThoughtSignature("abcd1234abcd1234abcd1234")).toBe(true);
-    // `sig-…` shapes are used by replay fixtures / some upstream blobs — must NOT be deny-listed.
     expect(isLikelyRealThoughtSignature("sig-abcdef0123456789")).toBe(true);
   });
 });

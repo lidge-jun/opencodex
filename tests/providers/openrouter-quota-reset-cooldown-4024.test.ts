@@ -1,12 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseQuotaResetAt, readQuotaResetAt } from "../../src/providers/key-failover";
 
-/**
- * #4024 — a free-tier quota exhaustion is dated by the upstream, and OpenRouter
- * sends it in the 429 body rather than in `Retry-After`. Without reading it the
- * key is parked for the undated-429 cap (10 min), comes back, takes another 429,
- * and repeats for the rest of the quota window.
- */
 describe("parseQuotaResetAt", () => {
   const now = Date.parse("2026-09-01T00:00:00Z");
   const quotaBody = (message: string, code: string | number = "rate_limit_error") => JSON.stringify({

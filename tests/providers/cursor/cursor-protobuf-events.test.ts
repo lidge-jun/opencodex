@@ -100,7 +100,6 @@ describe("Cursor protobuf tool-call events", () => {
       value: create(PartialToolCallUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall, argsTextDelta: "{\"path\":\"a.txt\"}" }),
     }), state)).toEqual([]);
 
-    // Completion emits the deferred start, the full args once, then end (one atomic unit).
     expect(mapCursorProtobufServerMessage(interaction({
       case: "toolCallCompleted",
       value: create(ToolCallCompletedUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall }),
@@ -231,13 +230,11 @@ describe("Cursor protobuf tool-call events", () => {
     const state = createCursorProtobufEventState();
     const toolCall = mcpToolCall("mcp__fs__read_file", { path: "a.txt" });
 
-    // First partial: opens the call, buffers args, emits nothing (start deferred).
     expect(mapCursorProtobufServerMessage(interaction({
       case: "partialToolCall",
       value: create(PartialToolCallUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall, argsTextDelta: "{\"path\"" }),
     }), state)).toEqual([]);
 
-    // Second partial: more cumulative text buffered, still no delta.
     expect(mapCursorProtobufServerMessage(interaction({
       case: "partialToolCall",
       value: create(PartialToolCallUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall, argsTextDelta: "{\"path\":\"a.txt\"}" }),
@@ -296,7 +293,6 @@ describe("Cursor protobuf tool-call events", () => {
     const read = mcpToolCall("mcp__fs__read_file", { path: "a.txt" });
     const write = mcpToolCall("mcp__fs__write_file", { path: "b.txt" });
 
-    // call_1 starts (recorded, no emit).
     expect(mapCursorProtobufServerMessage(interaction({
       case: "toolCallStarted",
       value: create(ToolCallStartedUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall: read }),
@@ -356,13 +352,11 @@ describe("Cursor protobuf tool-call events", () => {
       value: create(ToolCallStartedUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall }),
     }), state)).toEqual([]);
 
-    // Partial buffered silently (no delta).
     expect(mapCursorProtobufServerMessage(interaction({
       case: "partialToolCall",
       value: create(PartialToolCallUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall, argsTextDelta: "{\"path\": \"a.txt\"}" }),
     }), state)).toEqual([]);
 
-    // Completion carries the canonical map; emit deferred start + canonical args once + end.
     expect(mapCursorProtobufServerMessage(interaction({
       case: "toolCallCompleted",
       value: create(ToolCallCompletedUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall }),
@@ -393,7 +387,6 @@ describe("Cursor protobuf tool-call events", () => {
       case: "toolCallCompleted",
       value: create(ToolCallCompletedUpdateSchema, { callId: "call_1", modelCallId: "model_1", toolCall }),
     }), state);
-    // No error is emitted, and the call ends.
     expect(completedEvents.find(e => e.type === "error")).toBeUndefined();
     expect(completedEvents.at(-1)).toEqual({ type: "tool_call_end", id: "call_1" });
     // The single emitted delta parses to the authoritative args from the completed map.
@@ -513,7 +506,6 @@ describe("Cursor protobuf tool-call events", () => {
         callId: "call_empty_freeform", modelCallId: "model_1", toolCall,
       }),
     }), state)).toEqual([]);
-    // Cursor may compact a completion to callId only; the later native frame owns the arguments.
     expect(mapCursorProtobufServerMessage(interaction({
       case: "toolCallCompleted",
       value: create(ToolCallCompletedUpdateSchema, {
@@ -752,7 +744,6 @@ describe("Cursor protobuf tool-call events", () => {
       case: "toolCallStarted",
       value: create(ToolCallStartedUpdateSchema, { callId: "call_2", modelCallId: "model_2", toolCall: mcpToolCall("mcp__fs__write_file", {}) }),
     }), state)).toEqual([]);
-    // Both calls remain open and recorded, ready to be committed atomically on completion.
     expect(state.openToolCalls.has("call_1")).toBe(true);
     expect(state.openToolCalls.has("call_2")).toBe(true);
   });
@@ -932,9 +923,6 @@ describe("Cursor protobuf tool-call events", () => {
   });
 
   test("checkpoint usedTokens becomes absolute totalTokens, not additive output (no double-count)", () => {
-    // Regression for the 10000-then-10300-shows-as-20300 bug. Cursor's checkpoint usedTokens is the
-    // ABSOLUTE conversation context size; tokenDelta is additive per-turn output. They must land in
-    // separate fields: totalTokens (absolute) vs outputTokens (additive), mirroring the Kiro SOT fix.
     const state = createCursorProtobufEventState();
 
     const checkpoint = (usedTokens: number) => create(AgentServerMessageSchema, {
@@ -1085,7 +1073,6 @@ describe("Cursor MCP display-name alias", () => {
     const state = createCursorProtobufEventState({ clientToolNames: ["exec_command"] });
     const toolCall = mcpToolCall("mcp_opencodex-responses_exec_command", { cmd: "echo ok" });
 
-    // The prefixed display name must NOT be rejected as an unknown Responses tool.
     expect(mapCursorProtobufServerMessage(interaction({
       case: "toolCallStarted",
       value: create(ToolCallStartedUpdateSchema, { callId: "call_a1", modelCallId: "m1", toolCall }),
@@ -1136,8 +1123,6 @@ describe("Cursor MCP display-name alias", () => {
   });
 });
 
-// --- #373: a restart clears the checkpoint tracker, so a turn with no checkpoint
-// must not report inputTokens=0 and make Codex see an almost-empty context. -------
 describe("request-local input estimate (#373)", () => {
   test("restart without checkpoint reports the prepared estimate", () => {
     // A fresh tracker stands in for the post-restart state: no carry-forward exists.
@@ -1178,7 +1163,6 @@ describe("request-local input estimate (#373)", () => {
     const usage = done?.type === "done" ? done.usage : undefined;
 
     expect(usage?.totalTokens).toBe(18_000);
-    // Only real checkpoints seed the tracker; an estimate must never be promoted.
     expect(tracker.controlsForConversation("conv-373").carryForwardTokens).toBeUndefined();
   });
 
@@ -1389,28 +1373,16 @@ describe("textual pseudo tool-call marker quarantine", () => {
 });
 
 describe("#2472 the Cursor producer path for a silent empty turn", () => {
-  /**
-   * A turnEnded with no text and no committed tool call finalizes to a bare `done`. That is a
-   * successful terminal carrying no content — the exact shape the client records as a
-   * completed turn that said nothing, which is the reported symptom.
-   *
-   * This pins the producer so the shape stays visible. The observer added in #2597 is what
-   * makes it recorded rather than silent; this proves the stream really can reach that state
-   * from a real adapter rather than only in the observer's own fixtures.
-   */
   test("turnEnded with no output finalizes to a content-free done", () => {
     const state = createCursorProtobufEventState();
     const events = mapCursorProtobufServerMessage(turnEndedFrame(), state);
     expect(events).toHaveLength(1);
     expect(events[0]!.type).toBe("done");
-    // No text_delta and no tool_call_* were emitted at any point in this turn.
     expect(events.some(event => event.type === "text_delta")).toBe(false);
     expect(events.some(event => event.type.startsWith("tool_call"))).toBe(false);
   });
 
   test("an incomplete tool call is a stated error, not a silent empty turn", () => {
-    // The distinction matters: this path already tells the client something went wrong, so it
-    // is NOT the failure mode #2472 describes and must not be conflated with it.
     const state = createCursorProtobufEventState();
     state.openToolCalls.set("call-1", { name: "shell", args: "" } as never);
     const events = finalizeTurnEvents(state);
@@ -1472,7 +1444,6 @@ describe("#2472 end to end: the real producer output reaches the observer", () =
     for await (const event of observeEmptyCompletion(stream, () => { flagged += 1; })) seen.push(event);
 
     expect(flagged).toBe(1);
-    // Passthrough: the adapter's own events are delivered unchanged.
     expect(seen).toEqual(produced);
   });
 });

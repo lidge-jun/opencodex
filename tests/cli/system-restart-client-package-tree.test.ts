@@ -1,8 +1,3 @@
-/**
- * #5496: `ocx restart` on a proxy fenced by the package-tree guard. The fenced /healthz is a 503,
- * but it still proves its identity, so the bound restart may proceed. What the respawn will run is
- * the manifest now on disk, so the skew guard compares against that installed version.
- */
 import { describe, expect, test } from "bun:test";
 import {
   LOCAL_ATTESTATION_CHALLENGE_HEADER,
@@ -76,7 +71,6 @@ describe("bound restart of a package-tree fenced proxy (#5496)", () => {
     const harness = fencedHarness();
     expect(await requestBoundSystemRestart(target, 10_000, harness.deps)).toEqual({ accepted: true });
     expect(harness.requests.some(url => url.endsWith(SYSTEM_RESTART_PATH))).toBe(true);
-    // The pre-POST recheck must be able to see the same fenced process again.
     expect(harness.recheckOptions.map(io => io.acceptPackageTreeFenced)).toEqual([true]);
   });
 

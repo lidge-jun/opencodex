@@ -50,7 +50,6 @@ describe("buffered turns without an adapter terminal", () => {
       { type: "tool_call_delta", arguments: '{"code":"tru' },
     ];
 
-    // Parity is the property that keeps these two paths from drifting apart again.
     expect(terminalEventNames(await sseText(events))).toEqual(["response.incomplete"]);
     expect(buildResponseJSON(events, "routed/model").status).toBe("incomplete");
   });
@@ -169,9 +168,6 @@ describe("explicit incomplete reasons use the Responses vocabulary", () => {
 });
 
 describe("compaction is never installed from a truncated turn", () => {
-  // #422: a compaction item becomes REPLACEMENT HISTORY. The original guard could only see
-  // explicit error/incomplete events, so a stream that stopped without any terminal slipped
-  // past it — installing a truncated summary as the conversation's new past.
   test("no compaction item when the adapter emitted no terminal", () => {
     const json = buildResponseJSON(
       [{ type: "text", text: "half a summary" }],
@@ -257,10 +253,6 @@ describe("streaming compaction respects the same #422 guard", () => {
 });
 
 describe("truncation is recognized regardless of adapter vocabulary", () => {
-  // stopReason is an open-ended string and adapters disagree: openai-chat normalizes to
-  // max_tokens/content_filter, Command Code forwards the raw "length", Anthropic forwards
-  // stop_reason verbatim. Matching only the canonical pair let those turns install a
-  // half-written summary as replacement history (#422).
   const delta = (t: string) => ({ type: "text_delta", text: t }) as AdapterEvent;
 
   async function streamTerminal(events: AdapterEvent[]): Promise<string> {
@@ -381,7 +373,6 @@ describe("Command Code finishReason error is a failure, not a stop", () => {
     ], "routed/model", { compaction: true });
 
     expect(json.status).toBe("failed");
-    // A failed turn must not install replacement history either.
     expect((json.output as { type: string }[]).some(o => o.type === "compaction")).toBe(false);
   });
 });

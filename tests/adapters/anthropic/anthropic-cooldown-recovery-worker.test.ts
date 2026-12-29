@@ -1,8 +1,3 @@
-/**
- * The background recovery worker issues the fresh usage read that lifts a 429 quota cooldown
- * (#6989) without waiting for the dashboard, `ocx account refresh` or a reset admitted through
- * this proxy. A read that keeps the cooldown backs off; a lifted or replaced refusal forgets it.
- */
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createAnthropicInstanceFixture, INSTANCE_FIXTURE_INSTANCES, type AnthropicInstanceFixture } from "../../helpers/anthropic-instance-fixture";
 import {

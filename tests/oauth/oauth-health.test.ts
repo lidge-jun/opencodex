@@ -157,8 +157,6 @@ describe("projectCodexAccountHealth", () => {
       accessToken: "a", refreshToken: "r", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "cg",
     });
 
-    // Before the verdict is recorded this is exactly the reported bug: a credential upstream has
-    // revoked still projects healthy (#4120).
     expect(projectCodexAccountHealth({ accountId: "pool-revoked", needsReauth: false }))
       .toEqual({ status: "healthy" });
 
@@ -215,8 +213,6 @@ describe("projectCodexAccountHealth", () => {
       terminal: true,
     });
 
-    // collectLocalCodexEntries used to inline its own copy of the projector, which is how
-    // `ocx status`/`ocx doctor` would have kept calling this account healthy.
     const entry = collectOAuthHealthEntries().find(e => e.provider === "codex" && e.accountId === "pool-cli");
     expect(entry?.health).toEqual({ status: "reauth_required", reason: "refresh_failed" });
     expect(entry?.action).toBe(CODEX_REAUTH_ACTION);

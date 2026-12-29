@@ -849,7 +849,6 @@ describe("legacy ChatGPT OAuth public-surface exclusion", () => {
       expect(liveConfig.providers.xai).toBeUndefined();
       expect(liveConfig.claudeCode?.authMode).toBe("proxy");
       expect(liveConfig.disabledModels).toEqual(["pending/provider-model"]);
-      // Reconciliation must not make the externally bound socket look loopback-only.
       expect(liveConfig.hostname).toBe("0.0.0.0");
       expect(liveConfig.port).toBe(10444);
       expect(isApiAuthRequired(liveConfig)).toBe(true);

@@ -66,7 +66,6 @@ describe("Pi path contract", () => {
   test("Pi and OMP now agree about the variable they already shared", () => {
     withTempHome(home => {
       const env = { PI_CODING_AGENT_DIR: join(home, "elsewhere") } as NodeJS.ProcessEnv;
-      // OMP's default profile has always honored it; Pi now does too.
       expect(ompModelsConfigPath(env, home)).toBe(join(home, "elsewhere", "models.yml"));
       expect(piConfigPath(env, home)).toBe(join(home, "elsewhere", "models.json"));
     });

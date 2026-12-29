@@ -1,11 +1,3 @@
-/**
- * `ocx usage` human rendering and query construction.
- *
- * The command used to print its payload through the shared depth-1 flattener,
- * which renders arrays as "N item(s)" — so every per-model and per-provider
- * cost the server computes was discarded before reaching the terminal. These
- * tests pin the cost down where a user can see it.
- */
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -245,7 +237,6 @@ describe("formatUsageReport", () => {
     expect(out).toMatch(/PROVIDER\s+REQUESTS\s+TOKENS\s+EST\. COST/);
     expect(out).toMatch(/MODEL\s+PROVIDER\s+REQUESTS\s+TOKENS\s+EST\. COST/);
     expect(out).toContain("grok-4.6");
-    // The old rendering produced exactly this shape and nothing else.
     expect(out).not.toContain("item(s)");
   });
 
@@ -476,11 +467,6 @@ describe("ocx usage command", () => {
   });
 });
 
-/**
- * #2704: `ocx logs` could not filter by conversation at all, even though the server route
- * had accepted `conversationId` for a long time. The URL is asserted rather than the output,
- * because a command that prints plausible rows while sending no filter is the failure mode.
- */
 describe("ocx logs --conversation", () => {
   const rows = [{ timestamp: "t0", status: 200, provider: "xai", model: "grok-4.6", durationMs: 12, conversationId: "conv-7" }];
 

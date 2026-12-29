@@ -1,9 +1,3 @@
-/**
- * handleResponses integration coverage for PR #391 merge blockers:
- * pre-fallback account preview (no probe lease), final-route normalization,
- * native effort clamp on final route, pool account preview for native fallback,
- * encrypted native-only fallback, native passthrough terminal finalization.
- */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -435,7 +429,6 @@ describe("subagent fallback without primary auth cooldown failure", () => {
     expect(capture.urls.some((url) => url.includes("api.x.ai"))).toBe(true);
     expect(response.status).not.toBe(429);
     expect(getCodexUpstreamHealth("pool-a")?.probeLeaseId).toBeUndefined();
-    // No auth is resolved before final route; routed final publishes undefined.
     expect(authPublications).toEqual([undefined]);
   });
 
@@ -761,7 +754,6 @@ describe("subagent fallback final-route normalization", () => {
     expect(response.status).toBe(200);
     expect(capture.urls.some((url) => url.includes("api.x.ai"))).toBe(true);
     const body = JSON.parse(capture.bodies[0]!) as { reasoning?: { effort?: string } };
-    // Routed adapters own effort mapping; the native clamp must not rewrite to xhigh.
     expect(body.reasoning?.effort).not.toBe("xhigh");
   });
 
@@ -888,7 +880,6 @@ describe("native fallback account preview", () => {
 
     expect(response.status).toBe(200);
     expect(entitlementCalls).toBe(2);
-    // Final auth is authoritative and sees the second snapshot, not the preview snapshot.
     expect(finalAuth).toMatchObject({ kind: "pool", accountId: "pool-a" });
     if (finalAuth?.kind === "pool") expect(finalAuth.accessToken).toBe("pool-a_token");
     expect((logCtx as unknown as Record<string, unknown>).subagentModelFallbackTo)
@@ -1369,9 +1360,6 @@ describe("native fallback account preview", () => {
       desktopHeaders,
     );
 
-    // The preview inside handleResponses derives its quota scope from the route model, so the
-    // affinity binding made under "shared" is found and the fallback authenticates pool-a —
-    // the same account that bound the thread — even though the active account is now pool-b.
     expect(response.status).toBe(200);
     expect(finalAuth).toMatchObject({ kind: "pool", accountId: "pool-a" });
   });
@@ -2188,11 +2176,8 @@ describe("native passthrough terminal finalization", () => {
           onNativePassthroughTerminal: (status) => terminals.push(status),
         },
       );
-      // Asserted before the callback is inspected, so a turn that never delivered says so
-      // instead of presenting as a missing callback.
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("text/event-stream");
-      // The relay path this case exists to exercise, proven rather than assumed.
       expect(isEagerRelaySseResponse(response)).toBe(streamMode === "eager-relay");
       const responseText = await response.text();
       // Allow inspection consumer microtasks to settle.

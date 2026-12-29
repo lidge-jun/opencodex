@@ -40,7 +40,6 @@ describe("free-provider directory: Runcrate", () => {
     expect(note).toContain("Every other discovered model is paid");
     expect(note).toContain("continues as paid traffic");
     expect(note).toContain("https://www.runcrate.ai/inference/free");
-    // Directory-only: it must not become a canonical credential destination.
     expect(PROVIDER_REGISTRY.some(entry => entry.id === "runcrate")).toBe(false);
   });
 });

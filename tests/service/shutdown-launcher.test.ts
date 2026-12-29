@@ -186,7 +186,6 @@ describe.skipIf(!runnable)("ocx launcher graceful shutdown", () => {
         const launcherGone = await waitUntil(async () => exited, 15_000);
         expect(launcherGone).toBe(true);
 
-        // 4. ...and the Bun proxy is gone (port freed) — the regression guard.
         const portFreed = await waitUntil(async () => !(await healthy(port)), 10_000);
         expect(portFreed).toBe(true);
 

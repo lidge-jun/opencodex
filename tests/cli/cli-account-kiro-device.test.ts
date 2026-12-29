@@ -70,8 +70,6 @@ async function run(command: "login" | "cancel", args: string[], reply: Record<st
 }
 
 describe("Kiro CLI native device login", () => {
-  // The C0/C1 half of the contract, unchanged in intent from #6001 but now escaping instead of
-  // deleting: the same characters reach fd 1, spelled so they cannot act on the terminal.
   test("human-readable instructions contain no terminal control bytes", () => {
     const block = formatKiroDeviceInstructions({
       verificationUriComplete: "https://example.test/verify\u001b]0;owned\u0007",
@@ -83,8 +81,6 @@ describe("Kiro CLI native device login", () => {
     expect(block).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
   });
 
-  // The formatter used to strip with a narrower local regex than the shared sanitizer, so the
-  // invisible-formatting block that `terminalSafeText` already covers reached fd 1 unchanged.
   test("invisible formatting the local strip missed is escaped, not dropped", () => {
     const block = formatKiroDeviceInstructions({
       verificationUriComplete: HOSTILE_URI, userCode: HOSTILE_CODE, flowId: HOSTILE_FLOW,
@@ -97,8 +93,6 @@ describe("Kiro CLI native device login", () => {
     for (const code of UNSAFE_CODES) expect(block).not.toContain(String.fromCodePoint(code));
   });
 
-  // Layout is the formatter's own: one line per field. Escaping must not fold those breaks away,
-  // and it must not turn a legitimate multi-line provider value into extra printed lines.
   test("the formatter keeps its own line breaks and escapes ones inside a field", () => {
     const block = formatKiroDeviceInstructions({
       verificationUri: "https://example.test/verify", userCode: "AB\nCD", flowId: "flow-1",

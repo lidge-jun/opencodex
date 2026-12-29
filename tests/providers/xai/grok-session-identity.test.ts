@@ -44,7 +44,6 @@ describe("grokConversationSessionId", () => {
   }
 
   test("ignores empty and unsafe conversation ids", () => {
-    // Grok's title request sends the header empty.
     expect(grokConversationSessionId(grokHeaders({ "x-grok-conv-id": "" }))).toBeUndefined();
     expect(grokConversationSessionId(grokHeaders({ "x-grok-conv-id": "a b" }))).toBeUndefined();
     expect(grokConversationSessionId(grokHeaders({ "x-grok-conv-id": "x".repeat(200) }))).toBeUndefined();

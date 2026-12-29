@@ -318,7 +318,6 @@ describe("one-time default moves at startup", () => {
     }
   });
 
-  // #10029: each step rebases on the file, which does not hold a move an earlier step failed to save.
   test.each([
     ["the provider repair", 1],
     ["the provider repair and the roster", 2],

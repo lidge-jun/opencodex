@@ -64,7 +64,6 @@ describe("normalizeCostTokens", () => {
     const cost = calculateCost(tokens!, RATE);
     // 5 tokens at 3.75 (1.25x) + 15 tokens at 6 (2x of input 3).
     expect(cost.cacheWrite).toBeCloseTo((5 * 3.75 + 15 * 6) / 1e6, 12);
-    // A 1h share larger than the reported write is clamped to it.
     expect(normalizeCostTokens({ inputTokens: 30, outputTokens: 0, cacheCreationInputTokens: 10, cacheCreation1hInputTokens: 50 })?.cacheWrite1h).toBe(10);
   });
 
@@ -184,9 +183,6 @@ describe("resolveMatchedPrice", () => {
     }
   });
 
-  // Claude Sonnet 5.5 (2026-09-28): the Sonnet 5 tuple, 2 / 10 / 2.50 cache write / 0.10 cache hit (2026-10-08 cut).
-  // Live Anthropic discovery listed it before any row existed; published aggregator rows, Bedrock's
-  // 1.1x regional endpoints and the preemptive rows for providers that have not listed it yet.
   test("claude-sonnet-5-5 resolves to the official Sonnet 5.5 price on every exposing surface", () => {
     const COST4 = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
     for (const provider of ["anthropic", "anthropic-apikey"]) {
@@ -397,8 +393,6 @@ describe("resolveMatchedPrice", () => {
     // Qwen publishes no cache rate, DeepSeek's off-peak window is not baked in.
     expect(resolveMatchedPrice("opencode-go", "qwen3.8-flash")?.sourceRef).toContain("cache rates unpublished");
     expect(resolveMatchedPrice("opencode-go", "deepseek-v4.1-flash")?.sourceRef).toContain("off-peak");
-    // End to end: a real request through a previously unpriced id now estimates
-    // instead of resolving to null.
     const estimate = estimateRequestCost({
       provider: "opencode-go",
       model: "qwen3.8-flash",
@@ -991,8 +985,6 @@ describe("priority (Fast) service tier multiplier", () => {
     { provider: "openai", modelId: "gpt-5.5", cost4: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 }, source: "test", verifiedAt: "2026-07-24", status: "verified" },
     { provider: "openai", modelId: "gpt-5.3-codex-spark", cost4: { input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 0 }, source: "test", verifiedAt: "2026-07-24", status: "verified" },
   ];
-  // Below OpenAI's 272k long-context boundary on purpose: these cases isolate the Fast
-  // multiplier, and a 1M-token prompt would silently also trip the context tier (#908).
   const usage = { inputTokens: 200_000, outputTokens: 20_000 };
 
   test("P1. priority tier applies 2x multiplier for gpt-5.6-sol", () => {
@@ -1048,7 +1040,6 @@ describe("priority (Fast) service tier multiplier", () => {
   test("P4. unknown model + priority => multiplier 1 (fallback)", () => {
     const est = estimateRequestCost({ provider: "openai", model: "gpt-5.3-codex-spark", usageStatus: "reported", usage, serviceTier: "priority" }, overlays);
     expect(est).not.toBeNull();
-    // base: 1.75*0.2 + 14*0.02 = 0.63; no multiplier listed => stays 0.63
     expect(est!.cost.total).toBeCloseTo(0.63, 9);
     expect(est!.priorityMultiplier).toBeUndefined();
   });
@@ -1059,7 +1050,6 @@ describe("priority (Fast) service tier multiplier", () => {
     ];
     const est = estimateRequestCost({ provider: "openrouter", model: "gpt-5.6-sol", usageStatus: "reported", usage, serviceTier: "priority" }, customOverlays);
     expect(est).not.toBeNull();
-    // provider gate: openrouter is not openai => no multiplier
     expect(est!.cost.total).toBeCloseTo(1.6, 9);
     expect(est!.priorityMultiplier).toBeUndefined();
   });
@@ -1550,7 +1540,6 @@ describe("provider cost overlay (user-configured)", () => {
     // stays isolated even though the name matches the account-label pattern:
     // it must NOT price through acme's user overlay.
     expect(resolveMatchedPrice("acme-pabcdef", "acme-custom-model")).toBeNull();
-    // The base provider itself still resolves through its own overlay.
     expect(resolveMatchedPrice("acme", "acme-custom-model")).toMatchObject({
       provider: "acme",
       modelId: "acme-custom-model",
@@ -1726,7 +1715,6 @@ describe("provider cost overlay (user-configured)", () => {
     // Matching fields stay raw so exact-name resolution still works.
     expect(rows[0].provider).toBe("sk-provider-123");
     expect(rows[0].modelId).toBe("sk-model-456");
-    // The display-only source redacts token-shaped ids.
     expect(rows[0].source).not.toContain("sk-provider-123");
     expect(rows[0].source).not.toContain("sk-model-456");
     expect(rows[0].source).toContain("[REDACTED]");

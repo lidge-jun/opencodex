@@ -146,10 +146,6 @@ describe("bridge stall watchdog budget", () => {
   }
 
   test("a disabled budget (stallTimeoutSec: 0) does not kill a silent upstream on the first beat", async () => {
-    // Regression: resolveStallTimeoutSec(0) used to floor to 1s, and maxStallTicks then rounded to
-    // 0, so `++stallTicks >= 0` tripped the watchdog on the very first silent beat — killing a
-    // healthy but silent turn after ~one heartbeat interval (~2s in production). A disabled budget
-    // must leave the stream open; only wire keepalives flow until the upstream actually emits.
     const heartbeatMs = 50;
     const { timers, tick } = beatSeam();
 

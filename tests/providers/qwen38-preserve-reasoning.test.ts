@@ -73,15 +73,12 @@ describe("Qwen 3.8 reasoning_content preservation", () => {
     const assistantMsgs = messages.filter(m => m.role === "assistant");
     expect(assistantMsgs.length).toBe(2);
 
-    // Both should have reasoning_content
     expect(assistantMsgs[0].reasoning_content).toBe("Let me analyze the auth flow step by step...");
     expect(assistantMsgs[1].reasoning_content).toBe("The token validation is missing expiry check...");
 
-    // reasoning_content should NOT be merged into content
     expect(assistantMsgs[0].content).not.toContain("Let me analyze");
     expect(assistantMsgs[1].content).not.toContain("The token validation");
 
-    // tool_calls should still be present
     expect(assistantMsgs[0].tool_calls).toBeDefined();
     expect(assistantMsgs[1].tool_calls).toBeDefined();
   });
@@ -97,7 +94,6 @@ describe("Qwen 3.8 reasoning_content preservation", () => {
     const assistantMsgs = messages.filter(m => m.role === "assistant");
     expect(assistantMsgs.length).toBe(2);
 
-    // Neither should have reasoning_content
     expect(assistantMsgs[0].reasoning_content).toBeUndefined();
     expect(assistantMsgs[1].reasoning_content).toBeUndefined();
   });

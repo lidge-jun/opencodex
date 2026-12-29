@@ -46,7 +46,6 @@ test("doctor names the refusal and its recovery step instead of a restart comman
   expect(proxyDownRestartHint({ proxyRunning: false, port: 10100, serviceViable: true, startupRefusal: null })).toContain("ocx service start");
   expect(proxyDownRestartHint({ proxyRunning: true, port: 10100, serviceViable: true, startupRefusal: message })).toBeNull();
 });
-// PID 1 belongs to root: kill(1, 0) is refused for this user, as for the reused PID in #9230.
 const initRefused = (() => { try { process.kill(1, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; } })();
 
 async function allocateFreePort(): Promise<number> {

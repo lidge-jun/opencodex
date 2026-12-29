@@ -26,7 +26,6 @@ describe("workspaceMetadataCache eviction", () => {
 
     pruneWorkspaceMetadataCache(now);
 
-    // The two expired entries (>= 30s TTL) should be gone; the fresh one stays.
     expect(workspaceMetadataCache.size).toBe(1);
     expect(workspaceMetadataCache.has("/fresh")).toBe(true);
     expect(workspaceMetadataCache.has("/old1")).toBe(false);
@@ -43,10 +42,8 @@ describe("workspaceMetadataCache eviction", () => {
 
     pruneWorkspaceMetadataCache(now);
 
-    // The oldest entry (/dir-0, collectedAt = now - 128) should be evicted.
     expect(workspaceMetadataCache.size).toBe(MAX_WORKSPACE_METADATA_ENTRIES - 1);
     expect(workspaceMetadataCache.has("/dir-0")).toBe(false);
-    // The newest entry should still be present.
     expect(workspaceMetadataCache.has(`/dir-${MAX_WORKSPACE_METADATA_ENTRIES - 1}`)).toBe(true);
   });
 

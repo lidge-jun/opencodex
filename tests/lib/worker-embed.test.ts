@@ -1,15 +1,3 @@
-/**
- * Regression for standalone-binary worker spawning.
- *
- * `bun build --compile` cannot resolve nested worker entrypoints from
- * /$bunfs (oven-sh/bun#29124), so standalone builds pre-bundle each worker
- * source and `spawnWorker` starts it from a Blob URL instead. Source
- * checkouts keep the original `new Worker(url)` fallback. These cases pin
- * both branches so a refactor cannot silently revert to bare
- * `new Worker(new URL(...))` call sites, which die with
- * `ModuleNotFound resolving "/$bunfs/root/<worker>.ts" (entry point)` in
- * compiled binaries.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

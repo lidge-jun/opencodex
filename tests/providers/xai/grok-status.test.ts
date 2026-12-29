@@ -80,8 +80,6 @@ describe("readGrokStatus", () => {
     }
   });
 
-  // A fence written by the old per-model shape (before model_providers migration) carries
-  // base_url on each [model.*] table and has no [model_providers.opencodex] block.
   test("falls back to per-model base_url for a legacy-shape fence", () => {
     const { root, grokHome } = tempGrokHome();
     try {
@@ -106,13 +104,6 @@ describe("readGrokStatus", () => {
   });
 });
 
-/**
- * 2026-07-27 field report: the fence named 127.0.0.1:4179 while the proxy listened on
- * 10100. Grok retried the refused connection 15 times per turn entirely on its own side,
- * so no request — and therefore no log line — ever reached opencodex. The context window
- * still read correctly, because the stale entry carried it. Nothing in the product said
- * why, which is what this check exists to fix.
- */
 describe("Grok fence endpoint drift", () => {
   test("reports the mismatch when the fence names a port we do not listen on", () => {
     const drift = grokFenceEndpointDrift(
@@ -129,24 +120,15 @@ describe("Grok fence endpoint drift", () => {
     )).toBeNull();
   });
 
-  /**
-   * The unauthenticated loopback listener makes "the port we listen on" a SET (#4236). `ocx
-   * sync` writes the LISTENER's port into the fence, so comparing against the public port alone
-   * warned every hub operator that their freshly synced, working config pointed at a closed
-   * port — and told them to run the command that had just written it.
-   */
   test("accepts either port when a loopback listener is configured", () => {
     const fence = { present: true, baseUrl: "http://127.0.0.1:10104/v1" } as const;
     // Ported form: the fence names the listener, the public listener is elsewhere.
     expect(grokFenceEndpointDrift(fence, 10100, 10104)).toBeNull();
     // The public port is equally correct.
     expect(grokFenceEndpointDrift({ present: true, baseUrl: "http://127.0.0.1:10100/v1" }, 10100, 10104)).toBeNull();
-    // Companion form: both members of the set are the same port.
     expect(grokFenceEndpointDrift({ present: true, baseUrl: "http://127.0.0.1:10100/v1" }, 10100, 10100)).toBeNull();
-    // A third port is still drift, and is still reported against the public listener.
     expect(grokFenceEndpointDrift({ present: true, baseUrl: "http://127.0.0.1:4179/v1" }, 10100, 10104))
       .toEqual({ fencePort: 4179, livePort: 10100 });
-    // Absent listener: unchanged behaviour, whichever way "absent" is spelled.
     expect(grokFenceEndpointDrift(fence, 10100, null)).toEqual({ fencePort: 10104, livePort: 10100 });
     expect(grokFenceEndpointDrift(fence, 10100)).toEqual({ fencePort: 10104, livePort: 10100 });
   });

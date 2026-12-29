@@ -1,17 +1,3 @@
-/**
- * Hub-gate honesty (#4236, follow-up 2).
- *
- * `localClientSyncAllowed` refuses to rewrite a hub's OWN Codex/Grok/Claude configs unless the
- * unauthenticated loopback listener is on. The gate is fine; the reporting was not. Every
- * caller printed the *toggle's* message, so on a hub with `clientIntegrations` absent:
- *
- *  - `ocx sync` said "Codex integration is OFF" about a switch the operator never set,
- *  - `ocx restore back` committed ON and then told the operator to "retry after the competing
- *    integration change finishes" — there was no competing writer,
- *  - `ocx ensure` removed the managed Grok block as if Grok had been switched off.
- *
- * These tests pin the distinct reason and its sentence at each of those boundaries.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +49,6 @@ describe("the hub gate has its own reason and its own sentence", () => {
   test("a hub without the listener is gated; a listener or a non-hub role opens it", () => {
     expect(localClientSyncAllowed(hubConfig())).toBe(false);
     expect(localClientSkipReason(hubConfig())).toBe("hub-gated");
-    // The companion form counts: it is exactly how a hub becomes its own local client.
     expect(localClientSkipReason(hubConfig({ unauthenticatedLoopbackListener: { enabled: true } })))
       .toBe("desired_disabled");
     expect(localClientSkipReason(hubConfig({ unauthenticatedLoopbackListener: { enabled: true, port: 10_104 } })))
@@ -78,7 +63,6 @@ describe("the hub gate has its own reason and its own sentence", () => {
     expect(localClientSyncAllowed(off)).toBe(false);
     expect(localClientSkipReason(off)).toBe("desired_disabled");
     expect(localClientSkipMessage(off, "Codex integration is OFF")).toBe("Codex integration is OFF");
-    // Per-client: a Grok OFF does not silence the Codex gate and vice versa.
     expect(localClientSkipReason(off, "grok")).toBe("hub-gated");
     expect(localClientSkipReason(hubConfig({ clientIntegrations: { grok: false } }))).toBe("hub-gated");
   });
@@ -255,7 +239,6 @@ describe("CLI output on a hub-gated host", () => {
       expect(result.skippedReason).toBe("hub-gated");
       expect(result.message).toContain(HUB_GATED_SKIP_MESSAGE);
       expect(result.message).not.toContain("Codex integration is OFF");
-      // A skip is still a success: the gate is policy, not a failure.
       expect(result.ok).toBe(true);
       expect(result.catalogWritten).toBe(false);
     } finally {
@@ -266,13 +249,6 @@ describe("CLI output on a hub-gated host", () => {
   });
 });
 
-/**
- * A second `ocx start --port <other>` beside a live proxy (the "sibling" path) shares CODEX_HOME,
- * ~/.claude, ~/.grok and the launchd domain with the live owner. It used to run the ordinary
- * startup sync and re-point Codex at its own port, so every thread broke once it was killed. The
- * mark closes the same central gate the hub uses, plus the owner-level writers the gate does not
- * reach; these cases drive each one for real with the mark set, and check the mark is the reason.
- */
 describe("a sibling instance never writes the live owner's client routing", () => {
   afterEach(() => resetSiblingStartForTests());
   const plain = (overrides: Partial<OcxConfig> = {}): OcxConfig => ({
@@ -288,7 +264,6 @@ describe("a sibling instance never writes the live owner's client routing", () =
     expect(shouldSyncCodexOnStart(plain())).toBe(true);
     markSiblingStart(10_100);
     expect(localClientSyncAllowed(plain())).toBe(false);
-    // The companion listener opens the HUB gate; it must not open this one.
     expect(localClientSyncAllowed(plain({ unauthenticatedLoopbackListener: { enabled: true } }))).toBe(false);
     expect(shouldSyncCodexOnStart(plain())).toBe(false);
     expect(shouldSyncGrokOnStart(plain())).toBe(false);

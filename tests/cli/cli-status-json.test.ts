@@ -414,9 +414,6 @@ describe("CLI status JSON", () => {
         state: "disconnected",
         credentialFile: "missing",
       });
-      // #4207 gave a connected client a local-runtime readiness verdict. Observing that runtime
-      // spawns a Codex process, so a machine with no client connection must not carry the field
-      // at all; its absence is what keeps every ordinary `ocx status` off that probe.
       expect(parsed.connection).not.toHaveProperty("readiness");
       expect(parsed.connection).not.toHaveProperty("readinessReason");
 
@@ -657,21 +654,6 @@ describe("CLI status JSON", () => {
   });
 });
 
-/**
- * #1419: an unsupervised proxy died from a native trap and every later command said
- * only "not running". The persisted owner records are the one piece of evidence that
- * separates a crash from a proxy that was never started, and status used to discard
- * it. These cases pin the predicate, including the two false-positive shapes that a
- * naive implementation gets wrong.
- */
-/**
- * The hub block (#4236).
- *
- * A hub operator's first question is "is this reachable, and can another machine join?", and the
- * report used to answer it in four places and not at all for the data token. These tests pin the
- * projection and the sentences, and -- the one that matters for a security boundary -- that no
- * token VALUE is ever in either.
- */
 describe("status hub block", () => {
   const TOKEN = "b".repeat(64);
 
@@ -753,9 +735,6 @@ describe("status hub block", () => {
       expect(fromFile?.dataToken).toBe("present (file)");
       expect(fromFile?.dataTokenEnvInShell).toBe(false);
 
-      // `present (env)` used to be reported here whenever the CALLING shell exported the
-      // variable -- but the launchd plist and the systemd unit overwrite it from the file
-      // before exec, so the label described the operator's terminal, not the hub.
       const withShellVar = collectHubStatus(
         hub() as Parameters<typeof collectHubStatus>[0],
         { port: 10100 },
@@ -836,8 +815,6 @@ describe("unclean prior exit evidence", () => {
     expect(isUncleanExitEvidence(base)).toBe(true);
   });
 
-  // Blocker 5 from the plan audit: a fixture that always writes BOTH records cannot
-  // tell an AND from an OR, so each record must be sufficient on its own.
   test("a pid record alone is sufficient", () => {
     expect(isUncleanExitEvidence({
       ...base,
@@ -869,15 +846,10 @@ describe("unclean prior exit evidence", () => {
     expect(isUncleanExitEvidence({ ...base, healthOk: true })).toBe(false);
   });
 
-  // Re-audit blocker 2: without this case the owner-alive clause is never exercised,
-  // because every other fixture names a dead pid.
   test("a live owner pid is a start in progress, not a crash", () => {
     expect(isUncleanExitEvidence({ ...base, ownerPidAlive: true })).toBe(false);
   });
 
-  // Re-audit blocker 1: `handleStart` binds the port before it publishes either
-  // record, so a start caught in that window leaves both snapshots identical. Only a
-  // refused connection proves nothing holds the port.
   test("a held port is not a crash even when the records look stale", () => {
     expect(isUncleanExitEvidence({ ...base, healthRefused: false })).toBe(false);
   });
@@ -887,9 +859,6 @@ describe("unclean prior exit evidence", () => {
     expect(isUncleanExitEvidence({ ...base, runtimePidAfter: 9999 })).toBe(false);
   });
 
-  // Review blocker 2: `unreachable` covers every non-abort failure, including a socket
-  // that is ACCEPTED and then reset — which is what an in-flight bind looks like. Only a
-  // connect-phase refusal proves the port is free.
   test("only a connect-phase refusal counts as nothing listening", () => {
     const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:9"), { code: "ECONNREFUSED" });
     expect(isConnectionRefused(refused)).toBe(true);
@@ -906,12 +875,6 @@ describe("unclean prior exit evidence", () => {
   });
 });
 
-/**
- * Command-level coverage. Review found the unit tests above were satisfiable by an
- * implementation that never reported anything: replacing the returned
- * `staleProcessState` with a constant `false` left every predicate test green. These
- * drive the real CLI, so the field has to travel from disk to output.
- */
 describe("status reports stale process records end to end", () => {
   const seed = (home: string, opts: { pid?: number; runtime?: boolean; port: number }): void => {
     writeFileSync(join(home, "config.json"), JSON.stringify({ port: opts.port, codexAutoStart: false }), "utf8");
@@ -1025,8 +988,6 @@ describe("status reports stale process records end to end", () => {
     }
   }, SPAWN_BUDGET_MS);
 
-  // Review blocker 3: a recycled pid must suppress rather than assert. This process is
-  // certainly alive, so recording it stands in for a reused pid.
   test("a record naming a live pid is never reported as a stale exit", () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-stale-livepid-"));
     try {
@@ -1039,13 +1000,6 @@ describe("status reports stale process records end to end", () => {
     }
   });
 
-  // Review blocker 4: status and doctor disagreed when the recorded port differed from
-  // the configured one. Both now probe the recorded port, so both must agree.
-  //
-  // The configured port must be OCCUPIED for this to discriminate: if both ports are
-  // simply free, probing either one yields the same refusal and the test cannot tell the
-  // two implementations apart. A listener that accepts and resets is what an in-flight
-  // bind looks like, so a run that probed the configured port would suppress the report.
   test("a fallback-port record is judged on the recorded port, not the configured one", async () => {
     const home = mkdtempSync(join(tmpdir(), "ocx-stale-fallback-"));
     const occupied = createServer(socket => { socket.destroy(); });

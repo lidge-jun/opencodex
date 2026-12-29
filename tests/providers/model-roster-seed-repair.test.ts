@@ -606,8 +606,6 @@ describe("Meta Model API roster refresh follows the saved destination", () => {
 });
 
 describe("Moonshot K3.1 Pro saved roster refresh", () => {
-  // The roster every install saved between the Kimi K3 seed (260717) and #7653. Frozen here on
-  // purpose: a later K2 retirement must not silently change what this refresh matches.
   const before = ["kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6", "kimi-k2.5"];
   const added = ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed"];
   const moonshotConfig = (baseUrl: string | undefined, models: string[]) => ({ providers: { moonshot: {

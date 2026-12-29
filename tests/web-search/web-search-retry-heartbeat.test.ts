@@ -109,7 +109,6 @@ describe("web-search same-target 429 retry", () => {
       });
       return collectSse(response.body!);
     });
-    // A 1.5s backoff under a 1s stall budget must not trip upstream_stall_timeout.
     expect(sends).toBe(2);
     expect(frames.find(f => f.event === "response.completed")).toBeDefined();
     expect(frames.find(f => f.event === "response.failed")).toBeUndefined();

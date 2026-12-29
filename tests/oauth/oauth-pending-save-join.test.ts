@@ -72,7 +72,6 @@ test("the same when only the access token was replaced", async () => {
   let done = false;
   const joined = getValidAccessToken("kimi").finally(() => { done = true; });
   await Bun.sleep(300);
-  // It does not get the result from memory. It waits for the store and reads what is there then.
   expect(done).toBe(false);
   unlinkSync(getAuthStoreLockPath());
   expect(await joined).toBe("at-of-rt-a");

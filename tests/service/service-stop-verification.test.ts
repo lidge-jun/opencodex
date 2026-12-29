@@ -129,13 +129,6 @@ describe("service stop verification (#764)", () => {
   });
 });
 
-/**
- * #7771: the tracked-proxy stop's orphan discovery is part of the checked Windows stop's
- * admitted budget (030 "Time budget"), which reserves 3 s for it. The helper used to
- * hard-code 7 s for every platform and every caller, so a Windows stop that had already
- * paid for Part A and Part B could still spend 7 s on discovery — past the deadline its
- * admission had just proven — and a non-Windows stop must keep today's 7 s.
- */
 describe("orphan discovery is capped by the caller, not hard-coded (#7771)", () => {
   // The helper calls findLiveProxy directly, so the spy is the seam: it records the
   // deadline the helper asked for and answers "nothing live" so no process is touched.

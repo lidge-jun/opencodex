@@ -220,7 +220,6 @@ describe("ocx account agy status and list", () => {
     expect((await run("add", "unfinished")).code).toBe(5);
     expect((await run("add", "signed-out")).code).toBe(5);
     expect(await run("list")).toEqual({ out: "default (selected)\nsigned-out (signed out)\nwork\n", code: 0 });
-    // Only a signed-in account can be selected. Signing in again and removal need one that exists.
     expect((await run("use", "signed-out")).code).toBe(4);
     for (const action of ["use", "login", "remove"]) expect((await run(action, "gone")).code).toBe(4);
     // An existing account gets as far as the terminal check.

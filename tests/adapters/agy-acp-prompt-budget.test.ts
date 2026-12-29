@@ -69,7 +69,6 @@ describe("buildAcpPrompt anchor selection and ingress diagnostics", () => {
     expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
     expect(output).toContain("REAL_CURRENT_USER_REQUEST");
     expect(output).toContain("LAST_TOOL_RESULT");
-    // Static AGENTS.md at turn 0 must not steal priorUser priority away from recent tool outputs.
     expect(output).not.toContain("# AGENTS.md instructions for /repo");
     expect(stats).toHaveLength(1);
     expect(stats[0]!.latestUserPreserved).toBe(true);

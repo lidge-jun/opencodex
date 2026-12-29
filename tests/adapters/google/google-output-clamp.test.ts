@@ -20,7 +20,6 @@ describe("google maxOutputTokens clamp", () => {
   });
 
   test("family matching does not fire on incidental substrings", () => {
-    // "includes(pro)" matched my-prototype-model; "includes(oss)" matched crossover-v2.
     expect(maxOutputTokensForGoogleModel("my-prototype-model")).toBeUndefined();
     expect(maxOutputTokensForGoogleModel("crossover-v2")).toBeUndefined();
     expect(maxOutputTokensForGoogleModel("gemini-3-pro-preview")).toBe(65535);

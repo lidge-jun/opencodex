@@ -86,7 +86,6 @@ test("missing model response remains unsupported rather than success", async () 
   expect(await handleSelectedKeyTest(["x", "--api-key-stdin", "--json"], deps((async () => Response.json(++count === 1 ? native : {}, { status: count === 1 ? 401 : 200 })) as typeof fetch))).toBe(1);
   expect(JSON.parse(logs[0]!).request.outcome).toBe("unsupported_response");
 });
-// Restore spies when this module's tests finish, including multi-file invocations.
 import { afterAll } from "bun:test";
 afterAll(() => { out.mockRestore(); err.mockRestore(); });
 test("Responses content-filter and refusal blocks never become limited success", () => {

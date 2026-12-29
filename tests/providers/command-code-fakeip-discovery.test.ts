@@ -236,12 +236,6 @@ describe("command-code OAuth discovery under Clash/Mihomo fake-IP DNS", () => {
     }
   });
 
-  // CodeRabbit round 1 on PR #3489: the proof blanket-rejected every query, so a
-  // registry-owned fixed query (Nebius `path: "models"` + `query: { verbose:
-  // "true" }`) could never receive the TUN exception even though the normal
-  // discovery resolver appends that exact query to the final request URL.
-  // Registry-owned fixed queries are canonical ONLY on exact match; anything
-  // missing, changed, added, or fragmented stays rejected.
   test("registry-owned fixed queries match exactly (real Nebius entry)", async () => {
     clearProxyEnv();
     const canonical = "https://api.tokenfactory.nebius.com/v1/models?verbose=true";

@@ -275,7 +275,6 @@ test("adopting a stored combo also adopts the combo whose alias the same disk ed
     const listed = (await (await call("GET")).json()).combos as any[];
     const models = Object.fromEntries(listed.map(combo => [combo.id, combo.model]));
     expect(models).toEqual({ c: "beta", d: "gamma", e: "delta" });
-    // A row the alias swap did not touch keeps its live value.
     expect(config.combos?.e?.strategy).toBe("failover");
   } finally {
     if (oldHome === undefined) delete process.env.OPENCODEX_HOME;

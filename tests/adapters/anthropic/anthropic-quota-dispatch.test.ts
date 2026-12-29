@@ -442,7 +442,6 @@ test("real image bridge routed loop records A429 and B200 through fetchForReques
   const [a, b] = await seed();
   const config = configFor(body => {
     expect(body.stream).toBe(true);
-    // Only the bridge installs this synthetic tool for the hosted image_generation input.
     expect(body.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: "custom_image_gen" })]));
     if (sent.length === 1) return limited();
     expect(sent.length).toBe(2);
@@ -554,7 +553,6 @@ test.each(["search", "image"])("real %s sidecar recovers account 403", async kin
   expect(getAnthropicAccountHealthSnapshot(a!)).not.toBeNull();
 });
 
-// An account refusal is a credential denial, not a quota spend: it must not count as a rate limit.
 test.each(["main", "search", "image", "continuation"])("%s account 403 rotation records oauth-account-403", async path => {
   await seed();
   const refusalAt = path === "continuation" ? 2 : 1;
