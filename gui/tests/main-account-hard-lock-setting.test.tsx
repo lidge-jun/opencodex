@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import MainAccountHardLockSetting from "../src/components/MainAccountHardLockSetting";
@@ -10,8 +11,7 @@ import type { CodexAccountEntry, MainAccountHardLockStatus } from "../src/hooks/
 import { LanguageProvider } from "../src/i18n/provider";
 import { useT } from "../src/i18n/shared";
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | null;
 let poll: (() => void) | undefined;
@@ -57,13 +57,8 @@ async function mount(fetchMock: typeof fetch, content: ReactNode = <MainAccountH
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  testWindow = new Window({ url: "http://localhost/#codex-set" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  for (const key of ["document", "window", "navigator", "localStorage"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? testWindow : testWindow[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  dom = installDom({ url: "http://localhost/#codex-set", navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   const original = testWindow.setInterval.bind(testWindow);
   testWindow.setInterval = ((callback: TimerHandler, ms?: number, ...args: unknown[]) => {
     if (typeof callback === "function") poll = callback as () => void;
@@ -73,10 +68,8 @@ beforeEach(() => {
   poll = undefined;
 });
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  await testWindow.happyDOM.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
 });
 
 describe("main account protection setting", () => {

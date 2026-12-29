@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
@@ -15,12 +15,9 @@ import * as dialogs from "../src/action-dialogs";
  * It must also not reload the new target's rows on the old write's behalf.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let reads = 0;
 let aliasWrites = 0;
 let deleteWrites = 0;
@@ -73,19 +70,8 @@ const aliasButton = () => [...host.querySelectorAll("button")]
 const removeButton = () => host.querySelector<HTMLButtonElement>("button.acc-danger-btn");
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
-  originalFetch = globalThis.fetch;
+  dom = installDom({ windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   reads = 0;
   aliasWrites = 0;
   deleteWrites = 0;
@@ -93,50 +79,47 @@ beforeEach(() => {
   releaseDelete = null;
   aliasGate = null;
   deleteGate = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method === "PUT" && url.includes("/api/codex-auth/accounts/alias")) {
-        aliasWrites += 1;
-        if (aliasGate) await aliasGate;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "PUT" && url.includes("/api/codex-auth/accounts/alias")) {
+          aliasWrites += 1;
+          if (aliasGate) await aliasGate;
+          return Response.json({});
+        }
+        if (method === "DELETE" && url.includes("/api/codex-auth/accounts")) {
+          deleteWrites += 1;
+          if (deleteGate) await deleteGate;
+          return Response.json({});
+        }
+        if (method === "GET" && url.includes("/api/codex-auth/accounts")) {
+          reads += 1;
+          return Response.json({ accounts: [entry("a1")], activeAccountId: "a1" });
+        }
+        if (url.includes("/api/codex-auth/active")) {
+          return Response.json({ activeCodexAccountId: "a1", pinnedAccountId: null });
+        }
+        if (url.includes("/api/usage")) return Response.json({ providers: [], models: [] });
         return Response.json({});
-      }
-      if (method === "DELETE" && url.includes("/api/codex-auth/accounts")) {
-        deleteWrites += 1;
-        if (deleteGate) await deleteGate;
-        return Response.json({});
-      }
-      if (method === "GET" && url.includes("/api/codex-auth/accounts")) {
-        reads += 1;
-        return Response.json({ accounts: [entry("a1")], activeAccountId: "a1" });
-      }
-      if (url.includes("/api/codex-auth/active")) {
-        return Response.json({ activeCodexAccountId: "a1", pinnedAccountId: null });
-      }
-      if (url.includes("/api/usage")) return Response.json({ providers: [], models: [] });
-      return Response.json({});
-    },
-  });
+      }) as typeof fetch);
   spyOn(dialogs, "requestTextValue").mockResolvedValue("alias");
   spyOn(dialogs, "confirmAction").mockResolvedValue(true);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    root = null;
-    await act(async () => { current.unmount(); });
+  try {
+    if (root) {
+      const current = root;
+      root = null;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    try {
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await win.happyDOM?.close?.();
 });
 
 test("an alias accepted on the old target does not toast a failure on the new one", async () => {

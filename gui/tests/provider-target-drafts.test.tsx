@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useLayoutEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import ProviderJsonEditor from "../src/components/provider-workspace/ProviderJsonEditor";
@@ -19,36 +20,29 @@ import { chooseOption, selectTrigger } from "./helpers/custom-select";
 import { useProvidersCrud } from "../src/pages/use-providers-crud";
 import AddProviderModal from "../src/components/AddProviderModal";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({
-    window: win,
-    document: win.document,
-    navigator: win.navigator,
-    localStorage: win.localStorage,
-    sessionStorage: win.sessionStorage,
-    HTMLElement: win.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true,
-  })) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], createHost: true });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 async function render(node: React.ReactNode): Promise<void> {

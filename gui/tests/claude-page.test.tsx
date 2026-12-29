@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Claude from "../src/pages/Claude";
@@ -7,7 +8,6 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { CLAUDE_ACCOUNT_REDIRECT, readPageFromHash, resolveAppHashChange } from "../src/app-routing";
 import { readProviderDeepLinkTab, readProviderSettingsTarget } from "../src/protocol-deep-links";
-const globals = ["window", "document", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 // Same shape as claudecode-fetch-errors.test.tsx's CLAUDE_OK: a valid GET /api/claude-code body.
 const CLAUDE_CODE_OK = {
   enabled: true, cliFirstParty: false, cliFirstPartyApplied: false, desktopFirstParty: false,
@@ -16,7 +16,7 @@ const CLAUDE_CODE_OK = {
   autoContext: true, autoCompactWindow: null, injectAgents: true, smallFastModel: "",
   effectiveModelEnv: {}, available: ["mock/model"], aliases: [], port: 10100, modelMap: {},
 };
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 const originalFetch = globalThis.fetch;
@@ -24,32 +24,38 @@ let reads: string[];
 let configured = false;
 let logins: unknown[];
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#claude/code" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  dom = installDom({ url: "http://localhost/#claude/code", saveGlobals: ["fetch"] });
+  win = dom.window;
   clearClientResourceStoresForTests();
   reads = [];
   logins = [];
   configured = false;
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input); reads.push(url);
-    if (url.endsWith("/api/oauth/login") && init?.method === "POST") logins.push(JSON.parse(String(init.body)));
-    const body = url.endsWith("/api/oauth/login") ? { url: "https://claude.example.invalid/oauth/authorize" }
-      : url.endsWith("/api/oauth/providers") ? { providers: ["anthropic"] }
-      : url.endsWith("/api/native-integrations") ? { clients: [{ clientId: "claude", desiredEnabled: false, disableBlocked: null }] }
-      : url.endsWith("/api/config") ? { providers: configured ? { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" } } : {}, port: 10100 }
-      : url.includes("/api/oauth/accounts?") ? { accounts: [{ id: "test-account", email: "test@example.test", active: true, quotaMode: "probe" }], activeAccountId: "test-account" }
-      : url.endsWith("/api/claude-desktop/status") ? { firstParty: { interceptRunning: false, interceptEnabled: false, proxyPort: 10102 } }
-      // Claude renders the Code content directly, so every mount reads this: answer like the server.
-      : url.endsWith("/api/claude-code") ? CLAUDE_CODE_OK : {};
-    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
-  }) as typeof fetch;
+  dom.setFetch((async (input, init) => {
+      const url = String(input); reads.push(url);
+      if (url.endsWith("/api/oauth/login") && init?.method === "POST") logins.push(JSON.parse(String(init.body)));
+      const body = url.endsWith("/api/oauth/login") ? { url: "https://claude.example.invalid/oauth/authorize" }
+        : url.endsWith("/api/oauth/providers") ? { providers: ["anthropic"] }
+        : url.endsWith("/api/native-integrations") ? { clients: [{ clientId: "claude", desiredEnabled: false, disableBlocked: null }] }
+        : url.endsWith("/api/config") ? { providers: configured ? { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" } } : {}, port: 10100 }
+        : url.includes("/api/oauth/accounts?") ? { accounts: [{ id: "test-account", email: "test@example.test", active: true, quotaMode: "probe" }], activeAccountId: "test-account" }
+        : url.endsWith("/api/claude-desktop/status") ? { firstParty: { interceptRunning: false, interceptEnabled: false, proxyPort: 10102 } }
+        // Claude renders the Code content directly, so every mount reads this: answer like the server.
+        : url.endsWith("/api/claude-code") ? CLAUDE_CODE_OK : {};
+      return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch);
 });
 afterEach(async () => {
-  await act(async () => root?.unmount()); root = undefined;
-  clearClientResourceStoresForTests(); globalThis.fetch = originalFetch;
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
-  await win.happyDOM.close();
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      clearClientResourceStoresForTests();
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 test("Claude hashes are terminal; Account and old integration hashes redirect", () => {
   for (const path of ["claude", "claude/code", "claude/desktop"]) {
@@ -83,7 +89,6 @@ test("embedded in Connect: no second title and no sub-tab strip, just the Code c
   expect(reads.some(url => url.includes("/api/oauth/accounts?"))).toBe(false);
   expect(reads.some(url => url.includes("/api/config"))).toBe(false);
 });
-
 
 test("Code starts stopped interception in place and re-reads status", async () => {
   // Start interception used to sit on the Settings sub-tab too; the Code content is now its only home here.

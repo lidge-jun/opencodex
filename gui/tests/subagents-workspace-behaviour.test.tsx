@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import Subagents from "../src/pages/Subagents";
@@ -10,9 +10,7 @@ import { LanguageProvider } from "../src/i18n/provider";
  * add/remove via the rail, and the exact autosave request.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 let container: HTMLElement;
 let root: Root | null = null;
 let requests: { url: string; init?: RequestInit }[] = [];
@@ -20,47 +18,26 @@ let available: string[] = [];
 let chosen: string[] = [];
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  container = dom.host;
   requests = [];
   available = ["a-1", "a-2", "a-3", "a-4", "a-5", "a-6"];
   chosen = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (url: string, init?: RequestInit) => {
-      requests.push({ url: String(url), init });
-      const body = JSON.stringify({ available, chosen });
-      return {
-        ok: true,
-        status: 200,
-        text: async () => body,
-        json: async () => ({ available, chosen }),
-      } as unknown as Response;
-    },
-  });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+        requests.push({ url: String(url), init });
+        const body = JSON.stringify({ available, chosen });
+        return {
+          ok: true,
+          status: 200,
+          text: async () => body,
+          json: async () => ({ available, chosen }),
+        } as unknown as Response;
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount(apiBase = "") {

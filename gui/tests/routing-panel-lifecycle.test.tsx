@@ -7,39 +7,28 @@
  * current generation, so its writes would land in a panel nobody is looking at.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import RoutingProfiles from "../src/pages/RoutingProfiles";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 const originalFetch = globalThis.fetch;
 const API_BASE = "http://localhost";
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#models/routing" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#models/routing", windowGlobals: ["sessionStorage"] });
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -77,7 +66,7 @@ async function mount(active: boolean): Promise<{
     </LanguageProvider>
   );
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(render(active));
   });
   // The load is scheduled through a zero-delay timeout, so a microtask flush is not
@@ -203,7 +192,7 @@ test("the profile count is reported and follows a reload", async () => {
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <RoutingProfiles apiBase={API_BASE} active onCountChange={n => seen.push(n)} />

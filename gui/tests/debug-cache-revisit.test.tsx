@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -8,8 +9,7 @@ import Debug from "../src/pages/Debug";
 import type { DebugSettings } from "../src/pages/debug-shared";
 import { writeSessionListCache } from "../src/session-list-cache";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -53,27 +53,19 @@ function installLayoutStubs(win: Window): void {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#debug" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#debug", windowGlobals: ["sessionStorage"], saveGlobals: ["ResizeObserver"] });
+  testWindow = dom.window;
   installLayoutStubs(testWindow);
   testWindow.sessionStorage.clear();
   writeSessionListCache(CACHE_KEY, BASE_SETTINGS);
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -94,7 +86,7 @@ test("a revisit with cached debug settings skips the loading skeleton and status
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><Debug apiBase={API_BASE} /></LanguageProvider>);
   });
   await act(async () => { await new Promise<void>(r => testWindow.setTimeout(r, 0)); });

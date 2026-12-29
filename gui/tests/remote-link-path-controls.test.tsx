@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -12,9 +13,7 @@ const routeDocument = (routes: string[]): Response => Response.json({ linkId: LI
 
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 const row = (routes: string[] = ["home", "relay"]): LinkRowWire => ({
   id: LINK_ID,
@@ -28,26 +27,13 @@ const row = (routes: string[] = ["home", "relay"]): LinkRowWire => ({
 });
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win },
-    document: { configurable: true, value: win.document },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  try {
-    if (root) await act(async () => { root?.unmount(); });
-  } finally {
-    root = null;
-    try { await win.happyDOM.close(); } finally {
-      for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-    }
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 async function flush(): Promise<void> {
@@ -157,7 +143,6 @@ test("RemoteLinkPathControls keeps the confirmed editor while an omitted-route r
   expect(host.querySelector<HTMLInputElement>("input")?.disabled).toBe(false);
 });
 
-
 test("RemoteLinkPathControls keeps the confirmed editor visible after a refused edit with omitted routes", async () => {
   let getCount = 0;
   let postCount = 0;
@@ -194,7 +179,6 @@ test("RemoteLinkPathControls keeps the confirmed editor visible after a refused 
   expect(host.querySelector("input")).toBeTruthy();
   expect(host.textContent).toContain("link_retirement_pending");
 });
-
 
 test("RemoteLinkPathControls reports a failed manual retry after a refused write", async () => {
   let getCount = 0;
@@ -340,7 +324,6 @@ test("RemoteLinkPathControls refreshes when status reports a different route lis
   expect(host.textContent).toContain("other");
   expect(host.textContent).not.toContain("relay");
 });
-
 
 test("RemoteLinkPathControls releases a stalled route read after its deadline", async () => {
   const host = await mount((async (input, init) => new Promise<Response>((_, reject) => {

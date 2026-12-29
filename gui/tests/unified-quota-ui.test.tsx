@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -30,34 +30,21 @@ import { QuotaStatusPill } from "../src/components/quota/QuotaStatusPill";
 import { QuotaRefreshControl } from "../src/components/quota/QuotaRefreshControl";
 import { ResetTicketBadge } from "../src/components/quota/ResetTicketBadge";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let testWindow: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 
-beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, writable: true, value: testWindow.document },
-    window: { configurable: true, writable: true, value: testWindow },
-    navigator: { configurable: true, writable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-});
+beforeEach(() => { dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"] }); });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  resetSharedQuotaClocksForTests();
-  await testWindow.happyDOM.close();
-  for (const key of globals) {
-    const desc = previousGlobals[key];
-    if (desc) Object.defineProperty(globalThis, key, desc);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      resetSharedQuotaClocksForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

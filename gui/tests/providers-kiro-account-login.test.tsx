@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -13,10 +14,9 @@ import Providers from "../src/pages/Providers";
  * chooser's Kiro CLI choice may fall back to the generic login.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const API_BASE = "/providers-kiro-account-login";
 
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let host: HTMLElement;
 let root: Root | null;
@@ -33,57 +33,46 @@ async function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   clearClientResourceStoresForTests();
   jest.useFakeTimers({ now: 1_700_000_000_000 });
-  testWindow = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  host = dom.host;
   posts = [];
   configGate = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if ((init?.method ?? "GET") === "POST") {
-        posts.push({ path: url.pathname.slice(API_BASE.length), body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
-        return Response.json({ url: "", instructions: "No kiro-cli token found." });
-      }
-      if (url.pathname === `${API_BASE}/api/config`) {
-        if (configGate) await configGate;
-        return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
-      }
-      if (url.pathname === `${API_BASE}/api/oauth/providers`) return Response.json({ providers: ["kiro"] });
-      if (url.pathname === `${API_BASE}/api/oauth/status`) return Response.json({ loggedIn: false });
-      if (url.pathname === `${API_BASE}/api/provider-presets`) return Response.json({ providers: [] });
-      if (url.pathname === `${API_BASE}/api/provider-quotas`) return Response.json({ reports: [] });
-      if (url.pathname === `${API_BASE}/api/usage`) return Response.json({ providers: [], models: [] });
-      if (url.pathname === `${API_BASE}/api/selected-models`) return Response.json({ models: {} });
-      return Response.json({});
-    },
-  });
-  host = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if ((init?.method ?? "GET") === "POST") {
+          posts.push({ path: url.pathname.slice(API_BASE.length), body: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+          return Response.json({ url: "", instructions: "No kiro-cli token found." });
+        }
+        if (url.pathname === `${API_BASE}/api/config`) {
+          if (configGate) await configGate;
+          return Response.json({ port: 10100, defaultProvider: "kiro", providers: {} });
+        }
+        if (url.pathname === `${API_BASE}/api/oauth/providers`) return Response.json({ providers: ["kiro"] });
+        if (url.pathname === `${API_BASE}/api/oauth/status`) return Response.json({ loggedIn: false });
+        if (url.pathname === `${API_BASE}/api/provider-presets`) return Response.json({ providers: [] });
+        if (url.pathname === `${API_BASE}/api/provider-quotas`) return Response.json({ reports: [] });
+        if (url.pathname === `${API_BASE}/api/usage`) return Response.json({ providers: [], models: [] });
+        if (url.pathname === `${API_BASE}/api/selected-models`) return Response.json({ models: {} });
+        return Response.json({});
+      }) as typeof fetch);
   root = null;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
   jest.useRealTimers();
-  clearClientResourceStoresForTests();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  await testWindow.happyDOM?.close?.();
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 function buttonWithText(scope: ParentNode, text: string): HTMLButtonElement {

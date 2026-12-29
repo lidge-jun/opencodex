@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -19,23 +20,7 @@ import Debug from "../src/pages/Debug";
 import type { DebugSettings } from "../src/pages/debug-shared";
 import AddCodexAccountModal from "../src/components/AddCodexAccountModal";
 
-const globals = [
-  "document",
-  "window",
-  "location",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "HTMLElement",
-  "Node",
-  "Element",
-  "IntersectionObserver",
-  "ResizeObserver",
-  "confirm",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
 const originalFetch = globalThis.fetch;
@@ -64,47 +49,27 @@ function installResizeObserver(w: Window): void {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    location: { configurable: true, value: win.location },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-    Node: { configurable: true, value: win.Node },
-    Element: { configurable: true, value: win.Element },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-    confirm: {
-      configurable: true,
-      value: () => { throw new Error("window.confirm() must never be called"); },
-    },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", lang: "en", windowGlobals: ["location", "sessionStorage", "HTMLElement", "Node", "Element"], saveGlobals: ["IntersectionObserver", "ResizeObserver", "confirm"] });
+  win = dom.window;
+  dom.setGlobal("confirm", () => { throw new Error("window.confirm() must never be called"); });
   Object.defineProperty(win, "confirm", {
     configurable: true,
     value: () => { throw new Error("window.confirm() must never be called"); },
   });
-  win.localStorage.setItem("ocx-lang", "en");
   installResizeObserver(win);
 });
 
 afterEach(async () => {
-  if (root) {
-    await act(async () => { root!.unmount(); });
-    root = null;
-  }
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  await win.happyDOM.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      globalThis.fetch = originalFetch;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

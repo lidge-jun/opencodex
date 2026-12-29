@@ -1,30 +1,26 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act, createElement } from "react";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Usage from "../src/pages/Usage";
 
 test("companion settings use config providers when the usage report fails", async () => {
-  const keys = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "IntersectionObserver", "__APP_VERSION__"] as const;
-  const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const originalFetch = Object.getOwnPropertyDescriptor(globalThis, "fetch");
-  const browser = new Window({ url: "http://localhost/#usage/companion" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: browser.document },
-    window: { configurable: true, value: browser },
-    navigator: { configurable: true, value: browser.navigator },
-    localStorage: { configurable: true, value: browser.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    __APP_VERSION__: { configurable: true, value: "test" },
-    IntersectionObserver: { configurable: true, value: class {
-      constructor(private callback: IntersectionObserverCallback) {}
-      observe(target: Element) { this.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
-      disconnect() {}
-      unobserve() {}
-      takeRecords() { return []; }
-    } },
+  const dom = installDom({
+    url: "http://localhost/#usage/companion",
+    globals: {
+      __APP_VERSION__: "test",
+      IntersectionObserver: class {
+        constructor(private callback: IntersectionObserverCallback) {}
+        observe(target: Element) { this.callback([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+        disconnect() {}
+        unobserve() {}
+        takeRecords() { return []; }
+      },
+    },
+    createHost: true,
   });
+  const browser = dom.window;
   const settings = {
     menuBarMetric: "tokens", menuBarTemplate: null, showToday: true, showChart: false,
     showModels: false, showCost: false, showAccounts: false, chartHours: 24,
@@ -33,7 +29,7 @@ test("companion settings use config providers when the usage report fails", asyn
   };
   const requests: string[] = [];
   const saves: string[] = [];
-  globalThis.fetch = (async (input, init) => {
+  dom.setFetch((async (input, init) => {
     const url = String(input);
     requests.push(url);
     if (url.includes("/api/usage?")) return Response.json({ error: "unavailable" }, { status: 503 });
@@ -44,10 +40,9 @@ test("companion settings use config providers when the usage report fails", asyn
     }
     if (url.endsWith("/api/companion/settings")) return Response.json({ settings, defaults: settings, updatedAt: null });
     throw new Error(`Unexpected request: ${url}`);
-  }) as typeof fetch;
+  }) as typeof fetch);
   clearClientResourceStoresForTests();
-  const host = browser.document.createElement("div");
-  browser.document.body.append(host);
+  const host = dom.host;
   const { createRoot } = await import("react-dom/client");
   const root = createRoot(host);
   try {
@@ -82,16 +77,9 @@ test("companion settings use config providers when the usage report fails", asyn
     });
     expect(host.querySelector('[aria-selected="true"]')?.id).toBe("usage-tab-companion");
   } finally {
-    await act(async () => root.unmount());
+    await dom.unmount(root);
     host.remove();
     clearClientResourceStoresForTests();
-    browser.close();
-    if (originalFetch) Object.defineProperty(globalThis, "fetch", originalFetch);
-    else Reflect.deleteProperty(globalThis, "fetch");
-    for (const key of keys) {
-      const descriptor = previous.get(key);
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    await dom.teardown();
   }
 });

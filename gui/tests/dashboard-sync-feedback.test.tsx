@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
@@ -7,28 +7,16 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { DashboardMaintenancePanel } from "../src/pages/dashboard-overview-sections";
 import type { useDashboardData } from "../src/pages/use-dashboard-data";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT", "setTimeout", "clearTimeout"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let testWindow: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
 
 type Dash = ReturnType<typeof useDashboardData>;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(host as never);
+  dom = installDom({ omit: ["localStorage"], saveGlobals: ["setTimeout", "clearTimeout"], createHost: true });
+  host = dom.host;
 });
 
 afterEach(async () => {
@@ -38,12 +26,10 @@ afterEach(async () => {
       await act(async () => { current.unmount(); });
     }
   } finally {
-    root = null;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
     }
   }
 });

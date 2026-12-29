@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -14,41 +15,34 @@ let force: string | null;
 let fail: boolean;
 let gate: Promise<void> | undefined;
 let writes: unknown[];
-let originals: Record<string, PropertyDescriptor | undefined>;
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"];
+let dom: DomHarness;
 
 beforeEach(async () => {
-  originals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  window = new Window({ url: "http://localhost" });
-  Object.defineProperty(window.navigator, "language", { value: "en-US", configurable: true });
-  for (const key of globals.slice(0, 5)) Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? window : window[key as keyof Window] });
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  force = null; fail = false; gate = undefined; writes = [];
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (_url: unknown, init?: RequestInit) => {
-    if (init?.method === "PUT") {
-      writes.push(JSON.parse(String(init.body)));
-      if (gate) await gate;
-      if (fail) return Response.json({ error: "fixture failure" }, { status: 500 });
-      force = (writes.at(-1) as { force: string | null }).force;
-      return Response.json({ force });
-    }
-    return Response.json({ force, forceAvailable: ["combo/other", "combo/featured", "combo/other"], forceStatus: {
-      targetValid: force !== "retired/model", version: "2.1.256", support: "unsupported", settingsOverride: true, settingsReadable: true,
-    } });
-  } });
-  host = window.document.createElement("div") as unknown as HTMLElement;
-  window.document.body.appendChild(host);
+  dom = installDom({ url: "http://localhost", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  window = dom.window;
+  host = dom.host;
+  force = null;
+  fail = false;
+  gate = undefined;
+  writes = [];
+  dom.setFetch((async (_url: unknown, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        writes.push(JSON.parse(String(init.body)));
+        if (gate) await gate;
+        if (fail) return Response.json({ error: "fixture failure" }, { status: 500 });
+        force = (writes.at(-1) as { force: string | null }).force;
+        return Response.json({ force });
+      }
+      return Response.json({ force, forceAvailable: ["combo/other", "combo/featured", "combo/other"], forceStatus: {
+        targetValid: force !== "retired/model", version: "2.1.256", support: "unsupported", settingsOverride: true, settingsReadable: true,
+      } });
+    }) as typeof fetch);
   const { createRoot } = await import("react-dom/client");
   root = createRoot(host);
 });
 afterEach(async () => {
-  await act(async () => root?.unmount()); root = undefined;
-  for (const key of globals) {
-    const descriptor = originals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await window.happyDOM.close();
+  await dom.teardown(root);
+  root = undefined;
 });
 async function render(apiBase = "") {
   await act(async () => { root!.render(<LanguageProvider><SubagentForceControl key={apiBase} apiBase={apiBase} roster={["retired/model", "combo/featured"]} /></LanguageProvider>); });

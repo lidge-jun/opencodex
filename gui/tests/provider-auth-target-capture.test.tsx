@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
@@ -9,8 +10,7 @@ import type { OAuthAccountRow, ProviderAuthHandlers } from "../src/components/pr
 import { captureApiTarget, configureApiTargets } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -74,22 +74,22 @@ async function submitCode(code: string) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://127.0.0.1:4800/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = win.document.createElement("div");
-  win.document.body.appendChild(host as never);
+  dom = installDom({ url: "http://127.0.0.1:4800/", navigatorLanguage: "en-US", createHost: true });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); });
-  root = null;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 test("manual code uses the original login capture", async () => {

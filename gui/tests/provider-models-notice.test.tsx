@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import ProviderModelsNotice, { type ProviderModelsNoticeProps } from "../src/components/ProviderModelsNotice";
@@ -8,29 +9,18 @@ import { useProviderModelsNotice } from "../src/pages/use-provider-models-notice
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
 import type { OAuthStatus, ProvidersConfig } from "../src/pages/providers-shared";
 
-const keys = ["window", "document", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let saved: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null;
 
 beforeEach(() => {
-  saved = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const key of ["window", "document", "navigator", "localStorage", "sessionStorage"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ url: "http://localhost/#providers", lang: "en", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   root = null;
 });
-afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); });
-  await win.happyDOM.close();
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: saved[key] });
-});
+afterEach(async () => { await dom.teardown(root); });
 async function render(node: ReactNode) {
   const { createRoot } = await import("react-dom/client");
   await act(async () => { root ??= createRoot(host); root.render(node); });

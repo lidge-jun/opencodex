@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -8,30 +9,15 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { emptyDraft, providerQuotaStatesFromReports } from "../src/combo-workspace-data";
 import { chooseOption, selectTrigger, selectValue } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
-    .IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 test("an empty combo list renders the first-combo editor inline", () => {
   const html = renderToStaticMarkup(
@@ -85,7 +71,7 @@ test("an empty combo list creates the first combo and shows confirmation", async
   let root: Root;
 
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <ComboWorkspace
@@ -145,7 +131,7 @@ test("first-combo Create disables only while every usable target is known exhaus
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
 
   const now = Date.now();
   const display = { provider: "openai", updatedAt: now,

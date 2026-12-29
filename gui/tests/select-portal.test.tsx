@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { Select } from "../src/ui";
@@ -8,27 +9,15 @@ import { Select } from "../src/ui";
 // viewport. The language menu is the explicit opt-out (portal={false} + placement="right") so its
 // glass fallback + mobile upward-placement CSS still apply as a .custom-select descendant.
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 const OPTIONS = [
   { value: "a", label: "Alpha" },
@@ -44,7 +33,7 @@ async function mountAndOpen(node: React.ReactElement): Promise<{ container: HTML
   document.body.append(card);
   let root!: Root;
   await act(async () => {
-    root = createRoot(card);
+    root = dom.trackRoot(createRoot(card));
     root.render(node);
   });
   // Open the dropdown by clicking the trigger.

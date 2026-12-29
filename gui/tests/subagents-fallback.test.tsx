@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -12,9 +13,6 @@ const CACHE_KEY = "ocx.subagents.v1:";
 const FALLBACK_PATH = "/api/subagent-model-fallback";
 const ROSTER_PATH = "/api/subagent-models";
 const UNAVAILABLE_MODEL = "retired-provider/configured-model";
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT",
-] as const;
 
 type CachedSubagents = { available: string[]; chosen: string[]; fallback?: string[]; pollMs?: number; fallbackAvailable?: string[] };
 type FallbackSettings = { models: string[]; pollMs: number };
@@ -26,7 +24,7 @@ type V2Settings = {
   keepNativeChatGptOnV1: boolean;
 };
 
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -43,18 +41,9 @@ let pendingFallbackResponse: Promise<Response> | null;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   requests = [];
   available = ["a-1", "a-2", "a-3"];
   chosen = ["a-1"];
@@ -65,67 +54,57 @@ beforeEach(() => {
   preferredModel = null;
   fallbackGetGate = null;
   pendingFallbackResponse = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), "http://localhost/").pathname;
-      const method = init?.method ?? "GET";
-      requests.push({ path, method, init });
-      // Match agent-settings-routes: fallback uses models, roster uses chosen/applied.
-      if (path === FALLBACK_PATH && method === "GET") {
-        if (pendingFallbackResponse) {
-          const pending = pendingFallbackResponse;
-          pendingFallbackResponse = null;
-          return pending;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), "http://localhost/").pathname;
+        const method = init?.method ?? "GET";
+        requests.push({ path, method, init });
+        // Match agent-settings-routes: fallback uses models, roster uses chosen/applied.
+        if (path === FALLBACK_PATH && method === "GET") {
+          if (pendingFallbackResponse) {
+            const pending = pendingFallbackResponse;
+            pendingFallbackResponse = null;
+            return pending;
+          }
+          if (fallbackGetGate) await fallbackGetGate;
+          return Response.json({ ...fallbackSettings, available: fallbackAvailable ?? available });
         }
-        if (fallbackGetGate) await fallbackGetGate;
-        return Response.json({ ...fallbackSettings, available: fallbackAvailable ?? available });
-      }
-      if (path === FALLBACK_PATH && method === "PUT") {
-        if (failFallbackPut) return Response.json({ error: "Fallback settings could not be persisted" }, { status: 500 });
-        fallbackSettings = JSON.parse(String(init?.body)) as FallbackSettings;
-        return Response.json({ ok: true, ...fallbackSettings });
-      }
-      if (path === ROSTER_PATH && method === "GET") return Response.json({ available, chosen });
-      if (path === ROSTER_PATH && method === "PUT") {
-        chosen = (JSON.parse(String(init?.body)) as { models: string[] }).models;
-        return Response.json({ applied: chosen });
-      }
-      if (path === "/api/v2" && method === "GET") {
-        return Response.json(v2Settings);
-      }
-      if (path === "/api/injection-model" && method === "GET") {
-        return Response.json({
-          model: preferredModel,
-          effort: null,
-          available: [
-            { provider: "openai", model: "gpt-5.5", namespaced: "gpt-5.5" },
-            { provider: "anthropic", model: "claude-sonnet-4-6", namespaced: "anthropic/claude-sonnet-4-6" },
-          ],
-          efforts: [],
-        });
-      }
-      throw new Error(`Unexpected request: ${method} ${path}`);
-    },
-  });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container);
+        if (path === FALLBACK_PATH && method === "PUT") {
+          if (failFallbackPut) return Response.json({ error: "Fallback settings could not be persisted" }, { status: 500 });
+          fallbackSettings = JSON.parse(String(init?.body)) as FallbackSettings;
+          return Response.json({ ok: true, ...fallbackSettings });
+        }
+        if (path === ROSTER_PATH && method === "GET") return Response.json({ available, chosen });
+        if (path === ROSTER_PATH && method === "PUT") {
+          chosen = (JSON.parse(String(init?.body)) as { models: string[] }).models;
+          return Response.json({ applied: chosen });
+        }
+        if (path === "/api/v2" && method === "GET") {
+          return Response.json(v2Settings);
+        }
+        if (path === "/api/injection-model" && method === "GET") {
+          return Response.json({
+            model: preferredModel,
+            effort: null,
+            available: [
+              { provider: "openai", model: "gpt-5.5", namespaced: "gpt-5.5" },
+              { provider: "anthropic", model: "claude-sonnet-4-6", namespaced: "anthropic/claude-sonnet-4-6" },
+            ],
+            efforts: [],
+          });
+        }
+        throw new Error(`Unexpected request: ${method} ${path}`);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
   try {
-    if (root) {
-      const current = root;
-      await act(async () => { current.unmount(); });
-      root = null;
-    }
+    await dom.unmount(root);
   } finally {
-    clearClientResourceStoresForTests();
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
     }
   }
 });

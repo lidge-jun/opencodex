@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import ProviderWorkspaceShell from "../src/components/provider-workspace/ProviderWorkspaceShell";
@@ -9,10 +10,8 @@ import type { ModelRow } from "../src/pages/models-shared";
 import type { WorkspaceProvider } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, actionDialogOpen, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement",
-  "IS_REACT_ACT_ENVIRONMENT", "confirm", "alert", "prompt"] as const;
 const originalFetch = globalThis.fetch;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 /** Platform dialogs reached, which must stay empty. */
 let touched: string[];
 let win: Window;
@@ -102,33 +101,42 @@ async function api(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ document: win.document, window: win, navigator: win.navigator,
-    localStorage: win.localStorage, sessionStorage: win.sessionStorage, HTMLElement: win.HTMLElement,
-    IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   // The removal gate is an in-page dialog now. Every platform dialog is a trap: the app's
   // webview draws none of them, so reaching one is the defect this lane removed.
   touched = [];
   for (const name of ["confirm", "alert", "prompt"] as const) {
     const trap = () => { touched.push(name); throw new Error(`${name}() must not be reached`); };
-    Object.defineProperty(globalThis, name, { configurable: true, value: trap });
+    dom.setGlobal(name, trap);
     Object.defineProperty(win, name, { configurable: true, value: trap });
   }
-  rows = []; custom = []; selected = {}; available = {}; requests = []; reads = {}; recovery = 0;
-  deleteMode = "ok"; underlying = undefined; writeGate = undefined; queues.clear();
-  globalThis.fetch = api as typeof fetch;
-  host = document.createElement("div"); document.body.append(host);
+  rows = [];
+  custom = [];
+  selected = {};
+  available = {};
+  requests = [];
+  reads = {};
+  recovery = 0;
+  deleteMode = "ok";
+  underlying = undefined;
+  writeGate = undefined;
+  queues.clear();
+  dom.setFetch(api as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined; globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
   expect(touched).toEqual([]);
 });
 

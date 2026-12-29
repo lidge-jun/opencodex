@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -14,8 +15,7 @@ import {
 } from "../src/pages/api-keys-utils";
 import { apiKeyBudgetSchema, MAX_API_KEY_BUDGETS as SERVER_MAX_API_KEY_BUDGETS } from "../../src/config/schema/leaf-validators";
 
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 const SAVED: ApiKeyPolicySaveResult = { ok: true };
@@ -41,24 +41,12 @@ const usageBody = {
 };
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    fetch: { configurable: true, value: async () => Response.json(usageBody) },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom();
+  testWindow = dom.window;
+  dom.setFetch((async () => Response.json(usageBody)) as typeof fetch);
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 async function renderWorkspace(
   onUpdatePolicy: ApiKeysWorkspaceProps["onUpdatePolicy"],
@@ -117,7 +105,7 @@ async function renderWorkspace(
   };
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><ApiKeysWorkspace {...props} /></LanguageProvider>);
   });
   return container;
@@ -338,7 +326,6 @@ test("the pickers offer routed destinations, never alias, Fast or effort selecto
     "All models", "All github-copilot models", "All seek models", "All test models", "seek/gpt-mini", "test/gpt-test",
   ]);
 });
-
 
 test("adding a budget sends the saved list with a provider- or model-scoped budget appended", async () => {
   const calls: Array<[string, ApiKeyPolicyPatch]> = [];
@@ -561,7 +548,7 @@ test("new usage reported for the key reads its consumption again, keeping the cu
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const render = (usageStamp: string) => act(async () => {
     root.render(<LanguageProvider><ApiKeyUsageSection apiBase="" keyId="k1" localeTag="en-US" usageStamp={usageStamp} /></LanguageProvider>);
   });

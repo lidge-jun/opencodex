@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -11,15 +12,7 @@ import type { AdvisorMcpClientStatusDto } from "../src/pages/advisor/AdvisorClie
 import { renderToStaticMarkup } from "react-dom/server";
 import { chooseOption, selectOptions, selectTrigger, selectValue } from "./helpers/custom-select";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -35,26 +28,16 @@ const initialSettings: AdvisorSettings = {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#advisor" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#advisor", navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  clearClientResourceStoresForTests();
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
+    globalThis.fetch = originalFetch;
   }
 });
 
@@ -73,7 +56,7 @@ async function mountEditor(initial = initialSettings, loadCatalog: () => Respons
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <AdvisorEditor apiBase="http://localhost:3000" initial={initial} initialMcpClients={initialMcpClients} />
@@ -659,7 +642,7 @@ test("auto mode client selection reflects draft autoMountMcp toggle immediately"
   const container = testWindow.document.createElement("div") as unknown as HTMLElement;
   testWindow.document.body.append(container as never);
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => root.render(<LanguageProvider><AdvisorClientMcpPanel clients={[qoder]} autoMountMcp={false}
     explicitClients={["qoder"]} disabled={false} onChangeAutoMount={v => calls.push(`auto:${v}`)}
     onChangeClients={v => calls.push(`clients:${v}`)} onUseAutoMode={() => calls.push("auto-mode")} /></LanguageProvider>));

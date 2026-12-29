@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | undefined;
@@ -14,10 +14,9 @@ let orcaSaveDelay: Promise<void> | undefined;
 const requests: { url: string; method: string; body: unknown }[] = [];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  testWindow = new Window({ url: "http://localhost/#integrations" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  // The client resource cache is keyed by API base. Each case starts with an empty store.
+  dom = installDom({ url: "http://localhost/#integrations", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   apiBase = `http://orca-${crypto.randomUUID()}.invalid`;
   orcaMode = undefined;
   orcaSaveDelay = undefined;
@@ -47,32 +46,13 @@ beforeEach(() => {
     if (url.endsWith("/api/keys")) return Response.json({ keys: [] });
     return Response.json({}, { status: 404 });
   };
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    fetch: { configurable: true, value: mockFetch },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  try {
-    await act(async () => { root?.unmount(); });
-  } finally {
-    root = undefined;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  }
+  await dom.teardown(root);
+  root = undefined;
 });
 
 async function mount() {

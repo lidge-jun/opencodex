@@ -1,31 +1,25 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests, type ResourceSnapshot } from "../src/client-resource";
 import { classifyDataSurface, useDataSurface, type DataSurfaceState } from "../src/data-surface";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
   clearClientResourceStoresForTests();
 });
 
-afterEach(() => {
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -143,7 +137,7 @@ test("a quiet poll over cached data raises refreshing without blanking the surfa
 
   let root: Root | null = null;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Surface />);
   });
 
@@ -185,7 +179,7 @@ test("a rejection with undefined still reads as a failure", async () => {
 
   let root: Root | null = null;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Surface />);
   });
 
@@ -222,7 +216,7 @@ test("a disabled surface issues no request and starts fetching once enabled", as
 
   let root: Root | null = null;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Surface />);
   });
 
@@ -256,7 +250,7 @@ test("a surface that unmounts immediately after mounting still issued its reques
 
   let root: Root | null = null;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Surface />);
   });
   await act(async () => { root?.unmount(); });
@@ -289,14 +283,14 @@ test("a second surface on the same key renders cached rows without a skeleton", 
 
   let firstRoot: Root | null = null;
   await act(async () => {
-    firstRoot = createRoot(first);
+    firstRoot = dom.trackRoot(createRoot(first));
     firstRoot.render(<Surface sink={firstSeen} />);
   });
   await waitFor(() => firstSeen.some((s) => s.kind === "ready-populated"));
 
   let secondRoot: Root | null = null;
   await act(async () => {
-    secondRoot = createRoot(second);
+    secondRoot = dom.trackRoot(createRoot(second));
     secondRoot.render(<Surface sink={secondSeen} />);
   });
 

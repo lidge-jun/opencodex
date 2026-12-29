@@ -1,18 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { AsideProfileList, AsideProfileState } from "../../src/integrations/aside-profiles";
 import type { IntegrationJournalRow } from "../src/pages/integrations/integration-api";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT",
-] as const;
 const apiBase = "http://aside-profiles-test.invalid";
 const profilesPath = "/api/client-integrations/aside/profiles";
 const syncPath = "/api/client-integrations/aside/sync";
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -51,20 +49,10 @@ function success(profileId?: number) {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   clearClientResourceStoresForTests();
-  testWindow = new Window({ url: "http://localhost/#integrations/aside" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#integrations/aside", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   profiles = [
     profile(0, { name: "Work", current: true }),
     profile(2, { name: "Personal", enabled: false, state: "absent" }),
@@ -110,24 +98,20 @@ beforeEach(() => {
     }
     return json({ error: `Unexpected request: ${request.path}` }, 404);
   }) as typeof fetch;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const mounted = root;
-    await act(async () => { mounted.unmount(); });
-    root = null;
-  }
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -7,32 +8,18 @@ import { LanguageProvider } from "../src/i18n/provider";
 import Models from "../src/pages/Models";
 import { en } from "../src/i18n/en";
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "setInterval", "clearInterval",
-  "setTimeout", "clearTimeout", "fetch",
-] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    setInterval: { configurable: true, value: () => 1 },
-    clearInterval: { configurable: true, value: () => {} },
-  });
+  dom = installDom({ windowGlobals: ["sessionStorage"], saveGlobals: ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
+  dom.setGlobal("setInterval", () => 1);
+  dom.setGlobal("clearInterval", () => {});
   testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
   testWindow.sessionStorage.setItem("ocx.models.catalog.v1:http://localhost", JSON.stringify({
     models: [
@@ -45,44 +32,40 @@ beforeEach(() => {
     contextCaps: {},
     contextCapValue: 350_000,
   }));
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (url.endsWith("/api/subagent-models") && init?.method !== "PUT") {
-      return Response.json({ pickerAvailable: ["anthropic/claude-sonnet-5", "anthropic/claude-opus-4-5"], pickerOrder: [], pickerOrderMode: null });
-    }
-    if (url.endsWith("/api/models")) {
-      return Response.json([
-        { provider: "anthropic", id: "claude-sonnet-5", namespaced: "anthropic/claude-sonnet-5", disabled: false },
-        { provider: "anthropic", id: "claude-opus-4-5", namespaced: "anthropic/claude-opus-4-5", disabled: false },
-      ]);
-    }
-    if (url.endsWith("/api/providers")) return Response.json([{ name: "anthropic", liveModels: true, models: ["claude-sonnet-5", "claude-opus-4-5"] }]);
-    if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
-    if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
-    if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
-    if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
-    if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
-    if (url.endsWith("/api/model-visibility") && init?.method === "PUT") return Response.json({ ok: true });
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-  container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container as never);
+  dom.setFetch((async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/subagent-models") && init?.method !== "PUT") {
+        return Response.json({ pickerAvailable: ["anthropic/claude-sonnet-5", "anthropic/claude-opus-4-5"], pickerOrder: [], pickerOrderMode: null });
+      }
+      if (url.endsWith("/api/models")) {
+        return Response.json([
+          { provider: "anthropic", id: "claude-sonnet-5", namespaced: "anthropic/claude-sonnet-5", disabled: false },
+          { provider: "anthropic", id: "claude-opus-4-5", namespaced: "anthropic/claude-opus-4-5", disabled: false },
+        ]);
+      }
+      if (url.endsWith("/api/providers")) return Response.json([{ name: "anthropic", liveModels: true, models: ["claude-sonnet-5", "claude-opus-4-5"] }]);
+      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
+      if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
+      if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
+      if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
+      if (url.endsWith("/api/v2")) return Response.json({ enabled: false, agentsMaxThreadsConflict: false, multiAgentMode: "default" });
+      if (url.endsWith("/api/model-visibility") && init?.method === "PUT") return Response.json({ ok: true });
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  clearClientResourceStoresForTests();
   try {
+    clearClientResourceStoresForTests();
     if (root) {
       const current = root;
       await act(async () => { current.unmount(); });
     }
   } finally {
-    root = null;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
     }
   }
 });
@@ -460,7 +443,6 @@ test.each(["preset", "visibility"] as const)("an in-flight %s mutation blocks th
   expect(container.querySelector(".action-toast.notice-ok")).not.toBeNull();
 });
 
-
 function pickerApply(): HTMLButtonElement {
   return [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Apply order")!;
 }
@@ -552,7 +534,6 @@ test("malformed picker save remains retryable and never publishes success", asyn
   expect(container.querySelector('[aria-label="Picker order"]')?.textContent).toContain("Group by provider");
 });
 
-
 test("a late picker GET cannot overwrite a saved order or its session cache", async () => {
   const baseFetch = globalThis.fetch;
   const available = ["anthropic/claude-sonnet-5", "anthropic/claude-opus-4-5"];
@@ -639,7 +620,6 @@ test("changing Models tabs preserves the pending app-server status read", async 
   await waitForModelsFeedback(() => container.querySelector(".codex-stale-banner") !== null);
   expect(container.querySelector(".codex-stale-banner")).not.toBeNull();
 });
-
 
 function holdPostSaveAppServerRead() {
   const baseFetch = globalThis.fetch;
