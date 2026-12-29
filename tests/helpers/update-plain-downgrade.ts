@@ -32,8 +32,8 @@ if (name === "npm" && e.OCX_FIXTURE_TARGET && stubRegistry(a, target)) process.e
 if (a[0] === "view") { if (!e.OCX_FIXTURE_TARGET) process.exit(1); console.log(a.includes("dist.integrity") ? "sha512-YWJj" : target); }
 else if (name === "npm" && a[0] === "config") console.log(e.OCX_FIXTURE_CACHE);
 else if (name === "npm" && a[0] === "install") {
-  const stage = p.join(a[a.indexOf("--prefix") + 1], "lib/node_modules/${PKG}");
-  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true, mode: fs.constants.COPYFILE_FICLONE }); write(p.join(stage, "package.json"));
+  const stage = p.join(stubPrefix(a), "node_modules/${PKG}");
+  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true, mode: fs.constants.COPYFILE_FICLONE }); write(p.join(stage, "package.json")); stubCommitLock(a);
 }
 else if (name === "pnpm" && a[0] === "list") console.log(JSON.stringify([{ path: e.OCX_FIXTURE_GROUP,
   dependencies: { "${PKG}": { version: JSON.parse(fs.readFileSync(manifest)).version, path: e.OCX_FIXTURE_PKG } } }]));

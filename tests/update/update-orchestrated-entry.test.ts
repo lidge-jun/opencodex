@@ -87,10 +87,10 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
     const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
     const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
     if (!node || !node.startsWith("/")) throw new Error("Node executable is not an absolute path");
-    writeFileSync(join(path, "npm"), `#!${node}\n${NPM_STUB_SOURCE}const fs=require('node:fs'), p=require('node:path'), a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify({args:a,capability:process.env.OCX_UPDATE_RESULT_CAPABILITY??null,outcome:JSON.parse(fs.readFileSync(process.env.OCX_FIXTURE_RESULT))})+'\\n');\nif(stubRegistry(a,'2.1.0')) process.exit(0);\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':(process.env.OCX_FIXTURE_MOVED==='1' && a.some(x=>x.endsWith('@2.1.0'))?'2.2.0':'2.1.0'));\nelse if(a[0]==='install'){while(Date.now()<=Number(process.env.OCX_FIXTURE_WAIT_UNTIL??0))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50);const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true,mode:fs.constants.COPYFILE_FICLONE});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n`);
+    writeFileSync(join(path, "npm"), `#!${node}\n${NPM_STUB_SOURCE}const fs=require('node:fs'), p=require('node:path'), a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify({args:a,capability:process.env.OCX_UPDATE_RESULT_CAPABILITY??null,outcome:JSON.parse(fs.readFileSync(process.env.OCX_FIXTURE_RESULT))})+'\\n');\nif(stubRegistry(a,'2.1.0')) process.exit(0);\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':(process.env.OCX_FIXTURE_MOVED==='1' && a.some(x=>x.endsWith('@2.1.0'))?'2.2.0':'2.1.0'));\nelse if(a[0]==='install'){while(Date.now()<=Number(process.env.OCX_FIXTURE_WAIT_UNTIL??0))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50);const s=stubPrefix(a),d=p.join(s,'node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true,mode:fs.constants.COPYFILE_FICLONE});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));stubCommitLock(a);}\nelse process.exit(90);\n`);
     chmodSync(join(path, "npm"), 0o755);
     const npmScript = join(path, "npm"), npmSource = readFileSync(npmScript, "utf8");
-    const npmTimed = npmSource.replace("const s=a[a.indexOf('--prefix')+1]", "if(process.env.OCX_FIXTURE_TIMEOUT==='1'){const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync(process.env.OCX_FIXTURE_DESCENDANT,String(c.pid));setInterval(()=>{},1000);return;}const s=a[a.indexOf('--prefix')+1]");
+    const npmTimed = npmSource.replace("const s=stubPrefix(a)", "if(process.env.OCX_FIXTURE_TIMEOUT==='1'){const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync(process.env.OCX_FIXTURE_DESCENDANT,String(c.pid));setInterval(()=>{},1000);return;}const s=stubPrefix(a)");
     if (npmTimed === npmSource) throw new Error("installer fixture injection point missing");
     writeFileSync(npmScript, npmTimed);
     const token = createUpdatePlanToken({ currentVersion: "2.0.0", targetVersion: "2.1.0", installer: "npm", cliRoot: pkg, servingRoot: null, runtimeOwner: "none", runtime: null });
@@ -199,9 +199,11 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       expect(calls.find(call => call.args[0] === "view").outcome.phase).toBe("preflight");
       expect(calls.some(call => call.args[0] === "view" && call.args.includes("dist.integrity") && call.args.includes("@bitkyc08/opencodex@2.1.0"))).toBe(true);
       expect(calls.find(call => call.args[0] === "install").outcome.phase).toBe("mutating");
-      // The download names the version, and the install gets that very file.
-      expect(calls.find(call => call.args[0] === "pack").args).toContain("@bitkyc08/opencodex@2.1.0");
-      expect(calls.find(call => call.args[0] === "install").args.at(-1)).toEndWith("/tarball/package.tgz");
+      // The view resolves the exact version and the shallow install uses the pinned stage lockfile directly (no npm pack).
+      expect(calls.some(call => call.args[0] === "view" && call.args.includes("dist.tarball") && call.args.includes("@bitkyc08/opencodex@2.1.0"))).toBe(true);
+      expect(calls.some(call => call.args[0] === "pack")).toBe(false);
+      expect(calls.find(call => call.args[0] === "install").args).toEqual(expect.arrayContaining(["--install-strategy=shallow", "--package-lock", "--ignore-scripts", "--no-strict-allow-scripts"]));
+      expect(calls.find(call => call.args[0] === "rebuild").args).toEqual(expect.arrayContaining(["rebuild", "bun", "--no-ignore-scripts", "--no-strict-allow-scripts"]));
       const installs = calls.filter(call => call.args[0] === "install").length;
       expireFixtureFence(home);
       const current = run(token);
