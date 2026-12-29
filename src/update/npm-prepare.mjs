@@ -20,7 +20,16 @@ const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 /** A dist-tag. npm reads "x" and "v1" as version ranges. */
 const DIST_TAG = /^(?!v\d|[xX]$)[A-Za-z][A-Za-z0-9._-]*$/;
 const SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
-const DEFAULT_TIMEOUTS = Object.freeze({ resolve: 20_000, fetch: 180_000, install: 180_000 });
+const POSIX_DEFAULT_TIMEOUTS = Object.freeze({ resolve: 20_000, fetch: 180_000, install: 180_000 });
+const WINDOWS_DEFAULT_TIMEOUTS = Object.freeze({ resolve: 20_000, fetch: 180_000, install: 360_000 });
+/**
+ * Default per-step npm timeouts. Windows gets 360 s for `install` because `npm install` on a
+ * local packed tarball unpacks the tree twice on NTFS; resolve (20 s) and fetch (180 s) keep
+ * their existing budgets so preparation and supervisor headroom fit inside the 900 s fence.
+ */
+export const defaultNpmPrepareTimeouts = (platform = process.platform) => (
+  platform === "win32" ? WINDOWS_DEFAULT_TIMEOUTS : POSIX_DEFAULT_TIMEOUTS
+);
 
 /** Preparations nobody has activated or discarded yet. A copied or invented handle is not in here. */
 const open = new WeakMap();
@@ -47,7 +56,7 @@ const treeExited = result => result?.processTreeExited === true || (result?.grou
 
 /** Run one npm step. "lost" means its processes may still be writing. The query writes nothing. */
 async function npmStep(options, name, args) {
-  const timeoutMs = options.timeouts?.[name] ?? DEFAULT_TIMEOUTS[name];
+  const timeoutMs = options.timeouts?.[name] ?? defaultNpmPrepareTimeouts(options.platform)[name];
   let result;
   if (name !== "resolve") writing.add(options);
   try { result = await options.runNpm(args, { name, capture: name === "resolve", timeoutMs }); }

@@ -1,5 +1,7 @@
-import { injectApprovedCodexProvider } from "./provider-routing";
-import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
+import { CodexRecoveryNeeded, injectApprovedCodexProvider } from "./provider-routing";
+import { automaticCodexWriteSkip, announceCodexConfig, beginCodexChange, codexChangeUnsettled, codexRecoverySkip, endCodexChange, keepCodexChange, stuckCodexEvidence, UNSETTLED_CODEX_CHANGE } from "./change-record";
+import { closeInterruptedCodexRestore, dropCodexRestore, interruptedCodexRestoreId } from "./restore-record";
+import { beginCodexWriteSection, cleanExternalProviderJournal, closeSettledCodexChange, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -11,7 +13,7 @@ import {
 } from "../config";
 import { assertCodexHomeOwner, codexHomeOwnerBlocksCompensation, CodexHomeOwnerRefusal, type CodexHomeOwnerRefusalReason } from "./codex-home-owner";
 import { CodexWriteLockSkipped, withCodexWriteLock } from "./codex-write-lock";
-import { ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
+import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, ConfigWriteLockRefusal, configWriteLockFailureMessage, acquireConfigWriteLock, CONFIG_WRITE_LOCK_WAIT_MS, CONFIG_WRITE_LOCKED_MESSAGE, releaseConfigWriteLock, type LockHandle } from "./config-write-lock";
 import {
   clientWriteSkip, localClientSkipMessage,
   localClientSkipReason,
@@ -40,11 +42,12 @@ import {
   resolveEffectiveUserIdentity,
 } from "./user-identity";
 import {
-  JOURNAL_PATH, hasUnverifiedJournalBaseline,
-  markJournalInjectedState,
-  journaledInjectedRootValues,
+  JOURNAL_PATH, hasUnverifiedJournalBaseline, journalBaselineIsNative,
+  injectedJournalText, markJournalInjectedState,
   removeJournal,
+  restoreJournalState,
   writeJournal,
+  finishInterruptedCodexWork, takeOutRoutingWithoutRow,
 } from "./journal";
 import { HISTORY_RELABEL_STANDS_DOWN } from "./history-provider";
 import { formatApplyHistoryFailure } from "./inject/history-failure";
@@ -56,10 +59,8 @@ import {
   type CodexHistoryJobOutcome,
 } from "./history-job";
 import {
-  REALTIME_WS_BASE_URL_KEY,
   hasInjectedCodexRouting,
   hasInjectedOpenaiBaseUrl,
-  rootTomlString,
 } from "./injected-marker";
 import {
   CODEX_CONFIG_PATH,
@@ -81,6 +82,7 @@ import {
 import { prepareInjectedV1SurfaceReconcile } from "./inject/multi-agent-v2";
 import {
   deriveCodexInjectionPlan,
+  injectedOwnershipOf,
   prepareCodexInjectionPlan,
   type CodexInjectionPlan,
   type CodexInjectionPlanOk,
@@ -125,6 +127,8 @@ export interface InjectCodexOptions {
   /** Explicit remote routing target. Absence preserves byte-compatible standalone output. */
   routingTarget?: CodexRoutingTarget;
   journalOwner?: { kind: "process" } | { kind: "client"; apiKeyId: string };
+  /** A person asked to connect Codex. Without it an interrupted restore keeps every Codex file as it is. */
+  explicitConnect?: boolean;
   /** Synchronous read-only client ownership guard, evaluated at the artifact commit boundary. */
   beforeClientWrite?: () => void;
 }
@@ -146,7 +150,7 @@ export interface CodexInjectResult {
   message: string;
   /** False when injection intentionally preserves configuration owned by another provider. */
   configApplied?: false;
-  /** True only after a successful configuration transaction changes config.toml bytes. */
+  /** True when config.toml was changed, also by finishing something interrupted before the injection itself was refused. */
   configChanged?: boolean;
   /**
    * Structured read-only history preflight refusal; never parsed from display text.
@@ -162,6 +166,8 @@ export interface CodexInjectResult {
   /** `hub-gated` is the hub-role gate (#4236), distinct from the user's own OFF switch. */
   skippedReason?: LocalClientSkipReason | "desired_enabled";
   nativeSubagentDefaultsWarning?: string;
+  /** Internal: see CodexCoordinatorLegacyAmbiguousError. */
+  routedWithoutRow?: boolean;
 }
 
 class CodexHistoryPreflightRefusal extends Error {}
@@ -206,25 +212,40 @@ export async function injectCodexConfig(
   config?: OcxConfig,
   options: InjectCodexOptions = {},
 ): Promise<CodexInjectResult> {
+  let finishing = 0;
+  const result = await injectOrRefuse(port, config, options, written => { finishing += written ? 1 : -1; });
+  return finishing > 0 ? { ...result, configChanged: true } : result;
+}
+
+/** "changed" hears of config.toml being written, and taken back, while something interrupted is finished first. */
+async function injectOrRefuse(port: number, config: OcxConfig | undefined, options: InjectCodexOptions, changed: (written: boolean) => void): Promise<CodexInjectResult> {
   // First, before the external-provider branch below removes the SHARED journal: a sibling owns
   // none of this home's routing, not even the courtesy cleanup.
   const skip = clientWriteSkip();
   if (skip) return skip;
-  try { assertCodexHomeOwner(getCodexHome()); return await injectCodexConfigImpl(port, config, options); }
-  catch (error) {
+  try { assertCodexHomeOwner(getCodexHome());
+    const { routedWithoutRow, ...result } = await injectCodexConfigImpl(port, config, options, changed);
+    // Another command settled an interrupted first connection. Its routing goes out as at a start, and then a row can be made.
+    const outcome = routedWithoutRow && takeOutRoutingWithoutRow(() => { runClientWriteGuard(options.beforeClientWrite); const held = options.explicitConnect ? null : automaticCodexWriteSkip(); if (held) throw new CodexInjectRefusal(held); }, changed)
+      ? await injectCodexConfigImpl(port, config, options, changed) : result;
+    if (outcome.success && outcome.status !== "skipped" && !options.validateOnly) closeSettledCodexChange();
+    return outcome;
+  } catch (error) {
     if (error instanceof ConfigWriteDestinationChanged) return { success: false, retryable: false, message: error.message };
-    if (error instanceof ConfigWriteLockRefusal) return { success: false, retryable: error.retryable, message: error.message };
+    if (error instanceof ConfigWriteLockRefusal || error instanceof ConfigWriteContentChanged) return { success: false, retryable: error instanceof ConfigWriteContentChanged || error.retryable, message: error.message };
     if (error instanceof CodexHomeOwnerRefusal) return { success: false, ownershipRefusal: error.reason, message: error.message };
     if (error instanceof CodexHistoryPreflightRefusal) return { success: false, historyPreflightFailureReason: error.message, message: `Codex config injection refused: ${error.message}. Existing configuration and history were preserved.` };
     if (error instanceof CodexInjectRefusal) return error.result;
+    if (error instanceof CodexRecoveryNeeded) return options.explicitConnect ? { success: false, retryable: true, message: error.message } : codexRecoverySkip(error.message);
     throw error;
   }
 }
 
 async function injectCodexConfigImpl(
   port: number,
-  config?: OcxConfig,
-  options: InjectCodexOptions = {},
+  config: OcxConfig | undefined,
+  options: InjectCodexOptions,
+  changed: (written: boolean) => void,
 ): Promise<CodexInjectResult> {
   // Point Codex at the unauthenticated loopback listener when it is enabled (#1102).
   //
@@ -243,6 +264,11 @@ async function injectCodexConfigImpl(
   } catch (error) {
     return { success: false, message: error instanceof Error ? error.message : "Invalid Codex routing target" };
   }
+  const interrupted = () => options.explicitConnect ? null : automaticCodexWriteSkip();
+  if (interrupted()) return interrupted()!;
+  const guard = options.beforeClientWrite;
+  const unfinished = (options.validateOnly ? null : await finishInterruptedCodexWork(guard && (() => runClientWriteGuard(guard)), !options.explicitConnect, changed)) ?? stuckCodexEvidence(), busy = unfinished === CONFIG_WRITE_LOCKED_MESSAGE;
+  if (unfinished !== null) return options.explicitConnect || busy ? { success: false, retryable: busy, message: unfinished } : codexRecoverySkip(unfinished);
   const missingConfig = !existsSync(CODEX_CONFIG_PATH)
     ? missingCodexConfigAdmission()
     : null;
@@ -254,15 +280,16 @@ async function injectCodexConfigImpl(
   const rawContent = missingConfig ? "" : readFileSync(CODEX_CONFIG_PATH, "utf-8");
   const activeProvider = externalCodexModelProvider(rawContent);
   if (activeProvider) {
-    const approved = injectApprovedCodexProvider(activeProvider, routingTarget, options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined, options.validateOnly);
+    const settled = interruptedCodexRestoreId(), approved = injectApprovedCodexProvider(activeProvider, routingTarget, options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined, options.validateOnly);
     if (approved) {
+      if (!options.validateOnly) closeInterruptedCodexRestore(settled);
       return { success: true, configChanged: approved.configChanged, ...(options.validateOnly ? { configApplied: false as const } : {}), message: `Approved Codex provider ${tomlString(activeProvider)} routes through OpenCodex; provider identity and transport settings preserved.` };
     }
     // A launcher may have journaled before the provider manager took ownership. Never let shutdown
     // replay that stale snapshot over externally managed config.
     if (!options.validateOnly) {
-      cleanExternalProviderJournal(options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined);
-    }
+      const needed = cleanExternalProviderJournal(options.beforeClientWrite ? () => runClientWriteGuard(options.beforeClientWrite) : undefined);
+      if (needed) return options.explicitConnect ? { success: false, retryable: true, message: needed } : codexRecoverySkip(needed); }
     const nativeSubagentDefaultsWarning = configuredManagedSubagentDefaults(
       config,
     )
@@ -370,15 +397,6 @@ async function injectCodexConfigImpl(
     };
   }
 
-  const journalBaselineIsNative = (nativeInput: string): boolean => {
-    // Value evidence survives an app rewrite that drops the ownership comments, including one that
-    // puts back an EARLIER injection's URL from the app's own copy of the file.
-    const ownsRoot = (key: Parameters<typeof journaledInjectedRootValues>[0]) => {
-      const value = rootTomlString(nativeInput, key);
-      return value !== null && journaledInjectedRootValues(key, { readOnly: true }).includes(value);
-    };
-    return !hasInjectedCodexRouting(nativeInput) && !ownsRoot("openai_base_url") && !ownsRoot(REALTIME_WS_BASE_URL_KEY);
-  };
   const readCurrentProfile = readCodexProfileSource;
   const unverifiedJournalMessage = "Codex configuration was not written: the journal has no verified baseline for the current config/profile. Current files and the journal were preserved. Run ocx doctor to compare each file with its journal baseline.";
   // When the reconcile will rewrite config.toml under the lock, the baseline it
@@ -478,6 +496,7 @@ async function injectCodexConfigImpl(
     plan.historyRelabelRefusal = observeHistoryRefusalOrThrow(plan);
     historyArtifactStageForTests?.("after-preflight");
     assertCodexHomeOwner(getCodexHome());
+    beginCodexChange(heldConfigWriteLock!, nativeInput);
     publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => writeJournal({
       currentStateIsNative: journalBaselineIsNative(nativeInput),
       configContent: plan.baselineContent,
@@ -487,38 +506,14 @@ async function injectCodexConfigImpl(
     // must not gain the new injection's hash and later overwrite preserved user edits.
     if (hasUnverifiedJournalBaseline(plan.baselineContent, readCurrentProfile())) throw new Error(unverifiedJournalMessage);
     verifyHistoryVersion();
+    const ownership = injectedOwnershipOf(plan);
+    announceCodexConfig(heldConfigWriteLock!, plan.content, plan.profileContent, injectedJournalText(plan.content, plan.profileContent, ownership));
     publishCodexConfigIfUnchanged(heldConfigWriteLock!, "inject", nativeInput, plan.content);
     historyArtifactStageForTests?.("after-config");
     assertCodexHomeOwner(getCodexHome());
     profilePublish.published = plan.profileContent;
     publishCodexArtifact(CODEX_PROFILE_PATH, heldConfigWriteLock, (path, hooks) => atomicWriteFile(path, plan.profileContent, undefined, hooks));
-    publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => markJournalInjectedState(plan.content, plan.profileContent, {
-      // A root override is ours whenever we wrote one and no user-owned value won. That is
-      // loopback Design B, the client-compaction form, and a table form that retained the
-      // root line for paginated history. Journaling it matters because the marker comment
-      // is not durable: the Codex app can reserialize config.toml and drop comments, and
-      // restore then has only the journaled value to distinguish our line from a user's.
-      // Other table forms record null.
-      injectedOpenaiBaseUrl: (plan.providerTableMode && !plan.keepRootOverrideAlongsideTable) || plan.keptUserBaseUrl
-        ? null
-        : rootTomlString(plan.content, "openai_base_url"),
-      // The sideband override is ours only when we wrote it this pass (never in legacy mode,
-      // never when the user owns either key).
-      injectedRealtimeWsBaseUrl: plan.providerTableMode || plan.keptUserBaseUrl || plan.keptUserRealtimeWsBaseUrl
-        ? null
-        : rootTomlString(plan.content, REALTIME_WS_BASE_URL_KEY),
-      // The web-search pair follows the sidecar's master switch, and it is the one root value we
-      // REPLACE rather than only add: the operator's own mode has to leave the file while the
-      // switch is off. Both halves are recorded here — the value we wrote (the marker comment is
-      // not durable) and the line we removed (so re-enabling the sidecar can return it).
-      injectedRootWebSearch: plan.injectedRootWebSearch,
-      replacedRootWebSearch: plan.replacedRootWebSearch,
-      injectedSubagentDefaults: plan.injectedSubagentDefaults,
-      // This is the catalog artifact selected for this injection, even when config.toml
-      // already points at that path and therefore needs no textual rewrite.
-      injectedCatalogPath: plan.catalogPath,
-      injectedCatalogBinding: plan.injectedCatalogBinding,
-    }, hooks));
+    publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => markJournalInjectedState(plan.content, plan.profileContent, ownership, hooks));
     historyArtifactStageForTests?.("after-artifacts");
     verifyHistoryVersion();
     // Detect migration throughout the artifact transaction, not just at entry.
@@ -566,9 +561,11 @@ async function injectCodexConfigImpl(
       message: configWriteLockFailureMessage(configLock),
     };
   }
-  heldConfigWriteLock = configLock.handle;
+  heldConfigWriteLock = configLock.handle; let committed = false;
   try {
   beginCodexWriteSection(configLock.handle);
+  if (interrupted()) return interrupted()!; // died since the check above
+  if (codexChangeUnsettled()) return { success: false, retryable: true, message: UNSETTLED_CODEX_CHANGE };
   if (eligibility.kind === "legacy-uncoordinated") {
     const applyLegacy = (): CodexInjectResult | undefined => {
       const legacyGateSnapshot = loadConfig();
@@ -597,7 +594,7 @@ async function injectCodexConfigImpl(
         applyNativeArtifacts(resolved.plan, resolved.nativeInput);
         effectivePlan = resolved.plan;
       } catch (error) {
-        if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) throw error;
+        if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) { keepCodexChange(heldConfigWriteLock); throw error; }
         const restored = restoreCodexPreImages(preImages, heldConfigWriteLock, profilePublish);
         if (!restored.complete) throw new CodexPartialWriteError(restored.unrestored);
         throw error;
@@ -692,7 +689,7 @@ async function injectCodexConfigImpl(
           }
           applyNativeArtifacts(resolved.plan, resolved.nativeInput);
         } catch (error) {
-          if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) throw error;
+          if (error instanceof ConfigWriteDestinationChanged || codexHomeOwnerBlocksCompensation(getCodexHome(), error)) { keepCodexChange(heldConfigWriteLock); throw error; }
           // Compensate, then ALWAYS throw. Returning a partial result would let the
           // lock commit a row describing an apply that did not finish.
           const restored = restoreCodexPreImages(preImages, heldConfigWriteLock, profilePublish);
@@ -729,7 +726,9 @@ async function injectCodexConfigImpl(
     );
     transitionReceipt = coordinated.value.receipt;
   }
+  dropCodexRestore(); committed = true;
   } finally {
+    endCodexChange(configLock.handle, committed);
     releaseConfigWriteLock(configLock.handle);
     heldConfigWriteLock = undefined;
   }

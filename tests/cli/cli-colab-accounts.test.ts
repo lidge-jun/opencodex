@@ -10,6 +10,8 @@ import { handleLogoutCommand } from "../../src/cli/logout-command";
 import { importColabClient, removeColabClient, readColabState } from "../../src/colab/state";
 import { colabLedgerPath } from "../../src/lib/colab-ledger-path";
 import { OAUTH_PROVIDERS, removeOAuthAccount } from "../../src/oauth";
+import { loginOnlyReservations } from "../../src/oauth/store-login-only";
+import { mutateStore, reserveLoginOnlyRemoval, withLoginOnlyAdmission } from "../../src/oauth/store";
 import { LoginChangedDuringRemovalError, getAccountSet, listAccounts, saveAccountCredential, setAccountAlias, setActiveAccount } from "../../src/oauth/store";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -360,6 +362,46 @@ describe("the account commands", () => {
     const agent = await account(["current", ID, "--json"], { ...deps, agentDriven: () => true });
     expect(agent.code).not.toBe(0);
     for (const id of ids) expect(agent.out + agent.err).not.toContain(id);
+  });
+
+  test("a stale timestamp cannot displace the live registration writer", async () => {
+    let entered = false;
+    await withLoginOnlyAdmission(ID, async () => {
+      const old = Date.now() + 90_000;
+      await expect(mutateStore(() => { entered = true; }, [], {
+        lock: { waitTimeoutMs: 0, now: () => old },
+      })).rejects.toMatchObject({ code: "OAUTH_FILE_LOCK_UNAVAILABLE" });
+    });
+    expect(entered).toBe(false);
+    await withLoginOnlyAdmission(ID, async () => { entered = true; });
+    expect(entered).toBe(true);
+  });
+
+  test.each([false, true])("a cleanup reservation excludes both admission and the other mode (guarded %s)", async guarded => {
+    const held = await reserveLoginOnlyRemoval(ID, ids[1]!, guarded);
+    expect(held).not.toBeNull();
+    let starts = 0;
+    try {
+      await expect(withLoginOnlyAdmission(ID, async () => { starts++; })).rejects.toMatchObject({ code: "oauth_mutation_busy" });
+      await expect(reserveLoginOnlyRemoval(ID, ids[1]!, !guarded)).rejects.toMatchObject({ code: "oauth_mutation_busy" });
+      expect(starts).toBe(0);
+    } finally { held!.release(); }
+    await withLoginOnlyAdmission(ID, async () => { starts++; });
+    expect(starts).toBe(1);
+  });
+
+  test("losing the writer before handoff returns no reservation and leaves no lock", async () => {
+    let checks = 0, released = 0;
+    const losing = loginOnlyReservations({
+      getAccountSet,
+      lockWriter: async () => ({ ownerId: "fixture", isMine: () => ++checks === 1, release: () => { released++; } }),
+      busy: () => new Error("writer changed"),
+    });
+    await expect(losing.reserveLoginOnlyRemoval(ID, ids[1]!)).rejects.toThrow("writer changed");
+    expect(released).toBe(1);
+    const held = await reserveLoginOnlyRemoval(ID, ids[1]!);
+    expect(held).not.toBeNull();
+    held!.release();
   });
 
   test("the guarded reservation prevents a competing switch until removal commits", async () => {

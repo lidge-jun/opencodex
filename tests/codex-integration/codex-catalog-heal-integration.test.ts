@@ -22,6 +22,7 @@ import { resetSiblingStartForTests } from "../../src/codex/sibling-start";
 import { resolveCodexCatalogSerializationDatabasePath, resolveEffectiveUserIdentity } from "../../src/codex/user-identity";
 import * as outbound from "../../src/lib/provider-outbound";
 import * as coordination from "../../src/codex/inject-coordination";
+import * as changeRecord from "../../src/codex/change-record";
 import * as configToml from "../../src/codex/inject/config-toml";
 import * as remove from "../../src/codex/inject/remove";
 import * as journal from "../../src/codex/journal";
@@ -144,6 +145,27 @@ test("a gate closed during actual provider gathering prevents every fixed commit
     for (const path of [catalogBackupPathFor(catalogPath), legacyCatalogBackupPath(), join(codexHome, "models_cache.json")]) {
       expect(existsSync(path)).toBe(false);
     }
+  } finally { gather.release.resolve(); await pending; }
+});
+
+test.each(["before", "during"])("an interrupted Codex write that turns unclear %s provider gathering keeps the catalog and the cache as they are", async when => {
+  saveConfig(config(true));
+  const retained = loadConfig();
+  armDetachedConfigBaseline(retained);
+  const gather = stubGather(), cachePath = join(codexHome, "models_cache.json");
+  writeFileSync(cachePath, nativeBytes);
+  let unclear = when === "before";
+  const skip = spyOn(changeRecord, "automaticCodexWriteSkip").mockImplementation(() => unclear ? changeRecord.codexRecoverySkip("fixture") : null);
+  cleanup.push(() => skip.mockRestore());
+  const pending = createManagementConvergeCodex(retained)(createCatalogConvergeRequest({ deadlineMs: 1_000 }));
+  try {
+    if (when === "during") { await gather.entered.promise; unclear = true; }
+    gather.release.resolve();
+    expect((await pending).catalogRefresh).toEqual({ status: "skipped", reason: "refused", retryable: false });
+    expect(gather.stub).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+    expect(events).toEqual([]);
+    expect([catalogPath, cachePath].map(path => readFileSync(path, "utf8"))).toEqual([nativeBytes, nativeBytes]);
+    for (const path of [catalogBackupPathFor(catalogPath), legacyCatalogBackupPath()]) expect(existsSync(path)).toBe(false);
   } finally { gather.release.resolve(); await pending; }
 });
 

@@ -4,12 +4,13 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OAUTH_PROVIDERS, OAuthReauthIdentityMismatchError, publicOAuthAuthenticationErrorMessage, runLogin } from "../../../src/oauth";
-import { loginKiro, refreshKiroToken, type KiroCliRunner } from "../../../src/oauth/kiro";
+import { loginKiro, type KiroCliRunner } from "../../../src/oauth/kiro";
 import { KiroUserIdentityUnavailableError } from "../../../src/oauth/kiro-account-identity";
 import { readKiroCliSqliteCredential } from "../../../src/oauth/kiro-credentials";
 import { getAccountCredential, getAccountSet, saveCredential } from "../../../src/oauth/store";
 import type { OAuthController, OAuthCredentials } from "../../../src/oauth/types";
 import type { OcxConfig } from "../../../src/types";
+import { refreshAccessToken } from "../../helpers/refresh-stored-account";
 import { removeTreeWithRetry } from "../../helpers/remove-tree";
 
 // Issue #6641: users of one Kiro organization (IAM Identity Center) profile share its profile
@@ -402,6 +403,15 @@ describe("Kiro organization users (#6641)", () => {
       kiro: { profileArn: ORG_ARN, ssoRegion: "us-east-1", clientId: "client", clientSecret: "secret" },
     };
 
+    /** Refresh the stored row the way requests do: the stored token first, then the session of the Kiro CLI. */
+    async function refreshRow(credential: OAuthCredentials, kiroCliRunner: KiroCliRunner, signal?: AbortSignal) {
+      const find = () => rows().find(entry => entry.credential.refresh === credential.refresh);
+      if (!find()) await saveCredential("kiro", credential);
+      const row = find()!;
+      await refreshAccessToken("kiro", row.id, OAUTH_PROVIDERS.kiro!, row.credential, { kiroCliRunner, ...(signal ? { signal } : {}) });
+      return getAccountCredential("kiro", row.id)!;
+    }
+
     function refreshServer(): string[] {
       const refreshTokens: string[] = [];
       globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -415,29 +425,25 @@ describe("Kiro organization users (#6641)", () => {
     test("never adopts another organization user's CLI session", async () => {
       seedSession("aoa-bob", "rt-bob");
       const refreshTokens = refreshServer();
-      await expect(refreshKiroToken("rt-alice-old", undefined, stored, {
-        cliRunner: fakeCli({ "rt-bob": "bob" }).runner,
-      })).rejects.toBeInstanceOf(Error);
+      await expect(refreshRow(stored, fakeCli({ "rt-bob": "bob" }).runner)).rejects.toBeInstanceOf(Error);
       expect(refreshTokens).toEqual(["rt-alice-old"]);
     });
 
     test("never adopts a session whose user whoami cannot name", async () => {
       seedSession("aoa-cli", "rt-cli");
       const refreshTokens = refreshServer();
-      await expect(refreshKiroToken("rt-alice-old", undefined, stored, {
-        cliRunner: fakeCli({ "rt-cli": "fail" }).runner,
-      })).rejects.toBeInstanceOf(Error);
+      await expect(refreshRow(stored, fakeCli({ "rt-cli": "fail" }).runner)).rejects.toBeInstanceOf(Error);
       expect(refreshTokens).toEqual(["rt-alice-old"]);
     });
 
     test("a row without a user adopts no CLI session while another row shares its profile", async () => {
       const { email: _email, ...unnamed } = stored;
+      await saveCredential("kiro", unnamed);
       await saveCredential("kiro", { ...stored, access: "aoa-bob", refresh: "rt-bob", email: "bob@org.test" });
+      expect(rows()).toHaveLength(2);
       seedSession("aoa-cli", "rt-cli");
       const refreshTokens = refreshServer();
-      await expect(refreshKiroToken("rt-alice-old", undefined, unnamed, {
-        cliRunner: fakeCli({ "rt-cli": "bob" }).runner,
-      })).rejects.toBeInstanceOf(Error);
+      await expect(refreshRow(unnamed, fakeCli({ "rt-cli": "bob" }).runner)).rejects.toBeInstanceOf(Error);
       expect(refreshTokens).toEqual(["rt-alice-old"]);
     });
 
@@ -449,17 +455,16 @@ describe("Kiro organization users (#6641)", () => {
         controller.abort(new Error("caller cancelled"));
         throw new Error("Kiro login cancelled.");
       };
-      await expect(refreshKiroToken("rt-alice-old", controller.signal, stored, { cliRunner: runner }))
+      await expect(refreshRow(stored, runner, controller.signal))
         .rejects.toThrow("caller cancelled");
+      expect(rows()[0]!.needsReauth).toBeUndefined();
       expect(refreshTokens).toEqual(["rt-alice-old"]);
     });
 
     test("still recovers the same user's rotated CLI session", async () => {
       seedSession("aoa-alice-cli", "rt-alice-cli");
       const refreshTokens = refreshServer();
-      const fresh = await refreshKiroToken("rt-alice-old", undefined, stored, {
-        cliRunner: fakeCli({ "rt-alice-cli": "alice" }).runner,
-      });
+      const fresh = await refreshRow(stored, fakeCli({ "rt-alice-cli": "alice" }).runner);
       expect(refreshTokens).toEqual(["rt-alice-old", "rt-alice-cli"]);
       expect(fresh).toMatchObject({ access: "aoa-recovered", refresh: "rt-alice-cli" });
     });

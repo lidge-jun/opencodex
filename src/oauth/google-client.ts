@@ -6,6 +6,7 @@
  * and addresses fixed here. Tokens and the client secret are never logged, and errors carry fixed
  * text only. Google Antigravity is no caller: its terms tie that sign-in to Google's own app.
  */
+import { reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { OAuthCallbackFlow } from "./callback-server";
 import { OPENCODEX_GOOGLE_CLIENT, OPENCODEX_GOOGLE_SERVICE_CLIENTS, type GoogleOAuthClient } from "./opencodex-google-client";
@@ -171,6 +172,11 @@ export class GoogleAuthError extends Error {
     this.#publicMessage = message;
   }
 
+  /** These two failures precede construction of the token request. */
+  get requestNotSent(): boolean {
+    return this.kind === "client-missing" || this.kind === "client-unreadable";
+  }
+
   /** The fixed text, whatever a caller did to `message` since. */
   get publicMessage(): string {
     return this.#publicMessage;
@@ -191,7 +197,8 @@ function parseRecord(text: string): Record<string, unknown> | undefined {
 async function postToken(service: GoogleService, body: Record<string, string>, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  const response = await fetch(TOKEN_ENDPOINT, {
+  const send = body.grant_type === "refresh_token" ? sendTokenRequest : fetch;
+  const response = await send(TOKEN_ENDPOINT, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body).toString(),
@@ -333,7 +340,9 @@ export async function loginWithGoogle(service: GoogleService, ctrl: OAuthControl
   return credentials;
 }
 
-export async function refreshGoogleToken(service: GoogleService, refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
+export async function refreshGoogleToken(
+  service: GoogleService, refreshToken: string, signal?: AbortSignal, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   const client = requireClient(service);
   const payload = await postToken(service, {
     grant_type: "refresh_token",
@@ -341,5 +350,11 @@ export async function refreshGoogleToken(service: GoogleService, refreshToken: s
     client_secret: client.clientSecret,
     refresh_token: refreshToken,
   }, signal);
+  // Keep the replacement even when the access part of the answer is unusable.
+  // A malformed replacement cannot attest that the submitted token is reusable.
+  if (payload.refresh_token != null && (typeof payload.refresh_token !== "string" || !TOKEN.test(payload.refresh_token))) {
+    throw new GoogleAuthError(service, "token-invalid");
+  }
+  await reportRotatedToken(payload.refresh_token, refreshToken, onRotated);
   return credentialsFromPayload(service, payload, refreshToken);
 }

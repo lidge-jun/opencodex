@@ -288,7 +288,7 @@ OpenCodex controla el estado que retiene el proceso en estas categorías, cada u
 
 - **15 almacenes retenidos** (registro de solicitudes, búferes de depuración, cachés de imágenes y modelos, descripciones de visión, blobs de Cursor, continuación de Responses, etc.) contabilizan bytes y liberan entradas según el presupuesto de memoria de la aplicación (256 MiB de forma predeterminada). El almacén de reproducción del control nativo permanece fijado y no libera sus entradas.
 - **4 búferes observados** (acumuladores del conversor y colas finales de imágenes, OAuth y Grok) se supervisan para medir la presión de bytes en curso, sin liberar entradas.
-- **32 registros de almacenes de estado** realizan barridos de vencimiento cada 60 segundos y reconcilian la generación de configuración para eliminar claves antiguas de proveedores y cuentas.
+- **31 registros de almacenes de estado** realizan barridos de vencimiento cada 60 segundos y reconcilian la generación de configuración para eliminar claves antiguas de proveedores y cuentas.
 - **Cachés de rutas y huellas** (metadatos de espacios de trabajo, identidades reforzadas, sales de instalación y capacidades de indicadores de modo) usan límites LRU por orden de inserción de 8 a 128 entradas.
 - **Marcas de eliminación de generaciones de la caché de modelos** se borran después de reconciliar. Incrementar la generación global impide que descubrimientos antiguos todavía en curso vuelvan a añadir proveedores eliminados.
 - **Deduplicación de identificadores de eventos del Lab** se ejecuta desde el disco bajo un bloqueo del registro, sin un índice en la RAM del proceso.

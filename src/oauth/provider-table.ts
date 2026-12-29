@@ -10,6 +10,7 @@ import { unavailableProviders } from "../providers/registry";
 import type { OAuthController, OAuthCredentials } from "./types";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import type { LoginOpts } from "./index";
+import type { ReportRotatedToken } from "./credential-protocol/exchange";
 import { loginKiro, refreshKiroToken } from "./kiro";
 import { loginXai, refreshXaiToken } from "./xai";
 import {
@@ -43,10 +44,10 @@ interface OAuthLoginDef {
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
     /**
-     * Saves a rotated refresh token before the refresh has finished; passed by the generic lock
-     * only. A provider that needs another request after the rotation awaits this first.
+     * Puts the new refresh token on disk. Every provider that exchanges a token awaits this as soon as
+     * the answer is parsed, before it checks other fields or makes another request.
      */
-    onRotatedRefresh?: (refreshToken: string) => Promise<void>,
+    onRotated?: ReportRotatedToken,
   ): Promise<OAuthCredentials>;
   /**
    * Built-in proactive-refresh policy, risk-tiered by the provider's ToS exposure (devlog
@@ -160,7 +161,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     // and never shares credentials with `xai`, `grok-acp`, or `cursor`.
     login: ctrl => acquireGrokLegacyOAuthToken(ctrl),
     deviceLogin: true,
-    refresh: (rt, signal) => refreshGrokLegacyOAuthToken(rt, { signal }),
+    refresh: (rt, signal, _credential, _accountId, onRotated) => refreshGrokLegacyOAuthToken(rt, { signal, onRotated }),
     providerConfig: oauthConfig("grok-legacy-oauth"),
     defaultModel: oauthDefaultModel("grok-legacy-oauth"),
     defaultRefreshPolicy: "lazy-only",
@@ -169,7 +170,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
   anthropic2: () => anthropicOAuthDefinition("anthropic2"),
   kimi: () => ({
     login: (ctrl) => loginKimi(ctrl),
-    refresh: (rt, signal) => refreshKimiToken(rt, { signal }),
+    refresh: (rt, signal, _credential, _accountId, onRotated) => refreshKimiToken(rt, { signal, onRotated }),
     providerConfig: oauthConfig("kimi"),
     defaultModel: oauthDefaultModel("kimi"),
   }),
@@ -192,7 +193,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     // keep background refresh lazy-only (the default) so concurrent refreshes
     // cannot trip the Portal's token-reuse revocation.
     login: (ctrl) => loginNous(ctrl),
-    refresh: (rt, signal) => refreshNousToken(rt, signal),
+    refresh: refreshNousToken,
     providerConfig: oauthConfig("nous"),
     defaultModel: oauthDefaultModel("nous"),
     // Single-use rotating refresh tokens must never be background-refreshed
@@ -203,7 +204,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
   }),
   kiro: () => ({
     login: (ctrl, opts) => loginKiro(ctrl, { forceLogin: opts?.forceLogin }),
-    refresh: (rt, signal, credential) => refreshKiroToken(rt, signal, credential),
+    refresh: refreshKiroToken,
     providerConfig: oauthConfig("kiro"),
     defaultModel: oauthDefaultModel("kiro"),
   }),
@@ -238,8 +239,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
   }),
   "github-copilot": () => ({
     login: (ctrl, _opts, providerConfig) => loginGithubCopilot(ctrl, providerConfig),
-    refresh: (rt, signal, credential, _accountId, onRotatedRefresh) =>
-      refreshGithubCopilotToken(rt, signal, credential, onRotatedRefresh),
+    refresh: refreshGithubCopilotToken,
     providerConfig: oauthConfig("github-copilot"),
     defaultModel: oauthDefaultModel("github-copilot"),
     // Unofficial Copilot bridge — keep proactive traffic lazy-only (no background guardian spam).
@@ -247,7 +247,7 @@ const definitions: Record<string, () => OAuthProviderDef> = {
   }),
   chatgpt: () => ({
     login: (ctrl, opts) => loginChatGPT(ctrl, { forceLogin: opts?.forceLogin, flow: opts?.flow }),
-    refresh: (rt, signal) => refreshChatGPTToken(rt, { signal }),
+    refresh: (rt, signal, _credential, _accountId, onRotated) => refreshChatGPTToken(rt, { signal, onRotated }),
     providerConfig: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" as const },
     defaultModel: "gpt-5.6-luna",
   }),
@@ -255,7 +255,8 @@ const definitions: Record<string, () => OAuthProviderDef> = {
     loginOnly: true,
     // Loaded on use: the login asks the optional Colab state for an imported Google client.
     login: async ctrl => (await import("./google-colab")).loginGoogleColab(ctrl),
-    refresh: async (rt, signal) => (await import("./google-colab")).refreshGoogleColabToken(rt, signal),
+    refresh: async (rt, signal, _credential, _accountId, onRotated) =>
+      (await import("./google-colab")).refreshGoogleColabToken(rt, signal, onRotated),
     signedIn: async () => (await import("../colab/service")).cleanUpColabRuntimes(),
     endSignIn: async (accountId, commit) => (await import("../colab/service")).endColabSignIn(accountId, commit),
     defaultRefreshPolicy: "lazy-only",

@@ -1,4 +1,5 @@
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
+import { automaticCodexWriteSkip } from "../codex/change-record";
 import { scheduleDesktopCompatibilityStartup } from "./index/desktop-compatibility-startup";
 import { AuxiliaryListenerBindError } from "./ports";
 import { normalizeBindHostname } from "./bind-host";
@@ -34,7 +35,7 @@ import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./suba
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
-import { reconcileOAuthProviders } from "../oauth";
+import { reconcileOAuthProviders, startCredentialRecovery } from "../oauth";
 import { coolComboTargetForCommittedTerminal } from "../combos";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
 import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
@@ -235,7 +236,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
-  reconcileOAuthProviders(startupConfig);
+  reconcileOAuthProviders(startupConfig); startCredentialRecovery(startupConfig);
   const config = migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig;
   warnPlaintextV2AgentMessagesStartup(config);
   warnAgentTaskRecoveryStartup(config);
@@ -283,14 +284,14 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Check OFF before taking K: on Windows K resolves SID + LocalAppData through PowerShell,
   // and run 35093667426 exceeded healthy controls by 33.8 s against that 30 s child budget.
   // The permit callback still re-reads intent under K to close a concurrent disable race.
-  if (startupCacheOwnership?.ownership === "owned" && startupOwnershipHomes !== null) {
+  if (startupCacheOwnership?.ownership === "owned" && startupOwnershipHomes !== null && !automaticCodexWriteSkip()) {
     try {
       const startupCodexHome = startupOwnershipHomes.codexHome;
       // #1046: record whether this actually rewrote the cache. `handleStart` ORs this
       // with the later startup sync and warns ONCE about stale app-servers; warning
       // here instead would read a catalog mtime the sync is about to move.
       const outcome = withCatalogWriteSerialization(startupCodexHome, permit =>
-        invalidateCodexModelsCacheWithPermit(permit, startupCodexHome), { intent: "cache", writer: "startup-cache" });
+        invalidateCodexModelsCacheWithPermit(permit, startupCodexHome, { automatic: true }), { intent: "cache", writer: "startup-cache" });
       // A refused permit is not a write; only a completed run that returned true is.
       setStartupCacheInvalidationWrite(outcome.kind === "completed" && outcome.value === true);
     } catch { /* no readable Codex home: nothing to invalidate */ }

@@ -790,6 +790,540 @@
       "replacedBy": "Gemini CLI recovery, for every stop and kind of edit > operation.name > at"
     },
     {
+      "name": "ChatGPT refresh through the registered provider > ChatGPT stale-flight abort still reaches the registry as OAuthTokenRefreshStaleError",
+      "reason": "OCP1: a flight whose token was sent is followed to its end.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "ChatGPT refresh through the registered provider > `${label} prose stays nonterminal and registry recovers`",
+      "reason": "OCP1: the answer is still no terminal verdict, but the token is not sent again.",
+      "replacedBy": "ChatGPT refresh through the registered provider > `${label} prose stays nonterminal and the token is not resent`",
+      "count": 4
+    },
+    {
+      "name": "ChatGPT refresh through the registered provider > a transient endpoint failure does not mark needsReauth and a later refresh can recover",
+      "reason": "OCP1: a 5xx can follow a rotation, so the token is not sent again.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a 503 keeps the login until the next refresh, which asks for a new one without a request"
+    },
+    {
+      "name": "ChatGPT refresh through the registered provider > registry deadline is nonterminal and a later refresh recovers",
+      "reason": "OCP1: a timeout can follow a rotation, so the token is not sent again.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a registry deadline keeps the login until the next refresh, which asks for a new one"
+    },
+    {
+      "name": "ChatGPT refresh through the registered provider > the registry forwards caller cancellation and releases the refresh lock",
+      "reason": "OCP1: a caller cannot cancel a token request that was sent.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a cancelled caller does not end a token request that was sent"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `a second process that resends the spent token does not log the account out when the exchange ${name}`",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `${caller} refresh in another process waits when the first exchange ${name}`",
+      "count": 2
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `a token rotated by a second process survives the first one's late save when its exchange ${name}`",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `${caller} refresh in another process waits when the first exchange ${name}`",
+      "count": 2
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a failed early save is tried again when the second call fails too",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a forced refresh that waited for the lock does not return the rejected access token",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a forced refresh that waited for an older version does not return the rejected access token"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a process that finishes after a second one saved early asks for a retry, not a login",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `${caller} refresh in another process waits when the first exchange ${name}`"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a rejected access token that an early save kept is not served again",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a forced refresh that waited for an older version does not return the rejected access token"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a third process that resends the spent token does not log the account out",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > `${caller} refresh in another process waits when the first exchange ${name}`"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > a token rotated by a second process survives the first one's late save when the early save fails",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > an early save does not keep an expired access token of another process",
+      "reason": "OCP1: the interim save to auth.json that this case raced against no longer exists. The new token waits in its record.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > an expired access token that another process stored during the refresh is not kept"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > keepAlive renews at once, with one timer that ends at release",
+      "reason": "OCP1: the lock renewal of keepAlive is gone. Legacy lock files are renewed by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > renewal rewrites the time in place and the lock can still be released"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > renewing a lost refresh lock leaves the new owner's lock alone",
+      "reason": "OCP1: legacy lock files are renewed by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > the interim save does not clear a reauthentication mark",
+      "reason": "OCP1: there is no interim save. The partial result is stored without touching the mark.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > saving a rotated token without an access token does not clear a reauthentication mark"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > the refresh lock stays held while the Copilot exchange is slow",
+      "reason": "OCP1: the lease and the legacy lock are held until the save is confirmed.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later"
+    },
+    {
+      "name": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > the rotated token is on disk before the second call, and the final save still lands",
+      "reason": "OCP1: the token is recorded in credential-wal before the second call.",
+      "replacedBy": "GitHub Copilot keeps a rotated ghr_ token before the Copilot exchange > the rotated token is on disk before the second call, and the final save lands"
+    },
+    {
+      "name": "Nous HTTP refresh failure-atomicity classification > a durable-write failure before dispatch throws a non-terminal RefreshIntentIOError (no fetch)",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record takes its place.",
+      "replacedBy": "one exchange > nothing is sent when the record cannot be written"
+    },
+    {
+      "name": "Nous HTTP refresh failure-atomicity classification > a second call with a 5xx-blocked token rejects before fetch is called",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous HTTP refresh failure-atomicity classification > an HTTP 429 response leaves the old token blocked and the next attempt rejects before fetch",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous HTTP refresh failure-atomicity classification > an ambiguous 5xx response leaves the old token blocked (never replayable)",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous HTTP refresh failure-atomicity classification > an unknown/custom 4xx response leaves the old token blocked (no automatic replay)",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh failure-atomicity + terminal errors > a 200 with an unparseable body marks the intent uncertain and the replay guard refuses before any fetch",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh failure-atomicity + terminal errors > a network failure leaves the intent uncertain (fail-closed, never blindly replayable)",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh failure-atomicity + terminal errors > a successful rotation leaves the intent submitted until the store persists",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh failure-atomicity + terminal errors > an uncertain prior outcome (rotated token obtained but not persisted) blocks replay of the consumed token",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh failure-atomicity + terminal errors > clearNousRefreshIntent unblocks the submitted token after the store persists",
+      "reason": "OCP1: the Nous intent file is no longer written. The shared record blocks a token with an unknown outcome.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "Nous refresh-intent schema is validated fail-closed > a corrupt intent blocks replay before fetch is ever called",
+      "reason": "OCP1: intents are only read from files of older releases.",
+      "replacedBy": "Nous refresh outcomes > an intent of an older release blocks its token before any request"
+    },
+    {
+      "name": "Nous token-response wiring > normalizes a null refresh response to a terminal token error and blocks replay",
+      "reason": "OCP1: the replay guard moved to the shared record.",
+      "replacedBy": "Nous token-response wiring > normalizes a null refresh response to a terminal token error"
+    },
+    {
+      "name": "`${instance}: definitive rejection clears only its intent and permits a later refresh`",
+      "reason": "OCP1: a refusal removes the shared record instead of an intent file.",
+      "replacedBy": "failed exchanges > a proven unsent request and a 429 leave the token usable",
+      "count": 2
+    },
+    {
+      "name": "`${instance}: unknown token outcome retains a scoped intent and refuses replay`",
+      "reason": "OCP1: the shared record replaces the Anthropic intent file.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send",
+      "count": 2
+    },
+    {
+      "name": "`different CLI account resumes ${cleanup} cleanup with ${persistent ? \"persistent\" : \"temporary\"} I/O failure`",
+      "reason": "OCP1: there is no intent cleanup to resume. A record whose login changed is removed in one step.",
+      "replacedBy": "recovery at startup > an unknown outcome stays blocked until a new login replaces the token",
+      "count": 4
+    },
+    {
+      "name": "`saturated stale owner preserves late ${outcome} settlement`",
+      "reason": "OCP1: a stale flight whose token was sent is followed to its end, so no late settlement is left over.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated",
+      "count": 3
+    },
+    {
+      "name": "`unsaturated stale owner retains late ${outcome} evidence until settlement`",
+      "reason": "OCP1: a stale flight whose token was sent is followed to its end, so no late settlement is left over.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated",
+      "count": 2
+    },
+    {
+      "name": "a refreshed token waits out the auth.json lock of a dead process > `${provider} saves the rotated token`",
+      "reason": "OCP1: a busy store never loses a token, whatever the provider.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later",
+      "count": 3
+    },
+    {
+      "name": "accounts joined to a contended refresh > a late forced caller reports the shared refresh as its own lineage",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself, so there is no joiner that stores a credential.",
+      "replacedBy": "saving to codex-accounts.json > several accounts change in one write, each with its own next generation"
+    },
+    {
+      "name": "accounts joined to a contended refresh > a late joiner is stored even when its caller reached the deadline first",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself, and one that asks later finds it stored.",
+      "replacedBy": "accounts joined to a contended refresh > an account that asks after a late save landed already has the new credential"
+    },
+    {
+      "name": "accounts joined to a contended refresh > a late joiner keeps the refreshed credential when its owner logs in again meanwhile",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself.",
+      "replacedBy": "saving > logout and a new login during the request win"
+    },
+    {
+      "name": "accounts joined to a contended refresh > an account that joins after an overdue commit landed still leaves the spent grant",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself, and one that asks later finds it stored.",
+      "replacedBy": "accounts joined to a contended refresh > an account that asks after a late save landed already has the new credential"
+    },
+    {
+      "name": "accounts joined to a contended refresh > an account that joins in the same turn as an overdue commit is not refused",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself, and one that asks later finds it stored.",
+      "replacedBy": "accounts joined to a contended refresh > an account that asks after a late save landed already has the new credential"
+    },
+    {
+      "name": "accounts joined to a contended refresh > late joiners wait out a busy publication fence without blocking or resending",
+      "reason": "OCP1: accounts that share a token are all written by the exchange itself, and one that asks later finds it stored.",
+      "replacedBy": "accounts joined to a contended refresh > an account that asks after a late save landed already has the new credential"
+    },
+    {
+      "name": "codex-account-store CRUD > `refresh release preserves the callback outcome after ${code} path probe failure (${callbackFails})`",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed",
+      "count": 4
+    },
+    {
+      "name": "codex-account-store CRUD > an identity-changing CAS does not retain history or propagate credentials to old aliases",
+      "reason": "OCP1: the alias propagation of the pool refresh is gone. Only rows with the same proven identity receive a result.",
+      "replacedBy": "the native Codex login > of another account never gets it and stays blocked"
+    },
+    {
+      "name": "codex-account-store CRUD > refresh metadata failure closes its descriptor and preserves replacement=%s",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed",
+      "count": 2
+    },
+    {
+      "name": "codex-account-store CRUD > refresh release keeps its result and lock when metadata coordination is busy",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed"
+    },
+    {
+      "name": "codex-account-store CRUD > refresh release preserves confirmed-owner unlink handling for %s",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed",
+      "count": 2
+    },
+    {
+      "name": "codex-account-store CRUD > refresh release preserves the path when descriptor identity cannot be read",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed"
+    },
+    {
+      "name": "codex-account-store CRUD > refresh release prevents inode reuse before comparison (callback failure=%s)",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed",
+      "count": 2
+    },
+    {
+      "name": "codex-account-store CRUD > refresh stale reclamation excludes a second SQLite writer until acquisition finishes",
+      "reason": "OCP1: the Codex refresh file lock was deleted. The lease is a transaction that the system ends.",
+      "replacedBy": "credential lease > the system releases the lease of a killed process"
+    },
+    {
+      "name": "codex-account-store CRUD > releasing a refresh lock leaves a lock another owner recreated in place",
+      "reason": "OCP1: the Codex refresh file lock was deleted with its release code. Legacy lock files are handled by legacy-locks.ts.",
+      "replacedBy": "locks that older versions respect > a lock that somebody replaced is neither renewed nor removed"
+    },
+    {
+      "name": "codex-account-store CRUD > stale refresh flight is aborted and replaced without deleting the replacement",
+      "reason": "OCP1: a flight whose token was sent is never replaced.",
+      "replacedBy": "codex-account-store CRUD > a stale flight that still waits for another process is replaced, and only one token is sent"
+    },
+    {
+      "name": "different CLI account can clear an obsolete intent after durable same-account adoption",
+      "reason": "OCP1: the login that replaces a token releases its record.",
+      "replacedBy": "recovery at startup > an unknown outcome stays blocked until a new login replaces the token"
+    },
+    {
+      "name": "different CLI account never clears or replays an uncertain refresh intent",
+      "reason": "OCP1: the shared record replaces the Anthropic intent file.",
+      "replacedBy": "failed exchanges > an uncertain answer blocks every later send"
+    },
+    {
+      "name": "different UUID with same organization, email and path cannot replace or clear intent",
+      "reason": "OCP1: the used token is retired instead of keeping an intent.",
+      "replacedBy": "different UUID with same organization, email and path cannot replace the login or revive its token"
+    },
+    {
+      "name": "native main refresh refusal is scoped to the physical path and grant > a caller abort before a deferred terminal response publishes no refusal or credential mutation",
+      "reason": "OCP1: a caller cannot cancel a token request that was sent, so its refusal is recorded.",
+      "replacedBy": "native main refresh refusal is scoped to the physical path and grant > a caller abort does not hide a terminal response, and changes no credential"
+    },
+    {
+      "name": "oauth refresh hardening > Anthropic persistence failure after provider success preserves the replay guard",
+      "reason": "OCP1: a save that fails is repeated while the record keeps the new token.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later"
+    },
+    {
+      "name": "oauth refresh hardening > Anthropic post-dispatch stale flight replacement stays retryable without replay or reauth",
+      "reason": "OCP1: a flight whose token was sent is followed to its end, for every provider.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "oauth refresh hardening > Anthropic pre-dispatch stale flight replacement clears its matching durable intent",
+      "reason": "OCP1: a flight whose token was sent is followed to its end, for every provider.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "oauth refresh hardening > Anthropic stale flight replacement preserves foreign same-generation intents",
+      "reason": "OCP1: a flight whose token was sent is followed to its end, for every provider.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "oauth refresh hardening > Anthropic successful refresh clears its intent and the new generation can refresh",
+      "reason": "OCP1: the record replaces the intent.",
+      "replacedBy": "oauth refresh hardening > Anthropic successful refresh clears its record and the new token can refresh"
+    },
+    {
+      "name": "oauth refresh hardening > Nous RT-B cleanup failure after successful persistence keeps RT-B and marks needsReauth",
+      "reason": "OCP1: there is no intent whose cleanup can fail after the save.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > Nous RT-B persistence failure keeps RT-A intent blocking and still marks needsReauth",
+      "reason": "OCP1: a save that fails is repeated while the record keeps the new token.",
+      "replacedBy": "saving > a blocked save answers from memory, keeps the lease and finishes later"
+    },
+    {
+      "name": "oauth refresh hardening > Nous RT-B preservation does not mark a credential committed by a concurrent writer",
+      "reason": "OCP1: the separate rescue save of Nous was deleted. The one save compares login and generation.",
+      "replacedBy": "saving > logout and a new login during the request win"
+    },
+    {
+      "name": "oauth refresh hardening > Nous RT-B preservation never overwrites a newer concurrent generation",
+      "reason": "OCP1: the separate rescue save of Nous was deleted. The one save compares login and generation.",
+      "replacedBy": "saving > logout and a new login during the request win"
+    },
+    {
+      "name": "oauth refresh hardening > Nous coordinator happy path: rotated RT-B is persisted and the old RT-A intent is cleared",
+      "reason": "OCP1: the used token is retired instead of clearing an intent.",
+      "replacedBy": "oauth refresh hardening > Nous coordinator happy path: rotated RT-B is stored and RT-A is retired"
+    },
+    {
+      "name": "oauth refresh hardening > Nous post-persist intent-cleanup failure is non-fatal: rotation still resolves with RT-B",
+      "reason": "OCP1: there is no intent whose cleanup can fail after the save.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > Nous refresh-intent pre-dispatch write failure is non-terminal: account stays valid, fetch never runs",
+      "reason": "OCP1: the shared record is the write that must succeed before a send.",
+      "replacedBy": "one exchange > nothing is sent when the record cannot be written"
+    },
+    {
+      "name": "oauth refresh hardening > a cleanup failure after adopting a disk credential does not mask the committed token",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > a cleanup-marker persistence failure surfaces a typed error with the provider outcome",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > a failed definitive-rejection cleanup is retried before the next Anthropic request",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "failed exchanges > a proven unsent request and a 429 leave the token usable"
+    },
+    {
+      "name": "oauth refresh hardening > a failed pre-dispatch cleanup remains safely retryable",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "failed exchanges > a proven unsent request and a 429 leave the token usable"
+    },
+    {
+      "name": "oauth refresh hardening > a persistently blocked cleanup fails operationally without replay or reauth",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > a pre-dispatch Anthropic abort clears its unconsumed refresh intent",
+      "reason": "OCP1: a caller that leaves before the send leaves no record.",
+      "replacedBy": "one exchange > a client that leaves before the send stops it, afterwards it does not"
+    },
+    {
+      "name": "oauth refresh hardening > a replaced obsolete intent blocks Anthropic redispatch",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "credential record > another attempt cannot replace the record"
+    },
+    {
+      "name": "oauth refresh hardening > an Anthropic refresh with an uncertain post-dispatch outcome preserves its intent",
+      "reason": "OCP1: the record replaces the intent.",
+      "replacedBy": "oauth refresh hardening > an Anthropic refresh with an uncertain outcome keeps its record"
+    },
+    {
+      "name": "oauth refresh hardening > cleanup-pending CAS never rewrites a foreign same-generation attempt",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "credential record > another attempt cannot replace the record"
+    },
+    {
+      "name": "oauth refresh hardening > cleanup-pending marker commit preserves an attempt replaced during comparison",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "credential record > another attempt cannot replace the record"
+    },
+    {
+      "name": "oauth refresh hardening > exact cleanup preserves an attempt replaced before unlink",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "credential record > another attempt cannot replace the record"
+    },
+    {
+      "name": "oauth refresh hardening > legacy OAuth refresh intent without flightId remains valid",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "oauth refresh hardening > Anthropic never replays an outstanding oauth-source generation across re-entry"
+    },
+    {
+      "name": "oauth refresh hardening > persistent cleanup-marker lock contention stays bounded and preserves the replay guard",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > post-persist intent cleanup failure does not turn Anthropic refresh success into failure",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "saving > a record that cannot be deleted costs neither the login nor another request"
+    },
+    {
+      "name": "oauth refresh hardening > transient cleanup-marker lock contention settles a retryable rejection without reauth",
+      "reason": "OCP1: the Anthropic intent file and its cleanup markers were deleted. One record per token, removed under its lease, takes their place.",
+      "replacedBy": "failed exchanges > a proven unsent request and a 429 leave the token usable"
+    },
+    {
+      "name": "publication never overwrites an external Codex writer (#2999) > a same-bytes replacement with a new inode is still refused",
+      "reason": "OCP1: the first save is refused as before, then the next one reads the new file.",
+      "replacedBy": "publication never overwrites an external Codex writer (#2999) > a same-bytes replacement with a new inode is refused once, then receives the new login"
+    },
+    {
+      "name": "rotated Codex credential under config lock contention > a lock held for 20 seconds is waited out inside the normal budget",
+      "reason": "OCP1: a caller no longer times out while the save waits. It gets the new token from memory.",
+      "replacedBy": "rotated Codex credential under config lock contention > callers get the new token while its save waits, the spent token is never resent, and the save lands"
+    },
+    {
+      "name": "rotated Codex credential under config lock contention > callers time out, the spent token is never resent, and the commit still lands",
+      "reason": "OCP1: a caller no longer times out while the save waits. It gets the new token from memory.",
+      "replacedBy": "rotated Codex credential under config lock contention > callers get the new token while its save waits, the spent token is never resent, and the save lands"
+    },
+    {
+      "name": "rotated Codex credential under config lock contention > the request and save budgets fit into the life of the grant lock",
+      "reason": "OCP1: the lease has no age, so no budget has to fit into it.",
+      "replacedBy": "rotated Codex credential under config lock contention > one caller waits longer than the send and the save together"
+    },
+    {
+      "name": "saturated stale post-dispatch owner remains retryable after all 256 consumers settle",
+      "reason": "OCP1: a stale flight whose token was sent is followed to its end, so no late settlement is left over.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "saturated stale pre-dispatch owner retains evidence for one safe replacement after capacity releases",
+      "reason": "OCP1: a stale flight whose token was sent is followed to its end, so no late settlement is left over.",
+      "replacedBy": "ChatGPT refresh through the registered provider > a stale flight whose token was sent is followed to its end and not repeated"
+    },
+    {
+      "name": "two-lock xAI refresh > permanent verdict TTL is generation scoped",
+      "reason": "OCP1: the in-memory verdict with its lifetime was replaced by the list of used tokens.",
+      "replacedBy": "two-lock xAI refresh > a refused token is never sent again, and a new login works"
+    },
+    {
+      "name": "two-lock xAI refresh > unrelated writer survives the pre-persist seam",
+      "reason": "OCP1: the seam before the save was deleted.",
+      "replacedBy": "two-lock xAI refresh > unrelated writer that races with the save survives"
+    },
+    {
+      "name": "work that outlives a contended refresh > a claim taken while another refresh is overdue settles on that commit",
+      "reason": "OCP1: the late commit became the background save of the exchange.",
+      "replacedBy": "work that outlives a contended refresh > a claim taken while a save is late sends nothing and gets the new token"
+    },
+    {
+      "name": "work that outlives a contended refresh > shutdown wakes an overdue commit instead of waiting out its slow retry",
+      "reason": "OCP1: the late commit became the background save of the exchange.",
+      "replacedBy": "work that outlives a contended refresh > shutdown wakes a late save instead of waiting out its slow retry"
+    },
+    {
+      "name": "writer epoch > a rotated Codex token waiting to be saved ends when the home was taken over",
+      "reason": "OCP1: the new token stays in its record for the process that took the home over.",
+      "replacedBy": "writer epoch > a rotated Codex token stays in its record when the home was taken over"
+    },
+    {
+      "name": "a refresh grant the token endpoint refused > a process killed between the refusal and the stamp leaves no fence, so the grant is sent again",
+      "reason": "OCP1: the record written before the request closes this window.",
+      "replacedBy": "a refresh grant the token endpoint refused > a process killed between the refusal and the stamp leaves its recovery record, so the grant is not sent again"
+    },
+    {
+      "name": "a rejected token that a refresh returns unchanged > a live owner in another process keeps its claim past any age; its death frees it uncounted",
+      "reason": "OCP1: the dead owner may have used the grant, so it is not sent again.",
+      "replacedBy": "a rejected token that a refresh returns unchanged > a live owner in another process keeps its claim past any age; its death frees it uncounted and unsent"
+    },
+    {
+      "name": "a rejected token that a refresh returns unchanged > the owner of a grant lock keeps it young while it works, and only then",
+      "reason": "OCP1: the lock files moved to the credential protocol.",
+      "replacedBy": "locks that older versions respect > renewal rewrites the time in place and the lock can still be released"
+    },
+    {
+      "name": "a retained OAuth successor survives an auth store lock timeout after fence repair",
+      "reason": "OCP1: renamed, the save is repeated by the credential protocol.",
+      "replacedBy": "a retained OAuth successor survives a held auth store lock after fence repair"
+    },
+    {
+      "name": "a token that is still valid when its refresh fails > a token endpoint that is down costs one early attempt per half minute",
+      "reason": "OCP1: a 5xx can follow a rotation, so only a 429 is tried again.",
+      "replacedBy": "a token that is still valid when its refresh fails > a token endpoint that refuses for the moment costs one early attempt per half minute"
+    },
+    {
+      "name": "an Anthropic intent replacement cannot be cleared or committed through by a pending save",
+      "reason": "OCP1: Anthropic has no intent file of its own any more. A replaced login stops the save.",
+      "replacedBy": "a replacement login wins over the pending OAuth save"
+    },
+    {
+      "name": "losing the account guard during a delayed interim save stops the remaining refresh",
+      "reason": "OCP1: the interim save no longer exists, and a lost lock stops the send.",
+      "replacedBy": "locks that older versions respect > a lost lock stops the send"
+    },
+    {
+      "name": "rotated Codex credential under config lock contention > `a refused forced refresh settles only after repair or takeover (takeover=${takeover})`",
+      "reason": "OCP1: the caller gets the new token at once, and its save waits.",
+      "replacedBy": "rotated Codex credential under config lock contention > `a forced refresh whose save is refused keeps its successor for repair or takeover (takeover=${takeover})`",
+      "count": 2
+    },
+    {
+      "name": "work that outlives a contended refresh > a quota claim stays held until the late commit settles it",
+      "reason": "OCP1: the outcome is known before the save, so the claim is settled at once.",
+      "replacedBy": "work that outlives a contended refresh > a quota claim is settled with the generation that a late save will store"
+    },
+    {
       "name": "the account commands > the guarded command prevents a competing switch until removal commits",
       "reason": "The reservation test now exercises the guard directly because an agent cannot start named removal.",
       "replacedBy": "the account commands > the guarded reservation prevents a competing switch until removal commits"

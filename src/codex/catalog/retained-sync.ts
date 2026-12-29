@@ -1,3 +1,4 @@
+import { automaticCodexWriteSkip } from "../change-record";
 import { withDerivedCatalogInstructions } from "./native-instructions";
 import { projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
 import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./configured-tiers";
@@ -128,7 +129,7 @@ interface RetainedCatalogSyncResult {
    * unreadable (#6529). `foreign_owner`: this Codex home is bound to another OPENCODEX_HOME. Nothing
    * was written in any of these cases.
    */
-  skippedReason?: "desired_disabled" | "unbacked_routed_removal" | "foreign_owner" | "owner_unknown";
+  skippedReason?: "desired_disabled" | "recovery_pending" | "unbacked_routed_removal" | "foreign_owner" | "owner_unknown";
   /** With `unbacked_routed_removal`: how many routed namespaces the refused write would have emptied. */
   protectedRoutedNamespaces?: number;
 }
@@ -145,6 +146,8 @@ interface RetainedCatalogSyncResult {
  */
 export interface CodexCatalogSyncOptions {
   allowWhenDesiredDisabled?: boolean;
+  /** Nobody asked for it, so it writes nothing while an interrupted Codex change waits for a person. */
+  automatic?: boolean;
 }
 
 interface RetainedCatalogSyncWrite {
@@ -713,6 +716,10 @@ export async function syncCatalogModels(
         skippedReason: "desired_disabled" as const,
       };
     }
+    // The same for a change of Codex that was interrupted during the await.
+    if (options?.automatic && automaticCodexWriteSkip()) {
+      return { added: 0, path: prepared.catalogPath, catalogWritten: false, comboOmissions, skippedReason: "recovery_pending" as const };
+    }
     const current = revalidateRetainedCatalogSync(config, prepared);
     if (current === null) return null;
     if (!isCodexModelEntitlementSnapshotCurrent(modelEntitlements)) return null;
@@ -760,7 +767,7 @@ export async function syncCatalogModels(
   };
 }
 
-export type CodexCacheInvalidationOutcome = "written" | "unchanged" | "missing_catalog" | "desired_disabled" | "failed";
+export type CodexCacheInvalidationOutcome = "written" | "unchanged" | "missing_catalog" | "desired_disabled" | "recovery_pending" | "failed";
 
 export function invalidateCodexModelsCacheWithPermitOutcome(
   permit: CatalogWritePermit,
@@ -775,6 +782,7 @@ export function invalidateCodexModelsCacheWithPermitOutcome(
     // The catalog-only sync override applies here too so an explicit refresh
     // keeps the cache consistent with the catalog it just wrote.
     if (!shouldSyncCodexOnStart(loadConfig()) && (options?.allowWhenDesiredDisabled !== true || clientWriteRefusal() !== null)) return "desired_disabled";
+    if (options?.automatic && automaticCodexWriteSkip()) return "recovery_pending";
     const catalogPath = readCodexCatalogPathForHome(owningCodexHome);
     if (!existsSync(catalogPath)) return "missing_catalog";
     const catalog = JSON.parse(readFileSync(catalogPath, "utf8"));

@@ -799,6 +799,7 @@ describe("bun test argv", () => {
   });
 
   const downgradeLanes = ["", "-npm", "-pnpm", "-bun"].map(suffix => `update-plain-downgrade${suffix}.test.ts`);
+  const rollbackLanes = ["", "-state", "-commands", "-download", "-handoff"].map(suffix => `update-rollback-launcher${suffix}.test.ts`);
   test("the hosted manifest carries explicit serial deadlines in seconds", () => {
     const rows = serialFullSuiteBatchManifest().split("\n");
     expect(rows.map(row => row.split("\t")[0])).toEqual([...SERIAL_FULL_SUITE_FILES]);
@@ -810,13 +811,13 @@ describe("bun test argv", () => {
     }
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
-    for (const name of downgradeLanes) expect(rows).toContain(`update/${name}`);
+    for (const name of [...downgradeLanes, ...rollbackLanes]) expect(rows).toContain(`update/${name}`);
   });
 
   test("a control budget is bounded and changes only the main lane", () => {
     const baseline = resolveBunTestPlan([], undefined, {});
     expect(baseline[0]!.timeoutMs).toBe(900_000);
-    for (const name of downgradeLanes) expect(baseline.find(lane => lane.label === name)?.timeoutMs).toBe(baseline[0]!.timeoutMs);
+    for (const name of [...downgradeLanes, ...rollbackLanes]) expect(baseline.find(lane => lane.label === name)?.timeoutMs).toBe(baseline[0]!.timeoutMs);
     const control = resolveBunTestPlan([], undefined, { OCX_TEST_MAIN_TIMEOUT_MS: "3600000" });
     expect(control[0]!.timeoutMs).toBe(3_600_000);
     expect(control.slice(1)).toEqual(baseline.slice(1));

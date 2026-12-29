@@ -4,6 +4,7 @@
  * Uses the public VS Code GitHub OAuth app client id (community-proven for Copilot Pro).
  * This is an unofficial bridge — GitHub may tighten or revoke access. See registry note.
  */
+import { OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import type { OAuthController, OAuthCredentials } from "./types";
 import {
   GITHUB_COPILOT_DEFAULT_HOST,
@@ -260,9 +261,10 @@ async function refreshGithubAccessToken(
   host: string,
   refreshToken: string,
   signal?: AbortSignal,
+  onRotated?: ReportRotatedToken,
 ): Promise<{ access: string; refresh: string }> {
   const endpoints = githubCopilotEndpoints(host);
-  const response = await fetch(endpoints.accessTokenUrl, {
+  const response = await sendTokenRequest(endpoints.accessTokenUrl, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -282,12 +284,14 @@ async function refreshGithubAccessToken(
     // which can echo credential material. The code lets the shared terminal-refresh
     // detector mark the account needsReauth instead of retrying a revoked grant forever.
     const code = payload.error && TERMINAL_OAUTH_ERROR_CODES.has(payload.error) ? payload.error : undefined;
-    throw new Error(
+    throw new OAuthTokenEndpointError(response.status, code,
       code
         ? `GitHub Copilot token refresh failed: ${code} (HTTP ${response.status})`
         : `GitHub Copilot token refresh failed (${response.status})`,
     );
   }
+  // GitHub has already retired the old token. Save the new one before anything below can fail.
+  await reportRotatedToken(payload.refresh_token, refreshToken, onRotated);
   if (!payload.access_token) throw new Error("GitHub Copilot token refresh missing access token");
   return {
     access: payload.access_token,
@@ -461,7 +465,8 @@ export async function refreshGithubCopilotToken(
   refreshToken: string,
   signal?: AbortSignal,
   credential?: { githubCopilotHost?: string; apiBaseUrl?: string },
-  onRotatedRefresh?: (refreshToken: string) => Promise<void>,
+  _accountId?: string,
+  onRotatedRefresh?: ReportRotatedToken,
 ): Promise<OAuthCredentials> {
   let host: string | undefined;
   if (credential?.githubCopilotHost !== undefined) {
@@ -472,9 +477,7 @@ export async function refreshGithubCopilotToken(
   }
   const resolvedHost = host ?? GITHUB_COPILOT_DEFAULT_HOST;
   if (refreshToken.startsWith("ghr_")) {
-    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, refreshDeadline(signal));
-    // GitHub has already retired the old token. Save the new one before the requests below can fail.
-    if (github.refresh !== refreshToken) await onRotatedRefresh?.(github.refresh);
+    const github = await refreshGithubAccessToken(resolvedHost, refreshToken, refreshDeadline(signal), onRotatedRefresh);
     return credentialsFromGithubAccess(resolvedHost, github.access, github.refresh, refreshDeadline(signal));
   }
   return credentialsFromGithubAccess(resolvedHost, refreshToken, refreshToken, refreshDeadline(signal));

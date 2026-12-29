@@ -86,7 +86,7 @@ interface ReceiptIo {
 }
 
 const defaultReceiptIo: ReceiptIo = {
-  write: (path, content) => atomicWriteFile(path, content),
+  write: (path, content) => atomicWriteFile(path, content, undefined, { syncBeforeRename: true }),
   unlink: path => unlinkSync(path),
 };
 let receiptIo: ReceiptIo = defaultReceiptIo;

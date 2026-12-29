@@ -46,6 +46,7 @@ import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-s
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
 import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";
+import { drainForDowngrade } from "../src/update/credential-drain.mjs";
 import { probeInstallDirectoryWritable } from "../src/update/install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "../src/update/windows-path-shadow.mjs";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
@@ -866,7 +867,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
     try {
       const packageDir = resolve(here, "..");
       if (manager === "npm") {
-        activationJournal = openLauncherActivation({
+        activationJournal = openLauncherActivation({ beforePrevious: drainBeforePrevious,
           home: configDir(), packageDir, currentVersion: current, targetVersion: latest || undefined,
           snapshotRequired: !homePolicy.packageOnly && !["unknown", "foreign"].includes(homePolicy.initial.kind),
           authorize: () => homePolicy.authorizeMutation("package") && currentPackageRuntimeLiveness() === "dead"
@@ -1032,13 +1033,14 @@ async function runPackageManagerSelfUpdate(manager, child) {
     const replacementOwnership = readOwnership();
     const replacementPlan = planUpdateRuntimeHandling({ ...replacementOwnership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
     const replacementLiveness = currentPackageRuntimeLiveness();
-    if (!homePolicy.authorizeMutation("package") || replacementOwnership.subjectToken !== admittedToken
-      || !replacementPlan.mayReplacePackage
-      || replacementLiveness !== "dead" || !canRecoverDowngrade()) {
+    const refused = !homePolicy.authorizeMutation("package") || replacementOwnership.subjectToken !== admittedToken
+      || !replacementPlan.mayReplacePackage || replacementLiveness !== "dead" || !canRecoverDowngrade();
+    const undrained = !refused && mayLowerVersion(String(current), latest) ? drainCredentials() : null;
+    if (refused || undrained) {
       recoverStoppedRuntimeAfterFailure("replacement was refused");
       releaseUpdateLease();
       if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
-      console.error(replacementPlan.notice
+      console.error((undrained && `opencodex: ${undrained}`) ?? replacementPlan.notice
         ?? "opencodex: update stopped because runtime ownership or liveness changed after the stop decision; rerun from the beginning.");
       process.exit(1);
     }
@@ -1324,6 +1326,16 @@ async function runPackageManagerSelfUpdate(manager, child) {
   process.exit(1);
 }
 
+/** Null when an older version may take over this home, otherwise why not. */
+function drainCredentials(launcherPath) {
+  return drainForDowngrade({ home: configDir(), bun: () => resolveBun({ launcherPath, allowInstall: false, allowMissing: true })?.path });
+}
+
+/** Asked before the package in this folder replaces a newer one that may have run. */
+function drainBeforePrevious(folder, version, installed) {
+  return mayLowerVersion(installed ?? "", version) ? drainCredentials(join(folder, "bin", "ocx.mjs")) : null;
+}
+
 function bunBinDir(launcherPath) {
   // Resolve the `bun` dependency's directory without hardcoding the platform
   // package — the package manager's os/cpu/libc resolution already picked the right @oven/bun-*.
@@ -1475,7 +1487,7 @@ function updaterIsRunning() {
 /** False when this command must not run. The reason is on stderr. */
 function recoverBeforeLaunch(restoreOnly = false) {
   let startup;
-  try { startup = runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning, restoreOnly }); }
+  try { startup = runLauncherUpdateStartup({ home: configDir(), packageDir: resolve(here, ".."), updaterIsRunning, restoreOnly, beforePrevious: drainBeforePrevious }); }
   catch (error) { fail("Update recovery failed: " + error.message); }
   if (startup.action !== "fenced") return true;
   console.error(`opencodex: startup refused while update recovery is fenced (${startup.reason}).`);

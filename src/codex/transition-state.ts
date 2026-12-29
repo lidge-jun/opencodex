@@ -187,8 +187,9 @@ export class CodexCoordinatorTransactionError extends Error {
   }
 }
 
-class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
-  constructor(message: string) {
+export class CodexCoordinatorLegacyAmbiguousError extends CodexCoordinatorTransactionError {
+  /** `routedWithoutRow`: the database exists, has no row, and Codex is routed. An interrupted first connection leaves that. */
+  constructor(message: string, readonly routedWithoutRow = false) {
     super(message);
     this.name = "CodexCoordinatorLegacyAmbiguousError";
   }
@@ -380,6 +381,7 @@ function assertInitialStateCanBeCreated(): void {
   if (classifyNativeRoutedResidue().kind !== "clean") {
     throw new CodexCoordinatorLegacyAmbiguousError(
       "A missing coordinator row cannot be initialized while native Codex routing residue exists.",
+      true,
     );
   }
 }

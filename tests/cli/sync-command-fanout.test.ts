@@ -10,6 +10,7 @@ import type { CliDispatchDeps } from "../../src/cli/dispatch";
 import * as codexSync from "../../src/codex/sync";
 import * as statusApi from "../../src/cli/sync-link-status";
 import * as processApi from "../../src/cli/sync-fanout-process";
+import * as restartApi from "../../src/cli/restart-scope";
 
 const SSH_SENTINEL_PRELOAD = helperPath("ssh-spawn-sentinel-preload.ts");
 // Below the 15 s case budget, so a stalled child is reported with its stderr instead of a bare timeout.
@@ -289,6 +290,29 @@ test("local-only never reads link status or starts a Child process, even when fa
     expect(JSON.parse(output[0]!)).toEqual({ schema: "ocx.sync.fanout/1", home: { state: "synced", exit: 0 }, fanout: { state: "disabled", reason: null }, children: [] });
   } finally {
     sync.mockRestore(); status.mockRestore(); runner.mockRestore(); child.mockRestore(); log.mockRestore(); error.mockRestore(); warn.mockRestore();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
+    process.exitCode = previousExit ?? 0; rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test.each([true, false])("a sync that stops early restarts Codex on request when it changed config.toml (changed: %s)", async configChanged => {
+  const temp = mkdtempSync(join(tmpdir(), "ocx-sync-restart-"));
+  const previousHome = process.env.OPENCODEX_HOME, previousExit = process.exitCode;
+  process.env.OPENCODEX_HOME = temp;
+  writeFileSync(join(temp, "config.json"), JSON.stringify({ providers: {}, defaultProvider: "openai" }));
+  const sync = spyOn(codexSync, "syncModelsToCodex").mockResolvedValue({ status: "applied", ok: false, added: 0, catalogPath: null, catalogExists: false,
+    catalogWritten: false, cacheSynced: false, message: "fixture", ...(configChanged ? { configChanged } : {}) });
+  const restart = spyOn(restartApi, "handleRestartScopeAfterWrite").mockResolvedValue({ restartIncomplete: false } as Awaited<ReturnType<typeof restartApi.handleRestartScopeAfterWrite>>);
+  const quiet = (["log", "error", "warn"] as const).map(name => spyOn(console, name).mockImplementation(() => {}));
+  try {
+    const run = (...args: string[]) => runSyncCommand({ args: ["sync", "--local-only", ...args], findLiveProxy: async () => null } as unknown as CliDispatchDeps);
+    expect(await run("--restart-codex")).toBe(1);
+    expect(restart).toHaveBeenCalledTimes(configChanged ? 1 : 0);
+    restart.mockClear();
+    expect(await run()).toBe(1);
+    expect(restart).not.toHaveBeenCalled();
+  } finally {
+    for (const spy of [sync, restart, ...quiet]) spy.mockRestore();
     if (previousHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previousHome;
     process.exitCode = previousExit ?? 0; rmSync(temp, { recursive: true, force: true });
   }

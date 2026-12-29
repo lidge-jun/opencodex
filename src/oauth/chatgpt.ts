@@ -1,3 +1,4 @@
+import { CredentialNotDurableError, CredentialNotSentError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { OAuthCallbackFlow } from "./callback-server";
 import { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken, decodeJwtPayload, extractAccountId, extractEmail } from "./chatgpt-shared";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -16,7 +17,7 @@ export const CHATGPT_FETCH_TIMEOUT_MS = 30_000;
 export class ChatGptTokenRequestError extends Error {
   readonly terminal = false;
 
-  constructor(kind: "abort" | "timeout" | "transport") {
+  constructor(kind: "abort" | "timeout" | "transport", readonly requestNotSent = false) {
     super(kind === "abort" ? "ChatGPT token request cancelled"
       : kind === "timeout" ? "ChatGPT token request timed out" : "ChatGPT token request failed");
     this.name = kind === "abort" ? "AbortError" : kind === "timeout" ? "TimeoutError" : "ChatGptTokenRequestError";
@@ -30,7 +31,7 @@ const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
-  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string },
+  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string; onRotated?: ReportRotatedToken },
 ): Promise<OAuthCredentials> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(new ChatGptTokenRequestError("abort"));
@@ -42,7 +43,7 @@ async function chatGptTokenRequest(
   try {
     controller.signal.throwIfAborted();
     const isForm = body instanceof URLSearchParams;
-    const response = await fetch(TOKEN_URL, {
+    const response = await sendTokenRequest(TOKEN_URL, {
       method: "POST",
       headers: {
         "Content-Type": isForm ? "application/x-www-form-urlencoded" : "application/json",
@@ -62,11 +63,14 @@ async function chatGptTokenRequest(
       throw endpointError;
     }
     if (result.oversized) throw new ChatGptTokenRequestError("transport");
-    return credsFromToken(JSON.parse(text) as Record<string, unknown>, options.refreshFallback);
+    const answer = JSON.parse(text) as Record<string, unknown>;
+    if (options.refreshFallback) await reportRotatedToken(answer?.refresh_token, options.refreshFallback, options.onRotated);
+    return credsFromToken(answer, options.refreshFallback);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     if (endpointError && error === endpointError) throw endpointError;
-    throw new ChatGptTokenRequestError("transport");
+    if (error instanceof CredentialNotDurableError) throw error;
+    throw new ChatGptTokenRequestError("transport", error instanceof CredentialNotSentError);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
@@ -276,7 +280,7 @@ export async function loginChatGPT(
 
 export async function refreshChatGPTToken(
   refreshToken: string,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   return chatGptTokenRequest({
     client_id: CLIENT_ID,

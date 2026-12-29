@@ -24,7 +24,9 @@ export type GrokInspection =
   /** No GROK_HOME at all. */
   | { kind: "not_installed" }
   /** Begin marker without an end marker — a disable would refuse. */
-  | { kind: "orphaned_marker" };
+  | { kind: "orphaned_marker" }
+  /** The file is there and cannot be read, so nothing is known about the fence. */
+  | { kind: "unreadable" };
 
 export function inspectGrokConfig(opts: { grokHome?: string } = {}): GrokInspection {
   const grokHome = resolveGrokHome(opts.grokHome);
@@ -35,9 +37,7 @@ export function inspectGrokConfig(opts: { grokHome?: string } = {}): GrokInspect
   try {
     content = readFileSync(configPath, "utf8");
   } catch {
-    // Unreadable is indistinguishable from absent for a READ-ONLY answer; the
-    // writer's own error path reports a genuine IO failure when it matters.
-    return { kind: "absent" };
+    return { kind: "unreadable" };
   }
   const region = findManagedRegion(content);
   if (!region) return { kind: "absent" };

@@ -33,7 +33,7 @@ function run<T>(body: string, explicit = true): { value: T; stderr: string } {
 
 function expectAbsent(): void {
   expect(existsSync(home.codexHome)).toBe(false);
-  expect(existsSync(join(home.codexHome, "config.toml.ocx-write.lock"))).toBe(false);
+  expect(existsSync(join(home.codexHome, "config.toml.lock"))).toBe(false);
 }
 
 const toggleRequest = `
@@ -74,7 +74,7 @@ test("a toggle failure after preparation keeps its empty home without a lock", (
     ${toggleRequest}
     let prepared = false;
     const response = await toggle({ toggleDefaultModeRequestUserInput: (_enabled, env) => {
-      prepared = fs.existsSync(path.join(env.CODEX_HOME, "config.toml.ocx-write.lock"));
+      prepared = fs.existsSync(path.join(env.CODEX_HOME, "config.toml.lock"));
       throw new Error("fixture spawn failed");
     } });
     return { status: response.status, prepared };
@@ -252,7 +252,7 @@ test("prompt projection retains its missing-home and config creation", () => {
   `);
   expect(value.ok).toBe(true);
   expect(readFileSync(join(home.codexHome, "config.toml"), "utf8")).toContain("include_apps_instructions = false");
-  expect(existsSync(join(home.codexHome, "config.toml.ocx-write.lock"))).toBe(false);
+  expect(existsSync(join(home.codexHome, "config.toml.lock"))).toBe(false);
 });
 
 test("prompt recovery with no journal does not create the missing home", () => {
@@ -276,7 +276,7 @@ test("management native feature toggle prepares the home and holds the lock befo
     const response = await handleAgentSettingsRoutes({ req, url, config: {},
       deps: { toggleDefaultModeRequestUserInput: (enabled, env, validate) => {
         validate();
-        locked = fs.existsSync(path.join(env.CODEX_HOME, "config.toml.ocx-write.lock"));
+        locked = fs.existsSync(path.join(env.CODEX_HOME, "config.toml.lock"));
         fs.writeFileSync(path.join(env.CODEX_HOME, "config.toml"), "[features]\\ndefault_mode_request_user_input = true\\n");
       } }, version: "fixture", trustedLoopbackIngress: true, guiSessionIssuance: null,
       convergeCodexCatalog: async () => {}, syncClaudeAgentDefsBestEffort: async () => {} });
@@ -284,7 +284,7 @@ test("management native feature toggle prepares the home and holds the lock befo
   `);
   expect(value).toEqual({ status: 200, locked: true });
   expect(existsSync(join(home.codexHome, "config.toml"))).toBe(true);
-  expect(existsSync(join(home.codexHome, "config.toml.ocx-write.lock"))).toBe(false);
+  expect(existsSync(join(home.codexHome, "config.toml.lock"))).toBe(false);
 });
 
 test("lock acquisition returns a handled missing-parent failure without creating it", () => {

@@ -90,10 +90,10 @@ step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two
 
 ### If npm staging times out
 
-On Windows, the npm-backed `ocx update` staging install has a three-minute budget. A timeout reports
-`ETIMEDOUT` with that budget. On Windows, the updater terminates the installer's entire
-process tree and confirms its exit before removing the stage. The proxy keeps running, because the
-download comes before the stop.
+On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the tarball
+download keeps a three-minute budget). A timeout reports `ETIMEDOUT` with that budget. On Windows,
+the updater terminates the installer's entire process tree and confirms its exit before removing
+the stage. The proxy keeps running, because the download comes before the stop.
 
 If installer exit cannot be confirmed, the update fails and keeps the staging folder and
 its ownership marker. Confirm that no installer or OpenCodex process runs from that folder

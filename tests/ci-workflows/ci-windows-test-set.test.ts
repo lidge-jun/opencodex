@@ -44,6 +44,12 @@ describe("the rules", () => {
     expect(isWindowsSensitive("tests/server/plain.test.ts", source)).toBe(true);
   });
 
+  test("every file that kills a login refresh belongs to the set, although their Windows code is in a helper", () => {
+    const files = allTests().filter(path => path.startsWith("tests/oauth/credential-protocol-kill"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const path of files) expect(path + ":" + isWindowsSensitive(path, readFileSync(repoPath(path), "utf8"))).toBe(path + ":true");
+  });
+
   test("a comment or the condition of a skip is not a reason, but another rule still is", () => {
     const skipped = 'test.skipIf(process.platform === "win32")("x", () => {});';
     const nested = 'describe.skipIf(process.platform === "win32" || !Bun.which("jq"))("x", () => {});';

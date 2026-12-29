@@ -2,6 +2,7 @@
 import { ColabSettingsError, prepareColabGrant, readColabClient, readColabRenewalClient } from "../colab/state";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { GoogleAuthError, loginWithGoogle, refreshGoogleToken, type GoogleService } from "./google-client";
+import type { ReportRotatedToken } from "./credential-protocol/exchange";
 import type { OAuthController, OAuthCredentials } from "./types";
 
 const COLAB: GoogleService = {
@@ -30,6 +31,6 @@ export function loginGoogleColab(ctrl: OAuthController): Promise<OAuthCredential
   return loginWithGoogle(COLAB, ctrl);
 }
 
-export function refreshGoogleColabToken(refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
-  return refreshGoogleToken({ ...COLAB, importedClient: () => readable(readColabRenewalClient) }, refreshToken, signal);
+export function refreshGoogleColabToken(refreshToken: string, signal?: AbortSignal, onRotated?: ReportRotatedToken): Promise<OAuthCredentials> {
+  return refreshGoogleToken({ ...COLAB, importedClient: () => readable(readColabRenewalClient) }, refreshToken, signal, onRotated);
 }

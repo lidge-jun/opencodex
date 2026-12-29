@@ -20,10 +20,14 @@ import { claudeInterceptCaCertPath } from "../../src/claude/intercept/local-ca";
 import { claudeInterceptProxyTokenPath, readClaudeInterceptProxyToken } from "../../src/claude/intercept/proxy-auth";
 import { claudeInterceptProxyUrl } from "../../src/claude/intercept/settings";
 import { handleManagementAPI } from "../../src/server/management-api";
+import * as desktopWriters from "../../src/server/management/claude-desktop-config-writers";
 import { setIntegrationEnabled } from "../../src/codex/desired-state";
 import { firstPartyDesired } from "../../src/claude/first-party-settings";
+import { materializeLocalRouteIntent } from "../../src/client/route-intent-apply";
+import { ROUTE_CLIENT_IDS, type HomeRouteIntentDocument } from "../../src/link/route-intent";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { releaseWriterLockSync, tryHoldWriterLockSync } from "../../src/integrations/writer-lock";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { setLocalCaWindowsAclRunnerForTests } from "../../src/claude/intercept/local-ca-windows";
 import { resolveCurrentWindowsPrincipal } from "../../src/lib/windows-user-principal";
@@ -797,4 +801,79 @@ test("first-party apply and native enable refuse a changed configured port befor
     expect(result.body.configured).toBe(10300);
     expect(existsSync(join(claudeDir, "settings.json"))).toBe(false);
   }
+});
+
+const stored = () => JSON.parse(readFileSync(join(root, "config.json"), "utf8")) as OcxConfig;
+const cliFirstParty = (on: boolean, live: OcxConfig) => dispatch("/api/claude-code", { method: "PUT", body: JSON.stringify({ cliFirstParty: on }) }, live, {
+  getClaudeInterceptState: () => ({ proxyPort: 10200, caCertPath: join(root, "claude-intercept", "ca.pem"), pickerProxyPort: null }),
+});
+
+test("a CLI change that fails does not take back the Desktop mode that was chosen while it waited", async () => {
+  mkdirSync(claudeDir, { recursive: true });
+  const other = tryHoldWriterLockSync(join(claudeDir, "settings.json"), "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  try {
+    const live = config();
+    armClaudeCodeBaseline(live); // as startServer does
+    const cli = cliFirstParty(true, live);
+    while (stored().claudeCode?.cliFirstParty !== true) await Bun.sleep(5);
+    // The CLI change has saved its choice and waits for the other writer.
+    const desktop = dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "gateway" }) }, live);
+    expectStatus(await cli, 409);
+    releaseWriterLockSync(other.lock);
+    expectStatus(await desktop, 200);
+    expect(stored().claudeCode?.desktopMode).toBe("gateway");
+    expect(stored().claudeCode?.cliFirstParty).toBeUndefined();
+  } finally { releaseWriterLockSync(other.lock); }
+});
+
+test("switching the CLI off while Desktop goes to first-party leaves Desktop the env it needs", async () => {
+  const live = config();
+  armClaudeCodeBaseline(live); // as startServer does
+  expectStatus(await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "gateway" }) }, live), 200);
+  let cli: ReturnType<typeof cliFirstParty> | undefined;
+  const save = desktopWriters.persistDesktopModeField;
+  const saving = spyOn(desktopWriters, "persistDesktopModeField").mockImplementation(async (...args) => {
+    // settings.json is written by now, and desktopMode is not. The CLI change gets the time to go first, but has to wait for this one.
+    cli = cliFirstParty(false, live);
+    await Promise.race([cli, Bun.sleep(500)]);
+    return save(...args);
+  });
+  try {
+    expectStatus(await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode: "first-party" }) }, live), 200);
+    expectStatus(await cli!, 200);
+  } finally { saving.mockRestore(); }
+  expect(stored().claudeCode?.desktopMode).toBe("first-party");
+  expect(settings().env?.HTTPS_PROXY).toBe(expectedProxyUrl(10200));
+});
+
+test("a Desktop switch to first-party reaches a server config without a baseline as well", async () => {
+  const live = config();
+  for (const mode of ["gateway", "first-party"] as const) {
+    expectStatus(await dispatch("/api/claude-desktop/apply", { method: "POST", body: JSON.stringify({ mode }) }, live), 200);
+    expect(live.claudeCode?.desktopMode).toBe(mode);
+  }
+  expectStatus(await cliFirstParty(false, live), 200);
+  expect(settings().env?.HTTPS_PROXY).toBe(expectedProxyUrl(10200));
+});
+
+test("a route change for Desktop waits for a CLI change, so that one does not take its mode back", async () => {
+  mkdirSync(claudeDir, { recursive: true });
+  mkdirSync(library, { recursive: true });
+  writeFileSync(join(library, "_meta.json"), JSON.stringify({ entries: [] }));
+  const all = Object.fromEntries(ROUTE_CLIENT_IDS.map(id => [id, { enabled: true }]));
+  const document = { version: 1, home: { name: "home", version: "test" }, clients: all, sources: Object.fromEntries(ROUTE_CLIENT_IDS.map(id => [id, "default"])) } as unknown as HomeRouteIntentDocument;
+  const models = [{ provider: "openai", id: "gpt-5.5", namespaced: "gpt-5.5", native: true }] as unknown as Parameters<typeof materializeLocalRouteIntent>[2];
+  const other = tryHoldWriterLockSync(join(claudeDir, "settings.json"), "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  try {
+    const live = config();
+    armClaudeCodeBaseline(live);
+    const cli = cliFirstParty(true, live);
+    while (stored().claudeCode?.cliFirstParty !== true) await Bun.sleep(5);
+    const route = materializeLocalRouteIntent(stored(), document, models, { onlyClients: ["claude-desktop"], decidedClient: "claude-desktop", overwriteConflict: true });
+    expectStatus(await cli, 409);
+    expect((await route).outcomes.find(row => row.client === "claude-desktop")).toMatchObject({ outcome: "current" });
+    expect(stored().claudeCode?.desktopMode).toBe("gateway");
+  } finally { releaseWriterLockSync(other.lock); }
 });

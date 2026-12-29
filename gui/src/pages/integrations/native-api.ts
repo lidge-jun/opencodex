@@ -1,4 +1,5 @@
 import { NATIVE_CLIENT_IDS, nativeClientsRequest, nativeSwitchRequest, type NativeClientId } from "../../../../src/integrations/client-contract";
+import type { NativeRecovery } from "../../../../src/integrations/native-recovery";
 import type { UnifiedIntegrationState } from "../../../../src/integrations/unified-state";
 import { readJsonIfOk } from "../../fetch-json";
 import { sendClientRequest } from "./client-request";
@@ -25,6 +26,10 @@ export interface NativeStatus {
   configPath: string;
   desiredEnabled: boolean;
   disableBlocked: { reason: NativeRefusalReason; message: string } | null;
+  /** Why the state is `recovering`, and what to do about it. Render it with recoveryText. */
+  recovery?: NativeRecovery;
+  /** The same in English, for a code this page does not know. */
+  recoveryReason?: string;
 }
 
 export interface NativeStatusListEnvelope {

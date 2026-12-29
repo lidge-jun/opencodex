@@ -192,7 +192,7 @@ test("real contention during post-decision Claude reconcile never claims nothing
       withConfigMutationLockSync(() => {});
     } });
     expect(result.status).toBe(409);
-    expect(result.body).toMatchObject({ reason: "config_busy", desiredEnabled: false });
+    expect(result.body).toMatchObject({ reason: "write_failed", desiredEnabled: false, message: expect.stringContaining("was saved") });
     expect(result.body.message).not.toContain("Nothing was written");
     expect(result.body.message).toMatch(/retry|recover/i);
     expect(JSON.parse(readFileSync(home.path("config.json"), "utf8")).claudeCode.enabled).toBe(false);

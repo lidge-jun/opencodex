@@ -239,6 +239,16 @@ export function inspectCodexCoordinator(): CodexCoordinatorDiagnostic {
   return inspectCodexCoordinatorPath(resolved.path);
 }
 
+/**
+ * Whether the coordinator exists and holds no row, so none can be made while Codex is routed. A process killed in its first
+ * transaction leaves an empty file with a SQLite journal beside it. A file that ever had a row is not empty.
+ */
+export function codexCoordinatorHasNoRow(): boolean {
+  const found = inspectCodexCoordinator();
+  if (["zero-byte", "unversioned-empty", "rowless"].includes(found.kind)) return true;
+  return found.kind === "unsafe" && found.path !== null && lstatSync(found.path, { throwIfNoEntry: false })?.size === 0;
+}
+
 /** Inspect one already-resolved coordinator path without creating SQLite state. */
 export function inspectCodexCoordinatorPath(path: string): CodexCoordinatorDiagnostic {
   const target = inspectTarget(path);

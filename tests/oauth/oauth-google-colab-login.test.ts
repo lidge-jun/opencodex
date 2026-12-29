@@ -446,10 +446,41 @@ describe("google-colab token renewal", () => {
     await expireToken();
     google.token = () => Response.json({ error: "invalid_grant" }, { status });
     await failure(getLoginOnlyAccessSnapshot(ID));
-    expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
     google.token = () => tokenAnswer("one");
-    expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-one-MARKER");
-    expect(google.calls).toHaveLength(2);
+    if (status === 503) {
+      // A server failure can arrive after rotation. Keep the registration, but
+      // require a new sign-in instead of trying the same grant again.
+      await failure(getLoginOnlyAccessSnapshot(ID));
+      expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBe(true);
+      expect(google.calls).toHaveLength(1);
+    } else {
+      expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
+      expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-one-MARKER");
+      expect(google.calls).toHaveLength(2);
+    }
+  });
+
+  test.each(["lost", "server", "unknown"] as const)("a %s Colab renewal response never sends that refresh token twice", async failureMode => {
+    await expireToken();
+    google.token = () => {
+      if (failureMode === "server") return new Response("down", { status: 503 });
+      if (failureMode === "unknown") throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" });
+      throw new TypeError("lost response");
+    };
+    await failure(getLoginOnlyAccessSnapshot(ID));
+    google.token = () => tokenAnswer("one");
+    await failure(getLoginOnlyAccessSnapshot(ID));
+    expect(google.calls).toHaveLength(1);
+  });
+
+  test("a rotated Colab token survives an unusable access token", async () => {
+    await expireToken();
+    google.token = () => tokenAnswer("one", { access_token: "", refresh_token: "FAKE-NEW-MARKER" });
+    await failure(getLoginOnlyAccessSnapshot(ID));
+    expect(getAccountSet(ID)!.accounts[0]!.credential.refresh).toBe("FAKE-NEW-MARKER");
+    google.token = () => tokenAnswer("one", { refresh_token: undefined });
+    await getLoginOnlyAccessSnapshot(ID);
+    expect(google.calls.map(call => call.form.refresh_token)).toEqual(["FAKE-REFRESH-one-MARKER", "FAKE-NEW-MARKER"]);
   });
 
   test("invalid_grant marks the account for a new sign-in and stops asking Google", async () => {
@@ -487,13 +518,15 @@ describe("google-colab token renewal", () => {
     await expireToken();
     for (const answer of [
       () => Response.json({ error: "invalid_client" }, { status: 401 }),
-      () => new Response("down", { status: 503 }),
-      () => { throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED" }); },
+      () => { throw Object.assign(new TypeError("fetch failed"), { code: "ECONNREFUSED", syscall: "connect" }); },
     ]) {
       google.token = answer;
       await failure(getLoginOnlyAccessSnapshot(ID));
       expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
     }
+    google.token = () => tokenAnswer("one");
+    expect((await getLoginOnlyAccessSnapshot(ID)).accessToken).toBe("FAKE-ACCESS-one-MARKER");
+    expect(google.calls).toHaveLength(3);
   });
 
   test("a missing settings file does not redirect an imported grant to a built-in client", async () => {
@@ -540,6 +573,7 @@ describe("google-colab token renewal", () => {
 
   test("a damaged settings file ends no sign-in, but lets none begin", async () => {
     await expireToken();
+    const intact = readFileSync(join(google.home, "colab.json"));
     writeFileSync(join(google.home, "colab.json"), "{ damaged");
     // This process has read the client before, and it is still the one that issued the sign-in.
     google.token = () => tokenAnswer("two");
@@ -553,7 +587,12 @@ describe("google-colab token renewal", () => {
     writeFileSync(join(elsewhere, "colab.json"), "{ damaged");
     process.env.OPENCODEX_HOME = elsewhere;
     await expireToken();
-    expect(await failure(getLoginOnlyAccessSnapshot(ID))).toMatchObject({ kind: "client-unreadable" });
+    const count = google.calls.length;
+    expect(await failure(getLoginOnlyAccessSnapshot(ID))).toMatchObject({ kind: "client-unreadable", requestNotSent: true });
     expect(getAccountSet(ID)!.accounts[0]!.needsReauth).toBeFalsy();
+    expect(google.calls).toHaveLength(count);
+    writeFileSync(join(elsewhere, "colab.json"), intact);
+    await getLoginOnlyAccessSnapshot(ID);
+    expect(google.calls).toHaveLength(count + 1);
   });
 });
