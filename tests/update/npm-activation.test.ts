@@ -755,7 +755,7 @@ describe("a swap that cannot finish", () => {
       const result = transactionalNpmUpdate({ packageDir, stateHome: home, pkgName, targetVersion: "2.0.0", tag: "latest", activation: active,
         runNpm: () => { throw new Error("npm must not run"); } });
       expect(result).toMatchObject({ ok: false, phase: "stage", code: "ENOSPC" });
-      expect(() => active.abort()).not.toThrow();
+      expect(active.abort()).toMatchObject({ code: "ENOSPC" });
       expect(version()).toBe("1.0.0");
     } finally { active.release(); }
     expect(start().action).toBe("startup");

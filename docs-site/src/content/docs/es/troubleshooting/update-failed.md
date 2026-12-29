@@ -16,7 +16,9 @@ y, después, una carpeta junto al paquete que no se puede eliminar porque `bunx.
 
 ## En qué estado estás
 
-El actualizador detiene el proxy, instala y verifica la nueva versión en una carpeta de preparación separada y solo entonces la sustituye. Si falla la instalación, no hay sustitución: la versión anterior sigue instalada y ejecutable. Antes de salir, el actualizador reinicia el servicio o proxy anterior cuando las comprobaciones de propiedad y del directorio del servicio autorizan la recuperación.
+En una instalación con npm, el actualizador descarga y verifica la nueva versión en una carpeta de preparación separada mientras el proxy sigue funcionando. Si algo falla en ese paso, el proxy no se detiene. Solo una versión verificada sustituye a la anterior, después de detener el proxy. Si entretanto cambia la versión del registro o el paquete instalado, el actualizador prepara la descarga de nuevo, como máximo dos veces.
+
+Las instalaciones con Bun y pnpm detienen el proxy antes de instalar. Si falla un paso después de detenerlo, la versión anterior sigue instalada o se restaura cuando es posible. Antes de salir, el actualizador reinicia el servicio o proxy anterior cuando las comprobaciones de propiedad y del directorio del servicio autorizan la recuperación.
 
 Si la terminal indica que no se restauró tu configuración anterior a la actualización, no vuelvas a intentarlo ni reinstales todavía. Sigue primero los pasos de [Si una actualización no pudo restaurar tu configuración](#if-an-update-could-not-put-your-settings-back).
 

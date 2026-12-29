@@ -21,6 +21,8 @@ export function renameWithRetry(rename: ((from: string, to: string) => void) | u
 export type UpdateFsDeps = {
   rename?: (from: string, to: string) => void;
   mkdir?: (path: string) => void;
+  /** Asked before the staged package is placed as the last way out. Only true allows it. Without it, it may be placed. */
+  stagedIsCurrent?: () => boolean;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
 };
@@ -59,7 +61,7 @@ type NpmUpdateOptions = {
     beforeSpawn: () => void;
     swap: (options: Pick<NpmUpdateOptions, "beforeActivate"> & {
       stagedPackage: string; snapshot?: { relativePath?: string; path?: string }; mayReplacePackage: () => boolean;
-      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void;
+      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void; stagedIsCurrent?: () => boolean;
     }) => NpmUpdateResult;
   };
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
@@ -79,6 +81,8 @@ type NpmUpdateResult = {
   error?: string;
   rolledBack?: boolean;
   code?: string;
+  /** A partial staging folder that could not be removed. */
+  stageRetained?: string;
   backup?: string;
   snapshot?: string;
   /** With phase "state-restore": the folder that holds the state from before the update. */

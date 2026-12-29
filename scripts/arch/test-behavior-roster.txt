@@ -888,6 +888,7 @@
 1	Node manager rechecks after release, and an ordinary same-home failure retains manager-first recovery
 1	Node normal and failure recovery share a home-guarded direct helper with owned lease recheck
 1	Node package-only refuses an unresolved teardown before package replacement and releases its lease
+48	Node range %p with %p
 1	Node repair changing home authority refuses manager and direct fallback
 1	Node shared refresh skips every global service action for stable foreign/absence and refuses change
 1	Node successful cold update stays stopped; a stopped foreground runtime recovers
@@ -2426,7 +2427,7 @@
 9	`production ${lane} rechecks ${changed} home after final ownership await`
 5	`production ${lane} refresh preserves home refusal over ownership veto`
 2	`production ${lane} refused post-stop decision terminates before package replacement`
-18	`production ${platform} npm swap rechecks ${changed} after installer completion`
+40	`production ${platform} npm swap rechecks ${changed} after installer completion`
 8	`production Bun certified stop never recovers when unsafe: ${name}`
 10	`production Node certified stop never recovers when unsafe: ${name}`
 7	`production Node failed stop with the proxy ${liveness} (service ${serviceInstalled}, dashboard ${dashboard}) restarts nothing`
@@ -3487,6 +3488,7 @@
 1	a keyless loopback caller neither restores nor shares a bridged search
 1	a kill error other than EPERM or ESRCH still refuses without reading identity
 1	a killed launcher leaves the live Desktop delegate fenced past the stale interval
+1	a killed preparation leaves the live package and is never reused
 8	a known error type %s uses only its closed diagnostic
 1	a label for another provider's main account is not attributed
 1	a label without its matching alias is retained even if it resembles a generated name
@@ -3796,6 +3798,7 @@
 1	a new process restores URL-only recovery after abrupt process exit
 1	a new registration replaces the link's previous proof, and dispose removes only its own
 1	a new shared selection aborts obsolete model work and refuses its late publication
+1	a new stage that cannot be inspected is named
 1	a new steer cannot rescue an expired submission when timers are delayed
 2	a newer 429 %s fences the catalog candidate
 1	a newer Child's bound parity report ignores extensions and still validates every known field
@@ -4555,6 +4558,7 @@
 1	a stable home still runs the shim gate and the tray refresh in order
 1	a stable matching home still refreshes the own tray after the update command
 1	a stable shutdown rewrite consumes the timer armed by its own mutation
+1	a staged Bun that hangs is killed, and the launcher is asked to end with its Bun
 1	a staged payload keeps its full steps
 1	a staging directory abandoned for an hour is removed by the next publication; a recent one is left
 1	a stale CLI process refreshes only the profiles still enabled by the live server
@@ -4701,6 +4705,7 @@
 1	a timed-out principal lookup is told apart from an ordinary lookup failure
 1	a timed-out probe of a non-loopback bind is absent when the address can be bound
 1	a timed-out probe of a non-loopback bind stays unknown when the address cannot be bound
+1	a timed-out probe that still exits zero with matching output is refused
 1	a timeout after the connect is never settled by a bind (#8318)
 1	a timeout followed by refusals remains unknown within the existing attempt budget
 1	a timeout uses the same termination: TERM, KILL after the grace, then settles
@@ -6988,6 +6993,7 @@
 1	every shipped provider retains its pre-cutover persisted and reloaded config
 1	every source unknown aggregates to unknown, NEVER absent
 1	every spawnWorker key is embedded for the same worker file
+1	every stage that had to stay is named, also after a successful update
 1	every strict prefix of a complete ClientHello needs more bytes
 1	every subscription account spent moves to Cursor's claude-opus-5-5 at the same effort
 1	every target cooled by a quota refusal reports quota, with no send
@@ -9647,6 +9653,7 @@
 1	real management ingress rejects anonymous/data credentials, foreign Origin and GUI session without CSRF before any upstream send
 1	real management owner persists only name and preserves key/scopes
 1	real management usage owner preserves exact-key projection and unknown-key acknowledgement
+1	real npm: corrupt bytes keep the proxy, good bytes reach the swap
 1	real pinned preparation still cleans an authorized home
 1	real processes resolve one identity and coordinator path across every home/runtime environment
 1	real proxy route selection enforces model allowlist across custom keyed, xAI bridge, and CCA fallback routes
@@ -11582,6 +11589,7 @@
 1	unconfirmed termination and a held pipe are reported without waiting forever
 4	unconfirmed/malformed rename receipt is nonzero
 1	uncorrelatable legacy response remains usable but never retained
+1	under Bun the caller has to name the Node that will run the launcher
 1	unexpected contribution errors still propagate instead of becoming unsafe refusals
 1	unexpected errors never expose process output or credential strings
 1	unexpected resolver errors still propagate from roster construction
@@ -12446,6 +12454,7 @@
 1	anything the updater did not create is never deleted
 # #5624 update failure at each step keeps the previous install and service
 6	`${failure.name}: previous version stays live, service is restored, next step is named`
+1	double fault without recovery marker: error still names the kept folder and guidance points to it
 1	double fault: the launcher refuses automatic recovery and the next step names the recovery marker
 # #695 the generic pool consumes its persisted strategy behind pool.kernel
 1	a 429 under fill-first leaves the cooled account rather than holding it
@@ -25849,6 +25858,11 @@
 1	the swap is recorded before anything moves, and a failed record leaves the previous version
 1	the swap is recorded while neither version is live, and a failed record puts the previous one back
 1	without a snapshot there is no state to restore, and the previous package still returns
+# U-09a prepare/activate with U-07b startup selector
+1	after a U-09a swap completes, selector advances swapped to probation and the serving proxy commits it
+1	after an interrupted U-09a swap with a prepared staging tree, selector restores LKG and leaves stages untouched
+1	during staging before swap, selector leaves the live package and prepared stage untouched
+1	selector ignores pre_snapshot and cancelled attempts during re-prepare, and backs off while activating holds the lock
 # Ultra Fast Pool eligibility
 1	Ultra Fast pool excludes an active account outside the tier allowlist
 1	Ultra Fast requires a confirmed model grant and skips an exhausted pinned account
@@ -27635,6 +27649,11 @@
 1	is refused once the home holds a later format
 1	replaces the live one in a home on the formats of that time
 1	replaces the live one in a home without a manifest
+# a package that is not a real folder where it seems to be
+1	becomes no update when a link takes the stage's place before the swap
+4	is not activated when its scope becomes a link %s
+2	is refused when %s is a link inside the stage
+1	is refused when the live package is a link
 # a package with an update contract
 1	is not refused for a store added later that is still at format 1
 1	is not refused for data it may recreate or a lock it does not use
@@ -27677,9 +27696,29 @@
 1	an unrelated 401 keeps the 60-second default
 6	cools the target for ten minutes, not 60s (%s)
 1	still blacks out the whole provider, exactly as before
+# a plan after the update started the previous version again
+1	a refusal after the restart says that the proxy was restarted
+4	does not move to %s
+9	is not changed for %s
+1	moves to a started launcher that serves by itself
+1	moves to the new process and to nothing else
+1	needs the check that the plan passed before
 # a pool login
 1	refuses a token that names only an organization, before any request or write
 1	stores the claimed workspace in the pool and leaves the generic ChatGPT login alone
+# a prepared package
+1	a new stage that cannot be reached any more is named, with the first error
+1	a new stage that cannot be recognised again is named in the output as well
+1	a stage that npm may still write to is kept and named
+1	an installed target is not downloaded again, unless its files are incomplete
+1	an updater that ends inside a hook leaves no stage, except the one that npm may be writing to
+1	is not handed out when a file changed after its own check
+1	is not handed out when the live package changed meanwhile
+1	malformed requests are refused before npm runs
+1	npm never gets to install bytes the registry did not name
+1	records the target, the bytes and both installs
+1	the exit of the whole process group is proof as well
+1	the registry's answer may come as bytes
 # a preview is refused before it is offered
 1	changed payload bytes are refused after the download
 11	name
@@ -28528,6 +28567,30 @@
 # acquisition URL admission
 1	only the exact release source over https starts a download
 1	redirects reach only the listed asset hosts or the same releases
+# activation
+6	a change of %s before the stop prepares again while the proxy runs
+4	a change of %s during the stop resumes the proxy before downloading again
+4	a change of %s while the registry is asked does not cost an outage
+1	a preparation is used once, and only one made here is accepted
+1	a stopped proxy is resumed, and nothing else is undone
+1	a tag that moves during the stop does not cost a second outage
+3	an attempt that cannot be closed ends the update without a download when %s
+1	an unchanged preparation stops once, swaps and leaves no stage
+1	new bytes under the same version are another target
+1	nothing is resumed when nothing was running
+1	without a proxy to resume, what the stop did is undone before the download
+# activation gives up
+4	a cap of %p is refused
+3	after %i new preparations when the target keeps moving
+1	and resumes when the home became unreadable for the target during the stop
+1	before the stop when the registry cannot confirm the target
+1	when someone installed the target meanwhile
+1	when the caller refuses the moved target
+1	when the new preparation fails, with the old stage gone
+3	when the stop %s
+1	with the proxy running again when every stop finds another live package
+3	without a second download when the resumed proxy %s
+1	without touching anything when the drain is put off, before or after a new preparation
 # activation is the single switch
 1	a real rollover reaches a webhook once the section is enabled
 1	an absent config section installs no sink at all
@@ -30399,6 +30462,7 @@
 1	the tunnel carries only its own forward, fails when it cannot bind it, and keeps it (no ClearAllForwardings)
 # armed test processes never reach the live manager
 1	the default runner refuses launchctl and systemctl
+1	the parent of a process can still be read
 # array-backed string accumulation
 1	1000 text deltas produce identical output to direct concatenation
 1	batch mode: 1000 text deltas produce correct output
@@ -53585,6 +53649,9 @@
 1	on: row id becomes the effective alias, native_id preserves original
 # prepaid permits
 1	a prepaid initial or hop permit is refused once the turn is sealed, and handed out before
+# prepare leaves the running proxy alone
+1	a prepared package does stop it, so the check above can fail
+1	every preparation failure keeps the process, its open stream and the live package
 # prepareSameTarget429Wait
 1	releases the body then waits without heartbeats when no interval is set
 1	yields heartbeats when a heartbeat interval is provided
@@ -57290,6 +57357,10 @@
 1	a socket is unlinked and must then read absent
 1	an absent name or a readable non-socket is left alone and does not block the release
 1	an unverifiable entry or a failed unlink throws, so the caller keeps its lease
+# removing a stage
+1	keeps a folder whose marker names another attempt
+2	never follows a %s put in its place
+1	never follows a link that appears between the check and the removal
 # renameAtomicFile
 3	%s is treated as transient on Windows
 1	POSIX never retries, even on a code Windows would tolerate
@@ -64953,6 +65024,9 @@
 1	intent follows the persisted switch
 # the stable channel refuses a prerelease
 2	`one served on the stable feed ends the check on ${channel}`
+# the staged runtime really runs
+1	a launcher that only Bun can start is refused under Bun as well
+2	prepare and activate complete under %s
 # the start surface
 1	a second try under Bun happens on macOS only, never after safe mode was decided and only in the time left
 1	arguments
@@ -65013,6 +65087,9 @@
 1	the no-op pre-check treats a PATH-only difference as identical (finding 2)
 1	the recorded-launcher preference is systemd-only — launchd resolves none (nit 8)
 1	the repair branch still reports serving when repairService throws (1f)
+# the swap
+1	can see a change that lands after the last check
+1	keeps the stage when its outcome is unknown
 # the switch at the end of a restore
 3	checks the restored rows again before retrying the last plain file (%s)
 1	deletes nothing when another program replaces the restored file while it is compared
@@ -65229,6 +65306,23 @@
 1	a mapped IPv4 peer matches its IPv4 address
 1	trusting X-Forwarded-Host reads the browser host from it, never from Host
 1	trusting X-Forwarded-Proto requires it to say https
+# through the real transaction
+1	a changed staged package is not placed either when the previous version is damaged as well
+1	a folder that cannot be read after the swap still gives a full result
+2	a live change seen %s resumes the proxy and prepares again
+1	a refused authorization leaves the live package
+1	a rollback never takes away what another installer placed over the new version
+1	a stage that the transaction could neither set up nor remove is named
+1	a staged package that changes between the two renames is not placed
+1	a staged package that changes while the previous one is being put back is not placed instead
+1	a version that breaks while it is placed is rolled back
+1	another installer between the two renames is not overwritten, and the moved package is kept
+1	another installer that wins after the last check keeps its version
+1	another installer's package that cannot go back is kept and named, and never called untouched
+1	the adapter serves one install of an active handoff
+1	the prepared package is swapped in without npm running again
+1	the transaction's stage is named when it refused the package and could not be removed
+1	the transaction's stage is named when the outcome is unknown
 # tiers the shell file may lower
 1	lists both unset tiers with the values each version gets
 1	lists nothing under 200k accounting, without a context map, or when both tiers are chosen
@@ -67514,6 +67608,11 @@
 1	measured updates retain omitted reset times and replace valid ones
 # what an engine leaves behind
 1	only decides between two runs of one engine, and needs both
+# what counts as a change
+1	a nested file behind a link that leaves the live package
+1	a rewrite that restores size and modification time
+1	a stage may only hold links inside itself
+1	not a rename of the whole package
 # what counts as a correct result
 7	%s
 1	a list that is no longer protected is not accepted
@@ -67807,11 +67906,15 @@
 1	per-turn effort: a disabled decision model keeps the pinned target and effort, and a new session is refused
 1	the same code from an upstream is a real failure and ends the pin
 # with real proxies
+1	a download that does not match the published checksum leaves the same proxy serving
 1	a home that only a project .env names is checked as well
 1	a new version that crashes on startup is replaced by the previous one, which serves again
 1	a new version that serves keeps the backup until it proved healthy, then removes it
 1	a rollback whose state cannot be restored keeps the new package and starts nothing
 1	a staged version that cannot run its service check never replaces the live one
+1	a tag that moves after the download is prepared again before the only stop
+2	an installed package that changes after the stop is served again before the update prepares anew%s
+1	an orchestrated update does not stop a proxy that the service manager started first
 2	an update changes nothing and leaves the proxy running if a state restore was cut off %s
 1	four updates of a stopped proxy leave only the snapshot of the last one
 1	the launcher starts nothing while a state restore is unfinished

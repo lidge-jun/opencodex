@@ -2,6 +2,7 @@
 // security boundary or completeness proof. Runtime mutation guards enforce authority.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { npmPrepareReview } from "./update-review-npm-prepare";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -15,7 +16,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs, parseOrchestratedChildArgs } from "../src/update/orchestrated-arguments.mjs";',
     'import { createLegacyUpdateSession, createOrchestratedChildSession, decodeOrchestratedExpect } from "../src/update/orchestrated-session.mjs";',
     'import { matchesOrchestratedPnpmOwner } from "../src/update/orchestrated-pnpm.mjs";',
-    'import { createUpdatePlanToken } from "../src/update/orchestrated-token.mjs";',
+    'import { createUpdatePlanToken, planAfterOwnRestart } from "../src/update/orchestrated-token.mjs";',
+    // Reads whether the proxy serving after a direct start is the process that start created.
+    'import { readParentPid } from "../src/update/supervised-recovery.mjs";',
     // The orchestration driver starts an independently admitted update child.
     'import { applyNodeOrchestratedUpdate } from "../src/update/orchestrated-node-driver.mjs";',
     'import { orchestratedUpdateStderrLine } from "../src/update/orchestrated-stderr.mjs";',
@@ -60,7 +63,11 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { hasPendingTeardownIn } from \"../src/config/pending-teardown-names.mjs\";",
     "import { npmCachePreflightFailureMessage, resolveNpmCachePath, runNpmCachePreflight, } from \"../src/update/npm-cache-preflight.mjs\";",
     "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
-    "import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate as transactionalNpmUpdateSync, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
+    "import { launcherUsableAfterNpmUpdate, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
+    // Writes only into a stage of its own, and gets no hook that could stop or replace anything.
+    'import { prepareNpmUpdate, releaseOpenStages } from "../src/update/npm-prepare.mjs";',
+    // The launcher's hooks authorize the stop, the restart and every rename.
+    'import { activatePreparedNpmUpdate, transactionAdapter } from "../src/update/npm-activate.mjs";',
     'import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";',
     "import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from \"../src/update/launcher-update-flow.mjs\";",
     "import { selectorRepairHint } from \"../src/update/selector-install.mjs\";",
@@ -581,7 +588,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { dirname, isAbsolute } from \"node:path\";"
   ]
 };
-export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports, selectorReview.staticImports);
+export const updateStaticImports = mergeStaticImports(baseStaticImports, orchestratedEntryReview.staticImports, orchestratedChildReview.staticImports, signedSupplyReview.staticImports, rollbackReview.staticImports, selectorReview.staticImports, npmPrepareReview.staticImports);
 const baseDeferredImports: readonly string[] = [
   // Read-only identity verification before the child enters mutation.
   'src/update/index.ts:runUpdate:session = createOrchestratedChildSession({ home: getConfigDir(), resultPath: child.resultPath, resultCapability: child.resultCapability, expect, notAfter: child.notAfter, verifyIdentity: async () => (await import("./orchestrated-entry")).verifyOrchestratedChildIdentity(expect, child.version) })',

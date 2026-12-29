@@ -742,8 +742,10 @@ function createOwnedStage(scopeDir, pkgName, deps = {}) {
     if (process.platform !== "win32") mkdir(join(stageRoot, "lib"));
   } catch (error) {
     // Created by this call and not yet handed to npm: remove it rather than leave a partial stage.
-    try { ownedArtifactRm(stageRoot, { recursive: true, force: true }); } catch { /* reported by the caller */ }
-    throw error;
+    let kept;
+    try { ownedArtifactRm(stageRoot, { recursive: true, force: true }); } catch { kept = stageRoot; }
+    if (kept === undefined) throw error;
+    throw Object.assign(new Error(error?.message ?? String(error)), { code: error?.code, stageRetained: kept });
   }
   return stageRoot;
 }
@@ -1098,8 +1100,9 @@ function* npmUpdateTransaction({
   try {
     stageRoot = createOwnedStage(scopeDir, pkgName, deps);
   } catch (error) {
-    const code = typeof error?.code === "string" ? error.code : undefined;
-    return { ok: false, phase: "stage", ...(code ? { code } : {}), error: "could not create staging directory: " + (error?.message ?? String(error)) };
+    const code = typeof error?.code === "string" ? error.code : undefined, stageRetained = error?.stageRetained;
+    if (stageRetained) log("Left this update's staging directory in place; delete it by hand once no OpenCodex process is running from it: " + basename(stageRetained));
+    return { ok: false, phase: "stage", ...(code ? { code } : {}), ...(stageRetained ? { stageRetained } : {}), error: "could not create staging directory: " + (error?.message ?? String(error)) };
   }
   const stagedCandidatesIn = root => [
     join(root, "lib", "node_modules", ...pkgName.split("/")),
@@ -1181,7 +1184,7 @@ function* npmUpdateTransaction({
     discardStage();
     return { ok: false, phase: "snapshot", snapshotFailed: true, error: "could not snapshot user state: " + (error?.message ?? String(error)) };
   }
-  const result = activation.swap({ stagedPackage, snapshot, beforeActivate, mayReplacePackage, rename, sleep });
+  const result = activation.swap({ stagedPackage, snapshot, beforeActivate, mayReplacePackage, rename, sleep, stagedIsCurrent: deps.stagedIsCurrent });
   if (result.phase !== "double-fault") discardStage();
   return result;
 }

@@ -32,6 +32,7 @@ export declare function createOrchestratedChildSession(options: {
   finishPreflight(): void;
   refuse(error: string): void;
   enterMutation(): Promise<{ ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight" | "deadline-passed" | "plan-changed" }>;
+  noteRollback(): void;
   noteUntrackedInstaller(): void;
   confirmInstallerExit(): void;
   confirmPosixInstallerExit(): void;
