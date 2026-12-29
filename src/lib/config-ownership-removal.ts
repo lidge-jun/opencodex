@@ -272,11 +272,20 @@ export function ownedEntryPresent(rootPath: string, parts: readonly string[]): b
   return false;
 }
 
+export class OwnedPathFileOnlyError extends Error {
+  constructor() {
+    super("the recorded path was a regular file when it was reviewed, but is now a directory");
+    this.name = "OwnedPathFileOnlyError";
+  }
+}
+
 export interface OwnedRemovalOptions {
   /** POSIX uid of an elevated run: directories removal passes through must belong to it alone. */
   elevatedUid?: number;
   /** The root's identity when it was resolved; every check also requires the root to still be it. */
   rootIdentity?: RootIdentity;
+  /** Refuse to recurse if this reviewed regular file has become a directory. */
+  fileOnly?: boolean;
 }
 
 /**
@@ -288,6 +297,7 @@ export function removeOwnedEntry(rootPath: string, parts: readonly string[], opt
   assertRealDirectoryChain(rootPath, parts.slice(0, -1), options);
   const path = join(rootPath, ...parts);
   const entry = lstatSync(path);
+  if (entry.isDirectory() && options.fileOnly) throw new OwnedPathFileOnlyError();
   if (entry.isSymbolicLink() || !entry.isDirectory()) {
     unlinkSync(path);
     return;

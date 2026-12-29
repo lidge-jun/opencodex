@@ -436,6 +436,7 @@ metadata, usually when `ocx start` or `ocx sync` was the first command. OpenCode
 directory from one that holds your own files, so uninstall leaves it in place, explains why, and
 prints a command that moves it aside. Check the contents before you delete it.
 
+`ocx config repair-unowned` repairs an old unowned home: preview recognized regular files, then apply with `--yes --expect-snapshot <token>`. Additions, removals, and type changes invalidate the preview; unknown or ignored entries stay untouched. Move aside any pre-existing `.opencodex-uninstall.lock` or reserved sidecar first. Repaired files go in a v1 file-only sidecar (the v1 manifest keeps no file paths), so older builds ignore it and uninstall leaves a later directory replacement in place.
 When `ocx uninstall` runs as root or from an elevated (administrator) Windows prompt, it first
 checks that no other account can change the config directory, the directories above it, or any
 directory inside it, and that no link inside the config directory leads outside it (on Windows, that it holds no links at all). If either check

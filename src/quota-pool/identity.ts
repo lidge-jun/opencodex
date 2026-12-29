@@ -14,9 +14,14 @@
  * either. Deleting the file rotates `homeId` and every `accountRef` together.
  */
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { closeSync, constants as fsConstants, fsyncSync, linkSync, lstatSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants as fsConstants, fsyncSync, linkSync, lstatSync, openSync, readFileSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { getConfigDir } from "../config/paths";
+import {
+  readOwnedConfigIdentity,
+  registerOwnedConfigPath,
+  type OwnedPathRegistration,
+} from "../lib/config-ownership";
 
 export const QUOTA_POOL_IDENTITY_FILE = "quota-pool-identity.json";
 
@@ -65,6 +70,32 @@ const NOFOLLOW = process.platform === "win32" ? 0 : fsConstants.O_NOFOLLOW;
 const PUBLISHED_READ_ATTEMPTS = 50;
 const PUBLISHED_READ_INTERVAL_MS = 10;
 
+/**
+ * Record an existing valid identity with an already-owned home, but only when it is a regular
+ * non-symlink file. An unowned home stays unowned, and a directory/symlink is never registered:
+ * the manifest would make uninstall remove it recursively/as the link. Best effort, because a
+ * registration failure must not make a valid identity unavailable.
+ */
+function registerIdentityWithOwnedHome(configDir: string, path: string): OwnedPathRegistration | "missing" {
+  try {
+    // Bind the ownership check and the file-type check to the exact owner and directory that
+    // were inspected. If the home or owner is replaced, registration refuses instead of
+    // adopting the successor's identity file. The manifest entry is file-only, so uninstall
+    // never recursively removes a directory that later appears at this name.
+    const canonical = realpathSync.native(configDir);
+    const canonicalPath = join(canonical, QUOTA_POOL_IDENTITY_FILE);
+    const expected = readOwnedConfigIdentity(canonical);
+    if (!expected) return "unowned";
+    const entry = lstatSync(canonicalPath);
+    if (!entry.isFile() || entry.isSymbolicLink()) return "missing";
+    hooks.beforeIdentityRegistration?.(canonicalPath);
+    return registerOwnedConfigPath(canonical, canonicalPath, expected, { fileOnly: true });
+  } catch {
+    // The identity remains readable; the next startup can retry registration.
+    return "unowned";
+  }
+}
+
 /** Test seams for the publication windows; production never sets them. */
 export interface QuotaPoolIdentityTestHooks {
   /** After the first read found no identity, before the existence check. */
@@ -75,6 +106,8 @@ export interface QuotaPoolIdentityTestHooks {
   link?: (existing: string, target: string) => void;
   /** Override the bounded wait for a concurrent winner. */
   publishedReadAttempts?: number;
+  /** After ownership/type checks, immediately before registration. */
+  beforeIdentityRegistration?: (path: string) => void;
 }
 let hooks: QuotaPoolIdentityTestHooks = {};
 
@@ -150,12 +183,21 @@ function adoptPublishedIdentity(configDir: string, path: string): QuotaPoolIdent
  */
 export function ensureQuotaPoolIdentity(configDir = getConfigDir()): QuotaPoolIdentity {
   const existing = readQuotaPoolIdentity(configDir);
-  if (existing) return existing;
+  if (existing) {
+    // The identity is uninstall state too: older builds wrote it without recording
+    // it, so adopt it into an existing ownership manifest now.
+    registerIdentityWithOwnedHome(configDir, quotaPoolIdentityPath(configDir));
+    return existing;
+  }
   const path = quotaPoolIdentityPath(configDir);
   hooks.afterAbsentRead?.(path);
   let present = true;
   try { lstatSync(path); } catch (error) { if (errorCode(error) !== "ENOENT") throw error; present = false; }
-  if (present) return adoptPublishedIdentity(configDir, path);
+  if (present) {
+    const adopted = adoptPublishedIdentity(configDir, path);
+    registerIdentityWithOwnedHome(configDir, path);
+    return adopted;
+  }
   const identity: QuotaPoolIdentity = {
     homeId: `home_${randomUUID().replaceAll("-", "")}`,
     secret: randomBytes(32).toString("hex"),
@@ -170,7 +212,11 @@ export function ensureQuotaPoolIdentity(configDir = getConfigDir()): QuotaPoolId
       published = true;
     } catch (error) {
       const code = errorCode(error);
-      if (code === "EEXIST") return adoptPublishedIdentity(configDir, path);
+      if (code === "EEXIST") {
+        const adopted = adoptPublishedIdentity(configDir, path);
+        registerIdentityWithOwnedHome(configDir, path);
+        return adopted;
+      }
       // No hard links on this filesystem: exclusive create in place is still never a replacement.
       if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EXDEV" && code !== "ENOSYS") throw error;
     }
@@ -182,11 +228,17 @@ export function ensureQuotaPoolIdentity(configDir = getConfigDir()): QuotaPoolId
       createExclusive(path, content);
     } catch (error) {
       if (errorCode(error) !== "EEXIST") throw error;
-      return adoptPublishedIdentity(configDir, path);
+      const adopted = adoptPublishedIdentity(configDir, path);
+      registerIdentityWithOwnedHome(configDir, path);
+      return adopted;
     }
   }
   syncParentDirectory(path);
   memo = { path, identity };
+  // Register after the path is provably a regular file, never before a publication that could
+  // fail and leave a directory or symlink recorded. A crash between publish and registration
+  // fails safe: the next startup registers this valid identity.
+  registerIdentityWithOwnedHome(configDir, path);
   return identity;
 }
 

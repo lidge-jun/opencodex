@@ -20,6 +20,27 @@ unowned look the same as a directory that held someone's files first, so uninsta
 `src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
 (`tests/config/config-ownership-first-command.test.ts`).
 
+`ocx config repair-unowned` is the explicit alternative (`src/cli/config-unowned-repair.ts`). It
+never runs automatically. A preview lists the recognized OpenCodex **regular files** and returns a
+snapshot of every directory entry name and type. Confirmation, or a non-interactive `--yes`, must
+carry that snapshot back; an added, removed, or type-changed entry after preview invalidates it and
+refuses the write. Existing unknown files, directories, symlinks, and lock artifacts are listed as
+ignored and stay untouched; content-only changes to a regular file are outside the snapshot
+guarantee. Repair records only the reviewed regular files in `.opencodex-uninstall-files.json`
+(a v1 sidecar) and leaves `.opencodex-uninstall.json` as a v1 manifest with an empty `paths`
+list. Older OpenCodex builds do not know the sidecar, so they never gain permission to recurse
+into a directory that later replaces a reviewed file. New builds read the sidecar and refuse to
+recurse when a file-only path has become a directory. A pre-existing ownership lock refuses
+repair, since uninstall's lock lifecycle cannot prove it belongs to OpenCodex. Owner, manifest,
+and sidecar publication use exclusive hard links, never replacement: an interrupted repair can
+leave an owner-only marker or an owner-plus-empty-manifest pair that a later repair completes,
+but neither authorizes uninstall and neither is deleted by a racing repair. `repairUnownedConfigState`
+implements that protocol; the quota pool identity writer registers its file only after the path is
+a regular non-symlink file, and only with the same home identity it inspected.
+`tests/config/config-ownership-unowned-repair.test.ts` covers the snapshot contract, unknown-file
+changes, directory/symlink exclusion, owner-only recovery, sidecar semantics, and quota identity
+behavior.
+
 Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged,
 including when the Codex home sits inside the OpenCodex state root. Advisor marks the table
 in the file and records its canonical path and block digest for cleanup.

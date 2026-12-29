@@ -106,28 +106,34 @@ function tableCell(value: string | undefined): string {
   return (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n|[\r\n]/g, "<br>");
 }
 
-function renderCapability(cap: Capability): string[] {
+function renderCapability(cap: Capability, compact = false): string[] {
   const invocation = capabilityInvocation(cap);
   const handoff = SECRET_HANDOFFS.has(invocation);
-  const lines = [capabilityHeading(invocation), ""];
-  if (handoff) lines.push("Human-only handoff: ask the operator to perform this in their own terminal or dashboard; do not capture the secret-bearing result.", "");
-  if (!handoff && cap.usage !== undefined) lines.push(`Usage: \`${cap.usage}\``, "");
-  lines.push(cap.summary, "", `State-changing: ${cap.mutates ? "yes" : "no"}. JSON mode: \`${cap.json}\`.`, "");
+  // Compact rendering is the safety valve for a chapter near the 2,000-line limit. It keeps
+  // every heading, usage line, route, flag, and detail, but drops cosmetic blank lines.
+  const gap = compact ? [] : [""];
+  const lines = [capabilityHeading(invocation), ...gap];
+  if (handoff) lines.push("Human-only handoff: ask the operator to perform this in their own terminal or dashboard; do not capture the secret-bearing result.", ...gap);
+  if (!handoff && cap.usage !== undefined) lines.push(`Usage: \`${cap.usage}\``, ...gap);
+  lines.push(cap.summary, ...gap, `State-changing: ${cap.mutates ? "yes" : "no"}. JSON mode: \`${cap.json}\`.`, ...gap);
   if (cap.routes.length > 0) {
     lines.push("| Method | Route |", "|---|---|");
     for (const route of cap.routes) lines.push(`| ${route.method} | \`${route.path}\` |`);
   } else {
     lines.push("Drives no management route.");
   }
-  lines.push("");
+  // Keep a real blank line between a route table and a flag table: Markdown would
+  // otherwise merge them and discard the flag's third column.
+  if (cap.routes.length > 0 && cap.flags.length > 0) lines.push("");
+  else lines.push(...gap);
   if (cap.flags.length > 0) {
     lines.push("| Flag | Value | Meaning |", "|---|---|---|");
     for (const flag of cap.flags) lines.push(`| \`${flag.name}\` | ${tableCell(flag.value)} | ${tableCell(flag.summary)} |`);
-    lines.push("");
+    lines.push(...gap);
   }
 
   for (const detail of cap.details ?? []) lines.push(`- ${detail}`);
-  if ((cap.details ?? []).length > 0) lines.push("");
+  if ((cap.details ?? []).length > 0) lines.push(...gap);
   return lines;
 }
 
@@ -138,14 +144,37 @@ export function renderManagementSurfaces(): Record<string, string> {
   for (const domain of DOMAINS) {
     const file = chapterFilename(domain.name);
     const caps = CAPABILITIES.filter(cap => assignments.get(cap) === file);
-    const lines = [PREAMBLE, `# ${domain.name}: declared management tasks`, "",
+    const header = [PREAMBLE, `# ${domain.name}: declared management tasks`, "",
       `[Management index](${INDEX}) · [Operating rules](../SKILL.md#secret-bearing-commands)`, "",
       "Use these declarations to choose a task, then check its flags and authority before execution.",
       "Non-mutating probes may still contact providers, consume quota or refresh caches.", "",
       `Declared capabilities: ${caps.length}.`, ""];
-    if (caps.length === 0) lines.push("No declared capabilities yet. This chapter reserves navigation space; it does not promise a command.", "");
-    for (const cap of caps) lines.push(...renderCapability(cap));
-    files[file] = lines.join("\n");
+    const render = (compact: ReadonlySet<number>) => {
+      const lines = [...header];
+      if (caps.length === 0) lines.push("No declared capabilities yet. This chapter reserves navigation space; it does not promise a command.", "");
+      caps.forEach((cap, index) => lines.push(...renderCapability(cap, compact.has(index))));
+      const text = lines.join("\n");
+      return text.endsWith("\n") ? text : `${text}\n`;
+    };
+    let content = render(new Set());
+    if (content.split("\n").length - 1 >= 2000) {
+      // Compact the largest line savings first, so an added capability does not reformat a
+      // whole chapter. Normal rendering is preserved for every capability that fits.
+      const savings = caps
+        .map((cap, index) => ({
+          index,
+          lines: renderCapability(cap, false).length - renderCapability(cap, true).length,
+        }))
+        .filter(entry => entry.lines > 0)
+        .sort((a, b) => b.lines - a.lines || a.index - b.index);
+      const compact = new Set<number>();
+      for (const entry of savings) {
+        compact.add(entry.index);
+        content = render(compact);
+        if (content.split("\n").length - 1 < 2000) break;
+      }
+    }
+    files[file] = content;
   }
   for (const [file, content] of Object.entries(files)) {
     if (content.split("\n").length - 1 >= 2000) throw new Error(`Surface file must stay below 2000 lines: ${file}`);

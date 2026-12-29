@@ -1,5 +1,6 @@
 import { existsSync,
   lstatSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -9,9 +10,9 @@ import { existsSync,
   writeFileSync,
 } from "node:fs";
 import { generationAlreadyReconciled } from "./generation-fence";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { GenerationContext } from "./state-store-sweeper";
 import { renameAtomicFile } from "./windows-atomic-replace";
 import {
@@ -73,6 +74,25 @@ type ConfigUninstallManifest = ConfigOwner & {
   /** Tombstone: set under the lock before uninstall snapshots `paths`; registrations then refuse. */
   uninstallStartedAt?: number;
 };
+
+type FileOnlyManifest = {
+  version: 1;
+  ownerId: string;
+  root: string;
+  paths: string[];
+  /** Top-level names intentionally left unclaimed by repair. */
+  ignored?: string[];
+};
+
+/**
+ * Sidecar for repaired regular-file paths. It is deliberately separate from the uninstall
+ * manifest so older builds, which do not know it, never treat a reviewed regular file as
+ * permission to recurse. New builds use it to keep file-only semantics even after a later
+ * replacement by a directory.
+ */
+export const CONFIG_FILE_ONLY_MANIFEST = ".opencodex-uninstall-files.json";
+const FILE_ONLY_TEMP_PATTERN = /^\.opencodex-uninstall-files\.json\.\d+\.[0-9a-f-]{36}\.tmp$/;
+const OWNER_TEMP_PATTERN = /^\.opencodex-owner\.json\.\d+\.[0-9a-f-]{36}\.tmp$/;
 
 const METADATA_MAX_BYTES = 64 * 1024;
 const MANIFEST_MAX_PATHS = 1024;
@@ -239,8 +259,67 @@ function isManifest(value: unknown): value is ConfigUninstallManifest {
     && (uninstallStartedAt === undefined || Number.isSafeInteger(uninstallStartedAt));
 }
 
+function isFileOnlyManifest(value: unknown): value is FileOnlyManifest {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const manifest = value as Record<string, unknown>;
+  return manifest.version === 1
+    && typeof manifest.ownerId === "string"
+    && typeof manifest.root === "string"
+    && Array.isArray(manifest.paths)
+    && manifest.paths.length <= MANIFEST_MAX_PATHS
+    && manifest.paths.every(path => typeof path === "string")
+    && (manifest.ignored === undefined || (
+      Array.isArray(manifest.ignored)
+      && manifest.ignored.length <= MANIFEST_MAX_PATHS
+      && manifest.ignored.every(path => typeof path === "string")
+    ));
+}
+
+function fileOnlyManifestPath(configDir: string): string {
+  return join(configDir, CONFIG_FILE_ONLY_MANIFEST);
+}
+
+function readFileOnlyManifest(configDir: string, owner: ConfigOwner): FileOnlyManifest | null {
+  try {
+    const value = readBoundedJsonSized(fileOnlyManifestPath(configDir), METADATA_MAX_BYTES).value;
+    if (!isFileOnlyManifest(value)) return null;
+    if (value.ownerId !== owner.ownerId || !samePath(value.root, owner.root)) return null;
+    if (value.paths.some(path => manifestRelativePath(configDir, join(configDir, ...path.split("/"))) !== path)) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+function fileOnlyPaths(configDir: string, owner: ConfigOwner): string[] | null {
+  if (!entryExists(fileOnlyManifestPath(configDir))) return [];
+  return readFileOnlyManifest(configDir, owner)?.paths ?? null;
+}
+
+function fileOnlyManifestState(configDir: string, owner: ConfigOwner): { present: false } | { present: true; paths: string[] | null } {
+  if (!entryExists(fileOnlyManifestPath(configDir))) return { present: false };
+  return { present: true, paths: readFileOnlyManifest(configDir, owner)?.paths ?? null };
+}
+
+/**
+ * A valid owner pair with no paths and no sidecar is an interrupted repair between publishing the
+ * manifest and its file-only sidecar. It is safe to complete: the owner proves the same home, and
+ * no path is granted until the sidecar is written.
+ */
+function incompleteRepair(configDir: string, current: { owner: ConfigOwner; manifest: ConfigUninstallManifest }): boolean {
+  return current.manifest.paths.length === 0 && !entryExists(fileOnlyManifestPath(configDir));
+}
+
 function canonicalRoot(configDir: string): string {
   return realpathSync.native(resolve(configDir));
+}
+
+function ownershipStatusForRepair(configDir: string): UnownedConfigRepairResult | null {
+  const current = loadOwnership(configDir);
+  if (!current) return null;
+  return current.manifest.uninstallStartedAt !== undefined
+    ? { status: "refused", reason: "an uninstall is in progress" }
+    : { status: "already-owned" };
 }
 
 function manifestRelativePath(configDir: string, candidatePath: string): string | null {
@@ -257,7 +336,7 @@ function manifestRelativePath(configDir: string, candidatePath: string): string 
   if (normalized.split("/").some(part => !part || part === "." || part === ".." || part.includes("\\"))) {
     return null;
   }
-  if (normalized === CONFIG_OWNER_FILE || normalized === CONFIG_UNINSTALL_MANIFEST) return null;
+  if (normalized === CONFIG_OWNER_FILE || normalized === CONFIG_UNINSTALL_MANIFEST || normalized === CONFIG_FILE_ONLY_MANIFEST) return null;
   if (normalized === CONFIG_OWNERSHIP_LOCK || OWNERSHIP_LOCK_SIDECARS.some(suffix => normalized === `${CONFIG_OWNERSHIP_LOCK}${suffix}`)) {
     return null;
   }
@@ -283,6 +362,32 @@ function loadOwnership(configDir: string): { owner: ConfigOwner; manifest: Confi
       || !samePath(owner.root, root)
       || !samePath(manifest.root, root)
     ) return null;
+    const sidecar = fileOnlyManifestState(configDir, owner);
+    if (sidecar.present && sidecar.paths === null) return null;
+    // An interrupted repair (owner + empty v1 manifest, no sidecar) is not active ownership.
+    // Ordinary writers must not treat it as owned and append paths, which would strand the
+    // reviewed file list. Repair/uninstall use dedicated paths.
+    if (manifest.uninstallStartedAt === undefined && incompleteRepair(configDir, { owner, manifest })) return null;
+    return { owner, manifest };
+  } catch {
+    return null;
+  }
+}
+
+function loadIncompleteRepairPair(configDir: string): { owner: ConfigOwner; manifest: ConfigUninstallManifest } | null {
+  const ownerPath = join(configDir, CONFIG_OWNER_FILE);
+  const manifestPath = join(configDir, CONFIG_UNINSTALL_MANIFEST);
+  if (!existsSync(ownerPath) || !existsSync(manifestPath)) return null;
+  if (entryExists(fileOnlyManifestPath(configDir))) return null;
+  try {
+    const owner = readBoundedJson(ownerPath);
+    const read = readBoundedJsonSized(manifestPath, TOMBSTONED_MANIFEST_MAX_BYTES);
+    const manifest = read.value;
+    const root = canonicalRoot(configDir);
+    if (!isOwner(owner) || !isManifest(manifest)) return null;
+    if (manifest.uninstallStartedAt !== undefined) return null;
+    if (owner.ownerId !== manifest.ownerId || !samePath(owner.root, root) || !samePath(manifest.root, root)) return null;
+    if (manifest.paths.length !== 0) return null;
     return { owner, manifest };
   } catch {
     return null;
@@ -300,12 +405,23 @@ const MANIFEST_TEMP_PATTERN = new RegExp(`^${CONFIG_UNINSTALL_MANIFEST.replace(/
  */
 function removeAbandonedMetadataTemps(configDir: string, owner: ConfigOwner): void {
   for (const name of readdirSync(configDir)) {
-    if (!MANIFEST_TEMP_PATTERN.test(name)) continue;
     const path = join(configDir, name);
-    let content: unknown;
-    try { content = readBoundedJson(path, TOMBSTONED_MANIFEST_MAX_BYTES); } catch { continue; }
-    if (!isManifest(content) || content.ownerId !== owner.ownerId || !samePath(content.root, owner.root)) continue;
-    unlinkSync(path);
+    if (MANIFEST_TEMP_PATTERN.test(name)) {
+      let content: unknown;
+      try { content = readBoundedJson(path, TOMBSTONED_MANIFEST_MAX_BYTES); } catch { continue; }
+      if (!isManifest(content) || content.ownerId !== owner.ownerId || !samePath(content.root, owner.root)) continue;
+      unlinkSync(path);
+    } else if (FILE_ONLY_TEMP_PATTERN.test(name)) {
+      let content: unknown;
+      try { content = readBoundedJson(path, METADATA_MAX_BYTES); } catch { continue; }
+      if (!isFileOnlyManifest(content) || content.ownerId !== owner.ownerId || !samePath(content.root, owner.root)) continue;
+      unlinkSync(path);
+    } else if (OWNER_TEMP_PATTERN.test(name)) {
+      let content: unknown;
+      try { content = readBoundedJson(path, METADATA_MAX_BYTES); } catch { continue; }
+      if (!isOwner(content) || !samePath(content.root, owner.root)) continue;
+      unlinkSync(path);
+    }
   }
 }
 
@@ -318,11 +434,28 @@ function serializeManifest(manifest: ConfigUninstallManifest): string {
   return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
+let ownerWriteHookForTests: (() => void) | undefined;
+let manifestWriteHookForTests: (() => void) | undefined;
+
+/** Test seam: throws while publishing repair's owner marker. */
+export function setOwnerWriteHookForTests(hook: (() => void) | undefined): void {
+  ownerWriteHookForTests = hook;
+}
+
+/**
+ * Test seam: throws while publishing the manifest, after repair's owner marker is durable.
+ * Ordinary registration uses the same hook for its rename-based manifest write.
+ */
+export function setManifestWriteHookForTests(hook: (() => void) | undefined): void {
+  manifestWriteHookForTests = hook;
+}
+
 function writeManifest(configDir: string, manifest: ConfigUninstallManifest): void {
   const path = join(configDir, CONFIG_UNINSTALL_MANIFEST);
   const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temp, serializeManifest(manifest), { encoding: "utf8", mode: 0o600 });
   try {
+    manifestWriteHookForTests?.();
     // Same Windows sharing-violation tolerance the config writer has: a
     // scanner holding the manifest must not turn uninstall bookkeeping into a
     // hard failure.
@@ -447,6 +580,387 @@ function unlinkLockFile(path: string, before: string): boolean {
   } catch {
     return false; // uninstall reports what remains
   }
+}
+
+/** A directory with no valid owner pair, checked before an explicit repair. */
+export type UnownedConfigEntry = {
+  name: string;
+  kind: "file";
+};
+
+export type UnownedRepairExpectation = {
+  /** Recognized regular-file names shown to the user. */
+  files: readonly string[];
+  /** Opaque snapshot returned by `inspectUnownedConfigState` for the full directory. */
+  snapshot: string;
+};
+
+export type UnownedConfigInspection =
+  | { status: "unowned"; entries: UnownedConfigEntry[]; ignored: string[]; snapshot: string }
+  | { status: "already-owned" }
+  | { status: "refused"; reason: string };
+
+export type UnownedConfigRepairResult =
+  | { status: "repaired"; claimed: string[]; left: string[] }
+  | { status: "already-owned"; claimed?: undefined; left?: undefined }
+  | { status: "refused"; reason: string; claimed?: undefined; left?: undefined };
+
+function isRepairableUnownedFile(path: string): boolean {
+  try {
+    const entry = lstatSync(path);
+    // Only regular files. A directory's children are arbitrary, so claiming the
+    // directory would let uninstall delete files the user never saw or confirmed.
+    return entry.isFile() && !entry.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function unownedEntryKind(path: string): "file" | "directory" | "symlink" | "other" | "missing" {
+  try {
+    const entry = lstatSync(path);
+    if (entry.isSymbolicLink()) return "symlink";
+    if (entry.isFile()) return "file";
+    if (entry.isDirectory()) return "directory";
+    return "other";
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * State files missing from `INITIAL_OWNED_PATHS` that a real older home can hold.
+ * `quota-pool-identity.json` was created at startup without being registered until
+ * later versions, so repair must recognize it while future creation records it too.
+ */
+const REPAIRABLE_EXTRA_FILES = ["quota-pool-identity.json"];
+
+/**
+ * Names OpenCodex has used for a lock that lives beside a managed file, plus the
+ * fixed lock names. These are process coordination artifacts, not state the user
+ * should have to adopt or remove by hand, and they are not proof of ownership.
+ */
+function isReservedOwnershipLockName(name: string): boolean {
+  return name === CONFIG_OWNERSHIP_LOCK
+    || OWNERSHIP_LOCK_SIDECARS.some(suffix => name === `${CONFIG_OWNERSHIP_LOCK}${suffix}`);
+}
+
+function hasReservedOwnershipLock(configDir: string): boolean {
+  return readdirSync(configDir).some(isReservedOwnershipLockName);
+}
+
+function isOwnershipLockArtifact(name: string): boolean {
+  return name === "sync-update.mutation.lock"
+    || isReservedOwnershipLockName(name)
+    || name === "auth.store.lock"
+    || name === "codex-shim.autorestore.lock"
+    || name.endsWith(".mutation.lock");
+}
+
+/**
+ * Bind confirmation to the whole directory, not just the recognized names: an unknown file,
+ * directory, symlink, lock artifact, or ownership marker appearing or changing type after the
+ * user saw the list must invalidate the repair. Same-user content swaps of an unchanged type are
+ * outside this snapshot, as they are outside the removal guarantee generally.
+ */
+function inspectedUnownedEntries(configDir: string, transientNames: ReadonlySet<string> = new Set()): {
+  entries: UnownedConfigEntry[];
+  ignored: string[];
+  snapshot: string;
+} {
+  const entries: UnownedConfigEntry[] = [];
+  const ignored: string[] = [];
+  const snapshotEntries: Array<readonly [string, string]> = [];
+  const initial = INITIAL_OWNED_PATHS as readonly string[];
+  const root = canonicalRoot(configDir);
+  const identity = rootIdentity(root);
+  const rootIdentitySnapshot = [identity.dev.toString(), identity.ino.toString()];
+  for (const name of readdirSync(configDir).sort()) {
+    const kind = unownedEntryKind(join(configDir, name));
+    if (name !== CONFIG_OWNER_FILE && name !== CONFIG_UNINSTALL_MANIFEST && !transientNames.has(name)) {
+      const fingerprint = name === CONFIG_FILE_ONLY_MANIFEST && kind === "file"
+        ? createHash("sha256").update(readFileSync(join(configDir, name))).digest("hex")
+        : kind;
+      snapshotEntries.push([name, fingerprint]);
+    }
+    if (name === CONFIG_OWNER_FILE || name === CONFIG_UNINSTALL_MANIFEST || name === CONFIG_FILE_ONLY_MANIFEST) continue;
+    const known = initial.includes(name) || REPAIRABLE_EXTRA_FILES.includes(name);
+    if (known && !isOwnershipLockArtifact(name) && kind === "file") {
+      entries.push({ name, kind: "file" });
+    } else ignored.push(name);
+  }
+  const snapshot = createHash("sha256")
+    .update(JSON.stringify({ root, identity: rootIdentitySnapshot, entries: snapshotEntries }))
+    .digest("hex");
+  return { entries, ignored, snapshot };
+}
+
+/** Read-only inspection for `ocx config repair-unowned`. Never writes or claims anything. */
+export function inspectUnownedConfigState(configDir: string): UnownedConfigInspection {
+  let root: string;
+  try {
+    const entry = lstatSync(configDir);
+    if (!entry.isDirectory() || entry.isSymbolicLink()) return { status: "refused", reason: "the config path is not a real directory" };
+    root = canonicalRoot(configDir);
+  } catch {
+    return { status: "refused", reason: "the config directory does not exist" };
+  }
+  const existingOwnership = loadOwnership(configDir);
+  if (existingOwnership) {
+    if (existingOwnership.manifest.uninstallStartedAt !== undefined) {
+      return { status: "refused", reason: "an uninstall is in progress" };
+    }
+    const sidecar = fileOnlyManifestState(configDir, existingOwnership.owner);
+    if (sidecar.present && sidecar.paths === null) {
+      return { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+    }
+    if (!incompleteRepair(configDir, existingOwnership)) return { status: "already-owned" };
+    // Fall through: interrupted repair (owner + empty manifest, no sidecar) is recoverable.
+  }
+  const pendingRepair = loadIncompleteRepairPair(configDir) ?? (existingOwnership && incompleteRepair(configDir, existingOwnership) ? existingOwnership : null);
+  const ownerPath = join(configDir, CONFIG_OWNER_FILE);
+  const manifestPath = join(configDir, CONFIG_UNINSTALL_MANIFEST);
+  const sidecarPath = fileOnlyManifestPath(configDir);
+  const ownerExists = entryExists(ownerPath);
+  const manifestExists = entryExists(manifestPath);
+  const sidecarExists = entryExists(sidecarPath);
+  if (ownerExists || manifestExists || sidecarExists) {
+    // Two interrupted-repair states are recoverable: owner-only (crash before manifest publish),
+    // and owner+empty-manifest with no sidecar (crash before sidecar publish). Both are proven to
+    // belong to this home and neither authorizes uninstall of reviewed files.
+    if (ownerExists && !sidecarExists && (!manifestExists || pendingRepair !== null)) {
+      try {
+        const owner = readBoundedJson(ownerPath);
+        if (isOwner(owner) && samePath(owner.root, root)) {
+          if (hasReservedOwnershipLock(configDir)) {
+            return {
+              status: "refused",
+              reason: "a pre-existing ownership lock is present; move it aside before repairing this home",
+            };
+          }
+          const entries = inspectedUnownedEntries(configDir);
+          if (entries.entries.length === 0) return { status: "refused", reason: "no OpenCodex files were recognized" };
+          return { status: "unowned", entries: entries.entries, ignored: entries.ignored, snapshot: entries.snapshot };
+        }
+      } catch { /* fall through to the invalid-metadata refusal */ }
+    }
+    if (manifestExists) {
+      try {
+        const manifest = readBoundedJsonSized(manifestPath, TOMBSTONED_MANIFEST_MAX_BYTES).value;
+        if (isManifest(manifest) && manifest.uninstallStartedAt !== undefined) {
+          return { status: "refused", reason: "an uninstall is in progress" };
+        }
+      } catch { /* fall through to the invalid-metadata refusal */ }
+    }
+    return { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+  }
+  if (hasReservedOwnershipLock(configDir)) {
+    return {
+      status: "refused",
+      reason: "a pre-existing ownership lock is present; move it aside before repairing this home",
+    };
+  }
+  const entries = inspectedUnownedEntries(configDir);
+  if (entries.entries.length === 0) return { status: "refused", reason: "no OpenCodex files were recognized" };
+  return { status: "unowned", entries: entries.entries, ignored: entries.ignored, snapshot: entries.snapshot };
+}
+
+/**
+ * Explicitly repair a home that older OpenCodex versions left without ownership metadata.
+ *
+ * The caller must show `files` (the recognized OpenCodex names) to the user and pass that exact
+ * list and the full-directory `snapshot` from `inspectUnownedConfigState` back as `expected`. The
+ * directory must still match that snapshot at write time: an added, removed, or type-changed entry
+ * invalidates it. Existing unknown names, symlinks, directories and lock artifacts are never
+ * claimed and stay untouched; content-only changes are outside the snapshot guarantee. Claimed
+ * names are left in place and reported as residual paths by the next `ocx uninstall`, because a
+ * directory's contents were never shown to the user. Existing ownership metadata, a tombstoned
+ * manifest, a pre-existing ownership lock, or a directory with no recognizable OpenCodex file
+ * refuses untouched.
+ *
+ * This writes the owner marker first (exclusive hard link, so it cannot replace another owner)
+ * and the manifest second, also with an exclusive hard link so a concurrent writer's manifest is
+ * never replaced. A crash after the owner and before the manifest leaves only a marker that a
+ * rerun can complete; it is never a complete ownership pair, so uninstall cannot use it. The
+ * owner marker is never rolled back: deleting it would race a concurrent repair that completed
+ * the manifest, and an owner-only marker is already safe and recoverable.
+ * Re-running the same repair recomputes the recognized list from disk.
+ */
+export function repairUnownedConfigState(
+  configDir: string,
+  options: { expected?: UnownedRepairExpectation } = {},
+): UnownedConfigRepairResult {
+  let root: string;
+  try {
+    root = canonicalRoot(configDir);
+  } catch {
+    return { status: "refused", reason: "the config directory does not exist" };
+  }
+  const inspection = inspectUnownedConfigState(configDir);
+  if (inspection.status === "already-owned") return { status: "already-owned" };
+  if (inspection.status === "refused") return { status: "refused", reason: inspection.reason };
+  if (options.expected === undefined) {
+    return { status: "refused", reason: "an explicitly reviewed file list is required" };
+  }
+  const entries = inspection.entries;
+  const files = entries.map(entry => entry.name);
+  const expected = [...options.expected.files].sort();
+  if (
+    options.expected.snapshot !== inspection.snapshot
+    || expected.length !== files.length
+    || expected.some((name, index) => name !== files[index])
+  ) {
+    return { status: "refused", reason: "the config directory changed while confirming; nothing was written" };
+  }
+  // Re-read immediately before the first metadata write so a change between the caller's
+  // inspection and this call also refuses, including unknown names the manifest never lists.
+  const beforeWrite = inspectUnownedConfigState(configDir);
+  if (beforeWrite.status !== "unowned" || beforeWrite.snapshot !== inspection.snapshot) {
+    return { status: "refused", reason: "the config directory changed while confirming; nothing was written" };
+  }
+  for (const entry of entries) {
+    if (!isRepairableUnownedFile(join(configDir, entry.name))) {
+      return { status: "refused", reason: "the config directory changed while confirming; nothing was written" };
+    }
+  }
+  const left = inspection.ignored;
+  const ownerPath = join(configDir, CONFIG_OWNER_FILE);
+  const manifestPath = join(configDir, CONFIG_UNINSTALL_MANIFEST);
+  const ownerTemp = `${ownerPath}.${process.pid}.${randomUUID()}.tmp`;
+  const manifestTemp = `${manifestPath}.${process.pid}.${randomUUID()}.tmp`;
+  const fileOnlyPath = fileOnlyManifestPath(configDir);
+  const fileOnlyTemp = `${fileOnlyPath}.${process.pid}.${randomUUID()}.tmp`;
+  const incompletePair = loadIncompleteRepairPair(configDir);
+  const completingRepair = incompletePair !== null;
+  const assertSnapshot = (transientNames: ReadonlySet<string>, reason: string) => {
+    try {
+      if (inspectedUnownedEntries(configDir, transientNames).snapshot !== inspection.snapshot) {
+        return { status: "refused" as const, reason };
+      }
+    } catch {
+      return { status: "refused" as const, reason };
+    }
+    return null;
+  };
+  let owner: ConfigOwner;
+  const ownerAlreadyExists = entryExists(ownerPath);
+  if (ownerAlreadyExists && entryExists(manifestPath) && !completingRepair) {
+    // A concurrent repair won between inspection and writing. Its pair is fine.
+    return ownershipStatusForRepair(configDir)
+      ?? { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+  }
+  if (completingRepair) {
+    // The owner and manifest were written by an interrupted repair. Reuse that owner; publication
+    // below replaces the manifest only after the snapshot still matches.
+    owner = incompletePair.owner;
+  }
+  if (ownerAlreadyExists) {
+    try {
+      const existing = readBoundedJson(ownerPath);
+      if (!isOwner(existing) || !samePath(existing.root, root)) {
+        return { status: "refused", reason: "ownership metadata is invalid; it will not be replaced" };
+      }
+      owner = existing;
+    } catch {
+      return { status: "refused", reason: "ownership metadata is invalid; it will not be replaced" };
+    }
+  } else {
+    owner = { version: 1, ownerId: randomUUID(), root };
+    try {
+      writeFileSync(ownerTemp, `${JSON.stringify(owner, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+      // The hook runs first so a test can simulate a change in the publication window.
+      ownerWriteHookForTests?.();
+      // Revalidate immediately before publishing the owner. Owner and manifest names are
+      // excluded from this snapshot, and only this attempt's temp name is ignored.
+      const changed = assertSnapshot(new Set([basename(ownerTemp)]), "the config directory changed while confirming; nothing was written");
+      if (changed) return changed;
+      // Hard-link publish: atomic and fails if another repair or a normal creation won.
+      linkSync(ownerTemp, ownerPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+        return ownershipStatusForRepair(configDir) ?? { status: "refused", reason: "ownership metadata could not be written" };
+      }
+      return { status: "refused", reason: "ownership metadata could not be written" };
+    } finally {
+      try { unlinkSync(ownerTemp); } catch { /* best effort */ }
+    }
+  }
+  // File-only repair entries live in the sidecar. The v1 manifest deliberately omits them:
+  // an older build must never treat a reviewed regular file as permission to recurse.
+  const manifest: ConfigUninstallManifest = { ...owner, paths: [] };
+  const ignoredTop = [...new Set(left.map(name => name.split("/")[0] ?? name).filter(Boolean))].sort();
+  const fileOnlyManifest: FileOnlyManifest = {
+    version: 1,
+    ownerId: owner.ownerId,
+    root: owner.root,
+    paths: [...files].sort(),
+    ignored: ignoredTop,
+  };
+  try {
+    // Revalidate after the owner marker exists. It is excluded by name, so a new unknown
+    // entry still refuses. A failure here leaves the recoverable owner-only marker.
+    // The hook runs first so a test can simulate a change in the publication window.
+    manifestWriteHookForTests?.();
+    const changed = assertSnapshot(
+      new Set([basename(ownerTemp), basename(manifestTemp), basename(fileOnlyTemp)]),
+      "the config directory changed while confirming; a recoverable owner marker was left and a new preview is required",
+    );
+    if (changed) return changed;
+    // Publish the manifest without replacing any existing file: a concurrent repair
+    // may have completed it, and normal registration may have created metadata at the
+    // same time. A rename-based write would silently replace either one.
+    try {
+      if (existsSync(manifestPath)) {
+        // Only the interrupted-repair empty manifest (same owner/root, no sidecar) may already
+        // exist here. Any other existing manifest means a concurrent writer won or uninstall started.
+        let existingManifest: unknown;
+        try {
+          existingManifest = readBoundedJsonSized(manifestPath, TOMBSTONED_MANIFEST_MAX_BYTES).value;
+        } catch {
+          return { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+        }
+        const sidecarState = fileOnlyManifestState(configDir, owner);
+        const resumable = isManifest(existingManifest)
+          && existingManifest.uninstallStartedAt === undefined
+          && existingManifest.ownerId === owner.ownerId
+          && samePath(existingManifest.root, owner.root)
+          && existingManifest.paths.length === 0
+          && !sidecarState.present;
+        if (!resumable) {
+          const concurrent = ownershipStatusForRepair(configDir);
+          return concurrent ?? { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+        }
+        writeFileSync(fileOnlyTemp, `${JSON.stringify(fileOnlyManifest, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+        linkSync(fileOnlyTemp, fileOnlyPath);
+      } else {
+        writeFileSync(manifestTemp, serializeManifest(manifest), { encoding: "utf8", flag: "wx", mode: 0o600 });
+        // The manifest no longer holds file-only paths, so a crash between these writes leaves a
+        // safe owner-plus-empty-manifest pair that a rerun can complete.
+        linkSync(manifestTemp, manifestPath);
+        const sidecarState = fileOnlyManifestState(configDir, owner);
+        if (!sidecarState.present) {
+          writeFileSync(fileOnlyTemp, `${JSON.stringify(fileOnlyManifest, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+          linkSync(fileOnlyTemp, fileOnlyPath);
+        } else if (sidecarState.paths === null) {
+          return { status: "refused", reason: "ownership metadata is incomplete or invalid; it will not be replaced" };
+        }
+      }
+    } finally {
+      try { unlinkSync(manifestTemp); } catch { /* best effort */ }
+      try { unlinkSync(fileOnlyTemp); } catch { /* best effort */ }
+    }
+  } catch (error) {
+    // Keep an owner-only marker: it is evidence for the next inspection and cannot authorize
+    // uninstall. Removing it could race a concurrent repair that just published its manifest.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      const concurrent = ownershipStatusForRepair(configDir);
+      if (concurrent) return concurrent;
+    }
+    return { status: "refused", reason: "ownership metadata could not be written" };
+  }
+  ownershipCache.delete(ownershipCacheKey(configDir));
+  lockedManifestIdentity.delete(ownershipCacheKey(configDir));
+  return { status: "repaired", claimed: files, left };
 }
 
 /**
@@ -577,13 +1091,19 @@ export function configPathOwnership(configDir: string, candidatePath: string): "
   if (!current) return "unowned";
   if (current.manifest.uninstallStartedAt !== undefined && teardownDepth === 0) throw new ConfigUninstallInProgressError();
   const parts = manifestRelativePath(configDir, candidatePath)?.split("/") ?? [];
-  return parts.some((_, index) => current.manifest.paths.includes(parts.slice(0, index + 1).join("/"))) ? "listed" : "unlisted";
+  if (parts.some((_, index) => current.manifest.paths.includes(parts.slice(0, index + 1).join("/")))) return "listed";
+  const fileOnly = fileOnlyPaths(configDir, current.owner);
+  return fileOnly?.some(path => parts.some((_, index) => path === parts.slice(0, index + 1).join("/"))) ? "listed" : "unlisted";
 }
 
 /** Read-only: every path the manifest lists inside the home, absolute. Empty without readable ownership metadata. */
 export function listOwnedConfigPaths(configDir: string): string[] {
   try {
-    return (loadOwnership(configDir)?.manifest.paths ?? []).map(rel => join(configDir, ...rel.split("/")))
+    const current = loadOwnership(configDir);
+    if (!current) return [];
+    const sidecar = fileOnlyPaths(configDir, current.owner) ?? [];
+    return [...new Set([...current.manifest.paths, ...sidecar])]
+      .map(rel => join(configDir, ...rel.split("/")))
       .filter(path => manifestRelativePath(configDir, path) !== null);
   }
   catch { return []; }
@@ -604,20 +1124,62 @@ function entryExists(path: string): boolean {
  * an unowned home (keep working as before) from an owned home whose manifest is full (whatever they
  * create there survives uninstall).
  */
-export function registerOwnedConfigPath(configDir: string, candidatePath: string): OwnedPathRegistration {
+export type ExpectedOwnershipIdentity = {
+  rootIdentity: RootIdentity;
+  ownerId: string;
+};
+
+/**
+ * Read the current valid owner identity without creating anything. Null when the home is
+ * unowned, invalid, or has an uninstall tombstone.
+ */
+export function readOwnedConfigIdentity(configDir: string): ExpectedOwnershipIdentity | null {
+  try {
+    const current = loadOwnership(configDir);
+    if (!current || current.manifest.uninstallStartedAt !== undefined) return null;
+    const root = canonicalRoot(configDir);
+    return { rootIdentity: rootIdentity(root), ownerId: current.owner.ownerId };
+  } catch {
+    return null;
+  }
+}
+
+function sameExpectedIdentity(configDir: string, expected: ExpectedOwnershipIdentity): boolean {
+  try {
+    if (!canonicalRootUnchanged(canonicalRoot(configDir), expected.rootIdentity)) return false;
+    const manifest = readBoundedJsonSized(join(configDir, CONFIG_UNINSTALL_MANIFEST), TOMBSTONED_MANIFEST_MAX_BYTES).value;
+    const owner = readBoundedJson(join(configDir, CONFIG_OWNER_FILE));
+    if (!(isOwner(owner) && owner.ownerId === expected.ownerId && isManifest(manifest) && manifest.ownerId === expected.ownerId)) return false;
+    // An interrupted repair is not active ownership and must not be adopted by ordinary writers.
+    if (manifest.uninstallStartedAt === undefined && incompleteRepair(configDir, { owner, manifest })) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function registerOwnedConfigPath(
+  configDir: string,
+  candidatePath: string,
+  expected?: ExpectedOwnershipIdentity,
+  options: { fileOnly?: boolean } = {},
+): OwnedPathRegistration {
   const rel = manifestRelativePath(configDir, candidatePath);
   if (!rel) return "unowned";
+  if (expected !== undefined && !sameExpectedIdentity(configDir, expected)) return "unowned";
   const cacheKey = ownershipCacheKey(configDir);
-  if (initializeConfigOwnership(configDir)) {
+  // Without an expected identity, preserve the original behavior: initialize only an empty or
+  // already-owned home. With an expected identity, never create anything on this path.
+  if (expected === undefined && initializeConfigOwnership(configDir)) {
     const ownership = ownershipCache.get(cacheKey);
     if (!ownership) return "unowned";
-    if (ownership.manifest.paths.includes(rel)) {
+    if (!options.fileOnly && ownership.manifest.paths.includes(rel)) {
       const seen = lockedManifestIdentity.get(cacheKey);
       if (seen !== undefined && seen === manifestIdentity(configDir)) return "recorded";
     }
-  } else if (!tombstonedManifestWithoutOwner(configDir)) {
+  } else if (expected === undefined && !tombstonedManifestWithoutOwner(configDir)) {
     return "unowned";
-  } else if (teardownDepth === 0) {
+  } else if (expected === undefined && teardownDepth === 0) {
     // Between uninstall's two final unlinks only the tombstoned manifest remains. That is an
     // uninstall finishing (or stopped there), not an unowned home.
     throw new ConfigUninstallInProgressError();
@@ -637,15 +1199,62 @@ export function registerOwnedConfigPath(configDir: string, candidatePath: string
       }
       const tombstoned = current.manifest.uninstallStartedAt !== undefined;
       if (tombstoned && teardownDepth === 0) throw new ConfigUninstallInProgressError();
-      if (current.manifest.paths.includes(rel)) return { ownership: current, recorded: true, identity: manifestIdentity(configDir) };
+      if (expected !== undefined && !sameExpectedIdentity(configDir, expected)) return null;
+      if (!tombstoned && incompleteRepair(configDir, current) && teardownDepth === 0) return null;
+      if (!options.fileOnly && current.manifest.paths.includes(rel)) {
+        return { ownership: current, recorded: true, identity: manifestIdentity(configDir) };
+      }
       // Under a tombstone only this process's own uninstall rerun registers: it records a path it is
       // about to create, so its remover takes that path too, and never adopts an existing entry the
       // snapshot does not list (with or without the owner marker).
-      if (tombstoned && entryExists(join(configDir, ...rel.split("/")))) return null;
-      const manifest = { ...current.manifest, paths: [...current.manifest.paths, rel].sort() };
-      // A manifest over either cap would fail validation and strand every recorded path. The byte
-      // check leaves room for the tombstone uninstall adds later. Under the tombstone, an initially
-      // owned name may use the recovery reserve instead.
+      const targetPath = join(configDir, ...rel.split("/"));
+      if (tombstoned && entryExists(targetPath)) return null;
+
+      // File-only paths live in the sidecar, never in the manifest, so an older build cannot
+      // mistake a reviewed regular file for permission to recurse. Remove a legacy manifest
+      // entry first: a crash between the two writes leaves the file unclaimed, not recursively
+      // owned. The sidecar is written second.
+      const existingFileOnlyState = fileOnlyManifestState(configDir, current.owner);
+      if (existingFileOnlyState.present && existingFileOnlyState.paths === null) {
+        throw new ConfigOwnershipLockError("file-only ownership metadata is invalid or belongs to another home");
+      }
+      const listedAsFileOnly = existingFileOnlyState.present && (existingFileOnlyState.paths ?? []).includes(rel);
+      // A repaired home records reviewed regular files in a sidecar and may intentionally leave
+      // existing directories/symlinks unclaimed. Never turn that into recursive uninstall authority.
+      if (existingFileOnlyState.present && !listedAsFileOnly && !current.manifest.paths.includes(rel)) {
+        const sidecar = readFileOnlyManifest(configDir, current.owner);
+        const top = rel.split("/")[0] ?? rel;
+        const ignored = sidecar?.ignored;
+        const explicitlyIgnored = Array.isArray(ignored) && ignored.includes(top);
+        const legacyRepaired = sidecar != null && ignored === undefined && current.manifest.paths.length === 0;
+        if (explicitlyIgnored || legacyRepaired) {
+          let isDirOrSymlink = false;
+          try {
+            const st = lstatSync(targetPath);
+            isDirOrSymlink = st.isDirectory() || st.isSymbolicLink();
+          } catch {
+            // Missing path.
+          }
+          // Never claim an existing ignored/legacy directory or symlink recursively.
+          if (isDirOrSymlink) {
+            return null;
+          }
+          // For explicitly-ignored names (left unclaimed by repair), refuse recursive registration.
+          // The name was excluded from repair review and must not gain uninstall authority over a
+          // directory tree. File-only registration is safe because uninstall never recurses for it.
+          if (explicitlyIgnored && !options.fileOnly) {
+            return null;
+          }
+          // Legacy repaired sidecar (no ignored field): only block existing dirs/symlinks above;
+          // allow normal registrations for regular files/absent paths to avoid breaking homes.
+        }
+      }
+      const nextPaths = options.fileOnly || listedAsFileOnly
+        ? current.manifest.paths.filter(path => path !== rel)
+        : current.manifest.paths.includes(rel)
+          ? current.manifest.paths
+          : [...current.manifest.paths, rel].sort();
+      const manifest = { ...current.manifest, paths: nextPaths };
       const bytes = Buffer.byteLength(serializeManifest(manifest));
       const withinCaps = manifest.paths.length <= MANIFEST_MAX_PATHS && bytes + TOMBSTONE_RESERVE_BYTES <= METADATA_MAX_BYTES;
       const withinRecovery = tombstoned && (INITIAL_OWNED_PATHS as readonly string[]).includes(rel)
@@ -653,7 +1262,36 @@ export function registerOwnedConfigPath(configDir: string, candidatePath: string
       if (!withinCaps && !withinRecovery) {
         return { ownership: current, recorded: false, identity: manifestIdentity(configDir) };
       }
-      writeManifest(configDir, manifest);
+      const manifestChanged = manifest.paths.length !== current.manifest.paths.length
+        || manifest.paths.some((path, index) => path !== current.manifest.paths[index]);
+      if (manifestChanged) writeManifest(configDir, manifest);
+      if (options.fileOnly) {
+        const sidecarState = fileOnlyManifestState(configDir, current.owner);
+        if (sidecarState.present && sidecarState.paths === null) {
+          throw new ConfigOwnershipLockError("file-only ownership metadata is invalid or belongs to another home");
+        }
+        const existingSidecar = sidecarState.present ? readFileOnlyManifest(configDir, current.owner) : null;
+        const existing = existingSidecar?.paths ?? [];
+        if (!existing.includes(rel)) {
+          const fileOnly: FileOnlyManifest = {
+            version: 1,
+            ownerId: current.owner.ownerId,
+            root: current.owner.root,
+            paths: [...existing, rel].sort(),
+            ...(existingSidecar?.ignored !== undefined ? { ignored: existingSidecar.ignored } : {}),
+          };
+          const path = fileOnlyManifestPath(configDir);
+          const temp = `${path}.${process.pid}.${randomUUID()}.tmp`;
+          writeFileSync(temp, `${JSON.stringify(fileOnly, null, 2)}\n`, { encoding: "utf8", flag: "wx", mode: 0o600 });
+          try {
+            renameAtomicFile(temp, path, undefined, "config-ownership");
+          } catch (error) {
+            try { unlinkSync(temp); } catch { /* best effort */ }
+            throw error;
+          }
+        }
+      }
+      if (expected !== undefined && !sameExpectedIdentity(configDir, expected)) return null;
       return { ownership: { owner: current.owner, manifest }, recorded: true, identity: manifestIdentity(configDir) };
     });
   } catch (error) {
@@ -663,6 +1301,14 @@ export function registerOwnedConfigPath(configDir: string, candidatePath: string
     // carries an uninstall tombstone. Only a new path needs the lock, and it still fails here.
     const current = loadOwnership(configDir) ?? tombstonedManifestWithoutOwner(configDir);
     if (current?.manifest.uninstallStartedAt !== undefined && teardownDepth === 0) throw new ConfigUninstallInProgressError();
+    if (expected !== undefined && !sameExpectedIdentity(configDir, expected)) {
+      throw new ConfigOwnershipLockError("config ownership changed while the lock was busy", { cause: error });
+    }
+    if (options.fileOnly) {
+      const fileOnly = current ? fileOnlyPaths(configDir, current.owner) : null;
+      if (fileOnly?.includes(rel)) return "recorded";
+      throw error;
+    }
     if (current?.manifest.paths.includes(rel)) return "recorded";
     throw error;
   }
@@ -738,7 +1384,11 @@ function removeIdleLockFiles(configDir: string): "removed" | "busy" {
 
 /** Whether an unusable ownership pair is absent altogether or present but not valid for this root. */
 function ownershipMetadataPresence(configDir: string): "missing" | "invalid" {
-  return entryExists(join(configDir, CONFIG_OWNER_FILE)) || entryExists(join(configDir, CONFIG_UNINSTALL_MANIFEST)) ? "invalid" : "missing";
+  return entryExists(join(configDir, CONFIG_OWNER_FILE))
+    || entryExists(join(configDir, CONFIG_UNINSTALL_MANIFEST))
+    || entryExists(fileOnlyManifestPath(configDir))
+    ? "invalid"
+    : "missing";
 }
 
 /** The elevated-run check; null when the run is not elevated. */
@@ -851,6 +1501,14 @@ function removeCanonicalOwnedConfigState(configDir: string, identity: RootIdenti
           return { status: "refused", reason: "config ownership manifest contains an unsafe path", residualPaths: [configDir] };
         }
       }
+      const fileOnlyState = fileOnlyManifestState(configDir, ownership.owner);
+      if (fileOnlyState.present && fileOnlyState.paths === null) {
+        return {
+          status: "refused",
+          reason: "file-only ownership metadata is invalid or belongs to another home",
+          residualPaths: [configDir],
+        };
+      }
       // Checked again under the lock and before the tombstone: the manifest, ownership, modes and the
       // tree may all have changed since the unlocked check.
       const lockedRefusal = privilege ? elevatedRemovalRefusal(configDir) : null;
@@ -863,13 +1521,25 @@ function removeCanonicalOwnedConfigState(configDir: string, identity: RootIdenti
       removeAbandonedMetadataTemps(configDir, ownership.owner);
       const rootPath = configDir;
       const elevatedUid = process.platform !== "win32" && uninstallRunsElevated() ? process.geteuid?.() : undefined;
-      for (const rel of ownership.manifest.paths) {
+      const fileOnly = fileOnlyState.present ? fileOnlyState.paths : [];
+      if (fileOnly === null) {
+        return {
+          status: "refused",
+          reason: "file-only ownership metadata is invalid or belongs to another home",
+          residualPaths: [configDir],
+        };
+      }
+      const fileOnlySet = new Set(fileOnly);
+      const removalPaths = [...new Set([...ownership.manifest.paths, ...fileOnly])].sort();
+      for (const rel of removalPaths) {
         const parts = rel.split("/");
         const path = join(configDir, ...parts);
         try {
           // lstat-based: a listed symlink whose target is gone is still ours to unlink, and a link on
           // the way to an entry is reported rather than read as absence.
-          if (ownedEntryPresent(rootPath, parts)) removeOwnedEntry(rootPath, parts, { elevatedUid, rootIdentity: identity });
+          if (ownedEntryPresent(rootPath, parts)) {
+            removeOwnedEntry(rootPath, parts, { elevatedUid, rootIdentity: identity, fileOnly: fileOnlySet.has(rel) });
+          }
         } catch (error) {
           return {
             status: "partial",
@@ -881,12 +1551,15 @@ function removeCanonicalOwnedConfigState(configDir: string, identity: RootIdenti
       uninstallStepHookForTests?.("snapshot-removed");
       if (!canonicalRootUnchanged(configDir, identity)) return rootMoved;
       try {
-        // Owner marker first, manifest last: until the end the tombstoned manifest stays as the record
-        // a rerun resumes from, and creation (manifest first) never leaves that state.
+        // Owner marker first, sidecar second, manifest last: the tombstoned manifest stays as the
+        // recovery record until sidecar cleanup is complete.
         try { unlinkSync(join(configDir, CONFIG_OWNER_FILE)); } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
         uninstallStepHookForTests?.("owner-deleted");
+        try { unlinkSync(fileOnlyManifestPath(configDir)); } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
         unlinkSync(join(configDir, CONFIG_UNINSTALL_MANIFEST));
       } catch (error) {
         return {

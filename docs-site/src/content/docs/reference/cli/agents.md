@@ -1619,6 +1619,18 @@ Display and mutation output strip credentials from proxy URLs while retaining th
 `direct` and credential-free proxy values stay readable. `export` preserves credentials so the
 backup can restore the configuration; store exported files as secrets.
 
+`ocx config repair-unowned` explicitly repairs an old OpenCodex home that has no ownership metadata.
+It never runs automatically. `ocx config repair-unowned [--json]` previews the recognized OpenCodex
+regular files and returns a snapshot token; `ocx config repair-unowned --yes --expect-snapshot
+<token> [--json]` applies only that reviewed snapshot. Interactive confirmation requires a visible
+terminal and defaults to No; agent-driven runs are refused. Unknown files, directories, links, and
+lock artifacts are left in place and reported by a later `ocx uninstall`. Additions, removals, and
+type changes invalidate the preview and write nothing; existing unknown or ignored entries stay
+untouched. Content-only changes are outside this snapshot guarantee. Repaired regular files are
+recorded in a v1 file-only sidecar, while `.opencodex-uninstall.json` remains a v1 manifest with
+no file paths, so older OpenCodex builds ignore the sidecar and cannot recurse into a directory
+that later replaces a reviewed file.
+
 ### Usage from a connected client
 
 `ocx usage` reads the connected hub with this client's enrolled data key. Human output identifies the hub source and client-key scope; `--json` returns the same scoped data. Range, surface, provider/model filters and custom `--since`/`--until` bounds remain available. Account breakdowns and other clients' records are not shared. An old or unavailable hub produces an explicit error instead of substituting local usage; upgrade the hub if it does not support this read.

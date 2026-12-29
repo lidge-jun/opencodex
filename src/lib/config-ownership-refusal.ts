@@ -1,4 +1,28 @@
 /**
+ * Human wording for the explicit `ocx config repair-unowned` flow.
+ *
+ * Kept beside the older refusal text so both describe the same decision in the same words, and so
+ * tests can compare the exact question without spawning a CLI.
+ */
+
+/** The exact list the user must see before they can confirm ownership of a directory. */
+export function unownedRepairConfirmationText(
+  configDir: string,
+  files: readonly string[],
+): string {
+  const list = files.length === 0 ? "(no OpenCodex files)" : files.map(name => `  ${name}`).join("\n");
+  return [
+    `OpenCodex ownership metadata is missing in: ${configDir}`,
+    "These OpenCodex files were found:",
+    list,
+    "",
+    "Only these files will be recorded. Unknown files, directories, and links are not claimed:",
+    "their contents are not listed here and stay in place, and `ocx uninstall` will report them.",
+    "Repair only if this is the OpenCodex home you meant to use. It will not be removed now.",
+  ].join("\n");
+}
+
+/**
  * What `ocx uninstall` says about a config directory it will not remove because no valid ownership
  * record vouches for it.
  *

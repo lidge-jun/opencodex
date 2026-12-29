@@ -95,6 +95,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("config-mutation", "config-mutation.sqlite", "src/config/mutation-lock.ts"),
   authoritative("config-owner", ".opencodex-owner.json", "src/lib/config-ownership-create.mjs"),
   authoritative("config-uninstall", ".opencodex-uninstall.json", "src/lib/config-ownership-create.mjs"),
+  authoritative("config-uninstall-files", ".opencodex-uninstall-files.json", "src/lib/config-ownership.ts"),
   coordination("update-snapshot-manifest", "update-snapshot-manifest.json", "src/update/state-snapshot.mjs"),
   coordination("update-snapshot-complete", "update-snapshot-complete.json", "src/update/state-snapshot.mjs"),
   coordination("update-snapshot-fence", "update-snapshot-fence.json", "src/update/state-restore.mjs"),
