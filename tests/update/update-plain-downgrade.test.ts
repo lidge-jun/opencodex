@@ -5,7 +5,8 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { emptyChildObservations, patchChildObservation } from "../../src/link/child-observations";
 import { writeLinkStore, type LinkRecord } from "../../src/link/store";
 import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
@@ -18,7 +19,7 @@ const link: LinkRecord = { id: LINK, alias: "pen-child", direction: "hub-initiat
 
 // One fake for npm, pnpm and bun. The registry answers every version question with OCX_FIXTURE_TARGET, or fails when it is empty.
 const FAKE_MANAGER = `#!@@NODE@@
-const fs = require("node:fs"), p = require("node:path"), a = process.argv.slice(2), e = process.env, name = p.basename(process.argv[1]);
+${NPM_STUB_SOURCE}const fs = require("node:fs"), p = require("node:path"), a = process.argv.slice(2), e = process.env, name = p.basename(process.argv[1]);
 fs.appendFileSync(e.OCX_FIXTURE_LOG, JSON.stringify([name, ...a]) + "\\n");
 const manifest = p.join(e.OCX_FIXTURE_PKG, "package.json"), target = e.OCX_FIXTURE_TARGET || "2.100.40";
 const write = file => {
@@ -29,11 +30,12 @@ const write = file => {
     fs.unlinkSync(p.join(update, "bun-probe.toml"));
   }
 };
+if (name === "npm" && e.OCX_FIXTURE_TARGET && stubRegistry(a, target)) process.exit(0);
 if (a[0] === "view") { if (!e.OCX_FIXTURE_TARGET) process.exit(1); console.log(a.includes("dist.integrity") ? "sha512-YWJj" : target); }
 else if (name === "npm" && a[0] === "config") console.log(e.OCX_FIXTURE_CACHE);
 else if (name === "npm" && a[0] === "install") {
   const stage = p.join(a[a.indexOf("--prefix") + 1], "lib/node_modules/${PKG}");
-  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true }); write(p.join(stage, "package.json"));
+  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true, mode: fs.constants.COPYFILE_FICLONE }); write(p.join(stage, "package.json"));
 }
 else if (name === "pnpm" && a[0] === "list") console.log(JSON.stringify([{ path: e.OCX_FIXTURE_GROUP,
   dependencies: { "${PKG}": { version: JSON.parse(fs.readFileSync(manifest)).version, path: e.OCX_FIXTURE_PKG } } }]));
@@ -53,7 +55,8 @@ function install(installer: Installer, registered = false) {
   const pkg = join(modules, PKG);
   for (const dir of [bin, join(root, "cache"), join(root, "store/v11"), pkg]) mkdirSync(dir, { recursive: true });
   copyUpdateRuntime(pkg);
-  symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
+  if (installer === "npm") copyRuntimeDependencies(pkg);
+  else symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
   if (installer === "pnpm") writeFileSync(join(modules, ".modules.yaml"), "layoutVersion: 5\n");
   const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
   const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
@@ -77,7 +80,7 @@ function install(installer: Installer, registered = false) {
     // Exercise the production update transaction but keep every service action inside the fixture.
     const launcher = join(pkg, "bin/ocx.mjs");
     writeFileSync(launcher, readFileSync(launcher, "utf8").replace("const here =", `
-      if (process.argv[2] !== "update") {
+      if (!["update", "--version"].includes(process.argv[2])) {
         const fs = await import("node:fs");
         fs.appendFileSync(process.env.OCX_FIXTURE_LOG, JSON.stringify(["ocx", ...process.argv.slice(2)]) + "\\n");
         if (process.argv[2] === "stop" && fs.existsSync(process.env.HOME + "/change-on-stop")) {
@@ -149,8 +152,11 @@ test.skipIf(process.platform === "win32").each(["npm", "pnpm", "bun"] as const)(
     // Up to npm's own limit of 256 characters.
     applied({ from: OLDER, target: `2.101.0-${"a".repeat(248)}`, prepare: damaged });
     // No answer from the registry does not stop a Home without links.
-    applied({ from: PREVIEW, target: "", args: ["--tag", "latest"], linked: false });
-    applied({ from: "2.101.0", target: "", linked: false });
+    for (const unanswered of [{ from: PREVIEW, target: "", args: ["--tag", "latest"], linked: false }, { from: "2.101.0", target: "", linked: false }]) {
+      // npm needs the published checksum for the download that it checks before the proxy stops.
+      if (installer === "npm") refused(unanswered, "the registry did not answer");
+      else applied(unanswered);
+    }
     refused({ ...toLatest, prepare: damaged }, "its record of linked Children was damaged");
     refused({ ...toLatest, prepare: unsettled }, "Check these Children with ocx link check");
     refused({ ...toLatest, prepare: observed(PREVIEW) }, `${LINK} (pen-child) runs ${PREVIEW}`);

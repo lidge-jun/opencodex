@@ -13,7 +13,8 @@ import { createUpdateServiceHomePolicy } from "../../src/update/service-home-pol
 import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
 import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE, npmStubCases } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { updateSourceFunction } from "../helpers/update-source-body";
 import { runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
 
@@ -35,7 +36,7 @@ let scopeDir: string, live: string, staged: string, port: number, node: string;
 function writePackage(dir: string, version: string, homeKind: string): void {
   mkdirSync(dir, { recursive: true });
   copyUpdateRuntime(dir);
-  symlinkSync(repoPath("node_modules"), join(dir, "node_modules"));
+  copyRuntimeDependencies(dir);
   writeFileSync(join(dir, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(repoPath("package.json"), "utf8")), version }));
   const patch = (file: string, from: string, to: string) => {
     const path = join(dir, file), source = readFileSync(path, "utf8");
@@ -67,6 +68,9 @@ const launch = (...args: string[]) => {
   return { status: run.status, output: run.stdout + run.stderr };
 };
 
+/** The check before the stop starts the new version with --version, so only a real start may fail. */
+const CRASH = 'if (process.argv.includes("--version")) { console.log("opencodex v2.0.0"); process.exit(0); } ';
+
 describe.skipIf(process.platform === "win32")("with real proxies", () => {
   beforeEach(async () => {
     isolated = createIsolatedTestEnvironment();
@@ -84,7 +88,7 @@ describe.skipIf(process.platform === "win32")("with real proxies", () => {
     writeFileSync(join(home, "runtime-port.json"), JSON.stringify({ port, pid: 999_999_999 }));
     writeFileSync(join(root, "fake-bin", "npm"), `#!/bin/sh
 case "$1" in
-  view) if [ "$3" = "dist.integrity" ]; then echo 'sha512-YWJj'; else echo '2.0.0'; fi ;;
+${npmStubCases("2.0.0")}
   config) echo '${join(root, "cache")}' ;;
   install) mkdir -p "$4/lib/node_modules/@bitkyc08" && cp -R '${staged}' "$4/lib/node_modules/${PKG}" ;;
   *) exit 1 ;;
@@ -116,7 +120,7 @@ esac
   test("a new version that crashes on startup is replaced by the previous one, which serves again", async () => {
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
-    writeFileSync(join(staged, "src", "cli", "index.ts"), 'console.error("fixture startup crash"); process.exit(41);\n');
+    writeFileSync(join(staged, "src", "cli", "index.ts"), CRASH + 'console.error("fixture startup crash"); process.exit(41);\n');
     const run = launch("update");
     expect(run.status, run.output).toBe(1);
     expect(run.output).toContain("v2.0.0 did not start. v1.0.0 was restored.");
@@ -176,7 +180,7 @@ esac
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
     const config = join(isolated.env.OPENCODEX_HOME!, "config.json");
-    writeFileSync(join(staged, "src", "cli", "index.ts"), 'import { writeFileSync } from "node:fs"; writeFileSync(' + JSON.stringify(config) + ', "damaged"); process.exit(41);\n');
+    writeFileSync(join(staged, "src", "cli", "index.ts"), 'import { writeFileSync } from "node:fs"; ' + CRASH + 'writeFileSync(' + JSON.stringify(config) + ', "damaged"); process.exit(41);\n');
     const run = launch("update");
     expect(run.status, run.output).toBe(1);
     expect(run.output).toContain("could not be restored");
@@ -261,7 +265,7 @@ esac
     });
     const backupVersion = () => versionOf(join(container, "opencodex"));
     // Without its dependencies the tree fails verification, as when Bun went missing.
-    const breakLive = () => rmSync(join(live, "node_modules"));
+    const breakLive = () => rmSync(join(live, "node_modules"), { recursive: true });
 
     // The installed launcher decides this for a start. Starting a real proxy or service is not needed for it.
     const recover = () => runLauncherUpdateStartup({ home: isolated.env.OPENCODEX_HOME!, packageDir: live, argv: [node, "ocx", "start"], warn() {} });
@@ -310,14 +314,127 @@ esac
   test("a staged version that cannot run its service check never replaces the live one", async () => {
     writePackage(live, "1.0.0", 'launcherPath.includes(".ocx-staging-") ? "unknown" : "absent"');
     writePackage(staged, "2.0.0", '"absent"');
+    launch("ensure");
+    expect(await until(async () => (await health())?.version === "1.0.0")).toBe(true);
+    const serving = () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid as number;
+    const before = serving();
     const run = launch("update");
     expect(run.status, run.output).toBe(1);
+    expect(run.output).not.toContain("Stopping the running proxy");
     expect(run.output).toContain("the staged version could not run its own service check");
     expect(versionOf(live)).toBe("1.0.0");
     expect(existsSync(join(live, "bin", "ocx.mjs"))).toBe(true);
     expect(readdirSync(scopeDir)).toEqual(["opencodex"]);
     expect((await health())?.version).toBe("1.0.0");
+    expect(serving()).toBe(before);
+    expect(() => process.kill(before, 0)).not.toThrow();
   }, 120_000);
+
+  const serve = async (version: string) => {
+    launch("ensure");
+    expect(await until(async () => (await health())?.version === version)).toBe(true);
+    return JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "runtime-port.json"), "utf8")).pid as number;
+  };
+  const stopsIn = (output: string) => output.split("Stopping the running proxy before updating").length - 1;
+
+  test("a download that does not match the published checksum leaves the same proxy serving", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const pid = await serve("1.0.0"), npm = join(isolated.root, "fake-bin", "npm");
+    writeFileSync(npm, readFileSync(npm, "utf8").replace("'fixture package 2.0.0'", "'corrupt'"));
+    const run = launch("update");
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("aborted before stopping the proxy (verify): the downloaded package does not match the registry's sha512");
+    expect(stopsIn(run.output)).toBe(0);
+    expect(await serve("1.0.0")).toBe(pid);
+    expect(readdirSync(scopeDir)).toEqual(["opencodex"]);
+  }, 120_000);
+
+  test("a tag that moves after the download is prepared again before the only stop", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    await serve("1.0.0");
+    const asked = join(isolated.root, "asked");
+    writeFileSync(join(isolated.root, "fake-bin", "npm"), "#!" + node + "\n" + NPM_STUB_SOURCE + [
+      "const p=require('node:path'),a=process.argv.slice(2),asked=" + JSON.stringify(asked) + ",registry=" + JSON.stringify(staged) + ";",
+      "if(a[0]==='view'&&a.includes('dist.tarball')) stubFs.appendFileSync(asked,'x');",
+      "const count=stubFs.existsSync(asked)?stubFs.readFileSync(asked,'utf8').length:0,named=(a[1]??'').split('@').pop();",
+      "const v=/^\\d/.test(named)?named:count>1?'2.1.0':'2.0.0';",
+      "if(stubRegistry(a,v)) process.exit(0);",
+      "if(a[0]==='config') console.log(" + JSON.stringify(join(isolated.root, "cache")) + ");",
+      "else if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':v);",
+      "else if(a[0]==='install'){const d=p.join(a[a.indexOf('--prefix')+1],'lib/node_modules'," + JSON.stringify(PKG) + "),f=p.join(d,'package.json');",
+      "stubFs.cpSync(registry,d,{recursive:true,mode:stubFs.constants.COPYFILE_FICLONE});",
+      "stubFs.writeFileSync(f,JSON.stringify({...JSON.parse(stubFs.readFileSync(f,'utf8')),version:stubVersion(a)}));}",
+      "else process.exit(1);",
+    ].join("\n"));
+    const run = launch("update");
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toContain("Preparing again: the registry now names version 2.1.0");
+    expect(stopsIn(run.output)).toBe(1);
+    expect(run.output.indexOf("Preparing again")).toBeLessThan(run.output.indexOf("Stopping the running proxy"));
+    expect(versionOf(live)).toBe("2.1.0");
+    expect((await health())?.version).toBe("2.1.0");
+    expect(readdirSync(scopeDir).filter(name => name.startsWith(".ocx-staging-"))).toEqual([]);
+  }, 120_000);
+
+  test.each([
+    ["", ["update"]],
+    [", also for an orchestrated update", ["update", "--yes", "--json"]],
+  ] as const)("an installed package that changes after the stop is served again before the update prepares anew%s", async (_mode, args) => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const launcher = join(live, "bin", "ocx.mjs"), source = readFileSync(launcher, "utf8"), seam = "const swapPrepared = async handoff => {";
+    expect(source.split(seam)).toHaveLength(2);
+    // Another installer writes into the package once, between the stop and the swap.
+    writeFileSync(launcher, source.replace(seam, () => seam + '\n          if (!globalThis.fixtureChanged) { globalThis.fixtureChanged = true; (await import("node:fs")).writeFileSync(join(packageDir, "changed.txt"), "x"); }'));
+    const pid = await serve("1.0.0");
+    const run = launch(...args);
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toContain("restarting the previous version directly");
+    expect(run.output).toContain("Preparing again: the installed package changed after the update was prepared");
+    expect(stopsIn(run.output)).toBe(2);
+    if (args.length > 1) expect(run.output).toContain('"applied":true');
+    if (args.length > 1) expect(run.output).toContain('"restarted":true');
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(versionOf(live)).toBe("2.0.0");
+    expect((await health())?.version).toBe("2.0.0");
+    expect(await until(() => journalPhase() === "committed"), run.output).toBe(true);
+    expect(existsSync(join(scopeDir, ".ocx-lkg-1.0.0", "changed.txt"))).toBe(true);
+    expect(readdirSync(scopeDir).filter(name => name.startsWith(".ocx-staging-"))).toEqual([]);
+  }, 180_000);
+
+  test("an orchestrated update does not stop a proxy that the service manager started first", async () => {
+    writePackage(live, "1.0.0", '"absent"');
+    writePackage(staged, "2.0.0", '"absent"');
+    const launcher = join(live, "bin", "ocx.mjs"), seam = "const swapPrepared = async handoff => {";
+    const starting = "restarting the previous version directly.`);";
+    let source = readFileSync(launcher, "utf8");
+    expect(source.split(seam)).toHaveLength(2);
+    expect(source.split(starting)).toHaveLength(2);
+    source = source.replace(seam, () => seam + '\n          if (!globalThis.fixtureChanged) { globalThis.fixtureChanged = true; (await import("node:fs")).writeFileSync(join(packageDir, "changed.txt"), "x"); }');
+    source = source.replace(/^import /m, () => 'import { spawn as spawnOtherProxy } from "node:child_process";\nimport ');
+    // After the last question whether a proxy runs, and before this update starts one.
+    source = source.replace(starting, () => starting + `
+      releaseUpdateLease();
+      spawnOtherProxy(process.execPath, [postUpdateLauncher, "start", "--port", String(bakePort)], {
+        detached: true, stdio: "ignore", env: { ...process.env, OCX_SERVICE: "1", OCX_SERVICE_MANAGED: "1" } }).unref();
+      for (let i = 0; i < 300 && currentPackageRuntimeLiveness() !== "live"; i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+      console.log("fixture: other proxy " + currentPackageRuntimeLiveness());`);
+    writeFileSync(launcher, source);
+    await serve("1.0.0");
+    const run = launch("update", "--yes", "--json");
+    expect(run.output).toContain("fixture: other proxy live");
+    expect(run.status, run.output).toBe(10);
+    expect(run.output).toContain('"applied":false');
+    expect(run.output).toContain("plan-changed");
+    // Refused before the second download.
+    expect(run.output.split("in .ocx-staging-").length - 1).toBe(1);
+    expect(stopsIn(run.output)).toBe(1);
+    expect(versionOf(live)).toBe("1.0.0");
+    expect((await health())?.version).toBe("1.0.0");
+    expect(readdirSync(scopeDir).filter(name => name.startsWith(".ocx-staging-"))).toEqual([]);
+  }, 180_000);
 });
 
 const stopThroughPrevious = join("/scope/.ocx-backup-1/opencodex", "bin", "ocx.mjs") + " stop";
@@ -325,7 +442,7 @@ const stopThroughPrevious = join("/scope/.ocx-backup-1/opencodex", "bin", "ocx.m
 /** The launcher's own rollback body for a managed service; only process, service and file effects are injected. */
 async function rollBackManaged(over: Record<string, unknown> = {}) {
   const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
-  const from = source.indexOf("  function stopServiceForRollback("), to = source.indexOf("  let updateLease = acquireOwnershipMutationLease(", from);
+  const from = source.indexOf("  function stopServiceForRollback("), to = source.indexOf("  let res;\n", from);
   expect(from).toBeGreaterThan(0); expect(to).toBeGreaterThan(from);
   const events: string[] = [], messages: string[] = [];
   const say = (line: string) => { messages.push(line); };

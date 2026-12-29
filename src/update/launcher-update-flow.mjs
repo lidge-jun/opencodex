@@ -128,7 +128,14 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     if (result.status !== "restored") {
       const error = result.reason ?? result.error?.message ?? result.status;
       // Without a live package there is no launcher that could try again, so either version is better than none.
-      if (!present(packageDir) && !putLive([[parked, record.to], [from.root, from]], error)) return { ok: false, phase: "double-fault", error };
+      const rescue = !present(packageDir) ? putLive([[parked, record.to], [from.root, from]], error) : undefined;
+      if (rescue && !rescue.placed) {
+        return {
+          ok: false, phase: "double-fault",
+          error: error + (rescue.backup ? ". Kept package folder: " + rescue.backup : ""),
+          ...(rescue.backup ? { backup: rescue.backup } : {}),
+        };
+      }
       if (current && record.phase === "rolling_back") keepPackage();
       return { ok: false, phase: "swap", error };
     }
@@ -185,21 +192,23 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
    */
   function putLive(candidates, error) {
     let rollbackError;
-    const whole = ([source, expected]) => { try { return complete(source, expected); } catch { return false; } };
+    const whole = ([source, expected, current = () => true]) => { try { return current() && complete(source, expected); } catch { return false; } };
     const copies = candidates.filter(whole);
-    for (const [source, expected] of copies) {
+    const backup = (copies[0] ?? candidates.find(([, expected]) => expected === from))?.[0];
+    // The retries for a locked copy take seconds, so whether the next one is still current is asked at every attempt.
+    for (const [source, expected, current = () => true] of copies) {
       try {
         renameWithRetry(undefined, source, packageDir, () => {
           lock.assertHeld();
-          return !present(packageDir) && matches(source, expected);
+          return !present(packageDir) && matches(source, expected) && current();
         });
-        if (complete(packageDir, expected)) { settleMark(); return expected; }
+        if (complete(packageDir, expected)) { settleMark(); return { placed: expected }; }
         throw new Error("the package folder is incomplete");
       } catch (cause) { rollbackError ??= cause; }
-      if (present(packageDir)) return null;
+      if (present(packageDir)) return { placed: null, backup };
     }
-    try { writeRecoveryMarker({ packageDir, backup: (copies[0] ?? candidates.at(-1))[0], error, rollbackError }); } catch { /* the journal still names both folders */ }
-    return null;
+    try { writeRecoveryMarker({ packageDir, backup, error, rollbackError }); } catch { /* the error and journal still name the folder */ }
+    return { placed: null, backup };
   }
   function restored() {
     settle();
@@ -302,12 +311,14 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     },
     abort() {
       // A start cancels the attempt as well, so a full disk must not keep the untouched version from restarting.
+      // The caller gets the error, because another attempt must not begin beside an open one.
       try {
         if (preMove.has(record.phase)) cancel("before-swap");
         else if (record.phase === "activating" && matches(packageDir, from)) cancel("swap-refused");
-      } catch { /* the open record is settled by the next start */ }
+      } catch (error) { return error; /* the open record is settled by the next start */ }
+      return undefined;
     },
-    swap({ stagedPackage, snapshot, beforeActivate, mayReplacePackage, rename, sleep }) {
+    swap({ stagedPackage, snapshot, beforeActivate, mayReplacePackage, rename, sleep, stagedIsCurrent = () => true }) {
       const failure = (phase, error, extra = {}) => ({ ok: false, phase,
         ...(typeof error?.code === "string" ? { code: error.code } : {}), error: error?.message ?? String(error), ...extra });
       let staged;
@@ -339,9 +350,15 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
           try { cancel("external-install-detected"); } catch { /* the next start records it */ }
           return failure("external-install", error);
         }
-        const placed = putLive([[from.root, from], [stagedPackage, staged]], error.message);
+        // A staged package that changed after its checks is no way out, even when the previous one is damaged.
+        const { placed, backup } = putLive([[from.root, from], [stagedPackage, staged, () => stagedIsCurrent() === true]], error.message);
         if (placed === from) return failure("swap-live", error, { rolledBack: true });
-        if (!placed) return failure("double-fault", error);
+        if (!placed) {
+          return failure("double-fault", {
+            code: error?.code,
+            message: (error?.message ?? String(error)) + (backup ? ". Kept package folder: " + backup : ""),
+          });
+        }
         // Only the verified new version could be moved in, so the update goes on with it.
       }
       try {
