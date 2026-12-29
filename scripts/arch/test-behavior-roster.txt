@@ -53855,6 +53855,10 @@
 # prepare leaves the running proxy alone
 1	a prepared package does stop it, so the check above can fail
 1	every preparation failure keeps the process, its open stream and the live package
+# prepare step timeouts
+1	Windows prepare timeouts and supervisor headroom stay within the orchestrated mutation bound
+1	runNpmInstall forwards the 360 s Windows install budget and scales its supervisor watchdog
+1	uses a 360 s install timeout on Windows and keeps 180 s elsewhere
 # prepareSameTarget429Wait
 1	releases the body then waits without heartbeats when no interval is set
 1	yields heartbeats when a heartbeat interval is provided

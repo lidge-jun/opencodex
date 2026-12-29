@@ -1,12 +1,19 @@
 /** U-09a: the new package is downloaded and verified while the running proxy keeps serving. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { spawn, spawnSync } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PassThrough, Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
+import { WINDOWS_UPDATE_STOP_DEADLINE_MS } from "../../src/service/windows-stop-budget";
+import { WINDOWS_SERVICE_REPAIR_TIMEOUT_MS } from "../../src/update/job";
+import { UPDATED_STATUS_PROBE_MS } from "../../src/update/launcher-service-flow.mjs";
 import { activatePreparedNpmUpdate } from "../../src/update/npm-activate.mjs";
-import { discardPreparedNpmUpdate, prepareNpmUpdate, type PrepareNpmUpdateOptions, releaseOpenStages } from "../../src/update/npm-prepare.mjs";
-import { UPDATE_OWNER_MARKER } from "../../src/update/transactional-install.mjs";
+import { runNpmInstall, setWindowsInstallerSupervisorForTests } from "../../src/update/npm-install.mjs";
+import { defaultNpmPrepareTimeouts, discardPreparedNpmUpdate, prepareNpmUpdate, type PrepareNpmUpdateOptions, releaseOpenStages } from "../../src/update/npm-prepare.mjs";
+import { ORCHESTRATED_MUTATION_BOUND_MS } from "../../src/update/orchestrated-plan";
+import { STALE_STAGE_MIN_AGE_MS, UPDATE_OWNER_MARKER } from "../../src/update/transactional-install.mjs";
 import { FakeNpm, installedNode, integrityOf, LiveProxy, PKG, replaceLivePackage, stagedPackageIn, updateFixture, versionOf, writePackageTree, type UpdateFixture } from "../helpers/npm-prepare-fixture";
 import { repoPath } from "../helpers/repo-root";
 
@@ -385,4 +392,174 @@ describe.skipIf(process.platform === "win32")("the staged runtime really runs", 
     });
     expect(fixture.stages()).toEqual([]);
   }, 90_000);
+});
+
+describe("prepare step timeouts", () => {
+  afterEach(() => { setWindowsInstallerSupervisorForTests(null); });
+
+  const recordStepTimeouts = async (overrides: Partial<PrepareNpmUpdateOptions>) => {
+    const seen: [string, number][] = [];
+    const result = await prepareNpmUpdate(fixture.options({
+      ...overrides,
+      runNpm: (args, step) => {
+        seen.push([step.name, step.timeoutMs]);
+        return fixture.npm.run(args, step);
+      },
+    }));
+    if (!result.ok) throw new Error(result.reason + ": " + result.error);
+    discardPreparedNpmUpdate(result.prepared);
+    return seen;
+  };
+
+  test("uses a 360 s install timeout on Windows and keeps 180 s elsewhere", async () => {
+    expect(defaultNpmPrepareTimeouts("win32")).toEqual({ resolve: 20_000, fetch: 180_000, install: 360_000 });
+    expect(defaultNpmPrepareTimeouts("linux")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000 });
+    expect(defaultNpmPrepareTimeouts("darwin")).toEqual({ resolve: 20_000, fetch: 180_000, install: 180_000 });
+    expect(Object.isFrozen(defaultNpmPrepareTimeouts("win32"))).toBe(true);
+    expect(defaultNpmPrepareTimeouts()).toEqual(defaultNpmPrepareTimeouts(process.platform));
+
+    expect(await recordStepTimeouts({ platform: "win32" })).toEqual([
+      ["resolve", 20_000],
+      ["fetch", 180_000],
+      ["install", 360_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "linux" })).toEqual([
+      ["resolve", 20_000],
+      ["fetch", 180_000],
+      ["install", 180_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "darwin" })).toEqual([
+      ["resolve", 20_000],
+      ["fetch", 180_000],
+      ["install", 180_000],
+    ]);
+    expect(await recordStepTimeouts({ platform: "win32", timeouts: { install: 45_000 } })).toEqual([
+      ["resolve", 20_000],
+      ["fetch", 180_000],
+      ["install", 45_000],
+    ]);
+    expect(await recordStepTimeouts({})).toEqual([
+      ["resolve", 20_000],
+      ["fetch", 180_000],
+      ["install", process.platform === "win32" ? 360_000 : 180_000],
+    ]);
+  });
+
+  test("Windows prepare timeouts and supervisor headroom stay within the orchestrated mutation bound", async () => {
+    const steps = Object.fromEntries(await recordStepTimeouts({ platform: "win32" }));
+    const npmInstallSource = readFileSync(repoPath("src/update/npm-install.mjs"), "utf8");
+    const joinMatch = /const JOIN_MS = (\d+);/.exec(npmInstallSource);
+    const watchdogMatch = /timeoutMs \+ JOIN_MS \+ (\d+)/.exec(npmInstallSource);
+    expect(joinMatch).not.toBeNull();
+    expect(watchdogMatch).not.toBeNull();
+    const joinMs = Number(joinMatch![1]);
+    const watchdogHeadroomMs = Number(watchdogMatch![1]);
+    const sessionSource = readFileSync(repoPath("src/update/orchestrated-session.mjs"), "utf8");
+    const nodeDriverSource = readFileSync(repoPath("src/update/orchestrated-node-driver.mjs"), "utf8");
+    expect(ORCHESTRATED_MUTATION_BOUND_MS).toBe(900_000);
+    expect(sessionSource).toContain("fenceUntil: startedAt + 900000");
+    expect(nodeDriverSource).toContain("const BOUND = 900_000;");
+
+    const prepareSum = steps.resolve! + steps.fetch! + steps.install!;
+    expect(prepareSum).toBe(560_000);
+    expect(prepareSum + joinMs + watchdogHeadroomMs).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
+    expect(
+      prepareSum + joinMs + WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + UPDATED_STATUS_PROBE_MS,
+    ).toBeLessThan(ORCHESTRATED_MUTATION_BOUND_MS);
+    expect(STALE_STAGE_MIN_AGE_MS).toBeGreaterThan(steps.install!);
+  });
+
+  test("runNpmInstall forwards the 360 s Windows install budget and scales its supervisor watchdog", async () => {
+    const steps = Object.fromEntries(await recordStepTimeouts({ platform: "win32" }));
+    const installTimeoutMs = steps.install!;
+    expect(installTimeoutMs).toBe(360_000);
+
+    const npmInstallSource = readFileSync(repoPath("src/update/npm-install.mjs"), "utf8");
+    const syncBody = npmInstallSource.slice(
+      npmInstallSource.indexOf("export function runWindowsInstallerSync"),
+      npmInstallSource.indexOf("function quoteWindowsArg"),
+    );
+    expect(syncBody).not.toMatch(/\btimeout\s*:/);
+
+    const makeSupervisor = () => {
+      let request = "";
+      let kills = 0;
+      const child = new EventEmitter() as EventEmitter & {
+        pid: number; stdin: Writable; stdout: PassThrough; stderr: PassThrough; kill: () => boolean;
+      };
+      child.pid = 51515;
+      child.stdin = new Writable({
+        write(chunk, _encoding, done) { request += String(chunk); done(); },
+      });
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      child.kill = () => { kills += 1; return true; };
+      queueMicrotask(() => child.emit("spawn"));
+      return {
+        child,
+        get request() { return JSON.parse(request) as { timeoutMs: number; joinMs: number }; },
+        get kills() { return kills; },
+        answer(value: unknown) {
+          child.stdout.end(JSON.stringify(value));
+          setImmediate(() => child.emit("close", 0));
+        },
+      };
+    };
+
+    const invocation = { file: "C:\\Program Files\\nodejs\\npm.cmd", args: ["install", "-g", "x.tgz"], options: {} };
+    const env = { SystemRoot: "C:\\Windows" };
+    const scheduled: { delay: number; callback: () => void; cleared: boolean }[] = [];
+    const handles = new Map<object, { delay: number; callback: () => void; cleared: boolean }>();
+    const realSetTimeout = globalThis.setTimeout;
+    const realClearTimeout = globalThis.clearTimeout;
+    const timerSpy = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, delay?: number) => {
+      if (typeof delay === "number" && delay >= 1_000) {
+        const entry = { delay, callback, cleared: false };
+        const handle = { unref() {} };
+        scheduled.push(entry);
+        handles.set(handle, entry);
+        return handle as unknown as ReturnType<typeof setTimeout>;
+      }
+      return realSetTimeout(callback, delay);
+    }) as typeof setTimeout);
+    const clearSpy = spyOn(globalThis, "clearTimeout").mockImplementation(((handle?: ReturnType<typeof setTimeout>) => {
+      const entry = handle && typeof handle === "object" ? handles.get(handle) : undefined;
+      if (entry) { entry.cleared = true; return; }
+      return realClearTimeout(handle);
+    }) as typeof clearTimeout);
+    try {
+      const okSupervisor = makeSupervisor();
+      okSupervisor.child.stdin.on("finish", () => okSupervisor.answer({ status: 0, processTreeExited: true }));
+      setWindowsInstallerSupervisorForTests({ platform: "win32", launch: () => okSupervisor.child as unknown as ChildProcess });
+      const okResult = await runNpmInstall(invocation, { env, timeoutMs: installTimeoutMs, authorizeMutation: () => true });
+      expect(okResult).toEqual({ status: 0, processTreeExited: true });
+      expect(okSupervisor.request).toMatchObject({ timeoutMs: 360_000, joinMs: 10_000 });
+      expect(okSupervisor.kills).toBe(0);
+      expect(scheduled).toHaveLength(1);
+      expect(scheduled[0]!.delay).toBe(400_000);
+      expect(scheduled[0]!.cleared).toBe(true);
+
+      const hungSupervisor = makeSupervisor();
+      setWindowsInstallerSupervisorForTests({ platform: "win32", launch: () => hungSupervisor.child as unknown as ChildProcess });
+      const pending = runNpmInstall(invocation, { env, timeoutMs: installTimeoutMs, authorizeMutation: () => true });
+      await new Promise<void>(resolve => hungSupervisor.child.stdin.on("finish", () => resolve()));
+      expect(hungSupervisor.request).toMatchObject({ timeoutMs: 360_000, joinMs: 10_000 });
+      expect(scheduled).toHaveLength(2);
+      expect(scheduled[1]!.delay).toBe(400_000);
+      scheduled[1]!.callback();
+      const timedOutResult = await pending;
+      expect(hungSupervisor.kills).toBe(1);
+      expect(scheduled[1]!.cleared).toBe(true);
+      expect(timedOutResult).toMatchObject({
+        status: null,
+        processTreeExited: false,
+        error: { code: "EINSTALLJOIN" },
+      });
+      expect(timedOutResult.error?.message).toContain("360000 ms");
+    } finally {
+      timerSpy.mockRestore();
+      clearSpy.mockRestore();
+      setWindowsInstallerSupervisorForTests(null);
+    }
+  });
 });

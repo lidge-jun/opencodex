@@ -49,8 +49,8 @@ Para finalizar la tarea programada se inicia PowerShell, que puede tardar en un 
 
 ### Si la instalación npm de preparación agota el plazo
 
-En Windows, la instalación npm de preparación de `ocx update` tiene un plazo de tres minutos.
-Si lo supera, informa `ETIMEDOUT` con ese presupuesto. El actualizador termina todo el árbol de
+En Windows, la instalación npm de preparación de `ocx update` tiene un plazo de seis minutos (la
+descarga del archivo mantiene un plazo de tres minutos). Si lo supera, informa `ETIMEDOUT` con ese presupuesto. El actualizador termina todo el árbol de
 procesos del instalador y confirma su salida antes de retirar el directorio de preparación y
 recuperar el servicio anterior. No sigue extrayendo archivos a un directorio eliminado después
 de que comience la recuperación.

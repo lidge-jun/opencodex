@@ -39,6 +39,8 @@ export interface PrepareNpmUpdateOptions {
   /** Environment for the staged version's --version start. Its OpenCodex and Codex homes are always replaced. */
   environment?: NodeJS.ProcessEnv;
   timeouts?: Partial<Record<NpmStep["name"], number>>;
+  /** Platform whose default step timeouts apply when `timeouts` does not override a step. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform;
   log?: (line: string) => void;
   deps?: Pick<UpdateFsDeps, "mkdir" | "rm" | "rename"> & { probe?: ProbeSpawn };
 }
@@ -75,6 +77,8 @@ export interface PrepareNpmUpdateFailure {
 }
 export type PrepareNpmUpdateResult = { ok: true; prepared: PreparedNpmUpdate } | PrepareNpmUpdateFailure;
 
+/** Default per-step npm timeouts (360 s install on Windows, 180 s elsewhere). */
+export function defaultNpmPrepareTimeouts(platform?: NodeJS.Platform): Readonly<Record<NpmStep["name"], number>>;
 /** Resolve, download, stage and verify. Throws only for malformed options. */
 export function prepareNpmUpdate(options: PrepareNpmUpdateOptions): Promise<PrepareNpmUpdateResult>;
 /** Drop a preparation that will not be activated. Call it on every exit between prepare and activate. */
