@@ -9,7 +9,8 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 // needs the same handling there as in tests/server/terminal-guard-server.test.ts. All replies are synthetic.
 const marker = '::browser-complete{title="Checked the preview"}';
 const answer = "The page shows the right price.";
-type Reply = { text?: string; thinking?: string; search?: string; tool?: boolean; toolFirst?: boolean; stop?: string };
+const progress = "Reading the page.";
+type Reply = { text?: string; thinkingAt?: number; thinking?: string; search?: string; tool?: boolean; toolFirst?: boolean; stop?: string };
 type Wire = { messages: Array<{ role: string; content: Array<{ type: string; text?: string }> }>; tools: Array<{ name: string }> };
 
 let originalFetch: typeof fetch;
@@ -30,8 +31,15 @@ function sse(reply: Reply, turn: number): Response {
   if (reply.thinking) blocks.push({ start: { type: "thinking", thinking: "" }, deltas: [
     { type: "thinking_delta", thinking: reply.thinking }, { type: "signature_delta", signature: Buffer.from("s".repeat(96)).toString("base64") },
   ] });
+  const textBlock = (text: string) => text && blocks.push({ start: { type: "text", text: "" }, deltas: [{ type: "text_delta", text }] });
+  if (reply.text !== undefined && reply.thinkingAt !== undefined) {
+    textBlock(reply.text.slice(0, reply.thinkingAt));
+    blocks.push({ start: { type: "thinking", thinking: "" }, deltas: [
+      { type: "thinking_delta", thinking: progress }, { type: "signature_delta", signature: Buffer.from("p".repeat(96)).toString("base64") },
+    ] });
+    textBlock(reply.text.slice(reply.thinkingAt));
   // Splitting inside the marker proves that it is recognized across deltas.
-  if (reply.text !== undefined) blocks.push({ start: { type: "text", text: "" },
+  } else if (reply.text !== undefined) blocks.push({ start: { type: "text", text: "" },
     deltas: [reply.text.slice(0, 7), reply.text.slice(7)].map(text => ({ type: "text_delta", text })) });
   if (reply.search) blocks.push({ start: { type: "tool_use", id: `toolu_search_${turn}`, name: "web_search", input: {} },
     deltas: [{ type: "input_json_delta", partial_json: JSON.stringify({ query: reply.search }) }] });
@@ -53,13 +61,13 @@ function sse(reply: Reply, turn: number): Response {
 }
 
 type Hosted = "web_search" | "image_generation";
-async function run(replies: Reply[], { hosted = "web_search" as Hosted, stream = true, live = false, browser = true, maxSearches = 3 } = {}) {
+async function run(replies: Reply[], { hosted = "web_search" as Hosted, stream = true, live = false, browser = true, maxSearches = 3, baseUrl = "https://example.test" } = {}) {
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
     if (String(input) === "https://api.exa.ai/search") {
       searches++;
       return Response.json({ results: [{ title: "Fixture", url: "https://example.invalid/fixture", text: "Gathered result" }] });
     }
-    expect(String(input)).toStartWith("https://example.test/");
+    expect(String(input)).toStartWith(`${baseUrl}/`);
     bodies.push(JSON.parse(String(init?.body)) as Wire);
     const reply = replies[bodies.length - 1];
     if (!reply) throw new Error("unexpected extra send");
@@ -68,7 +76,7 @@ async function run(replies: Reply[], { hosted = "web_search" as Hosted, stream =
   const config = {
     port: 0, defaultProvider: "claude-se",
     providers: {
-      "claude-se": { adapter: "anthropic", baseUrl: "https://example.test", apiKey: "synthetic-not-a-key" },
+      "claude-se": { adapter: "anthropic", baseUrl, apiKey: "synthetic-not-a-key" },
       xai: { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", apiKey: "synthetic-not-a-key" },
     },
     images: { bridgeEnabled: true },
@@ -214,6 +222,25 @@ for (const live of [false, true]) {
     expect(text.split("using the web search results already gathered above").length - 1).toBe(1);
     expect(text.indexOf("using the web search results already gathered above")).toBeLessThan(text.indexOf("browser completion marker"));
   });
+}
+
+// Only Anthropic's own endpoint sends progress updates. Elsewhere the same blocks are ordinary thinking.
+for (const [kind, baseUrl] of [["a progress update", "https://api.anthropic.com"], ["thinking", "https://example.test"]] as const) {
+  for (const live of [false, true]) for (const stream of [true, false]) {
+    test(`${kind} before or inside the marker leaves the sources to the answer (live=${live} stream=${stream})`, async () => {
+      for (const [lead, thinkingAt] of [["\n\n", 2], ["", 9]] as const) {
+        bodies = [];
+        const { messages, sources } = await run([{ search: "price" }, { text: `${lead}${marker}\n\n${answer}`, thinkingAt }], { live, stream, baseUrl });
+        expect(messages.some(([, text]) => text === progress)).toBe(kind === "a progress update");
+        expect(messages.at(-1)).toEqual(["final_answer", answer]);
+        expect(sources.at(-1)).toEqual(["https://example.invalid/fixture"]);
+        expect(sources.slice(0, -1).flat()).toEqual([]);
+      }
+      // A reply that cannot be the marker keeps its sources, also when no answer follows.
+      bodies = [];
+      expect((await run([{ search: "price" }, { text: ":)", thinkingAt: 2 }], { live, stream, baseUrl })).sources.flat()).toEqual(["https://example.invalid/fixture"]);
+    });
+  }
 }
 
 test("a buffered JSON response keeps the sources for the message after the marker only", () => {

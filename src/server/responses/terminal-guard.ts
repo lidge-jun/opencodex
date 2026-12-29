@@ -33,6 +33,13 @@ const BROWSER_ANSWER_NUDGE =
   "The browser completion marker was delivered as commentary. Continue from the results already obtained. " +
   "If finished or blocked, give the user your answer now. Do not repeat the marker or redo completed work.";
 const BROWSER_COMPLETION = /^\s*::browser-complete\{title="(?:[^"\\\r\n]|\\["\\])+"\}/;
+const BROWSER_COMPLETION_START = '::browser-complete{title="';
+
+/** Whether more text can still turn this start of a reply into the marker. */
+function canBecomeMarker(text: string): boolean {
+  const start = text.trimStart();
+  return BROWSER_COMPLETION_START.startsWith(start) || start.startsWith(BROWSER_COMPLETION_START);
+}
 
 function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
   for (let i = parsed.context.messages.length - 1; i >= 0; i--) {
@@ -49,11 +56,25 @@ function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
  * stream immediately. A provider can put the answer in the very same delta. */
 class BrowserCompletion {
   private prefix: string | undefined = "";
+  /** The client has an open message that can still turn out to be the marker. */
+  private headOpen = false;
   matched = false;
   hasAnswer = false;
 
-  *forward(event: Extract<AdapterEvent, { type: "text_delta" }>, budget?: TranslatorBudget): Generator<AdapterEvent> {
-    if (event.anthropicThinkingSignature) { yield event; return; }
+  *forward(event: AdapterEvent, budget?: TranslatorBudget): Generator<AdapterEvent> {
+    if (event.type === "thinking_delta" || event.type === "redacted_thinking"
+      || (event.type === "text_delta" && event.anthropicThinkingSignature)) {
+      // Reasoning closes the message before it, which would then take the search sources of the answer.
+      if (this.headOpen) {
+        this.headOpen = false;
+        const boundary: AdapterEvent = { type: "assistant_boundary", keepSources: true };
+        if (budget) retainTranslatedEventBatch([boundary], budget);
+        yield boundary;
+      }
+      yield event;
+      return;
+    }
+    if (event.type !== "text_delta") { yield event; return; }
     let cut = 0;
     if (this.prefix !== undefined) {
       const prev = this.prefix.length;
@@ -61,11 +82,13 @@ class BrowserCompletion {
       const marker = BROWSER_COMPLETION.exec(this.prefix);
       if (!marker) {
         this.hasAnswer ||= /\S/.test(event.text);
-        if (this.prefix.length === MAX_ANNOUNCEMENT_CHARS || /^\s*[^:\s]/.test(this.prefix)) this.prefix = undefined;
+        if (this.prefix.length === MAX_ANNOUNCEMENT_CHARS || !canBecomeMarker(this.prefix)) this.prefix = undefined;
+        this.headOpen = Boolean(this.prefix);
         yield event;
         return;
       }
       this.matched = true;
+      this.headOpen = false;
       cut = marker[0].length - prev;
       this.prefix = undefined;
     } else if (!this.matched || this.hasAnswer) {
@@ -107,7 +130,7 @@ export class HostedBrowserTurn {
   *deliver(events: Iterable<AdapterEvent>, budget?: TranslatorBudget): Generator<AdapterEvent> {
     for (const event of events) {
       if (event.type === "tool_call_start") this.completion = undefined;
-      if (this.completion && event.type === "text_delta") yield* this.completion.forward(event, budget);
+      if (this.completion) yield* this.completion.forward(event, budget);
       else yield event;
     }
   }
@@ -500,7 +523,7 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
           retainedText = "";
         }
       }
-      if (browser && event.type === "text_delta") yield* browser.forward(event, options.bufferedBudget);
+      if (browser) yield* browser.forward(event, options.bufferedBudget);
       else yield event;
     }
     if (!terminalSeen) return;
