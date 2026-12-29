@@ -40,25 +40,31 @@ A direct route whose settled model the selector already names returns its origin
 selection never waits for closing frames. Unresolved, delegated, aliased and rewritten routes are judged
 from the final entry.
 
-`src/server/responses/reply-label-output.ts` runs after accounting and before delivery to the client.
-It passes live deltas through and retains at most 32 closing frames. The response terminal has 8 seconds
-to follow the finished message, and the stream 750 ms to close after it. JSON bodies, individual
-SSE events and retained closing bytes have a 4 MiB limit. Overflow, cancellation, malformed data or a
-missing successful terminal suppresses decoration. For one final prose message it appends one Markdown
-suffix consistently to the delta stream and snapshots. Tool iterations, JSON content, commentary,
-subagents and native WebSocket delivery have no suffix. Copies and saved history include the text.
+`src/server/responses/reply-label-output.ts` runs after accounting and before delivery to the client. It
+passes live deltas through and retains at most 32 closing frames. The response terminal has 8 seconds
+from the first held closing frame of the last part, and the stream 750 ms to close after the terminal.
+JSON bodies, individual SSE events and retained closing bytes have a 4 MiB limit. Overflow, cancellation,
+malformed data or a missing successful terminal suppresses decoration. For one final prose message it
+appends one Markdown suffix consistently to the delta stream and snapshots. Tool iterations, JSON
+content, commentary, subagents and native WebSocket delivery have no suffix. Copies and saved history
+include the text.
 
-A terminal response can carry an explicitly empty `output`. The streamed text, the text closures and the
-finished item must then agree with each other. In a streamed multipart message every earlier part must
-also have streamed its finished text and closed it with exactly one text closure and one part closure.
-Its deltas and closures must name the finished item and its output index. When the next part starts, the
-earlier part's held closures pass the same identity, decision, sequence and event-type checks as the last
-part's, and a control event among them that needs a stream binding or carries response headers suppresses
-the label. The next part's delta must follow them in sequence. More text for a part after it closed, or
-another message opened while closures are held, also suppresses the label. A streamed multipart message
-without text deltas keeps its original bytes. A JSON body carries
-every part and is compared with its whole text. The model names of the created and terminal responses and
-the response header must agree too. After a routing profile falls back, OCX writes the caller's selector or a
+The terminal confirms a streamed reply with its own copy of the message or with an explicitly empty
+`output`. A missing or null `output`, or one without the message, suppresses the label. When the finished
+item states an output index, it must be a non-negative integer and the copy must sit there. With an empty
+`output` the message must have a single part, and its deltas, exactly one text closure, exactly one part
+closure and the finished item must agree with each other. In a streamed multipart message every earlier
+part must also have streamed its finished text and closed it with exactly one text closure and one part
+closure. Its deltas and closures must name the finished item and its output index. When the next part
+starts, the earlier part's held closures pass the same identity, decision, sequence and event-type checks
+as the last part's, and a control event among them that needs a stream binding or carries response
+headers suppresses the label. The next part's delta must follow them in sequence. More text for a part
+after it closed, or another message opened while closures are held, also suppresses the label. A streamed
+multipart message without text deltas keeps its original bytes. A JSON body carries every part and is
+compared with its whole text. A blocking decision on the final message, in a JSON body or on the
+terminal's copy, suppresses the label. Only that message is read, because the response echoes request
+fields such as tool schemas. The model names of the created and terminal responses and the response
+header must agree too. After a routing profile falls back, OCX writes the caller's selector or a
 placeholder as the response model, and those two names are ignored in that comparison.
 `src/server/responses/reply-label-closing.ts` binds the response, lane and model identity and recognizes
 output-free control events and signed reasoning after the message.

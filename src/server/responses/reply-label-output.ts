@@ -70,6 +70,9 @@ function nonstream(buf: Buffer, find: Find) {
     item = snapshot(r) ?? undefined,
     part = prose(item);
   if (!item || !part) return;
+  // Only the selected message is read for decisions. The response echoes the
+  // request, whose tool schemas may name the same fields.
+  if (adverseTargets(item, 0).length) return;
   const whole = wholeText(item);
   if (!topMatches(r, whole)) return;
   const suffix = find();
@@ -155,7 +158,7 @@ function closesPart(tail: Frame[], delta: Row, next: Row, identity: StreamIdenti
 }
 function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: Closing, find: Find) {
   let closed: Row | undefined, terminal: Row | undefined;
-  let sequence = lastSequence, bindingNeeded = false, echoedModel = false;
+  let sequence = lastSequence, echoedModel = false;
   const hidden = new HiddenTail(omit);
   const notices: Frame[] = [];
   // Events that are not part of the reply are forwarded without changes.
@@ -172,7 +175,6 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: 
     }
     if (outputFree(e, identity)) {
       foreign.add(e);
-      bindingNeeded ||= needsBinding(e);
       echoedModel ||= e.type === "codex.response.metadata" && Object.hasOwn(e.headers, "openai-model");
       continue;
     }
@@ -230,15 +232,24 @@ function amend({ tail, adverse, delta, identity, omit, lastSequence, earlier }: 
   // The ChatGPT backend ends a streamed reply with an explicitly empty output
   // array. The items were already delivered, so there is no copy to compare.
   // The deltas, both text closures and the finished item must still agree.
+  // Without a copy, exactly one text closure and one part closure must back the delta.
+  const closures = (type: string) => tail.filter(({ e }) => e.type === type).length === 1;
   const streamed = !copy && Array.isArray(r.output) && !r.output.length && !hidden.items.length
     && !!delta?.coordinates && item.content.length === 1 && item.status === "completed"
+    && closures("response.output_text.done") && closures("response.content_part.done")
     && (r.output_text === undefined || r.output_text === source.text);
   const index = closed.output_index;
   if (!identity.bound() || !identity.modelsAgree(r.model)) return;
-  if (bindingNeeded && !(copy || streamed)) return;
+  // The terminal confirms the reply with its own copy or with the backend's
+  // explicitly empty output. A missing or null output confirms nothing.
+  if (!(copy || streamed)) return;
+  // A decision on the terminal's copy counts like one on the finished item.
+  if (copy && adverseTargets(copy, 0).length) return;
+  // A stated output position must be a valid index where the terminal keeps its copy.
+  if (copy && index !== undefined && (!Number.isSafeInteger(index) || index < 0 || r.output[index] !== copy)) return;
   if (echoedModel && r.model != null && r.model !== identity.served && !identity.echo(r.model)) return;
   if (notices.length) {
-    if (!(copy || streamed) || !delta?.coordinates
+    if (!delta?.coordinates
       || !Number.isSafeInteger(index) || index < 0 || item.content.length !== 1 || item.status !== "completed"
       || (r.output_text !== undefined && r.output_text !== source.text)) return;
     if (copy && (!hidden.matches(r.output, index, copy) || copy.status !== "completed"

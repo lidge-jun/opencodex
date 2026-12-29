@@ -3190,6 +3190,7 @@
 1	a deadline-aware close prevents an in-flight workspace setup from spawning a child
 1	a decided Home write whose native switch write throws fails
 1	a decision against the reply wins wherever it arrives
+1	a decision on the final message, or a terminal without its output, keeps the original bytes
 1	a dedicated admission does not reclassify a second Hub key as a caller bearer
 1	a default .codex home alias is also bound to canonical A
 1	a default bind is compatible with a diagnosed omitted hostname

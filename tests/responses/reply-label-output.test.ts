@@ -429,6 +429,90 @@ test("a streamed multipart message without text deltas keeps its original bytes,
   expect(await sse(single)).toContain(JSON.stringify(suffix).slice(1, -1));
 });
 
+test("a decision on the final message, or a terminal without its output, keeps the original bytes", async () => {
+  const labeled = (s: string) => s.includes(JSON.stringify(suffix).slice(1, -1));
+  // Request echoes such as tool schemas are not decisions about the reply.
+  const tools = [{ type: "function", name: "t", parameters: { properties: { flagged: { type: "boolean" } } } }];
+  const body = (extra: any = {}, part: any = {}) => {
+    const item = message(value, extra);
+    Object.assign(item.content[0], part);
+    return { ...response(item), tools };
+  };
+  const stream = (change: (a: any[]) => unknown = () => {}) => {
+    const a = frames();
+    a[6].response.tools = tools;
+    change(a);
+    return encode(a);
+  };
+  const cases: [string, () => Promise<[string, string]>, boolean][] = [
+    // JSON: only the selected final message is read for decisions.
+    ["json clean", async () => { const b = JSON.stringify(body()); return [b, await json(JSON.parse(b))]; }, true],
+    ["json requires_review false", async () => { const b = JSON.stringify(body({ requires_review: false })); return [b, await json(JSON.parse(b))]; }, true],
+    ["json requires_review true", async () => { const b = JSON.stringify(body({ requires_review: true })); return [b, await json(JSON.parse(b))]; }, false],
+    ["json blocked item", async () => { const b = JSON.stringify(body({ blocked: true })); return [b, await json(JSON.parse(b))]; }, false],
+    ["json flagged part", async () => { const b = JSON.stringify(body({}, { flagged: true })); return [b, await json(JSON.parse(b))]; }, false],
+    // SSE: the terminal's copy is read the same way, even when the streamed item was clean.
+    ["sse clean", async () => { const s = stream(); return [s, await sse(s)]; }, true],
+    ["sse copy requires_review false", async () => { const s = stream((a) => (a[6].response.output[0].requires_review = false)); return [s, await sse(s)]; }, true],
+    ["sse copy requires_review true", async () => { const s = stream((a) => (a[6].response.output[0].requires_review = true)); return [s, await sse(s)]; }, false],
+    ["sse copy flagged part", async () => { const s = stream((a) => (a[6].response.output[0].content[0].flagged = true)); return [s, await sse(s)]; }, false],
+    // The terminal must confirm the reply with a copy or the backend's explicitly empty output.
+    ["sse output missing", async () => { const s = stream((a) => delete a[6].response.output); return [s, await sse(s)]; }, false],
+    ["sse output null", async () => { const s = stream((a) => (a[6].response.output = null)); return [s, await sse(s)]; }, false],
+    ["sse reasoning-only output", async () => { const s = stream((a) => (a[6].response.output = [{ type: "reasoning", id: "rs", summary: [] }])); return [s, await sse(s)]; }, false],
+    ["sse empty output", async () => { const s = stream((a) => (a[6].response.output = [])); return [s, await sse(s)]; }, true],
+    // The copy sits where the stream placed the message, after any earlier item.
+    ["sse copy at a later stated position", async () => {
+      const s = stream((a) => {
+        for (const e of a) if (e.output_index === 0) e.output_index = 1;
+        a[6].response.output.unshift({ type: "reasoning", id: "rs", summary: [] });
+      });
+      return [s, await sse(s)];
+    }, true],
+    ["sse copy at another position", async () => {
+      const s = stream((a) => { for (const e of a) if (e.output_index === 0) e.output_index = 5; });
+      return [s, await sse(s)];
+    }, false],
+    ["sse copy at a string position", async () => {
+      const s = stream((a) => { for (const e of a) if (e.output_index === 0) e.output_index = "0"; });
+      return [s, await sse(s)];
+    }, false],
+    ["sse copy without stated positions", async () => {
+      const s = stream((a) => { for (const e of a) delete e.output_index; });
+      return [s, await sse(s)];
+    }, true],
+    // An empty output needs the delta and both closures of the single part.
+    ["sse empty output without deltas", async () => {
+      const s = stream((a) => (a.splice(2, 1), (a.at(-1).response.output = [])));
+      return [s, await sse(s)];
+    }, false],
+    ["sse empty output without text closure", async () => {
+      const s = stream((a) => (a.splice(3, 1), (a.at(-1).response.output = [])));
+      return [s, await sse(s)];
+    }, false],
+    ["sse empty output without part closure", async () => {
+      const s = stream((a) => (a.splice(4, 1), (a.at(-1).response.output = [])));
+      return [s, await sse(s)];
+    }, false],
+    ["sse copy without closures", async () => {
+      const s = stream((a) => a.splice(3, 2));
+      return [s, await sse(s)];
+    }, true],
+    // An empty output confirms only one streamed part, so a multipart reply keeps its bytes.
+    ["sse multipart empty output", async () => {
+      const s = twoPartStream((a) => (a.at(-1).response.output = []));
+      return [s, await sse(s)];
+    }, false],
+  ];
+  const wrong: string[] = [];
+  for (const [name, run, label] of cases) {
+    const [input, out] = await run();
+    if (label ? !labeled(out) : out !== input) wrong.push(name);
+  }
+  // Names any case whose label or bytes did not come out as expected.
+  expect(wrong).toEqual([]);
+});
+
 test("a conflicting identity or decision on a core closing event keeps the original bytes", async () => {
   for (const mutate of [
     (a: any[]) => (a[3].response_id = "other"),
