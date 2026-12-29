@@ -8,9 +8,9 @@ export const MCP_ACTION_TOKENS = [
   "mcp_resource_round_trip_v1",
 ] as const;
 
-export type McpActionToken = typeof MCP_ACTION_TOKENS[number];
+type McpActionToken = typeof MCP_ACTION_TOKENS[number];
 
-export function mcpActionToken(caseRecord: CaseRecord): McpActionToken | null {
+function mcpActionToken(caseRecord: CaseRecord): McpActionToken | null {
   const features = caseRecord.requirements.requiredHarnessFeatures;
   const tokens = features.filter((f) => MCP_ACTION_TOKENS.includes(f as McpActionToken));
   if (tokens.length !== 1) return null;

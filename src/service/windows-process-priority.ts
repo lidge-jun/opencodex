@@ -26,7 +26,7 @@ const defaults: ProcessPriorityDeps = {
   setPriority,
 };
 
-export type ProcessPriorityResult = "raised" | "skipped" | "failed";
+type ProcessPriorityResult = "raised" | "skipped" | "failed";
 
 export function raiseWindowsProxyPriority(deps: ProcessPriorityDeps = defaults): ProcessPriorityResult {
   if (deps.platform !== "win32" || deps.disabled()) return "skipped";

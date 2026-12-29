@@ -1,16 +1,16 @@
 /** Process-local invalidations. Connection limits, buffering, and timers belong to consumers. */
-export type AccountSelectionEvent = {
+type AccountSelectionEvent = {
   provider: string;
   kind: "oauth" | "api-key";
   revision: number;
 };
 
-export type OAuthAccountSelectionSnapshot = Readonly<{
+type OAuthAccountSelectionSnapshot = Readonly<{
   accountId: string;
   revision?: string;
 }>;
 
-export type OAuthAccountRoutingPolicyChange = Readonly<{
+type OAuthAccountRoutingPolicyChange = Readonly<{
   provider: string;
   before: OAuthAccountSelectionSnapshot;
   after: OAuthAccountSelectionSnapshot;

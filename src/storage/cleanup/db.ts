@@ -42,10 +42,6 @@ function newestVersionedDb(codexHome: string, pattern: RegExp): string | null {
   return best ? join(codexHome, best) : null;
 }
 
-function newestStateDb(codexHome: string): string | null {
-  return newestVersionedDb(codexHome, STATE_DB_FILE);
-}
-
 export interface RuntimeDbPaths {
   state: string | null;
   logs: string | null;

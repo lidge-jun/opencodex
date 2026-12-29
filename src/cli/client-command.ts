@@ -42,7 +42,7 @@ export const isClientCommandVerb = (verb: string | undefined): boolean => verb !
 
 const READ = { readTimeoutMs: 10_000 };
 
-export interface ClientRow {
+interface ClientRow {
   clientId: string;
   family: ClientFamily;
   unifiedState: UnifiedIntegrationState;

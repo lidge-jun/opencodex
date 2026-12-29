@@ -1,5 +1,5 @@
 /** A copy, or a refusal. A union rather than a nullable value, because null is copyable data. */
-export type PlainDataCopy<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
+type PlainDataCopy<T> = { readonly ok: true; readonly value: T } | { readonly ok: false };
 
 const REFUSED = Symbol("refused");
 

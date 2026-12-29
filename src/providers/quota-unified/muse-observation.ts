@@ -12,7 +12,7 @@ export const MUSE_OBSERVATION_SOURCE = "meta-muse:rate-limit-observation";
 const MUSE_CANONICAL_BASE_URL = "https://api.meta.ai/v1";
 const MAX_MUSE_RESET_DELAY_MS = 8 * 24 * 60 * 60_000;
 
-export interface MuseObservationLogRow {
+interface MuseObservationLogRow {
   provider?: string;
   accountLogLabel?: string;
   status?: number;

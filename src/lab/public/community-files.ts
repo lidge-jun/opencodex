@@ -6,7 +6,7 @@ const COMMUNITY_REVOCATION_FILE_RE = new RegExp(
   `^revocation-(${COMMUNITY_ID_FRAGMENT})\\.json$`,
 );
 
-export interface CommunityBundleFileIdentity {
+interface CommunityBundleFileIdentity {
   publisherKeyId: string;
   bundleId: string;
 }

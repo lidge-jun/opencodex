@@ -12,9 +12,9 @@ import {
 } from "./windows-file-permissions";
 import { resolveCurrentWindowsPrincipal, resolveCurrentWindowsPrincipalAsync } from "./windows-user-principal";
 
-export type WindowsAclVerificationState = "private" | "other" | "no-access" | "unknown" | "unavailable";
+type WindowsAclVerificationState = "private" | "other" | "no-access" | "unknown" | "unavailable";
 
-export interface WindowsAclCommandResult {
+interface WindowsAclCommandResult {
   readonly success: boolean;
   readonly timedOut: boolean;
   readonly stdout: string;
@@ -23,7 +23,7 @@ export interface WindowsAclCommandResult {
 /** Everyone, Authenticated Users and Users, whose grants the permission steps remove. */
 export const BROAD_SIDS = ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"] as const;
 
-export function windowsAclVerificationError(retryable: boolean): NodeJS.ErrnoException & { aclVerificationRetryable: boolean } {
+function windowsAclVerificationError(retryable: boolean): NodeJS.ErrnoException & { aclVerificationRetryable: boolean } {
   return Object.assign(new Error("ACL hardening failed (EACLVERIFY) — the resulting permissions could not be verified"),
     { code: "EACLVERIFY", aclVerificationRetryable: retryable });
 }

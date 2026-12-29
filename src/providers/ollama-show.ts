@@ -23,14 +23,14 @@ const SHOW_MAX_CONCURRENCY = 4;
 /** A discovered context window must be a plausible positive integer, not arbitrary data. */
 const SHOW_MAX_CONTEXT_LENGTH = 16 * 1024 * 1024;
 
-export interface OllamaShowMetadata {
+interface OllamaShowMetadata {
   /** Trained context length reported by the model's own architecture metadata. */
   contextWindow?: number;
   /** Native vision capability reported by Ollama (`capabilities` includes "vision"). */
   nativeVision?: boolean;
 }
 
-export interface OllamaShowEnrichmentResult {
+interface OllamaShowEnrichmentResult {
   metadata: Map<string, OllamaShowMetadata>;
   /** /api/show requests issued (bounded by the request cap and the roster). */
   showRequests: number;
@@ -38,7 +38,7 @@ export interface OllamaShowEnrichmentResult {
   deadlineHit: boolean;
 }
 
-export interface OllamaShowEnrichmentOptions {
+interface OllamaShowEnrichmentOptions {
   /** The already-materialized captured discovery headers (credential + configured precedence). */
   headers: Record<string, string>;
   /** The discovery request URL actually captured for this provider (same origin is used). */

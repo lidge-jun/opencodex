@@ -26,6 +26,56 @@ import {
 
 const EMPTY_ACTIVE: ClientDeliveryLiveSnapshot[] = [];
 
+function useServerTimeZone(apiBase: string) {
+  const [serverTimeZone, setServerTimeZone] = useState<string | undefined>();
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    fetch(`${apiBase}/api/settings`, { signal: controller.signal })
+      .then(res => (res.ok ? res.json() as Promise<{ timeZone?: unknown }> : null))
+      .then(body => {
+        if (cancelled || !body) return;
+        if (typeof body.timeZone === "string" && body.timeZone.trim()) {
+          setServerTimeZone(body.timeZone.trim());
+        }
+      })
+      .catch(() => {
+        // Offline or older proxy without timeZone keeps browser-local formatting.
+      });
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [apiBase]);
+
+  return serverTimeZone;
+}
+
+function useConversationFilters(rawFilters: LogFilterState, conversationQuery: string) {
+  const [convHashState, setConvHashState] = useState<{ query: string; hashes?: string[] }>({ query: "" });
+
+  useEffect(() => {
+    if (!conversationQuery) return;
+    let cancelled = false;
+    void hashLogConversationQuery(conversationQuery).then(hashes => {
+      if (!cancelled) {
+        setConvHashState(prev =>
+          prev.query === conversationQuery && prev.hashes?.join(" ") === hashes.join(" ")
+            ? prev
+            : { query: conversationQuery, hashes });
+      }
+    });
+    return () => { cancelled = true; };
+  }, [conversationQuery]);
+
+  return useMemo<LogFilterState>(() => ({
+    ...rawFilters,
+    conversationQueryHash: conversationQuery && convHashState.query === conversationQuery
+      ? convHashState.hashes
+      : undefined,
+  }), [rawFilters, conversationQuery, convHashState]);
+}
+
 export function useLogsFeed(apiBase: string) {
   const [rawFilters, setRawFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
   const rawFiltersRef = useRef<LogFilterState>(rawFilters);
@@ -38,7 +88,6 @@ export function useLogsFeed(apiBase: string) {
   const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>(EMPTY_ACTIVE);
   const [liveDetail, setLiveDetail] = useState<ClientDeliveryLiveSnapshot | null>(null);
   const [filterClockNow, setFilterClockNow] = useState(() => Date.now());
-  const [convHashState, setConvHashState] = useState<{ query: string; hashes?: string[] }>({ query: "" });
   if (prevResourceKey !== resourceKey) {
     setPrevResourceKey(resourceKey);
     setActiveRequests(EMPTY_ACTIVE);
@@ -53,7 +102,6 @@ export function useLogsFeed(apiBase: string) {
   const logRetryRef = useRef<{ key: string; failures: number; nextAttemptAt: number; error: unknown }>(
     { key: resourceKey, failures: 0, nextAttemptAt: 0, error: null },
   );
-  const [serverTimeZone, setServerTimeZone] = useState<string | undefined>();
   const [tab, setTab] = useState<LogsTab>(readTabFromHash);
   const [debugMounted, setDebugMounted] = useState(() => readTabFromHash() === "debug");
 
@@ -81,25 +129,7 @@ export function useLogsFeed(apiBase: string) {
     readFilterClockNowRef.current = readFilterClockNow;
   }, [readFilterClockNow]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    let cancelled = false;
-    fetch(`${apiBase}/api/settings`, { signal: controller.signal })
-      .then(res => (res.ok ? res.json() as Promise<{ timeZone?: unknown }> : null))
-      .then(body => {
-        if (cancelled || !body) return;
-        if (typeof body.timeZone === "string" && body.timeZone.trim()) {
-          setServerTimeZone(body.timeZone.trim());
-        }
-      })
-      .catch(() => {
-        // Offline or older proxy without timeZone keeps browser-local formatting.
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [apiBase]);
+  const serverTimeZone = useServerTimeZone(apiBase);
 
   useEffect(() => {
     const onHash = () => {
@@ -136,20 +166,6 @@ export function useLogsFeed(apiBase: string) {
     return () => window.clearTimeout(resample);
   }, [resourceKey]);
 
-  useEffect(() => {
-    if (!conversationQuery) return;
-    let cancelled = false;
-    void hashLogConversationQuery(conversationQuery).then(hashes => {
-      if (!cancelled) {
-        setConvHashState(prev =>
-          prev.query === conversationQuery && prev.hashes?.join(" ") === hashes.join(" ")
-            ? prev
-            : { query: conversationQuery, hashes });
-      }
-    });
-    return () => { cancelled = true; };
-  }, [conversationQuery]);
-
   const setFilters = useCallback((next: LogFilterState | ((prev: LogFilterState) => LogFilterState)) => {
     const prev = rawFiltersRef.current;
     const resolved = typeof next === "function" ? next(prev) : next;
@@ -162,12 +178,7 @@ export function useLogsFeed(apiBase: string) {
     }
   }, [readFilterClockNow]);
 
-  const filters = useMemo<LogFilterState>(() => ({
-    ...rawFilters,
-    conversationQueryHash: conversationQuery && convHashState.query === conversationQuery
-      ? convHashState.hashes
-      : undefined,
-  }), [rawFilters, conversationQuery, convHashState]);
+  const filters = useConversationFilters(rawFilters, conversationQuery);
 
   const loadLogs = useCallback(async (signal: AbortSignal): Promise<LogEntry[]> => {
     const clock = filterClockRef.current;

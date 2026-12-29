@@ -20,7 +20,7 @@ export const FAILURE_DETAIL_CODES = [
 
 export type FailureDetailCode = typeof FAILURE_DETAIL_CODES[number];
 
-export const FAILURE_DETAIL_PROVIDER_TYPES = [
+const FAILURE_DETAIL_PROVIDER_TYPES = [
   "invalid_request_error", "authentication_error", "permission_error", "not_found_error",
   "rate_limit_error", "api_error", "overloaded_error", "request_too_large",
   "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND", "ALREADY_EXISTS",
@@ -28,17 +28,17 @@ export const FAILURE_DETAIL_PROVIDER_TYPES = [
   "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS", "UNAUTHENTICATED",
 ] as const;
 
-export type FailureDetailProviderType = typeof FAILURE_DETAIL_PROVIDER_TYPES[number];
+type FailureDetailProviderType = typeof FAILURE_DETAIL_PROVIDER_TYPES[number];
 
 /** Gemini/Vertex candidate finishReason values (the published FinishReason enum) a provider_error may name. */
-export const FAILURE_DETAIL_FINISH_REASONS = [
+const FAILURE_DETAIL_FINISH_REASONS = [
   "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY", "RECITATION", "LANGUAGE", "OTHER", "BLOCKLIST",
   "PROHIBITED_CONTENT", "SPII", "MALFORMED_FUNCTION_CALL", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT",
   "IMAGE_RECITATION", "IMAGE_OTHER", "NO_IMAGE", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS",
   "MALFORMED_RESPONSE", "MISSING_THOUGHT_SIGNATURE",
 ] as const;
 
-export type FailureDetailFinishReason = typeof FAILURE_DETAIL_FINISH_REASONS[number];
+type FailureDetailFinishReason = typeof FAILURE_DETAIL_FINISH_REASONS[number];
 
 export interface FailureDetail {
   code: FailureDetailCode;
@@ -87,7 +87,7 @@ export function boundedFailureDetail(value: unknown): FailureDetail | undefined 
 }
 
 /** The closed facts an adapter can state about a provider failure it parsed off the wire. */
-export interface ProviderFailureFacts {
+interface ProviderFailureFacts {
   type?: FailureDetailProviderType;
   finishReason?: FailureDetailFinishReason;
 }

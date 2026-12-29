@@ -34,7 +34,7 @@ function capIoTimeout(remainingMs: number): number {
 }
 
 /** Fixed sanitized CLI status vocabulary. */
-export type CliReadinessStatus = "ready" | "pending" | "failed" | "unreachable";
+type CliReadinessStatus = "ready" | "pending" | "failed" | "unreachable";
 
 export interface ReadyArgs {
   json: boolean;
@@ -42,7 +42,7 @@ export interface ReadyArgs {
   timeoutSeconds: number;
 }
 
-export type ReadyParseResult =
+type ReadyParseResult =
   | { ok: true; args: ReadyArgs }
   | { ok: false; code: 64 };
 

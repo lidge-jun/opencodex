@@ -89,7 +89,7 @@ export type LinkStatusPayload = Omit<LinkStatusDto, "links"> & {
   links: Array<Omit<LinkStatusDto["links"][number], "child" | "ws"> & { child?: LinkChildOpsView; ws?: LinkWsView }>;
 };
 
-export interface LinkIssuePayload {
+interface LinkIssuePayload {
   linkId: string;
   apiKeyId: string;
   key: string;

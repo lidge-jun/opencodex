@@ -23,7 +23,7 @@ function observedIdentity(providerName: string, entryId: string, fingerprint: st
   return fingerprint ? generation.token : undefined;
 }
 
-export function cacheAffinityIdentity(provider: OcxProviderConfig): string | undefined {
+function cacheAffinityIdentity(provider: OcxProviderConfig): string | undefined {
   const selection = provider._apiKeyAttempt;
   if (!selection?.entryId || !selection.reference || !provider.apiKey) return undefined;
   return createHmac("sha256", fingerprintKey).update(JSON.stringify([
