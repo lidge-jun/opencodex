@@ -46,7 +46,7 @@ describe("PR gates caller (#7654)", () => {
   });
 
   test("calls each gate as a local reusable workflow from the caller's own commit", () => {
-    expect(Object.keys(caller.jobs ?? {})).toEqual(["ci-labels", "stop-ci", "enforce"]);
+    expect(Object.keys(caller.jobs ?? {})).toEqual(["ci-labels", "stop-ci", "enforce", "bloat-review"]);
     for (const [job, file] of Object.entries(CALLEES)) {
       const spec = caller.jobs![job]!;
       // ./ resolves from the caller's commit, which for pull_request_target and status is the
@@ -176,4 +176,21 @@ describe("PR gate callees (#7654)", () => {
     const gate = read("enforce-pr-target.yml").jobs!["enforce-target"]!;
     expect(gate.concurrency).toEqual({ group: "pr-gate-comment-${{ github.event.pull_request.number || needs.resolve-pr.outputs.pull-number }}", "cancel-in-progress": false });
   });
+});
+
+test("the change budget advisory only reads PR data and runs pinned trusted scripts", () => {
+  const job = read("pr-gates.yml").jobs!["bloat-review"]!;
+  const starts = (event_name: string, action: string) => holds(job.if!, { event_name, event: { action } });
+  expect(["opened", "synchronize", "reopened", "ready_for_review"].every(action => starts("pull_request_target", action))).toBe(true);
+  expect([starts("status", "opened"), starts("pull_request_target", "closed")]).toEqual([false, false]);
+  expect(job.permissions).toEqual({ contents: "read", "pull-requests": "read" });
+  const steps = job.steps as { uses: string; with: Record<string, string | boolean>; run?: string }[];
+  expect(steps.map(step => step.uses)).toEqual([
+    "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0",
+    "actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3",
+  ]);
+  expect(steps[0].with).toEqual({ ref: "${{ github.event.repository.default_branch }}", "persist-credentials": false, "sparse-checkout": ".github/scripts" });
+  expect(steps.every(step => step.run === undefined)).toBe(true);
+  expect(steps[1].with.script).toContain("pr-bloat-triggers.cjs");
+  expect(steps[1].with.script).not.toContain("${{");
 });

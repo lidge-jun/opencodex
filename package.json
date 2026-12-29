@@ -99,6 +99,7 @@
     "structure:check": "bun scripts/structure-ssot.ts",
     "check:arch": "bun scripts/check-arch.ts",
     "check:test-roster": "bun scripts/check-test-roster.ts",
+    "check:baseline-tamper": "bun scripts/check-baseline-tamper.ts",
     "check:i18n": "bun scripts/check-i18n.ts",
     "check:state-registry": "bun scripts/check-state-registry.ts",
     "ratchet:update": "bun scripts/file-size-ratchet.ts --update",
