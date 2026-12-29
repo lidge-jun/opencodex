@@ -80,7 +80,10 @@ See `tests/clients/client-catalog-adjustment.test.ts`.
 
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
 GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
-both sync and client compatibility checks. Accepting `persistent` in the supported set does not
+both sync and client compatibility checks. Catalog writers take the newer of the observed CLI
+version and a conventional macOS ChatGPT or Codex app bundle (`codex-package.json`) when
+`OPENCODEX_HOME` is unset, so a configured CLI older than 0.177 does not delete Persistent from
+the catalog the desktop app loads. Alternate homes keep the observed version only. Accepting `persistent` in the supported set does not
 add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
 listing no efforts keeps client compatibility `unverified`. Known levels are then written unchanged.

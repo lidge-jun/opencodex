@@ -44,9 +44,11 @@ import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, 
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
+import { macCodexAppBundles } from "../mac-app-bundle";
 import {
   codexVersionSupportsCustomEfforts,
   codexVersionSupportsPersistent,
+  compareCodexVersions,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -421,6 +423,38 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
   return efforts;
 }
 
+/** Newer of two Codex versions. A null side does not outrank a known version. */
+export function preferNewerCodexVersion(observed: string | null, other: string | null): string | null {
+  return compareCodexVersions(other, observed) > 0 ? other : observed;
+}
+
+function desktopCodexPackageVersion(): string | null {
+  if (process.platform !== "darwin") return null;
+  for (const bundle of macCodexAppBundles({})) {
+    const path = bundle + "/Contents/Resources/codex-cli/codex-package.json";
+    try {
+      if (!existsSync(path)) continue;
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as { version?: unknown };
+      if (typeof parsed.version === "string" && parsed.version.trim()) return parsed.version.trim();
+    } catch {
+      // An unreadable desktop bundle is not a version observation.
+    }
+  }
+  return null;
+}
+
+/**
+ * Version catalog writers use before deleting Persistent.
+ * A configured CLI can be older than the desktop app that loads the same catalog file.
+ * Alternate homes set OPENCODEX_HOME and keep the observed version, so fixtures stay isolated.
+ */
+export function versionForPersistentCatalogClamp(
+  observed: string | null,
+  desktopVersion: string | null = process.env.OPENCODEX_HOME ? null : desktopCodexPackageVersion(),
+): string | null {
+  return preferNewerCodexVersion(observed, desktopVersion);
+}
+
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
   const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
   return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
@@ -628,13 +662,20 @@ export function clampCatalogModelsToObservedCodexSupport(
 
 export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: BundledCatalogDeps = {}): RawEntry[] {
   const observation = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
-  const supported = codexSupportedReasoningEfforts(observation);
+  const fixture = Boolean(deps.commandCandidates || deps.execFileSync || deps.execFile || deps.configDir);
+  const persistentVersion = fixture
+    ? (observation.observedVersion ?? null)
+    : versionForPersistentCatalogClamp(observation.observedVersion ?? null);
+  const supported = supportedCodexReasoningEffortsFromObservedCatalog(
+    observation.observedCatalog ?? null,
+    persistentVersion,
+  );
   if (!supported) {
     if (!deps.commandCandidates) persistEffortClamp(null, { configDir: deps.configDir });
-    clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
+    clampCatalogModelsToObservedCodexSupport(models, null, persistentVersion);
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, persistentVersion);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

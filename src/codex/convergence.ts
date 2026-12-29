@@ -76,6 +76,7 @@ import {
 import {
   clampCatalogModelsToObservedCodexSupport,
   supportedCodexReasoningEffortsFromObservedCatalog,
+  versionForPersistentCatalogClamp,
 } from "./catalog/effort";
 import { suppressedSyntheticMaxCatalogSlugs } from "./catalog/model-hints";
 import { codexRuntimeStatePath, peekCodexRuntimeProcessCache } from "./runtime";
@@ -431,12 +432,15 @@ function prepareCatalog(
     },
   });
   applyNativeRosterMetadata(mergedModels, modelEntitlements, accountTargets, openaiContextCap, catalogModels);
+  const persistentVersion = versionForPersistentCatalogClamp(
+    source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
+  );
   clampCatalogModelsToObservedCodexSupport(
     mergedModels,
     source.runtimeSupport.kind === "available"
-      ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, source.runtimeSupport.version)
+      ? supportedCodexReasoningEffortsFromObservedCatalog(source.runtimeSupport.catalog, persistentVersion)
       : null,
-    source.runtimeSupport.kind === "available" ? source.runtimeSupport.version : null,
+    persistentVersion,
   );
   finalizeAutoReviewModelOverride(mergedModels, catalogModels, config);
   advanceNativeInheritanceTemplate(catalog, mergedModels, shouldUpgradeToUpstreamEntry);
