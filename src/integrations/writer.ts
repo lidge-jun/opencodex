@@ -32,8 +32,8 @@ import {
 import {
   protectedContributionFingerprint,
   fragmentFingerprintsOf,
-  overwrittenPaths,
   refreshablePathsOf,
+  replacedPaths,
   semanticProtectedContributionFingerprint,
 } from "./ownership-policy";
 import { AmbiguousSelectorError, createdContainerPaths, mergeContribution, parseSegment, removeFragments } from "./merge";
@@ -492,25 +492,11 @@ function applyOrRefreshIntegration(
       const retainedRow = sourceRoot && parseSegment(sourceRoot).kind === "select" ? sourceRoot : null;
       const priorCreated = record?.createdContainers ?? [];
       const prunable = new Set(priorCreated.filter(path => path !== retainedRow));
-      const taken = !record ? [] : classified.state === "conflict" ? overwrittenPaths(record, parsed, contribution) : record.fragmentPaths;
-      const base = classified.state === "stale" && record
-        ? removeFragments(parsed, taken, prunable).doc
-        : classified.state === "conflict" && record
-          /*
-           * A forced overwrite of a `foreign-edit` conflict drops what the previous
-           * record owned for the same reason a stale refresh does: the replacement
-           * record covers the paths we are about to write, so a path the old record
-           * owned and the new one does not would be stranded forever, unremovable by
-           * any later disable.
-           *
-           * With NO record -- an `unowned-key` conflict -- there is nothing to drop and
-           * the merge runs against the user's document directly. That is correct:
-           * createdContainerPaths then attributes every container they already had to
-           * them, so a later disable removes our leaves and leaves their structure
-           * standing.
-           */
-          ? removeFragments(parsed, taken, prunable).doc
-          : parsed;
+      // A forced overwrite of an edited block drops what the previous record owned, like a stale refresh.
+      // With no record (an `unowned-key` conflict) nothing is dropped, so a later disable removes our
+      // leaves and leaves the containers the user already had standing.
+      const taken = replacedPaths(record, classified.state, parsed, contribution);
+      const base = removeFragments(parsed, taken, prunable).doc;
       // Computed against the document as it stands BEFORE the merge: afterwards
       // every container exists and "did we create this?" is unanswerable.
       created = createdContainerPaths(base, contribution);

@@ -109,9 +109,10 @@ export function unchangedPaths(record: OwnershipRecord, document: unknown): read
   }
 }
 
-/** The recorded paths an overwrite takes out of the document. A setting the user changed stays, unless "next" replaces it. */
-export function overwrittenPaths(record: OwnershipRecord, document: unknown, next: ManagedContribution): readonly (readonly string[])[] {
-  if (record.fragmentFingerprints === undefined) return record.fragmentPaths;
+/** The recorded paths an apply takes out of the document first. In a conflict, a setting the user changed stays, unless "next" replaces it. */
+export function replacedPaths(record: OwnershipRecord | null, state: string, document: unknown, next: ManagedContribution): readonly (readonly string[])[] {
+  if (!record || (state !== "stale" && state !== "conflict")) return [];
+  if (state === "stale" || record.fragmentFingerprints === undefined) return record.fragmentPaths;
   const taken = new Set([...next.fragments.map(({ path }) => path), ...ownedRemainder(record, document)?.fragmentPaths ?? []]
     .map(path => path.join("\u0000")));
   return record.fragmentPaths.filter(path => taken.has(path.join("\u0000")));
