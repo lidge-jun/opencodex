@@ -76,6 +76,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (!preserveStage || !owner?.rollback || uncertain || cleanupPending || ownerRegistrationPending || owner.child) return false;
     try {
       if (!await owner.rollback()) return false;
+      owner.rollback = undefined;
       preserveStage = false;
       return true;
     } catch { return false; }
@@ -327,6 +328,16 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       }
       const authority = owner.authority;
       const publication = owner;
+      const verifyRestoration = async () => {
+        await authority.verify();
+        const previous = await inspect();
+        if (previous.installContentDigest !== first.installContentDigest || previous.packageVersion !== first.packageVersion
+          || !sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) return false;
+        authority.verifyIdentitySync();
+        if (!windowsCodexCliSelectionMatches(first, inspection())) return false;
+        installedVersion = previous.packageVersion;
+        return true;
+      };
       publication.rollback = async () => {
         await authority.verify();
         const current = await observeWindowsInstall(evidence.prefix);
@@ -340,14 +351,10 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         publication.rollback = undefined;
         authority.releaseVersionImage();
         if (!swap.rollback()) return false;
-        await authority.verify();
-        const previous = await inspect();
-        if (previous.installContentDigest !== first.installContentDigest || previous.packageVersion !== first.packageVersion
-          || !sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) return false;
-        authority.verifyIdentitySync();
-        if (!windowsCodexCliSelectionMatches(first, inspection())) return false;
-        installedVersion = previous.packageVersion;
-        return true;
+        // Only a completely reversed move set can reach this phase. A transient
+        // verifier failure must never replay the moves or discard their proof.
+        publication.rollback = verifyRestoration;
+        return verifyRestoration();
       };
     }
     const observed = await observeWindowsInstall(evidence.prefix);

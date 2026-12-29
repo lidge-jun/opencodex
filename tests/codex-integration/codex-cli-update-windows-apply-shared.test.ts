@@ -37,7 +37,7 @@ native("Desktop keeps all selection pins until a late version child is recovered
   const paths = spyOn(folders, "windowsDesktopNpmRoots").mockReturnValue({ prefix: f.prefix, nodeDir: env.PATH });
   const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
   let installs = 0, probes = 0, waits = 0, terminal = false, deferredScans = 0;
-  let finalPins: boolean[] = [];
+  let finalPins: boolean[] = [], restorationReads = 0;
   // The temp fixture already maps its ancestry. Preserve that implementation.
   const aclCheck = spyOn(acl, "verifyWindowsEntriesAclAsync");
   const verify = aclCheck.getMockImplementation();
@@ -72,6 +72,10 @@ native("Desktop keeps all selection pins until a late version child is recovered
     liveFixtureRoots.add(f.root);
     const pending = await withWindowsDesktopSelection(inspectionDeps => applyCodexCliUpdate(plan!.planId!, {
       ...f.deps, inspectionDeps,
+      inspect: async input => {
+        if (terminal && deferredScans === 2 && ++restorationReads === 1) throw new Error("fixture_read_interrupted");
+        return inspectCodexCliInstall(input);
+      },
       scanProcesses: () => terminal && ++deferredScans === 1 ? { kind: "unavailable" } : f.deps.scanProcesses(),
       commitWindow: createWorkerCommitWindow({ gate, fence, owner: allocateCodexCliUpdateGateOwner(gate) }),
       install: async command => {
@@ -108,10 +112,16 @@ native("Desktop keeps all selection pins until a late version child is recovered
         expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
         expect(JSON.parse(readFileSync(join(f.prefix, mainRoot, "package.json"), "utf8")).version).toBe("1.1.0");
       }
+      if (restorationReads === 1) {
+        expect(recovered).toBe(0);
+        expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
+        expect(JSON.parse(readFileSync(join(f.prefix, mainRoot, "package.json"), "utf8")).version).toBe("1.0.0");
+      }
       if (!recovered) await Bun.sleep(50);
     }
     if (recovered) liveFixtureRoots.delete(f.root);
     expect(deferredScans).toBe(2);
+    expect(restorationReads).toBeGreaterThanOrEqual(2);
     expect(finalPins).toEqual(names.map(() => true));
     expect([recovered, await recoverWindowsCodexCliInstallations(), installs, probes, waits]).toEqual([1, 0, 1, 1, 2]);
     expect(Atomics.load(new Int32Array(gate), 0)).toBe(0);
