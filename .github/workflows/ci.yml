@@ -492,9 +492,8 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    # Four workers finish far earlier. The limit is for the hosted fallback, which runs one worker: five
-    # serial shards took 13 to 19 minutes each, so two need up to 50. A cancelled shard is neither a pass
-    # nor a fail.
+    # A hosted PR shard exceeded 60 minutes with one worker. Use two for that lane only.
+    # Keep hosted dispatches serial so test-durations.ts can time individual files.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -535,7 +534,7 @@ jobs:
           TEST_SHARD: ${{ matrix.shard }}/2
           BUN_TEST_SHARD_LIMIT_SECONDS: '3420' # the job limit minus setup and three minutes
           # Only the self-hosted pool has the cores for four workers. 48 files keep twelve per worker.
-          BUN_TEST_PARALLEL: ${{ runner.environment == 'self-hosted' && '4' || '' }}
+          BUN_TEST_PARALLEL: ${{ runner.environment == 'self-hosted' && '4' || runner.environment == 'github-hosted' && github.event_name == 'pull_request' && '2' || '' }}
           BUN_TEST_BATCH_SIZE: ${{ runner.environment == 'self-hosted' && '48' || '12' }}
           BUN_TEST_BATCH_TIMEOUT_SECONDS: ${{ runner.environment == 'self-hosted' && '240' || '120' }}
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
