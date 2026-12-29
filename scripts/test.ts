@@ -474,6 +474,9 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Keep its real listener lifecycle in a fresh process on every platform.
   "codex-integration/active-registry-admission.test.ts",
   "update/update-stop-first.test.ts",
+  // Run 52532504347 hit 120 s twice even with the entry file in its own process.
+  "update/update-orchestrated-entry.test.ts",
+  "update/update-orchestrated-parent.test.ts",
   // Keep upstream's two real-proxy rollback files separate even without timing data.
   "update/update-rollback-launcher.test.ts",
   "update/update-rollback-launcher-prepare.test.ts",
@@ -604,6 +607,7 @@ export function resolveBunTestPlan(
       // The update cases have long per-test deadlines. Keep their former local suite budget
       // without extending the separate hosted batch deadline.
       timeoutMs: file.startsWith("update/update-plain-downgrade") || file.startsWith("update/update-rollback-launcher")
+        || file === "update/update-orchestrated-entry.test.ts" || file === "update/update-orchestrated-parent.test.ts"
         ? DEFAULT_MAIN_TIMEOUT_MS : serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
     })),
   ];
