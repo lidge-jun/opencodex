@@ -87,7 +87,6 @@ function running(extra: Json = {}): OcxConfig {
   return live;
 }
 
-/** Every file under the temporary homes with its content. */
 function files(): Json {
   const found: Json = {};
   const walk = (folder: string) => {
@@ -112,7 +111,6 @@ async function send(live: OcxConfig, method: string, path: string, body?: Json |
 
 const link = { id: "lnk_0123456789abcdef", alias: "child", direction: "client-initiated" as const, hostKeyFingerprint: null, tunnelPort: 19200, apiKeyId: "key", createdAt: "2026-11-07T00:00:00.000Z" };
 
-/** A body that arrives only after the file was replaced. */
 const lateBody = (body: Json): ReadableStream => new ReadableStream({ async pull(controller) {
   await Promise.resolve();
   writeNewer();
@@ -302,7 +300,6 @@ describe("a file that turns newer after the request started", () => {
   });
 
   describe("undoing a keychain move of two rows with one id", () => {
-    /** Two rows share `custom/a`, between rows with entries of their own. `onWrite` runs after each write, and the file turns newer with the last. */
     const move = (onWrite: (stored: Map<string, string>, value: string) => void, broken: (stored: Map<string, string>, account: string, value?: string) => boolean = () => false) => {
       const live = running({ providers: { ...getDefaultConfig().providers, custom: {
         adapter: "openai-chat", baseUrl: "https://custom.example.test/v1", apiKey: "other",
@@ -327,14 +324,12 @@ describe("a file that turns newer after the request started", () => {
     test("keeps what another home stored later, also when it equals the first row's key", () => {
       for (const later of ["first", "from-another-home"]) {
         expect(move((stored, value) => { if (value === "last") stored.set("custom/a", later); })).toEqual({ result: "CONFIG_NEWER_VERSION", stored: { "custom/a": later, "custom/b": "original-b" } });
-        // Stored before this move could read its own key back.
         const early = move((stored, value) => { if (value === "second") stored.set("custom/a", later); });
         expect([early.result, early.stored]).toEqual([expect.objectContaining({ ok: false, status: 503 }), { "custom/a": later, "custom/b": "original-b" }]);
       }
     });
 
     test("stops at an entry it cannot restore, and still restores the others", () => {
-      // Putting back "first" fails, and by the next step another home has stored that same key.
       let failed = false;
       const { result, stored } = move(() => {}, (entries, account, value) => {
         if (failed || account !== "custom/a" || value !== "first" || entries.get(account) !== "second") return false;

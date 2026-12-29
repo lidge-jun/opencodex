@@ -386,8 +386,6 @@ describe("remote hub client boundary", () => {
   });
 
   test("the catalog fetch is unconditional and still bounded", async () => {
-    // /v1/catalog emits no validator (Phase 1, D2), so the client sends no If-None-Match and
-    // has no 304 branch to keep correct. The size bound is unaffected by that change.
     let sentConditional: string | null = null;
     const fresh = await downloadClientCatalog("https://hub.example.test", "ocx_data_test", {
       fetchImpl: async (_input, init) => {
@@ -753,9 +751,6 @@ describe("connect transaction and offline disconnect", () => {
       expect(run.parsed.beforeDisconnect).toMatchObject({ kind: "connected", value: { apiKeyId: "issued-id" } });
       expect(run.parsed.artifacts).toEqual({ token: true, catalog: true, credentialZeroed: true });
       expect(run.parsed.disconnected).toMatchObject({ apiKeyId: "issued-id", tokenRemoved: true, catalogRemoved: true });
-      // The cached hub state goes with the connection (#4236). It is owner-stamped, so a reader
-      // would reject it anyway — but leaving it behind means `hub-state.json` keeps naming the
-      // former hub's providers and logins on a machine connected to nothing.
       expect(run.parsed.hubStateCacheBefore).toBe(true);
       expect(run.parsed.hubStateCacheAfter).toBe(false);
       expect(run.parsed.after).toEqual({ kind: "disconnected" });
@@ -791,10 +786,6 @@ describe("connect transaction and offline disconnect", () => {
   }, SPAWN_BUDGET_MS);
 
   test("disconnect puts back the catalog the user had before connecting", () => {
-    // Connect overwrites whatever catalog is already on disk. Disconnect used to delete the
-    // remote one and report that native Codex state was restored, which left a user who had
-    // their own catalog with no catalog at all — the one artifact a rollback cannot
-    // reconstruct from anywhere else.
     const run = runTransactionScenario("prior-catalog");
     try {
       expect(run.status).toBe(0);

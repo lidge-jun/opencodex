@@ -874,7 +874,6 @@ describe("resolved static model policy parity", () => {
     const map = policy.provider.modelReasoningEffortMap;
     expect(map).not.toHaveProperty(MODEL);
     expect(map?.["VENDOR/Model-A"]).toEqual({ low: "registry-low", xhigh: "custom" });
-    // The folded runtime lookup must resolve the operator row, not a registry-spelled shadow.
     expect(modelRecordValue(map, MODEL)).toEqual({ low: "registry-low", xhigh: "custom" });
   });
 

@@ -19,14 +19,7 @@ import { SettingsRow } from "./v2-proxy/settings-layout";
 
 const PREVIEW_DIALOG_SELECTOR = "dialog.telemetry-preview-overlay";
 
-/**
- * Proxy details row and preview dialog for anonymous daily usage telemetry.
- *
- * On a Remote Link Child (`readOnly`) telemetry belongs to the Home proxy, and `/api/telemetry`
- * is not a link-readable path, so the row shows only the "managed on the Home" hint and fetches
- * nothing.
- */
-export function TelemetrySettingsPanel({
+function TelemetrySettingsPanel({
   apiBase,
   readOnly = false,
 }: {

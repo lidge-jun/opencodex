@@ -157,8 +157,6 @@ test("an allowed dictation key reaches its own capability error instead", async 
   const cfg = config({ allowedModels: [TRANSCRIPTION_MODEL] });
   const resolved = await resolveDictationSocket(client(cfg), cfg, logContext(), lease());
   expect(resolved).toBeInstanceOf(Response);
-  // Streaming dictation needs a ChatGPT account; the point is that the scope is
-  // no longer what stops it.
   expect((resolved as Response).status).toBe(400);
 });
 

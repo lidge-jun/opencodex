@@ -1,26 +1,3 @@
-/**
- * prompt-lock.ts — advisory cross-process lock for prompt-layer mutations.
- *
- * An in-process mutex only serialises browser tabs behind one service. A CLI
- * invocation, a second service, or a stale process can all reach the same
- * files, so the lock lives on disk.
- *
- * STALE TAKEOVER IS A RENAME, NOT AN UNLINK. Naive breaking is racy: A judges
- * the lock stale, B removes it and acquires its own, then A unlinks *B's live
- * lock* and both proceed. Unlinking a path you did not verify is the bug. Here
- * the contender renames the observed stale lock to a token-quarantined name —
- * a serialized operation under a short, unique per-process reservation. The
- * reservation covers observation through creation: rename alone cannot stop
- * an old observation from moving a successor's live lock.
- *
- * RELEASE ONLY DELETES A LOCK WHOSE TOKEN IS STILL OURS. A mismatch means we
- * were superseded, and deleting it would hand the critical section to two
- * writers at once.
- *
- * This does NOT cover Codex, which knows nothing about our lock. That residual
- * is handled by the per-target byte checks in the write path, and the rename
- * window itself is documented as irreducible from user space.
- */
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { checkEntry, guarded, type Entry } from "./prompt-lock-evidence";
@@ -148,10 +125,6 @@ function acquireReserved(path: string, token: string, deps: OwnerDeps & LockDeps
   return { ok: true, handle: { path, token } };
 }
 
-/**
- * Release. Deletes nothing unless the on-disk token is still ours; returns false
- * when we were superseded, which the caller surfaces as `write_superseded`.
- */
 export function release(handle: LockHandle): boolean {
   try {
     const deps = ownerDefaults;

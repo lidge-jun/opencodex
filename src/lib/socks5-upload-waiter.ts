@@ -1,12 +1,6 @@
 type Answered = { kind: "answered" };
 type Interruption = { value: Answered } | { error: unknown };
 
-/**
- * One head observer and abort listener for a serial upload, not one Promise.race
- * reaction per chunk. Only the current read/drain resolver is retained; clearing it
- * lets completed read results go before a slow peer answers. The response owner
- * still reports head failures, while cancellation keeps the caller's exact reason.
- */
 export function createUploadWaiter(head: Promise<unknown>, signal: AbortSignal) {
   let interruption: Interruption | undefined;
   let pending: {

@@ -973,9 +973,6 @@ describe("seams the runtime cannot defend", () => {
   });
 
   test("the loopback listener binds 127.0.0.1 explicitly", () => {
-    // The connection-refused test above is the real oracle, but it degrades to a warning on a
-    // host with no external IPv4 — and on that host the 0.0.0.0 ablation would pass. This
-    // holds everywhere.
     expect(serverSource).toMatch(/port: loopbackListenerPort,\s*\n\s*hostname: "127\.0\.0\.1",/);
   });
 
@@ -1138,8 +1135,6 @@ describe("loopback companion listener", () => {
         const response = await fetch(`http://127.0.0.1:${port}${path}`);
         expect({ path, status: response.status }).toEqual({ path, status: 404 });
       }
-      // The inference wires the hub's own clients speak ARE served (#4236); malformed bodies,
-      // so a non-404 proves admission rather than an upstream call.
       for (const path of ["/v1/messages", "/v1/chat/completions"]) {
         const response = await fetch(`http://127.0.0.1:${port}${path}`, {
           method: "POST",
@@ -1162,7 +1157,6 @@ describe("loopback companion listener", () => {
     const port = await freePort();
     saveConfig(companionConfig("127.0.0.1"));
     expect(() => startServer(port)).toThrow(/a port-less listener binds 127\.0\.0\.1/);
-    // Nothing was bound: the refusal lands before the public listener opens.
     const rebound = Bun.serve({ port, hostname: "127.0.0.1", fetch: () => new Response("ok") });
     await rebound.stop(true);
   }, SERVER_BUDGET_MS);

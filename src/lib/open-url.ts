@@ -8,24 +8,10 @@ function windowsRundll32(): string {
   return existsSync(candidate) ? candidate : "rundll32";
 }
 
-/**
- * Whether the OS launcher actually started. `started` does not prove a browser rendered the
- * page — nothing observable from here can — but it does separate "we handed the URL off" from
- * "there was nothing to hand it to", which is the distinction a caller needs (#5261).
- */
 export type OpenUrlResult =
   | { status: "started" }
   | { status: "failed"; reason: "invalid-url" | "spawn-error" | "launcher-exit" };
 
-/**
- * How long to watch a launcher that did spawn before calling it started.
- *
- * `spawn` only proves a process began. `xdg-open` with no desktop handler, and rundll32 given a
- * broken association, both spawn happily and exit nonzero a moment later without opening
- * anything — so resolving on `spawn` alone would report a launch that did not happen. Those
- * failures are immediate, and the only caller that awaits this is a login start, so a short
- * window buys a true answer cheaply. A launcher still running when it elapses has started.
- */
 const LAUNCHER_SETTLE_MS = 400;
 
 /**

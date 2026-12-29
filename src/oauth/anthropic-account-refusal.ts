@@ -111,7 +111,6 @@ export async function rotateAnthropicAccountOnResponseForInstance(
     requestKey?: object;
     allow429Recovery?: boolean;
     allowAccountRefusal?: boolean;
-    /** Applies to alternate ranking only; the shared same-account throttle remains allowed. */
     excludedAccountIds?: ReadonlySet<string>;
     /** Native dispatch re-reads operator policy after asynchronous classification/waits. */
     currentDecision?: () => AnthropicRouteDecision | null;

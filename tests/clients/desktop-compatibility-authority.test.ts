@@ -173,7 +173,6 @@ describe("Codex Desktop compatibility authority lifecycle", () => {
   });
 
   test.skipIf(process.platform !== "win32")("real CurrentUser DPAPI survives separate helper invocations and rejects corruption", async () => {
-    // x64 protects in-process; spawning PowerShell per call is what exceeded its bound on CI.
     expect(usesNativeDpapiForTests()).toBe(process.arch === "x64");
     const original = Buffer.from("synthetic authority secret; no real credentials");
     const encrypted = await windowsAuthorityKeyProtection.protect(original);

@@ -71,7 +71,6 @@ describe("Codex quota snapshot persistence", () => {
     setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
       undefined, false, true, null, { data: usage });
   };
-  /** An empty WHAM leaves a topology read owed; then restart with that state, optionally edited on disk. */
   async function restartOwingTopologyRead(start: number, savedAt?: unknown) {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",

@@ -1,24 +1,4 @@
-/**
- * Derived request-history index (RI-02).
- *
- * `usage.jsonl` stays canonical; this module maintains a rebuildable SQLite
- * projection (ADR-1, ADR-8). On every open/query it verifies schema version,
- * file identity and byte offset, then appends whatever complete
- * JSONL rows arrived since the last index. Missing/corrupt/stale index or a
- * replaced/truncated source triggers an automatic full rebuild; canonical
- * history is never touched.
- *
- * A full rebuild of a ledger of at least `REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES`
- * runs on a worker thread (#6990): the worker writes a private build file and
- * this thread swaps it in once complete. Async readers wait for it; the
- * routing-time sync entry never waits and throws `RequestHistoryIndexBusyError`.
- * Full integrity scans run on that worker at open and periodically while in
- * use, never synchronously on the serving thread (#7966). An index far behind
- * its ledger catches up on the same worker.
- *
- * The index holds no ledger lines, only where they are: list, detail and
- * analytics reads fetch their rows from the ledger (`withRequestHistoryEntries`).
- */
+/** Derived request-history index (RI-02). */
 
 import { Database } from "bun:sqlite";
 import { existsSync, renameSync, statSync, unlinkSync } from "node:fs";
@@ -154,7 +134,6 @@ interface WorkerRebuild {
 type RebuildJob = Pick<RebuildWorkerJob, "build" | "dispose" | "afterExit"> & Partial<Pick<RebuildWorkerJob, "append" | "progress">>;
 let createRebuildJob: () => RebuildJob = () => new RebuildWorkerJob();
 
-/** Test seam: replace the worker job factory; `undefined` restores the real worker. */
 export function setRequestHistoryRebuildJobFactoryForTests(factory: (() => RebuildJob) | undefined): void {
   createRebuildJob = factory ?? (() => new RebuildWorkerJob());
 }
@@ -195,7 +174,6 @@ let notedRead: { handle: Database; day: number } | null = null;
 const keptFilesLogged = new Set<string>();
 let validatedBuildPath: string | null = null;
 
-/** Test seam: replace integrity scheduling without leaving a scanner on an old file. */
 export function setRequestHistoryIntegrityOptionsForTests(options?: RequestHistoryIntegrityOptions): void {
   closeRequestHistoryIndex();
   integrity = new RequestHistoryIntegrityMonitor(options);
@@ -218,17 +196,14 @@ function prepareIndexReplacement(): void {
   if (pending) throw new IntegrityHandedOff(pending);
 }
 
-/** Test seam: move the worker threshold; `undefined` restores the default. */
 export function setRequestHistoryWorkerRebuildMinBytesForTests(bytes: number | undefined): void {
   workerRebuildMinBytes = bytes ?? REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES;
 }
 
-/** Test seam: the largest lag indexed on the serving thread; `undefined` restores the default. */
 export function setRequestHistoryInlineTailMaxBytesForTests(bytes: number | undefined): void {
   inlineTailMaxBytes = bytes ?? REQUEST_HISTORY_INLINE_TAIL_MAX_BYTES;
 }
 
-/** Test seam: how many worker rebuilds one async refresh waits for; `undefined` restores the default. */
 export function setRequestHistoryAsyncRefreshBuildsForTests(builds: number | undefined): void {
   maxAsyncRefreshBuilds = builds ?? MAX_ASYNC_REFRESH_BUILDS;
 }
@@ -306,10 +281,8 @@ export function persistedSourceIdentityMatches(
   }, revision, platform);
 }
 
-/**
- * Spot-check boundary rows (first and last indexed lines) against the live ledger before accepting
- * a macOS/APFS reboot `st_dev` change.
- */
+// Spot-check boundary rows (first and last indexed lines) against the live ledger before accepting a
+// macOS/APFS reboot `st_dev` change.
 function verifyDriftedHistoryBoundary(dbHandle: Database, revision: UsageLogRevision): boolean {
   const stored = readIndexedMeta(dbHandle);
   return verifyHistoryBoundary(captureHistoryBoundary(dbHandle), stored.indexedOffset, revision);
@@ -322,11 +295,9 @@ function sameLiveLedgerIdentity(left: UsageLogRevision, right: UsageLogRevision)
     && left.birthtimeMs === right.birthtimeMs;
 }
 
-/**
- * Establish coverage for retiring or removing a persisted index file, and build the removal-boundary
- * guard that re-reads the locked index's state, eligibility, and boundary inside `withSoleAccess`
- * immediately before rename.
- */
+// Establish coverage for retiring or removing a persisted index file, and build the removal-boundary
+// guard that re-reads the locked index's state, eligibility, and boundary inside `withSoleAccess`
+// immediately before rename.
 function removalGuardForIndex(
   state: HistoryFileState,
   boundary: HistoryBoundarySample,
@@ -419,10 +390,7 @@ function storedSchemaVersion(handle: Database): string | null {
   return table ? metaValue(handle, HISTORY_META_KEYS.schemaVersion) : null;
 }
 
-/**
- * Make room for the current format. The old file is removed when the ledger still holds all of its
- * rows and is otherwise kept under another name. A file another process has open is not touched.
- */
+/** Make room for the current format. */
 function retireOldFormat(handle: Database, schemaVersion: string | null): "retired" | "preserved-successor" {
   prepareIndexReplacement();
   const state = readHistoryFileState(handle);
@@ -682,10 +650,8 @@ function installBuild(buildPath: string, indexPath: string): void {
   validatedBuildPath = indexPath;
 }
 
-/**
- * Who is refreshing. Routing-time reads never rebuild a large ledger inline;
- * async readers do once the worker has just failed, up to `INLINE_REBUILD_MAX_BYTES`.
- */
+// Who is refreshing. Routing-time reads never rebuild a large ledger inline; async readers do once the
+// worker has just failed, up to `INLINE_REBUILD_MAX_BYTES`.
 type RefreshCaller = "routing" | "reader";
 
 /** Full rebuild, on the worker when the ledger is large enough to stall the event loop. */
@@ -811,11 +777,7 @@ function refreshLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   }
 }
 
-/**
- * Synchronous refresh for routing-time evidence reads (RI-06+). Never waits
- * for a worker rebuild: while one runs (this call may start it), throws
- * `RequestHistoryIndexBusyError`, which health scoring reads as unknown evidence.
- */
+/** Synchronous refresh for routing-time evidence reads (RI-06+). */
 export function openRequestHistoryIndexSync(): RequestHistoryIndexMeta {
   if (manualRebuild) throw new RequestHistoryIndexBusyError();
   try {
@@ -857,13 +819,7 @@ async function refreshWaitingForWorker(fromManualRebuild = false): Promise<Reque
   }
 }
 
-/**
- * Open (and refresh) the index. Single-flight: concurrent callers share one
- * refresh, and wait for a worker rebuild without blocking the event loop.
- * Missing/corrupt index or ledger state is repaired or reflected in the
- * returned meta; a close during a rebuild rejects with
- * `RequestHistoryIndexClosedError`.
- */
+/** Open (and refresh) the index. */
 export function openRequestHistoryIndex(): Promise<RequestHistoryIndexMeta> {
   if (!openPromise) {
     const pending = refreshWaitingForWorker().finally(() => {
@@ -900,8 +856,7 @@ export type RequestHistoryMaintenanceOutcome = "absent" | "kept" | "removed" | "
 
 /**
  * The Home's own upkeep of the index file: remove one in an old format, or one nobody has read for
- * `HISTORY_INDEX_UNUSED_DAYS`, while the ledger still holds everything in it. Never called for a
- * request. "busy" means it is worth trying again soon.
+ * `HISTORY_INDEX_UNUSED_DAYS`, while the ledger still holds everything in it.
  */
 export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryMaintenanceOutcome {
   const path = historyIndexPath(getConfigDir());
@@ -1032,11 +987,7 @@ export interface HistoryEntrySelection<T> {
   finish(): T;
 }
 
-/**
- * Select rows in the index, then read them from the ledger. A row is accepted only when its line
- * is still the one that was indexed. If the ledger moved under the index, the index is rebuilt
- * once; a second mismatch reports the history as unavailable instead of guessing.
- */
+/** Select rows in the index, then read them from the ledger. */
 export async function withRequestHistoryEntries<T>(
   select: (handle: Database, meta: RequestHistoryIndexMeta) => HistoryEntrySelection<T>,
 ): Promise<T> {
@@ -1126,11 +1077,7 @@ export async function requestHistoryIndexStatus(): Promise<RequestHistoryIndexMe
   return openRequestHistoryIndex();
 }
 
-/**
- * Raw handle for analytics-style queries. Callers must await
- * `openRequestHistoryIndex()` first; the handle is valid until
- * `closeRequestHistoryIndex()`.
- */
+/** Raw handle for analytics-style queries. */
 export function requestHistoryDb(): Database {
   if (!db) throw new Error("request-history index is not open");
   return db;

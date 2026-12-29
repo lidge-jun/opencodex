@@ -440,12 +440,10 @@ describe("combo cooldown-ready fallback", () => {
     expect(body).not.toContain("stated reset still active");
   });
 });
-/** Provider base URL for a fixture server, without the trailing slash. */
 function baseUrl(server: ReturnType<typeof Bun.serve>): string {
   return `${server.url.toString().replace(/\/$/, "")}/v1`;
 }
 
-/** Minimal completed Responses payload the backup target answers with. */
 function responsesSuccess(text: string, model = "responses-model"): Record<string, unknown> {
   return {
     id: `resp-${model}`,
@@ -463,7 +461,6 @@ function responsesSuccess(text: string, model = "responses-model"): Record<strin
   };
 }
 
-/** Failover combo over the supplied providers, one target per provider in order. */
 function comboConfig(
   providers: OcxConfig["providers"],
   targets = Object.keys(providers).map((name, index) => ({ provider: name, model: `m${index + 1}` })),

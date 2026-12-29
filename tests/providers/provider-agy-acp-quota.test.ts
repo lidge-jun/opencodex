@@ -8,7 +8,7 @@ import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary"
 import { clearAgyUsageCacheForTests } from "../../src/adapters/agy-acp/usage";
 import { clearProviderQuotaCache, fetchProviderQuotaReports } from "../../src/providers/quota";
 import { isDisplayOnlyQuota } from "../../src/providers/quota-types";
-import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
+import { remainingPercentFromUsed, type UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
 import { agyProviderQuota } from "../../src/providers/quota/agy-acp";
 import type { OcxConfig } from "../../src/types";
 
@@ -25,6 +25,13 @@ describe("agy provider quota row", () => {
     ]);
     expect(row.customWindows![0]!.resetAt).toBe(Date.parse("2026-12-27T10:15:37Z"));
     expect(isDisplayOnlyQuota(row)).toBe(true);
+    // Exact IEEE-754 drift fractions (e.g. 1 - 0.92 = 0.07999999999999996) must not drift by 1%.
+    const driftFractions = [0.92, 0.86, 0.71, 0.58, 0.29, 0.14, 0.07];
+    const driftRow = agyProviderQuota(quota({
+      groups: [{ id: "gemini", name: "Gemini", buckets: driftFractions.map((remainingFraction, i) => ({ id: `b-${i}`, window: "5h" as const, remainingFraction })) }],
+    }))!;
+    expect(driftRow.customWindows!.map(w => w.percent)).toEqual([8, 14, 29, 42, 71, 86, 93]);
+    expect(driftRow.customWindows!.map(w => remainingPercentFromUsed(w.percent))).toEqual([92, 86, 71, 58, 29, 14, 7]);
   });
   test("no row without a reading", () => {
     for (const status of ["needs_login", "not_eligible", "unavailable", "error"] as const) {

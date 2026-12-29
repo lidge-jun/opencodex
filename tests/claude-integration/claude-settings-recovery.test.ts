@@ -12,6 +12,7 @@ import {
 } from "../../src/claude/intercept/settings";
 import { removeDesktopFirstPartySettled } from "../../src/claude/desktop-first-party";
 import { claudeInterceptCaCertPath } from "../../src/claude/intercept/local-ca";
+import { ensureClaudeDesktopMatchesDesired } from "../../src/cli/ensure-desired-integrations";
 import { claudeSettingsChangeInterrupted, claudeSettingsFree, settleInterruptedClaudeSettings } from "../../src/claude/intercept/settings-change";
 import { setNoProxyReceiptIoForTests } from "../../src/claude/intercept/settings-no-proxy";
 import * as atomicWrite from "../../src/config/atomic-write";
@@ -21,6 +22,7 @@ import { killedItself } from "../helpers/crash-child";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import type { OcxConfig } from "../../src/types";
 
 const LOOPBACK = "127.0.0.1,localhost,::1,0.0.0.0";
 let dir: string;
@@ -328,14 +330,12 @@ test.skipIf(process.platform === "win32")("settings.json linked elsewhere meanwh
   await waiting;
   expect(apply()).toMatchObject({ ok: false, reason: "busy" });
   releaseWriterLockSync(taken.lock);
-  // Right before the write itself.
   rmSync(settings);
   symlinkSync(first, settings);
   const restore = setClaudeSettingsPersistForTests((path, content, hooks) => { relink(); atomicWriteFile(path, content, undefined, hooks); });
   try { expect(apply()).toMatchObject({ ok: false, reason: "busy" }); } finally { restore(); }
   expect(files.map(file => readFileSync(file, "utf8"))).toEqual(["{}", "{}"]);
   for (const file of files) expect(readdirSync(join(file, ".."))).toEqual(["settings.json"]);
-  // Control: with nothing else going on the file it is linked to now is written.
   expect(apply()).toMatchObject({ ok: true, changed: true });
   expect(readFileSync(first, "utf8")).toBe("{}");
   expect(readFileSync(second, "utf8")).toContain("HTTPS_PROXY");
@@ -351,7 +351,6 @@ test.skipIf(process.platform === "win32")("two config directories that link to o
   die("apply", "after-settings");
   expect([claudeSettingsChangeInterrupted(dir), claudeSettingsChangeInterrupted(other)]).toEqual([true, true]);
   expect(existsSync(receipt())).toBe(false);
-  // The writer in the other directory finishes it before it changes anything itself.
   expect(applyClaudeInterceptSettings(target(10300), other)).toMatchObject({ ok: true });
   expect([claudeSettingsChangeInterrupted(dir), claudeSettingsChangeInterrupted(other)]).toEqual([false, false]);
   expect(existsSync(receipt())).toBe(true);
@@ -463,4 +462,23 @@ test("every file that recovery reads after a power loss is on the disk before th
     for (const name of ["opencodex-settings-change.json", "opencodex-no-proxy.json", "settings.json"]) expect(flushed).toContainEqual([name, true]);
     expect(flushed.filter(([, flush]) => !flush)).toEqual([]);
   } finally { writes.mockRestore(); }
+});
+
+test("a disconnect while a first-party refresh waits for its turn is not undone", async () => {
+  for (const disconnected of [false, true]) {
+    let loads = 0, connected = 0;
+    await ensureClaudeDesktopMatchesDesired({
+      loadConfig: () => ({ port: 10100, providers: {}, defaultProvider: "openai", claudeCode: { desktopMode: "first-party" },
+        clientIntegrations: { "claude-desktop": ++loads === 1 || !disconnected } }) as unknown as OcxConfig,
+      observeClaudeDesktopMode: () => "first-party",
+      inspectDesktop3pConfigLibrary: () => ({ kind: "absent" }) as never,
+      inspectDesktopFirstParty: () => ({ stale: true }) as never,
+      applyDesktopFirstParty: () => { connected += 1; return { ok: true, changed: true, path: settings } as never; },
+      stripGrokConfig: () => ({ ok: true, changed: false, message: "" }),
+      syncGrokConfig: async () => ({ ok: true, changed: false, message: "" }),
+      removeDesktop3pStandardPivot: () => ({ ok: true, changed: false, kind: "noop" }) as never,
+      log: () => {}, error: message => { throw new Error(message); },
+    });
+    expect([disconnected, loads, connected]).toEqual([disconnected, 2, disconnected ? 0 : 1]);
+  }
 });

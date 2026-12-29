@@ -250,7 +250,6 @@ test("policy off: a sync-discovered arrival is hidden, disabled, and recorded", 
     const config = persistedConfig({ global: "off" });
     saveConfig(config);
     await syncOnStartup(config);
-    // Fixture sanity: the real writer published the two known rows before the arrival.
     expect(catalogSlugs()).toContain(`${provider}/model-a`);
     expect(catalogSlugs()).toContain(`${provider}/model-b`);
     expect(discoveries.at(-1)).toEqual(existing);
@@ -259,7 +258,6 @@ test("policy off: a sync-discovered arrival is hidden, disabled, and recorded", 
     clearModelCache(provider);
     const beforeRefetch = discoveries.length;
     await syncOnStartup(config);
-    // The sync refetch proves the arrival came from a fresh roster read, not a stale cache.
     expect(discoveries.length).toBeGreaterThan(beforeRefetch);
     expect(discoveries.at(-1)).toEqual([...existing, arrival]);
 
@@ -333,9 +331,6 @@ test("an arrival whose persistence fails publishes no catalog change", () => lif
 
   ids = [...existing, arrival];
   clearModelCache(provider);
-  // The arrival decision commits through the persisted-mutation coordinator. This one-shot
-  // seam corrupts config.json after that decision but before the freshness revalidation, so
-  // the commit is unavailable and the catalog must not be republished with the arrival.
   let hookRan = false;
   const corruptConfig = "{ not-json";
   setPersistedConfigMutationBeforeCommitForTests(() => {

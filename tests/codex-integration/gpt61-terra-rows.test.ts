@@ -47,7 +47,6 @@ describe("GPT-6.1 Terra native catalog", () => {
     expect(NATIVE_MAIN_DRAIN_SENTINEL_MODELS.has(TERRA)).toBe(true);
     expect(DOCUMENTED_NATIVE_OPENAI_ADDITIONS).toContain(TERRA);
     expect(isEligibleConfiguredNativeOpenAiModel(TERRA)).toBe(false);
-    // Like GPT-6.1 Sol, a roster that lags the release cannot shrink Terra's pool.
     expect(ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(TERRA)).toBe(false);
     expect(ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has("gpt-6.1-sol")).toBe(false);
   });

@@ -270,7 +270,6 @@ describe("Codex per-account threshold API", () => {
       lockDatabase.exec("ROLLBACK");
       lockDatabase.close();
     }
-    // A later unrelated save must not publish the rejected override/reset or erase a disk sibling.
     writeFileSync(getConfigPath(), JSON.stringify({ ...JSON.parse(diskBefore),
       codexAccountAutoSwitchThresholds: { ...thresholds, concurrent: 25 }, autoSwitchThreshold: 90 }));
     config.upstreamFailoverThreshold = 4;
@@ -287,7 +286,6 @@ describe("Codex per-account threshold API", () => {
         autoSwitchThreshold: 95, codexAccountAutoSwitchThresholds: { work: 60 } }));
       const config = loadConfig();
       armClaudeCodeBaseline(config);
-      // This pending, previously accepted reset must survive rollback of the next request.
       setCodexAccountAutoSwitchThresholdOverride(config, "work", null);
       const previousDescriptor = Object.getOwnPropertyDescriptor(config, "codexAccountAutoSwitchThresholds");
       const diskBefore = readFileSync(getConfigPath(), "utf8");

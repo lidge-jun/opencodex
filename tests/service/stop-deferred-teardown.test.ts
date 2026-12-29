@@ -454,7 +454,6 @@ describe("parent CLI shared teardown completion", () => {
     expect(outcome.exitCode).toBe(1);
     expect(JSON.parse(outcome.stdout)).toMatchObject({ ok: false, runtimeDown: false, sharedTeardown: "skipped" });
   });
-  // #7563: hub clients route to an authenticated remote origin and preserve that routing on stop.
   test("a successful hub API stop preserves integrations and reports skipped JSON", async () => {
     const outcome = await runParentStop({ receipt: true, clientTransport: "hub", serverTeardown: true, json: true,
       response: null, restore: restoreResult(true) });
@@ -518,8 +517,6 @@ describe("parent CLI shared teardown completion", () => {
     ["while the POST is in flight", { connectDuringPost: true }]] as const) {
     for (const receipt of [true, false]) {
       test(`a Link stop never restores over a hub connected ${label} (receipt ${receipt ? "claimed" : "unavailable"})`, async () => {
-        // #7736 r5: the late not-owned refusal must not let the parent restore over the hub that
-        // now owns routing. Only the ownership read at the restore boundary decides.
         const outcome = await runParentStop({ receipt, clientTransport: "link", serverTeardown: true, json: true,
           response: null, restore: restoreResult(true), ...transition });
         if ("connectDuringDiscovery" in transition || !receipt) {
@@ -772,20 +769,6 @@ describe("parent CLI shared teardown completion", () => {
     expect(outcome.receiptExists).toBe(false);
   });
 
-  /**
-   * #4718, still live after #4812: a refusal that happens BEFORE anything is restored.
-   *
-   * The paginated-history reason no longer reaches this shape — it takes routing down and
-   * reports `partial`, which the test above pins. Every OTHER preflight reason still
-   * refuses ahead of the config half, so every artifact comes back untouched rather than
-   * failed. `handleStop` had no branch for that shape and fell through to the generic
-   * failure, which exited 1 — and the updater reads 1 as "the proxy would not stop" and
-   * aborts with the service already down. The obligation really is still owed, so the
-   * receipt has to stay; what was wrong was calling it a stop failure.
-   *
-   * This case is easy to lose while narrowing the paginated reason, and losing it would
-   * silently retire exit code 80 along with the updater contract that reads it.
-   */
   test("a non-paginated preflight refusal keeps its receipt and reports the deferred code", async () => {
     const restore = {
       success: false,
@@ -1134,7 +1117,6 @@ describe("receipt naming is shared by both update lanes", () => {
     expect(names.hasPendingTeardownIn(readdirSync, home)).toBe(true);
     expect(mod.pendingTeardownOutstanding()).toBe(true);
 
-    // The retired singleton name is not a receipt.
     expect(names.isPendingTeardownFileName("pending-teardown.json")).toBe(false);
     expect(names.isPendingTeardownFileName(`pending-teardown-${claimed.nonce}.json`)).toBe(true);
     // A quarantined receipt is no longer READ by the recovery loop...
@@ -1233,10 +1215,8 @@ describe("post-stop update decision", () => {
       .toEqual({ proceed: false, reason: "teardown-outstanding" });
     expect(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead", teardownOutstanding: false }))
       .toEqual({ proceed: true, reason: "ok" });
-    // Omitting the field keeps the previous behaviour for any caller that has not adopted it.
     expect(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead" }))
       .toEqual({ proceed: true, reason: "ok" });
-    // A real stop failure still wins: it is the stronger signal.
     expect(decidePostStopUpdate({ status: 1, hasRuntimeState: false, liveness: "dead", teardownOutstanding: true }))
       .toEqual({ proceed: false, reason: "stop-failed" });
   });
@@ -1275,7 +1255,6 @@ describe("pending teardown receipts", () => {
     const mod = await import("../../src/config/pending-teardown");
     const claimed = mod.claimPendingTeardown(ENDPOINT, "exact", 1234);
     expect(mod.clearPendingTeardown(claimed.nonce)).toBe(true);
-    // Already gone is still "gone" — an idempotent discharge is not a failure.
     expect(mod.clearPendingTeardown(claimed.nonce)).toBe(true);
     // A receipt that cannot be removed must be reported, or recovery repeats forever.
     const stuck = mod.claimPendingTeardown(ENDPOINT, "exact", 1234);
@@ -1305,25 +1284,14 @@ describe("pending teardown receipts", () => {
     expect(readdirSync(home).some(n => n.endsWith(".unreadable.json"))).toBe(true);
   });
 
-  /**
-   * #4718: "the only obligations left are the ones I chose to keep".
-   *
-   * `ocx stop` makes that claim across a process boundary, and an updater replaces
-   * package files on the strength of it. Membership is the test rather than a count:
-   * anything the stop did not name — a quarantined receipt waiting on a human, a
-   * concurrent stop's claim — has to answer false, or a deliberate deferral turns into a
-   * blanket exemption for every obligation in the home.
-   */
   test("an exact-obligation check accepts only the receipts it was given", async () => {
     const mod = await import("../../src/config/pending-teardown");
-    // Nothing owed matches nothing expected.
     expect(mod.pendingTeardownsAreExactly([])).toBe(true);
 
     const kept = mod.claimPendingTeardown(ENDPOINT, "exact", 1234);
     expect(mod.pendingTeardownsAreExactly([kept.nonce])).toBe(true);
     // The same receipt, unnamed, is an obligation nobody classified.
     expect(mod.pendingTeardownsAreExactly([])).toBe(false);
-    // A nonce with no file behind it is not proof of anything either.
     expect(mod.pendingTeardownsAreExactly([FOREIGN_NONCE])).toBe(false);
 
     // A second claim this stop never saw — another stop in flight — disqualifies it.
@@ -1347,7 +1315,6 @@ describe("pending teardown receipts", () => {
     const claimed = mod.claimPendingTeardown(ENDPOINT, "exact", 1234);
     rmSync(mod.pendingTeardownPathFor(claimed.nonce));
     mkdirSync(mod.pendingTeardownPathFor(claimed.nonce), { recursive: true });
-    // Reading that as absence hides an obligation that may still be outstanding.
     expect(mod.readPendingTeardown(claimed.nonce).state).toBe("invalid");
     expect(mod.pendingTeardownOutstanding()).toBe(true);
     removeTreeWithRetry(mod.pendingTeardownPathFor(claimed.nonce));
@@ -1386,7 +1353,6 @@ describe("pending teardown receipts", () => {
     // A stop that is still running owns its own obligation; finishing it from here would
     // restore client config while that stop is still deciding whether a proxy survived.
     expect(mod.isPendingTeardownAbandoned(live, () => true, 1)).toBe(false);
-    // This process's own receipt is not "abandoned" either.
     expect(mod.isPendingTeardownAbandoned(live, () => false, 4242)).toBe(false);
     // A dead owner left the obligation behind: recover it.
     expect(mod.isPendingTeardownAbandoned(live, () => false, 1)).toBe(true);
@@ -1419,7 +1385,6 @@ describe("pending teardown receipts", () => {
       processState.setProcessCommandLineExecForTests(() => "ocx stop\n");
       expect(mod.isPendingTeardownAbandoned(live, ownerStillRunning, 1)).toBe(false);
 
-      // STILL REFUSED: this process's own receipt is never inherited, whatever the probe says.
       expect(mod.isPendingTeardownAbandoned(live, ownerStillRunning, 4242)).toBe(false);
     } finally {
       processState.setProcessCommandLineExecForTests(null);
@@ -1433,7 +1398,6 @@ describe("pending teardown receipts", () => {
     expect(mod.deferralMatchesReceipt(claimed.nonce)).toBe(true);
     expect(mod.deferralMatchesReceipt(FOREIGN_NONCE)).toBe(false);
     expect(mod.deferralMatchesReceipt(null)).toBe(false);
-    // A path-shaped "nonce" must not be able to reach outside the receipt namespace.
     expect(mod.deferralMatchesReceipt("../config")).toBe(false);
     expect(mod.deferralMatchesReceipt("")).toBe(false);
   });

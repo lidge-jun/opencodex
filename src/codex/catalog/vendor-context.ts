@@ -16,10 +16,6 @@ const VENDORS = ["anthropic", "openai", "google", "moonshot", "minimax", "deepse
 const AGGREGATORS = ["openrouter", "opencode-go"];
 // Snapshot names once, never consult the mutable registry after gather flight admission.
 const BUILTIN_NAMES = new Set(PROVIDER_REGISTRY.map(entry => entry.id.toLowerCase()));
-/**
- * Opt-in only (#1073): an id-only custom row keeps the conservative fallback unless the
- * operator sets `inferContextWindow: true`. Built-in names stay excluded even when set.
- */
 export function canInferVendorContext(provider: string, config: Pick<OcxProviderConfig, "inferContextWindow"> | undefined): boolean {
   return config?.inferContextWindow === true
     && !BUILTIN_NAMES.has(provider.toLowerCase()) && !resolveMetadataProvider(provider);

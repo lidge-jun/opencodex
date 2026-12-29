@@ -73,7 +73,6 @@ test("relay enforces per-image and aggregate inline budgets with synthetic limit
 });
 
 test("the decoded per-image limit accepts both padding lengths and rejects one byte over", () => {
-  // Like 50 MiB, five bytes need two quartets. Four and six bytes use the same encoded length.
   const limits = { maxDecodedBytesPerImage: 5, maxAggregateEncodedBytes: 8 };
   for (const [encoded, accepted] of [["QUJDRA==", true], ["QUJDREU=", true], ["QUJDREVG", false]] as const) {
     const url = "data:image/png;base64," + encoded;

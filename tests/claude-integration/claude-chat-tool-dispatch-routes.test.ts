@@ -33,7 +33,6 @@ const loadedRequest = (model: string, extra: Record<string, unknown> = {}) => ({
 });
 const chatSse = (text = "ok") => `data: ${JSON.stringify({ id: "chat_route", object: "chat.completion.chunk", model: "test-model",
   choices: [{ index: 0, delta: { role: "assistant", content: text }, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`;
-/** One upstream Chat stream holding a single tool call with the given name and arguments. */
 const toolCallSse = (name: string, args: string) => {
   const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
     `data: ${JSON.stringify({ id: "chat_json", object: "chat.completion.chunk", model: "test-model",
@@ -203,8 +202,6 @@ describe("chatToolDispatchModels routing boundaries", () => {
 
   for (const stream of [true, false]) {
     test(`a ${stream ? "streaming" : "non-streaming"} dispatch naming an unloaded or undeclared tool reaches the client by that name`, async () => {
-      // NotebookEdit is declared but deferred and never loaded; Nope is not declared at all.
-      // Claude Code receives the named tool, never a use_loaded_tool call it cannot run.
       for (const name of ["NotebookEdit", "Nope"]) {
         const captured: any[] = [];
         globalThis.fetch = (async (_url: RequestInfo | URL, init?: RequestInit) => {
@@ -333,7 +330,6 @@ describe("applyChatToolDispatch adapter wrapping", () => {
     return { adapter, built };
   };
   const parsedOf = (raw: Record<string, unknown>) => parseRequest(anthropicToResponsesTranslation(raw, {}).body as any);
-  /** A fresh wrapped adapter whose stream yields `events`, after one projected build of `raw`. */
   async function* applyAgain(events: AdapterEvent[], raw: Record<string, unknown>) {
     const adapter = {
       name: "stub",

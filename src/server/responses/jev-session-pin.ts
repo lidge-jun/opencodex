@@ -86,25 +86,14 @@ function fenceFailure(key: string): void {
 export interface JevSessionPinReuse {
   /** The pinned decision to apply instead of asking the decision backend. */
   decision?: JevDecision;
-  /** Set when a pin existed and was released instead of reused. */
   released?: JevSessionPinRelease;
 }
 
 export interface JevSessionPinScope {
-  /**
-   * Reuse the session's pin against this request's current JEV choices, or report its release.
-   * `quota` is passed only when the Combo opted into advisory quota evidence; it is read from
-   * loaded snapshots exactly as the decision payload would read it.
-   */
   reuse(
     choices: readonly JevCandidate[],
     quota?: { config: OcxConfig; tiers?: JevQuotaTiers },
   ): JevSessionPinReuse;
-  /**
-   * Record a completed response. With the request's applied JEV decision it (re)writes the pin
-   * when the completed target is the decided one; without one it only refreshes a pin that
-   * already names the completed target.
-   */
   complete(completedTargetKey: string, decision: JevDecision | undefined, writerGeneration: number): void;
   /** Drop the session's pin after a real target failure. */
   forget(): void;

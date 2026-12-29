@@ -85,8 +85,6 @@ describe("refusal bookkeeping stays out of refusal-free streams", () => {
 });
 
 describe("real refusal contradictions still fail closed", () => {
-  // These are the guarantee. Once actual refusal content exists, a contradictory
-  // id or index must still stop the turn rather than emit a mangled refusal.
   test("a refusal id that moves to another index still fails", async () => {
     const wire = await translate([
       event("response.refusal.delta", { output_index: 0, content_index: 0, delta: "no", item_id: "msg_r" }),

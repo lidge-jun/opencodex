@@ -1,13 +1,3 @@
-/**
- * A saved subagent roster must survive an unrelated model-visibility change.
- *
- * The dashboard renders the roster from the reported available list and PUTs exactly what it
- * holds, so a
- * chosen id that GET omits is not merely hidden: the next Save writes the truncated list
- * back to config.json. Disabling a model on the Models page, narrowing a provider
- * allowlist, or removing a provider therefore used to silently shrink a deliberate
- * roster.
- */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { handleManagementAPI } from "../../src/server/management-api";
 import { ManagementRequest as Request } from "../helpers/management-auth";
@@ -61,9 +51,7 @@ describe("/api/subagent-models roster retention", () => {
 
     const { available } = await getRoster(config);
 
-    // A duplicate saved id must not produce a duplicate row.
     expect(available.filter(model => model === "gpt-5.5").length).toBe(1);
-    // An enabled chosen model is already selectable and must not be re-appended.
     expect(available.filter(model => model === "gpt-5.6-terra").length).toBe(1);
     // Retained-but-disabled entries sort after everything still selectable.
     expect(available.indexOf("gpt-5.5")).toBeGreaterThan(available.indexOf("gpt-5.6-terra"));

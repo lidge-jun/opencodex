@@ -19,7 +19,6 @@ export const EAGER_CODEX_MCP_TOOL_WARNING_THRESHOLD = 64;
  */
 export const WARNED_SESSION_LIMIT = 1024;
 const warnedSessions = new Map<string, true>();
-/** Logical requests already warned without a session identity; weak so completed requests leave no trace. */
 const warnedAnonymousRequests = new WeakSet<object>();
 const CODEX_CLIENT_IDENTITY = /^(?:codex|codex_cli_rs|codex_app|codex_work_desktop|codexless_agent|Codex Desktop)(?:\/|$)/i;
 // This optional diagnostic has a request-wide work/storage budget, not an admission limit.
@@ -92,16 +91,6 @@ function collectEagerMcpTools(specs: unknown[], names: Set<string>, budget: Diag
   return true;
 }
 
-/**
- * Responses Lite `additional_tools` the client sent for this request.
- *
- * Codex does not express "current turn" by position: a window resends its base catalog at the head
- * of `input` on every request and appends an incremental `additional_tools` update wherever the
- * change happened, including after a replayed tool call. Both are live declarations that this
- * request pays for, so every client-sent item counts. Only what the proxy itself replayed from
- * stored continuation state is history, and `currentTurnWireToolCatalogBody` removes it before
- * this runs.
- */
 function clientSentAdditionalTools(input: unknown[]): unknown[][] {
   const groups: unknown[][] = [];
   for (const item of input) {
@@ -144,15 +133,6 @@ export function eagerCodexMcpToolCount(
   return names.size;
 }
 
-/**
- * Warn once per session when a Codex request carries an eagerly expanded MCP catalog. Only the
- * count and the threshold are logged; tool names, bodies and session identifiers are not.
- *
- * A request without a session identity has no session to warn once per, so the
- * `logicalRequest` scope stands in for one: each logical request warns, and a retry, combo child
- * or compaction replay that shares the scope does not repeat it. Callers that omit the scope fall
- * back to the session only.
- */
 export function warnEagerCodexToolCatalog(
   body: unknown,
   headers: Headers,

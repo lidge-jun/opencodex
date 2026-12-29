@@ -18,7 +18,6 @@ function liveGeneration(record: CodexAccountCredentialRecord | null | undefined)
   return record?.credential && record.deletedAt == null ? record.generation : undefined;
 }
 
-/** Read-only CLI projection of cached pool-window observations. Executes no refresh or warmup. */
 export async function handleCodexPoolWindowDiagnosticRoute(
   req: Request,
   url: URL,

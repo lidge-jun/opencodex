@@ -98,10 +98,6 @@ export function hostNativeTarget(platform: string = process.platform, arch: stri
   return `${platform === "win32" ? "windows" : platform}-${arch}`;
 }
 
-/**
- * The set of the running package. Version and commit come from the package.json loaded at process start.
- * A standalone binary ships no set and does not know its commit, so files beside it belong to something else.
- */
 export function runningNativeSet(standalone: boolean = isStandaloneBinary()): NativeSetSource {
   return {
     root: standalone ? null : runningPackageRoot(),
@@ -132,10 +128,6 @@ function parseArtifact(raw: unknown): NativeSetArtifact | null {
   return { id, path, size, sha256, abi, ...(target === undefined ? {} : { target }), need };
 }
 
-/**
- * Null for anything that is not a complete, unambiguous manifest. Unknown fields are ignored, so an older
- * release can still check the set of a newer one.
- */
 export function parseNativeSetManifest(text: string): NativeSetManifest | null {
   let raw: unknown;
   try { raw = JSON.parse(text); } catch { return null; }
@@ -151,7 +143,6 @@ export function parseNativeSetManifest(text: string): NativeSetManifest | null {
       // Paths are compared without case because two of the supported file systems do so.
       if (other.path.toLowerCase() === artifact.path.toLowerCase()) return null;
       if (other.id !== artifact.id) continue;
-      // One artifact may have a file per target. Any other repetition leaves the choice open.
       if (other.need !== artifact.need || !other.target || !artifact.target || other.target === artifact.target) return null;
     }
     artifacts.push(artifact);
@@ -226,7 +217,6 @@ function checkBytes(artifact: NativeSetArtifact, bytes: Uint8Array): NativeArtif
   return { ok: true, artifact, bytes };
 }
 
-/** Read one manifest entry from disk once and return the bytes that were checked. */
 export function readNativeSetEntry(artifact: NativeSetArtifact, source: NativeSetSource): NativeArtifactResult {
   const file = readSetFile(source, artifact.path);
   if (!file.ok) return refused(file.missing ? "artifact_missing" : "artifact_unreadable", artifact);
@@ -241,7 +231,6 @@ export function readNativeArtifact(id: string, abi: number, source: NativeSetSou
   return selected.ok ? readNativeSetEntry(selected.artifact, source) : selected;
 }
 
-/** Check bytes that came from somewhere else, such as an operator's path, against this build's entry. */
 export function verifyNativeArtifactBytes(id: string, abi: number, bytes: Uint8Array, source: NativeSetSource): NativeArtifactResult {
   const set = readNativeSetManifest(source);
   if (!set.ok) return set;
@@ -249,10 +238,6 @@ export function verifyNativeArtifactBytes(id: string, abi: number, bytes: Uint8A
   return selected.ok ? checkBytes(selected.artifact, bytes) : selected;
 }
 
-/**
- * `fallback`: a refused required artifact is reported and its TypeScript copy serves instead.
- * `strict`: it fails the set, for an update that has to roll back once that copy is gone.
- */
 export type NativeSetMode = "fallback" | "strict";
 
 export type NativeSetReport =
@@ -287,7 +272,6 @@ export function verifyNativeSet(source: NativeSetSource, mode: NativeSetMode): N
   return { ok: true, packaged: true, verified, failures };
 }
 
-/** One line per refusal. It names no local path. */
 export function warnNativeIntegrity(failure: NativeIntegrityFailure, warn: (line: string) => void = console.warn): void {
   const action = failure.id === null ? "native_set_disabled"
     : failure.need === "optional" ? "capability_disabled" : "typescript_fallback";

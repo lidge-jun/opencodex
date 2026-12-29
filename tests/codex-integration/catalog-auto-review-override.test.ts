@@ -10,11 +10,6 @@ import {
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * The global override block (Models settings -> Auto-review override) is the GUI-facing
- * selector. It has to sit between provider stamps and Codex's own root `auto_review_model`,
- * and disabling it must fall back rather than leave the previous stamp behind.
- */
 const OVERRIDE = "9router/ocg-muse-spark-1.3-contributor";
 const ROOT = "9router/ocg-deepseek-v4.1-flash";
 
@@ -140,7 +135,6 @@ describe("describeAutoReviewModels (#9489)", () => {
     expect(described.get(ROOT)).toEqual({ slug: ROOT, provider: "9router", modelKey: "ocg-deepseek-v4.1-flash", target: OVERRIDE, source: "model" });
     expect(described.get(OVERRIDE)).toMatchObject({ provider: "9router", target: "gpt-5.6-sol", source: "provider" });
     expect(described.get("gpt-5.6-sol")).toEqual({ slug: "gpt-5.6-sol", target: OVERRIDE, source: "global" });
-    // Same answer the catalog writer stamps.
     const stamped = rows();
     finalizeAutoReviewModelOverride(stamped, [], target);
     for (const row of stamped) expect(described.get(row.slug as string)?.target).toBe(row.auto_review_model_override as string);

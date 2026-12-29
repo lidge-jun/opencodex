@@ -10,7 +10,7 @@ interface TokenUsageBreakdown {
   reasoningOutputTokens?: number;
 }
 
-export interface TokenTitleEntry {
+interface TokenTitleEntry {
   provider: string;
   usageStatus?: string;
   usage?: TokenUsageBreakdown;

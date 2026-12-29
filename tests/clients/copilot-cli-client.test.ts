@@ -158,7 +158,6 @@ describe("GitHub Copilot client integration", () => {
     expect(applyIntegration(input).ok).toBe(true);
     expect(f.read().models.filter((m: { provider: string }) => m.provider === "opencodex").map((m: { id: string }) => m.id)).toEqual(ids);
     expect(refreshIntegration(input).ok).toBe(true);
-    // A foreign-edit conflict here was the duplicate-id bug: both rows recorded, one row on disk.
     expect(readIntegrationState(input).state).toBe("current");
     expect(disableIntegration(input).ok).toBe(true);
     expect(f.read()).toEqual(f.original);

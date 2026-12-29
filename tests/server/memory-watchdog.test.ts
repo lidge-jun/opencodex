@@ -1,7 +1,3 @@
-/**
- * RSS memory watchdog (#314 WP3): ring bound, rate-limited warn, idempotent
- * start, singleton accessor, and the /api/system/memory endpoint shape.
- */
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import {
   getActiveMemoryWatchdog,
@@ -86,7 +82,6 @@ describe("startMemoryWatchdog", () => {
     expect(warns.length).toBe(1);
     expect(warns[0]).toContain("observed memory 600MB (rss)");
     expect(warns[0]).toContain("500MB");
-    // No paths/hostnames in the warn line.
     expect(warns[0]).not.toContain("/Users/");
     expect(warns[0]).not.toContain("C:\\");
   });
@@ -187,12 +182,10 @@ describe("startMemoryWatchdog", () => {
         warn: () => {},
       });
 
-      // Phase 1: reserve below 32 MiB threshold — must not GC even when idle.
       jest.advanceTimersByTime(1_000);
       expect(gcCalls).toBe(0);
       expect(wd.snapshot().gcRuns).toBe(0);
 
-      // Phase 2: reserve crosses 32 MiB while a turn is active — must not GC.
       reserveBytes = 32 * 1024 * 1024;
       turns = 1;
       nowMs += 1_000;
@@ -200,34 +193,29 @@ describe("startMemoryWatchdog", () => {
       expect(gcCalls).toBe(0);
       expect(wd.snapshot().gcRuns).toBe(0);
 
-      // Phase 3: idle with reserve at threshold — fires once.
       turns = 0;
       nowMs += 1_000;
       jest.advanceTimersByTime(1_000);
       expect(gcCalls).toBe(1);
       expect(wd.snapshot().gcRuns).toBe(1);
 
-      // Phase 4: within 60s cooldown (59,999ms later) while idle — suppressed.
       nowMs += 59_999;
       jest.advanceTimersByTime(1_000);
       expect(gcCalls).toBe(1);
       expect(wd.snapshot().gcRuns).toBe(1);
 
-      // Phase 5: past 60s cooldown, but a turn is active — suppressed by active-turn guard, not cooldown.
       turns = 1;
       nowMs += 1;
       jest.advanceTimersByTime(1_000);
       expect(gcCalls).toBe(1);
       expect(wd.snapshot().gcRuns).toBe(1);
 
-      // Phase 6: turns return to zero after cooldown — fires a second time.
       turns = 0;
       nowMs += 1_000;
       jest.advanceTimersByTime(1_000);
       expect(gcCalls).toBe(2);
       expect(wd.snapshot().gcRuns).toBe(2);
 
-      // Phase 7: replacing the watchdog resets gcRuns for the new instance.
       const replacement = startMemoryWatchdog({
         intervalMs: 60_000,
         now: () => nowMs,
@@ -513,7 +501,6 @@ describe("GET /api/system/memory", () => {
       expect(reported.bunRuntimeSource).toBe("bundled");
       expect(typeof reported.bunRevision).toBe("string");
 
-      // Without the marker pair the field is absent, never a guessed value.
       delete process.env.OCX_BUN_RUNTIME_SOURCE;
       delete process.env.OCX_BUN_RUNTIME_PATH;
       expect((await read()).bunRuntimeSource).toBeUndefined();

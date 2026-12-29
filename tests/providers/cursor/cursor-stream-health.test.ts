@@ -352,24 +352,12 @@ describe("Cursor inbound stream-health watchdog (T04)", () => {
     expect(failure!.message).toContain("heartbeat-only");
     expect(failure!.message).not.toContain("no inbound frames");
     expect(failure!.message).toContain("Cursor stream stalled");
-    // The heartbeat-only deadline fired at exactly 2S: nothing was left armed behind it.
     expect(armedAfterDeadline).toBe(0);
-    // Liveness frames refreshed the silence clock and left one timer armed, never a stacked pair.
     expect(armedAfterLiveness).toEqual([1, 1]);
     expect(messages.some(message => message.type === "heartbeat")).toBe(true);
   }, caseTimeoutMs);
 
   test("the progress clock fires on real timers when the silence budget is out of reach", async () => {
-    // The firing half needs no seam. With a silence budget two orders of magnitude beyond the
-    // progress budget, the only deadline in reach is the progress one, so ordinary load delays this
-    // case rather than changing its outcome: a pause long enough to cross 60s of silence as well,
-    // and so be reported as silence instead, has already blown the case's own 15s limit. The
-    // production default clock (Date.now plus the global timers) stays on the heartbeat-only path.
-    // What this pins is that the progress budget alone can fail a turn through that clock, and that
-    // the reported branch is selected by which budget was crossed
-    // rather than by whether liveness frames were seen. What it cannot state is stated under the
-    // injected clock above: that the deadline is the minimum of both clocks, and that liveness
-    // frames refresh the silence clock. Both of those are "a deadline did not expire" claims.
     await withH2Server(stream => {
       stream.on("error", () => {});
       stream.respond({ ":status": 200, "content-type": "application/connect+proto" });

@@ -3,11 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * Ollama Cloud quota probes. Split out of provider-quota.test.ts so the grandfathered
- * file-size cap in tests/fixtures/file-size-baseline.json stays untouched for a
- * single vendor's probe coverage.
- */
 import {
   QUOTA_RESPONSE_MAX_BYTES,
   clearProviderQuotaCache,
@@ -328,7 +323,6 @@ describe("ollama cloud quota probe", () => {
     seen.length = 0;
     const result = await fetchProviderQuotaReports(config, true);
 
-    // A rejected credential is terminal, so the previously published row is cleared.
     expect(result.reports).toEqual([]);
     // Both endpoints are still attempted before the probe gives up.
     expect(seen).toEqual(["https://ollama.com/api/balance", "https://ollama.com/api/usage"]);

@@ -113,14 +113,11 @@ describe("PUT /api/codex-auth/active release", () => {
     const resp = await handleCodexAuthAPI(clear, new URL(clear.url), config);
 
     expect(resp!.status).toBe(200);
-    // Nothing applied immediately, so nothing claimed to have cleared affinity.
     expect(await resp!.json()).toMatchObject({ appliesImmediately: false });
     expect(config.activeCodexAccountId).toBeUndefined();
     expect(config.activeCodexAccountPinned).toBeUndefined();
     expect(getEffectiveActiveCodexAccountId(config)).toBeUndefined();
 
-    // Neither the released pick's own preference nor a fallback-made one may block
-    // the next automatic pick, and the ring must offer no seeded account.
     expect(manualPreferenceBlocks("codex", "pool-x")).toBe(false);
     expect(peekRoundRobinAccount("codex", ["pool-x", MAIN_CODEX_ACCOUNT_ID], 1)).toBe("pool-x");
     // No account was named, so no soft avoid is overruled.
@@ -129,7 +126,6 @@ describe("PUT /api/codex-auth/active release", () => {
       expect(peekRoundRobinAccount(codexPoolKeyForScope(scope), ["pool-x", MAIN_CODEX_ACCOUNT_ID], 1)).toBe("pool-x");
       expect(scopedHealthFor(MAIN_CODEX_ACCOUNT_ID, scope)?.quotaAvoidUntil).toBe(avoidUntil);
     }
-    // A bound thread keeps its captured account.
     expect(getThreadAffinity("release-thread")?.accountId).toBe("work");
   });
 });

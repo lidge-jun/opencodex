@@ -17,7 +17,7 @@ export type CustomModelDialogTarget =
   | { mode: "add"; provider: string }
   | { mode: "edit"; model: ModelRow };
 
-export interface CustomModelDialogProps {
+interface CustomModelDialogProps {
   target: CustomModelDialogTarget;
   apiBase: string;
   models: readonly ModelRow[];
@@ -30,10 +30,6 @@ const CONTEXT_PRESET_VALUES = new Set([
   "", "100000", "128000", "200000", "256000", "352000", "500000", "1000000",
 ]);
 
-/**
- * Add or edit a custom model definition for a provider, including context window,
- * input modalities, reasoning effort ladder override, and default reasoning effort.
- */
 export function CustomModelDialog({
   target,
   apiBase,

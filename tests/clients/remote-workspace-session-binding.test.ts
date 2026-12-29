@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import {
-  EncryptedRemoteWorkspaceExecutorEndpoint,
-  RemoteControlClientHandshake,
-  acceptRemoteControlClientHello,
-  frameRemoteWorkspaceRpcMessage,
-  generateRemoteControlIdentityKeyPair,
-  type RemoteWorkspaceExecutionRequest,
-} from "../../src/remote-control";
+import { EncryptedRemoteWorkspaceExecutorEndpoint } from "../../src/remote-control/workspace-rpc";
+import { RemoteControlClientHandshake, acceptRemoteControlClientHello, generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import { frameRemoteWorkspaceRpcMessage } from "../../src/remote-control/workspace-rpc-framing";
+import type { RemoteWorkspaceExecutionRequest } from "../../src/remote-control/workspace-executor";
 
 function fixture() {
   const hub = generateRemoteControlIdentityKeyPair();

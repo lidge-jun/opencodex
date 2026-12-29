@@ -28,7 +28,6 @@ const PAIR = `${OCX_ROUTING_MARKER_LINE}\n${ROOT_WEB_SEARCH_DISABLED_LINE}`;
 
 setDefaultTimeout(SPAWN_BUDGET_MS);
 
-/** Root-section `web_search` lines only: a same-named key inside a table is not ours to touch. */
 function rootWebSearchLines(content: string): string[] {
   const lines = content.split("\n");
   const firstTable = lines.findIndex(line => /^\s*\[/.test(line));
@@ -100,8 +99,6 @@ describe("root web_search ownership", () => {
   });
 
   test("a quoted key spelling is the same key, not a second one", () => {
-    // TOML reads `"web_search"` and `web_search` as one key, so writing ours next to the
-    // operator's quoted line would make the file unloadable rather than disable the tool.
     const quoted = ['"web_search" = "live"', 'model = "gpt-5.6-luna"', "", "[features]", "fast_mode = true", ""].join("\n");
     const off = ensureRootWebSearchDisabled(quoted, true);
     expect(rootWebSearchLines(off.content)).toEqual([ROOT_WEB_SEARCH_DISABLED_LINE]);
@@ -111,11 +108,9 @@ describe("root web_search ownership", () => {
   });
 
   test("a marker-less line the journal proves we wrote is still ours", () => {
-    // The Codex app reserializes config.toml: values kept, comments dropped (#1798).
     const rewritten = ensureRootWebSearchDisabled(NATIVE, true).content.replace(`${OCX_ROUTING_MARKER_LINE}\n`, "");
     expect(rootWebSearchLines(rewritten)).toEqual([ROOT_WEB_SEARCH_DISABLED_LINE]);
     expect(ensureRootWebSearchDisabled(rewritten, false, { injectedValue: "disabled" }).content).toBe(NATIVE);
-    // Without that evidence the line is the operator's own choice and stays.
     expect(ensureRootWebSearchDisabled(rewritten, false).content).toBe(rewritten);
     expect(ensureRootWebSearchDisabled(rewritten, false, { injectedValue: "cached" }).content).toBe(rewritten);
   });
@@ -174,7 +169,6 @@ describe("the injection is what writes the switch", () => {
     expect(JSON.parse(on.stdout)).toMatchObject({ success: true });
     const enabled = readFileSync(join(codexHome, "config.toml"), "utf8");
     expect(enabled).not.toContain("web_search");
-    // The rest of the injection is untouched by the removal.
     expect(enabled).toContain('model = "gpt-5.6-luna"');
   });
 
@@ -192,8 +186,6 @@ describe("the injection is what writes the switch", () => {
     expect(journal.injectedRootWebSearch).toBe("disabled");
     expect(journal.replacedRootWebSearch).toBe('web_search = "live"');
 
-    // A Codex app reserialize keeps values and drops comments (#1798): our line is left without the
-    // marker that names its owner.
     const rewritten = readFileSync(join(codexHome, "config.toml"), "utf8")
       .replace(`${OCX_ROUTING_MARKER_LINE}\n${ROOT_WEB_SEARCH_DISABLED_LINE}`, ROOT_WEB_SEARCH_DISABLED_LINE);
     writeFileSync(join(codexHome, "config.toml"), rewritten, "utf8");
@@ -201,8 +193,6 @@ describe("the injection is what writes the switch", () => {
     const on = runInject(JSON.stringify({ webSearchSidecar: { model: "gpt-5.6-luna" } }));
     expect(on.status, on.stderr).toBe(0);
     const enabled = readFileSync(join(codexHome, "config.toml"), "utf8");
-    // Both halves: the marker-less residue is recognized as ours by its recorded value, and the
-    // mode the operator had is back rather than replaced by the sidecar's own silence.
     expect(enabled).not.toContain("disabled");
     expect(rootWebSearchLines(enabled)).toEqual(['web_search = "live"']);
   });

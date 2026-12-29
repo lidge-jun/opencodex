@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test as bunTest } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -17,27 +18,20 @@ function test(name: string, fn: () => void | Promise<void>): void {
   bunTest(name, fn, { timeout: 30_000 });
 }
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -117,7 +111,7 @@ test("after the latest subscriber unmounts, polling continues with the surviving
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Harness />);
   });
 
@@ -163,7 +157,7 @@ test("subscriber churn while hidden never re-arms a timer", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page both={true} />);
   });
   await waitFor(() => fetches >= 1);
@@ -204,7 +198,7 @@ test("first subscribe while hidden arms no timer and still makes up on visible",
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches >= 1); // the cold-start fetch is unaffected by suspension
@@ -243,7 +237,7 @@ test("opt-out leaving while hidden suspends the timer for the paused remainder",
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page optOut={true} />);
   });
   await waitFor(() => fetches >= 1);
@@ -292,7 +286,7 @@ test("opt-out joining a suspended store arms it while still hidden", async () =>
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page optOut={false} />);
   });
   await waitFor(() => fetches >= 1);
@@ -332,7 +326,7 @@ test("last poller leaves while hidden, then a new poller resumes on visible", as
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page poller={true} />);
   });
   await waitFor(() => fetches >= 1);
@@ -379,7 +373,7 @@ test("a hidden tab stops passive polling and one quiet fetch makes up for it on 
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches >= 1);
@@ -426,7 +420,7 @@ test("a subscriber that opts out keeps polling while hidden", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches >= 1);
@@ -462,7 +456,7 @@ test("on a shared key, one opted-out subscriber keeps the hidden tick alive for 
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => fetches >= 1);
@@ -529,7 +523,7 @@ test("unmounting the subscriber that owns an in-flight request must not overwrit
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Harness />);
   });
 
@@ -607,7 +601,7 @@ test("when the in-flight owner unmounts with no cache, a remaining subscriber re
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Harness />);
   });
 
@@ -668,7 +662,7 @@ test("keyed deps changes force loading while retaining previous data until refet
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
 
@@ -721,7 +715,7 @@ test("changing pollMs keeps cached data without a cold refetch", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
 
@@ -768,7 +762,7 @@ test("store is evicted after the last subscriber leaves", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => snap.data === "v1");
@@ -783,7 +777,7 @@ test("store is evicted after the last subscriber leaves", async () => {
   });
 
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   await waitFor(() => snap.data === "v2");
@@ -814,7 +808,7 @@ test("pre-subscribe seed still quiet-revalidates on first subscribe", async () =
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<Page />);
   });
   // Without seedNeedsRevalidate the mount would skip the fetch entirely (gets stay 0).
@@ -847,7 +841,7 @@ test("StrictMode remount still quiet-revalidates a pre-subscribe seed", async ()
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <StrictMode>
         <Page />

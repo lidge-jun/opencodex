@@ -17,18 +17,8 @@ import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { finalizeAutoReviewModelOverride, isRoutedCatalogEntry } from "../codex/catalog/auto-review";
 import { readConfiguredAutoReviewModel } from "../codex/catalog/parsing";
-/**
- * Shared serialization for the model catalog, used by both the management route
- * (`GET /api/catalog`) and the least-privilege data-plane route
- * (`GET|HEAD /v1/catalog`, issue #809).
- *
- * The point of the shared module is that the two routes must emit the *same
- * bytes*. A remote Codex client previously had to be handed an admin token just
- * to read the catalog, which is the least-privilege violation #809 is about; the
- * fix is a second route on the data plane, never a widened management boundary.
- * If each route serialized independently they would drift, and the data-plane
- * copy is the one nobody looks at in the dashboard.
- */
+// Shared serialization for the model catalog, used by both the management route (`GET /api/catalog`)
+// and the least-privilege data-plane route (`GET|HEAD /v1/catalog`, issue #809).
 import { catalogEtag } from "../lib/catalog-etag";
 import type { OcxConfig } from "../types";
 import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
@@ -144,7 +134,6 @@ export { catalogEtag };
 export const MAX_REMOTE_CATALOG_BYTES = 256 * 1024 * 1024;
 
 export interface SerializedCatalog {
-  /** Serialized catalog JSON, or null when no catalog could be materialized. */
   body: string | null;
   /** Strong ETag over `body`, present only when `body` is. */
   etag?: string;
@@ -152,17 +141,7 @@ export interface SerializedCatalog {
   bytes?: number;
 }
 
-/**
- * Read the persisted catalog and overlay server-owned hub discoveries.
- *
- * Returns `{ body: null }` for every unreadable case — absent file, unreadable
- * file, malformed JSON — because `readCatalog` already collapses those into
- * `null` and the routes render them identically as a 404. Distinguishing them
- * here would invite one route to leak a filesystem path in an error message.
- *
- * Deliberately does NOT apply a size ceiling: a size policy belongs to the route
- * that serves the bytes, not to the shared serializer both planes depend on.
- */
+/** Distinguishing them here would invite one route to leak a filesystem path in an error message. */
 export async function serializePersistedCatalog(config?: OcxConfig): Promise<SerializedCatalog> {
   const { readCatalog, readCodexCatalogPath } = await import("../codex/catalog");
   const persisted = readCatalog(readCodexCatalogPath());

@@ -1,12 +1,3 @@
-/**
- * L1 (2026-12-22): a stale-schema, missing or far-behind filter index must not turn keyed passive
- * usage reads into one full-ledger scan each. A Remote Link Home relays every Child's usage read
- * through `runPassiveRead`, which cannot rebuild the index (#6959), so after an upgrade that
- * bumped the schema each distinct child key streamed the whole ledger until something active
- * rebuilt it. These cases pin the three defenses: the Home's own maintenance rebuilds the index,
- * passive reads wait for Home work already in flight, and the streaming fallbacks that remain share
- * one ledger pass.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";

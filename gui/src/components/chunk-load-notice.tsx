@@ -13,10 +13,6 @@ const REASON_COPY: Record<ChunkFailureReason, TKey> = {
 
 const text = (key: TKey) => catalogValue(getActiveLocale(), key);
 
-/**
- * Shown where a page would be when its files could not be loaded. The boot screen renders it before
- * the language provider exists, so it reads the catalog directly.
- */
 export function ChunkLoadNotice({ pageName, reason, onRetry }: { pageName: string; reason: ChunkFailureReason; onRetry: () => void }) {
   return (
     <section className="card chunk-load-notice" role="alert" data-draft-neutral>

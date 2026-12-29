@@ -10,10 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 
-// Lives beside codex-routing.test.ts, which sits at its file-size cap (#7896).
-// A pool account whose 5-hour window filled while its weekly window was known kept
-// scoring 100 after that window's reset passed, so a lower-priority account served
-// every request until something happened to re-probe WHAM.
 
 const ICACLS_OK = { success: true, exitCode: 0, timedOut: false, stdout: "" };
 const NOW = 1_800_000_000_000;

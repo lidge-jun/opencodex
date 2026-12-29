@@ -47,7 +47,6 @@ describe("opencode-go/deepseek-v4-pro catalog exposure and compatibility (#9588)
   test("exposes opencode-go/deepseek-v4-pro while keeping unverified third-party gateway exclusions intact", () => {
     expect(shouldExposeRoutedModel({ provider: GO, id: V4_PRO })).toBe(true);
 
-    // Other OpenCode Go exclusions remain hidden.
     expect(shouldExposeRoutedModel({ provider: GO, id: "hy3-preview" })).toBe(false);
     expect(shouldExposeRoutedModel({ provider: GO, id: "mimo-v2-omni" })).toBe(false);
     expect(shouldExposeRoutedModel({ provider: GO, id: "mimo-v2-pro" })).toBe(false);

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { useDataSurface } from "../data-surface";
 import { formatTokens } from "../format-tokens";
+import { formatOptionalPct } from "../intl-formatters";
 import { useI18n } from "../i18n/shared";
 import { formatProviderDisplayName } from "../provider-icons";
 import type { UsageReadMetadata } from "../usage-summary-resource";
@@ -60,10 +61,6 @@ interface JevStatsResponse extends UsageReadMetadata {
   historyTruncated: boolean;
   entriesTruncated: boolean;
   error?: string;
-}
-
-function formatPercent(value: number | null): string {
-  return value === null ? "—" : `${Math.round(value * 100)}%`;
 }
 
 function formatLatency(value: number | null, locale: string): string {
@@ -190,7 +187,7 @@ export function JevStatsPanel({
                   { count: data.summary.requestsWithModelFallback },
                 )}</span>
                 <span>{t("cws.jev.stats.averageLatency", { value: formatLatency(data.summary.averageLatencyMs, locale) })}</span>
-                <span>{t("cws.jev.stats.averageConfidence", { value: formatPercent(data.summary.averageConfidence) })}</span>
+                <span>{t("cws.jev.stats.averageConfidence", { value: formatOptionalPct(data.summary.averageConfidence) })}</span>
               </div>
 
               <div className="jev-stats-gates" aria-label={t("cws.jev.stats.gates") }>

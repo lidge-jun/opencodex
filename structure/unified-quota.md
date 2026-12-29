@@ -92,7 +92,7 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
 ## Shared frontend core and component family
 
 - `gui/src/quota/unified-model.ts` owns canonical 3-tier severity thresholds (normal < 70%,
-  warn 70–89%, critical >= 90%, exhausted >= 99.5%), consistent used/remaining formatting and
+  warn 70–89%, critical >= 90%, exhausted >= 99.5%), remaining quota formatting and
   rounding, seconds/milliseconds timestamp normalization, countdown formatting, and runtime parsing
   of `ocx.unified-quotas/1`. Both the unified parser and the legacy report adapter preserve
   `scope: "model"` and `modelId`. Either marker makes the reading model-specific. Its own bar
@@ -119,20 +119,19 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
 - `gui/src/components/QuotaBars.tsx` stays a legacy-compatible wrapper delegating core formatting,
   thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
 
-## Used or remaining display
+## Remaining quota
 
-`quotaDisplayModeForProvider` in `gui/src/quota/unified-model.ts` selects the share a provider's
-account rows show. OpenAI (Codex login) shows what is left: the bar is full after a reset and
-shrinks, so 90% used reads "10% left" on a one-tenth bar. Every other provider shows the consumed
-share. `QuotaBars`, `QuotaBarRow`, `AccountQuotaTable` and `UnifiedQuotaCard` take the same
-`displayMode`; there is no second bar component. The Codex account cards in the dashboard pass
-`remaining`. The provider Overview and Usage tabs, the header summary strip
-and the web tray keep the consumed share.
+Every dashboard provider uses `remainingPercentFromUsed` in `gui/src/quota/unified-model.ts`.
+For a finite reading the dashboard clamps consumption to 0–100 and subtracts the floored
+value from 100. At 99.5% consumption or higher, the result is zero. Missing readings stay
+unknown. The localized `quota.remainingPercent` label, accessible value and bar fill use
+the same integer, so 99.49% consumed leaves a 1% fill and 99.5% leaves an empty bar.
 
-The mode changes only the label and the fill. Payloads carry consumed percentages, severity is
-judged on them, and the remaining display of `QuotaBars` also warns from 90% used when an account's
-own threshold is off or higher. A missing reading is never "100% left". The macOS counterparts are
-described in [Companion usage](companion.md).
+Cards, account tables, provider details, summary chips and the web tray share these rules.
+Severity follows the original reading. Warnings start at 70% consumption and critical
+status at 90%. Account switching thresholds, window selection, model allowances and
+wire percentages retain their original meanings. See [Companion usage](companion.md)
+for native surfaces.
 
 Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
 `tests/providers/provider-openai-prepaid-balance.test.ts`, `gui/tests/openai-prepaid-balance.test.tsx`,

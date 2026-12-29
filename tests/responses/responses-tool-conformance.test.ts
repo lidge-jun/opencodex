@@ -5,24 +5,6 @@ import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import type { AdapterEvent } from "../../src/types";
 import { collectSse, jsonItemTypes, jsonToolItems, replay, streamedView } from "../helpers/responses-conformance";
 
-/**
- * Responses tool round-trip conformance
- * (devlog/_plan/260813_routed_tool_discovery_profiles/030-034).
- *
- * The plan's premise was that a translator reading only top-level `tools` can silently erase
- * terminal, custom and namespace tools, and that the model then emits ordinary text and
- * completes normally — a failure that looks like model behavior rather than protocol loss.
- * That premise is partly obsolete here: `additional_tools` IS parsed and merged. This suite
- * covers PART of the residual exposure — malformed input, unknown tool kinds, and
- * stream/non-stream divergence. It is a STARTING slice of the 030-034 programme, not a
- * complete conformance layer: the end-to-end declaration/call/result/second-turn execution
- * loop, compaction and resume with a discovered tool, the full collision matrix, per-adapter
- * declaration comparison, transport-error parity, and the conformance artifacts are absent.
- *
- * Several cases below deliberately pin CURRENT degradation rather than desired behavior.
- * They are labeled as such, so a future change to that behavior fails here loudly instead of
- * being discovered by a user whose tool vanished.
- */
 
 const MODEL = "deepseek/glm-5.2";
 
@@ -56,12 +38,9 @@ describe("Responses Lite additional_tools declaration merge", () => {
   });
 
   it("accepts an additional_tools-only request, the Codex Desktop responses_lite shape", () => {
-    // The tool surface rides INSIDE input rather than body.tools. A translator that reads
-    // only body.tools sees an empty catalog and the turn silently loses every tool.
     const parsed = parseRequest(request(
       [{ type: "additional_tools", role: "developer", tools: [fnTool, nsTool, customTool] }],
     ));
-    // Namespaced children keep their BARE name; the namespace rides alongside on the tool.
     expect(toolNames(parsed)).toEqual(["read_file", "search", "apply_patch"]);
     expect(parsed.context.tools?.find(tool => tool.name === "search")?.namespace).toBe("github");
   });
@@ -114,18 +93,10 @@ describe("Responses Lite additional_tools declaration merge", () => {
       [fnTool],
     ));
     expect(toolNames(parsed)).toEqual(["read_file"]);
-    // The surviving entry is the TOP-LEVEL one, not the nested shadow.
     expect(parsed.context.tools?.[0]?.parameters).toEqual(fnTool.parameters as never);
   });
 
   it("CURRENT BEHAVIOR: a malformed additional_tools item is ignored, not rejected", () => {
-    // devlog 031 asks for explicit failure here. Today the item is skipped silently, so a
-    // typo in the tool surface degrades to "model has no tools" with no diagnostic. Pinned
-    // so that changing it to a hard error is a visible, deliberate decision.
-    //
-    // A WELL-FORMED sibling group rides along deliberately: without it this case would also
-    // pass if additional_tools support were deleted outright, and "ignored one bad item"
-    // would be indistinguishable from "lost the whole feature".
     const parsed = parseRequest(request([
       { type: "additional_tools", role: "developer", tools: "not-an-array" },
       { type: "additional_tools", role: "developer", tools: [fnTool] },
@@ -143,11 +114,6 @@ describe("Responses tool-kind discrimination", () => {
       { type: "namespace", name: "ns", tools: [{ type: "function", name: "child", parameters: { type: "object", properties: {} } }] },
     ]));
     const byName = new Map((parsed.context.tools ?? []).map(tool => [tool.name, tool]));
-    // NOTE: this asserts function-declaration BEHAVIOR, not branch discrimination. The
-    // explicit `type === "function"` branch and the generic named-tool fallback both call
-    // pushFn(t) (parser.ts:157 and :194), so they are observably identical for a named tool
-    // and NO assertion can tell them apart. Deleting the explicit branch keeps this green on
-    // purpose; what it does pin is that a declared schema reaches the model intact.
     expect(byName.get("fn")?.parameters).toEqual({ type: "object", properties: { path: { type: "string" } } } as never);
     expect(byName.get("freeform")?.freeform).toBe(true);
     expect(byName.get("tool_search")?.toolSearch).toBe(true);
@@ -210,8 +176,6 @@ describe("tool_search call and output history", () => {
       { type: "tool_search", execution: "client", description: "search", parameters: { type: "object", properties: {} } },
     ]));
 
-    // The discovered tool must be callable on the NEXT turn, or deferred discovery is a
-    // one-way trip and the model can never invoke what it just found.
     expect(toolNames(parsed)).toContain("node_repl");
     const loaded = parsed.context.tools?.find(tool => tool.name === "node_repl");
     expect(loaded?.loadedFromToolSearch).toBe(true);
@@ -331,10 +295,6 @@ describe("streaming and non-streaming tool parity", () => {
       const view = await streamedView(events, MODEL, nsMap, freeform, toolSearch);
       const json = jsonToolItems(events, MODEL, { toolNsMap: nsMap, freeformToolNames: freeform, toolSearchToolNames: toolSearch });
 
-      // Three surfaces, not two. `response.completed` is what a reconnecting client sees;
-      // `output_item.done` is what a client consuming normal incremental frames sees. The
-      // bridge builds them separately, so comparing only the snapshot hides an item that is
-      // correct at the end and wrong on the wire (devlog 034).
       expect(view.incremental).toEqual(view.snapshot);
       expect(view.snapshot).toEqual(json);
     });
@@ -352,8 +312,6 @@ describe("streaming and non-streaming tool parity", () => {
   });
 
   it("restores namespace identity identically on both transports", async () => {
-    // NormalizedToolItem carries `namespace`, so dropping namespace restoration from either
-    // bridge fails here. An earlier revision omitted the field and could not see it at all.
     const nsCase = cases.find(entry => entry.label.startsWith("namespaced"))!;
     const view = await streamedView(nsCase.events, MODEL, nsMap, freeform, toolSearch);
     const json = jsonToolItems(nsCase.events, MODEL, { toolNsMap: nsMap, freeformToolNames: freeform, toolSearchToolNames: toolSearch });
@@ -370,8 +328,6 @@ describe("streaming and non-streaming tool parity", () => {
   });
 
   it("carries the tool_search payload rather than an empty object", async () => {
-    // tool_search arguments may be an object rather than a string; the normalizer keeps the
-    // value verbatim so replacing it with {} on both paths cannot pass silently.
     const tsCase = cases.find(entry => entry.label.startsWith("tool_search"))!;
     const view = await streamedView(tsCase.events, MODEL, nsMap, freeform, toolSearch);
     const json = jsonToolItems(tsCase.events, MODEL, { toolNsMap: nsMap, freeformToolNames: freeform, toolSearchToolNames: toolSearch });
@@ -428,7 +384,6 @@ describe("streaming and non-streaming tool parity", () => {
     // Exact ordered fragments, not just the event name: a corrupted, duplicated or reordered
     // delta stream would otherwise pass.
     expect(view.deltas.join("")).toBe(String(view.snapshot[0]?.payload ?? ""));
-    // Exactly one terminal item event for the one call.
     expect(view.eventNames.filter(name => name === "response.output_item.done")).toHaveLength(1);
   });
 });
@@ -455,15 +410,11 @@ describe("parallel tool-call capability", () => {
 
     const view = await streamedView(interleaved, MODEL);
     const json = jsonToolItems(interleaved, MODEL);
-    // Both transports agree with each other AND with the incremental frames, which is what
-    // makes this a contract limitation rather than a transport bug.
     expect(view.incremental).toEqual(view.snapshot);
     expect(view.snapshot).toEqual(json);
 
     expect(view.snapshot.map(item => item.call_id)).toEqual(["call_a", "call_b"]);
     expect(view.snapshot.map(item => item.name)).toEqual(["read_file", "write_file"]);
-    // A keeps only what arrived before B started; B absorbs A's continuation. Neither
-    // payload is the JSON its provider actually sent.
     expect(view.snapshot[0]?.payload).toBe("{\"path\":\"a");
     expect(view.snapshot[1]?.payload).toBe("{\"path\":\"b.txt\"}");
   });
@@ -508,7 +459,6 @@ describe("declared tool enforcement at the bridge", () => {
     }
   });
 
-  /** The direct refusal on both response shapes: its message and its classification. */
   async function directRefusal(name: string, options: Record<string, unknown> = {}) {
     const events: AdapterEvent[] = [
       { type: "tool_call_start", id: "call_1", name },

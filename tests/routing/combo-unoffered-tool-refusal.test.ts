@@ -84,7 +84,6 @@ describe("unoffered tool-call refusal", () => {
       expect(comboFailureDecision(400, message)).toBe("hop");
       expect(comboFailureCooldownScope(400, message)).toBe("none");
     }
-    // Reflected inside a validation message it stays terminal, same as the tool-call verdict.
     expect(comboFailureDecision(400, JSON.stringify({
       error: { message: `Invalid value: "${markerVerdict}"`, type: "invalid_request_error", code: null },
     }))).toBe("stop");

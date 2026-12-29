@@ -158,7 +158,6 @@ describe("starting a handoff", () => {
       expect(existsSync(lockPath)).toBe(false);
       held = window.tryEnter();
       expect(held).toBe(true);
-      // Calls the production restart ladder, not a wrapper that pre-checks the gate.
       expect(restartCodexDesktopApp(io)).toEqual({
         attempted: false, stopped: [], surviving: [], relaunch: "skipped",
         reason: "selection_mutation_busy",
@@ -236,7 +235,6 @@ describe("running the handoff", () => {
     expect(existsSync(path)).toBe(false);
     const logged = JSON.parse(readFileSync(handoffLogPath({ homeDir: dir }), "utf-8").trim());
     expect(logged.outcome).toBe("restarted");
-    // Counts, never command lines or OS error text.
     expect(logged.stopped).toBe(1);
   });
 

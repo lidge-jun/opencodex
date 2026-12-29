@@ -13,25 +13,7 @@ import { recordHomeNativeDecision, RouteIntentStateUnreadableError } from "../..
 import { withDurableRouteNativeSettings } from "../../routing/route-to-live-settings";
 import { withLinkApply, LinkApplyBusyError } from "../../client/link-home";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config/mutation-lock";
-/**
- * Toggle routes for the integrations that are NOT file-merged clients.
- *
- * The six file clients live in `integration-routes.ts` and go through
- * `src/integrations/writer.ts`, which merges config fragments and journals every
- * write. These do not: Claude Code is a flag in our own config, and Grok owns a
- * fenced region of a file we do not otherwise write. Neither has a merged
- * fragment to own, so neither needs a snapshot, a journal row, or a restore
- * route — turning them back on is the undo.
- *
- * That conclusion cost eleven audit rounds; the reasoning is in
- * devlog/_fin/260803_integrations_toggle_all/, and 007 records why Codex and
- * Claude Desktop are NOT here: their state spans several artifacts and a live
- * database, so they need a durable operation record this module deliberately
- * does not have.
- *
- * Design of record: devlog/_fin/260803_integrations_toggle_all/030 (routes),
- * 011 (Claude Code), 012 (Grok).
- */
+/** Toggle routes for the integrations that are NOT file-merged clients. */
 import { join } from "node:path";
 import { existsSync } from "node:fs";
 import { adoptPersistedClaudeCode, getConfigPath, loadConfig, mutatePersistedConfig, saveConfigPreservingClaudeCode } from "../../config";
@@ -80,7 +62,6 @@ export type NativeIntegrationClientId = "claude" | "grok" | "codex" | "claude-de
 
 type NativeDecisionContext = ManagementContext & { decisionProgress?: { desiredEnabled?: boolean } };
 
-/** Every reason this module can decline, in one place (audit r3 #6). */
 export type NativeRefusalReason =
   | "not_installed"
   | "orphaned_marker"
@@ -99,11 +80,6 @@ interface NativeSafetyStatus {
   installed: boolean;
   configPath: string;
   desiredEnabled: boolean;
-  /**
-   * Set when a disable would be refused right now. ADVISORY: the file can
-   * change before the PUT, which re-checks and whose answer is authoritative.
-   * It exists so the GUI does not offer an action we already know is blocked.
-   */
   disableBlocked: { reason: NativeRefusalReason; message: string } | null;
   /** Why the client is recovering. Set while an interrupted change to its files is not settled. */
   recoveryReason?: string;
@@ -171,10 +147,6 @@ function refusal(
   } satisfies NativeRefusalEnvelope, status);
 }
 
-/**
- * The switch itself is saved. For another writer in the way the reason is "write_failed" and not "config_busy": the dashboard
- * replaces the message of that one with a text that says nothing was changed.
- */
 function postCommitRefusal(
   status: number,
   clientId: NativeIntegrationClientId,
@@ -235,10 +207,6 @@ export function claudeCodeEnabled(config: ManagementContext["config"]): boolean 
   return config.claudeCode?.enabled !== false;
 }
 
-/**
- * The switch itself lives in our own config. Only first-party mode also needs an env block in Claude Code's
- * settings.json, and turning Claude Code off keeps that block on purpose, so the file matters while both are on.
- */
 function claudeSafetyState(config: ManagementContext["config"]): IntegrationSafetyState {
   if (!claudeCodeEnabled(config)) return "absent";
   if (config.claudeCode?.cliFirstParty !== true) return "current";
@@ -309,11 +277,6 @@ function codexStatus(config: ManagementContext["config"], configPath: string): N
   };
 }
 
-/**
- * Grok's GET row (030 §field table). `disableBlocked` is ADVISORY — the file
- * can change before the PUT, which re-checks with the same inspector and whose
- * answer is authoritative.
- */
 function grokStatus(config: ManagementContext["config"]): NativeSafetyStatus {
   const seen = inspectGrokConfig();
   let disableBlocked: NativeSafetyStatus["disableBlocked"] = null;
@@ -394,10 +357,6 @@ async function commitNativeDecision(
   let published = false;
   try {
     return await settleConfigRoot(configRoot(), () => withConfigMutationLockSync(() => {
-      // Capture the Children's defaults from the durable switches before this one changes, under
-      // the rule every Home-only switch writer follows: only once the Home has a link. Another
-      // process may have changed the switches since this server loaded its snapshot. A Home with
-      // no link has no Child to protect, so the toggle changes only the switch.
       const linked = homeHasLinks();
       // Before anything is saved. It also keeps a newer file from being called malformed. The Claude
       // switch is compared in memory, so a request for the state it already has does not need the file.
@@ -442,16 +401,9 @@ function isConfigLockError(error: unknown): boolean {
     && (error as { code?: unknown }).code === "CONFIG_MUTATION_LOCK_UNAVAILABLE";
 }
 
-/*
- * Single-flight for the Grok toggle (030 §Concurrency): two overlapping strips
- * of the same file would race on bytes, so a second concurrent PUT is REFUSED
- * with 409 config_busy — nothing was written, and retrying is correct advice.
- * This deliberately does not share runGrokApplyFlight's JOIN semantics
- * (/api/grok/apply joins an identical in-flight operation); toggle-vs-apply
- * interleaving is covered not by exclusion but by the post-write inspection:
- * whatever the file holds afterwards, the reported state is the last read
- * (012 Rev 3 N3).
- */
+// Single-flight for the Grok toggle (030 §Concurrency): two overlapping strips of the same file
+// would race on bytes, so a second concurrent PUT is REFUSED with 409 config_busy — nothing was
+// written, and retrying is correct advice.
 let grokToggleFlight: Promise<Response> | null = null;
 
 async function defaultFetchAllModels(config: OcxConfig) {
@@ -480,23 +432,7 @@ const NOT_INSTALLED_MESSAGE =
  */
 let codexToggleFlight: Promise<Response> | null = null;
 
-/**
- * Turn native Codex routing on or off.
- *
- * THE PROXY STAYS UP. Turning Codex off is not `ocx stop`: other clients keep
- * routing through this process, `/healthz` keeps answering, and only Codex goes
- * back to its own path. That is the entire point of having a per-client switch
- * rather than a kill switch, and it is why this route restores rather than
- * stopping anything.
- *
- * Two writes, in this order:
- *   1. persist the desired state, so the decision survives the next `ocx start`;
- *   2. converge the artifacts to match it.
- *
- * Intent first is deliberate. If the process dies between them, the next start
- * reads the persisted intent and converges — whereas converging first and dying
- * would leave artifacts the next start silently undoes.
- */
+/** Turn native Codex routing on or off. */
 async function handleCodexToggle(ctx: NativeDecisionContext): Promise<Response> {
   const { req } = ctx;
   if (codexToggleFlight) {
@@ -639,31 +575,10 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
     if (seen.kind === "orphaned_marker") return refusal(409, "grok", "orphaned_marker", ORPHANED_MARKER_MESSAGE);
     if (seen.kind === "unreadable") return refusal(500, "grok", "write_failed", UNREADABLE_GROK_MESSAGE);
 
-    /*
-     * Persist the DECISION before touching the fence.
-     *
-     * This route shipped without it, which is the whole bug: stripping the fence
-     * records nothing, so the next `ocx start` calls syncGrokConfig
-     * unconditionally and writes it straight back. The switch worked and lasted
-     * exactly one restart.
-     *
-     * Intent first, artifacts second, for the same reason as the Codex route: a
-     * process that dies between them leaves a decision the next start can act
-     * on, where the other order leaves artifacts the next start undoes.
-     */
+    // Persist the DECISION before touching the fence.
     const { setGrokIntegrationEnabled } = await import("../../codex/desired-state");
     let decisionResult!: ReturnType<typeof setGrokIntegrationEnabled>;
-    /*
-     * `missing` does NOT block the toggle here.
-     *
-     * A config file that does not exist yet is a normal state for someone who
-     * has never saved settings, and refusing their switch because of it would
-     * make the button dead for exactly the users least able to diagnose why.
-     * The fence change is still worth performing and still reports honestly;
-     * what they lose is durability across a restart, which is what the reason
-     * on the envelope says. `conflict` and `invalid` are different: another
-     * writer won, or the file is malformed and must not be overwritten.
-     */
+    // `missing` does NOT block the toggle here.
     const decisionRefusal = await commitNativeDecision(ctx, "grok", enabled, () => {
       decisionResult = setGrokIntegrationEnabled(enabled);
       if (!decisionResult.ok && decisionResult.reason !== "missing") {
@@ -722,12 +637,6 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
     const port = deps.liveListenPort?.() ?? runtime?.port ?? managementInferencePort(ctx);
     const hostname = runtime?.hostname ?? config.hostname;
 
-    /*
-     * The catalog fetch is the ONLY await between check and write. Whatever
-     * the file looked like before it means nothing after it — so the recheck
-     * below runs after the fetch and immediately before the writer, which is
-     * synchronous from entry (012 §One preflight is not enough).
-     */
     const fetchModels = deps.fetchAllModels ?? defaultFetchAllModels;
     let projection: ReturnType<typeof projectGrokCatalog>;
     try {
@@ -772,10 +681,6 @@ async function handleGrokToggle(ctx: NativeDecisionContext): Promise<Response> {
         case "orphaned_marker":
           return postCommitRefusal(409, "grok", "orphaned_marker", ORPHANED_MARKER_MESSAGE, { desiredEnabled });
         case "present":
-          // A well-formed fence arrived from elsewhere between the strip and
-          // this read (`ocx ensure`, another proxy, a hand edit). It is not
-          // ours to remove under a policy that just declined to write one,
-          // and calling it `absent` would contradict the read.
           return jsonResponse({
             ok: true, clientId: "grok", changed: result.changed,
             state: "current", reason: "non_loopback_superseded",
@@ -850,7 +755,6 @@ function savedButRefused(reason: Parameters<typeof firstPartyRefusalMessage>[0],
   return `The switch was saved, but it is not in effect yet. ${firstPartyRefusalMessage(reason, path)}`;
 }
 
-/** One line for a toggle message about picker mode after a first-party enable. */
 function pickerStateNote(picker: DesktopPickerStatus): string {
   if (picker.reason === "active" || picker.reason === "restart_required") {
     return "Picker mode is on: fully quit and reopen Claude Desktop to see OpenCodex models in the Code tab.";
@@ -868,7 +772,6 @@ function pickerCleanupNote(picker: DesktopPickerStatus): string {
     : "";
 }
 
-/** Record which Desktop mode is applied; `false` when the config file could not be updated. */
 async function persistDesktopModeMarker(config: ManagementContext["config"], desktopMode: ClaudeDesktopMode): Promise<boolean> {
   try {
     return await settleConfigRoot(configRoot(), () => {
@@ -1004,7 +907,6 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
         const modeSaved = await persistDesktopModeMarker(ctx.config, "first-party");
         modeCommitted = modeSaved;
         const changed = applied.changed || gatewayRemoved;
-        // Picker mode is on by default in first-party; only a committed mode turns it on.
         const picker = modeSaved && pickerPreferenceOn(loadConfig())
           ? await ops.enableLocked({ persist: false, context: "server" })
           : null;
@@ -1045,7 +947,6 @@ async function handleClaudeDesktopToggle(ctx: NativeDecisionContext): Promise<Re
           { desiredEnabled: loadConfig().clientIntegrations?.["claude-desktop"] !== false });
         // Before the picker goes: with the gateway refused, first-party would be left without it.
         if (clientWriteRefusal() !== null) return stopped();
-        // Picker mode belongs to first-party: stop terminating claude.ai before the gateway lands.
         const pickerOff = await ops.disableLocked({ persist: false });
         let writtenProfile: NonNullable<ManagementContext["config"]["claudeCode"]>["desktopProfile"];
         const result = await settleConfigRoot(configRoot(), () => {
@@ -1192,14 +1093,8 @@ async function handleNativeIntegrationRoutesUnlocked(ctx: NativeDecisionContext)
       return true;
     });
     if (decisionRefusal) return decisionRefusal;
-    /*
-     * The generated ~/.claude/agents/ocx-*.md definitions route through this proxy; a
-     * native Claude Code session that still loads them after OFF follows their
-     * placeholder model (issue #7968). Prune them now instead of waiting for a later
-     * launch or startup sync; the disabled reconcile removes only marker-owned regular
-     * files and needs no model discovery. ON keeps its existing launch/startup sync.
-     * Repeated OFF also prunes definitions left by older versions.
-     */
+    // The generated ~/.claude/agents/ocx-*.md definitions route through this proxy; a native Claude
+    // Code session that still loads them after OFF follows their placeholder model.
     if (!enabled) {
       await ctx.syncClaudeAgentDefsBestEffort?.();
       const unfinished = await settleSettings();

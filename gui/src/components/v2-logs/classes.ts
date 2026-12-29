@@ -1,11 +1,5 @@
 import { cn } from "@/lib/utils";
 
-/*
- * Shared class strings for the v2 Logs, Debug and Storage surfaces, in the React Bits
- * application-UI form: a hairline panel (12px) holding an inset body (8px), controls at 10px,
- * quiet neutrals, and the inverse primary for anything selected.
- */
-
 /** Outer panel: the raised frame a toolbar, a list and a footer sit in (monitoring-5). */
 export const panel = "flex min-w-0 flex-col rounded-[12px] bg-surface ring-1 ring-inset ring-line";
 

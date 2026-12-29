@@ -140,7 +140,7 @@ the choice to a namespaced sibling.
 
 `src/adapters/cursor/tool-definitions.ts` measures actual repeated protobuf entries using the
 same catalog context for tool-choice matching and wire naming as registration.
-`src/adapters/cursor/request-builder.ts` passes the eligible catalog to every admission and
+`src/adapters/cursor/request-builder.ts` and `src/adapters/cursor/tool-budget.ts` pass the eligible catalog to every admission and
 eviction size calculation, so both serialized name fields include alias bytes. The transport
 budget remains 330 tools and 120,000 bytes. If a bridge is omitted, surviving Claude tools can
 use shorter bare names; the eligible-catalog measurement remains conservative in that case.
@@ -194,7 +194,7 @@ the bare `grok-4.7-fast` id is rejected. For 4.5 and 4.6, live discovery recogni
 
 Claude Opus 5.6 and Sonnet 5.6 are documented Cursor models with 1M context, 128K output, image
 input and flat `low` through `max` effort ids with `medium` as the default. `src/adapters/cursor/catalog.ts`
-models them like the 5.5 regular family: neither has a thinking variant, and only Opus has the
+and `src/adapters/cursor/catalog-capabilities.ts` model them like the 5.5 regular family: neither has a thinking variant, and only Opus has the
 documented `-fast` dimension. `src/adapters/cursor/effort-map.ts` carries the matching regular
 and `claude-opus-5-6-fast` ladders. Cursor's docs list both models, but the live GetUsableModels
 roster was not observed; the rows therefore remain documented, capability-shaped seeds until a
@@ -292,7 +292,7 @@ These are adapter guidance and replay repairs, not a guarantee of identical prov
 ## Cursor root replay budgets
 
 `src/adapters/cursor/protobuf-request.ts` enforces the final replayed root limits of 192 blobs and 512 KiB.
-`src/adapters/cursor/protobuf-history.ts` owns history pruning, the 2 KiB per-call argument cap inside replayed tool-result envelopes, and the later restoration pass. That per-call
+`src/adapters/cursor/protobuf-history.ts`, `src/adapters/cursor/protobuf-tool-replay.ts`, and `src/adapters/cursor/protobuf-root-pruning.ts` own history pruning, the 2 KiB per-call argument cap inside replayed tool-result envelopes, and the later restoration pass. That per-call
 cap is what keeps a 600 KiB argument from consuming the aggregate budget and evicting the output it
 describes, and it still decides admission. Because it is charged while the envelope is being built,
 a small replay would otherwise clip a completed call's arguments with nearly the whole envelope
@@ -405,7 +405,7 @@ the complete supplied history before the existing count and byte admission rules
 cut a raw-message suffix that could lose the initiating user instruction or checkpoint offsets.
 
 Held quarantine output is bounded by the aggregate `CURSOR_OUTPUT_GUARD_MAX_HOLD_BYTES` (8 KiB)
-budget in `src/adapters/cursor.ts`. Text deltas are fed to the armed echo and
+budget in `src/adapters/cursor.ts` (`src/adapters/cursor/turn-output-guard.ts`). Text deltas are fed to the armed echo and
 routing-commentary sniffers BEFORE the cap check, so a single oversized first delta cannot
 disarm the guards without being classified; each sniffer reads only the bounded leading window
 its decision needs. Retained bytes are projected from payload length before any serialized
@@ -486,7 +486,7 @@ Unicode pattern normalization uses [copy-on-write traversal](../transports/byte-
 
 ## Inbound stream-health clock ownership
 
-The T04 inbound stream-health watchdog in `src/adapters/cursor/live-transport.ts` fails a turn that
+The T04 inbound stream-health watchdog in `src/adapters/cursor/live-transport.ts` (`src/adapters/cursor/stream-health-watchdog.ts`) fails a turn that
 received its first frame and then went silent for `CURSOR_STREAM_SILENCE_FAIL_MS` (30s) or
 produced only liveness frames for `CURSOR_STREAM_HEARTBEAT_ONLY_FAIL_MS` (90s), instead of waiting
 out the 300s bridge stall watchdog. One timer covers both thresholds and re-arms on every
@@ -523,7 +523,7 @@ upstream text, URLs, or buttons, leaving `ERROR_MODEL_BLOCKED` (58) exclusively 
 `src/adapters/cursor/policy-error.ts`. Connect status-code category gating prevents mismatched
 details from overriding explicit Connect codes. `src/adapters/cursor/http1-bidi.ts` reads a
 bounded error body (16 KiB) on non-200 `RunSSE` and `BidiAppend` responses to preserve Connect
-JSON errors and `ErrorDetails`, and `live-transport.ts` decodes numeric gRPC trailer statuses
+JSON errors and `ErrorDetails`, and `src/adapters/cursor/stream-pipeline.ts` decodes numeric gRPC trailer statuses
 plus percent-encoded `grpc-message` values. Coverage lives in
 `tests/providers/cursor/cursor-error-details.test.ts`.
 
@@ -533,11 +533,11 @@ a 200x compression ratio with an 8 MiB compatibility floor, and the remaining 32
 decompressed allowance for that turn; excess expansion fails with the internal transport code
 `payload_too_large`, and unknown encodings fail closed. Compressed-flag frames using `identity`
 count toward the cumulative allowance without a decoder-specific pause or output reservation.
-`src/adapters/cursor/live-transport.ts` charges each decoded payload as an
+`src/adapters/cursor/connect-backlog.ts` charges each decoded payload as an
 overlapping `cursor_transport` owner before protobuf or END_STREAM parsing and releases it after the
 frame. Its serialized worker checks terminal settlement before starting each queued frame and after
 each asynchronous decode, so a failed turn cannot continue decompressing or parsing its backlog.
-It also detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames
+`src/adapters/cursor/stream-pipeline.ts` detaches its `AbortSignal` listener upon settlement and fails fast on HTTP/2 `GOAWAY` frames
 that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions on `GOAWAY` and
 `frameError`, letting accepted streams (`id <= lastStreamID`) finish on graceful `NO_ERROR`
 `GOAWAY` while immediately destroying rejected or errored streams. Coverage lives in
@@ -546,10 +546,10 @@ that reject the active stream. `src/adapters/cursor/h2-pool.ts` evicts sessions 
 ### Held runs (#8986)
 
 Each turn reads its stream through its own pipeline: `src/adapters/cursor/stream-pipeline.ts`
-(`attachCursorStreamPipeline`) owns the listeners, Connect backlog, decompression, frame work, terminal
+(`attachCursorStreamPipeline`) and `src/adapters/cursor/connect-backlog.ts` own the listeners, Connect backlog, decompression, frame work, terminal
 settler, first-frame timer and abort listener for one binding, and `detach()` removes them, including
-the stream-health latch, without settling. `live-transport.ts` dials, attaches one pipeline and writes
-the run request. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire model
+the stream-health latch, without settling. `src/adapters/cursor/live-transport-session.ts` dials, attaches one pipeline and writes
+the run request on behalf of `live-transport.ts`. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire model
 (`src/adapters/cursor/held-run.ts`), a drained client-tool turn on HTTP/2 parks instead of cancelling
 (`held-run-transport.ts`): its pipeline is detached, a parked reader absorbs heartbeats and checkpoints
 and answers KV requests, and the run is registered by account, conversation and credential (10-minute

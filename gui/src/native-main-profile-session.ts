@@ -4,7 +4,7 @@ import {
   type NativeMainAction, type NativeMainErrorCode, type NativeMainSnapshot,
 } from "./native-main-profiles";
 
-export interface NativeMainProfileState {
+interface NativeMainProfileState {
   open: boolean;
   busy: boolean;
   blocked: boolean;

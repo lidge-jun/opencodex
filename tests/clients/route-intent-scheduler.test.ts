@@ -97,7 +97,6 @@ test("machine clients reports the saved selection a scheduled sync changed, only
   const read = async (saved: unknown) => (await (await handleMachineApi(new Request(url), url, state as never,
     { ...base, readConnection: () => saved as never } as never))!.json()).selectedClients;
   expect(await read({ kind: "connected", value: { ...state, selectedClients: ["codex", "pi"] } })).toEqual(["codex", "pi"]);
-  // Another connection's selection is never reported by this listener.
   expect(await read({ kind: "connected", value: { ...state, connectedAt: "2026-11-10T00:00:00.000Z", selectedClients: ["pi"] } })).toEqual(["codex"]);
   expect(await read({ kind: "disconnected" })).toEqual(["codex"]);
 });

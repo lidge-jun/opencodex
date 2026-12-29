@@ -421,7 +421,6 @@ async function comboListResponse(config: OcxConfig, notAdopted: readonly string[
   });
 }
 
-/** Handle the `/api/combos` management routes (list, save, delete and related combo endpoints), validating and preserving the opt-in quota signal fields; null when no route matches. */
 export async function handleComboRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
 
@@ -989,7 +988,6 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       });
     } catch (cause) {
       if (cause instanceof ComboRevisionConflict) return revisionConflictResponse(ctx, cause, [id]);
-      // The lock commits after the file was replaced, and that failure does not take the deletion back.
       const error = saved && !(cause instanceof ConfigWritePublishedError) ? new ConfigWritePublishedError(cause) : cause;
       // The refusal boundary takes the deletion back and answers with the reason.
       if (isConfigWriteRefusal(error)) throw error;

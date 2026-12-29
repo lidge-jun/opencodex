@@ -1,9 +1,3 @@
-/**
- * Issue #404: one OpenAI-compatible gateway can front models that speak different
- * wires. Grok needs the Responses API for hosted web_search; a sibling model on the
- * same provider is fine on chat completions. Without a per-model override the
- * provider-wide adapter wins and the hosted tool is dropped on the way out.
- */
 import { describe, expect, test } from "bun:test";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { captureRouteStaticPolicy } from "../../src/router";
@@ -26,7 +20,6 @@ describe("per-model wire override (#404)", () => {
 
     expect(resolveWireProtocolOverride("localmodels", "grok-4.5", provider).adapter)
       .toBe("openai-responses");
-    // A sibling model on the same provider keeps the provider default.
     expect(resolveWireProtocolOverride("localmodels", "gemini-3-pro", provider).adapter)
       .toBe("openai-chat");
   });
@@ -73,8 +66,6 @@ describe("per-model wire override (#404)", () => {
       .toBe("anthropic");
     expect(resolveWireProtocolOverride("opencode-go", "glm-5.2", provider).adapter)
       .toBe("openai-chat");
-    // A configured override must not displace the pin: modelAdapters cannot
-    // name the anthropic wire, so without the pin there is no user-side fix.
     const pinned = resolveWireProtocolOverride("opencode-go", "claude-haiku-5-5", gateway({
       modelAdapters: { "claude-haiku-5-5": "openai-chat" },
     }));
@@ -160,9 +151,6 @@ describe("per-model wire override (#404)", () => {
   });
 
   test("a pinned model survives a second resolve pass", () => {
-    // The resolver runs twice per request (route time and adapter build). A pin check
-    // phrased against the current adapter would pass the first time and then let the
-    // override win on the second.
     const provider = gateway({ modelAdapters: { "minimax-m3": "openai-chat" } });
     const once = resolveWireProtocolOverride("opencode-go", "minimax-m3", provider);
     const twice = resolveWireProtocolOverride("opencode-go", "minimax-m3", once);
@@ -172,7 +160,6 @@ describe("per-model wire override (#404)", () => {
   });
 
   test("values outside the allowed wires are ignored at resolve time", () => {
-    // Hand-edited config, or one written by a build that allowed more values.
     for (const disallowed of ["cursor", "kiro", "google", "anthropic"]) {
       const provider = gateway({ modelAdapters: { "grok-4.5": disallowed } });
       expect(resolveWireProtocolOverride("localmodels", "grok-4.5", provider).adapter)
@@ -258,11 +245,8 @@ describe("registry per-model wire defaults", () => {
   test("routes the official V4 API ids through Responses", () => {
     expect(resolveWireProtocolOverride("deepseek", "deepseek-v4-flash", deepseek()).adapter)
       .toBe("openai-responses");
-    // V4.1-Flash is officially on the Responses wire too —
-    // the /responses reference lists both V4 ids as accepted `model` values.
     expect(resolveWireProtocolOverride("deepseek", "deepseek-flash", deepseek()).adapter)
       .toBe("openai-responses");
-    // The dated release label is not the API model id and must not be silently rewritten.
     expect(resolveWireProtocolOverride("deepseek", "deepseek-v4-flash-0731", deepseek()).adapter)
       .toBe("openai-chat");
   });

@@ -17,8 +17,6 @@ import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { resetLifecycleDrainStateForTests } from "../../src/server/lifecycle";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8067: a pool account that moved from a monthly-primary plan (Free) to a weekly plan
-// (Pro Lite) kept the old exhausted monthly tuple forever and was never selected.
 const accountId = "monthly-retire-pool";
 let testDir: string;
 let previousHome: string | undefined;
@@ -168,7 +166,6 @@ describe("main WHAM monthly-window retirement (#8596)", () => {
     expect(isCodexQuotaExhausted(getAccountQuota(MAIN), "prolite")).toBe(true);
   });
 
-  // The #8596 payload: Plus, weekly primary, secondary_window null and no tertiary key at all.
   const plusWeeklyOnly = (rate: Record<string, unknown> = {}) => ({ plan_type: "plus",
     rate_limit: { allowed: true, limit_reached: false, primary_window: weekly(1), secondary_window: null, ...rate } });
   const exhaustMonthly = () => publish({ plan_type: "free", rate_limit: { allowed: false, primary_window: monthly(), secondary_window: null } });
@@ -225,7 +222,6 @@ describe("main WHAM monthly-window retirement (#8596)", () => {
       expect(quota?.monthlyPercent).toBe(30);
       expect(quota?.monthlyIsPrimaryWindow).toBe(true);
     }
-    // A genuine monthly-primary plan with a weekly secondary (Team) keeps its monthly reading.
     publish({ plan_type: "team", rate_limit: { allowed: true, primary_window: monthly(5), secondary_window: weekly(2) } });
     expect(parseMainPolicyUsageQuota({ plan_type: "team", rate_limit: { allowed: true, primary_window: monthly(5), secondary_window: weekly(2) } })
       ?.monthlyWindowAbsent).toBeUndefined();
@@ -343,7 +339,6 @@ describe("main monthly retirement survives saves, restarts and stale writers (#8
   test("a stale-identity writer can neither retire the tuple nor restore it after a live retirement", async () => {
     const stale = writerFor(identityA);
     publishWith(stale, exhausted);
-    // A -> B -> A: the writer captured before the transition is no longer live.
     writerFor(identityB);
     const live = writerFor(identityA);
     publishWith(live, exhausted);

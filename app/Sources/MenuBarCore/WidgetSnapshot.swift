@@ -23,7 +23,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         /// Consumed share, whatever `display` shows.
         public let percent: Double?
         public let resetAt: Double?
-        /// `remaining` for OpenAI (Codex login). Absent in snapshots of older hosts, and a plain
+        /// `remaining` for every provider. Absent in snapshots of older hosts, and a plain
         /// string so a value from a newer host cannot fail the whole snapshot.
         public let quotaDisplay: String?
 

@@ -49,7 +49,6 @@ function tokenExtensions(value: unknown, credential: OAuthCredentials): TokenExt
       if (Object.keys(nested).length) fields[key] = nested;
     }
   }
-  // The session normalizer has verified the account and every unique model ID.
   const session = credential.m365;
   if (session?.roster && isFields(value) && isFields(value.m365) && Array.isArray(value.m365.roster)) {
     const raw = value.m365.roster;

@@ -22,9 +22,6 @@ const originalFetch = globalThis.fetch;
 const originalWebSocket = globalThis.WebSocket;
 let releaseInheritedSpendHome: (() => void) | undefined;
 let previousCatalogStateOverride: string | undefined;
-// Taken per inherited-home dispatch because the pool retry row installs a different home. The
-// ??= keeps a second call inside one case idempotent rather than replacing the release callback
-// it would need; no row here calls it twice today, so this is defence, not a fixed regression.
 const takeInheritedSpendHome = (): void => { releaseInheritedSpendHome ??= acquireOwnedSpendHome(); };
 beforeEach(() => {
   // These fixtures own HTTP responses; a WebSocket upgrade must never contact a real provider.
@@ -191,7 +188,6 @@ describe("plaintext v2 agent messages at the Responses server boundary", () => {
       expect(await response.text()).toContain('"name":"spawn_agent"');
     };
 
-    // v1 is the install default: one native model opts in, its sibling does not.
     const optIn = { ...config(false), multiAgentMode: "v1", multiAgentModeByModel: { "native/gpt-5.6-sol": "v2-plaintext" } } as OcxConfig;
     await dispatch(optIn, "native/gpt-5.6-sol");
     await dispatch(optIn, "native/gpt-5.6-terra");
@@ -543,7 +539,6 @@ describe("plaintext v2 agent messages at the Responses server boundary", () => {
         jest.advanceTimersByTime(300);
         nextRead = Promise.withResolvers<void>();
         controller.enqueue(new TextEncoder().encode("x"));
-        // The next pull acknowledges consumption and renewal of the inactivity window.
         await nextRead.promise;
       }
       jest.advanceTimersByTime(99);
@@ -912,7 +907,6 @@ describe("plaintext v2 agent messages at the Responses server boundary", () => {
     const secondBody = await second.text();
     expect({ status: second.status, body: secondBody, sends: sentBodies.length }).toEqual({
       status: 400,
-      // One message for every local replay failure, so which one occurred is not readable here.
       body: expect.stringContaining("Continuation state is unavailable or corrupt"),
       sends: 1,
     });

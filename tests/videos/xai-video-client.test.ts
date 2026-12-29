@@ -131,7 +131,6 @@ describe("pollVideoJob", () => {
     await pollVideoJob("req/with?special&chars", auth, undefined, xai({ status: "processing" }, 200, captured));
     const capturedUrl = captured[0]!.url;
     expect(capturedUrl).toContain(encodeURIComponent("req/with?special&chars"));
-    // Must NOT contain the raw special chars in the path
     expect(capturedUrl).not.toMatch(/\/videos\/req\/with/);
   });
 });

@@ -1,13 +1,4 @@
-/**
- * Multi-key 429 failover for non-OpenAI providers.
- *
- * When a provider's upstream returns 429, this module picks the next available key
- * from `apiKeyPool`, puts the exhausted key into cooldown (respecting Retry-After),
- * and returns a fresh provider config with the swapped key. If all keys are in
- * cooldown, returns null so the caller surfaces the 429 to the client.
- *
- * Modelled after src/codex/routing.ts cooldown logic but scoped to plain API-key pools.
- */
+/** Multi-key 429 failover for non-OpenAI providers. */
 import { isKeyInCooldown, getKeyCooldownUntil, setKeyCooldown } from "./api-key-cooldowns";
 export {
   clearKeyCooldowns,
@@ -38,42 +29,16 @@ import { isDisplayOnlyQuota } from "./quota-types";
 import { turnReplayRefusal } from "../lib/turn-replay-gate";
 import { CONCURRENT_LIMIT_COOLDOWN_MS, isConcurrentRequestLimit } from "../routing/concurrent-limit";
 
-// ---- cooldown state (api-key-cooldowns.ts; a running server persists it until expiry) ----
-
 const DEFAULT_COOLDOWN_MS = 60_000;
 const MAX_COOLDOWN_MS = 10 * 60_000; // cap at 10 min for api-key rotation
 /**
- * Anthropic credit-balance refusal (#6958). An empty prepaid balance is account state, not a
- * rate signal: it clears only when someone buys credits or auto-reload fires, so the
- * ten-minute credential cap would hand a dead key back to rotation six times an hour. One hour
- * keeps it out of replacement and proactive selection while a funded sibling exists, and still
- * notices a top-up without a restart. When every key is held, requests keep using the active
- * key and return Anthropic's original refusal. The hold survives a restart until it expires
- * while the key is unchanged; dashboard key management clears it.
+ * Anthropic credit-balance refusal. An empty prepaid balance is account state, not a rate signal: it
+ * clears only when someone buys credits or auto-reload fires, so the ten-minute credential cap would
+ * hand a dead key back to rotation six times an hour.
  */
 export const ANTHROPIC_BILLING_COOLDOWN_MS = 60 * 60_000;
 
-/**
- * Cap for a cooldown the upstream itself dated, as opposed to one we inferred.
- *
- * `MAX_COOLDOWN_MS` is deliberately short because an undated 429 is a guess: ten
- * minutes bounds how long a transient limit can park a working key. A free-tier
- * quota is not a guess — OpenRouter replies `Weekly/Monthly Limit Exhausted ...
- * will reset at <date>`, and until that date the key cannot serve anything. Held
- * for ten minutes instead, it comes back, takes a 429, and rotates again, every
- * ten minutes for the rest of the week (#4024).
- *
- * 32 days rather than unbounded. The wording this parses is
- * `Weekly/Monthly Limit Exhausted`, so the cap has to clear a monthly window —
- * 31 days plus a day of slack for timezone and month length. An earlier 8-day
- * cap looked generous against the weekly case in the issue and silently clamped
- * every monthly reset to ~23 days early, which puts the key back into exactly
- * the 429 loop this exists to stop. Caught by the cap's own test.
- *
- * Bounded at all because the date is upstream-controlled input: a malformed or
- * hostile `reset at 2999-01-01` must not park a working key past any horizon an
- * operator would think to look at.
- */
+/** Cap for a cooldown the upstream itself dated, as opposed to one we inferred. */
 const MAX_QUOTA_COOLDOWN_MS = 32 * 24 * 60 * 60_000;
 const QUOTA_RESET_PEEK_TIMEOUT_MS = 250;
 
@@ -101,13 +66,8 @@ function replayOnlyResponse(response: Response, chunks: readonly Uint8Array[]): 
 }
 
 /**
- * Read a bounded prefix of a 429 body and pull the upstream's declared reset instant.
- *
- * The returned response replays the bounded prefix and any boundary-chunk overflow
- * before streaming the unread remainder. A rotation storm must not be gated on
- * reading N full error payloads. Any failure — no body, already consumed, slow,
- * malformed — returns undefined and leaves the `Retry-After` path in charge.
- * `text` is the decoded prefix, so a caller can classify the refusal without a second read.
+ * Read a bounded prefix of a 429 body and pull the upstream's declared reset instant. A rotation
+ * storm must not be gated on reading N full error payloads.
  */
 export async function readQuotaResetAt(
   response: Response,
@@ -145,9 +105,8 @@ export async function readQuotaResetAt(
         else signal.addEventListener("abort", onAbort, { once: true });
       });
       // Derived from the reader rather than named directly: Bun's lib types
-      // `ReadableStreamDefaultReader.read()` as returning
-      // `ReadableStreamDefaultReadResult`, which is not assignable to the
-      // `ReadableStreamReadResult` alias.
+      // `ReadableStreamDefaultReader.read()` as returning `ReadableStreamDefaultReadResult`, which is not
+      // assignable to the `ReadableStreamReadResult` alias.
       let result: Awaited<ReturnType<typeof reader.read>>;
       try {
         result = await Promise.race([read, aborted]);
@@ -164,11 +123,8 @@ export async function readQuotaResetAt(
       seen += prefix.byteLength;
       text += decoder.decode(prefix, { stream: true });
     }
-    // Hand back a Response carrying the bytes already pulled followed by whatever
-    // is left, so the caller can still read or cancel it. `response.clone()` is
-    // NOT usable here: it tees, and with the original branch undrained the tee
-    // stalls once its buffer fills — a 5MB error body hangs the rotation path,
-    // which is worse than the unbounded read this replaced.
+    // Hand back a Response carrying the bytes already pulled followed by whatever is left, so the caller
+    // can still read or cancel it.
     const rest = new ReadableStream<Uint8Array>({
       start(controller) {
         for (const c of chunks) controller.enqueue(c);
@@ -212,35 +168,11 @@ export async function readQuotaResetAt(
   }
 }
 
-/**
- * How much of a 429 body is read and scanned for the reset instant.
- *
- * Bounds the READ, not just the parse: this runs on the rotation path, once per
- * rotated key under a rate-limit storm, and the body is upstream-controlled.
- * OpenRouter's rate_limit_error JSON is a few hundred bytes.
- */
+/** How much of a 429 body is read and scanned for the reset instant. */
 const QUOTA_RESET_SCAN_BYTES = 4_096;
 
-/**
- * Reset instant an upstream declared in a 429 *body*, in epoch ms.
- *
- * Only the body carries this: OpenRouter sends no `Retry-After` for a quota
- * exhaustion, so the header path (`parseRetryAfterMs`) sees nothing and falls
- * back to `DEFAULT_COOLDOWN_MS`. Returns undefined for anything it cannot read
- * as a date, so an unparsable body keeps today's behaviour exactly.
- */
-/**
- * Whether `YYYY-MM-DD…` names a day that exists.
- *
- * `Date.parse` does NOT reject an out-of-range day: measured on Bun,
- * `2026-02-30T00:00:00Z` yields March 2 and `2026-04-31T00:00:00Z` yields
- * May 1, so a malformed upstream body would park a key past the instant it
- * actually named. Only the month is rejected outright (`2026-13-01` is NaN).
- *
- * Checked on the date text alone rather than by round-tripping the parsed
- * instant, because a value carrying an explicit offset (`…T23:00+05:30`)
- * legitimately lands on a different UTC day than the one written.
- */
+/** Reset instant an upstream declared in a 429 *body*, in epoch ms. */
+/** Whether `YYYY-MM-DD…` names a day that exists. */
 function isRealCalendarDate(value: string): boolean {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   if (month < 1 || month > 12 || day < 1) return false;
@@ -269,17 +201,6 @@ export function parseQuotaResetAt(body: string | null | undefined, now = Date.no
   const match = /reset[s]?\s+at\s+([0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}(?::[0-9]{2})?(?:\.[0-9]+)?(?:Z|[+-][0-9]{2}:?[0-9]{2})?)?)/i.exec(message);
   if (!match) return undefined;
   // Pin a bare `YYYY-MM-DD hh:mm:ss` to UTC explicitly.
-  //
-  // ECMA-262 says a date-TIME form with no offset is LOCAL time, and Node follows
-  // that: `Date.parse("2026-09-09 03:30:06")` differs from the UTC reading by the
-  // host offset (7h on a PDT box, measured). Bun currently returns the UTC value
-  // for the same string, so on this runtime the normalisation is a no-op today —
-  // which is exactly why it is written out rather than relied upon. If Bun ever
-  // conforms, an un-normalised parse would silently shift every park-until by the
-  // operator's offset, and the early direction resumes the 429 loop.
-  //
-  // A consequence worth knowing: no Bun test can observe this branch being
-  // removed. The explicit-zone case below is the part the suite can pin.
   const raw = match[1].includes("T") || /(?:Z|[+-][0-9]{2}:?[0-9]{2})$/.test(match[1])
     ? match[1]
     : `${match[1].replace(" ", "T")}Z`;
@@ -291,10 +212,8 @@ export function parseQuotaResetAt(body: string | null | undefined, now = Date.no
   return Math.min(at, now + MAX_QUOTA_COOLDOWN_MS);
 }
 
-/**
- * Default same-target 429 retry policy used when a provider opts in via a bare
- * `retryOn429: {}` (presence = opt-in with these defaults).
- */
+// Default same-target 429 retry policy used when a provider opts in via a bare `retryOn429: {}` (presence
+// = opt-in with these defaults).
 const DEFAULT_RATE_LIMIT_RETRY = {
   enabled: true,
   attempts: 3,
@@ -303,15 +222,8 @@ const DEFAULT_RATE_LIMIT_RETRY = {
   respectRetryAfter: true,
 } as const satisfies Required<RateLimitRetryPolicy>;
 
-/**
- * Patient same-target 429 fallback for the OpenCode Go destination
- * (https://opencode.ai/zen/go/v1), which serves subscription traffic such as Muse Spark.
- * Single-key pools cannot fail over, so without this a burst 429 surfaces immediately and
- * the client retry budget aborts the goal. Six 10s-paced attempts absorb a short burst
- * window (effective replays are additionally bounded by the shared per-request send
- * budget); Retry-After is still honored and capped. An explicit `retryOn429` (including
- * `enabled: false`) always overrides this fallback.
- */
+// Patient same-target 429 fallback for the OpenCode Go destination (https://opencode.ai/zen/go/v1), which
+// serves subscription traffic such as Muse Spark.
 const OPENCODE_GO_RATE_LIMIT_RETRY = {
   enabled: true,
   attempts: 6,
@@ -326,12 +238,9 @@ export function isOpenCodeGoDestination(
 ): boolean {
   const raw = typeof provider.baseUrl === "string" ? provider.baseUrl : "";
   if (!raw.trim()) return false;
-  // Endpoint identity, not adapter identity: the runtime adapter is already overridden
-  // per model by the time the recovery loop runs (muse-spark rides `openai-responses`
-  // while the preset declares `openai-chat`), so an adapter-strict lookup misses it.
-  // Canonicalize with the shared quota-probe normalizer so host case and explicit
-  // default ports compare equal; userinfo, query, and fragment never match
-  // (follow-up to the review on #5067).
+  // Endpoint identity, not adapter identity: the runtime adapter is already overridden per model by the
+  // time the recovery loop runs (muse-spark rides `openai-responses` while the preset declares
+  // `openai-chat`), so an adapter-strict lookup misses it.
   const endpoint = normalizedBaseUrl(raw.trim());
   if (!endpoint) return false;
   const entry = getProviderRegistryEntry("opencode-go");
@@ -340,21 +249,14 @@ export function isOpenCodeGoDestination(
   return candidates.some(url => normalizedBaseUrl(url.trim()) === endpoint);
 }
 
-/**
- * Default transient-5xx retry used when a provider opts in with a bare
- * `transientRetryOn5xx: {}`. `attempts` is a TOTAL send budget, not extra retries.
- */
+/** Default transient-5xx retry used when a provider opts in with a bare `transientRetryOn5xx: {}`. */
 const DEFAULT_TRANSIENT_RETRY = {
   enabled: true,
   attempts: 3,
   holdMaxMs: 10_000,
 } as const satisfies ResolvedTransientRetryPolicy;
 
-/**
- * Default used when a provider opts in with a bare `retryOnReset: {}`: one replacement for
- * the whole logical request. `replacements` counts duplicate inferences the operator accepts,
- * not retries and not sends.
- */
+/** Default used when a provider opts in with a bare `retryOnReset: {}`: one replacement for the whole logical request. */
 const DEFAULT_RESET_REPLAY = {
   enabled: true,
   replacements: 1,
@@ -362,11 +264,7 @@ const DEFAULT_RESET_REPLAY = {
 
 /** Map<`${providerName}\0${keyId}`, KeyCooldown> */
 
-/**
- * Parse an upstream `Retry-After` header: numeric seconds (including `0`) or an HTTP-date.
- * Returns a bounded delay in ms (1..MAX_COOLDOWN_MS), or undefined when the value is
- * malformed. An HTTP-date already in the past yields an immediate (1 ms) retry.
- */
+/** Parse an upstream `Retry-After` header: numeric seconds (including `0`) or an HTTP-date. */
 function parseRetryAfterMs(value: string | null | undefined, now = Date.now()): number | undefined {
   const text = value?.trim();
   if (!text) return undefined;
@@ -384,36 +282,18 @@ function parseRetryAfterMs(value: string | null | undefined, now = Date.now()): 
   return Math.min(Math.max(delay, 1), MAX_COOLDOWN_MS);
 }
 
-/**
- * True while the given key is inside its 429 cooldown window (lazily evicting the entry once the
- * window expires). Used to skip keys that the upstream just rate-limited during failover.
- */
-// ---- public API ----
-
-/**
- * Check whether a provider has multiple keys available for failover.
- * Returns true only for key-auth providers with 2+ pool entries.
- */
+/** Check whether a provider has multiple keys available for failover. */
 export function hasKeyPoolFailover(provider: OcxProviderConfig): boolean {
   if (provider.authMode === "oauth" || provider.authMode === "forward") return false;
   return (provider.apiKeyPool?.length ?? 0) >= 2;
 }
 
-/**
- * Process-local round-robin cursor per provider, deliberately parallel to `keyCooldowns`
- * rather than borrowing the Codex pool-rotation state: an API key is not an OAuth account
- * and must not share a quota scope key. Multi-process desync is the same accepted limit
- * the cooldown map already carries.
- */
+// Process-local round-robin cursor per provider, deliberately parallel to `keyCooldowns` rather than
+// borrowing the Codex pool-rotation state: an API key is not an OAuth account and must not share a quota
+// scope key.
 const keyRotationCursor = new Map<string, string>();
 
-/**
- * Forget a provider's cursor so an operator's manual key selection is not second-guessed.
- *
- * Optional name, mirroring `clearKeyCooldowns`, because the batch provider PUT rewrites the
- * entire roster: a cursor that survives a reorder still names a real id, so round-robin
- * resumes after the pre-edit position and can skip the first eligible key in the new pool.
- */
+/** Forget a provider's cursor so an operator's manual key selection is not second-guessed. */
 export function forgetApiKeyRotationCursor(providerName?: string): void {
   if (!providerName) {
     keyRotationCursor.clear();
@@ -427,13 +307,7 @@ export function forgetApiKeyRotationCursor(providerName?: string): void {
 /** The pool entry shape is inline on OcxProviderConfig; name it once rather than re-spelling it. */
 type ApiKeyPoolEntry = NonNullable<OcxProviderConfig["apiKeyPool"]>[number];
 
-/**
- * Remaining headroom for one key, or null when nothing current measures it.
- *
- * Same definition as `headroomOf` on the OAuth side, so the two pools cannot disagree about
- * what "more room" means. `creditsUsd` is deliberately excluded: it is a currency amount, not
- * a percentage, and ranking one against the other produces an order that means nothing.
- */
+/** Remaining headroom for one key, or null when nothing current measures it. */
 function keyHeadroom(providerName: string, provider: OcxProviderConfig, entry: ApiKeyPoolEntry): number | null {
   const quota = cachedApiKeyQuota(providerName, provider, entry.id, entry.key);
   if (!quota || isDisplayOnlyQuota(quota)) return null;
@@ -447,15 +321,8 @@ function keyHeadroom(providerName: string, provider: OcxProviderConfig, entry: A
   return 100 - Math.max(...percents);
 }
 
-/**
- * Order eligible keys best-first, in the same three buckets `rankAccountsByHeadroom` uses:
- * measured-with-headroom, then unmeasured, then measured-and-spent. Ties keep the roster order.
- *
- * An unmeasured key is NOT assumed spent, and not assumed fresh either -- it sits between the
- * two, which is the only honest position for a key nothing has looked at. A provider that
- * publishes no per-key differentiation (DeepSeek reports every key at the same percent) ties
- * across the board and falls through to the roster order, which is exactly today's behaviour.
- */
+// Order eligible keys best-first, in the same three buckets `rankAccountsByHeadroom` uses:
+// measured-with-headroom, then unmeasured, then measured-and-spent.
 function rankKeysByHeadroom(
   providerName: string,
   provider: OcxProviderConfig,
@@ -473,26 +340,7 @@ function rankKeysByHeadroom(
     .map(row => row.entry);
 }
 
-/**
- * Pick a better key BEFORE the first attempt when the committed one is already cooling.
- *
- * This is intentionally narrow. It never overrides a healthy key: if the committed
- * `apiKey` is not in cooldown it returns null, so an operator's manual selection stands
- * and no config write happens. It only acts when the committed key is known-cooled (or
- * missing from the pool), which is exactly the case where the first request would
- * otherwise be spent earning a 429 the runtime could already predict.
- *
- * Returning null is the common path, so the persisted-selection transaction is not on
- * the per-request hot path.
- *
- * Like `rotateKeyAfterFailure`, the returned object is a snapshot of the PERSISTED config
- * and carries none of the registry backfills `routedProviderConfig` merges in at request
- * time. A request path must not assign it to an active route wholesale -- for a built-in
- * provider stored in its valid minimal form that would drop the adapter id, the base URL and
- * the static headers, so `resolveAdapter()` throws `Unknown adapter: undefined` and a
- * hand-built URL dereferences a missing `baseUrl`. Use
- * `selectProactiveApiKeyTransport`, the pre-dispatch twin of `rotateProviderTransportOn429`.
- */
+/** Pick a better key BEFORE the first attempt when the committed one is already cooling. */
 export function selectProactiveApiKey(
   config: OcxConfig,
   providerName: string,
@@ -570,16 +418,9 @@ export interface ProactiveKeyAffinityContext {
   };
 }
 
-/**
- * Whether the bound entry is pacing-limited right now: its per-key
- * concurrency bucket is full, or its next permitted start (minimum interval
- * or per-minute cap, as the pacer computes it) is further out than the send
- * queue tolerates before expiring a waiter. Below that bound, queueing is
- * pacing working as designed — ordinary selection queues too — so affinity
- * stands. Only the provider-level keys rule is consulted here; per-model
- * caps still apply at the send queue exactly as they do for ordinary
- * selection.
- */
+// Whether the bound entry is pacing-limited right now: its per-key concurrency bucket is full, or its
+// next permitted start (minimum interval or per-minute cap, as the pacer computes it) is further out than
+// the send queue tolerates before expiring a waiter.
 function affinityPacingSaturated(
   providerName: string,
   configured: OcxProviderConfig,
@@ -597,13 +438,10 @@ function affinityPacingSaturated(
 }
 
 /**
- * Pre-dispatch twin of `rotateProviderTransportOn429`: pick a warm key, then rebuild the
- * active route from the committed row through the same seam the 429 path uses, so the
- * registry backfills survive and only explicit runtime transport state (`fetch` and a
- * generated OpenCode session header) is carried over from the route being replaced.
- *
- * Every request path that assigns the result to a live route must call THIS, not
- * `selectProactiveApiKey`, which answers with a persisted snapshot.
+ * Pre-dispatch twin of `rotateProviderTransportOn429`: pick a warm key, then rebuild the active route
+ * from the committed row through the same seam the 429 path uses, so the registry backfills survive
+ * and only explicit runtime transport state (`fetch` and a generated OpenCode session header) is
+ * carried over from the route being replaced.
  */
 export function selectProactiveApiKeyTransport(
   config: OcxConfig,
@@ -614,13 +452,8 @@ export function selectProactiveApiKeyTransport(
   affinity?: ProactiveKeyAffinityContext,
 ): OcxProviderTransport | null {
   const configured = config.providers[providerName];
-  // Cache affinity first: a conversation stays on the credential whose upstream
-  // prompt cache it built, while that credential is still eligible. The
-  // preference never commits a global selection — it rebuilds this request's
-  // transport only — and it yields to every eligibility rule the normal paths
-  // enforce (entry removed or disabled releases the binding; a cooling or
-  // pacing-saturated entry falls through to ordinary selection, and whoever
-  // ultimately serves is who the binding is refreshed to at finalization).
+  // Cache affinity first: a conversation stays on the credential whose upstream prompt cache it built,
+  // while that credential is still eligible.
   if (affinity?.lane && configured) {
     if (affinity.log) {
       affinity.log.cacheAffinityApplicable = cacheAffinityApplies(configured);
@@ -705,16 +538,7 @@ function allocateDistributedKey(providerName: string, provider: OcxProviderConfi
   throw new RequestPacingQueueOverloadError(providerName, "keys_exhausted", Math.max(1, Math.ceil((next - now) / 1000)));
 }
 
-/**
- * Normalize a provider's `retryOn429` policy. An explicit object always wins (including
- * `enabled: false` to opt out). When the knob is absent, the OpenCode Go destination
- * (subscription traffic such as Muse Spark) falls back to a patient same-key policy so a
- * burst 429 waits and replays instead of surfacing to the client and aborting a long
- * session; key-auth Command Code at its canonical endpoints gets the same fallback (#5180), and
- * canonical Mistral Chat uses a slower fallback; other destinations stay fail-fast.
- * OAuth/forward/local credentials are never replayed on the same token. The returned
- * policy is fully defaulted so callers never re-check fields.
- */
+/** Normalize a provider's `retryOn429` policy. */
 export function rateLimitRetryPolicyFor(
   provider: Pick<OcxProviderConfig, "retryOn429" | "authMode"> &
     Partial<Pick<OcxProviderConfig, "baseUrl" | "adapter">>,
@@ -722,10 +546,8 @@ export function rateLimitRetryPolicyFor(
   const policy = provider.retryOn429;
   if (policy) {
     if (policy.enabled === false) return null;
-    // Fail closed: only explicit key auth or the documented omitted-default (undefined == key for
-    // custom API-key providers) may use same-key replays. OAuth/forward are never replayed on the
-    // same token, local runtimes have no remote key to preserve, and unknown/custom values are
-    // rejected rather than guessed at.
+    // Fail closed: only explicit key auth or the documented omitted-default (undefined == key for custom
+    // API-key providers) may use same-key replays.
     if (provider.authMode !== undefined && provider.authMode !== "key") return null;
     return {
       enabled: policy.enabled ?? DEFAULT_RATE_LIMIT_RETRY.enabled,
@@ -745,10 +567,8 @@ export function rateLimitRetryPolicyFor(
     return { ...DEFAULT_RATE_LIMIT_RETRY, attempts: 6, intervalMs: 10_000 };
   }
   if (isOpenCodeGoDestination(provider)) return { ...OPENCODE_GO_RATE_LIMIT_RETRY };
-  // Command Code's Provider API rate-limits long muse-spark turns the same way (#5180): a single
-  // key cannot fail over, and the Codex client does not retry a 429, so the turn aborts. The key
-  // endpoint gets the same patient same-key policy. A row repointed at a custom relay is not the
-  // canonical endpoint and keeps fail-fast unless it sets `retryOn429`.
+  // Command Code's Provider API rate-limits long muse-spark turns the same way: a single key cannot fail
+  // over, and the Codex client does not retry a 429, so the turn aborts.
   if (typeof provider.baseUrl === "string" && isCanonicalCommandCodeBaseUrl(provider.baseUrl.trim())) {
     return { ...OPENCODE_GO_RATE_LIMIT_RETRY };
   }
@@ -764,8 +584,8 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): ResolvedTr
   if (!policy || policy.enabled === false) {
     return null;
   }
-  // Keep the adapter allowlist aligned with the lanes that consume this policy.
-  // Responses passthrough and native compact read it alongside Chat Completions (#4893).
+  // Keep the adapter allowlist aligned with the lanes that consume this policy. Responses passthrough and
+  // native compact read it alongside Chat Completions.
   if (provider.adapter !== "openai-chat" && provider.adapter !== "openai-responses") {
     return null;
   }
@@ -785,15 +605,7 @@ export function transientRetryPolicyFor(provider: OcxProviderConfig): ResolvedTr
   };
 }
 
-/**
- * Normalize a provider's `retryOnReset` policy, or return null when it is absent or explicitly
- * disabled.
- *
- * No auth-mode gate: the canonical ChatGPT backend is `forward` auth and is the send this
- * policy exists for. Whether a given REQUEST may be replaced is a per-body decision made in
- * src/server/responses/reset-replay.ts, and how many replacements the request gets is the
- * shared allowance on its execution budget. This function only reads the operator's intent.
- */
+/** Normalize a provider's `retryOnReset` policy, or return null when it is absent or explicitly disabled. */
 export function resetReplayPolicyFor(
   provider: Pick<OcxProviderConfig, "retryOnReset">,
 ): Required<ResetReplayPolicy> | null {
@@ -807,9 +619,8 @@ export function resetReplayPolicyFor(
 
 /**
  * Wait before the next same-target replay: upstream Retry-After (seconds or HTTP-date) when
- * `respectRetryAfter` is on and the header parses, capped at `maxIntervalMs`; otherwise the
- * fixed `intervalMs`, also capped at `maxIntervalMs` (a single wait never exceeds the cap).
- * Malformed headers fall back to the fixed interval.
+ * `respectRetryAfter` is on and the header parses, capped at `maxIntervalMs`; otherwise the fixed
+ * `intervalMs`, also capped at `maxIntervalMs` (a single wait never exceeds the cap).
  */
 export function rateLimitRetryDelayMs(
   policy: Required<RateLimitRetryPolicy>,
@@ -824,18 +635,7 @@ export function rateLimitRetryDelayMs(
   return Math.min(policy.intervalMs, policy.maxIntervalMs);
 }
 
-/**
- * Record a 429 for the current key and attempt to switch to the next available one.
- *
- * @returns A new OcxProviderConfig with the swapped key (and mutated config on disk),
- *          or `null` when no alternative key is available (all in cooldown or pool < 2).
- *
- * The returned object is a snapshot of the PERSISTED config — it carries none of the
- * registry backfills `routedProviderConfig` merges in at request time. Request paths must
- * not assign it to an active route wholesale; use `rotateProviderTransportOn429`, which
- * rebuilds from this committed row, reapplies registry metadata, and retains only explicit
- * runtime transport state (`fetch` and generated OpenCode session affinity).
- */
+/** Record a 429 for the current key and attempt to switch to the next available one. */
 /** Record a request-local key failure without selecting or sending a replacement. */
 export function recordDistributedKeyFailure(
   config: OcxConfig, providerName: string, selection: ProviderApiKeySelection | undefined,
@@ -953,9 +753,8 @@ function rotateKeyAfterFailure(
       ? ANTHROPIC_BILLING_COOLDOWN_MS
       : failureStatus === 401
       ? MAX_COOLDOWN_MS
-      // A reset instant the upstream dated outranks both the header and the
-      // default: it is the only one of the three that knows when the quota
-      // actually returns (#4024).
+      // A reset instant the upstream dated outranks both the header and the default: it is the only one
+      // of the three that knows when the quota actually returns.
       : !concurrentLimit && quotaResetAt !== undefined
         ? Math.max(quotaResetAt - now, 1)
         : parseRetryAfterMs(retryAfterHeader, now) ?? (concurrentLimit ? CONCURRENT_LIMIT_COOLDOWN_MS : DEFAULT_COOLDOWN_MS);
@@ -998,12 +797,9 @@ export function rotateKeyOn429(
 }
 
 /**
- * Record a 401 for the current key and attempt to switch to the next available one.
- *
- * A static key pool can recover a credential-scoped 401 without abandoning the provider: one
- * revoked or mistyped key in a pool of several says nothing about its siblings. OAuth and
- * forward providers never reach here — they refresh or re-authenticate instead, and
- * `rotateKeyAfterFailure` rejects both auth modes outright.
+ * Record a 401 for the current key and attempt to switch to the next available one. A static key pool
+ * can recover a credential-scoped 401 without abandoning the provider: one revoked or mistyped key in
+ * a pool of several says nothing about its siblings.
  */
 export function rotateKeyOn401(
   config: OcxConfig,
@@ -1031,12 +827,7 @@ interface RotateProviderTransportOptions {
   excludedKeys?: ReadonlySet<string>;
 }
 
-/**
- * Rotate a failed key and re-apply provider-specific transport metadata to the replacement.
- *
- * Route the authoritative committed row again so concurrent provider edits take effect, then
- * restore only transport-only state that can never come from persisted configuration.
- */
+/** Rotate a failed key and re-apply provider-specific transport metadata to the replacement. */
 export function rotateProviderTransportOn429(
   config: OcxConfig,
   providerName: string,
@@ -1063,8 +854,7 @@ export function rotateProviderTransportOn429(
 
 /**
  * Rotate a key after an HTTP 403/429 in-flight concurrency cap (e.g. Kimi Code's 403
- * `access_terminated_error` "concurrent request limit"). Uses a short transient cooldown and
- * never marks the key quota-exhausted. Returns null unless the body proves a concurrency cap.
+ * `access_terminated_error` "concurrent request limit").
  */
 export function rotateProviderTransportOnConcurrentLimit(
   config: OcxConfig,
@@ -1152,8 +942,7 @@ function selectNextRequestLocalKeyTransport(
 /** Only an owned, cooling selection can reach exhaustion. A stale selection returns null above. */
 export class QueuedMistralKeysExhaustedError extends Error {}
 
-/** A queued scope hop may lose its key to another request's cooldown. Recheck its
- * revision and destination, keeping the same exclusions without recording a send. */
+/** A queued scope hop may lose its key to another request's cooldown. */
 export function reselectQueuedMistralKey(
   config: OcxConfig,
   providerName: string,
@@ -1169,8 +958,7 @@ export function reselectQueuedMistralKey(
   });
 }
 
-/** After a scope hop, keep walking eligible siblings even when the failure changes to 401/429.
- * The saved selection can already be excluded and must never replace the request-local walk. */
+/** After a scope hop, keep walking eligible siblings even when the failure changes to 401/429. */
 function resolveRotatedOrRequestLocalTransport(
   config: OcxConfig,
   providerName: string,
@@ -1193,13 +981,7 @@ function resolveRotatedOrRequestLocalTransport(
   });
 }
 
-/**
- * Request-local key-pool hop for Mistral's HTTP 403 `APIKeyScope.*` model-scope refusal.
- *
- * A scoped key (for example `APIKeyScope.vibe`) stays valid for models inside its scope and must
- * neither be cooled globally nor replaced as the saved active key. Walks remaining enabled,
- * non-cooling pool entries for this request only, skipping resolved keys already tried here.
- */
+/** Request-local key-pool hop for Mistral's HTTP 403 `APIKeyScope.*` model-scope refusal. */
 export function rotateProviderTransportOnMistralKeyScope(
   config: OcxConfig,
   providerName: string,

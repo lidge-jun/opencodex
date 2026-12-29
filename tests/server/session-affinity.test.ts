@@ -75,8 +75,6 @@ describe("resolveCodexAccountForThread", () => {
 
   test("same thread-id returns same account (affinity)", () => {
     const config = makeActivePoolConfig("work", ["work", "personal"]);
-    // Known low quota keeps "work" the deterministic active (this case tests
-    // thread affinity, not the all-unknown quota rotation added in Phase 10).
     updateAccountQuota("work", 10);
     updateAccountQuota("personal", 10);
     resolveCodexAccountForThread("t1", config);

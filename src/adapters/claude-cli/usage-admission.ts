@@ -82,11 +82,9 @@ async function readLocalDefaultIdentity(): Promise<Identity | null> {
   return { key, access: credential.access };
 }
 
-/**
- * Strictly isolated identity reader for a named `CLAUDE_CONFIG_DIR` profile.
- * Checks `<profileDir>/.credentials.json` and, on macOS, ONLY the exact suffixed Keychain item.
- * NEVER falls back to the host's default macOS Keychain entry.
- */
+// Strictly isolated identity reader for a named `CLAUDE_CONFIG_DIR` profile. Checks
+// `<profileDir>/.credentials.json` and, on macOS, ONLY the exact suffixed Keychain item. NEVER falls back
+// to the host's default macOS Keychain entry.
 async function readNamedProfileIdentity(profile: ClaudeCliAccountProfile): Promise<Identity | null> {
   if (!profile.configDir) return null;
   const credRead = await readNamedProfileCredentialsAsync(profile.configDir);
@@ -100,12 +98,8 @@ async function readNamedProfileIdentity(profile: ClaudeCliAccountProfile): Promi
   };
 }
 
-/**
- * The signed-in Claude Code account, read through the CLI's own secure storage. Cached briefly so
- * a burst of turns costs one Keychain lookup; an account switch is noticed within the cache window.
- * Every read is recorded for the default profile, newest read wins, so a published quota row can
- * tell it was superseded.
- */
+// The signed-in Claude Code account, read through the CLI's own secure storage. Cached briefly so a burst
+// of turns costs one Keychain lookup; an account switch is noticed within the cache window.
 function localIdentity(fresh = false, profile?: ClaudeCliAccountProfile): Promise<Identity | null> {
   const isNamed = Boolean(profile && !profile.isDefault);
   const scope = isNamed
@@ -136,17 +130,13 @@ function localIdentity(fresh = false, profile?: ClaudeCliAccountProfile): Promis
   return value;
 }
 
-/** Test seam for the signed-in account; call with no argument to restore the real sign-in read. */
 export function setClaudeIdentityForTests(fn?: (fresh?: boolean) => Identity | null | Promise<Identity | null>): void {
   identityOverride = fn;
   identityCacheByScope.clear();
   recordClaudeSignedInIdentity(null);
 }
 
-/**
- * The signed-in account's hashed key, or null when signed out or the sign-in cannot be read. Only
- * the key leaves this module, never the access token. `fresh` bypasses the identity cache.
- */
+/** The signed-in account's hashed key, or null when signed out or the sign-in cannot be read. */
 export async function currentClaudeIdentityKey(
   fresh = false,
   profile?: ClaudeCliAccountProfile,
@@ -156,8 +146,7 @@ export async function currentClaudeIdentityKey(
 
 /**
  * Fill in the account key of cooled-down profiles whose files do not name the account, as with a
- * macOS Keychain sign-in. Without it, a cooldown would outlive a switch to another account, because an
- * excluded profile never reaches the admission check that reads the sign-in.
+ * macOS Keychain sign-in.
  */
 export async function withCooledAccountKeys(
   profiles: readonly ClaudeCliAccountProfile[],
@@ -242,10 +231,7 @@ function admission(snapshot: ClaudeUsageSnapshot, model: string, now: number): C
   return { state: quota && !(extraEnabled && planExhausted.length) ? "available" : "unknown", checkedAt: snapshot.checkedAt };
 }
 
-/**
- * Read-only quota preflight for a `claude-cli` launch. Fails open: any local or upstream failure
- * reports `unknown`, which admits the turn and lets the CLI report its own limit.
- */
+/** Read-only quota preflight for a `claude-cli` launch. */
 export async function checkClaudeUsageAdmission(model = "", deps: AdmissionDeps = {}): Promise<ClaudeAdmission> {
   const now = (deps.now ?? Date.now)();
   try {
@@ -350,14 +336,9 @@ async function checkAdmission(model: string, deps: AdmissionDeps, now: number): 
 
 let preflightOverride: ((model: string) => Promise<ClaudeAdmission>) | undefined;
 
-/** Test seam for the pre-dispatch check in the Responses executor; call with no argument to restore. */
 export function setClaudeUsagePreflightForTests(fn?: (model: string) => Promise<ClaudeAdmission>): void { preflightOverride = fn; }
 
-/**
- * The pre-dispatch check the Responses executor runs before a `claude-cli` turn.
- * Under multi-account strategies (`sticky-cache` / `round-robin` / `least-used`), admits as long
- * as at least one eligible profile is not exhausted; only refuses 429 when ALL candidates are exhausted.
- */
+/** The pre-dispatch check the Responses executor runs before a `claude-cli` turn. */
 export async function claudeUsagePreflight(model: string, parsed?: OcxParsedRequest): Promise<ClaudeAdmission> {
   if (preflightOverride) return preflightOverride(model);
   const profiles = await withCooledAccountKeys(listClaudeCliProfiles(), { modelId: model });
@@ -401,12 +382,7 @@ const MONTH_INDEX: Readonly<Record<string, number>> = {
 };
 const MAX_DATE_RESET_HORIZON_MS = 35 * 24 * 60 * 60_000;
 
-/**
- * Whether text carries the reset-clock wording the refusal parser honors. The check is lexical
- * only — no "limit" keyword and no clock resolution against the current time — because the phrase
- * matters wherever it appears: a caller-controlled model id can carry the clock while the CLI's
- * own error wording supplies the limit keyword around it.
- */
+/** Whether text carries the reset-clock wording the refusal parser honors. */
 export function containsClaudeResetClock(text: string): boolean {
   return CLAUDE_RESET_TIME.test(text) || CLAUDE_RESET_DATE_TIME.test(text);
 }
@@ -504,10 +480,8 @@ function mergeModelScopedRefusalWindow(
 }
 
 /**
- * Remember a limit the CLI itself reported ("You've hit your limit · resets 3pm (Europe/Paris)" or
- * a structured `rate_limit_event` reset epoch) so later launches are refused locally until that
- * reset. Only a valid future reset records anything. When `deps.modelFamily` is set, records ONLY
- * that model-scoped window so sibling model families remain available.
+ * Remember a limit the CLI itself reported ("You've hit your limit · resets 3pm (Europe/Paris)" or a
+ * structured `rate_limit_event` reset epoch) so later launches are refused locally until that reset.
  */
 export async function recordClaudeUsageRefusal(
   message: string,

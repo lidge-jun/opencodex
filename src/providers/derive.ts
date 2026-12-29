@@ -105,10 +105,7 @@ export interface DerivedProviderPreset {
   sponsor?: "main" | "standard";
   /** Sponsor landing URL (with its tracking parameters), for the picker's row link. */
   sponsorUrl?: string;
-  /**
-   * Endpoint picker rows (token plan / payg / custom). When present, the add-provider
-   * form shows a dropdown; `custom` reveals a free-text base URL field.
-   */
+  /** Endpoint picker rows (token plan / payg / custom). */
   baseUrlChoices?: Array<{ id: string; label: string; baseUrl?: string }>;
   /** Immutable canonical provider config seed for the reserved canonical `openai` forward preset. */
   provider?: OcxProviderConfig;
@@ -122,16 +119,7 @@ function cloneRecordOfArrays(input: Record<string, string[]>): Record<string, st
   return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, [...value]]));
 }
 
-/**
- * Fill registry defaults BENEATH the user's per-model entries.
- *
- * Capability maps are keyed per model, so an all-or-nothing fill lets a single
- * customized model hide the registry's knowledge about every other model. That
- * is how a partially customized `modelInputModalities` could leave a
- * vision-capable model advertising no image support, which in turn collapses any
- * combo containing it to text-only. Routing already merges these maps per key
- * (`mapFill` in src/providers/resolved-model-policy-merge.ts); catalog enrichment now matches.
- */
+/** Fill registry defaults BENEATH the user's per-model entries. */
 function fillRecordOfArrays(
   seed: Record<string, string[]>,
   user: Record<string, string[]> | undefined,
@@ -176,14 +164,7 @@ function fillFoldedModelDefault<T>(
   return next;
 }
 
-/**
- * Apply a registry-owned direct `reasoning_effort` contract after user/seed metadata is merged.
- *
- * Provider presets are persisted with capability metadata, so an existing config can retain an
- * obsolete thinking-budget classification after the registry learns that a model has a native
- * effort field. The registry opts only verified model contracts into this repair; providers that
- * do not resolve through the matching registry entry keep their user-supplied classification.
- */
+/** Apply a registry-owned direct `reasoning_effort` contract after user/seed metadata is merged. */
 export function applyDirectReasoningEffortContracts(
   entry: ProviderRegistryEntry,
   prov: OcxProviderConfig,
@@ -193,10 +174,7 @@ export function applyDirectReasoningEffortContracts(
   if (!models || models.length === 0) return;
 
   for (const model of models) {
-    // Old generated presets persisted the direct model at the front of the registry's budget
-    // list. Routing merges registry-first, which moves that one stale entry to the end. Repair
-    // only those two exact generated shapes; any partial, reordered, or case-varied list is a
-    // deliberate user value and remains untouched.
+    // Old generated presets persisted the direct model at the front of the registry's budget list.
     const currentBudgetModels = entry.thinkingBudgetModels ?? [];
     const staleSeedShape = [model, ...currentBudgetModels];
     const staleRoutedShape = [...currentBudgetModels, model];
@@ -422,15 +400,7 @@ export function deriveProviderPresets(): DerivedProviderPreset[] {
   return [...dedupePresets(presets), customPreset()];
 }
 
-/**
- * Merge registry reasoning-summary defaults PER KEY, letting explicit user values win.
- *
- * Not a whole-Record `=== undefined` fill like the scalars around it: a user who sets one
- * model's flag creates a defined Record, and a whole-object check would then suppress every
- * registry default for that provider. Spreading registry-first also preserves an explicit
- * `false` — someone who disabled summaries for a model because their backend 400s on it keeps
- * that. The result is a fresh object, so saved config never aliases the registry constant.
- */
+/** Merge registry reasoning-summary defaults PER KEY, letting explicit user values win. */
 function applyReasoningSummaryDefaults(
   prov: OcxProviderConfig,
   defaults: Readonly<Record<string, boolean>> | undefined,
@@ -462,19 +432,7 @@ function serviceTierModelDefaultsFor(
     : undefined;
 }
 
-/**
- * Materialize the registry's verbosity opt-out into the provider config at seed/enrich time.
- *
- * The catalog hint pass must not read PROVIDER_REGISTRY: a gather flight captures its registry
- * authority up front and forbids any later read, so consulting the registry per model turned
- * every hint pass into a post-lookup read and dropped a custom-destination flight's own
- * discovery result (tests/codex-integration/codex-gather-authority.test.ts).
- *
- * Registry values go in first so an explicit user entry still wins, matching
- * `applyReasoningSummaryDefaults`. `supportsVerbosity` is the provider-wide default, expanded
- * across the seeded model list so an id discovered later still inherits it through the same
- * Record the hint pass already reads.
- */
+/** Materialize the registry's verbosity opt-out into the provider config at seed/enrich time. */
 function applyVerbosityDefaults(prov: OcxProviderConfig, entry: ProviderRegistryEntry | undefined): void {
   if (!entry) return;
   const perModel = entry.modelSupportsVerbosity;
@@ -488,18 +446,7 @@ function applyVerbosityDefaults(prov: OcxProviderConfig, entry: ProviderRegistry
   }
 }
 
-/**
- * Last-resort enrichment for a provider whose NAME matches no registry id.
- *
- * #1100 was reported against a hand-added provider called "GLM" pointing at a vendor endpoint
- * we recognize. Routing worked, so the row looked healthy, but every piece of registry metadata
- * was skipped and the reasoning ladder was advertised without summary support — exactly the
- * inconsistency that makes Codex drop the inbound reasoning object.
- *
- * Deliberately narrow: reasoning-summary, effort, structured-output, and replay-compatibility metadata only, via
- * `registryEntryForProviderDestination`, which matches fixed key destinations and refuses
- * templated or overridable base URLs. A custom row keeps its own identity for everything else.
- */
+/** Last-resort enrichment for a provider whose NAME matches no registry id. */
 function enrichReasoningMetadataByDestination(prov: OcxProviderConfig): void {
   const destination = registryEntryForProviderDestination(prov);
   const capabilities = mergeReasoningModelCapabilities(destination?.modelCapabilities, prov.modelCapabilities);
@@ -536,12 +483,7 @@ export function hasLegacyClinePassReasoningEfforts(name: string, prov: OcxProvid
     && prov.reasoningEfforts[0] === "low";
 }
 
-/**
- * The registry's provider-wide `inputModalities` for a row that still points at that entry's
- * destination. Runtime-only: callers apply it to a private copy (vision eligibility) or to the
- * routed provider. Enrichment does not copy it, because init and management writes persist the
- * enriched object, and a saved copy would follow the row to another URL.
- */
+/** The registry's provider-wide `inputModalities` for a row that still points at that entry's destination. */
 export function registryInputModalitiesForDestination(name: string, prov: OcxProviderConfig): string[] | undefined {
   let entry = PROVIDER_REGISTRY.find(row => row.id === name);
   if (!entry || !providerMatchesRegistryTransportWithStaticGuards(name, prov)) {
@@ -557,12 +499,9 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   if (providerCapabilityError(name, prov)) return;
   const entry = PROVIDER_REGISTRY.find(row => row.id === name);
   if (!entry || !providerMatchesRegistryTransportWithStaticGuards(name, prov)) {
-    // Name lookup failed, but the row may still point at a vendor route we know. #1100 was
-    // reported against a hand-added provider literally named "GLM": routing worked, yet every
-    // piece of registry metadata was skipped because no registry id is called "GLM".
-    // `registryEntryForProviderDestination` answers the question that actually matters here —
-    // which vendor endpoint is this row talking to — and is already restricted to fixed key
-    // destinations, so a templated or overridable base URL cannot be claimed by it.
+    // Name lookup failed, but the row may still point at a vendor route we know. #1100 was reported
+    // against a hand-added provider literally named "GLM": routing worked, yet every piece of registry
+    // metadata was skipped because no registry id is called "GLM".
     enrichReasoningMetadataByDestination(prov);
     applyServiceTierModelDefaults(prov, serviceTierModelDefaultsFor(registryEntryForProviderDestination(prov), prov));
     applyVerbosityDefaults(prov, registryEntryForProviderDestination(prov));
@@ -624,11 +563,8 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   if ((!prov.reasoningEfforts || hasLegacyClinePassReasoningEfforts(name, prov)) && seed.reasoningEfforts) {
     prov.reasoningEfforts = [...seed.reasoningEfforts];
   }
-  // Per-model fill for the same reason as modelInputModalities above: an all-or-nothing
-  // copy let ONE customized model hide the registry's ladder for every other model on the
-  // provider. That split the two planes apart — routing merges these maps per key
-  // (mapFill in src/providers/resolved-model-policy-merge.ts), so the wire honored the effort while /v1/models and
-  // every client export showed no effort control at all.
+  // Per-model fill for the same reason as modelInputModalities above: an all-or-nothing copy let ONE
+  // customized model hide the registry's ladder for every other model on the provider.
   if (resolvedStatic.modelReasoningEfforts) prov.modelReasoningEfforts = cloneRecordOfArrays(resolvedStatic.modelReasoningEfforts);
   if (resolvedStatic.modelCapabilities) prov.modelCapabilities = copyCapabilityOrigins(resolvedStatic.modelCapabilities, structuredClone(resolvedStatic.modelCapabilities));
   if (!prov.modelDefaultReasoningEfforts && seed.modelDefaultReasoningEfforts) prov.modelDefaultReasoningEfforts = { ...seed.modelDefaultReasoningEfforts };
@@ -689,9 +625,8 @@ export function enrichProviderFromRegistry(name: string, prov: OcxProviderConfig
   applyReasoningSummaryDefaults(prov, entry.modelSupportsReasoningSummaries);
   applyServiceTierModelDefaults(prov, serviceTierModelDefaultsFor(entry, prov));
   applyVerbosityDefaults(prov, entry);
-  // Registry-only repair policy (#938): fill only when the runtime provider has
-  // no explicit policy, and deep-clone so saved/user values never alias the
-  // registry constant.
+  // Registry-only repair policy: fill only when the runtime provider has no explicit policy, and
+  // deep-clone so saved/user values never alias the registry constant.
   if (prov.responsesItemIdRepair === undefined && entry.responsesItemIdRepair) {
     prov.responsesItemIdRepair = {
       ...(entry.responsesItemIdRepair.message ? { message: [...entry.responsesItemIdRepair.message] } : {}),
@@ -747,10 +682,7 @@ const AZURE_VENDOR_METADATA_PRIORITY = [
   ...COST_VENDOR_PRIORITY.filter(provider => provider !== "azure-openai"),
 ];
 
-/**
- * Fill missing Azure model metadata by destination and known model id. Custom provider
- * names miss PROVIDER_ALIASES; arbitrary deployment aliases still need explicit metadata.
- */
+/** Fill missing Azure model metadata by destination and known model id. */
 export function azureVendorModelMetadata(baseUrl: string | undefined, modelId: string, metadataConfigDir?: string): AzureModelMetadata | undefined {
   if (!isAzureModelMetadataDestination(baseUrl)) return undefined;
   const published = publishedAzureModelMetadata(modelId, metadataConfigDir);

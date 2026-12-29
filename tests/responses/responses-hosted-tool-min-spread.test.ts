@@ -63,12 +63,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
   });
 
   test("the hosted declaration is restored into the first stripped container only", () => {
-    // The restoration path claims two things: the declaration lands in the FIRST stripped
-    // container, and it lands exactly once. The Math.min case above proves neither, because
-    // every container in it is stripped — index 0 and "first stripped" are the same number
-    // there, so a regression that replaced the scalar with a literal 0 would still pass it.
-    // Here the first container is not a carrier and the second carries nothing to strip, so
-    // the first stripped index is 2 and the two claims become separable.
     const provider = {
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     } as unknown as OcxProviderConfig;

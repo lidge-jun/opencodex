@@ -1,9 +1,3 @@
-/**
- * Ingress refusal of unrepresentable features (PF-06). Under `protocols.unrepresentable:
- * "reject"` a single-provider Chat or Messages route whose path would drop a requested feature
- * answers 400 in its own error shape, sends nothing upstream, and logs a blocked trace. The
- * legacy default forwards the same request and only reports the loss in the trace.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";

@@ -1,17 +1,7 @@
-/**
- * SectionTabs — a sticky strip of section links over a normally-scrolling page.
- *
- * These pages used to switch sections by swapping the panel, which meant only one section
- * existed at a time and the page could not be read by scrolling. Every section is rendered
- * here; the strip scrolls to one and stays pinned to the top so it is always reachable.
- *
- * The active tab follows the scroll position, so the strip reports where you are rather
- * than only where you last clicked.
- */
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { SECTION_TAB_SCROLL_LOCK_MS, sectionAnchorId, sectionAnchorPrefix } from "../section-anchors";
 
-export interface SectionTabItem {
+interface SectionTabItem {
   id: string;
   label: string;
   /** Optional quiet suffix, such as a row count. */
@@ -57,10 +47,6 @@ export function SectionTabs({
   /** Timeout path: drop the click lock and re-read the visible section. */
   const expireScrollLock = useCallback(() => {
     clearScrollLock();
-    // If the user interrupted smooth scroll, the target may never cross the observer threshold —
-    // without a resync `active` would stay on the clicked tab while another section is on screen.
-    // Prefer the heading nearest the sticky-strip reading line (not only those with top <= 120),
-    // so a destination that stopped mid-viewport still wins over an off-screen prior heading.
     let bestId: string | null = null;
     let bestDistance = Number.POSITIVE_INFINITY;
     for (const item of items) {

@@ -1,6 +1,3 @@
-// End to end for the experimental Anthropic perMessageEffort option (#6895): two Codex turns through
-// handleResponses with fetch replaced. Turn metadata is read in request preparation, the adapter
-// decides, and the delivery commits from the completed response and the raw usage.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { PER_MESSAGE_EFFORT_BETA, perMessageEffortStoreForTests, resetPerMessageEffortStoreForTests } from "../../src/adapters/anthropic/per-message-effort";
 import { handleResponses } from "../../src/server/responses/core";

@@ -23,10 +23,8 @@ const originalFetch = globalThis.fetch;
 /** The spend-journal writer lease is taken by startServer, so a bare handler call needs one. */
 let releaseSpendHome: (() => void) | undefined;
 
-/** Phase 1's shape: codex-rs marks the kind AND the thread source. */
 const extractMetadata = (extra: Record<string, unknown> = {}) =>
   JSON.stringify({ request_kind: "memory", thread_source: "memory_consolidation", ...extra });
-/** Phase 2's shape: an ordinary turn inside the consolidation thread. */
 const consolidationMetadata = () =>
   JSON.stringify({ request_kind: "turn", thread_source: "memory_consolidation" });
 
@@ -102,7 +100,6 @@ describe("memory phase detection", () => {
     });
     expect(detectMemoryModelPhase(body("gpt-5.6-terra"), headers)).toBeNull();
     expect(detectMemoryModelPhase(body("gpt-5.6-terra"), new Headers({ "x-openai-subagent": "memory_consolidation" }))).toBe("consolidation");
-    // Any other internal turn category is not a memory turn.
     expect(detectMemoryModelPhase(body(), new Headers({ "x-openai-subagent": "collab_spawn" }))).toBeNull();
     expect(detectMemoryModelPhase(body(), new Headers({ "x-openai-subagent": "review" }))).toBeNull();
     // Malformed client metadata is not absent metadata: the header fallback stays closed.
@@ -120,7 +117,6 @@ describe("memory phase detection", () => {
     for (const value of ["{", "null", "[]", '"memory"', JSON.stringify({ request_kind: "memory_consolidation" })]) {
       expect(detectMemoryModelPhase(body(), new Headers({ "x-codex-turn-metadata": value }))).toBeNull();
     }
-    // A non-string copy is malformed rather than absent.
     expect(detectMemoryModelPhase({ ...body(), client_metadata: { "x-codex-turn-metadata": 42 } }, new Headers())).toBeNull();
   });
 
@@ -166,7 +162,6 @@ describe("memory model settings", () => {
     expect(applyMemoryModelEffort(parsed, config(), "extract")).toEqual({ from: "low", to: "high" });
     expect(parsed.options.reasoning).toBe("high");
     expect(parsed._rawBody!.reasoning).toEqual({ effort: "high", summary: "auto" });
-    // Idempotent, and a phase without an effort leaves Codex's own value alone.
     expect(applyMemoryModelEffort(parsed, config(), "extract")).toBeNull();
     expect(applyMemoryModelEffort(parsed, config(), "consolidation")).toEqual({ from: "high", to: "xhigh" });
     const bare = config();
@@ -188,8 +183,6 @@ describe("memory model config", () => {
       const loaded = configSchema.parse(raw);
       expect(loaded.providers).toEqual(config().providers);
     }
-    // A wholly broken block drops entirely; a broken phase drops only that phase, so a typo in
-    // one phase can no longer delete the operator's routing for the other.
     for (const value of [null, [], "cheap"]) {
       const loaded = configSchema.parse({ ...config(), memoryModels: value });
       expect(loaded.memoryModels).toBeUndefined();
@@ -213,10 +206,7 @@ describe("memory model config", () => {
       warnDegradedMemoryModels(invalid, configSchema.parse(invalid) as OcxConfig);
       expect(warnings).toHaveLength(1);
       expect(warnings[0]).toContain("memoryModels.extract is invalid");
-      // The route a broken phase keeps is not necessarily Codex's own model: the shadow-call
-      // intercept can still match the request.
       expect(warnings[0]).toContain("keeps its existing route");
-      // The surviving phase is not repeated, and a wholly broken block keeps the block wording.
       const survivor = { ...config(), memoryModels: { extract: { model: "" }, consolidation: { model: "gateway/strong" } } };
       warnDegradedMemoryModels(survivor, configSchema.parse(survivor) as OcxConfig);
       expect(warnings).toHaveLength(2);
@@ -242,8 +232,6 @@ describe("memory model config", () => {
     try {
       const typo = { ...config(), memoryModels: { extrcat: { model: "gateway/cheap" }, consolidation: { model: "gateway/strong" } } };
       const parsed = configSchema.parse(typo) as OcxConfig;
-      // The load schema stays permissive, so the misspelled key is stripped while the valid phase
-      // survives - which is exactly why the warning has to read the raw object.
       expect(parsed.memoryModels).toEqual({ consolidation: { model: "gateway/strong" } });
       warnDegradedMemoryModels(typo, parsed);
       expect(warnings).toHaveLength(1);
@@ -322,7 +310,6 @@ describe("memory model routing", () => {
     await extract.text();
     expect(calls[0]!.model).toBe("cheap");
     expect(calls[0]!.reasoning.effort).toBe("high");
-    // The caller's own selector stays in the log; only the served model changed.
     expect(extractCtx.requestedModel).toBe("gpt-5.6-luna");
     expect(extractCtx.model).toBe("cheap");
     expect(extractCtx.routeDecision?.selected.reason).toBe("memory-extract");
@@ -346,7 +333,6 @@ describe("memory model routing", () => {
       return Response.json(completion());
     }) as typeof fetch;
 
-    // Phase 2 with only Phase 1 configured, then a Phase 1 turn with nothing configured.
     const consolidation = await handleResponses(request(body("gateway/normal"), consolidationMetadata()), settings, { model: "", provider: "" });
     expect(consolidation.status).toBe(200);
     await consolidation.text();
@@ -355,7 +341,6 @@ describe("memory model routing", () => {
     const unconfigured = await handleResponses(request(body("gateway/normal"), extractMetadata()), configured, { model: "", provider: "" });
     expect(unconfigured.status).toBe(200);
     await unconfigured.text();
-    // Same model id, no marker: nothing about the phase may reach it.
     const ordinary = await handleResponses(request(body("gateway/normal")), settings, { model: "", provider: "" });
     expect(ordinary.status).toBe(200);
     await ordinary.text();
@@ -378,7 +363,6 @@ describe("memory model routing", () => {
     await response.text();
     expect(calls[0]!.model).toBe("cheap");
     expect(calls[0]!.reasoning.effort).toBe("high");
-    // Phase 1 shares its model id with the app's helper calls, so the marker is what tells them apart.
     expect(logCtx.shadowCallRewrittenFrom).toBeUndefined();
   });
 
@@ -470,8 +454,6 @@ describe("memory model routing", () => {
     await response.text();
     expect(calls[0]!.model).toBe("cheap");
     expect(calls[0]!.reasoning.effort).toBe("high");
-    // The dispatcher receives the concrete target; requestedModel keeps the original client selector.
-    // The phase itself remains named in the route decision.
     expect(logCtx.requestedModel).toBe("gpt-5.6-luna");
     expect(logCtx.routeDecision?.selected.reason).toBe("memory-extract");
   });

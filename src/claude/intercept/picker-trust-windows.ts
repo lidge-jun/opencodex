@@ -27,7 +27,6 @@ export type WindowsTrustRunner = (
   options?: WindowsTrustRunnerOptions,
 ) => Promise<WindowsTrustResult>;
 
-/** Read-only argv prefix: no profile, no logo, no interaction. Used for inspection. */
 export const WINDOWS_TRUST_POWERSHELL_PREFIX = ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"] as const;
 /** Mutating argv prefix: the OS confirmation dialog must be able to appear. */
 export const WINDOWS_TRUST_POWERSHELL_INTERACTIVE_PREFIX = ["-NoLogo", "-NoProfile", "-Command"] as const;

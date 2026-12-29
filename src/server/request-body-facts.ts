@@ -2,15 +2,8 @@ import { normalizeRequestBodyFacts, type RequestBodyEncoding, type RequestBodyFa
 
 export { requestBodyField } from "../usage/request-body";
 
-/** The row side: `requestBody` on RequestLogEntry. */
 export interface RequestBodyEntryField { requestBody?: RequestBodyFacts }
 
-/**
- * Where the shared JSON body reader leaves what it measured for a request, so the request's log row
- * can carry it (#3023). One holder per Request object: the admitted-turn wrapper binds the holder of
- * the request it hands to the handler to that request's log context, and the reader fills the holder
- * of the request it reads. Nothing is retained beyond the Request itself (WeakMap).
- */
 export interface RequestBodyFactsHolder {
   facts?: RequestBodyFacts;
   /** Request bytes this turn handled that `facts` does not cover: restored history, or a body its own reader took. */

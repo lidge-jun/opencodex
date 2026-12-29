@@ -11,7 +11,6 @@ import { quoteRemote, remoteOcxArgv } from "../../src/link/ssh-argv";
 const LINK_ID = "lnk_0123456789abcdef";
 const REVOKE_COMMAND = quoteRemote(remoteOcxArgv(["link", "revoke", "--link-id", LINK_ID]));
 
-/** The issue command up to its variable arguments, wrapped in the remote PATH prelude. */
 function isWrappedIssue(argv: readonly string[]): boolean {
   return (argv.at(-1) ?? "").startsWith(`${quoteRemote(remoteOcxArgv(["link", "issue", "--alias"]))} `);
 }
@@ -45,7 +44,6 @@ function runnerFor(calls: string[][], issueResult = true): SshRunner {
   };
 }
 
-/** Keep the fake tunnel alive until its owner stops it. */
 function tunnelFor(order: string[]) {
   return {
     pid: 123,

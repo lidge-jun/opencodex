@@ -103,7 +103,6 @@ export function classifyCodexRouting(content: string, approvedProviderUrl?: (id:
   return "native";
 }
 
-/** Read-only probe used by status, doctor, and the dashboard. */
 export function isCodexRoutingInjected(): boolean {
   const path = CODEX_CONFIG_PATH;
   if (!existsSync(path)) return false;

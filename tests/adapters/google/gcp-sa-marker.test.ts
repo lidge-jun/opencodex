@@ -197,7 +197,6 @@ describe("addProviderApiKey with a pasted credential JSON", () => {
     expect(result).toEqual({ id: expect.any(String) });
 
     const provider = config.providers.p!;
-    // config holds ONLY the marker — no key material anywhere.
     expect(provider.apiKey?.startsWith(GCP_CREDENTIAL_MARKER_PREFIX)).toBe(true);
     expect(JSON.stringify(config).includes("private_key")).toBe(false);
     // The secret itself lives in the credential store under the marker's account.

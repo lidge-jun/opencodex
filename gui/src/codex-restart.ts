@@ -42,28 +42,17 @@ export function describeCodexRestart(result: CodexRestartResponse, t: TFn): { me
 // rewrites the catalog first, so this is slower than an ordinary management call.
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-/**
- * Success carries the response, failure carries the reason, and neither carries both.
- * Stated as a union so the reporting surface never has to invent a message for a failure
- * it was handed without one — which is the shape `alert()` let through unnoticed.
- */
-export type CodexRestartOutcome =
+type CodexRestartOutcome =
   | { ok: true; result: CodexRestartResponse; message?: undefined }
   /** `message` is localized by the caller through the format* options. */
   | { ok: false; result?: undefined; message: string };
 
-export interface CodexRestartOptions {
+interface CodexRestartOptions {
   fetchFn?: typeof fetch;
   timeoutMs?: number;
   formatFailure?: (status: number) => string;
   formatUnreachable?: () => string;
   formatMalformed?: () => string;
-  /**
-   * Separate from `formatUnreachable`: a timeout does NOT mean nothing happened.
-   * The request is abandoned client-side, but the proxy never sees the abort, so
-   * a catalog sync that ran long can still stop app-servers afterwards. Telling
-   * the user "could not reach the proxy" there would be a lie they act on.
-   */
   formatTimeout?: () => string;
 }
 

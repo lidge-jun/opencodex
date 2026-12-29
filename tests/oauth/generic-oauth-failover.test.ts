@@ -171,9 +171,6 @@ describe("#2568 generic OAuth account failover", () => {
   });
 
   test("neither switch can turn REACTIVE rotation off, in either direction", async () => {
-    // Also reversed from #2568d. Reactive rotation is presence-only now, so a per-provider
-    // false, a global false, and any combination of the two all still rotate. What the override
-    // still buys is the PROACTIVE preference, covered by its own test below.
     const ids = await seed(2);
     expect(isGenericOAuthFailoverEnabled(config(true, false), "xai")).toBe(true);
     expect(isGenericOAuthFailoverEnabled(config(false, true), "xai")).toBe(true);
@@ -236,7 +233,6 @@ describe("#2568 generic OAuth account failover", () => {
     await seed(1);
     expect(hasFailoverAccountQuorum("xai", start)).toBe(false);
     await seed(1, 1);
-    // Same instant: still the memoized answer.
     expect(hasFailoverAccountQuorum("xai", start)).toBe(false);
     // Past the window: the new login is seen without any explicit invalidation call.
     expect(hasFailoverAccountQuorum("xai", start + 2_001)).toBe(true);
@@ -272,7 +268,6 @@ describe("#2568 generic OAuth account failover", () => {
     expect(hasEligibleGenericOAuthFailoverTarget("xai", ids[1]!)).toBe(false);
     expect(rotateGenericOAuthAccountOn429(cfg, "xai", ids[1]!, "30")).toBeNull();
     const retryAfter = genericFailoverRetryAfterSeconds("xai");
-    // The earliest window wins: a client must not be told to wait for the longest cooldown.
     expect(retryAfter).toBeGreaterThan(0);
     expect(retryAfter!).toBeLessThanOrEqual(30);
   });
@@ -322,22 +317,6 @@ describe("#2568 generic OAuth account failover", () => {
   });
 });
 
-/**
- * The sidecar wiring (#2568).
- *
- * The rotator above is a pure module and the two sidecar loops are covered by their own await
- * tests, but neither reaches the part that actually closes the gap: the `on429` hook `core.ts`
- * injects into the image and web-search loops. That hook is a closure over request-local state
- * (`route`, `genericFailoverAccountId`, `genericFailovers`), so it is not importable, and
- * driving it end to end means standing up a full sidecar request against a stubbed provider.
- *
- * These are structural assertions on the source, in the same spirit as the route-inventory
- * contract in `codex-convergence-contract.test.ts`: they cannot prove the rotation works, and
- * they are not a substitute for the loop tests — but they DO catch the regression that actually
- * threatens this feature, which is one sidecar silently keeping a key-pool-only hook while the
- * other gets the OAuth-aware one. That divergence is exactly how the gap was introduced in the
- * first place: the main response path grew generic rotation and the two sidecars did not.
- */
 describe("sidecar on429 wiring", () => {
   const coreSource = readResponsesCoreSource();
 
@@ -427,11 +406,6 @@ describe("sidecar on429 wiring", () => {
     // bearer by hand would reintroduce the mixed-identity bug this helper exists to prevent.
     const snapshotUses = coreSource.match(/failoverAccountSnapshot\(/g) ?? [];
     const helperUses = coreSource.match(/applyFailoverSnapshot\(snapshot(?:, (?:next|retry)Parsed)?\)/g) ?? [];
-    // Ten includes Antigravity auth rotation, Kiro branches, native passthrough, the
-    // Antigravity 403 verify-account arm, which replays through the same snapshot helper
-    // so the rotated bearer keeps its account-matched project, and the web-search sidecar's
-    // structured VALIDATION_REQUIRED rotation (#6710), which uses the same helper.
-    // The explicit count keeps a newly added rotation site from skipping identity pairing.
     expect(snapshotUses.length).toBe(10);
     expect(helperUses.length).toBe(snapshotUses.length);
     // The bearer is written in exactly one place — inside the helper. Any other occurrence is a
@@ -443,12 +417,6 @@ describe("sidecar on429 wiring", () => {
   });
 
   test("terminal continuation rotation rebinds both OAuth replay owners", () => {
-    // The continuation loop's generic OAuth arm rotates the credential through
-    // applyFailoverSnapshot, but until now it never rebound the reasoning replay scope. The
-    // terminal-guard clone (nextParsed) and the outer request (parsed) kept the FAILED
-    // account's replay identity, so the replayed turn could disclose or cache reasoning under
-    // the previous account's scope. The key-pool arm right above rebinds both owners; this
-    // arm must do the same.
     const armStart = coreSource.indexOf("// Generic OAuth rotation for the continuation loop.");
     expect(armStart).toBeGreaterThan(-1);
     const armEnd = coreSource.indexOf("if (shouldAttemptImageTierRetry", armStart);
@@ -685,14 +653,6 @@ describe("sidecar on429 wiring", () => {
   });
 
   test("every 429 recovery loop carries all three rotators (#3495 follow-up)", () => {
-    // This unit found the same defect twice: the streaming loop grew generic OAuth rotation and
-    // the continuation loop did not, and the sidecar hook grew generic rotation while Anthropic
-    // stayed excluded. Both times a loop shipped with a SUBSET of the rotators, and both times
-    // nothing failed -- the gap is invisible unless you diff the loops against each other.
-    //
-    // A rotator set is the contract: any site that recovers a 429 by swapping a credential must
-    // be able to swap ALL of them, or some provider's rate limit is terminal there while the
-    // identical limit recovers one loop over.
     const rotators = {
       key: /hasKeyPoolFailover\(/g,
       anthropic: /rotateAnthropicAccountOnResponseForInstance\(anthropicInstance,/g,
@@ -827,7 +787,6 @@ describe("sidecar on429 wiring", () => {
     expect(body).toContain("resolveCopilotApiBaseUrl(snapshot.apiBaseUrl)");
     expect(body).toContain("resolveProviderTransport(");
 
-    // Kiro routing metadata still travels with its own token.
     expect(body).toContain("_kiroAuthContext");
     // ...and reaches the object actually retried. The terminal-guard continuation dispatches a
     // shallow clone, so writing only the outer request pairs the rotated bearer with the failed
@@ -861,21 +820,6 @@ describe("sidecar on429 wiring", () => {
   });
 });
 
-/**
- * The rotation pairing bug that source-text guards could not see.
- *
- * `applyFailoverSnapshot` clones the FAILED account's provider (`{ ...route.provider }`) and then
- * re-resolves Copilot transport with the rotated account's `snapshot.apiBaseUrl`. When the
- * rotated account has no stored origin — a malformed or manually seeded state, because login and
- * refresh always persist a resolved origin — the resolver's own fallback chain is
- *
- *     validateCopilotApiBaseUrl(apiBaseUrl)          // undefined for account B
- *  ?? validateCopilotApiBaseUrl(provider.baseUrl)    // still account A's regional origin
- *  ?? GITHUB_COPILOT_DEFAULT_API_BASE
- *
- * so B's bearer is sent to A's accepted origin. The defense-in-depth defect is in the PAIRING,
- * and only a test that supplies one account WITH an origin and one WITHOUT can observe it.
- */
 describe("#2807 a 429 rotation pairs the bearer with its OWN origin", () => {
   const REGIONAL = "https://proxy.githubcopilot.com";
   const CANONICAL = "https://api.githubcopilot.com";
@@ -902,8 +846,6 @@ describe("#2807 a 429 rotation pairs the bearer with its OWN origin", () => {
   });
 
   test("an account with NO stored origin falls back to canonical, never to the failed account's", () => {
-    // This is the regression. Before the fix, `undefined` reached the transport resolver and its
-    // second fallback returned the cloned REGIONAL origin — account A's — paired with B's bearer.
     const rotated = resolveProviderTransport(
       "github-copilot",
       { ...providerAfterAccountA(), apiKey: "bearer-account-b" },
@@ -916,8 +858,6 @@ describe("#2807 a 429 rotation pairs the bearer with its OWN origin", () => {
   });
 
   test("the unresolved form is what made the pairing possible", () => {
-    // Proves the assertion above is not vacuous: hand the resolver the raw snapshot value the
-    // way the code used to, and account A's origin comes back with account B's bearer.
     const leaked = resolveProviderTransport(
       "github-copilot",
       { ...providerAfterAccountA(), apiKey: "bearer-account-b" },
@@ -1086,7 +1026,6 @@ describe("#695 the generic pool consumes its persisted strategy behind pool.kern
     const cfg = kernelConfig("fill-first", { autoSwitchThreshold: 80 });
 
     setCachedProviderAccountQuotaForTests("xai", active, { weeklyPercent: 40, updatedAt: Date.now() });
-    // Under threshold: fill-first is supposed to keep filling this one.
     expect(preferredInitialAccount(cfg, "xai")).toBeNull();
 
     setCachedProviderAccountQuotaForTests("xai", active, { weeklyPercent: 90, updatedAt: Date.now() });

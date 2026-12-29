@@ -17,10 +17,6 @@ export function beginCodexWriteSection(held: LockHandle): void {
   assertConfigWriteDestination(CODEX_CONFIG_PATH, held);
   watchConfigWriteTargets(held, [CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, JOURNAL_PATH]);
 }
-/**
- * Settle an interrupted injection before anything is decided from the journal. `guarded` runs the write inside the
- * caller's ownership check and its lock. The config lock comes first, as in every other write.
- */
 export function settleInterruptedCodexChange(guarded: <T>(write: () => T) => T = write => write()): CodexChangeState | "busy" {
   if (!codexChangeRecorded()) return "none";
   const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
@@ -60,11 +56,6 @@ export function removeCodexProfileEntry(held: LockHandle, expected: string | nul
   });
   return removed ? "removed" : kept;
 }
-/**
- * The only way the journal goes while another provider owns config.toml. Nothing needs it there, unless something was
- * interrupted: then it can hold the only copy of what was replaced. That has to be taken out first, so this returns why the
- * journal stays, or null. The caller holds the config lock.
- */
 export function removeJournalUnderOtherProvider(held: LockHandle): string | null {
   settleCodexChange(held);
   const stuck = stuckCodexEvidence(true);
@@ -106,7 +97,6 @@ function readConfigOrNull(path: string): string | null {
   try { return readFileSync(path, "utf-8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
-/** Whether a file holds exactly this text. Bytes that are no text read like U+FFFD, so the bytes are compared. */
 function holdsText(path: string, text: string | null): boolean {
   try {
     const bytes = readFileSync(path);
@@ -114,10 +104,6 @@ function holdsText(path: string, text: string | null): boolean {
   }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return text === null; throw error; }
 }
-/**
- * For publishCodexArtifact: write "next", or remove the file for null, only while it still holds "expected". What a
- * write in place can still lose is described below. "published" runs once the file is replaced or gone.
- */
 export function replaceIfUnchanged(
   expected: string | null, next: string | null, { site, published }: { site?: CodexConfigPublishSite; published?: () => void } = {},
 ): (destination: string, hooks: AtomicWriteHooks) => void {

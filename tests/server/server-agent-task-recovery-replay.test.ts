@@ -280,8 +280,6 @@ test.each([true, false, undefined])("fresh recovery and cache-only reparse prese
       const observed = observations[index]!;
       expect(observed.cohort).toBe(cohort);
       expect(observed.thread).toBe(parentThread);
-      // A child's own thread-id owns its replay record (#8632); the parent header stays the
-      // routing/cohort identity above and remains the fallback when thread-id is absent.
       expect(observed.replay).toMatchObject({ clientThreadId: "distinct-child-thread" });
       expect(observed.replay).toEqual(observations[0]!.replay);
       for (const body of [observed.raw, providerBodies[index]!]) {
@@ -299,8 +297,6 @@ test.each([true, false, undefined])("fresh recovery and cache-only reparse prese
   }
 });
 
-// #8787 review (PRRT_kwDOS-0Gi863ySFf): the recovery re-parse must keep Codex's own "new" turn
-// metadata, or a recovered first turn never starts a perMessageEffort history.
 test.each([true, false])("recovery re-parse keeps the Codex new-history receipt (%s)", async (isNew) => {
   const { post, providerResponse } = await import("../helpers/agent-task-recovery");
   let recoveries = 0;
@@ -517,7 +513,6 @@ test("Responses handler restores known history and recovers only the new MESSAGE
     expect(sent).not.toContain(FERNET_TASK);
     expect(sent).not.toContain(SECOND_FERNET_TASK);
   }
-  // Recovery may receive only the fresh tail, never a batch of cached history.
   expect(JSON.parse(recoveryBodies[2]!).input).toEqual(nextMessage());
 
   const response = await post(config, "xai/grok-4.5", [
@@ -560,9 +555,6 @@ test("cached-history reparse preserves recorded final-answer scope without suppr
   const req = new Request("http://localhost/v1/responses", { headers });
   expect(await recoverEncryptedAgentTask(req, encryptedInput(), {}, config)).toBe(true);
 
-  // Keep the ordinary transport fixture, but exercise Kiro's real pre-send termination hook.
-  // The remembered record above belongs to a different parsed object: only core can bind
-  // the new object produced by recovery reparse to the same conversation.
   const kiro = createKiroAdapter({ adapter: "kiro", baseUrl: "https://kiro.test", authMode: "key", apiKey: "synthetic-key" });
   const createChat = ADAPTER_REGISTRY["openai-chat"].create;
   const inspectedBodies: string[] = [];

@@ -235,7 +235,6 @@ describe("SSRF: downloadImageToArtifact scheme enforcement", () => {
     try {
       downloadedPath = await downloadImageToArtifact("https://rebind.example/img.png", undefined, undefined, {
         pinnedDownload: async (_url, pinned) => {
-          // Still only one DNS resolve at connect time — pin came from validation.
           expect(lookups).toBe(1);
           seenPinned = pinned;
           expect(pinned.address).toBe("93.184.216.34");

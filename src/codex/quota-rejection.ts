@@ -9,28 +9,7 @@ const RESET_ELIGIBLE_CODE_VALUES = [
 export type CodexResetEligibleExhaustionCode =
   (typeof RESET_ELIGIBLE_CODE_VALUES)[number];
 
-/**
- * Upstream codes that name an ORGANIZATION- or PROJECT-scoped exhaustion (#4546).
- *
- * These are a different animal from the reset-eligible codes above, and the difference is the
- * whole point. `usage_limit_exceeded` describes the account that was asked; another pool account
- * carries its own plan allowance, so rotating to it is a real move. Every code here describes a
- * limit the CREDENTIAL does not own -- a balance, a spend cap, or a usage cap held by the
- * organization or project the credential belongs to. Two credentials inside that organization
- * are refused by the same counter, so rotating between them pays a cold prompt prefix for zero
- * new capacity, which is the send amplification this unit exists to stop.
- *
- * openai/codex reached the same classification from the client side: #44492 maps exactly these
- * HTTP 429 codes to a terminal `QuotaExceeded` instead of a retry-limit failure, and #45602
- * extends it to the SSE path while deliberately KEEPING `rate_limit_exceeded` and `slow_down`
- * retryable. The platform documentation states the same rule for the whole class: "It does not
- * mean that quota, billing, or other errors that require user action can be resolved by
- * retrying."
- *
- * Membership here says nothing about reset credits. A reset credit reconciles a ChatGPT plan
- * window; it cannot pay an organization's bill, so these codes are deliberately absent from
- * {@link RESET_ELIGIBLE_CODE_VALUES} and never set `resetCreditEligible`.
- */
+/** Upstream codes that name an ORGANIZATION- or PROJECT-scoped exhaustion. */
 const SCOPED_EXHAUSTION_CODE_VALUES = [
   "credit_balance_exhausted",
   "organization_spend_limit_exceeded",
@@ -71,14 +50,7 @@ export interface CodexPreStreamRejection {
   denial?: CodexForbiddenDenial;
 }
 
-/**
- * Upstream codes that identify a WORKSPACE denial rather than a bad credential.
- *
- * #1789: a K12 account whose credential validates and whose WHAM usage returns 200 still
- * gets 403 `codex_workspace_access_denied` on a routed prompt. Treating that as a credential
- * failure tells the user to re-authenticate a credential that is already valid, and the loop
- * repeats forever.
- */
+/** Upstream codes that identify a WORKSPACE denial rather than a bad credential. */
 const WORKSPACE_DENIAL_CODES: ReadonlySet<string> = new Set([
   "codex_workspace_access_denied",
   "workspace_access_denied",
@@ -89,7 +61,6 @@ const ENTITLEMENT_DENIAL_CODES: ReadonlySet<string> = new Set([
   "entitlement_missing",
 ]);
 
-/** Read a structured denial code out of a 403 body. Fails closed to undefined. */
 async function denialFromResponse(
   response: Response,
   signal?: AbortSignal,
@@ -358,19 +329,10 @@ export async function codexQuotaRotationScope(
   return directQuotaStatus && accountScoped ? "account" : undefined;
 }
 
-/** Whether the body names an account, organization or project usage limit. Grants no retry or reset authority. */
 export async function codexUsageLimitNamed(response: Response, maxBytes?: number): Promise<boolean> {
   return (await exhaustionCodeFromResponse(response, undefined, maxBytes)).usageLimitNamed === true;
 }
 
-/**
- * The organization- or project-scoped exhaustion code this rejection names, if any.
- *
- * Exported for the account-rotation gate, which has to answer "may another pool account serve
- * this?" before it has any reason to build a full classification. Fails closed to `undefined`:
- * an unreadable, truncated, duplicate-keyed or aborted body leaves the caller's existing
- * behaviour untouched, so only positive evidence can ever withhold a rotation.
- */
 export async function codexScopedExhaustionCode(
   response: Response,
   options: { signal?: AbortSignal } = {},
@@ -378,18 +340,7 @@ export async function codexScopedExhaustionCode(
   return (await exhaustionCodeFromResponse(response, options.signal)).scoped;
 }
 
-/**
- * Classify an upstream Codex rejection before any response event is exposed.
- *
- * Only an exact structured exhaustion code on HTTP 429/402 is reset-eligible.
- * Status alone and message text are intentionally insufficient. The broad
- * alternate-account retry remains eligible for 429/402 to preserve #584.
- *
- * Organization- or project-scoped exhaustion ({@link SCOPED_EXHAUSTION_CODE_VALUES}) remains
- * alternate-retry eligible here because the response does not identify the refusing scope. The
- * account-rotation path may suppress the send later when the resolved alternate carries binding
- * evidence that it shares an organization-level counter.
- */
+/** Classify an upstream Codex rejection before any response event is exposed. */
 export async function classifyCodexPreStreamRejection(
   response: Response,
   options: { signal?: AbortSignal } = {},

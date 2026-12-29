@@ -1,13 +1,3 @@
-/**
- * GPT-6.1 Sol (OpenAI, 2026-09-29) across the native Codex row, the OpenAI API registry, the
- * gateways that list it, pricing, and the subagent default.
- *
- * Evidence: https://developers.openai.com/api/docs/models/gpt-6.1-sol (1,050,000 context,
- * 922,000 input, 128,000 output, efforts low..max), https://developers.openai.com/api/docs/pricing
- * ($2 / $0.10 cached / $2.50 write / $10), openai/codex models.json after #49318 (Codex row:
- * low..ultra, default low, 272,000 / 872,000). Plan: devlog/_fin/260930_gpt_6_1_sol_rollout/.
- * Only Sol moved to 6.1, so no GPT-6.1 Luna or Astra may appear anywhere.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   buildCatalogEntries,
@@ -56,7 +46,6 @@ function mergeRetainedSol(retained: RawEntry, limits?: NativeContextLimitsInput)
     degradedProviderNames: new Set(), legacyCustomModelSlugs: new Set(), multiAgentMode: "default",
     multiAgentV2Enabled: false, exactComboSlugs: new Set(), hasPhysicalComboProvider: false,
     includeNativeOpenAi: true, accountBoundEntries: accountBound ? [retained] : [],
-    // No backfill: the test must repair the retained row rather than replace it with a fresh one.
     policy: { nativeBackfillSlugs: [], unsupportedNativeEntries: "drop", warningPolicy: "suppress" },
     openaiContextCap: limits,
   }).find(entry => entry.slug === retained.slug);
@@ -86,7 +75,6 @@ describe("GPT-6.1 Sol native Codex row", () => {
     });
     expect(nativeOpenAiContextTier(NATIVE_GPT61_SOL_MODEL)).toEqual({ defaultWindow: 500_000, longWindow: 872_000 });
     expect(nativeReasoningEfforts(NATIVE_GPT61_SOL_MODEL)).toEqual(SOL_LADDER);
-    // Upstream ships low as the default effort for 6.1 Sol (GPT-6 Sol ships medium).
     expect(nativeDefaultReasoningEffort(NATIVE_GPT61_SOL_MODEL)).toBe("low");
     expect(nativeDefaultReasoningEffort(NATIVE_GPT6_SOL_MODEL)).toBe("medium");
   });
@@ -143,7 +131,6 @@ describe("GPT-6.1 Sol native Codex row", () => {
       };
       expect(mergeRetainedSol(retained))
         .toMatchObject({ slug, context_window: 500_000, max_context_window: 872_000, auto_compact_token_limit: 450_000 });
-      // The observed merge detaches its input; persistence evidence remains unchanged.
       expect(retained).toMatchObject({ context_window: 272_000, auto_compact_token_limit: 244_800 });
     },
   );

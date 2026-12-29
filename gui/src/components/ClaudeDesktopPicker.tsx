@@ -7,13 +7,11 @@ import { Notice } from "../ui";
 
 import {
   isDesktopPickerStatus,
-  type DesktopPickerProfile,
   type DesktopPickerReason,
   type DesktopPickerStatus,
-  type DesktopPickerTrust,
 } from "./claude-desktop-picker-status";
 
-export type { DesktopPickerProfile, DesktopPickerReason, DesktopPickerStatus, DesktopPickerTrust };
+export type { DesktopPickerStatus };
 
 function stateKey(reason: DesktopPickerReason): TKey {
   switch (reason) {

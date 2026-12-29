@@ -61,7 +61,6 @@ describe("a passthrough openai-model header is kept only as a known model id", (
       body: JSON.stringify({ model: "fixture-openai/gpt-5.5", input: "hi", stream: false }),
     }), routedConfig("fixture-openai", "openai-responses", "gpt-5.5"), logCtx, {});
     const body = await response.text();
-    // Non-vacuous: the passthrough answered and its row context was filled in.
     expect(response.status).toBe(200);
     expect(logCtx.provider).toBe("fixture-openai");
     expect(response.headers.get("openai-model") ?? undefined).toBe(expected);
@@ -95,7 +94,6 @@ describe("a passthrough openai-model header is kept only as a known model id", (
       body: JSON.stringify({ model: "fixture-openai/gpt-5.5", input: "hi", stream }),
     }), routedConfig("fixture-openai", "openai-responses", "gpt-5.5"), logCtx, {});
     const text = await response.text();
-    // Non-vacuous: the response took this branch and kept its ordinary headers.
     expect(response.status).toBe(status);
     expect(response.headers.has(present)).toBe(true);
     expect(response.headers.has("openai-model")).toBe(false);
@@ -103,8 +101,6 @@ describe("a passthrough openai-model header is kept only as a known model id", (
     expect(JSON.stringify([...response.headers, text, logCtx.servedModel, logCtx.resolvedModel])).not.toContain(PROVIDER_KEY);
   });
 
-  // A provider-owned hint naming a model the user configured for this provider survives as the
-  // proxy's copy; an unconfigured or prefixless value is still dropped.
   test.each([
     ["a configured model", "configured-hint-model", "configured-hint-model"],
     ["an unconfigured model", "unconfigured-hint-model", undefined],
@@ -147,7 +143,6 @@ describe("a passthrough openai-model header is kept only as a known model id", (
       }) as unknown as typeof fetch;
       const config = routedConfig("fixture-openai", "openai-responses", "gpt-5.5");
       const discovered = await fetchProviderModels("fixture-openai", { ...config.providers["fixture-openai"]!, fetch: stubbedProviderFetch } as OcxProviderConfig);
-      // Non-vacuous: discovery really cached the key as a model of this provider.
       expect(discovered.map(model => model.id)).toContain(PROVIDER_KEY);
       expect((getStaleCached("fixture-openai") ?? []).map(model => model.id)).toContain(PROVIDER_KEY);
       const logCtx: RequestLogContext = { model: "", provider: "" };
@@ -183,7 +178,6 @@ describe("a passthrough openai-model header is kept only as a known model id", (
     // The ids a preset would persist after evaluating its rules against a discovered catalog.
     provider.selectedModels = materializeModelPreset("openrouter", ["openai/gpt-5.5", `openai/gpt-5.5-${PROVIDER_KEY}`, "unrelated/model"]);
     if (relayed) provider.models = ["openai/gpt-5.5", reported];
-    // Non-vacuous: the preset really persisted the upstream-shaped id as a selected model.
     expect(provider.selectedModels).toEqual(["openai/gpt-5.5", `openai/gpt-5.5-${PROVIDER_KEY}`]);
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const response = await handleResponses(new Request("http://localhost/v1/responses", {
@@ -362,7 +356,6 @@ describe("Anthropic response model identity", () => {
   });
 });
 
-/** A real Anthropic Messages answer (JSON or SSE) whose `message.model` is `reported`. */
 function anthropicWireResponse(reported: unknown, stream: boolean): Response {
   const message = {
     id: "msg_fixture", type: "message", role: "assistant", model: reported,
@@ -394,7 +387,6 @@ async function postAnthropicWire(args: { selector: string; reported: unknown; st
     body: JSON.stringify({ model: args.selector, input: "ping", stream: args.stream }),
   }), routedConfig(providerName, "anthropic", "claude-sonnet-5"), logCtx, {});
   const body = await response.text();
-  // Non-vacuous: the Anthropic adapter answered and the row context was filled in.
   expect(response.status).toBe(200);
   expect(logCtx.provider).toBe(providerName);
   return { logCtx, body };

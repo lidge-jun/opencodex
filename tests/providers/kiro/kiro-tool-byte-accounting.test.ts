@@ -45,9 +45,7 @@ test("fragmented Kiro tool arguments require linear UTF-8 measurement work", asy
     expect(events.at(-1)?.type).toBe("done");
     expect(budget.snapshot().currentBytes).toBe(0);
     expect(budget.snapshot().activeCalls).toBe(0);
-    // One measurement for call retention and one for output accounting; leave bounded headroom.
     expect(measurements).toBeLessThanOrEqual(3 * count);
-    // Include growing-prefix measurements, with headroom for serialized adapter events.
     expect(measuredChars).toBeLessThanOrEqual(16 * chunks.join("").length);
   } finally {
     measuring.mockRestore();

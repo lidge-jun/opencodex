@@ -1,12 +1,4 @@
-/**
- * Gemini thought-signature preservation on the translated `openai-chat` wire.
- *
- * Google's OpenAI-compatible Gemini endpoints (`generativelanguage.googleapis.com` and
- * `aiplatform.googleapis.com`) attach `extra_content.google.thought_signature` on assistant
- * `tool_calls[]` items and require that signature echoed back on subsequent multi-turn tool
- * calls. Scoped strictly to Google OpenAI-compatible hosts so opaque Gemini signatures never
- * leak to non-Google Chat Completions vendors.
- */
+/** Gemini thought-signature preservation on the translated `openai-chat` wire. */
 
 import { normalizedClientExtraContent } from "../../responses/provider-opaque-metadata";
 import { lookupReplayThoughtSignature } from "../../responses/thought-signature-replay";

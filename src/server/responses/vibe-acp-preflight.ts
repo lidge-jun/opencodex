@@ -1,13 +1,3 @@
-/**
- * Pipeline preflight for the Mistral Vibe (ACP, local) provider (#9569): refuse a turn its use policy
- * forbids with a structured HTTP 403 before sidecars run or a streaming response is committed. The
- * adapter repeats the policy check before it starts `vibe-acp`.
- *
- * Unlike the Antigravity preflight, a refusal here never invites another candidate: it is marked
- * non-replayable and is not a policy-candidate refusal, so neither a combo nor a routing profile can
- * hop from Vibe to the Mistral API (or any other paid route). A route chosen by a routing profile
- * is refused only when the operator has restricted Vibe to local interactive turns.
- */
 import { codexAppServerTurnPolicyRefusal } from "../../adapters/codex-app-server/policy";
 import { vibeAcpPolicyRefusal } from "../../adapters/vibe-acp/policy";
 import { disabledProviderRefusal, FEATURE_DISABLED_CODE, type DisabledProviderRefusal } from "../../features/provider-kill-switch";
@@ -17,7 +7,6 @@ import type { RequestLogContext } from "../request-log";
 import { agyAcpPreflightResponse } from "./agy-acp-preflight";
 
 type PreflightInput = Parameters<typeof agyAcpPreflightResponse>[0] & {
-  /** The route was selected by a routing profile (initially or as a fallback candidate). */
   policyRoute?: boolean;
 };
 

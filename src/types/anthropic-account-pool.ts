@@ -1,10 +1,4 @@
-/**
- * Anthropic OAuth account-pool settings. One shape, two locations:
- * `config.anthropicAccountPool` for the `anthropic` instance and
- * `config.providers.anthropic2.anthropicAccountPool` for `anthropic2`. Neither inherits from the other.
- *
- * Leaf module: `config.ts` and `provider.ts` import these types, never the reverse.
- */
+/** Anthropic OAuth account-pool settings. */
 export type OcxAccountPoolRotationStrategy = "quota" | "round-robin" | "fill-first" | "reset-near-weighted";
 
 export type OcxAccountPoolQuotaWindow = "five-hour" | "weekly" | "max-utilization";

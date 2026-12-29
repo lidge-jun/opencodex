@@ -33,7 +33,6 @@ const routes: Array<[method: string, path: string]> = [
   ["POST", "/api/telemetry/profile"],
 ];
 
-/** Other routes whose body has to be an object. */
 const objectRoutes: Array<[method: string, path: string]> = [
   ["POST", "/api/oauth/login"],
   ["POST", "/api/oauth/login/cancel"],
@@ -213,8 +212,6 @@ test.each(["sync", "shim", "disconnect"])("the machine route %s refuses a body t
 });
 
 test("no handler reads its request with req.json() or another reader that has no limit", async () => {
-  // Finds direct calls on a variable named req or request. It does not follow clones or streams.
-  // The one exception gets its body from a listener that has already limited it (src/claude/intercept/listener.ts).
   const bounded = ["src/client/claude-intercept-child.ts"];
   const found: string[] = [];
   for (const path of new Bun.Glob("src/**/*.ts").scanSync(repoRoot())) {

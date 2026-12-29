@@ -365,9 +365,6 @@ test("HTTP-layer Direct-mode auth resolution across loopback, dedicated proxy ke
       expect(bearerWork.result.headers.get("authorization")).toBe(`Bearer ${storedWorkJwt}`);
     }
 
-    // 4. Caller carrying its own distinct Codex JWT:
-    //    - `work/gpt-5.6-luna` (non-main namespace) uses exact stored `acct_work` (never callerJwt);
-    //    - `main/gpt-5.6-luna` preserves the pre-existing #7410 caller-owned `main` contract (`callerJwt`).
     const callerHeaders = { authorization: `Bearer ${callerJwt}`, "chatgpt-account-id": "acct-caller-distinct" };
     const callerWork = await resolveHttp("work/gpt-5.6-luna", callerHeaders);
     expect(callerWork.result.ok).toBe(true);
@@ -543,9 +540,6 @@ test("NanoGPT detailed model metadata exports tool support to both OpenCode gene
   }))).toBeUndefined();
 });
 
-/**
- * Each generation receives the effort dialect it actually consumes: V1 maps and V2 arrays.
- */
 describe("OpenCode V2 block (reasoning-effort variants)", () => {
   const LADDER_ROWS: ExportModel[] = [
     // Deliberately out of canonical order, with a duplicate and an unknown value.
@@ -772,7 +766,6 @@ describe("Pi serializer (accept criterion 2)", () => {
       off: null,
       minimal: null,
     });
-    // An explicit empty ladder is the catalog's "no reasoning" statement; no boolean.
     expect(models.find(model => model.id === "b/none")).not.toHaveProperty("reasoning");
     expect(models.find(model => model.id === "c/plain")).not.toHaveProperty("reasoning");
   });
@@ -1160,9 +1153,6 @@ describe("hub-resolved Fast exports", () => {
       expect(block.models["z/sparse--fast"]!.name).toBe("z/sparse Fast (routed)");
     }
     const expanded = opencodeProviderBlocks(BASE_URL, [eligible], cfg({ fastRows: false }));
-    // A Fast row is a second selector for the same model, so it inherits the capabilities the
-    // base row declared. Without them opencode would gate images on exactly the row a user who
-    // turned Fast on selects (#4286).
     expect(expanded.v1.models["remote/model--fast"]).toEqual({
       name: "Remote Model Fast (remote)", limit: { context: 8192, output: 8192 },
       attachment: true, modalities: { input: ["text", "image"], output: ["text"] },
@@ -1285,11 +1275,6 @@ describe("hub-resolved Fast exports", () => {
   });
 
   test("a disabled duplicate cannot donate its modalities to the visible row", () => {
-    // `exportModelsFromProxyRows` used to re-join modalities from the RAW `/api/models` rows,
-    // keyed by `namespaced` with the first row winning — so a hidden or disabled duplicate
-    // could hand its modality list to the visible entry, the same donation the availability and
-    // ladder rules already refuse. The catalog entry carries them now, so the row that is
-    // exported is the row that declares.
     const shadowed = { ...eligible, fastRowAvailable: false, inputModalities: ["text"] };
     const rows = [
       { ...eligible, fastRowAvailable: false, disabled: true, inputModalities: ["text", "image", "audio"] },
@@ -1307,16 +1292,10 @@ describe("EXPORT_CLIENTS registry", () => {
   test("covers exactly the twenty-four file-toggle clients", () => {
     expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     for (const id of EXPORT_CLIENT_IDS) expect(isExportClientId(id)).toBe(true);
-    // The exception clients keep their own surfaces and are not export clients.
     expect(isExportClientId("claude-desktop")).toBe(false);
     expect(isExportClientId("grok")).toBe(false);
   });
 
-  /**
-   * Full-text goldens, not field spot-checks. Adding four clients must not move
-   * a single byte for the two that already shipped — indentation and the one
-   * trailing newline included — and only a fixed expected string proves that.
-   */
   test("opencode bytes carry both provider generations, to the last newline", () => {
     const built = buildClientConfigText("opencode", ctx({ config: cfg() }));
     expect(built.format).toBe("json");

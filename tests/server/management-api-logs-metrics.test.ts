@@ -256,7 +256,6 @@ describe("GET /api/logs display metrics", () => {
     expect(dto!.displayMetrics.cost.kind).toBe("value");
     expect(dto!.displayMetrics.cost.estimate.cost.total).toBeGreaterThan(0);
     expect(dto!.displayMetrics.cost.estimate.price.source).toBe("jawcode");
-    // stored entry stays clean
     expect(Object.hasOwn(getRequestLogEntries()[0]!, "displayMetrics")).toBe(false);
   });
 
@@ -363,7 +362,6 @@ describe("GET /api/logs display metrics", () => {
   });
 
   test("legacy recoverable cache row is priced, not invalid_cache_breakdown", async () => {
-    // canonical reading R=60,W=20 contradicts I=70; legacy retry recovers R=40,W=20.
     addRequestLog(baseEntry({
       usage: { inputTokens: 70, outputTokens: 10, cachedInputTokens: 60, cacheCreationInputTokens: 20 },
     }));
@@ -730,13 +728,6 @@ describe("GET /api/logs credit-billed cost", () => {
   });
 });
 
-/**
- * #4057: the account label was persisted on the row and on every attempt long before anything
- * could read it back. `requestLogDto` carries it only because it spreads the entry — the sibling
- * projection `requestLogEntryFromPersistedUsage` rebuilds field by field and warns in its own
- * comment that a field missing there never reaches usage.jsonl. These assertions pin the served
- * contract so a future field-by-field rewrite of the DTO cannot drop the label silently.
- */
 describe("GET /api/logs account identity", () => {
   beforeEach(() => clearRequestLogsForTests());
 
@@ -760,8 +751,6 @@ describe("GET /api/logs account identity", () => {
       .toEqual(["main", "p3f9a1"]);
     expect(all.logs.find(row => row.requestId === "unlabelled-row")!.accountLogLabel).toBeUndefined();
 
-    // The pool row is reachable through the account that REFUSED it as well as the one that
-    // served it, which is what makes the filter usable for quota debugging.
     expect((await readLogPoll("account=main")).logs.map(row => row.requestId)).toEqual(["main-row", "pool-row"]);
     expect((await readLogPoll("account=p3f9a1")).logs.map(row => row.requestId)).toEqual(["pool-row"]);
     expect((await readLogPoll("account=p000000")).logs).toEqual([]);
@@ -792,15 +781,11 @@ describe("estimated decode rate (#4038)", () => {
     const [dto] = await readLogs();
     // 240 tokens over the 8s AFTER the first token.
     expect(dto!.displayMetrics.decodeTokPerSecond).toEqual({ kind: "value", value: 30, estimated: true, timingBasis: "legacy-post-visible-output" });
-    // The e2e rate still divides by the whole 10s: 24. This metric is additive, not a correction.
     expect(dto!.displayMetrics.tokPerSecond).toEqual({ kind: "value", value: 24, estimated: false });
-    // Derived at response time only, exactly like the metrics beside it.
     expect(Object.hasOwn(getRequestLogEntries()[0]!, "displayMetrics")).toBe(false);
   });
 
   test("is always marked estimated, even on a long, clean window", async () => {
-    // Proxy TTFT is when the first byte reached the PROXY, never the provider's generation
-    // start, so no window length makes this an exact measurement.
     addRequestLog(baseEntry({
       durationMs: 60_000,
       firstOutputMs: 1_000,
@@ -826,7 +811,6 @@ describe("estimated decode rate (#4038)", () => {
       reason: "decode_window_too_short",
     });
     expect(JSON.stringify(dto!.displayMetrics.decodeTokPerSecond)).not.toContain("4800");
-    // The end-to-end rate is unaffected and still reported.
     expect(dto!.displayMetrics.tokPerSecond.kind).toBe("value");
   });
 
@@ -874,8 +858,6 @@ describe("estimated decode rate (#4038)", () => {
   });
 
   test("each attempt measures its own window; the parent never borrows one", async () => {
-    // requestLogDto maps attempts separately on purpose. Copying a child's firstOutputMs onto the
-    // parent would report a window the parent never had.
     clearRequestLogsForTests();
     addRequestLog(baseEntry({
       durationMs: 20_000,
@@ -919,18 +901,14 @@ describe("estimated decode rate (#4038)", () => {
     const history = requestLogDto(entry, { includeDecodeRate: false }) as Record<string, any>;
     expect(Object.hasOwn(history.displayMetrics, "decodeTokPerSecond")).toBe(false);
     expect(Object.hasOwn(history.attempts[0].displayMetrics, "decodeTokPerSecond")).toBe(false);
-    // Everything else the endpoint already returned is untouched.
     expect(history.displayMetrics.tokPerSecond.kind).toBe("value");
     expect(history.displayMetrics.cost).toBeDefined();
 
-    // The default is still to include it, so /api/logs is unaffected by the opt-out existing.
     const logs = requestLogDto(entry) as Record<string, any>;
     expect(logs.displayMetrics.decodeTokPerSecond).toEqual({ kind: "value", value: 30, estimated: true, timingBasis: "legacy-post-visible-output" });
   });
 
   test("the request-history route actually passes the opt-out", async () => {
-    // The DTO assertion above proves the flag works; this proves the endpoint uses it. Without
-    // it, a correct flag and a route that never sets it would both look fine.
     const source = await Bun.file("src/server/management/request-history-routes.ts").text();
     const calls = [...source.matchAll(/requestLogDto\(/g)];
     expect(calls.length).toBeGreaterThan(0);
@@ -938,16 +916,6 @@ describe("estimated decode rate (#4038)", () => {
   });
 });
 
-/**
- * #8452 review — billing basis versus estimate provenance.
- *
- * `costResult` derived its `estimateReasons` from the row and from `estimate.price`, but a credit
- * charge never used that price. The result was a credit total carrying `cache_detail_missing`,
- * `expected_price_overlay` and `priority_lower_bound`, and the Logs detail panel printed
- * `>= credits x price` for an amount that is exact. These cases drive the production DTO with
- * `estimate.price` populated the way the estimator populates it, so the test fails on the reason
- * list the panel actually renders rather than on a hand-built estimate.
- */
 describe("GET /api/logs credit billing provenance", () => {
   const xaiCreditConfig = {
     port: 0,
@@ -980,7 +948,6 @@ describe("GET /api/logs credit billing provenance", () => {
     expect(cost.estimate.billing).toEqual({ source: "provider-credits", providerCredits: 2, creditPriceUsd: 0.04 });
     expect(cost.estimate.cost.total).toBeCloseTo(0.08, 9);
     expect(cost.estimate.priorityLowerBound).toBeUndefined();
-    // `usage_estimated` is a statement about the row's own usage reading, and it is still true.
     expect(cost.estimateReasons).toContain("usage_estimated");
     // The rest were derived from a token price the charge never used.
     expect(cost.estimateReasons).not.toContain("cache_detail_missing");
@@ -1076,9 +1043,6 @@ describe("GET /api/logs credit billing provenance", () => {
   });
 
   test("a provider price overlay is token provenance, so a credit charge does not claim it", async () => {
-    // `provider_cost_overlay` says the amount came from `providers.<name>.modelCosts`. A credit
-    // charge resolved those rates on the way in and then billed `credits x price` instead, so
-    // naming the overlay would point an operator at a setting that did not produce the total.
     refreshUserCostOverlays({
       port: 0,
       providers: {

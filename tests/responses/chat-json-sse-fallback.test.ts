@@ -145,7 +145,6 @@ test("JSON-to-SSE cancellation releases the existing translation budget", async 
   await streamFixture([{ type: "function_call", call_id: "call_cancel", name: "lookup", arguments: "{}" }], "completed", true);
 });
 
-// Expected finish values come from the official Chat contract, not the converter.
 test.each([
   ["max_output_tokens", "length"],
   ["content_filter", "content_filter"],
@@ -266,9 +265,6 @@ test("JSON-to-SSE rejects a call above 2 MiB without success output or duplicate
     "completed", false, "max_output_tokens", { error: true, errorCode: "translation_buffer_limit" });
 });
 
-// The upstream service-tier echo (xAI Priority Processing, OpenAI fast tier) must
-// reach the Chat Completions caller on every delivery shape, matching the field the
-// Responses lane already relays for responses-wire upstreams.
 describe("service_tier echo relay", () => {
   test("responses JSON echo lands in the converted non-streaming body", () => {
     const completion = responsesJsonToChatCompletion({

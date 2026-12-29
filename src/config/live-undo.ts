@@ -41,7 +41,6 @@ function define(target: ConfigRecord, key: string, value: unknown): void {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
 }
 
-/** Every value of the live config that differs from the baseline, at the deepest object that has both. */
 function unsavedEdits(config: OcxConfig): UnsavedEdit[] {
   const found: UnsavedEdit[] = [];
   const walk = (live: ConfigRecord, saved: ConfigRecord, path: Path): void => {
@@ -64,10 +63,6 @@ function unsavedEdits(config: OcxConfig): UnsavedEdit[] {
 const inFlight = new WeakMap<OcxConfig, Set<Map<string, UnsavedEdit>>>();
 const currentRequest = new AsyncLocalStorage<Map<string, UnsavedEdit>>();
 
-/**
- * Call after a proxied request made a choice at `paths` that holds in memory only. A management request
- * that is refused while this happens leaves it alone. A choice that request made itself is part of it.
- */
 export function keepUnsavedEdits(config: OcxConfig, paths: readonly Path[]): void {
   const others = [...inFlight.get(config) ?? []].filter(kept => kept !== currentRequest.getStore());
   if (others.length === 0) return;
@@ -172,7 +167,6 @@ function undoEdits(config: OcxConfig, kept: ReadonlyMap<string, UnsavedEdit>): v
   walk(config as unknown as ConfigRecord, saved, file?.read, file?.raw, []);
 }
 
-/** Run one request. `refused` decides whether its error means that the edits it made must go. */
 export async function withUnsavedEditUndo<T>(config: OcxConfig, refused: (error: unknown) => boolean, run: () => Promise<T>): Promise<T> {
   const kept = new Map(unsavedEdits(config).map(edit => [keyOf(edit.path), edit]));
   const restoreDeletionIntent = captureConfigTopLevelRollback(config, []);

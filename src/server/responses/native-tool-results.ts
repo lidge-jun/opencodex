@@ -34,7 +34,6 @@ function keys(value: Frame, allowed: string[]): void {
 function source(value: unknown): boolean {
   return typeof value === "string" && value.length > 0;
 }
-/** Validate a supplied caller while treating absent and explicit direct callers alike. */
 function caller(value: unknown): string {
   if (value == null) return injectionFingerprint({ type: "direct" });
   if (!record(value)) return invalid();
@@ -77,7 +76,6 @@ export function nativeResultKey(value: NativeSavedResult): string {
   return JSON.stringify([value.type === "mcp_approval_response" ? "approval" : "call",
     value.type === "mcp_approval_response" ? value.approval_request_id : value.call_id]);
 }
-/** Parse the wider continuation schema; this does NOT grant response.inject support. */
 export function nativeSavedResults(value: unknown): NativeSavedResult[] {
   if (!Array.isArray(value) || !value.length || value.length > MAX_NATIVE_INJECTION_CALLS) invalid();
   const seen = new Set<string>();
@@ -98,7 +96,6 @@ export function nativeSavedResults(value: unknown): NativeSavedResult[] {
   }
   return value as NativeSavedResult[];
 }
-/** Bind a client-owned call or approval to its type, caller and server-supplied identity. */
 export function nativeToolRequirement(item: unknown): NativeToolRequirement | undefined {
   if (!record(item)) return;
   let type: NativeSavedResult["type"];

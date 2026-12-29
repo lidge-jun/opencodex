@@ -192,10 +192,6 @@ describe("empty-completion core integration", () => {
     expect(text).not.toContain("unexpected resend");
   });
   test("an unconfigured limit sends an oversized passthrough body upstream", async () => {
-    // The regression guard for this whole feature. A default ceiling here would refuse turns
-    // that succeed today: the one measured limit in this codebase is the WS create-frame size,
-    // and that transport already falls back to HTTP SSE for exactly these bodies (#2473), with
-    // an 18.2 MB HTTP 200 observed in #2426. Unset must mean "send it", not "guess a ceiling".
     const logCtx: RequestLogContext = { model: "", provider: "" };
     takeSpendHome();
     const response = await handleResponses(
@@ -226,8 +222,6 @@ describe("empty-completion core integration", () => {
   });
 
   test("a streaming refusal is terminal overflow, not a retryable 413", async () => {
-    // Codex resends on an HTTP 413, so the shape that stops the loop is response.failed with
-    // context_length_exceeded — the same contract the upstream-413 path already returns (#3177).
     const response = await handleResponses(
       request(true, "x".repeat(512)),
       config("test-passthrough", { maxUpstreamBodyBytes: 128 }),
@@ -583,7 +577,6 @@ describe("OpenGateway native empty completion", () => {
       jest.advanceTimersByTime(199);
       for (let i = 0; i < 50; i++) await Promise.resolve();
       expect(returned).toBe(false);
-      // The quiet original's inspection window ends; its head is returned with a comment to carry it.
       jest.advanceTimersByTime(1);
       const response = await pending;
       const reader = response.body!.getReader();
@@ -621,7 +614,6 @@ describe("OpenGateway native empty completion", () => {
       const response = await pending;
       const reader = response.body!.getReader();
       source.enqueue(new TextEncoder().encode('data: {"type":"response.created","response":{"id":"resp_open","status":"in_progress","output":[]}}\n\n'));
-      // Nor the prelude, which a reset preflight would retain until output.
       expect(new TextDecoder().decode((await reader.read()).value)).toContain("resp_open");
       // From here it is an ordinary native SSE relay; its silence belongs to the client's own clock.
       source.enqueue(new TextEncoder().encode('data: {"type":"response.output_text.delta","delta":"open"}\n\n'));

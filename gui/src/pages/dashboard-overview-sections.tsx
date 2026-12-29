@@ -40,8 +40,6 @@ type Dash = ReturnType<typeof useDashboardData>;
 const MODEL_FIELD = "w-[15rem] max-w-full";
 const EFFORT_FIELD = "w-[9.5rem] max-w-full";
 
-/* ---- Subagents -------------------------------------------------------------------------------- */
-
 export function DashboardSubagentSection({ d }: { d: Dash }) {
   const { t, maMode, maError } = d;
   return (
@@ -124,7 +122,7 @@ function DashboardEffortCapRows({ apiBase, d }: { apiBase: string; d: Dash }) {
   );
 }
 
-export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
+function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
   const {
     t, injectionModel, injectionEffort, injectionEfforts, injectionAvailable, injectionSaving,
     saveInjection,
@@ -173,8 +171,6 @@ export function DashboardInjectionPanel({ d }: { apiBase: string; d: Dash }) {
     />
   );
 }
-
-/* ---- Codex app ---------------------------------------------------------------------------------- */
 
 export function DashboardCodexSection({ d }: { d: Dash }) {
   const { t, settings, settingsSaving, syncing, toggleCodexAutoStart, toggleCodexDesktopAuthless, toggleCodexClientCompaction, toggleReplayRefusalRetryable } = d;
@@ -337,8 +333,6 @@ export function DashboardMaintenancePanel({ d }: { d: Dash }) {
     </>
   );
 }
-
-/* ---- Helper models (sidecars) --------------------------------------------------------------------- */
 
 export function DashboardSidecarPanels({ d }: { d: Dash }) {
   const {

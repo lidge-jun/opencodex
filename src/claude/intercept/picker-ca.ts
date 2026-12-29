@@ -479,7 +479,6 @@ function samePendingUntrust(current: PendingPickerCaUntrust | null, pending: Pen
     && current.sha256 === pending.sha256 && sameLinuxPickerTrustStore(current.linuxStore, pending.linuxStore);
 }
 
-/** Record the verified NSS store before mutating it, conditional on the journal we read. */
 export function bindPendingPickerCaLinuxStore(
   configDir: string,
   pending: PendingPickerCaUntrust,
@@ -491,7 +490,6 @@ export function bindPendingPickerCaLinuxStore(
       throw new Error("picker_ca_pending_untrust_changed");
     }
   };
-  // The lock setup hardens the state directory. Validate ownership and mode before it runs.
   checkPending();
   return lockedPickerCa(configDir, () => {
     checkPending();

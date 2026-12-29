@@ -1,16 +1,4 @@
-/**
- * The scan owner for the failure projection: one checkpointed pass over usage.jsonl.
- *
- * Shaped after `src/server/management/usage-aggregate-cache.ts`, which solved the same problem
- * for the usage summary. That similarity is deliberate -- the correctness here is entirely in
- * the checkpoint discipline, and two subtly different versions of it is how a projection quietly
- * extends stale groups across a file that was replaced under it.
- *
- * Every bound this projection obeys belongs to the scanner it calls, not to itself: the 1 MiB
- * row ceiling, the 1 MiB chunk, the cooperative yield, the opened-EOF snapshot boundary and the
- * path/device/inode/birthtime identity with its 64 KiB boundary digest. A projection with its
- * own limits would be a second storage policy, which is what this lane exists to avoid.
- */
+/** The scan owner for the failure projection: one checkpointed pass over usage.jsonl. */
 import {
   currentUsageLogRevision,
   usageLogIdentityKey,
@@ -88,13 +76,7 @@ async function rebuild(signal: AbortSignal | undefined): Promise<FailureProjecti
   throw lastError ?? new Error("failure projection rebuild did not settle");
 }
 
-/**
- * Whether the observed ledger can still be read as an append onto the retained state.
- *
- * A same-size file whose revision metadata moved is a replacement or an in-place edit, not an
- * append. Treating it as one would extend groups built from rows that no longer exist, so it
- * forces a rebuild even though the byte count is unchanged.
- */
+/** Whether the observed ledger can still be read as an append onto the retained state. */
 function requiresRebuild(state: RetainedProjection, observed: UsageLogRevision | null): boolean {
   if (state.identityKey !== usageLogIdentityKey(observed)) return true;
   if (!state.revision || !observed) return state.revision !== observed;
@@ -137,12 +119,7 @@ async function refresh(signal: AbortSignal | undefined): Promise<FailureProjecti
   return append(state, signal);
 }
 
-/**
- * The current grouping, refreshed from the ledger.
- *
- * Single-flighted: two concurrent readers would otherwise run two scans of the same file and
- * one of them would publish over the other's checkpoint.
- */
+/** The current grouping, refreshed from the ledger. */
 export async function getFailureProjection(
   options: { signal?: AbortSignal } = {},
 ): Promise<FailureProjectionResult> {
@@ -154,13 +131,7 @@ export async function getFailureProjection(
   return flight;
 }
 
-/**
- * Drop the retained projection.
- *
- * Safe at any time and for any reason: it is rebuildable from the ledger by construction, which
- * is the property that lets memory pressure discard the whole thing rather than prune individual
- * groups. Pruning groups would make this projection a retention policy of its own.
- */
+/** Drop the retained projection. */
 export function discardRetainedFailureProjection(): number {
   const count = retained?.accumulator.groupCount ?? 0;
   retained = null;

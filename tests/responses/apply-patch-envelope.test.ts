@@ -146,10 +146,6 @@ describe("apply_patch envelope repair", () => {
     }
   });
 
-  // `repairFreeformToolInput` itself never compiles: exec bodies come back byte-identical.
-  // Recognizing a raw envelope as an implicit apply_patch call is a separate decision made
-  // one level up, by `resolveCodeModeHelperName` at the bridge and native-restore
-  // boundaries. See devlog/_plan/260905_apply_patch_envelope_gap.
   test("repairFreeformToolInput never compiles a raw exec body into a helper call", () => {
     expect(repairFreeformToolInput(DECORATED_PATCH, "exec")).toBe(DECORATED_PATCH);
     expect(repairFreeformToolInput(JSON.stringify({ input: DECORATED_PATCH }), "exec")).toBe(DECORATED_PATCH);
@@ -193,9 +189,6 @@ describe("apply_patch envelope repair", () => {
   });
 });
 
-// A complete envelope submitted as the `exec` body is never valid JavaScript, so the
-// callers retarget it to the apply_patch helper. See
-// devlog/_plan/260905_apply_patch_envelope_gap.
 describe("raw exec patch envelope recognition", () => {
   // Recognition requires a genuine code-mode catalog, not merely a tool named `exec`.
   const CODE_MODE = new Set(["exec"]);
@@ -213,8 +206,6 @@ describe("raw exec patch envelope recognition", () => {
     const helper = resolveCodeModeHelperName(undefined, "exec", DECORATED_PATCH, undefined, CODE_MODE);
     const source = compileCodeModeHelperInput(DECORATED_PATCH, helper!);
     expect(source).toContain("await tools.apply_patch(");
-    // The patch travels as a JSON string argument, never as interpolated source, and the
-    // decorated delimiters are normalized on the way through.
     expect(source).toContain(JSON.stringify(CANONICAL_PATCH));
     expect(source).not.toContain("*** Begin Patch ***");
   });
@@ -258,12 +249,9 @@ describe("raw exec patch envelope recognition", () => {
     expect(resolveCodeModeHelperName(undefined, "exec", CANONICAL_PATCH, "mcp", CODE_MODE)).toBeUndefined();
     expect(resolveCodeModeHelperName(undefined, "apply_patch", CANONICAL_PATCH, undefined, CODE_MODE)).toBeUndefined();
     expect(resolveCodeModeHelperName(undefined, "render_diagram", CANONICAL_PATCH, undefined, CODE_MODE)).toBeUndefined();
-    // An already-resolved name-based helper wins and is returned unchanged.
     expect(resolveCodeModeHelperName("write_stdin", "exec", CANONICAL_PATCH, undefined, CODE_MODE)).toBe("write_stdin");
   });
 
-  // `exec` beside a bare shell bridge is the flat-catalog shape, not code mode: there a
-  // caller-defined `exec` may legitimately take patch text.
   test("refuses a catalog that is not genuine code mode", () => {
     for (const declared of [undefined, new Set<string>(), new Set(["exec", "exec_command"]), new Set(["exec", "shell_command"]), new Set(["apply_patch"])]) {
       expect(resolveCodeModeHelperName(undefined, "exec", CANONICAL_PATCH, undefined, declared)).toBeUndefined();

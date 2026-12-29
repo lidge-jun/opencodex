@@ -1,12 +1,3 @@
-/**
- * OCX-6 on the CLI side of a Remote Link Child:
- *
- * - `ocx sync` restarts the client runtime only when it started before the recorded apply, and
- *   never starts one that was not running (apply -> restart -> recorded timestamps);
- * - `ocx restart` asks a client runtime only while its rollback still fits inside the CLI's
- *   observation window, and reports a supervised refusal as "not performed, runtime kept";
- * - the shape of the `ocx status --json` fields a peer compares.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -209,8 +200,6 @@ describe("ocx restart against a client runtime", () => {
   });
 });
 
-// #8545 owner decision (lidge-jun, 2026-11-16): `ocx sync` on a Child whose runtime carries only a bare OCX_SERVICE=1
-// defers the restart with the re-register advice, whatever the service diagnostic says; nothing is restarted.
 describe("ocx sync with a bare OCX_SERVICE=1 runtime defers with the re-register advice (#8545)", () => {
   for (const viable of [true, false]) {
     test(`service viable ${viable}`, async () => {

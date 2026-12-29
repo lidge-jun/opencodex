@@ -2,12 +2,6 @@ import type { ReactNode, SyntheticEvent } from "react";
 import { StatusDot } from "./surface";
 import { cn } from "@/lib/utils";
 
-/*
- * One Codex account as a row of the accounts panel (React Bits Pro `ai-usage-4` per-seat
- * list): state dot, name, a few quiet chips, the one action people come for on the right,
- * and an overflow (⋯) for everything else. The row keeps the `.card` hook the behaviour
- * tests find accounts by; the v2 look comes from `acc-row` in design/pages/accounts.css.
- */
 export function AccountRow({ active = false, paused = false, dot, name, sub, chips, actions, more, children }: {
   active?: boolean;
   paused?: boolean;
@@ -48,11 +42,6 @@ function DotsIcon() {
   );
 }
 
-/**
- * The overflow: a native disclosure, so the body stays in the DOM (and out of the tab order)
- * while closed. The summary is a bare icon button docked to the row's top-right corner; the
- * body opens full width under the row as an inset settings list.
- */
 export function AccountMore({ label, title, open, onToggle, heading, children }: {
   /** Accessible name of the ⋯ button, naming the account. */
   label: string;

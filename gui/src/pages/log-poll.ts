@@ -1,4 +1,4 @@
-export interface ParsedLogPollResponse<T> {
+interface ParsedLogPollResponse<T> {
   rows: T[];
   cursor: string | null;
   reset: boolean;

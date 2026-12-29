@@ -6,11 +6,6 @@ type ConfigRecord = Record<string, unknown>;
 
 const reported = new Set<string>();
 
-/**
- * Prepare a freshly parsed document for the sanitizers and the schema: unknown keys go only where one
- * would cost more than its own block. Without `warn`, each distinct set of paths is logged once per
- * process.
- */
 export function ignoreUnknownConfigFields(parsed: unknown, warn?: (message: string) => void): void {
   const paths = unknownFieldPaths(configFieldShape(), parsed);
   if (paths.length === 0) return;
@@ -24,7 +19,6 @@ export function ignoreUnknownConfigFields(parsed: unknown, warn?: (message: stri
   }
 }
 
-/** One top-level block of the raw file without its unknown keys, for callers that validate it alone. */
 export function knownConfigBlock(raw: ConfigRecord, key: string): unknown {
   const shape = configFieldShape().fields.get(key);
   if (!shape || raw[key] === undefined) return raw[key];
@@ -41,10 +35,6 @@ export function configBlocksWithUnknownFields(raw: ConfigRecord): string[] {
   });
 }
 
-/**
- * Version markers this build reads as absent when a later build raised them. Losing or lowering one
- * would make the later build repeat its own migration.
- */
 const FORWARD_ONLY_MARKERS: Readonly<Record<string, number>> = { googleAntigravityStaticCatalogVersion: 2 };
 
 /** Sections whose entries a load can leave out one by one (see `salvageConfigCandidate`). */

@@ -1,9 +1,3 @@
-/**
- * A store written by a newer build is refused and stays byte for byte as it is.
- *
- * Each case lets the store's own writer create a current-format file, raises its version by one the
- * way a newer build would, and then drives the reads and saves of the store that would replace it.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from "bun:test";
 import { Database } from "bun:sqlite";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
@@ -1061,14 +1055,12 @@ describe("the version in the store decides", () => {
     expect(check("{\"rows\":[],\"version\":2}")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"minReader\":2,\"version\":1}")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"version\":1,\"rows\":[{\"a\":1}],\"minReader\":2}")).toThrow(StateStoreForwardFormatError);
-    // Cut short inside the version: more digits could only make it larger.
     expect(check("{\"version\":2")).toThrow(StateStoreForwardFormatError);
     expect(check("{\"version\":1")).not.toThrow();
     expect(check("{\"version\":1,\"note\":\"a \\\" b\",\"minReader\":2,\"rows\":[]}")).toThrow(StateStoreForwardFormatError);
     for (const accepted of ["{\"version\":1,\"rows\":[]}", "{\"rows\":[{\"version\":2}]}", "{\"version\":\"2\"}", "[2]", "null", "", "{ damaged"]) {
       expect(check(accepted), accepted).not.toThrow();
     }
-    // Content that only looks like a version is data.
     expect(check("{\"version\":1,\"rows\":[{\"minReader\":9}]}")).not.toThrow();
     rmSync(file());
     expect(() => assertJsonStoreFileSupported(id, file())).not.toThrow();

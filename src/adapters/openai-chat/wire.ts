@@ -35,10 +35,7 @@ export function openAIChatTransport(
     }
   }
   Object.assign(headers, providerHeaders);
-  // A configured relative path wins, mirroring how the Responses adapter honours
-  // `responsesPath`. An upstream can serve both wires under different prefixes, and a
-  // per-model wire override only swaps the adapter, so without this the opted-in Chat
-  // request would be sent to the Responses base with `/chat/completions` appended.
+  // A configured relative path wins, mirroring how the Responses adapter honours `responsesPath`.
   const url = provider.chatCompletionsPath === undefined
     ? openaiChatCompletionsUrl(provider.baseUrl)
     : `${provider.baseUrl.replace(/\/$/, "")}${provider.chatCompletionsPath}`;

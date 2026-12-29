@@ -27,27 +27,6 @@ import {
   type CodexAppServerProcessScan,
 } from "./app-server-processes";
 
-/**
- * Phase 2 of the Codex CLI update manager: a deterministic dry-run plan.
- *
- * Phase 1 ({@link inspectCodexCliInstall}) answers who owns the installation. It never
- * queries a registry, never enumerates processes and never writes. This module adds the
- * three inputs it deliberately left out — an exact resolved target with registry
- * integrity, live session blockers, and a decision — and nothing else.
- *
- * Two invariants shape the whole module:
- *
- *  - No persisted state. The plan is not stored anywhere; {@link CodexCliUpdatePlan.planId}
- *    is a digest over the evidence the decision rests on, so an approved change to any
- *    bound field produces a different id.
- *  - Nothing is terminated or restarted. A live Codex session refuses the plan; it is
- *    never signalled, killed or waited on. The plan performs no application-state
- *    mutation: it resolves registry metadata and reads the process table under a
- *    temporary isolated npm root (cwd, npmrc, cache and logs) that is removed
- *    afterwards; a forcibly terminated run may leave that temp root behind, so the
- *    cleanup contract is best-effort rather than absolute.
- */
-
 export const CODEX_CLI_PACKAGE = "@openai/codex";
 export const CODEX_CLI_UPDATE_SCHEMA_VERSION = 1 as const;
 
@@ -167,14 +146,7 @@ export function codexCliUpdateCommand(version: string): readonly string[] {
   ]);
 }
 
-/**
- * Digest over exactly the evidence the decision rests on.
- *
- * Session blockers are deliberately absent: a session that starts or ends between dry-run
- * and a later apply must not invalidate an otherwise identical plan; it is re-read where
- * it can only ever refuse. Everything else — ownership, installed version,
- * location, resolved target, integrity — is bound, so any drift produces a different id.
- */
+/** Digest over exactly the evidence the decision rests on. */
 export function codexCliUpdatePlanId(bound: {
   readonly platform: NodeJS.Platform;
   readonly provenance: CodexCliInstallKind;
@@ -262,11 +234,6 @@ const NPM_ENV_DROP_KEYS: ReadonlySet<string> = new Set([
   // escaping the owned temp root regardless of the isolated --cache.
   "node_v8_coverage",
   "node_redirect_warnings",
-  // OpenSSL startup inputs: OPENSSL_CONF points the library at an ambient
-  // startup configuration file (OPENSSL_CONF_INCLUDE resolves that config's
-  // relative includes); OPENSSL_MODULES and OPENSSL_ENGINES point its
-  // provider/engine search at ambient directories that supply loadable
-  // shared modules.
   "openssl_conf",
   "openssl_conf_include",
   "openssl_modules",
@@ -444,15 +411,8 @@ export type CodexCliUpdateSpawn = (
   options: CodexCliUpdateSpawnOptions,
 ) => CodexCliUpdateSpawnResult | Promise<CodexCliUpdateSpawnResult>;
 
-/**
- * A single bounded registry child whose wait happens off the event loop.
- *
- * The previous spawnSync blocked the whole proxy for up to the per-query deadline:
- * a slow registry stalled unrelated requests and streaming for seconds at a time,
- * and the background apply repeated the same stall. The observable contract is
- * unchanged — status null on timeout or spawn failure, stdout bounded by
- * maxBuffer — but only the awaited caller observes the child.
- */
+// The observable contract is unchanged — status null on timeout or spawn failure, stdout bounded by
+// maxBuffer — but only the awaited caller observes the child.
 export function spawnCodexCliUpdateMetadata(
   bin: string,
   args: readonly string[],
@@ -463,15 +423,9 @@ export function spawnCodexCliUpdateMetadata(
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let child: ReturnType<typeof execFile>;
     try {
-      // execFile's callback is the only terminal observation: it runs after the
-      // child terminated and its piped stdio was fully consumed, so this result —
-      // and the caller's isolation cleanup in its finally — never outrun a live
-      // child, and no arbitrary reap window can fake completion. encoding "utf8"
-      // decodes the buffered output once, so a multibyte character split across
-      // OS pipe chunks stays intact, while maxBuffer bounds both captured
-      // streams in bytes exactly like spawnSync did. This proves only the
-      // child's own termination; any descendants it left behind are outside the
-      // observation, as they were under spawnSync.
+      // execFile's callback is the only terminal observation: it runs after the child terminated and
+      // its piped stdio was fully consumed, so this result — and the caller's isolation cleanup in
+      // its finally — never outrun a live child, and no arbitrary reap window can fake completion.
       child = execFile(bin, [...args], {
         encoding: "utf8",
         timeout: options.timeout,
@@ -506,14 +460,6 @@ export function spawnCodexCliUpdateMetadata(
   });
 }
 
-/**
- * Resolve the channel to one exact version plus its sha512 integrity token.
- *
- * OpenCodex's own updater treats a failed integrity query as `skipped` and proceeds
- * best-effort. That is a defensible trade for the package we publish ourselves; it is not
- * acceptable for a foreign package we are about to install on the operator's behalf, so
- * every failure lane here is a refusal.
- */
 export async function resolveCodexCliUpdateTarget(
   channel: CodexCliUpdateChannel,
   spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata,
@@ -527,8 +473,6 @@ export async function resolveCodexCliUpdateTarget(
   try {
     isolation = createNpmConfigIsolation(undefined, boundEnv);
   } catch {
-    // Setup failures are a refusal lane like every other resolve failure, not an
-    // exception escaping the dry-run.
     return Object.freeze({ kind: "unresolved" as const, reason: "npm configuration isolation setup failed" });
   }
   try {
@@ -591,7 +535,6 @@ export async function resolveCodexCliUpdateTarget(
   }
 }
 
-/** One spelling for a path: no extended prefix, and long names instead of short ones such as JANE~1. */
 function longSpelling(path: string): string {
   const plain = win32.normalize(path.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""));
   if (!/~\d/.test(plain)) return plain;
@@ -608,7 +551,6 @@ function shownNodePath(path: string, env: NodeJS.ProcessEnv | undefined): string
   return redactUserPath(node);
 }
 
-/** Resolve both exact archives, including the publisher's platform-package alias. */
 export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdateChannel,
   spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, boundEnv?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform, arch: string = process.arch,
@@ -682,16 +624,9 @@ function refusedPlan(
 
 const NOT_EVALUATED: CodexCliUpdateSession = Object.freeze({ state: "not-evaluated" as const, matches: null });
 
-/**
- * Build the dry-run plan. Installs nothing and mutates no application state;
- * registry evidence is gathered under a temporary isolated npm root whose cache,
- * logs, npmrc and cwd are all inside it and removed best-effort afterwards.
- *
- * The refusal order is deliberate. Ownership and target questions are settled before the
- * process table is read, so a machine that can never be updated by this workflow does not
- * pay for an enumeration, and the reported refusal is the decisive one rather than
- * whichever check happened to run first.
- */
+// Ownership and target questions are settled before the process table is read, so a machine that can
+// never be updated by this workflow does not pay for an enumeration, and the reported refusal is the
+// decisive one rather than whichever check happened to run first.
 export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}): Promise<CodexCliUpdatePlan> {
   return withWindowsOwnerAclTimeouts(() => createPlan(deps));
 }

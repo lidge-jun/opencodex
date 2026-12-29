@@ -380,8 +380,35 @@ fn a_parent_that_stops_reading_ends_the_server() {
         stdout,
         BufReader::new(ChildStdout::from(std::os::fd::OwnedFd::from(unused))),
     ));
-    let _ = writeln!(stdin.as_mut().unwrap(), "{ping}");
-    assert!(child.wait().unwrap().success());
+    // A sibling test spawning a child can briefly inherit the read fd across fork/exec,
+    // letting the first write succeed into the pipe buffer. Keep pinging while stdin stays
+    // open until the server hits BrokenPipe and exits within a bounded deadline.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut stdin_open = true;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("ocx-acp-capture-mcp did not exit within 10s after parent closed stdout");
+        }
+        if stdin_open {
+            let writer = stdin.as_mut().unwrap();
+            if writeln!(writer, "{ping}")
+                .and_then(|()| writer.flush())
+                .is_err()
+            {
+                stdin_open = false;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        status.success(),
+        "expected clean exit on broken stdout pipe, got {status}"
+    );
 }
 
 #[test]

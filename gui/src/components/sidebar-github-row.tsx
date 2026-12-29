@@ -1,19 +1,4 @@
-/**
- * Sidebar footer row: the GitHub link plus circular satellite buttons.
- *
- * Star: reflects the real state from `gh` rather than always inviting a click.
- * Already starred renders a filled, non-interactive marker; an unauthenticated
- * `gh` falls back to opening the repository page, because a POST could not
- * succeed there. A `gh` failure mid-click does the same fallback instead of
- * leaving a dead button.
- *
- * Update: always present, so "am I current?" is answerable at any time. The shell
- * owns the single update-badge poll (`useSidebarUpdateBadge`) and passes its result
- * here purely to decide emphasis — an available update renders the accent state plus
- * a dot, otherwise it is a plain orb. Either way a click opens the desktop update page
- * in the app shell, or runs a fresh package check in a browser dashboard where the
- * existing dialog owns installation.
- */
+// Sidebar footer row: the GitHub link plus circular satellite buttons.
 import { useState, type ReactNode } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { IconDownload, IconGithub, IconStar, IconTerminal } from "../icons";
@@ -56,12 +41,6 @@ export function SidebarGithubRow({
 }) {
   const t = useT();
   const [starring, setStarring] = useState(false);
-  /*
-   * Optimistic result of this session's own click, tagged with the polled state it was
-   * taken against. Once the poll reports something different from that baseline the
-   * server has caught up (or the repo was unstarred elsewhere), so the override is
-   * ignored — derived during render rather than cleared in an effect.
-   */
   const [starOverride, setStarOverride] = useState<{ state: StarState; basedOn: StarState | null } | null>(null);
 
   const starPoll = useKeyedClientResource(
@@ -95,12 +74,6 @@ export function SidebarGithubRow({
         setStarOverride({ state: "starred", basedOn: polledState });
         return;
       }
-      // Also covers the 403 the proxy returns when it is running under an agent
-      // session and this click carried no dashboard session (`agent_consent_required`):
-      // the repo page is exactly where the user can star it themselves.
-      //
-      // gh refused (logged out, revoked scope, network). The server reports a fixed code
-      // rather than gh's output, so there is nothing to show — hand over the page instead.
       if (data?.state) setStarOverride({ state: data.state, basedOn: polledState });
       openRepo();
     } catch {

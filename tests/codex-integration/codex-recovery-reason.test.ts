@@ -1,6 +1,6 @@
 /** Every reason Codex can be recovering, as a code with its details beside the English text. Each from the record a dead process leaves. */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nativeRecoveryReason, type NativeRecovery } from "../../src/integrations/native-recovery";
@@ -16,7 +16,7 @@ let root: string;
 let codex: string;
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "ocx-recovery-reason-"));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-recovery-reason-")));
   codex = join(root, "codex");
   mkdirSync(codex);
   mkdirSync(join(root, "ocx"));
@@ -24,7 +24,6 @@ beforeEach(() => {
 });
 afterEach(() => { removeTreeWithRetry(root); });
 
-/** What GET /api/native-integrations says about Codex. */
 function status(): { unifiedState: string; recoveryReason?: string; recovery?: NativeRecovery } {
   const child = Bun.spawnSync([process.execPath, "-e", `
     const { handleManagementAPI } = require("./src/server/management-api");

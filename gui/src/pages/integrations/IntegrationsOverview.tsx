@@ -139,21 +139,6 @@ function isRecovering(status: IntegrationStatus): boolean {
   return fileClientState(status) === "recovering";
 }
 
-/**
- * One card, whether or not its client has a switch.
- *
- * The whole card navigates, but it is NOT a button or an anchor: it already
- * holds two controls, and nesting them inside one is invalid and takes the
- * switch off the keyboard. Instead the title is the real control and a
- * pseudo-element stretches it over the card, with the two action controls
- * lifted above it in the stacking order. That gives one tab stop named after
- * the client, leaves the switch and the settings button clickable on their
- * own, and needs no `stopPropagation` guessing about which control the user
- * meant. The badge is NOT lifted while it is a plain label — lifting it would
- * carve a dead zone into the middle of a clickable card. The one exception is
- * the "Update needed" pill, which becomes a real button (and lifts itself in CSS)
- * because re-applying a drifted client is exactly what that pill announces.
- */
 function OverviewCard({
   row,
   pending,
@@ -191,12 +176,6 @@ function OverviewCard({
       }), undefined, row.togglePath ?? undefined)
     : null;
   const toggleOn = row.toggleOn ?? row.applied;
-  /*
-   * A successful re-apply turns the pill back into a label, and removing the
-   * focused button would drop a keyboard user on <body>. Hand focus to the
-   * title (the card's stable control) — only if the pill was used and focus
-   * has not gone anywhere else since.
-   */
   const titleRef = useRef<HTMLButtonElement>(null);
   const reapplyActivated = useRef(false);
   const canReapplyNow = onReapply !== null;
@@ -300,23 +279,12 @@ function OverviewCard({
   );
 }
 
-/*
- * Apps that are not on this machine have nothing to switch on, so they fold away under
- * one disclosure instead of filling the page with "Not installed" cards. An unread
- * source (`unknown`) stays in the main grid: it may well be installed.
- */
 function elsewhere(row: OverviewRow): boolean {
   return row.state !== "unknown" && row.state !== "recovering"
     && (row.state === "not-installed" || !row.installed)
     && !(row.toggleOn ?? row.applied);
 }
 
-/*
- * "Update needed" with the switch ON is a drifted file the user already chose to
- * keep applied, so the pill can repeat the apply the switch would have made. Not
- * when the switch is off (stale there means cleanup is pending, and applying would
- * undo the user's choice), and never for Aside, whose apply is per profile.
- */
 function canReapply(row: OverviewRow, nativeOff: boolean): boolean {
   return row.state === "modified"
     && row.installed
@@ -383,13 +351,6 @@ export default function IntegrationsOverview({
     async (signal: AbortSignal) => (await loadIntegrationJournal(apiBase, undefined, signal)).operations,
     [apiBase],
   );
-  /*
-   * The five surfaces that are not file clients. Each is read ONCE per visit
-   * and on an explicit refresh — deliberately no `pollMs`: `/api/claude-code`
-   * answers ~36 KB to give up two booleans and `/api/keys` measured 466 ms, so
-   * a timer would spend that repeatedly to learn nothing new. `enabled: active`
-   * keeps all five quiet while the panel is mounted but hidden.
-   */
   const fetchCodex = useCallback(
     (signal: AbortSignal) => loadCodexRoutingStatus(apiBase, signal),
     [apiBase],
@@ -480,24 +441,14 @@ export default function IntegrationsOverview({
   const history = historyResource.state.data ?? [];
   const appliedClients = clients.filter(isApplied);
   const installedFileClients = clients.filter(client => client.installed);
-  /*
-   * "Settled" is what separates a client the server omitted from one whose
-   * list has not answered yet. `undefined` covers both pre-response and cold
-   * failures, while a stale-with-error state still holds real rows.
-   */
   const clientsSettled = statesResource.state.data !== undefined;
   const native = nativeResource.state.data ?? null;
   const nativeOff = (row: OverviewRow) => native?.some(status => status.clientId === row.toggle && status.desiredEnabled === false) ?? false;
   // `readOptional` returns null for a failed probe. Only an actual array is a
   // settled contract; an empty array is meaningful and removes both switches.
   const nativeSettled = native !== null;
-  /*
-   * The three phases the keys row distinguishes, read off the resource rather
-   * than guessed from a null — the same idiom as clientsSettled above. A failed
-   * read must never reach the count branch: `failed-with-stale` still carries
-   * the previous number, and rendering it would report a stale credential
-   * inventory as current.
-   */
+  // A failed read must never reach the count branch: `failed-with-stale` still carries the previous number, and
+  // rendering it would report a stale credential inventory as current.
   const keyPhase: ApiKeyReadPhase =
     keysResource.state.kind === "cold" || keysResource.state.kind === "retrying-cold"
       ? "checking"
@@ -519,12 +470,6 @@ export default function IntegrationsOverview({
   });
   const counts = countOverviewRows(rows);
 
-  /*
-   * `refresh()` on the resource layer is deliberately fire-and-forget: it
-   * kicks a fetch and stores the error rather than throwing. Awaiting it
-   * resolves immediately, so it can only ever repaint the UI — it can never
-   * tell a caller whether the new state actually arrived.
-   */
   const refresh = () => {
     statesResource.refresh();
     historyResource.refresh();
@@ -536,11 +481,6 @@ export default function IntegrationsOverview({
     nativeResource.refresh();
   };
 
-  /*
-   * There is deliberately no bulk route. Disabling sequences the same
-   * single-client PUT the card uses, so every client gets its own snapshot and
-   * its own journal row, and one refusal cannot silently swallow the rest.
-   */
   const requestDisableAll = async (
     /** Recovery replaces the failed plan set it is retrying; the first request never does. */
     replacing = false,
@@ -602,19 +542,6 @@ export default function IntegrationsOverview({
     setBulkResult(null);
     const failed = [...state.failures];
     const staleActions: BulkDisableAction[] = [];
-    /*
-     * Sequential ON PURPOSE — do not convert this to `Promise.all`.
-     *
-     * The server's single-flight guard is keyed per client, so it does not
-     * serialize across different ones, and `writeRecord`/`deleteRecord`
-     * read-modify-write a SHARED records.json with no lock. Firing six
-     * disables together interleaves those writes and drops an ownership
-     * record, which loses the proof that a block is ours — the next disable
-     * then refuses as `unowned-key` and the block is stranded in the user's
-     * config with nothing claiming it.
-     *
-     * Six loopback requests are cheap; a lost ownership record is not.
-     */
     // Bulk disable remains file-clients-only; Grok must keep its consequence gate.
     for (const item of state.actions) {
       if (item.plan && !item.plan.canApply) {
@@ -632,11 +559,6 @@ export default function IntegrationsOverview({
           staleActions.push({ ...item, plan: error.stalePlan });
           continue;
         }
-        // Report which clients survived rather than a single opaque failure:
-        // a partial result the user cannot see is worse than none.
-        // `describeRefusal` keeps the snapshot path and the residual warning,
-        // which a bare message would drop for exactly the clients that need
-        // manual recovery.
         failed.push(`${item.clientId}: ${describeRefusal(t, error)}`);
       }
     }
@@ -649,15 +571,6 @@ export default function IntegrationsOverview({
         : { tone: "err", text: t("integrations.bulk.partial", { clients: failed.join("; ") }) });
       return;
     }
-    /*
-     * Confirm the outcome against the server before claiming it.
-     *
-     * Announcing success while the cards still read "applied" tells the user
-     * two contradictory things at once, and the resource `refresh()` above
-     * cannot be awaited for the answer. So re-read the states directly: this
-     * one IS awaitable, and it also catches a client the server declined to
-     * change without raising an error we would have seen.
-     */
     let unsettled = false;
     try {
       const confirmed = await loadIntegrationStates(apiBase);
@@ -676,11 +589,6 @@ export default function IntegrationsOverview({
 
   const lastChange = history[0]?.at;
 
-  /*
-   * The card carries its own switch. Sending the user to a sub-page to flip
-   * one client turns the overview into a directory of links, and the summary
-   * counts right above it exist precisely so a user can act on what they see.
-   */
   const [cardPending, setCardPending] = useState<OverviewRow["id"] | null>(null);
 
   const refreshNativeDetails = () => {
@@ -780,11 +688,6 @@ export default function IntegrationsOverview({
     } catch (error) {
       if (controller.signal.aborted || generation !== cardPreviewGenerationRef.current) return;
       cardPreviewAbortRef.current = null;
-      /*
-       * No retained roster is NOT a dead end. Closing the dialog, as this used
-       * to, looked like the button did nothing; keep the dialog and offer the
-       * one read that makes the next preview answerable.
-       */
       const recovery = previewRecoveryFor(error);
       setPlannedCard({
         row, operation, plan: null, loading: false, recovery,
@@ -794,14 +697,6 @@ export default function IntegrationsOverview({
     }
   };
 
-  /*
-   * Read the collection again, then re-ask for the plan.
-   *
-   * The collection read is an ordinary authoritative load and is what retains
-   * the export roster the preview reads. Waiting for it — rather than the
-   * fire-and-forget refresh() — is the whole recovery; nothing here writes a
-   * client file, and the preview stays side-effect free.
-   */
   const recoverPlannedCard = async () => {
     const planned = plannedCard;
     if (!planned) return;
@@ -848,13 +743,6 @@ export default function IntegrationsOverview({
     setPendingToggle(row);
   };
 
-  /*
-   * Replace a conflicted block, after the dialog. File clients only: the native
-   * surfaces have their own ownership model and no writer path that takes this
-   * flag, which is why `row.status` gates the button that opens the dialog.
-   *
-   * Errors propagate so the dialog can show them while the user still has cancel.
-   */
   const reapplyCard = (row: OverviewRow, fallbackFocus?: () => HTMLElement | null) => {
     // File clients keep their consequence dialog; native clients re-run the same PUT the switch sends.
     if (row.status) void requestFilePlan(row, "apply", false, fallbackFocus);
@@ -1055,13 +943,6 @@ export default function IntegrationsOverview({
                 await historyResource.refresh();
                 return;
               }
-              /*
-               * Rethrown as a localized message because ConsequenceDialog renders
-               * `error.message` verbatim. The 409 and 404 here carry a `code` and
-               * no `reason`, so without this the server English reaches every
-               * locale. The dialog stays open and re-enables its confirm button,
-               * which makes the same press the retry.
-               */
               throw new Error(describeRefusal(t, error), { cause: error });
             }
             setDeleting(null);
@@ -1129,19 +1010,8 @@ export default function IntegrationsOverview({
     </section>
   );
 }
-/**
- * Credentials are one explicit action, not a clickable client card.
- *
- * No `IntegrationStateBadge`: it renders `current` as "Applied" and `absent` as
- * "Not applied" in all six locales, which is the one thing a credential row
- * must not claim — issuing a key does not apply an integration. The detail line
- * IS the state, and `data-key-state` is what keeps the four states testable and
- * stylable without borrowing client vocabulary.
- *
- * The card overlay is also deliberately absent. It exists because a card holds
- * a switch as well as a title; this row has no nested-control problem to solve,
- * so one plain button is the whole keyboard path.
- */
+
+// Omit IntegrationStateBadge here: it labels states "Applied"/"Not applied", which must not apply to an API-key row.
 function ApiKeysRow({ row }: { row: ApiKeysOverviewRow }) {
   const t = useT();
   const detail = row.detailKey ? t(row.detailKey, row.detailVars ?? undefined) : null;

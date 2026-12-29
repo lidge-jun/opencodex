@@ -16,23 +16,9 @@ export function validateKiroCapabilities(parsed: OcxParsedRequest): void {
   if (parsed.options.serviceTier !== undefined) {
     throw new Error("Kiro does not support service tiers");
   }
-  // Structured output is a real contract the wire has no response mode for, so it is not
-  // validated here: buildKiroPayload emulates it through the private structured-output tool
-  // (structured-output.ts), and the stream relays only JSON that tool or the bounded retry
-  // produced, or fails the turn. It used to be refused at this point, which kept the
-  // "no prose for a JSON caller" promise by failing every such turn instead.
-  //
-  // The rest of the Responses `text` object is not a contract at all. `text.verbosity` is a
-  // length preference and `text.format: {type:"text"}` is ordinary prose — the default output
-  // mode, which no capability flag governs and every correct client may send. Testing
-  // `_rawBody.text !== undefined` refused those turns for the mere PRESENCE of the key,
-  // the same mistake db040e70f removed one condition earlier where a permissive
-  // `parallel_tool_calls` hint was read as a requirement.
-  //
-  // Nothing needs stripping the way openai-responses strips a no-op verbosity:
-  // buildKiroPayload composes conversationState field by field from `parsed` and never
-  // spreads `_rawBody`, so a tolerated control is dropped by construction. The test
-  // asserts that absence so it stays true.
+  // Structured output is a real contract the wire has no response mode for, so it is not validated here:
+  // buildKiroPayload emulates it through the private structured-output tool (structured-output.ts), and
+  // the stream relays only JSON that tool or the bounded retry produced, or fails the turn.
 }
 
 export type KiroTurn =
@@ -41,12 +27,7 @@ export type KiroTurn =
       content: string;
       images: KiroImage[];
       toolResults: KiroToolResult[];
-      /**
-       * True only for the proxy-generated acknowledgement that follows a delivered final answer.
-       * A flag rather than a content comparison: a real user message may legitimately quote the
-       * same sentence, and treating that as internal state would strip its thinking tags and
-       * completion retry.
-       */
+      /** True only for the proxy-generated acknowledgement that follows a delivered final answer. */
        answerDeliveredAck?: boolean;
     }
   | {
@@ -54,22 +35,11 @@ export type KiroTurn =
       content: string;
       toolUses: KiroToolUse[];
       redactedReasoning?: string;
-      /**
-       * True when this assistant turn was the DELIVERED final answer (Responses
-       * `phase: "final_answer"`). A trailing assistant turn normally means the model stopped
-       * mid-task and needs a continuation prompt, but a delivered final answer already ended its
-       * turn — prompting it again restarts finished work as if a goal were still open.
-       */
+      /** True when this assistant turn was the DELIVERED final answer (Responses `phase: "final_answer"`). */
       finalAnswer?: boolean;
     };
 
-/**
- * True when the LAST content-bearing message is an assistant final answer that closed its turn.
- *
- * Mirrors the turn-merge rule: a tool call in that message, or any later user/tool-result message,
- * means work continued, so the turn is no longer terminal. Empty assistant messages are skipped
- * rather than treated as continuation, since they carry no visible turn.
- */
+/** True when the LAST content-bearing message is an assistant final answer that closed its turn. */
 export function hasTrailingDeliveredFinalAnswer(messages: readonly OcxMessage[], parsed?: OcxParsedRequest): boolean {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];

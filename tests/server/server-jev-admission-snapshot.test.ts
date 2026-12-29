@@ -19,7 +19,6 @@ test("a protocol policy change during the paid decision applies to the next requ
   // Admitted under legacy, the in-flight request keeps the bridge it was admitted with.
   expect((await turn(config, { chatSource, models })).status).toBe(200);
   expect(models).toEqual([`${SOL.provider}/${SOL.model}`]);
-  // The next request is admitted under reject and refused before any decision.
   expect((await turn(config, { chatSource, models })).status).toBe(400);
   expect(models).toHaveLength(1);
   expect(decisions).toHaveLength(1);
@@ -50,7 +49,6 @@ test.each(["degrade", "reject"] as const)("a mandatory tool capability change ap
   // The in-flight request was admitted while sol could keep the mandatory tool and the image.
   expect((await turn(config, request)).status).toBe(200);
   expect(models).toEqual([`${SOL.provider}/${SOL.model}`]);
-  // The next one can only reach luna, which cannot take the image.
   expect((await turn(config, request)).status).toBe(policy === "degrade" ? 200 : 400);
   expect(models).toEqual(policy === "degrade"
     ? [`${SOL.provider}/${SOL.model}`, `${LUNA.provider}/${LUNA.model}`] : [`${SOL.provider}/${SOL.model}`]);

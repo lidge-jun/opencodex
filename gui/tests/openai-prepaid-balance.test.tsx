@@ -1,6 +1,6 @@
 /** OpenAI API prepaid balance on the provider cards (#10201). */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -96,34 +96,21 @@ test("the shared US dollar format of other providers is unchanged", () => {
 });
 
 describe("provider workspace", () => {
-  const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT", "fetch"] as const;
-  let previous: Map<string, PropertyDescriptor | undefined>;
-  let win: Window;
+  let dom: DomHarness;
   let host: HTMLElement;
   let root: Root;
   let quotas: () => Promise<Response>;
 
   beforeEach(async () => {
-    previous = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-    win = new Window({ url: "http://localhost/" });
-    const values: Record<(typeof globals)[number], unknown> = {
-      document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage,
-      sessionStorage: win.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true,
-      fetch: async (input: RequestInfo | URL) => String(input).includes("/api/provider-quotas") ? await quotas() : Response.json({}),
-    };
-    for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: values[key] });
-    host = document.createElement("div");
-    document.body.append(host);
+    dom = installDom({
+      windowGlobals: ["sessionStorage"],
+      fetch: (async (input: RequestInfo | URL) => String(input).includes("/api/provider-quotas") ? await quotas() : Response.json({})) as typeof fetch,
+      createHost: true,
+    });
+    host = dom.host;
     root = (await import("react-dom/client")).createRoot(host);
   });
-  afterEach(async () => {
-    await act(async () => { root.unmount(); });
-    await win.happyDOM.close();
-    for (const [key, descriptor] of previous) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
-  });
+  afterEach(async () => { await dom.teardown(root); });
 
   async function mount(selectedName: string, quotaRefreshEpoch = 0): Promise<void> {
     await act(async () => {
@@ -165,7 +152,7 @@ describe("provider workspace", () => {
     quotas = failure;
     await mount("openai-apikey", 1);
     expect(balance()).toBe("");
-    expect(host.textContent).toContain("41% used");
+    expect(host.textContent).toContain("59% left");
   });
 });
 

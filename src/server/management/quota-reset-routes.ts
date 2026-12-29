@@ -1,16 +1,3 @@
-/**
- * Read-only view of recently detected quota resets.
- *
- * Loaded on demand from src/server/management-api.ts, which is the FOURTH entry in the protected
- * set of tests/core-lab-boundary.test.ts — added precisely because eagerly importing handlers
- * there put ~70 modules on every dashboard request. A static import here would make this
- * subsystem the next instance of that bug.
- *
- * Authentication is inherited: every /api route passes through requireManagementAuth before the
- * chain runs, so a read-only GET adds no auth code of its own. It spends no user identity and
- * mutates nothing.
- */
-
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 

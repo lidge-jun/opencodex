@@ -4,11 +4,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * True only for the exact OpenCode Go Responses resource. Lookalike hosts, other Zen paths,
- * credentials, queries, fragments and unparsable URLs are all excluded, so a custom provider
- * that merely resembles Go never inherits a Go-specific body rewrite.
- */
+/** True only for the exact OpenCode Go Responses resource. */
 export function isOpenCodeGoResponsesUrl(responseUrl: string): boolean {
   let destination: URL;
   try {
@@ -24,9 +20,7 @@ export function isOpenCodeGoResponsesUrl(responseUrl: string): boolean {
 
 const XAI_RESPONSES_HOSTS = new Set(["api.x.ai", "cli-chat-proxy.grok.com"]);
 
-/**
- * True when the Responses target is an official xAI endpoint (public API or Grok CLI proxy).
- */
+/** True when the Responses target is an official xAI endpoint (public API or Grok CLI proxy). */
 export function isXaiResponsesUrl(responseUrl: string): boolean {
   let destination: URL;
   try {
@@ -39,11 +33,7 @@ export function isXaiResponsesUrl(responseUrl: string): boolean {
     && (destination.port === "" || destination.port === "443");
 }
 
-/**
- * Promotes client-loaded `additional_tools` input items into top-level `tools` and strips
- * the wrapper from `input`. Required for gateways whose Rust/OpenAI-strict deserializer
- * rejects unknown items in the `input` array.
- */
+/** Promotes client-loaded `additional_tools` input items into top-level `tools` and strips the wrapper from `input`. */
 export function promoteResponsesAdditionalTools(
   body: unknown,
   replayPrefixLength = 0,

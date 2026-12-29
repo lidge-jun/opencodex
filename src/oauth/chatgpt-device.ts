@@ -76,14 +76,7 @@ async function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Device-flow errors carry the HTTP status and nothing else.
- *
- * The callback flow's `safeErrorDescription` reflects the upstream body into
- * the message, which is fine for an OAuth error envelope but not here: these
- * endpoints can echo request material, and this message reaches CLI output,
- * the GUI, and issue reports.
- */
+/** Device-flow errors carry the HTTP status and nothing else. */
 function deviceError(stage: string, status: number): Error {
   return new Error(`ChatGPT device authorization ${stage} failed: HTTP ${status}`);
 }
@@ -183,14 +176,8 @@ async function exchangeGrant(grant: DeviceGrant, signal?: AbortSignal): Promise<
   return credsFromToken(await exchangeGrantRaw(grant, signal));
 }
 
-/**
- * The native-main reauth result (#3898): the projected credential PLUS the
- * id_token the pool projection deliberately drops. The id_token is the
- * identity document the native auth.json requires
- * (native-profile-store.ts), and it never leaves this process — it is
- * written to the native main slot by the caller, never serialized into a
- * DTO, log, or error.
- */
+// The native-main reauth result: the projected credential PLUS the id_token the pool projection
+// deliberately drops.
 export interface NativeDeviceLogin {
   credential: OAuthCredentials;
   idToken: string;
@@ -206,12 +193,6 @@ async function exchangeGrantNative(grant: DeviceGrant, signal?: AbortSignal): Pr
   return { credential, idToken };
 }
 
-/**
- * Device flow for the native __main__ slot. Same grant as the pool flow, but
- * nothing is persisted here and no OAuth store is touched: the caller
- * (main-device-reauth service) owns the fenced commit into CODEX_HOME
- * auth.json.
- */
 export async function loginChatGPTNativeDevice(ctrl: OAuthController): Promise<NativeDeviceLogin> {
   const device = await requestUserCode(ctrl.signal);
   ctrl.onAuth?.({
@@ -223,15 +204,9 @@ export async function loginChatGPTNativeDevice(ctrl: OAuthController): Promise<N
   return exchangeGrantNative(grant, ctrl.signal);
 }
 
-/**
- * Run the device flow to completion.
- *
- * `deviceCode` in the `onAuth` payload is the HUMAN code, matching kimi, nous,
- * and github-copilot. The opaque `device_auth_id` never leaves this module:
- * every device-code surface renders `deviceCode` verbatim, and the management
- * login route also uses its presence to decide a flow must not be handed to a
- * local browser spawn.
- */
+// The opaque `device_auth_id` never leaves this module: every device-code surface renders
+// `deviceCode` verbatim, and the management login route also uses its presence to decide a flow must
+// not be handed to a local browser spawn.
 export async function loginChatGPTDevice(ctrl: OAuthController): Promise<OAuthCredentials> {
   const device = await requestUserCode(ctrl.signal);
   ctrl.onAuth?.({

@@ -6,18 +6,14 @@ import { normalizeQuotaForPlan } from '../codex-quota-utils';
 import { formatRemainingTime } from '../intl-formatters';
 
 export type TrayTotals = Partial<Record<'requests' | 'totalTokens' | 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheReadInputTokens' | 'estimatedCostUsd' | 'measuredRequests' | 'pricedRequests' | 'coverageRatio', number>>;
-export type TrayModel = TrayTotals & { model: string; provider: string };
+type TrayModel = TrayTotals & { model: string; provider: string };
 export interface TrayUsage { summary: TrayTotals; models: TrayModel[]; customWindow?: boolean; since?: number; until?: number; usageIncomplete?: boolean; historyTruncated?: boolean; entriesTruncated?: boolean }
-/**
- * Whether this account can be made active from the tray. Mirrors the native panel
- * (`desktop/src-tauri/src/native_tray_accounts.rs` `switch_state`): only what the switch route
- * itself refuses is blocked, and an exhausted account stays switchable.
- */
-export type TraySwitchState = 'active' | 'available' | 'blocked';
+// Switch state mirrors `desktop/src-tauri/src/native_tray_accounts.rs` (`switch_state`): only route-refused accounts are blocked; exhausted accounts stay switchable.
+type TraySwitchState = 'active' | 'available' | 'blocked';
 export type TraySwitchKind = 'codex' | 'oauth' | 'apiKey';
 export interface TrayAccount { unavailable?: boolean; id: string; label: string; quota: AccountQuota | null; plan?: string; active?: boolean; email?: string; status?: string; quotaFailure?: string; switchState?: TraySwitchState; blockedReason?: 'mainHardLock' | 'paused' | 'validationPending'; exhausted?: boolean }
 export interface TrayProvider { name: string; accounts: TrayAccount[]; unavailable?: boolean; switchKind?: TraySwitchKind | null }
-export interface TrayProviderSource { name: string; path: string | null; switchKind: TraySwitchKind | null }
+interface TrayProviderSource { name: string; path: string | null; switchKind: TraySwitchKind | null }
 export const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -83,7 +79,7 @@ export function resetTimestamp(value: unknown): number | null {
   return Number.isFinite(new Date(ms).getTime()) ? ms : null;
 }
 
-export function maskEmail(email: string): string {
+function maskEmail(email: string): string {
   const [local, domain] = email.split('@');
   if (!domain) return '•••';
   const suffix = domain.includes('.') ? domain.slice(domain.lastIndexOf('.')) : '';

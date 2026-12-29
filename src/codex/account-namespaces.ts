@@ -85,7 +85,6 @@ function occupiedNamespaces(
   ]);
 }
 
-/** Build an initial account-selector map without deriving public selectors from aliases or ids. */
 export function defaultCodexAccountNamespaces(
   config: Pick<OcxConfig, "codexAccounts" | "combos" | "providers" | "routingProfiles">,
 ): Record<string, string> {
@@ -183,10 +182,6 @@ export function codexAccountNamespaceEntries(
     .map(([namespace, accountId]) => [namespace, normalizeCodexAccountNamespaceTarget(accountId)]);
 }
 
-/**
- * Whether generated account-qualified rows are enabled for catalog discovery.
- * A non-empty hand-written map predating the explicit override remains enabled.
- */
 export function codexAccountPickerEnabled(
   config: Pick<OcxConfig, "codexAccountNamespaces" | "codexAccountPickerEnabled">,
 ): boolean {

@@ -46,9 +46,6 @@ export async function importAccounts(
       }
       const outcome = await resolved.adapter.importRecord(item.record, request.signal);
       results.push({ index: item.index, ...outcome });
-      // Record the committed outcome before observing cancellation. The route uses this
-      // internal signal to reconcile live stores and caches even when the public response
-      // is the terminal 408 DTO.
       throwIfAccountImportAborted(request.signal);
     }
   } catch (error) {

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:bundle": "vite build",
     "lint": "bun run --bun oxlint .",
     "test": "bun ../scripts/test-with-pinned-bun.ts --isolate tests",
     "lint:i18n": "bun run --bun oxlint src/pages src/components src/App.tsx src/main.tsx src/ui.tsx src/provider-workspace",

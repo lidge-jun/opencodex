@@ -121,7 +121,6 @@ describe("desktop CLI contracts", () => {
 
   test("everything that can go wrong on this side folds into unknown", () => {
     const reader = resolveRs.slice(resolveRs.indexOf("pub fn read("), resolveRs.indexOf("pub async fn run("));
-    // A non-zero exit is the CLI's own refusal, including the exit 1 it uses for unknown liveness.
     expect(reader).toContain("if exit_code != Some(0) {");
     expect(reader).toContain("Resolution::Unknown");
     const runner = resolveRs.slice(resolveRs.indexOf("pub async fn run("));
@@ -129,7 +128,6 @@ describe("desktop CLI contracts", () => {
     // A missing binary and a failed spawn answer unknown here; the deadline answers unknown through
     // deadline_passed below.
     expect(body.match(/Resolution::Unknown/g) || []).toHaveLength(2);
-    // The deadline's answer carries a recovery step (#9340) and is still unknown, never an absence.
     expect(body).toContain("Err(_) => deadline_passed(),");
     const deadline = resolveRs.slice(resolveRs.indexOf("fn deadline_passed() -> Resolution {"));
     expect(deadline.slice(0, deadline.indexOf("\n}"))).toContain("Resolution::Unknown(");
@@ -154,7 +152,6 @@ describe("desktop CLI contracts", () => {
     expect(attach).toBeGreaterThan(unknown);
     expect(guard).toBeGreaterThan(attach);
     expect(spawn).toBeGreaterThan(guard);
-    // The unresolved branch fails the state; it does not fall through to a start.
     expect(run.slice(unknown, attach)).toContain("Phase::Resolving,");
     expect(run.slice(unknown, attach)).toContain("return;");
   });

@@ -1,5 +1,3 @@
-// Send only new input on acknowledged, account-bound native Codex WebSocket continuations.
-// Only an explicit cache-miss refusal of a proxy delta permits full-create recovery.
 import { codexWsIncrementalUploadEnabled, onCodexWsIncrementalUploadDisabled } from "../../config/codex-ws-incremental-setting";
 import { parseMediaDataUrl } from "../../lib/media-data-url";
 import { audioContentFromRaw } from "../../responses/audio";

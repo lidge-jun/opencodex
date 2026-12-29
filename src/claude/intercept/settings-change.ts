@@ -1,15 +1,3 @@
-/**
- * One change to Claude Code's settings.json and the NO_PROXY receipt beside it.
- *
- * The two files cannot be replaced in one step, so a process that dies in between leaves them describing different
- * things. The change is therefore written down before the first of them is touched, and the next writer settles what it
- * finds before it reads either file. Settling writes only the receipt, which is ours. It never writes settings.json.
- *
- * Both happen under the lock of settings.json (src/integrations/writer-lock.ts), so a change found there has no writer
- * inside it any more.
- *
- * Contract: structure/clients/integration-recovery.md.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -21,7 +9,6 @@ import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
 import { invalidateNoProxyReceipt, noProxyReceiptDescribes, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
 
 const CHANGE_FILE = "opencodex-settings-change.json";
-/** Every holder is done in a few milliseconds. */
 const LOCK_WAIT_MS = 500;
 const LOCK_RETRY_MS = 20;
 /** The directory does not let us write, now or later. */
@@ -42,7 +29,6 @@ interface SettingsChange {
   landed: boolean;
   receipt: {
     before: string | null;
-    /** Whether `before` describes the NO_PROXY of the settings this change started from. */
     beforeValid: boolean;
     /** What it holds once settings.json is written. Null: no receipt. "keep": this change leaves it alone. */
     next: { text: string } | null | "keep";
@@ -171,22 +157,16 @@ export function claudeSettingsChangeInterrupted(configDir: string): boolean {
   }
 }
 
-/** Whether a change waits to be settled. */
 export function claudeSettingsChangeRecorded(configDir: string): boolean {
   return existsSync(changePath(configDir));
 }
 
-/** Whether somebody is changing the settings.json this directory uses right now. */
 export function claudeSettingsLocked(configDir: string): boolean {
   let target: string;
   try { target = lockedFile(join(configDir, "settings.json")); } catch { return false; } // a link to nowhere
   return writerLockInUse(`${target}.lock`);
 }
 
-/**
- * Wait, without blocking the server, until nobody is changing the settings.json this directory uses. Whoever writes next
- * tries the lock once, so everything that can wait does it here. It gives up after a moment, and that writer then reports busy.
- */
 export async function claudeSettingsFree(configDir: string): Promise<void> {
   const deadline = performance.now() + LOCK_WAIT_MS;
   try {
@@ -211,16 +191,13 @@ function lockedFile(settings: string): string {
 /** The file whose lock this process holds. Everything under the lock is synchronous, so there is only one. */
 let lockedTarget: string | null = null;
 
-/** settings.json was linked to another file meanwhile, whose lock somebody else can have. */
 class SettingsRelinked extends Error {}
 
-/** Claude Code or an editor saved settings.json meanwhile. They do not use our lock. */
+/** Claude Code or an editor, which do not use our lock, saved settings.json meanwhile. */
 export class SettingsEdited extends Error {}
 
-/** How often a change starts over from what somebody else has just saved. */
 const EDITED_ATTEMPTS = 3;
 
-/** Run one operation on settings.json: alone, and with nothing interrupted left behind. Busy at once when somebody has the lock. */
 export function withClaudeSettingsLock<T>(configDir: string, run: () => T): SettingsLockResult<T> {
   assertNotRealClaudeConfigUnderTest(configDir, join(configDir, "settings.json"), noProxyReceiptPath(configDir));
   mkdirSync(resolve(configDir), { recursive: true }); // Bun on Windows refuses a relative one that exists
@@ -257,10 +234,6 @@ export function settleInterruptedClaudeSettings(configDir: string): SettingsLock
   return claudeSettingsChangeRecorded(configDir) ? withClaudeSettingsLock(configDir, () => null) : { ok: true, value: null };
 }
 
-/**
- * Carry out one change. `steps` touches the receipt first and then calls `publish` once with the way to write
- * settings.json. When it throws, the caller has already put back what it wants to keep.
- */
 export function recordClaudeSettingsChange<T>(
   configDir: string,
   change: { kind: SettingsChange["kind"]; from: string | null; next: string; receipt: SettingsChange["receipt"] },
@@ -290,8 +263,6 @@ export function recordClaudeSettingsChange<T>(
       writeChange(path, record);
     });
   } catch (error) {
-    // settings.json may have been replaced before the step that failed. Then its receipt has to follow, exactly as after
-    // a crash. The record stays when that fails too.
     try {
       settle(configDir, target);
     } catch (unsettled) {

@@ -186,14 +186,7 @@ function plausibleGrokOpenItem(
   };
 }
 
-/**
- * Publish the refusal on the terminal itself rather than as a silent omission.
- *
- * The ordinary reconstruction replaces only the data payload's `output`, so its event name still
- * describes the payload. A refusal does not: the turn no longer completed the way the upstream
- * said it did, so the event line moves with the status instead of leaving a client to read a
- * clean finish off an unchanged `event: response.completed`.
- */
+/** Publish the refusal on the terminal itself rather than as a silent omission. */
 function refusedTerminalBlock(
   block: string,
   parsed: Record<string, unknown>,
@@ -301,14 +294,7 @@ export function createGrokResponsesSparseTerminalBlockRewrite(
     hasVisibleOutput = hasVisibleOutput || visibleToGrok;
   };
 
-  /**
-   * Record the position of a call this request forbade without retaining the item.
-   *
-   * Only the offending item is dropped. Tainting here instead would discard the assistant text
-   * that arrived in the same turn and leave the client the empty terminal this repair exists to
-   * fix, which punishes the caller for the provider's overreach. The index is kept so the
-   * contiguity proof below still covers the whole output.
-   */
+  /** Only the offending item is dropped. */
   const withholdForbiddenCall = (index: number, name: string): void => {
     if (tainted) return;
     if (completedItems.size + withheldIndices.size >= MAX_COMPLETED_OUTPUT_ITEMS) {
