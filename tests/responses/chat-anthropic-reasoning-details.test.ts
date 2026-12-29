@@ -1,12 +1,3 @@
-/**
- * #7429: a Chat Completions client routed to Claude kept losing its reasoning on every tool step.
- *
- * The proxy now returns provider-issued thinking state as OpenRouter-style `reasoning_details`
- * and, for a single first-party Anthropic route only, replays what the client echoes back as the
- * signed thinking block Anthropic requires before a `tool_use`. These cases drive the real Chat
- * ingress against a stubbed Messages endpoint, on the bridge converter and on the direct encoder,
- * streaming and not.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -27,7 +18,6 @@ type Item = Record<string, unknown>;
 const originalFetch = globalThis.fetch;
 const originalHome = process.env.OPENCODEX_HOME;
 const MODEL = "claude-sonnet-4-5";
-/** Opus 5.5 thinks with `display: "updates"`: each signed block is shown to the client as content. */
 const PROGRESS_MODEL = "claude-opus-5-5";
 const FIRST_PARTY = "https://api.anthropic.com";
 const COMPATIBLE = "https://anthropic.example.test";
@@ -191,7 +181,6 @@ describe("#7429 Chat reasoning_details carry Anthropic thinking across tool step
         const bodies = transport(FIRST_PARTY, true, (step, stream) => upstreamTurn(step, stream, { tool: step < 2 }));
         const first = await chat(cfg, [USER], lane.stream, model);
         if (progress) {
-          // The update is shown as content; the same text is what the signature covers.
           expect(first.content).toBe(THINKING[0]);
           expect(first.reasoning_content).toBeUndefined();
         } else {
@@ -210,8 +199,6 @@ describe("#7429 Chat reasoning_details carry Anthropic thinking across tool step
         const turns = assistantTurns(bodies[2]!);
         expect(turns).toHaveLength(2);
         turns.forEach((content, step) => {
-          // The signed block first. A progress update's visible copy stays in the text the
-          // client sent: nothing on the wire tells it from answer text, so nothing is removed.
           expect(content).toEqual([
             { type: "thinking", thinking: THINKING[step], signature: SIGNATURES[step] },
             ...(progress ? [{ type: "text", text: THINKING[step] }] : []),
@@ -259,7 +246,6 @@ describe("#7429 Chat reasoning_details carry Anthropic thinking across tool step
     const cfg = config(COMPATIBLE, false);
     const bodies = transport(COMPATIBLE, false, (step, stream) => upstreamTurn(step, stream, { redacted: step === 0 }));
     const first = await chat(cfg, [USER], false);
-    // The response still offers the state; the gate is on what is accepted back.
     expect(first.reasoning_details).toHaveLength(2);
     await chat(cfg, [USER, first, toolResult(first)], false);
     const { reasoning_details: _dropped, ...plain } = first;
@@ -391,7 +377,6 @@ describe("Anthropic reasoning state stays off the native Chat lane to other prov
     await sendChat([USER, { role: "assistant", content: "answer", reasoning_details: foreign }]);
     expect(bodies).toHaveLength(1);
     const wireAssistant = (bodies[0]!.messages as Item[]).find(m => m.role === "assistant")!;
-    // Native passthrough preserves caller message objects verbatim — scope stays Anthropic-only.
     expect(wireAssistant.reasoning_details).toEqual(foreign);
   });
 
@@ -416,7 +401,6 @@ describe("Anthropic reasoning state stays off the native Chat lane to other prov
     expect(serialized).not.toContain(SIGNATURES[0]);
     expect(serialized).not.toContain(REDACTED);
     expect(serialized).not.toContain("reasoning_details");
-    // The opaque carrier is dropped, the tool result itself is not.
     expect((bodies[0]!.messages as Item[]).find(m => m.role === "tool"))
       .toMatchObject({ tool_call_id: "call_1", content: "result" });
   });

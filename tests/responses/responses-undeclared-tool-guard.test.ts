@@ -35,12 +35,10 @@ let releaseSpendHome: (() => void) | undefined;
 const takeSpendHome = (): void => { releaseSpendHome ??= acquireOwnedSpendHome(); };
 afterEach(() => { releaseSpendHome?.(); releaseSpendHome = undefined; });
 
-/** One SSE event block without its blank-line delimiter. */
 function frame(type: string, payload: Record<string, unknown>): string {
   return `event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}`;
 }
 
-/** One SSE event block including its delimiter, ready to concatenate. */
 function sse(type: string, payload: Record<string, unknown>): string {
   return `${frame(type, payload)}\n\n`;
 }
@@ -106,8 +104,6 @@ describe("collectDeclaredWireToolNames", () => {
       ],
     });
 
-    // Namespaced MCP tools are reachable under every coordinate system (`ns__name`, the bare
-    // name, and the dotted `ns.name` some providers echo), so all are accepted.
     expect([...names].sort()).toEqual(
       ["apply_patch", "create_issue", "exec", "linear.create_issue", "linear__create_issue"],
     );
@@ -174,7 +170,6 @@ describe("collectDeclaredWireToolNames", () => {
         output: [{ type: "function_call", namespace: "x__y", name: "z", call_id: "c1" }],
       }, declared),
     ).toBe("z");
-    // The identity that really owns that canonical name is still accepted.
     expect(
       undeclaredToolCallNameInResponse({
         output: [{ type: "function_call", namespace: "x", name: "y.z", call_id: "c2" }],
@@ -423,8 +418,6 @@ describe("undeclared tool call guard", () => {
   });
 
   test("accepts a namespaced call echoed in dotted form", async () => {
-    // muse-spark via opencode-go echoes `default.apply_patch` for the declared
-    // `default__apply_patch` tool (#3402). The dotted spelling is the same tool identity.
     const outbound = {
       tools: [{ type: "namespace", name: "default", tools: [{ type: "custom", name: "apply_patch" }] }],
     };
@@ -944,7 +937,6 @@ describe("a refused turn does not become continuation state", () => {
     }
   }
 
-  /** How many items a follow-up turn inherits by naming `previousId`. */
   function expandedInputLength(previousId: string): number {
     const followUp = {
       model: "fixture/deepseek-v4-flash",
@@ -1073,7 +1065,6 @@ describe("a refused turn does not become continuation state", () => {
     });
 
     expect(refused.status).toBe(502);
-    // Nothing to inherit: the follow-up keeps only its own single input item.
     expect(expandedInputLength("resp_refused")).toBe(1);
   });
 
@@ -1120,7 +1111,6 @@ describe("a refused turn does not become continuation state", () => {
     expect(clientStream).toContain("response.failed");
     await Bun.sleep(50);
 
-    // Nothing to inherit: the follow-up keeps only its own single input item.
     expect(expandedInputLength(responseId)).toBe(1);
   });
 });
@@ -1176,9 +1166,6 @@ describe("real relay and continuation caller normalization (#4176 / #4181)", () 
     }) as typeof fetch;
 
     try {
-      // 1. Turn 1 (stream): Client declares bare tool 'view_image'.
-      // Upstream sends SSE stream containing 'default.view_image' with call_id 'call_img_1'.
-      // Client receives normalized 'view_image' with 'call_img_1' and no 'default.view_image'.
       const turn1Req = new Request("http://localhost/v1/responses", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1203,8 +1190,6 @@ describe("real relay and continuation caller normalization (#4176 / #4181)", () 
       // Wait briefly for background stream inspector tee to commit normalized response state
       await Bun.sleep(50);
 
-      // 2. Turn 2: Client continuation with previous_response_id and function_call_output for 'call_img_1'.
-      // Outbound request to upstream expands the replayed tool call with normalized name 'view_image' and matching 'call_img_1'.
       const turn2Req = new Request("http://localhost/v1/responses", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -2072,7 +2057,6 @@ describe("empty and absent tool catalogs", () => {
     ).then(async response => {
       expect(response.status).toBe(200);
       const body = await response.json() as { output: Array<Record<string, unknown>> };
-      // Accepted and normalized onto the declared code-mode shell tool, exactly as before.
       expect(body.output[0]).toMatchObject({ name: "exec", type: "custom_tool_call" });
       expect(String(body.output[0]?.input)).toContain("tools.apply_patch");
     });
@@ -2165,8 +2149,6 @@ describe("undeclaredToolCallNameInResponse", () => {
   });
 
   test("never legacy-normalizes a namespaced shell bridge call", () => {
-    // A namespaced call (e.g. an MCP server advertising its own exec_command) must be
-    // matched by its full wire name only — never normalized to bare `exec`.
     const namespaced = {
       output: [
         { type: "function_call", name: "exec_command", namespace: "mcp__server" },
@@ -2181,8 +2163,6 @@ describe("undeclaredToolCallNameInResponse", () => {
   });
 
   test("a namespaced-only exec declaration does not authorize the nested helper names", () => {
-    // End-to-end over the real collector: declaring `exec` inside an MCP namespace must not
-    // hand the request a bare code-mode shell tool.
     const declared = collectDeclaredWireToolNames({
       tools: [{ type: "namespace", name: "mcp", tools: [{ type: "function", name: "exec" }] }],
     });
@@ -2194,7 +2174,6 @@ describe("undeclaredToolCallNameInResponse", () => {
       )).toBe(name);
     }
 
-    // The declared tool itself still answers under either coordinate system.
     expect(undeclaredToolCallNameInResponse(
       { output: [{ type: "function_call", name: "exec", namespace: "mcp", call_id: "call_1" }] },
       declared,

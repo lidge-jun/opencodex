@@ -34,7 +34,6 @@ test("importing the unactivated subsystem allocates no listener, timer, child or
 });
 
 test("local messaging and restart probes stay off the ordinary proxy startup path", async () => {
-  // Native parser inventory, not graph completeness: catches static/dynamic literal imports.
   const allowed = new Set(["src/cli/message-args.ts", "src/cli/message-command.ts", "src/cli/message-remote-args.ts", "src/cli/message-remote-command.ts", "src/cli/message-mcp-command.ts", "src/cli/message-claude-command.ts"]);
   const transpiler = new Bun.Transpiler({ loader: "ts" });
   for await (const scanned of new Bun.Glob("src/**/*.{ts,mts}").scan({ cwd: repoPath() })) {

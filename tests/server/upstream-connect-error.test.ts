@@ -18,7 +18,6 @@ describe("describeUpstreamConnectFailure", () => {
     expect(msg).toContain("TLS interception");
     expect(msg).toContain("openssl s_client");
     expect(msg).toContain("-servername api.individual.githubcopilot.com");
-    // The generic wording is what sent issue #553 hunting for an adapter URL bug.
     expect(msg).not.toContain("Provider unreachable");
   });
 

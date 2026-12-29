@@ -40,9 +40,6 @@ function buildWebSearchBody(provider: OcxProviderConfig): Record<string, unknown
   return JSON.parse(request.body) as Record<string, unknown>;
 }
 
-// #2188 follow-up: routed Responses upstreams (xAI api.x.ai) 400 the WHOLE request on
-// OpenAI-only web_search config fields (probe 2026-08-21: external_web_access and
-// search_context_size each 400 individually; user_location and filters are accepted).
 describe("stripOpenAiOnlyWebSearchFields", () => {
   test("removes the two fatal fields, keeps user_location/filters and other tools", () => {
     const body = { model: "grok-4.6", tools: [

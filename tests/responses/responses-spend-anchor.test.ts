@@ -793,7 +793,6 @@ test("Combo fallback recomputes spend from the next target's original cap", asyn
   const config = executorConfig("passthrough", wireFor("P", true));
   config.providers.P!.adapter = "azure-openai";
   config.providers.P!.minMaxOutputTokens = 16;
-  // Same field on a different adapter must not inflate its wire or reservation.
   config.providers.Q = { ...config.providers.P!, adapter: "openai-responses", fetch: wireFor("Q", false) };
   config.combos = { auto: { strategy: "failover", targets: [{ provider: "P", model: "model" }, { provider: "Q", model: "model" }] } };
   const ctx: RequestLogContext = { model: "", provider: "", spendInputEstimateTokens: 0 };

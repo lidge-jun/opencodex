@@ -1,7 +1,3 @@
-/**
- * `claudeCode.contextAccounting: "200k"` opt-in (devlog/_plan/261009_claude_1m_default/030): no
- * automatic [1m] anywhere, no compact-window injection, explicit 1M choices kept.
- */
 import { describe, expect, test } from "bun:test";
 import {
   ACCOUNTING_200K,

@@ -138,8 +138,6 @@ describe("retained native reasoning rejected inside a stream", () => {
         authSpy.mockRestore();
       }
       expect(outbound).toHaveLength(3);
-      // The model switch was allowed to carry the ciphertext; the refusal removes it for the
-      // single rebuild only.
       expect(outbound[1]).toContain(BLOB);
       expect(outbound[2]).not.toContain(BLOB);
     });

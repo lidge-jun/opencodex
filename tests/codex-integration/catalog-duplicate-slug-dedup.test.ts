@@ -2,13 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { dedupeCatalogEntriesBySlug } from "../../src/codex/catalog/retained-sync";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 
-/**
- * #4730: one sync on 2.56.0 wrote 507 catalog rows for 72 unique slugs — the aliased
- * (`CC-x`) and canonical (`command-code/x`) emit paths of the same provider model both
- * survived the equivalence-key merge as byte-identical rows. The written catalog must
- * carry every slug exactly once, and the guard must be inert for catalogs that are
- * already unique.
- */
 
 const row = (slug: string, display?: string): RawEntry => ({
   slug,

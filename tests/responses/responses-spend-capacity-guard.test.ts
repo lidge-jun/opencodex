@@ -38,8 +38,6 @@ describe("configured spend cannot dispatch without a capacity booking", () => {
 
   for (const mode of ["unconfigured", "rootless", "identityless"] as const) {
     test(`${mode} capacity failure stays permissive with no local refusal`, () => {
-      // Passing explicit undefined to the factory would use its default, so remove the
-      // irrelevant scope in the tracker itself while retaining real ledger capacity pressure.
       const ledger = createSpendReservationLedger({ policy: { ...DEFAULT_SPEND_RESERVATION_POLICY, maxTrackedSends: 1,
         ...(mode === "rootless" ? { root: { maxTokens: 1000 } } : mode === "identityless" ? { identity: { maxTokens: 1000 } } : {}),
       } });
@@ -103,8 +101,6 @@ for (const [denial, code] of [
     for (const enforced of [false, true]) {
       for (const alreadySent of [false, true]) {
         const f = fixture(enforced ? { pool: { maxTokens: 1000 } } : {});
-        // Force the exact refusal to test the consumer; real capacity failures are above,
-        // and actual journal failures/corruption are covered by the ledger regression suite.
         const ledger = Object.create(f.ledger) as typeof f.ledger;
         ledger.reserve = () => ({ reserved: false, denial });
         ledger.reserveSeed = () => ({ reserved: false, denial });

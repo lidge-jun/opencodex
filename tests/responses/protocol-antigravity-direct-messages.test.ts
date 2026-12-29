@@ -1,13 +1,3 @@
-/**
- * Antigravity direct lane, end to end through the Messages ingress against a fake Cloud Code
- * Assist upstream.
- *
- * With `protocols.rollout.antigravityDirect` on (the default), the same Messages request (system prompt, tool
- * catalog, signed thinking, a tool call and its result in history) must reach Antigravity as the
- * same wire body it gets on the bridge, reach the client as the same answer, and be traced as
- * `messages -> ir -> other` both ways. The core receives only the request settings: the
- * conversation is decoded straight from the Messages body.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -147,14 +137,12 @@ async function send(config: OcxConfig, body: Record<string, unknown>, tag: strin
   return { status: response.status, text: await response.text(), requestId };
 }
 
-/** The wire body without the per-request random id. */
 function wire(body: string): Record<string, unknown> {
   const parsed = JSON.parse(body) as Record<string, unknown>;
   delete parsed.requestId;
   return parsed;
 }
 
-/** Client answers without their random message ids and keepalive pings. */
 function answer(text: string, stream: boolean): unknown {
   const scrubbed = text.replace(/msg_[A-Za-z0-9_-]+/g, "msg_ID");
   if (!stream) return JSON.parse(scrubbed);

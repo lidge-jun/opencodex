@@ -57,7 +57,6 @@ describe("a hub-sourced roster drives the generated defs", () => {
     const dir = tempDir();
     const defs = buildClaudeAgentDefs(clientConfig(), {}, dir, ["xai/grok-4.6", "gpt-5.6-sol"]);
     const names = defs.map(def => def.name);
-    // The exact model the operator was told the hub could not serve.
     expect(names).toContain("ocx-grok-4-6");
     expect(names).toContain("ocx-gpt-5-6-sol");
     // No local `xai` provider means no routed-id decode, and the raw id must survive rather
@@ -177,8 +176,6 @@ describe("resolveHubRosterForClaude", () => {
   });
 
   test("an unreadable hub falls back to local config but SAYS so", async () => {
-    // An unannounced fallback is the whole defect: a locally sourced roster is indistinguishable
-    // from a hub-sourced one in the output.
     const warnings: string[] = [];
     const roster = await resolveHubRosterForClaude(CONNECTION, "ocx_data_x", {
       resolve: async () => ({ stateSource: "unavailable", state: null, reason: "the hub is unreachable" }),
@@ -220,8 +217,6 @@ describe("the proxy-startup roster sync", () => {
       injectAgentDefs: (config, windows, _configDir, roster) => injectClaudeAgentDefs(config, windows, dir, roster),
     });
     expect(written).toEqual(["ocx-grok-4-6.md"]);
-    // The context-window read is the only live call this path has ever made; the roster itself
-    // comes off disk so an offline hub cannot stand in the way of a local proxy start.
     expect(fetchedWindows).toBe(true);
   });
 

@@ -229,7 +229,6 @@ test("a stalled Devin turn sends repeated Messages pings before releasing the he
   queue.push({ type: "text_delta", text: "OK" });
   try {
     await Promise.race([(async () => {
-      // Include a periodic ping after the progress ping from held text.
       while ((chunks.join("").match(/event: ping/g) ?? []).length < 3) {
         const next = await reader.read();
         if (next.done) throw new Error("stream ended before the signature");

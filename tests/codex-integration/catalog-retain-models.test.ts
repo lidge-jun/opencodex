@@ -78,7 +78,6 @@ describe("shouldRetainConfiguredProviderModel", () => {
   });
 
   test("retainModels supports the family-suffix matcher used elsewhere", () => {
-    // modelInList treats entries ending with ":tag" as a wildcard for `id:tag` siblings.
     expect(
       shouldRetainConfiguredProviderModel(
         "demo",
@@ -96,7 +95,6 @@ describe("shouldRetainConfiguredProviderModel", () => {
   });
 
   test("built-in kimi / xai hardcoded tables still win", () => {
-    // Mirrors the canonical compatibility allow-list; ensures the new branch is purely additive.
     expect(shouldRetainConfiguredProviderModel("kimi", "k3[1m]")).toBe(true);
     expect(shouldRetainConfiguredProviderModel("xai", "grok-4.3")).toBe(true);
   });

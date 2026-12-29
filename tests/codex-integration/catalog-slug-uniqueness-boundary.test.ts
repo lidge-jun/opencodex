@@ -4,14 +4,6 @@ import { enforceCatalogSlugUniqueness } from "../../src/codex/catalog/aggregatio
 import type { RawEntry } from "../../src/codex/catalog/parsing";
 import { repoPath } from "../helpers/repo-root";
 
-/**
- * #4730 is a property of the FILE, not of one code path: a slug-unique validating consumer
- * refuses the whole catalog, so a single doubled row costs the operator every model. Two
- * functions in this tree serialize a merged catalog and hand it to `replaceActiveCodexCatalog`
- * — `writeRetainedCatalogSync` (`ocx sync`) and `buildConvergedCatalog` (every dashboard model
- * toggle, combo edit, and Codex account login, via `convergeCodexCatalog`). A guard on only the
- * first leaves the same rejection reachable through the management API.
- */
 
 const row = (slug: string, extra: Record<string, unknown> = {}): RawEntry =>
   ({ slug, ...extra }) as unknown as RawEntry;
@@ -66,8 +58,6 @@ describe("catalog slug uniqueness at the write boundary (#4730)", () => {
     // a test that stubbed all three would assert the stub rather than the boundary.
     const retained = readFileSync(repoPath("src", "codex", "catalog", "retained-sync.ts"), "utf8");
     const convergence = readFileSync(repoPath("src", "codex", "convergence.ts"), "utf8");
-    // Both writers must call the guard; a miss here is the #4730 rejection returning by the
-    // other route rather than a style violation.
     expect(retained).toContain("enforceCatalogSlugUniqueness(");
     expect(convergence).toContain("enforceCatalogSlugUniqueness(");
     // Ordering is load-bearing: the effort clamp splices whole rows out, so deduping first can

@@ -75,7 +75,6 @@ function claudeCodeRequest(): Record<string, unknown> {
 describe("claude inbound translation", () => {
   test("full Claude Code request passes the real responses schema AND parseRequest", () => {
     const body = anthropicToResponsesBody(claudeCodeRequest());
-    // The hard gate: the translated body must be accepted by the real request pipeline.
     expect(() => responsesRequestSchema.parse(body)).not.toThrow();
     expect(() => parseRequest(body)).not.toThrow();
   });
@@ -108,7 +107,6 @@ describe("claude inbound translation", () => {
     expect(tools[1]).toEqual({ type: "web_search" });
 
     const input = body.input as Record<string, any>[];
-    // user text, reasoning, assistant text, function_call, function_call_output, user tail
     expect(input.map(i => i.type ?? i.role)).toEqual(["message", "reasoning", "message", "function_call", "function_call_output", "message"]);
     expect(input[2].content).toEqual([{ type: "output_text", text: "Reading it now." }]);
     expect(input[3]).toMatchObject({ call_id: "toolu_01", name: "Read", arguments: JSON.stringify({ file_path: "/README.md" }) });
@@ -216,8 +214,6 @@ describe("claude inbound translation", () => {
     expect(enabled.options.thinkingEnabled).toBe(true);
     expect(enabled.options.reasoning).toBeUndefined();
     expect((anthropicToResponsesBody({ ...base, thinking: { type: "adaptive" } }) as any).reasoning).toEqual({ summary: "auto" });
-    // "disabled" and omitted must NOT collapse to the same state: for a model that thinks by
-    // default, omission means thinking is ON and shares the caller's max_tokens (#545).
     expect((anthropicToResponsesBody({ ...base, thinking: { type: "disabled" } }) as any).reasoning).toEqual({ effort: "none", enabled: false }); // justified: sibling assertions in this test use the same cast
     expect((anthropicToResponsesBody(base) as any).reasoning).toBeUndefined();
     expect(effortForThinkingBudget(1024)).toBe("low");
@@ -228,7 +224,6 @@ describe("claude inbound translation", () => {
   test("adaptive /effort wire: output_config.effort maps to reasoning.effort (devlog 080)", () => {
     const base = { model: "m", max_tokens: 10, messages: [{ role: "user", content: "hi" }] };
     const reasoningOf = (body: unknown) => (body as { reasoning?: Record<string, unknown> }).reasoning;
-    // Real claude 2.1.207 capture: thinking adaptive + output_config effort
     expect(reasoningOf(anthropicToResponsesBody({
       ...base,
       thinking: { type: "adaptive", display: "omitted" },
@@ -240,24 +235,17 @@ describe("claude inbound translation", () => {
         ...base, thinking: { type: "adaptive" }, output_config: { effort },
       }))).toEqual({ summary: "auto", effort });
     }
-    // output_config alone (adaptive-default models may omit thinking) still carries effort
     expect(reasoningOf(anthropicToResponsesBody({
       ...base, output_config: { effort: "medium" },
     }))).toEqual({ summary: "auto", effort: "medium" });
-    // output_config wins over a legacy budget when both appear
     expect(reasoningOf(anthropicToResponsesBody({
       ...base,
       thinking: { type: "enabled", budget_tokens: 1024 },
       output_config: { effort: "xhigh" },
     }))).toEqual({ summary: "auto", effort: "xhigh", enabled: true });
-    // disabled thinking suppresses effort entirely (subagent wire, claude-code#65863).
-    // Still suppressed — "high" never reaches the wire — but now stated explicitly as the
-    // "none" disable sentinel instead of by absence, so a default-on model is told to stop
-    // rather than left to think anyway (#545).
     expect(reasoningOf(anthropicToResponsesBody({
       ...base, thinking: { type: "disabled" }, output_config: { effort: "high" },
     }))).toEqual({ effort: "none", enabled: false });
-    // unknown effort strings are dropped so downstream defaults win
     expect(reasoningOf(anthropicToResponsesBody({
       ...base, thinking: { type: "adaptive" }, output_config: { effort: "turbo" },
     }))).toEqual({ summary: "auto" });
@@ -295,9 +283,6 @@ describe("claude inbound translation", () => {
       output_config: { format: { type: "json_schema", schema: optional } },
     });
 
-    // OpenAI strict mode 400s on a schema whose `required` omits any property; Anthropic allows
-    // it. Say strict: false rather than leave the destination's default to decide -- and leave
-    // `required` exactly as the caller wrote it.
     expect(body.text).toEqual({ format: { type: "json_schema", name: "response", schema: optional, strict: false } });
     expect((body.text as { format: { schema: { required: string[] } } }).format.schema.required).toEqual(["answer"]);
     expect(parseRequest(body).options.textFormat?.strict).toBe(false);
@@ -320,9 +305,6 @@ describe("claude inbound translation", () => {
   });
 
   test("an open object drops the strict claim even when every property is required", () => {
-    // `isAnthropicOutputSchema` normalizes a CLONE, so an object that never stated
-    // `additionalProperties: false` is forwarded verbatim and refused by strict mode however
-    // complete its `required` is.
     const open = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -436,11 +418,6 @@ describe("claude inbound translation", () => {
     expect(() => parseRequest(body)).not.toThrow();
   });
 
-  // Claude Code sends role:"system" entries in `messages`. They used to be folded into
-  // `instructions` alongside the top-level system field; now each one becomes a
-  // chronological role:"developer" input item, so `instructions` belongs to the
-  // top-level Anthropic `system` field alone and the prompt head stops moving
-  // mid-conversation.
   test("in-messages system role becomes a chronological developer item, never a system item", () => {
     const body = translatedBody({
       model: "m", max_tokens: 10,
@@ -451,9 +428,7 @@ describe("claude inbound translation", () => {
         { role: "user", content: "hi" },
       ],
     });
-    // Only the top-level system reaches instructions now.
     expect(body.instructions).toBe("top-level");
-    // Still no system message items in input — the native ChatGPT backend 400s on them.
     expect(body.input.every(item => item.role !== "system")).toBe(true);
     expect(body.input.map(item => item.role)).toEqual(["developer", "developer", "user"]);
     expect(body.input[0]?.content).toEqual([{ type: "input_text", text: "be terse" }]);
@@ -462,9 +437,6 @@ describe("claude inbound translation", () => {
     expect(() => parseRequest(body)).not.toThrow();
   });
 
-  // #4148: a client that injects a fresh reminder each turn used to rewrite the prompt
-  // head every time, which invalidates the upstream KV prefix and — with no
-  // metadata.user_id — rotated the Desktop prompt_cache_key fallback along with it.
   test("a mid-conversation system message leaves the cache prefix and cache key alone", () => {
     const turn = (messages: unknown[]) =>
       translatedBody({ model: "m", max_tokens: 10, system: "S", messages });
@@ -481,8 +453,6 @@ describe("claude inbound translation", () => {
       { role: "system", content: "r2" },
     ]);
 
-    // The prompt head is the whole point: identical across turns, and equal to the
-    // top-level system field on its own.
     expect(turn1.instructions).toBe("S");
     expect(turn2.instructions).toBe("S");
 
@@ -493,7 +463,6 @@ describe("claude inbound translation", () => {
       .toEqual(["u1", "r1", "a1", "u2", "r2"]);
     expect(turn2.input.every(item => item.role !== "system")).toBe(true);
 
-    // Turn 1's items are still a prefix of turn 2's, which is what the KV cache matches on.
     expect(turn2.input.slice(0, 2)).toEqual(turn1.input);
 
     // No metadata.user_id, so the Desktop cohort fallback applies. It hashes the
@@ -548,8 +517,6 @@ describe("claude inbound translation", () => {
       { type: "input_text", text: "3 pages" },
       { type: "input_text", text: inlineDocumentMarker("report.pdf") },
     ]);
-    // An untitled document still leaves a marker rather than the empty output that
-    // read as "the tool returned nothing".
     expect(body.input[3].output).toEqual([{ type: "input_text", text: inlineDocumentMarker(undefined) }]);
     expect(() => parseRequest(body)).not.toThrow();
   });
@@ -563,9 +530,6 @@ describe("claude inbound translation", () => {
   });
 
   test("Claude Code Auto Mode classifier routing uses only operator-declared targets (#1697)", () => {
-    // A bare classifier check carries no provider, so without this it falls through to
-    // defaultProvider -- which may not speak Anthropic at all. What it must NOT do is pick a
-    // provider nobody chose.
 
     // 1. Explicit classifierModel is used.
     const ccExplicit = { model: "RelayA/claude-fable-5", classifierModel: "RelayB/claude-opus-5" };
@@ -603,7 +567,6 @@ describe("claude inbound translation", () => {
   test("error cases: no model, empty messages, bad role, bad tool_result", () => {
     expect(() => anthropicToResponsesBody({ max_tokens: 1, messages: [{ role: "user", content: "x" }] })).toThrow(AnthropicRequestError);
     expect(() => anthropicToResponsesBody({ model: "m", max_tokens: 1, messages: [] })).toThrow(AnthropicRequestError);
-    // system role is ACCEPTED (real Claude Code sends it); truly unknown roles still 400.
     expect(() => anthropicToResponsesBody({ model: "m", max_tokens: 1, messages: [{ role: "system", content: "x" }] })).not.toThrow();
     expect(() => anthropicToResponsesBody({ model: "m", max_tokens: 1, messages: [{ role: "tool", content: "x" }] })).toThrow(AnthropicRequestError);
     expect(() => anthropicToResponsesBody({
@@ -673,7 +636,6 @@ describe("prompt cache key provenance (devlog 130 B3)", () => {
     const c = anthropicToResponsesTranslation({ model: "m", max_tokens: 1, messages, system: "be terse" });
     expect(a.cacheKeySource).toBe("system");
     expect(a.body.prompt_cache_key).toMatch(/^[0-9a-f]{32}$/);
-    // Stable per system prompt, distinct across different system prompts.
     expect(a.body.prompt_cache_key).toBe(b.body.prompt_cache_key as string);
     expect(a.body.prompt_cache_key).not.toBe(c.body.prompt_cache_key as string);
   });
@@ -700,7 +662,6 @@ describe("prompt cache key provenance (devlog 130 B3)", () => {
     // A first block carrying header plus text keeps the text.
     const mixed = translatedBody({ model: "m", max_tokens: 1, messages, system: [{ type: "text", text: `${billing("ddd")}\n\nYou are Claude Code.` }] });
     expect(mixed.instructions).toBe("You are Claude Code.");
-    // Only the prompt start is matched: a later mention and leading whitespace survive.
     const later = translatedBody({ model: "m", max_tokens: 1, messages, system: `  keep\n${billing("eee")}` });
     expect(later.instructions).toBe(`  keep\n${billing("eee")}`);
     // A header-only system leaves no instructions and no system-derived key.
@@ -727,23 +688,17 @@ describe("prompt cache key provenance (devlog 130 B3)", () => {
     const tool = (desc: string) => ({ name: "Read", description: desc, input_schema: { type: "object", properties: { a: { type: "string" }, b: { type: "number" } } } });
     const base = { max_tokens: 1, messages, system: "be nice" };
     const k = (body: Record<string, unknown>) => anthropicToResponsesTranslation(body).body.prompt_cache_key as string;
-    // model differs -> cohort differs.
     expect(k({ ...base, model: "m1" })).not.toBe(k({ ...base, model: "m2" }));
-    // same name, different schema/description -> cohort differs (audit R1#4).
     expect(k({ ...base, model: "m", tools: [tool("v1")] })).not.toBe(k({ ...base, model: "m", tools: [tool("v2")] }));
-    // identical schema with different key ORDER -> same cohort (audit R2#5).
     const orderedA = { name: "Read", description: "d", input_schema: { type: "object", properties: { a: { type: "string" }, b: { type: "number" } } } };
     const orderedB = { name: "Read", input_schema: { properties: { b: { type: "number" }, a: { type: "string" } }, type: "object" }, description: "d" };
     expect(k({ ...base, model: "m", tools: [orderedA] })).toBe(k({ ...base, model: "m", tools: [orderedB] }));
-    // different WIRE ORDER of the tool array -> different cohort (Pro review: the key
-    // must correspond to the actual outbound prefix, so array order participates).
     const t1 = { name: "A", description: "a", input_schema: { type: "object" } };
     const t2 = { name: "B", description: "b", input_schema: { type: "object" } };
     expect(k({ ...base, model: "m", tools: [t1, t2] })).not.toBe(k({ ...base, model: "m", tools: [t2, t1] }));
   });
 
   test("[1m] strip works for both alias families before decode", () => {
-    // Legacy claude-ocx-* (pure decode, no registry needed).
     expect(resolveInboundModel("claude-ocx-cursor--gpt-5.6-luna[1m]")).toBe("cursor/gpt-5.6-luna");
   });
 });
@@ -776,7 +731,6 @@ describe("bundled-skill elision for routed models (devlog 260712 060)", () => {
     expect(typeof skillOut).toBe("string");
     expect(String(skillOut)).toContain("elided");
     expect(String(skillOut).length).toBeLessThan(500);
-    // Non-blocked tool result untouched; the translated body still parses.
     const bashOut = outputFor(body, "call_other") as Array<Record<string, unknown>>;
     expect(bashOut[0]?.text).toBe("file.txt");
     expect(() => parseRequest(body)).not.toThrow();
@@ -796,8 +750,6 @@ describe("bundled-skill elision for routed models (devlog 260712 060)", () => {
     expect(String(outputFor(body, "call_skill_1"))).toContain("elided");
   });
 
-  // Live-capture carrier (2.1.207): the bundle rides a sibling TEXT block whose first
-  // line is "Base directory for this skill: <dir>/<name>" — not the tool_result.
   function requestWithSkillTextBlock(skillDirName: string, textLen: number, cc?: { blockedSkills?: string[] }, baseDir?: string) {
     const dir = baseDir ?? `/private/tmp/claude-501/bundled-skills/2.1.207/abc/${skillDirName}`;
     const bundle = `Base directory for this skill: ${dir}\n\n` + "DOCS ".repeat(Math.ceil(textLen / 5));
@@ -995,8 +947,6 @@ describe("#3922 translated tools carry the source strict intent", () => {
   });
 
   test("strict intent and schema survive into the serialized Responses body", async () => {
-    // parsed._rawBody is the translator's own object, so reading it back proves
-    // nothing about the wire. Build the actual outbound request instead.
     const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter({
       adapter: "openai-responses",
       authMode: "key",

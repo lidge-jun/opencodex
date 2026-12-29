@@ -1,15 +1,3 @@
-/**
- * The native Chat route forwards the caller's messages to the upstream without translating
- * them, which also meant it never read `foldDeveloperRoleToSystem`. An operator who had
- * recorded that a destination rejects the `developer` role still sent `developer` there, and
- * the destination answered `400 role 'developer' is not allowed` before the model saw the
- * request — a failure that lives outside this repository, which is why nothing here caught it.
- *
- * These cases drive the real `/v1/chat/completions` endpoint and read the body the upstream
- * actually received, because the defect was in which body the route builds, not in what the
- * adapter returns when it is called directly. The translated route's own role decision is
- * covered beside that adapter in `tests/adapters/openai/openai-chat-developer-position.test.ts`.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -39,7 +27,6 @@ afterEach(() => {
   if (testDir) removeTreeWithRetry(testDir);
 });
 
-/** A mid-conversation instruction, with a sibling field and turns on both sides of it. */
 const CONVERSATION = [
   { role: "system", content: "base instructions" },
   { role: "user", content: "First turn." },
@@ -47,10 +34,8 @@ const CONVERSATION = [
   { role: "user", content: "Second turn." },
 ];
 
-/** The instruction's index in the conversation above; it must hold whatever role it carries. */
 const INSTRUCTION_SLOT = CONVERSATION.findIndex(message => message.role === "developer");
 
-/** Send one non-streaming request through the proxy and return the body the upstream received. */
 async function upstreamBodyFor(
   providerOverrides: Partial<OcxProviderConfig>,
 ): Promise<Record<string, unknown>> {
@@ -118,12 +103,10 @@ describe("the developer role on the native Chat wire", () => {
     const messages = upstreamMessages(await upstreamBodyFor({ foldDeveloperRoleToSystem: true }));
 
     expect(messages.map(message => message.role)).toEqual(["system", "user", "system", "user"]);
-    // The role changes and nothing else does: the sibling field survives, and so does the text.
     expect(messages[INSTRUCTION_SLOT]).toEqual({
       ...CONVERSATION[INSTRUCTION_SLOT]!,
       role: "system",
     });
-    // The turns this instruction was written to sit between are still on either side of it.
     expect(messages.filter((_, index) => index !== INSTRUCTION_SLOT))
       .toEqual(CONVERSATION.filter((_, index) => index !== INSTRUCTION_SLOT));
   });
@@ -136,7 +119,6 @@ describe("the developer role on the native Chat wire", () => {
   });
 
   test("the instruction holds its slot in all three states", async () => {
-    // One request at a time: each one writes the configuration the next server reads.
     const bodies = [
       await upstreamBodyFor({}),
       await upstreamBodyFor({ foldDeveloperRoleToSystem: true }),

@@ -289,7 +289,6 @@ describe("/api/v2 v2-plaintext", () => {
     const body = await left?.json() as Record<string, unknown>;
     expect(loadConfig().multiAgentMode).toBe("v1");
     expect(loadConfig().plaintextV2AgentMessages).toBe(true);
-    // The flag is an independent opt-in: it still reports enabled after the mode leaves.
     expect(body.plaintextAgentMessagesEnabled).toBe(true);
     expect(body.agentsMaxDepthAppliesWhenV2Disabled).toBe(true);
   });

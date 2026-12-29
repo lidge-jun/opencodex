@@ -24,7 +24,6 @@ beforeEach(() => {
 });
 afterEach(() => { removeTreeWithRetry(root); });
 
-/** What GET /api/native-integrations says about Codex. */
 function status(): { unifiedState: string; recoveryReason?: string; recovery?: NativeRecovery } {
   const child = Bun.spawnSync([process.execPath, "-e", `
     const { handleManagementAPI } = require("./src/server/management-api");

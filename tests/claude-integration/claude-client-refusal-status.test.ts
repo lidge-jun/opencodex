@@ -9,9 +9,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// A 200 SSE that the upstream ends with a bare `error` frame declaring a client-class type
-// (no refusal code). It used to be stamped `upstream_error` and answered as a retryable 502,
-// so Claude Code retried a request the upstream had already refused.
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -111,7 +108,6 @@ test("non-streaming: an invalid_request_error worded as a client close answers 4
 test("a codeless invalid_request_error worded as a client close stays 499", () => {
   expect(httpStatusFromTerminalError({ type: "invalid_request_error", message: "client closed request" })).toBe(499);
   expect(httpStatusFromTerminalError({ type: "invalid_request_error", message: "bad shape" })).toBe(400);
-  // Only the recognized 400 yields to client-closed wording; other classes keep their dev order.
   expect(httpStatusFromTerminalError({ type: "permission_error", message: "client closed request" })).toBe(403);
   expect(httpStatusFromTerminalError({ type: "rate_limit_error", message: "client closed request" })).toBe(429);
 });

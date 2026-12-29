@@ -1,11 +1,3 @@
-/**
- * The pins-less provider POST validation case, held in a sibling file.
- *
- * Split out of management-provider-validation.test.ts for the reason recorded in
- * d3ca5522db and #4908: that file sits at its file-size ratchet cap and the cap only
- * ever moves downward, so a case added after it was set fails the ratchet for every
- * later pull request. The case is unchanged apart from its own temp directory.
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { config } from "../helpers/management-relative-send-paths";

@@ -45,7 +45,6 @@ function event(payload: Record<string, unknown>): string {
   return `event: ${String(payload.type)}\ndata: ${JSON.stringify(payload)}\n\n`;
 }
 
-/** A Responses SSE whose text deltas are spaced GAP_MS apart; `emitted` records when each delta is enqueued. */
 function pacedResponsesStream(emitted: number[] = []): Response {
   const frames = [
     event({ type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } }),
@@ -111,7 +110,6 @@ async function run(
   }, dispatchers);
 }
 
-/** Read the body and return the `performance.now()` arrival time of each text delta. */
 async function deltaArrivals(response: Response): Promise<number[]> {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -158,8 +156,6 @@ describe("combo attempt timing across a key rotation", () => {
     });
     let childStartedAt = 0;
     let childReturnedAt = 0;
-    // The pooled target stands in for a child that rotates keys once and is refused on both: the
-    // rotation runs through the same request-log seam a real key or account rotation does.
     const rotatingChild: typeof handleResponses = async (_req, _config, childLog) => {
       childStartedAt = Date.now();
       noteProviderAttemptSend(childLog, "pool", keyed("k1"), undefined);

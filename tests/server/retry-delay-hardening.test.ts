@@ -54,7 +54,6 @@ describe("stated reset duration boundaries", () => {
   });
 });
 
-// These are wire-advice checks, not elapsed-time or Desktop-rendering tests.
 describe("Codex long-wait advice", () => {
   test("keeps a sentence-terminated provider delay when no upstream header is present", () => {
     const message = "Rate limit exceeded. Retry-After: 120.";

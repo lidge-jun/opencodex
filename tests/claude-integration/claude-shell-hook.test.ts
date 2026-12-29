@@ -16,7 +16,6 @@ function setPlatform(platform: NodeJS.Platform): void {
   Object.defineProperty(process, "platform", { configurable: true, value: platform });
 }
 
-/** Create the smallest executable that represents a Claude Code CLI on PATH. */
 function installClaudeCli(): void {
   const executable = join(binDir, "claude");
   writeFileSync(executable, "#!/bin/sh\nexit 0\n", { mode: 0o755 });

@@ -1,11 +1,3 @@
-/**
- * Legacy Chat `functions` history across a reasoning-preserving combo failover.
- *
- * #5844 translates legacy `functions` / `function_call` / `role: "function"` into Responses
- * tools and a paired call/output, and #5843 keeps the Chat reasoning intent through a combo
- * whose first target has an empty effort ladder. Each is pinned on its own; this case pins the
- * union on one request, read off the wire of both loopback upstreams.
- */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

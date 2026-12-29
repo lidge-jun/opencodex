@@ -280,8 +280,6 @@ describe("attribution reaches usage.jsonl", () => {
       const attributed = usageRows().filter(r => r.apiKeyId === "key-one");
       expect(attributed.length).toBeGreaterThanOrEqual(2);
       expect(attributed.every(r => r.admissionKind === "configured")).toBe(true);
-      // Images carry no protocol from the closed set, and inventing one would
-      // repeat the mistake `surface` already made.
       expect(attributed.some(r => r.inboundProtocol === undefined)).toBe(true);
     } finally {
       await server.stop(true);
@@ -400,8 +398,6 @@ describe("attribution reaches usage.jsonl", () => {
       const before = await keysGet(server);
       expect(((before.keys as Array<Record<string, unknown>>)[0]!.usage as Record<string, number>).totalRequests).toBeGreaterThan(0);
 
-      // Deleting a key changes the configured-id set. A cache keyed only on the
-      // usage-log revision would hand back the previous shape.
       const created = (before.keys as Array<Record<string, unknown>>)[1]!;
       await fetch(new URL("/api/keys", server.url), {
         method: "DELETE",
@@ -629,7 +625,6 @@ describe("rollupApiKeyUsage", () => {
       row({ timestamp: now - 1000, admissionKind: "configured", apiKeyId: "k" }),
     ], ["k"], now);
     const usage = rollup.get("k") as { requests7d: number; totalRequests: number; lastUsedAt: string };
-    // The request still happened; only its time-based fields are unusable.
     expect(usage.totalRequests).toBe(2);
     expect(usage.requests7d).toBe(1);
     expect(usage.lastUsedAt).toBe(new Date(now - 1000).toISOString());
@@ -667,7 +662,6 @@ describe("rollupApiKeyUsage", () => {
     expect(attributionSince).toBeUndefined();
   });
 
-  // devlog/_plan/261220_usage_ledger_tail_scan/030_key_rollup_hotpath.md: round 2 redesign.
   test("active cache misses singleflight by configured-id set", async () => {
     const persisted = row({ admissionKind: "configured", apiKeyId: "key-one" });
     writeFileSync(usageLogPath(), `${JSON.stringify(persisted)}\n`);

@@ -1,4 +1,3 @@
-// Carried from PR #6185 by yxr1995-maker and PR #6275 by codingbooo.
 import { describe, expect, test } from "bun:test";
 import {
   isDecisionModelCandidate,
@@ -27,7 +26,6 @@ describe("decision model discovery", () => {
 
   test("an explicit query replaces the heuristic", () => {
     expect(isDecisionModelCandidate(row({ id: "mimo-v2.6-pro", owned_by: "xiaomi" }), "mimo")).toBeTrue();
-    // The built-in hint must not widen a query the operator narrowed themselves.
     expect(isDecisionModelCandidate(row({ id: "jev-1.13" }), "mimo")).toBeFalse();
   });
 

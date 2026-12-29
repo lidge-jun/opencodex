@@ -107,9 +107,7 @@ test("mode resolution: explicit wins, owned disk state keeps what runs, otherwis
   expect(resolveClaudeDesktopMode(config())).toBe("gateway");
   expect(resolveClaudeDesktopMode(config({ claudeCode: { desktopMode: "first-party" } }))).toBe("first-party");
   expect(resolveClaudeDesktopMode(config({ claudeCode: { desktopMode: "gateway" } }))).toBe("gateway");
-  // An install that predates the field keeps the first-party env opencodex wrote for it...
   expect(resolveClaudeDesktopMode(config(), { ownedFirstPartySettings: true })).toBe("first-party");
-  // ...unless Desktop has our gateway row selected, which is what the app actually runs.
   expect(resolveClaudeDesktopMode(config(), { ownedGatewaySelected: true, ownedFirstPartySettings: true })).toBe("gateway");
   expect(resolveClaudeDesktopMode(config({ claudeCode: { desktopMode: "gateway" } }), { ownedFirstPartySettings: true })).toBe("gateway");
   expect(resolveClaudeDesktopMode(config({
@@ -127,7 +125,6 @@ test("implied apply mode is gateway and never rewrites an explicit or observed f
   expect(resolveClaudeDesktopApplyMode(config())).toBe("gateway");
   expect(resolveClaudeDesktopApplyMode(config({ runtimeRole: "client" }))).toBe("gateway");
   expect(resolveClaudeDesktopApplyMode(config({ claudeCode: { intercept: { enabled: false } } }))).toBe("gateway");
-  // An explicit choice is never silently rewritten.
   expect(resolveClaudeDesktopApplyMode(config({ runtimeRole: "client", claudeCode: { desktopMode: "first-party" } }))).toBe("first-party");
   expect(resolveClaudeDesktopApplyMode(config({ claudeCode: { intercept: { enabled: false } } }), { ownedFirstPartySettings: true })).toBe("first-party");
 });
@@ -171,7 +168,6 @@ test("first-party apply writes only the proxy env, creates the CA, and removes c
     NO_PROXY: "127.0.0.1,localhost,::1,0.0.0.0",
   });
   expect(inspectDesktopFirstParty(config()).applied).toBe(true);
-  // Desktop's own library is untouched: first-party never installs a gateway profile.
   expect(existsSync(library)).toBe(false);
 
   // A port change makes the env stale; re-apply refreshes it.
@@ -310,7 +306,6 @@ test("POST /api/claude-desktop/apply defaults to gateway; first-party is explici
   expect(savedBack.claudeCode?.desktopProfile?.appliedFingerprint).toBeUndefined();
   expect(savedBack.claudeCode?.desktopProfile?.appliedAt).toBeUndefined();
   expect(savedBack.claudeCode?.desktopProfile?.assignments).toBeDefined();
-  // With the gateway default, only the owned first-party env on disk keeps it first-party.
   expect(resolveClaudeDesktopMode({ claudeCode: { ...savedBack.claudeCode, desktopMode: undefined } })).toBe("gateway");
   expect(resolveClaudeDesktopMode({ claudeCode: { ...savedBack.claudeCode, desktopMode: undefined } }, { ownedFirstPartySettings: true })).toBe("first-party");
 });
@@ -462,9 +457,6 @@ test("ensure warns instead of touching a gateway profile that contradicts an exp
 });
 
 test("first-party apply rebases the Claude hand-edit guard after its scoped mode save", async () => {
-  // First-party apply ends at the mode-marker write — no profile-marker save
-  // follows — so unless that write adopts its committed subtree, live diverges
-  // from the armed baseline and the next whole-config save stomps a hand edit.
   const snapshot = config({ claudeCode: { authMode: "subscription" } });
   writeFileSync(join(root, "config.json"), JSON.stringify(snapshot));
   armClaudeCodeBaseline(snapshot);

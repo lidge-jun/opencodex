@@ -164,7 +164,6 @@ describe("Auto mode server review on routes that cannot perform it", () => {
       expect(JSON.stringify(seen[0])).not.toContain("safeguard");
       expect(first.text).toContain("fixture reply");
       expect(first.text).not.toContain("safeguard_results");
-      // The beta alone also asks for review; the log line is written once per lane.
       const second = await send(config, "gpt/g", {}, { ...CLAUDE_CODE, "anthropic-beta": `Interleaved-Thinking-2025-05-14, ${REVIEW.toUpperCase()}` });
       expect(second.response.headers.get(AUTO_MODE_REVIEW_HEADER)).toBe("unavailable");
       const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes("auto-mode-review=unavailable"));

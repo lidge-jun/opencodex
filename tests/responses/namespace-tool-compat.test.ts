@@ -322,8 +322,6 @@ describe("Responses namespace tool compatibility", () => {
     });
 
     test("an unqualified selector using the wire name still authorizes", () => {
-      // The legitimate shape this must not break: no namespace field at all, naming
-      // the flattened tool directly.
       const { aliases } = rewriteRoutedNamespaceToolsForUpstream({
         tools: namespaceTools,
         tool_choice: { type: "function", name: wireName },
@@ -340,8 +338,6 @@ describe("Responses namespace tool compatibility", () => {
     });
 
     test("an unqualified selector keeps resolving by bare name", () => {
-      // The absent case is the one legitimate reason the fallback exists; narrowing
-      // malformed values must not take it away.
       const { aliases } = rewriteRoutedNamespaceToolsForUpstream({
         tools: namespaceTools,
         tool_choice: { type: "function", name: "safe" },
@@ -469,8 +465,6 @@ describe("Responses namespace tool compatibility", () => {
     expect(JSON.stringify(body)).not.toContain("namespace");
   });
 
-  // A history item records which tool actually ran. Resolving its bare name through a same-named
-  // namespace child would rewrite that record on a coincidence rather than translate it.
   test("does not re-point a replayed bare-named call at a namespace child", () => {
     const body = rewriteRoutedNamespaceToolsForUpstream({
       tools: [{ type: "namespace", name: "workspace", tools: [{ type: "function", name: "read" }] }],

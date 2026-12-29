@@ -80,9 +80,7 @@ test("transient upstream 502 -> client 529 overloaded_error; retry fired; log ke
     headers: { "content-type": "application/json" },
     body: messagesBody(),
   });
-  // Pre-stream transient retry (010) exhausts its attempts against the persistent 502 …
   expect(calls).toBe(3);
-  // … then the Claude envelope reclassifies the transient 5xx as retryable overload (020).
   expect(response.status).toBe(529);
   expect(response.headers.get("retry-after")).toBe("0");
   const json = await response.json() as { type?: string; error?: { type?: string; message?: string } };

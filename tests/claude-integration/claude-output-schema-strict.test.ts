@@ -12,7 +12,6 @@ function closedObject(properties: Schema = {}): Schema {
 
 function expectTranslatedStrict(schema: Schema, strict: boolean): void {
   const before = structuredClone(schema);
-  // Acceptance normalizes a clone; strict eligibility must describe the ORIGINAL wire schema.
   expect(isAnthropicOutputSchema(schema)).toBe(true);
   const format = formatFromOutputConfig({ format: { type: "json_schema", schema } });
   expect(format).toEqual({ type: "json_schema", name: "response", schema, strict });

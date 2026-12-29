@@ -206,7 +206,6 @@ test("disabled intercept retains desired env; malformed persisted intent degrade
 });
 
 test("a malformed cliFirstParty in config.json loads as off and keeps the providers", () => {
-  // Real load path, same temp-home pattern as tests/server/config.test.ts:56-83.
   const previousHome = process.env.OPENCODEX_HOME;
   process.env.OPENCODEX_HOME = root;
   const base = { port: 0, defaultProvider: "openai", providers: { openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", codexAccountMode: "direct" } } };

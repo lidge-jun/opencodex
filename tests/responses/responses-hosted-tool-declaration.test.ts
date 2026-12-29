@@ -63,11 +63,6 @@ function build(rawBody: Record<string, unknown>, provider: OcxProviderConfig): R
   return JSON.parse(request.body) as Record<string, unknown>;
 }
 
-/**
- * The declaration reaches the wire. Two adapter-level cases only, because the rest of the
- * passthrough chain is not what changed; the body shapes are covered directly against
- * stripUnsupportedHostedTools below.
- */
 describe("a declared hosted-tool denial reaches the serialized request", () => {
   test("a gateway can deny hosted web_search while keeping function tools", () => {
     const body = build(
@@ -128,9 +123,6 @@ describe("provider-declared unsupported hosted tools", () => {
   });
 
   test("the declaration denies only what it names", () => {
-    // OpenCode Go Grok accepts hosted
-    // web_search once the xAI-refused fields are normalized away (xai-web-search.ts), so
-    // neither an unrelated declaration nor the table may remove it there.
     const declaredImageOnly = declaredUnsupportedHostedTools({ unsupportedHostedTools: ["image_generation"] });
 
     for (const model of ["grok-4.6", "grok-4.7"]) {
@@ -172,9 +164,6 @@ describe("unsupportedHostedTools configuration", () => {
   });
 
   test("a misspelled hosted tool is rejected instead of silently stripping nothing", () => {
-    // The provider schema ends in .passthrough(), so an unvalidated "web_serch" would be
-    // stored and then match no tool: the operator would keep receiving the upstream 400
-    // this field exists to prevent, with nothing explaining why (#2106).
     const error = providerManagementConfigError("relay", {
       ...gateway(),
       unsupportedHostedTools: ["web_serch"],
@@ -197,7 +186,6 @@ describe("unsupportedHostedTools configuration", () => {
   });
 });
 
-// #5501: MiMo rejects hosted search before processing even a plain text prompt.
 describe("MiMo destination hosted-tool policy", () => {
   for (const baseUrl of [
     "https://api.xiaomimimo.com/v1",

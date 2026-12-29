@@ -46,7 +46,6 @@ describe("buildClaudeAgentDefs (devlog 070 + audit 071)", () => {
     // Self pins the picker-saved default but cannot inherit an unsafe auto-context marker.
     expect(byName["ocx-self"]!.model).toBe("ocx-claude-native--gpt-5.6-sol");
     expect(defs).toHaveLength(3);
-    // Dispatcher directive (live repro: model:"fable" override broke inherit).
     for (const d of defs) expect(d.description).toContain("`model` argument is ignored");
   });
 
@@ -114,7 +113,6 @@ describe("buildClaudeAgentDefs (devlog 070 + audit 071)", () => {
     const defs = buildClaudeAgentDefs(cfg({ subagentModels: ["cursor/gpt-5.6-sol", "cursor/unknown-model"] }), windows, dir);
     const byName = Object.fromEntries(defs.map(d => [d.name, d]));
     expect(byName["ocx-gpt-5-6-sol"]!.model).toBe("ocx-claude-cursor--gpt-5.6-sol[1m]");
-    // Incomplete metadata: no window entry -> selector preserved, never unmarked.
     expect(byName["ocx-unknown-model"]!.model).toBe("ocx-claude-cursor--unknown-model");
     expect(byName["ocx-self"]!.model).toBe("ocx-claude-cursor--gpt-5.6-sol[1M]");
   });
@@ -125,8 +123,6 @@ describe("buildClaudeAgentDefs (devlog 070 + audit 071)", () => {
     const defs = buildClaudeAgentDefs(cfg({ subagentModels: ["gpt-5.6-sol"] }), {}, dir);
     expect(defs.length).toBeGreaterThan(0);
     for (const d of defs) {
-      // A sonnet-labeled placeholder is indistinguishable from a genuine Sonnet
-      // call in the Claude Code UI; guidance must steer to the haiku placeholder.
       expect(d.description).toContain('model: "haiku"');
       expect(d.description).not.toContain('model: "sonnet"');
     }

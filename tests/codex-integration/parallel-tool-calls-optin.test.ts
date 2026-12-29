@@ -62,12 +62,6 @@ describe("parallel tool calls provider opt-in (request body)", () => {
   });
 });
 
-/**
- * #5211 case 2. The provider knob has three states and the call site only branched on two, so
- * the default state — a provider that never configured it — dropped the caller's own explicit
- * `parallel_tool_calls: false` on the way to the wire while still answering normally. The
- * assertions read the request body because a successful tool call cannot tell the difference.
- */
 describe("caller-specified parallel_tool_calls on a provider that expresses no preference", () => {
   const unsetProvider: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://gateway.example.internal/v1", apiKey: "k" };
 

@@ -403,7 +403,6 @@ test("metadata initialization refuses a pre-existing unowned backup", () => {
   expect(removeOwnedConfigState(openCodexHome).status).toBe("refused");
   expect(readFileSync(path, "utf8")).toBe("user-owned\n");
 });
-/** A runnable `codex` that reports a version and has no bundled catalog. */
 function writeFakeCodex(): string {
   const windows = process.platform === "win32";
   const command = join(targetDir, windows ? "codex-fixture.cmd" : "codex-fixture");

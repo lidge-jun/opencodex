@@ -1,9 +1,3 @@
-/**
- * Issue #6764: Codex external task input (a `function_call_output` envelope with no pairing key
- * but a complete id/name/namespace) must reach the raw-body Responses paths as the same user turn
- * the parser produces, never as "[tool output for unknown call]". The summarizer of a routed
- * compaction read the mislabelled handover as an orphaned tool result and lost the active task.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { handleResponses } from "../../src/server/responses";
 import { repairOrphanedInputItems, repairUnidentifiedToolOutputItems } from "../../src/adapters/openai-responses/tool-output-recovery";
@@ -101,7 +95,6 @@ describe("external task input in raw-body repairs (#6764)", () => {
   });
 
   test("ordinary orphaned output keeps the existing marker", () => {
-    // Recognition is structural: delegation text without the envelope is not promoted.
     const plain = { type: "function_call_output", id: "fco_plain", output: DELEGATION };
     expect(externalTaskInputResponsesContent(plain)).toBeUndefined();
     expect(repairUnidentifiedToolOutputItems({ input: [plain] })).toEqual({ input: [

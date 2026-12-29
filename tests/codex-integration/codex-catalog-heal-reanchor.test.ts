@@ -303,9 +303,6 @@ test.each([false, true])("publication identity precedes the initial comparisons 
     let stats = 0, swapped = false;
     const spy = spyOn(fs, "statSync").mockImplementation((path, options) => {
       const result = stat(path, options);
-      // Two native comparisons use eight stat calls each. Retarget after the last
-      // returned A evidence, before the old handler began its independent capture.
-      // Capture-first must keep A evidence even when this schedule interrupts a comparison.
       if (++stats === 16) {
         fs.renameSync(alias, join(root, "saved-a"));
         fs.symlinkSync(b, alias, "junction");
@@ -321,7 +318,6 @@ test.each([false, true])("publication identity precedes the initial comparisons 
     await handle.tickForTests();
     expect(converges).toBe(0);
     expect(authorized).toBe(false);
-    // The rejected publication preserves A's baseline and the original release fence.
     fs.renameSync(alias, join(root, "saved-b"));
     fs.renameSync(join(root, "saved-a"), alias);
     fs.writeFileSync(original, catalog([]));

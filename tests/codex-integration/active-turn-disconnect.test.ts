@@ -1,4 +1,3 @@
-/** Admission follows the client lifetime even when upstream work stays pending. */
 import { expect, test, spyOn, afterEach } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

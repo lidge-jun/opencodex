@@ -1,4 +1,3 @@
-/** A summary after a checkpoint keeps the ordinary request's cached Anthropic prefix (#7307). */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,7 +101,6 @@ describe("Anthropic compaction after a portable checkpoint", () => {
       expect(summary.system).toEqual(ordinary.system);
       expect(summary.tool_choice).toEqual(ordinary.tool_choice);
       expect(content(summary.messages).slice(0, ordinary.messages.length)).toEqual(content(ordinary.messages));
-      // The appended tail still tells the summarizer to summarize and not to continue.
       expect(JSON.stringify(summary.messages.at(-1))).toContain("Do not call tools or continue the task.");
       const json = stream
         ? JSON.parse(text.split("\n").find(line => line.startsWith("data: ") && line.includes('"type":"response.completed"'))!.slice(6)).response
@@ -128,7 +126,6 @@ describe("Anthropic compaction after a portable checkpoint", () => {
     expect(seen).toHaveLength(1);
     const system = seen[0]!.messages.filter(message => message.role === "system" || message.role === "developer");
     expect(JSON.stringify(system)).not.toContain(CHECKPOINT_CONTINUATION_NOTE);
-    // Historical framing is part of the history projection and applies to every remote summary.
     expect(JSON.stringify(seen[0]!.messages)).toContain(HISTORICAL_REQUEST_START);
   });
 });

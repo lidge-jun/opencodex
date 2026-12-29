@@ -316,7 +316,6 @@ describe("release over HTTP through the real listener", () => {
     expect(lifecycle.linkActivity(KEY.linkId, Date.now()).inFlight).toBe(0);
   });
 
-  // #8608: the copy is decoded only after the handler accepted the request, under the listener's resolved inbound limit.
   async function heldLink(thread: string, callId: string, maxRequestBodySize: number, dispatch: (req: Request) => Promise<Response>) {
     const store: LinkStore = { version: 1, listenerPort: null, links: [{ id: KEY.linkId, alias: "holds", direction: "client-initiated", hostKeyFingerprint: "SHA256:abcdefghijklmnop", tunnelPort: 2222, apiKeyId: KEY.id, createdAt: "2026-11-12T00:00:00.000Z" }] as LinkStore["links"] };
     const current = { value: store };
@@ -378,12 +377,10 @@ describe("release over HTTP through the real listener", () => {
   });
 
   test("an accepted relayed POST whose copy decodes past the resolved inbound limit releases nothing (#8608)", async () => {
-    // The listener's resolved limit is 1 MiB; the body decodes to about 2 MiB, under the 8 MiB ratio floor, so only the limit refuses it.
     const { lifecycle, postZstd } = await heldLink("thread-l", "call_l", 1 << 20, async req => { await req.arrayBuffer(); return new Response("{}", { status: 200 }); });
     const large = JSON.stringify({ model: "m", input: result("call_l"), padding: "x".repeat(2 << 20) });
     expect(await postZstd(Bun.zstdCompressSync(new TextEncoder().encode(large)))).toBe(200);
     expect(lifecycle.linkActivity(KEY.linkId, Date.now()).inFlight).toBe(1);
-    // Under the limit, the same accepted request releases the hold.
     expect(await postZstd(Bun.zstdCompressSync(new TextEncoder().encode(JSON.stringify({ model: "m", input: result("call_l") }))))).toBe(200);
     expect(lifecycle.linkActivity(KEY.linkId, Date.now()).inFlight).toBe(0);
   });
@@ -396,7 +393,6 @@ describe("release over HTTP through the real listener", () => {
     const { lifecycle, port, identity } = await heldLink("thread-x", "call_x", 1 << 20, async req => {
       await req.arrayBuffer();
       bodyRead();
-      // The Child goes away before the handler answers.
       await new Promise<void>(resolve => { if (req.signal.aborted) resolve(); else req.signal.addEventListener("abort", () => resolve(), { once: true }); });
       abortSeen();
       return new Response("{}", { status: 200 });
@@ -488,7 +484,6 @@ describe("a relayed POST whose traffic accounting throws (#8613 review)", () => 
 });
 
 describe("paced reads on the relay (#8601)", () => {
-  // Owner decision 2026-11-16: every relayed turn is paced; the feature switch gates only the request-log fields.
   test.each([[true, true], [false, true]] as const)("with the feature on=%p, a relayed POST's turn paces its reads: %p", async (on, expected) => {
     const store: LinkStore = { version: 1, listenerPort: null, links: [{ id: KEY.linkId, alias: "paced", direction: "client-initiated", hostKeyFingerprint: "SHA256:abcdefghijklmnop", tunnelPort: 2222, apiKeyId: KEY.id, createdAt: "2026-11-12T00:00:00.000Z" }] as LinkStore["links"] };
     const seen: boolean[] = [];
@@ -516,7 +511,6 @@ describe("paced reads on the relay (#8601)", () => {
 
   test("a link socket is never a local peer, although its tunnel arrives on loopback", () => {
     const s = harness().open();
-    // Read by local-only providers (src/lib/request-peer-scope.ts, the Antigravity ACP provider).
     expect(s.ws!.data.peerLocal).toBe(false);
   });
 });
