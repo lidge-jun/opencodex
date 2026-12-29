@@ -50,6 +50,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
     // Read-only: a plain update that can lower the version asks the Home downgrade guard through a bounded Bun probe.
     'import { mayLowerVersion, probeHomeDowngrade } from "../src/update/plain-downgrade-guard.mjs";',
+    // Finishes interrupted login refreshes before an older version takes over; runs only after the package authority check.
+    'import { drainForDowngrade } from "../src/update/credential-drain.mjs";',
     "import { probeInstallDirectoryWritable } from \"../src/update/install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"../src/update/windows-path-shadow.mjs\";",
     "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
@@ -194,6 +196,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { npmInvocation } from \"./npm-invocation.mjs\";",
     // Read-only: compares two version strings.
     'import { mayLowerVersion } from "./plain-downgrade-guard.mjs";',
+    // Finishes interrupted login refreshes before an older version takes over; runs only after the package authority check.
+    'import { drainForDowngrade } from "./credential-drain.mjs";',
+    // Read-only: resolves the path of the Codex home for that drain.
+    'import { resolveCodexHomeDir } from "../codex/home";',
     "import { probeInstallDirectoryWritable } from \"./install-dir-access.mjs\";",
     "import { detectWindowsPathShadowing } from \"./windows-path-shadow.mjs\";",
     "import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from \"./pnpm-invocation.mjs\";",
@@ -474,6 +480,17 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { createMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
   // Pure version comparison and the parser of the probe's answer; the caller passes the spawn.
+  "src/update/credential-drain.mjs": [
+    'import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";',
+    'import { tmpdir } from "node:os";',
+    'import { join } from "node:path";',
+    'import { fileURLToPath } from "node:url";',
+    'import { guardedSpawnSync } from "./mutation-guard.mjs";',
+    // Read-only: asks Windows for its system folder.
+    'import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";',
+    // Read-only: the Codex home that the runtime uses too, also under WSL.
+    'import { effectiveCodexHome } from "./npm-state-snapshot.mjs";',
+  ],
   "src/update/plain-downgrade-guard.mjs": [
     'import { bunProbeFlags, probeOptions } from "./bun-probe-policy.mjs";',
     'import { compareReleaseVersions } from "../link/child-binary-cache-fill.mjs";'

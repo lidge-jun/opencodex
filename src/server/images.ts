@@ -422,7 +422,7 @@ async function tryCcaImageGeneration(
   try {
     // Race the OAuth refresh against the deadline signal. getValidAccessToken
     // chains through 4 layers (resolveAccessSnapshotForAccount →
-    // refreshAndPersistAccessToken → refreshGenericAccountWithLock →
+    // refreshStoredAccount → exchangeCredential →
     // def.refresh()) that do HTTP calls without accepting a signal. Rather than
     // threading signal through the entire chain, race the whole call against
     // linkedSignal: when the signal aborts we stop awaiting and surface the

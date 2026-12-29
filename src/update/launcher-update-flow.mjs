@@ -53,7 +53,8 @@ const REMOVING_NAME = /^\.ocx-removing-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{1
 const adoptedMayReturn = record => record.legacySnapshot === undefined
   || typeof record.legacySnapshot === "string" && previousPackageMayReturn(record.legacySnapshot);
 
-function resume({ home, packageDir, lock, record, io, roots, serving = false, restore = restoreState, inspectRestore = inspectStateRestore }) {
+/** @param beforePrevious Asked before a previous version returns that may have been replaced by one that ran. A returned reason keeps it out. */
+function resume({ home, packageDir, lock, record, io, roots, serving = false, restore = restoreState, inspectRestore = inspectStateRestore, beforePrevious = () => null }) {
   const scopeRoot = dirname(packageDir);
   const scope = { home, lock, scopeRoot, fs: io };
   if (record.to.root !== packageDir || record.manager && record.manager !== "npm" || !scopedOldTree(scopeRoot, record.from)) {
@@ -105,6 +106,9 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
     requireLive(record.to);
     if (!complete(from.root, from)) return { ok: false, phase: "backup", error: "the previous version is incomplete or was changed" };
     if (authorize() !== true) return { ok: false, phase: "authorize", error: "a proxy may be running, or another owner has the installation" };
+    // The newer version may have left login refreshes that the previous one cannot read.
+    const kept = beforePrevious(from.root, from.version, record.to.version);
+    if (kept) return { ok: false, phase: "credentials", error: kept };
     change("rolling_back", { step: "restore-state" });
     // The state is back and no move is under way. The updater may then start what is live, see allowStart().
     const keepPackage = () => { try { change("rolling_back", { step: PACKAGE_KEPT }); } catch { /* then only a later start may */ } };
@@ -262,7 +266,11 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
           || authorize() !== true) throw new Error("Missing live package requires recovery");
       // Between the two renames nothing new has run yet. In every other phase the new version may have changed the state.
       // An adopted backup is the exception, because the version after it was in use before the adoption.
-      if (record.phase !== "activating" || record.legacyFirstUpdate) restoreSnapshot();
+      if (record.phase !== "activating" || record.legacyFirstUpdate) {
+        const kept = beforePrevious(from.root, from.version, record.to.version);
+        if (kept) throw new Error(kept);
+        restoreSnapshot();
+      }
       change("rolling_back", { step: "resume-restore" });
       durableMove((source, dest) => renameWithRetry(undefined, source, dest, () => {
         check();
@@ -390,7 +398,7 @@ function resume({ home, packageDir, lock, record, io, roots, serving = false, re
 }
 
 /** The outer update session already owns the update mutex and has checked the prior installer's witness. */
-export function openLauncherActivation({ home, packageDir, currentVersion, targetVersion, snapshotRequired, authorize = () => false, io }) {
+export function openLauncherActivation({ home, packageDir, currentVersion, targetVersion, snapshotRequired, authorize = () => false, io, beforePrevious }) {
   home = activationHome(home);
   const scopeRoot = dirname(packageDir);
   const lock = acquireActivationLock({ home, fs: io });
@@ -401,7 +409,7 @@ export function openLauncherActivation({ home, packageDir, currentVersion, targe
     if (!foreign && !["absent", "known"].includes(prior.status)) throw new Error("Cannot replace " + prior.status + " update journal");
     let previousTrees = [];
     if (prior.status === "known" && !foreign) {
-      const active = resume({ ...scope, io, packageDir, record: prior.value });
+      const active = resume({ ...scope, io, packageDir, record: prior.value, beforePrevious });
       active.reconcile(authorize, true);
       // This record is about to be replaced, so its snapshot has to be settled now.
       active.settle();
@@ -419,7 +427,7 @@ export function openLauncherActivation({ home, packageDir, currentVersion, targe
         ...(previousTrees.length ? { previousTrees } : {}), startAttempts: [],
         ...(snapshotRequired ? { snapshotPolicy: "required", snapshot: snapshotPath(home, `backups/update-${attempt}`) }
           : { snapshotPolicy: "not-required" }) }) });
-    return resume({ ...scope, io, packageDir, record });
+    return resume({ ...scope, io, packageDir, record, beforePrevious });
   } catch (error) { lock.release(); throw error; }
 }
 
@@ -524,7 +532,7 @@ export function restorePending(home) {
 export function runLauncherUpdateStartup({ home, packageDir, roots, argv = process.argv, restoreOnly = false,
   updaterIsRunning = () => inspectUpdateSyncMutex(home), recoveryOwner = parentOwnsUpdateMutex,
   restore = restoreState, inspectRestore = inspectStateRestore, findInterrupted = interruptedSnapshot,
-  bootProbe = bootRestoreProbe, warn = console.warn } = {}) {
+  bootProbe = bootRestoreProbe, beforePrevious, warn = console.warn } = {}) {
   const starting = !restoreOnly && (argv[2] === "start" || argv[2] === "service" && ["install", "repair", "start"].includes(argv[3]));
   const stopping = argv[2] === "stop" || argv[2] === "service" && argv[3] === "stop";
   // Printing text needs neither the state nor a settled update.
@@ -543,7 +551,7 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
   const legacy = () => {
     const state = updaterIsRunning();
     if (busy(state) || state === "unknown") return fenced("update-in-flight");
-    const result = bootProbe(packageDir);
+    const result = bootProbe(packageDir, { beforeRestore: beforePrevious });
     if (result.action === "restored") warn(`opencodex: previous update left a broken install — restored the backup from ${result.from}.`
       + (result.replaced ? ` The broken one is kept in ${result.replaced}.` : ""));
     else if (result.action === "failed") warn(`opencodex: a backup from a failed update exists but could not be restored automatically: ${result.error}`);
@@ -612,7 +620,7 @@ export function runLauncherUpdateStartup({ home, packageDir, roots, argv = proce
     if (refused) return refused;
     if (foreign) return startup;
     if (!record) return legacy();
-    const active = resume({ home, lock, packageDir, record, roots: currentRoots(roots), restore, inspectRestore });
+    const active = resume({ home, lock, packageDir, record, roots: currentRoots(roots), restore, inspectRestore, beforePrevious });
     if (terminal.has(record.phase)) {
       // The installation is settled, so nothing about its snapshot may keep it from starting.
       try { active.settle(); } catch (error) { warn("opencodex: the snapshot of the last update could not be settled: " + error.message); }

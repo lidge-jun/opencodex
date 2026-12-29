@@ -1,6 +1,7 @@
 import { readManagementJsonBodyOr, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonFields, isJsonObject } from "../../server/management/body";
 import { withCodexAccountLogLabel } from "../account-label";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
+import { settleAfterLogin } from "../../oauth/credential-stores";
 import { getCodexAccountCredential, markCodexAccountValidated, readCodexAccountRecord, saveCodexAccountCredential, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError } from "../account-store";
 import { clearAccountQuota, isCodexQuotaExhausted, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
@@ -495,6 +496,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
                   setCodexAccountPaused(latestConfig, accountId, false);
                 }
                 saveLoginConfig(config, latestConfig);
+                await settleAfterLogin("chatgpt");
               } else {
                 const addedAccount = withCodexAccountLogLabel({ id: accountId, email, plan, isMain: false }, accounts);
                 newAccountPersistence = persistNewCodexAccount(
@@ -515,6 +517,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               // A new quota row is generation-gated by live account ownership. Reconcile the
               // durable config owner first so a partial prior sweep cannot reject this write.
               if (newAccountPersistence?.status === "committed") {
+                await settleAfterLogin("chatgpt");
                 setAccountQuotaFromParsed(accountId, quota, undefined, undefined, policyQuota, undefined, false, true, null, wham);
               }
               const { catalogRefreshPending } = await convergeAccountNamespaceCatalog(

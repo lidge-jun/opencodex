@@ -501,6 +501,14 @@ test.each([
   expect(output).toContain("/scope/.ocx-backup-1/opencodex");
 });
 
+test("logins that cannot be protected keep the new version, which is started again", async () => {
+  const { state, events, output } = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "credentials", error: "recovery_required: a login is being renewed" }) });
+  expect(events).toEqual(["lease", stopThroughPrevious, "allow-start", "release", "service", "release"]);
+  expect(state.childOutcome.phase).toBe("installed");
+  expect(output).toContain("recovery_required");
+  expect(output).toContain("/scope/.ocx-backup-1/opencodex");
+});
+
 test("a start that answers after the deadline is not rolled back, and a restore that fails to serve says so", async () => {
   const late = await rollBackManaged({ settleFailedStart: async () => "live" });
   expect(late.events).toEqual([]);

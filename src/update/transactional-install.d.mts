@@ -5,7 +5,12 @@ export function verifyPnpmInstallTree(packageDir: string, expectedVersion?: stri
 export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
-  deps?: { rename?: (from: string, to: string) => void; mayReturn?: (snapshotDir: string) => boolean },
+  deps?: {
+    rename?: (from: string, to: string) => void;
+    mayReturn?: (snapshotDir: string) => boolean;
+    /** Asked before anything moves. A returned reason keeps the broken install. */
+    beforeRestore?: (backup: string, version: string | undefined, installed: string | undefined) => string | null | undefined;
+  },
 ): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** Where the broken tree is kept that a restore replaced. */ replaced?: string; /** A backup kept beside a broken tree: this version cannot read its record, or `reason` says why it did not return. */ unreadable?: string; reason?: string };
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];

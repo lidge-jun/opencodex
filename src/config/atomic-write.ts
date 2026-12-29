@@ -105,6 +105,8 @@ export interface AtomicWriteIO {
 export interface AtomicWriteHooks {
   /** Flush the private file before a locked replacement and attempt directory sync afterwards. */
   syncBeforeRename?: boolean;
+  /** Publishes the finished private file instead of the ordinary rename. */
+  rename?: (tempPath: string, targetPath: string) => void;
   afterTempWrite?: (tempPath: string, targetPath: string) => void;
   beforeRename?: (tempPath: string, targetPath: string) => void;
   validateBeforeRename?: (targetPath: string) => void;
@@ -376,7 +378,7 @@ function atomicWriteFileToTarget(
       }
       try { chmodSync(tempPath, 0o600); } catch { /* platform may ignore chmod */ }
     },
-    rename: (source, destination) => renameAtomicFile(source, destination, undefined, "config", hooks),
+    rename: hooks.rename ?? ((source, destination) => renameAtomicFile(source, destination, undefined, "config", hooks)),
     truncate: tempPath => truncateSync(tempPath, 0),
     unlink: unlinkSync,
   };

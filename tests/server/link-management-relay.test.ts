@@ -856,6 +856,13 @@ describe("Remote Link management relay on the Home", () => {
     externalCalls = [];
     await homeRead("/api/provider-quotas");
     expect(externalCalls.some(url => url.includes("openrouter.ai"))).toBe(true);
+    // The reads above may have used up the stored refresh token against the failing upstream.
+    saveCodexAccountCredential("pool-expired", {
+      accessToken: "access-pool-expired", refreshToken: "refresh-pool-expired-2",
+      expiresAt: Date.now() - 60_000, chatgptAccountId: "acct-pool-expired",
+    });
+    // The damaged auth.json could hold the same ChatGPT token, and no token is sent before every such file can be read.
+    writeFileSync(home.path("auth.json"), "{}", { mode: 0o600 });
     externalCalls = [];
     await homeRead("/api/codex-auth/accounts");
     expect(externalCalls.length).toBeGreaterThan(0);

@@ -12,20 +12,13 @@
  * that drifts away from what it covers.
  */
 
-/** The refresh flight's own `AbortSignal.timeout` ceiling. */
-export const CODEX_REFRESH_FLIGHT_CEILING_MS = 30_000;
+import { CREDENTIAL_SEND_TIMEOUT_MS } from "../oauth/credential-protocol/timing";
 
-/** Age at which another process may reclaim a refresh grant's file lock. */
+/** The time limit of one token request. */
+export const CODEX_REFRESH_FLIGHT_CEILING_MS = CREDENTIAL_SEND_TIMEOUT_MS;
+
+/** Age at which a version before OCP1 takes over a refresh grant's file lock. */
 export const CODEX_REFRESH_LOCK_STALE_MS = 60_000;
-
-/**
- * How long callers wait for a refreshed credential to be saved while the config lock is busy.
- *
- * Together with {@link CODEX_REFRESH_FLIGHT_CEILING_MS} it stays below
- * {@link CODEX_REFRESH_LOCK_STALE_MS}: the request and the normal save budget fit into the life of
- * the grant lock. A caller that joins late counts its own wait and can outlast that.
- */
-export const CODEX_REFRESH_COMMIT_WAIT_MS = 25_000;
 
 /** Deadline for one `backend-api/wham/usage` request. */
 export const WHAM_REQUEST_TIMEOUT_MS = 8_000;
