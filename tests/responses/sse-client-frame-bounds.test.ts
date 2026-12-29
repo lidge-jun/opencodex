@@ -408,12 +408,12 @@ describe("reply label delivery", () => {
     const closure = (t: string) => ({ type: "response.output_text.done", ...pos(0), text: t });
     const twoParts = (change: (a: Row[]) => unknown = () => {}, done: Row = { output: [item], output_text: "first second" }) => {
       const a: Row[] = replyStream([], done, item);
-      a.splice(2, 3, { type: "response.content_part.added", ...pos(0), part: { ...part, text: "" } },
+      a.splice(2, 3, ...structuredClone([{ type: "response.content_part.added", ...pos(0), part: { ...part, text: "" } },
         { type: "response.output_text.delta", ...pos(0), delta: "first " }, closure("first "),
         { type: "response.content_part.done", ...pos(0), part: parts[0] },
         { type: "response.content_part.added", ...pos(1), part: { ...part, text: "" } },
         { type: "response.output_text.delta", ...pos(1), delta: "second" }, { type: "response.output_text.done", ...pos(1), text: "second" },
-        { type: "response.content_part.done", ...pos(1), part: parts[1] });
+        { type: "response.content_part.done", ...pos(1), part: parts[1] }]));
       change(a);
       return encode(a.map((e, i) => (e.type === "keepalive" ? e : { sequence_number: i, ...e })));
     };
@@ -443,10 +443,12 @@ describe("reply label delivery", () => {
       a => a.splice(6, 0, { type: "response.output_item.added", output_index: 1, item: { ...reply, id: "m2", content: [], status: "in_progress" } }),
       a => a.splice(2, 8), a => (a.splice(7, 1), a.splice(3, 1)),
     ] satisfies ((a: Row[]) => unknown)[]) await original(twoParts(change));
+    await labeled(twoParts(), {}, "first second" + label);
     await original(twoParts(() => {}, { output: [] }));
     await original(twoParts(() => {}, { output: [item], output_text: "second" }));
     for (const [delta, closed] of [["WRONG ", "first "], ["first ", "WRONG "], ["WRONG ", "WRONG "]])
       await original(twoParts(a => { a[3].delta = delta; a[4].text = a[5].part.text = closed; }));
+    await labeled(twoParts(), {}, "first second" + label);
     const head = "isolated ";
     for (const changed of [[{ type: "response.output_text.delta", ...at, delta: head }, { ...closure(head), item_id: "m" },
       { type: "response.output_text.delta", ...at, delta: text.slice(head.length) }], [{ ...closure(""), item_id: "m" }, replyStream()[2]!]]) {
