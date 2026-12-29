@@ -34,8 +34,9 @@ All are private files in the OpenCodex home, listed in `src/state/formats.ts` an
 | `credential-drain-journal.json` | Pauses of Codex pool accounts that a downgrade added | no |
 
 A grant is the SHA-256 of `ocx-grant-v1`, the token authority and the refresh token. Rows that can hold the
-same token share an authority: both Anthropic instances, xAI and the legacy Grok login, and the ChatGPT
-slot with the Codex pool and the native login.
+same token share an authority. This includes both Anthropic instances, xAI and the legacy Grok login,
+and the ChatGPT slot with the Codex pool and the native login. The standalone downgrade program uses
+the same Google issuer for Antigravity and Colab as the running proxy.
 
 ## Order of one exchange
 

@@ -365,6 +365,16 @@ describe("a broken connection", () => {
     ocx.google.token = () => Response.json({ error: "invalid_grant" }, { status: 400 });
     colab.onSocket = () => false;
     colab.kernel.drop();
+    // Advancing the fake clock doesn't finish the credential store's real I/O.
+    // Observe the first failed reconnect before measuring time spent signed out.
+    await colab.clock.advance(3 * SECOND);
+    const deadline = performance.now() + 2_000;
+    let first = await ocx.follow(job.jobId);
+    while (first.status === "in_progress" && !first.failure && performance.now() < deadline) {
+      await Bun.sleep(5);
+      first = await ocx.follow(job.jobId);
+    }
+    expect(first.failure?.code).toBe("sign_in_again");
     await colab.clock.advance(20 * MINUTE);
     // Only the user can end that, so the answer says what to do.
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "in_progress", phase: "reattaching", failure: { code: "sign_in_again" } });
@@ -372,7 +382,9 @@ describe("a broken connection", () => {
     await ocx.google.signIn();
     colab.onSocket = () => true;
     await colab.clock.advance(2 * MINUTE);
-    expect(await ocx.follow(job.jobId)).not.toHaveProperty("failure");
+    const resumed = await ocx.follow(job.jobId);
+    expect(resumed.phase).toBe("running");
+    expect(resumed).not.toHaveProperty("failure");
     code.finish({ stdout: "end\n" });
     await settle();
     expect(await ocx.follow(job.jobId)).toMatchObject({ status: "done", stdout: "start\nend\n" });
