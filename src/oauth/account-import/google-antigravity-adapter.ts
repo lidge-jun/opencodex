@@ -1,4 +1,5 @@
 import { validateAntigravityImportCredential } from "../google-antigravity";
+import { settleAfterLogin } from "../credential-stores";
 import { upsertCredentialByIdentity } from "../store";
 import type { OAuthCredentials } from "../types";
 import { probeAntigravityUsageQuota } from "../../providers/quota/antigravity";
@@ -52,7 +53,11 @@ function safeProviderEmail(value: unknown): string | null {
 export function createAntigravityAccountImportAdapter(
   deps: AntigravityImportAdapterDeps = {
     validate: validateAntigravityImportCredential,
-    upsert: credential => upsertCredentialByIdentity(ACCOUNT_IMPORT_PROVIDER, credential),
+    async upsert(credential) {
+      const disposition = await upsertCredentialByIdentity(ACCOUNT_IMPORT_PROVIDER, credential);
+      await settleAfterLogin(ACCOUNT_IMPORT_PROVIDER);
+      return disposition;
+    },
     verifyProject: verifyAntigravityImportProject,
   },
 ): AccountImportAdapter {

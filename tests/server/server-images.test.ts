@@ -20,7 +20,7 @@ import type { OcxConfig } from "../../src/types";
 import { ANTIGRAVITY_REQUEST_UA } from "../../src/adapters/google-antigravity-wire";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeWithRetry, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { SERVER_BUDGET_MS } from "../helpers/test-budget";
 
 setDefaultTimeout(SERVER_BUDGET_MS);
@@ -47,7 +47,8 @@ beforeEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  endHungRefresh();
   setXaiResultPinnedDownloadForTests(undefined);
   globalThis.fetch = originalFetch;
   if (previousApiToken === undefined) delete process.env.OPENCODEX_API_AUTH_TOKEN;
@@ -62,8 +63,10 @@ afterEach(() => {
   clearThreadAccountMap();
   clearAccountNeedsReauth("pool-a");
   clearAccountQuota();
-  if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
+  if (existsSync(TEST_DIR)) await removeTreeAfterBackgroundWork(TEST_DIR);
 });
+
+let endHungRefresh = (): void => {}; // A client that leaves does not end a token request that was sent.
 
 interface CapturedRequest {
   path: string;
@@ -2330,13 +2333,11 @@ function hungOauthFetchMock(onRefresh?: () => void) {
     const url = new URL(requestUrl);
     if (url.hostname === "oauth2.googleapis.com") {
       onRefresh?.();
-      // Never resolve until the fetch signal aborts (just like production).
+      // Never resolve until the fetch signal aborts (just like production), or the test is over.
       return new Promise<Response>((_resolve, reject) => {
-        const sig = init?.signal;
-        if (sig) {
-          if (sig.aborted) reject(new DOMException("The operation was aborted.", "AbortError"));
-          else sig.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), { once: true });
-        }
+        endHungRefresh = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+        if (init?.signal?.aborted) endHungRefresh();
+        else init?.signal?.addEventListener("abort", endHungRefresh, { once: true });
       });
     }
     return originalFetch(input, init);

@@ -1,17 +1,14 @@
 /**
- * Store a refreshed credential whose predecessor upstream has already retired.
+ * Repeat a write of the pool account store until the config lock is free.
  *
- * A pool refresh spends a single-use refresh token before it can write the successor. The config
- * mutation lock answers "busy" at once by design, so giving up on the first answer left the store
- * holding the spent token and dropped the only live one.
+ * The lock answers "busy" at once by design, so giving up on the first answer would lose what upstream said about an
+ * account. A new token does not depend on this: the credential protocol keeps it on disk before the store is written.
  *
- * Nothing here takes an abort signal. Once a commit starts, stopping early can only lose the
- * credential, so callers bound their own wait and the commit runs until it settles.
+ * Nothing here takes an abort signal. Callers bound their own wait, and the write goes on until it settles.
  */
 
-import { writeSync } from "node:fs";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
-import { CODEX_REFRESH_COMMIT_WAIT_MS, CODEX_REFRESH_FLIGHT_CEILING_MS } from "./quota-recovery-timing";
+import { CREDENTIAL_SAVE_WAIT_MS } from "../oauth/credential-protocol/timing";
 
 const RETRY_MIN_MS = 25;
 const RETRY_MAX_MS = 250;
@@ -22,8 +19,6 @@ export interface CredentialCommitTiming {
   /** `background` timers must not keep a finished process alive. */
   sleep(ms: number, background: boolean): Promise<void>;
   random(): number;
-  /** How long one caller waits for a refresh, its token request and its commit included. */
-  callerWaitMs: number;
 }
 
 const systemTiming: CredentialCommitTiming = {
@@ -33,16 +28,11 @@ const systemTiming: CredentialCommitTiming = {
     if (background) timer.unref?.();
   }),
   random: Math.random,
-  callerWaitMs: CODEX_REFRESH_FLIGHT_CEILING_MS + CODEX_REFRESH_COMMIT_WAIT_MS,
 };
 let timing = systemTiming;
 
 export function setCredentialCommitTimingForTests(override: Partial<CredentialCommitTiming> | null): void {
   timing = override ? { ...systemTiming, ...override } : systemTiming;
-}
-
-export function credentialRefreshCallerWaitMs(): number {
-  return timing.callerWaitMs;
 }
 
 /** Ends the current retry pause of every waiting commit. */
@@ -69,7 +59,7 @@ export async function commitWhenUnlocked<T>(
   isContention: (error: unknown) => boolean,
   onOverdue: () => void,
 ): Promise<T> {
-  const deadline = timing.now() + CODEX_REFRESH_COMMIT_WAIT_MS;
+  const deadline = timing.now() + CREDENTIAL_SAVE_WAIT_MS;
   let ceiling = RETRY_MIN_MS;
   let overdue = false;
   for (;;) {
@@ -91,21 +81,6 @@ export async function commitWhenUnlocked<T>(
     await pauseUntilRetry(overdue ? delay : Math.min(delay, Math.max(0, deadline - timing.now())), overdue);
     ceiling = Math.min(ceiling * 2, RETRY_MAX_MS);
   }
-}
-
-/** What a grant lock file says. Its length never changes, so a renewal can write over it. */
-export const heldLockContent = (): string => JSON.stringify({ acquiredAt: Date.now(), pid: process.pid }) + "\n";
-
-/**
- * Keep the lock file behind `fd` young while its owner works. Peers take over a lock by its age, and an
- * owner whose result waits for a busy config lock can need longer than that. A dead owner renews nothing.
- */
-export function renewHeldLock(fd: number, everyMs: number): () => void {
-  const timer = setInterval(() => {
-    try { writeSync(fd, heldLockContent(), 0); } catch { /* The next renewal tries again. */ }
-  }, everyMs);
-  timer.unref?.();
-  return () => clearInterval(timer);
 }
 
 const unsettledRefreshes = new Set<Promise<unknown>>();

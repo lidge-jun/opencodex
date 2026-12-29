@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { credentialGrant } from "../../src/oauth/credential-protocol/grant";
+import { credentialProviderPolicy } from "../../src/oauth/credential-protocol/provider-class";
+import { retireCredentialGrant } from "../../src/oauth/credential-protocol/retired";
+import { createCredentialRecord } from "../../src/oauth/credential-protocol/wal";
+import { credentialGeneration } from "../../src/oauth/store";
 import { stateManifestPath } from "../../src/state/manifest";
 import { directLocalHttpFetch } from "../../src/server/direct-local-http";
 import { createStateSnapshot } from "../../src/update/state-snapshot.mjs";
@@ -314,6 +319,70 @@ esac
     expect(docker.run(rollback!).code).toBe(0);
     expect(docker.started().at(-1)).toBe("start previous --no-build");
     expect(readJson("config.json").openaiProviderTierVersion).toBe(2);
+  }, DEADLINE);
+
+  test("a rollback protects the logins of interrupted refreshes before the earlier image starts", () => {
+    const [, , rollback] = commandBlocks(guideSection("en"));
+    const docker = dockerClient(), codexHome = join(root, "bun/.codex");
+    stageImage(join(root, "images/previous"), imageId("1"));
+    stageImage(join(root, "images/next"), imageId("2"));
+    tag("local", "next");
+    tag("upgraded", "next");
+    tag("before-upgrade", "previous");
+    expect(startNext()).toBe(0);
+    writeFile(join(home, "config.json"), { ...CONFIG, openaiProviderTierVersion: 3 });
+    recordFormats(home, "2.101.0", { config: 3 });
+    const { issuer } = credentialProviderPolicy("kimi"), login = { access: "at-a", refresh: "rt-a", expires: 1, accountId: "user-1" };
+    writeFile(join(home, "auth.json"), { kimi: { activeAccountId: "a", accounts: [{ id: "a", loginId: "l1", credential: login }] } });
+    createCredentialRecord({ v: 1, state: "dispatched", attempt: "dead", engine: "ts", epoch: 0, issuer, baseGrant: credentialGrant(issuer, "rt-a"), startedAt: 1,
+      targets: [{ store: "auth", provider: "kimi", account: "a", loginId: "l1", baseGen: credentialGeneration(login) }], next: null }, home);
+    // Nothing can block the native login for an earlier version.
+    const native = join(codexHome, "auth.json");
+    writeFile(native, { tokens: { refresh_token: "rt-n", access_token: "x" } });
+    retireCredentialGrant(credentialGrant(credentialProviderPolicy("chatgpt").issuer, "rt-n"), null, home);
+    const refused = docker.run(rollback!);
+    expect(refused.code).toBe(1);
+    expect(refused.output).toContain("codex login");
+    expect([docker.started(), readJson("config.json").openaiProviderTierVersion]).toEqual([["stop"], 3]);
+    expect(readJson("auth.json").kimi.accounts[0].paused).toBeUndefined();
+
+    rmSync(native);
+    expect(docker.run(rollback!).code).toBe(0);
+    expect(docker.started().at(-1)).toBe("start previous --no-build");
+    expect(readJson("config.json").openaiProviderTierVersion).toBe(2);
+    expect(readJson("auth.json").kimi.accounts[0]).toMatchObject({ paused: true, needsReauth: true, credential: { refresh: "rt-a" } });
+  }, DEADLINE);
+
+  test("a restore that is refused for another reason leaves the logins of the current image alone", () => {
+    const [, , rollback] = commandBlocks(guideSection("en"));
+    const docker = dockerClient();
+    stageImage(join(root, "images/previous"), imageId("1"));
+    stageImage(join(root, "images/next"), imageId("2"));
+    tag("local", "next");
+    tag("upgraded", "next");
+    tag("before-upgrade", "previous");
+    expect(startNext()).toBe(0);
+    writeFile(join(home, "config.json"), { ...CONFIG, openaiProviderTierVersion: 3 });
+    const { issuer } = credentialProviderPolicy("kimi"), login = { access: "at-a", refresh: "rt-a", expires: Date.now() + 3_600_000, accountId: "user-1" };
+    writeFile(join(home, "auth.json"), { kimi: { activeAccountId: "a", accounts: [{ id: "a", loginId: "l1", credential: login }] } });
+    createCredentialRecord({ v: 1, state: "dispatched", attempt: "dead", engine: "ts", epoch: 0, issuer, baseGrant: credentialGrant(issuer, "rt-a"), startedAt: 1,
+      targets: [{ store: "auth", provider: "kimi", account: "a", loginId: "l1", baseGen: credentialGeneration(login) }], next: null }, home);
+    const refused = (script: string, reason: string) => {
+      const before = fileHashes(home), result = docker.run(script);
+      expect([result.code, result.output.includes(reason) || result.output]).toEqual([1, true]);
+      expect(fileHashes(home)).toEqual(before);
+    };
+    recordFormats(home, "2.101.0", { config: 3 });
+    const manifest = readFileSync(stateManifestPath(home), "utf8");
+    recordFormats(home, "2.101.0", { config: 3, auth: 2 });
+    refused(rollback!, "cannot read");
+    writeFileSync(stateManifestPath(home), manifest);
+    refused("docker compose run --rm --no-deps -T hub bun docker/state.ts restore typo", "name a snapshot");
+    writeFileSync(stateManifestPath(home), "{broken");
+    refused(rollback!, "state-manifest.json is damaged");
+    writeFileSync(stateManifestPath(home), manifest);
+    expect(docker.run(rollback!).code).toBe(0);
+    expect(readJson("auth.json").kimi.accounts[0]).toMatchObject({ paused: true, needsReauth: true });
   }, DEADLINE);
 
   test("M11: the commands of the guide back up, roll back and restore the volumes", async () => {

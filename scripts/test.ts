@@ -490,6 +490,12 @@ export const SERIAL_FULL_SUITE_FILES = [
   "clients/client-link-stop.test.ts",
   "clients/client-link-stop-recovery.test.ts",
   "clients/client-link-stop-sibling.test.ts",
+  // Real processes that wait 25 to 60 s for locks of an older version. Together they outlast one batch.
+  "oauth/credential-protocol-kill.test.ts",
+  "oauth/credential-protocol-kill-older.test.ts",
+  "oauth/credential-protocol-kill-relogin.test.ts",
+  "oauth/credential-protocol-kill-native.test.ts",
+  "oauth/credential-protocol-kill-rollback.test.ts",
   // Each compiles native/ocx-child (without, then with the link-ws-test-gate feature) and runs one Cargo
   // test set; a cold build can take a minute, so each runs alone rather than inside a 12-file batch.
   "clients/link-ocx-child-ws-gate.test.ts",

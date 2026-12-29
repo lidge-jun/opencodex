@@ -1,3 +1,4 @@
+import { holdOlderCodexRefreshLock } from "../helpers/codex-refresh-lock";
 import { registerStoredDirectIdentityTests } from "../helpers/stored-direct-identity";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -2035,8 +2036,7 @@ describe("Codex auth context", () => {
         });
         admitted.push(getValidCodexToken(id));
       }
-      await Promise.resolve();
-      expect(busyFetches).toBe(32);
+      await waitFor(() => busyFetches === 32);
       saveCodexAccountCredential("pool-a", {
         accessToken: "pool-old",
         refreshToken: "pool-refresh",
@@ -2059,25 +2059,25 @@ describe("Codex auth context", () => {
         chatgptAccountId: "pool_acc",
       });
       let staleFetches = 0;
-      globalThis.fetch = (async (_input, init) => {
+      globalThis.fetch = (async () => {
         staleFetches += 1;
-        if (staleFetches === 1) {
-          return new Promise<Response>((_resolve, reject) => {
-            init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-          });
-        }
         return Response.json({ access_token: "stale-replacement", expires_in: 3600 });
-      }) as typeof fetch;
+      }) as unknown as typeof fetch;
+      const unlock = holdOlderCodexRefreshLock(testDir, "stale-refresh");
 
       const staleOwner = resolveCodexAuthContext(new Headers(), config(), "pool");
-      while (staleFetches === 0) await Promise.resolve();
+      staleOwner.catch(() => {});
+      await Bun.sleep(20);
       clock = spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
       const replacement = resolveCodexAuthContext(new Headers(), config(), "pool");
       const staleError = await staleOwner.catch(error => error);
       expect(staleError).toBeInstanceOf(CodexAuthContextError);
       expect((staleError as Error).cause).toBeInstanceOf(CodexCredentialRefreshStaleError);
       expect(isAccountNeedsReauth("pool-a")).toBe(false);
+      expect(staleFetches).toBe(0);
+      unlock();
       await expect(replacement).resolves.toMatchObject({ accessToken: "stale-replacement" });
+      expect(staleFetches).toBe(1);
       expect(isAccountNeedsReauth("pool-a")).toBe(false);
     } finally {
       clock?.mockRestore();
@@ -2139,26 +2139,19 @@ describe("Codex auth context", () => {
       chatgptAccountId: "pool_acc",
     });
     let refreshFetches = 0;
-    let releaseReplacement!: () => void;
-    const replacementGate = new Promise<void>(resolve => { releaseReplacement = resolve; });
+    const releaseReplacement = holdOlderCodexRefreshLock(testDir, "stale-refresh");
     let clock: ReturnType<typeof spyOn> | undefined;
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async () => {
       refreshFetches += 1;
-      if (refreshFetches === 1) {
-        return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-        });
-      }
-      if (refreshFetches === 2) await replacementGate;
       return Response.json({ access_token: "replacement-fresh", expires_in: 3600 });
     }) as typeof fetch;
 
     try {
       const request = new Request("http://localhost/api/codex-auth/accounts?refresh=1");
       const quotaPending = handleCodexAuthAPI(request, new URL(request.url), cfg);
-      await waitFor(() => refreshFetches === 1);
       const guardianPending = guardianSweep(now);
-      await Promise.resolve();
+      await Bun.sleep(50);
+      expect(refreshFetches).toBe(0);
 
       clock = spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
       const replacement = getValidCodexToken("pool-a");
@@ -2189,7 +2182,6 @@ describe("Codex auth context", () => {
       expect(retry.refreshed).toContain("codex:pool-a");
       expect(retry.skippedBackoff).not.toContain("codex:pool-a");
     } finally {
-      releaseReplacement();
       clock?.mockRestore();
       globalThis.fetch = originalFetch;
     }

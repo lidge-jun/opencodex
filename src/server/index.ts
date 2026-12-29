@@ -35,7 +35,7 @@ import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./suba
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
-import { reconcileOAuthProviders } from "../oauth";
+import { reconcileOAuthProviders, startCredentialRecovery } from "../oauth";
 import { coolComboTargetForCommittedTerminal } from "../combos";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
 import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
@@ -236,7 +236,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
-  reconcileOAuthProviders(startupConfig);
+  reconcileOAuthProviders(startupConfig); startCredentialRecovery(startupConfig);
   const config = migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig;
   warnPlaintextV2AgentMessagesStartup(config);
   warnAgentTaskRecoveryStartup(config);
