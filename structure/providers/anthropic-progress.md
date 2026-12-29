@@ -61,7 +61,7 @@ the way to the client: the collected events, the live-delivery count and the rep
 the provider's text. The one re-ask per request keeps gathered results, adds one iteration to the
 loop's bound and default send allowance, and is not renewed by a search or media call in between.
 Combo attempts, compaction and other inbound wires stay excluded.
-`tests/server/hosted-loop-browser-completion.test.ts` covers both loops.
+`tests/web-search/web-search-terminal-refusal.test.ts` covers both loops.
 
 Search sidecar Responses text follows the shared [identity snapshot reconciliation contract](../data-planes/search.md).
 The fetch-based search loop records each Messages worker leg after final provider admission, including hosted Advisor requests subject to the send-time credential guard.

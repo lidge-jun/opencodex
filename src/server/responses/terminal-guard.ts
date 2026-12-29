@@ -80,18 +80,13 @@ function hasCurrentBrowserResult(parsed: OcxParsedRequest): boolean {
  * stream immediately. A provider can put the answer in the very same delta. */
 class BrowserCompletion {
   private reader: MarkerReader | undefined = new MarkerReader();
-  /** The client has an open message that can still turn out to be the marker. */
   private headOpen = false;
-  /**
-   * Reasoning after that message. It closes the message, and a closed message can no longer take the
-   * sources of a search. So it waits until text follows, which takes them, or nothing does.
-   */
+  /** Reasoning closes that message, which then takes no more sources of a search, so it waits until text follows or nothing does. */
   private held: AdapterEvent[] = [];
   private heldChars = 0;
   matched = false;
   hasAnswer = false;
 
-  /** Whether all text so far is the marker or can still become it. */
   get markerOnly(): boolean {
     return this.reader !== undefined || (this.matched && !this.hasAnswer);
   }
@@ -159,14 +154,10 @@ class BrowserCompletion {
   }
 }
 
-/**
- * The same marker rules for a hosted tool loop, which collects each model iteration itself and so
- * never passes through `guardTerminalEventStream`. One instance covers one client request.
- */
+/** The same marker rules for a hosted tool loop, whose iterations never pass through `guardTerminalEventStream`. */
 export class HostedBrowserTurn {
   private completion: BrowserCompletion | undefined;
   private awaitingAnswer = false;
-  /** Whether the marker rules apply. If not, every event passes through unchanged. */
   readonly active: boolean;
 
   constructor(parsed: OcxParsedRequest, adapterName: string, enabled = false) {
@@ -177,7 +168,6 @@ export class HostedBrowserTurn {
     if (this.active) this.completion = new BrowserCompletion();
   }
 
-  /** Splits the marker from the events of one iteration on their way to the client. */
   *deliver(events: Iterable<AdapterEvent>, budget?: TranslatorBudget): Generator<AdapterEvent> {
     for (const event of events) {
       if (event.type === "tool_call_start") {
@@ -189,18 +179,16 @@ export class HostedBrowserTurn {
     }
   }
 
-  /** Sends what still waited for more text. Needed when the rest of the iteration is not delivered here. */
   *release(): Generator<AdapterEvent> {
     if (this.completion) yield* this.completion.release();
   }
 
-  /** Whether the delivered iteration, which ended cleanly without a tool call, still owes an answer. */
   owesAnswer(terminal: AdapterEvent | undefined): boolean {
     return this.completion !== undefined && terminal?.type === "done" && terminal.stopReason === "end_turn"
       && (this.completion.matched || this.awaitingAnswer) && !this.completion.hasAnswer;
   }
 
-  /** What to add to `messages` to ask for the missing answer. Fails the turn if it was already asked or may not be sent again. */
+  /** Fails the turn if the answer was already asked for or nothing may be sent again. */
   askForAnswer(parsed: OcxParsedRequest, messages: OcxMessage[], events: readonly AdapterEvent[], replayBlocked: boolean): OcxMessage[] {
     if (this.awaitingAnswer || replayBlocked) {
       throw new LoopError(502, BROWSER_ANSWER_MISSING.message, { ...BROWSER_ANSWER_MISSING, ...(replayBlocked ? { retryable: false } : {}) });
@@ -208,8 +196,7 @@ export class HostedBrowserTurn {
     this.awaitingAnswer = true;
     const added = buildContinuationRequest({ ...parsed, context: { ...parsed.context, messages } }, events, BROWSER_ANSWER_NUDGE)
       .context.messages.slice(messages.length);
-    // A later iteration may sign its thinking over this request. Block form keeps the nudge's wire
-    // bytes the same once it is no longer the last message, like the search loop's own nudges.
+    // Block form keeps the wire bytes of the nudge once it is not the last message, as signed thinking requires.
     return added.map(message => message.role === "developer" && typeof message.content === "string"
       ? { ...message, content: [{ type: "text" as const, text: message.content }] } : message);
   }
@@ -299,12 +286,8 @@ function assistantText(events: readonly AdapterEvent[]): string {
     .join("");
 }
 
-/**
- * Classifies a finished upstream turn that made no tool call. `continue` means the model only
- * announced work for an actionable request, so the relay re-asks it with `TERMINAL_GUARD_NUDGE`.
- * A completion summary after tool activity in the same turn passes; a renewed first-person plan
- * announcement (`PLAN_INTENT_RE`) after that activity is still continued.
- */
+/** `continue`: the model only announced work for an actionable request, so the relay asks again. After tool activity a
+ * completion summary passes, while a renewed first-person plan (`PLAN_INTENT_RE`) is still continued. */
 export function analyzeTerminalTurn(parsed: OcxParsedRequest, events: readonly AdapterEvent[]): TerminalTurnAnalysis {
   const userText = latestUserText(parsed);
   const text = assistantText(events);
@@ -367,12 +350,7 @@ export interface GuardedEventStreamOptions {
   onHiddenUsage?: (usage: OcxUsage) => void;
 }
 
-/**
- * Events that are useful to the downstream stream consumer but carry no state used by the
- * terminal-continuation decision or its rebuilt request. Keep them out of the retained event
- * list so adapter liveness markers and arbitrarily large tool-argument fragments cannot make
- * the guard's per-turn memory grow without adding any continuation semantics.
- */
+/** Kept out of the retained events: they matter to no decision or rebuilt request, and tool arguments can be arbitrarily large. */
 export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
   return event.type === "heartbeat" || event.type === "tool_call_delta";
 }
@@ -461,9 +439,6 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
       && maxContinuations > 0 && (continuations < maxContinuations || options.adapterName === "openai-chat");
     let terminalSeen = false;
     for await (const event of browser ? releaseAtEnd(source, browser) : source) {
-      // Liveness markers and tool argument fragments are passed through to the bridge, but
-      // neither analyzeTerminalTurn nor buildContinuationRequest consumes them. Retaining the
-      // fragments would duplicate arbitrarily large argument payloads in `seen` for no effect.
       if (isTerminalGuardPassthroughOnly(event)) {
         yield event;
         continue;

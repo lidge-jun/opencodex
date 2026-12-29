@@ -71,22 +71,13 @@ interface WebSearchCall {
   id: string;
   kind?: "advisor" | "staleAdvisor";
   question?: string;
-  // One or more queries the model batched into a single web_search call. Always length >= 0; an
-  // empty array means the model called the tool with neither `query` nor `queries` (handled as an
-  // empty-query placeholder).
+  // Empty when the model gave neither `query` nor `queries`, handled as an empty-query placeholder.
   queries: string[];
-  /**
-   * Provider-opaque metadata from the originating part (issue #1735). Stored PER CALL so a
-   * signature can never migrate to a different call when the model batches several.
-   */
+  /** Opaque metadata of the originating part, kept per call so that a signature never moves to another call of the batch. */
   providerMetadata?: OcxProviderOpaqueToolCallMetadata;
 }
 
-/**
- * Normalize a web_search tool call's raw JSON args into a canonical `queries[]`. Accepts native
- * plural `queries: string[]` or singular `query: string` (the model may send either). Non-string /
- * empty entries are dropped; malformed JSON yields `[]` (handled downstream as an empty-query call).
- */
+/** Accepts plural `queries` or a singular `query`. Malformed JSON and non-string or empty entries yield an empty-query call. */
 function parseQueries(argsBuf: string): string[] {
   try {
     const o: unknown = JSON.parse(argsBuf || "{}");
@@ -101,12 +92,7 @@ function parseQueries(argsBuf: string): string[] {
   return [];
 }
 
-/**
- * Split a non-streaming turn's adapter events into (a) the web_search calls to intercept and (b) the
- * events to pass through to Codex. A web_search tool-call's own start/delta/end events are dropped
- * (Codex never sees the synthetic tool); every other event — text, thinking, real tool calls, done —
- * is preserved in order.
- */
+/** Separates the web_search calls to intercept from the events for Codex, which never sees the synthetic tool. The order stays. */
 export function scanEventsForWebSearch(
   events: AdapterEvent[],
   resolveAdvisorCall: ReturnType<typeof createAdvisorCallResolver> = name => name === ADVISOR_TOOL_NAME ? "refused" : undefined,
@@ -193,11 +179,7 @@ export function scanEventsForWebSearch(
   return { calls, passthrough, hasRealToolCall, hasMalformedToolCall };
 }
 
-/**
- * Visible final-answer text: a non-whitespace text_delta that is NOT commentary
- * (#1001). Commentary streams early for progress and must not satisfy the
- * forced-answer output check; thinking alone never counts either.
- */
+/** Commentary and thinking are progress and do not satisfy the forced-answer output check (#1001). */
 export function hasVisibleAssistantText(events: AdapterEvent[]): boolean {
   return events.some(event =>
     event.type === "text_delta"
