@@ -11,6 +11,7 @@ import { setWindowsHardeningForTests } from "../../src/config/atomic-write";
 import { flushConfigDirHardeningForTests, withConfigDirHardeningSettled } from "../../src/config/paths";
 import { pendingBackgroundWork } from "../../src/lib/background-work";
 import { configPathOwnership } from "../../src/lib/config-ownership";
+import { readWindowsReplaceRetryCounters } from "../../src/lib/windows-atomic-replace";
 import { hardenSecretDirAsync, resetHardenedStateForTests, setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests, setPlatformForTests, type IcaclsResult } from "../../src/lib/windows-secret-acl";
 import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -353,6 +354,30 @@ describe("Codex quota snapshot writes on Windows", () => {
     await settleQuotaPersistenceForTests();
     // Two saves were waiting; the newest covers both.
     expect({ started: writes.size, saved: saved() }).toEqual({ started: 2, saved: 30 });
+  });
+
+  // A folder in the file's place makes Windows refuse the rename; the writer tries again 25 ms later.
+  test.skipIf(process.platform !== "win32")("a save whose rename Windows refused still lands before the newer one", async () => {
+    const target = join(home, FILE);
+    const refused = () => readWindowsReplaceRetryCounters()["config:EPERM"]?.retried ?? 0;
+    const before = refused();
+    const older = Promise.withResolvers<void>();
+    asyncIcacls(async () => { await older.promise; return ok; });
+    mkdirSync(target);
+    observe(10);
+    await until(() => writes.size === 1);
+    setAccountQuotaFromParsed("pool-a", { weeklyPercent: 20 });
+    advance(240);
+    older.resolve();
+    await until(() => refused() > before);
+    rmdirSync(target);
+    // The newer save is due after 10 ms, the older one tries again after 25 ms.
+    for (const ms of [10, 15]) {
+      advance(ms);
+      for (let k = 0; k < 2_000; k++) await Promise.resolve();
+    }
+    await settleWithTimers();
+    expect({ refused: refused() - before, saved: saved() }).toEqual({ refused: 1, saved: 20 });
   });
 
   test("an icacls that hangs for 5 s is not waited for on the event loop, and saving goes on", async () => {
