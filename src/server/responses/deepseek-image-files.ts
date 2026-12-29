@@ -27,11 +27,6 @@ export function needsDeepSeekImageFiles(request: AdapterRequest): boolean {
     && Buffer.byteLength(request.body, "utf8") > INLINE_THRESHOLD;
 }
 
-/**
- * Replace older inline images with same-account, expiring file references. The client history
- * and images stay intact; provider token usage and Codex's compaction policy remain truthful.
- * The caller owns the provider's transport, cancellation and credential-selection fence.
- */
 export async function deepSeekImageFileBody(
   request: AdapterRequest,
   execute: typeof globalThis.fetch,

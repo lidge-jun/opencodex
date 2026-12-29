@@ -1,40 +1,3 @@
-/**
- * The one recommendation engine: turns the sized tier and effort of a piece of work into a concrete
- * model and reasoning level. Role auto-assign and the Subagents page's delegation Suggest both call
- * recommendModels, so the same work gets the same answer on either page. Pure and deterministic: the
- * sizing model never names a model, nothing here asks one, and prices and scores are passed in.
- *
- * Tier of a candidate model, first rule that applies:
- * 1. codexRoleTiers in the opencodex config lists it under fast, standard or frontier.
- * 2. At least two candidates have a measured score in the role's task domain. Measured candidates
- *    are ranked by that score and split across the tiers the same way price splits them below;
- *    unmeasured ones are left out rather than placed among measured ones by price.
- * 3. Its name carries a known family class (model-family.ts), with or without a price. The class
- *    describes the family's current generation, so while a newer major version is on offer the older
- *    one sits one tier lower. A small pool cannot raise a known class above its tier.
- * 4. It has a known price. Priced candidates are ranked by input plus output USD per 1M tokens.
- *    Three or more split evenly across the three tiers by rank, cheapest in fast. Fewer than three
- *    cannot fill every tier, so the ranking is anchored at the top: the dearest is frontier,
- *    because it is the strongest model on offer, and each cheaper one sits one tier lower. One
- *    priced model is frontier; two are standard and frontier. The tier left empty is fast, so a
- *    fast role steps up to the cheapest model and a standard role keeps it instead of jumping to
- *    the dearest, which keeps every role on the cheapest sufficient model on offer.
- * 5. Otherwise it is unclassified and never proposed.
- *
- * A role gets the cheapest sufficient model. A family model drops out when a newer version of it is
- * on offer for no more money. Then the lowest tier at or above what the role was sized for wins, then
- * a tier with evidence behind it over one ranked by price alone, then the lowest price, then the
- * higher measured score, then the model the role already uses when it is one of the tied models, then
- * the picker's own order. The picker lists native models first, so without the current-model step a
- * role on a routed model moved to a native one priced and tiered the same.
- *
- * Effort binds to positions on the chosen model's ladder: glance is the floor, measured is the
- * model's default or the middle rung, exhaustive is the ceiling, and thorough is the rung above
- * measured when that rung is not the ceiling. When no such interior rung exists, thorough
- * collapses to the nearer of measured and the ceiling; the two are equally near, and the one
- * above wins because thorough asks for more than the everyday setting. Nothing resolves outside
- * the ladder.
- */
 import { SIZING_TIERS, type RoleSizingOutcome, type SizingDomain, type SizingEffort, type SizingTier } from "./role-sizing";
 import { isOlderInFamily, modelFamily } from "./model-family";
 import { CODEX_REASONING_LEVELS } from "../reasoning-effort";
@@ -79,7 +42,6 @@ export function mapEffortToLevel(intent: SizingEffort, efforts: readonly string[
   }
 }
 
-/** Split items ranked weakest first across the tiers; fewer than three are anchored at the top. */
 function tierByRank<T>(ranked: readonly T[]): Map<T, SizingTier> {
   const top = SIZING_TIERS.length - 1;
   return new Map(ranked.map((item, rank) => [item, SIZING_TIERS[ranked.length < SIZING_TIERS.length
@@ -124,7 +86,6 @@ export function classifyRoleModelCandidates(
   });
 }
 
-/** Each recognized model's class tier, one lower while a newer major version of its family is on offer. */
 function tierByFamily(candidates: readonly RoleModelCandidate[]): Map<string, SizingTier> {
   const known = candidates.flatMap(({ model }) => {
     const family = modelFamily(model);
@@ -233,7 +194,6 @@ export interface RecommendationInput {
   readonly sizing: ReadonlyMap<string, RoleSizingOutcome>;
   readonly candidates: readonly RoleModelCandidate[];
   readonly mapping?: RoleTierMapping;
-  /** Each measured domain's scores, keyed by candidate model. */
   readonly measuredByDomain?: ReadonlyMap<SizingDomain, ReadonlyMap<string, number>>;
 }
 

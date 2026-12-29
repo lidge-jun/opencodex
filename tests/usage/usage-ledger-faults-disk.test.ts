@@ -5,7 +5,6 @@ import { CUT_OFF, ERROR, hook, layouts, real, scenarios, Stopped, World } from "
 
 const WINDOWS = process.platform === "win32";
 
-/** What happens around the one operation that removes bytes from usage.jsonl. */
 describe("a disk that fills up while late rows are moved", () => {
   /** Runs until the move is cut off and calls `at` before each operation of the repair. Returns those operations. */
   async function cutOff(world: World, at: (operation: string) => void): Promise<string[]> {
@@ -91,7 +90,6 @@ describe("a disk that fills up while late rows are moved", () => {
   });
 });
 
-/** The write that puts late rows behind whatever usage.jsonl ends with. */
 describe("late rows start on a line of their own", () => {
   const scenario = scenarios["compressing it and deleting the plain file, with rows after the last rename"]!;
   /** Runs to the end and calls one function before each write that moves late rows or repairs that, in turn. */

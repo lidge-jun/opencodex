@@ -116,12 +116,10 @@ describe("Kiro structured-output payload", () => {
     const { current, tools, names } = await payloadOf(parsed);
     // The structured tool REPLACES the completion tool: both would offer the model a prose exit.
     expect(names).toEqual([KIRO_STRUCTURED_OUTPUT_TOOL_NAME]);
-    // opus-5.5 keeps the measured additionalProperties, like a client tool on the same id.
     expect(tools[0].toolSpecification.inputSchema.json).toEqual(titleSchema);
     // The caller's original constraints are also restated verbatim in the prose contract.
     expect(current.content).toContain(`calling ${KIRO_STRUCTURED_OUTPUT_TOOL_NAME} exactly once`);
     expect(current.content).toContain(JSON.stringify(titleSchema));
-    // A tool-free turn gets no work-tool catalog nudge and no completion contract.
     expect(current.content).not.toContain("Tool contract:");
     expect(current.content).not.toContain(KIRO_COMPLETION_TOOL_NAME);
   });
@@ -172,7 +170,6 @@ describe("Kiro structured-output payload", () => {
     } as never));
     expect(narrow.tools[0].toolSpecification.inputSchema.json.properties.title)
       .toEqual({ type: "string", pattern: "^[a-z ]+$" });
-    // The caller's stripped `maxLength` still reaches the model through the prose restatement.
     expect(narrow.current.content).toContain(JSON.stringify(schema));
   });
 

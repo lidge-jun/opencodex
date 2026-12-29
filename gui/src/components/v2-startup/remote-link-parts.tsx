@@ -6,17 +6,11 @@ import { useT } from "../../i18n/shared";
 import { cn } from "@/lib/utils";
 import { IconTile } from "./primitives";
 
-/*
- * Presentation pieces of the v2 Remote Link page (React Bits `settings-form-3` for the switch
- * row and the role radios, `integrations-6` for the link rows, `app-dialog-4` for the steps).
- * They hold no link state: RemoteLink.tsx owns every request and transition.
- */
-
 const homeIcon = <HugeiconsIcon icon={Home01Icon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 const childIcon = <HugeiconsIcon icon={LaptopIcon} size={18} strokeWidth={1.8} aria-hidden="true" />;
 
 /** The one switch: Remote Link's own drawing (bridge.css paints it like every `.switch`). */
-export function LinkSwitch({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
+function LinkSwitch({ on, onToggle, disabled }: { on: boolean; onToggle: () => void; disabled?: boolean }) {
   const t = useT();
   return <button type="button" role="switch" className="remote-link-switch shrink-0" aria-checked={on} aria-label={t("link.switch")} onClick={onToggle} disabled={disabled} />;
 }
@@ -71,10 +65,10 @@ export function LinkIntro({ onTurnOn }: { onTurnOn: () => void }) {
           </div>
           {machine(childIcon, t("link.role.child"), t("link.role.childHint"))}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-4 text-[13px] leading-5 text-fg-muted">
-          <span className="min-w-0 flex-1">{t("link.setup.requirements")}</span>
+        <div className="flex flex-col items-start gap-2 border-t border-line pt-4 text-[13px] leading-5 text-fg-muted sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1">
+          <span className="min-w-0 sm:flex-1">{t("link.setup.requirements")}</span>
           <a href="https://opencodex.me/guides/remote-link/" target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-highlight hover:underline [&_svg]:size-3.5">
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-highlight hover:underline [&_svg]:size-3.5">
             {t("link.setup.guide")}<IconExternal aria-hidden="true" />
           </a>
         </div>

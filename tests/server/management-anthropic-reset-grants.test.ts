@@ -194,7 +194,6 @@ describe("POST /api/anthropic/reset-grants/consume", () => {
   });
 
   test("the dashboard's chosen grant is gated and claimed by its own id, not the first grant", async () => {
-    // The picker can send any listed grant; the server re-reads and gates that exact id.
     const SECOND = "spring-bonus-20261101";
     const second = { ...grantBlock().grants[0], id: SECOND, label: "Spring bonus", ends_at: "2026-10-01T16:00:00+00:00" };
     const up = upstream();

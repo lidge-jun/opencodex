@@ -1,11 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolveKiroCliExecutable } from "../../../src/oauth/kiro-credentials";
 
-/**
- * Forced/add-account Kiro login still shells out to the local CLI. After #710 fixed Windows
- * SQLite discovery, Windows installs can import tokens while PATH still lacks `kiro-cli`.
- * The pure executable resolver covers that layout without launching the real binary.
- */
 describe("kiro-cli executable resolution", () => {
   const WIN_HOME = "C:\\Users\\u";
 
@@ -122,7 +117,6 @@ describe("kiro-cli executable resolution", () => {
       ...base,
       exists: path => path === local || path === "C:\\Program Files\\Kiro-Cli\\kiro-cli.exe",
     })).toBe("C:\\Program Files\\Kiro-Cli\\kiro-cli.exe");
-    // Canonical kiro-cli.exe on PATH beats both.
     expect(resolveKiroCliExecutable({
       ...base,
       pathEntries: ["C:\\Tools"],

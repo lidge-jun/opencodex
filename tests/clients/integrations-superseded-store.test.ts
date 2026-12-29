@@ -149,7 +149,6 @@ describe("a client that moved its provider store", () => {
 
     const status = readIntegrationState(input());
 
-    // Both halves are true at once, and only the second one is new.
     expect(status.state).toBe("current");
     expect(status.supersededBy).toBe(storeFile);
     expect(status.supersededReason).toBe("owned-config-file");

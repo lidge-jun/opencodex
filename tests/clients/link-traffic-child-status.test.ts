@@ -108,7 +108,6 @@ test("no sidecar and no marker is a Home-initiated link that reads idle since it
   const headers = { "X-OpenCodex-API-Key": meta(html, "opencodex-session-token"), "X-OpenCodex-GUI-Origin": meta(html, "opencodex-session-origin") };
   const counted = await (await fetch(new URL("/api/link/status?traffic=1", server.url), { headers })).json() as { links: Array<Record<string, unknown>> };
   expect(counted.links[0]).toMatchObject({ direction: "hub-initiated", state: "idle", since: connection.connectedAt, reason: null });
-  // The row names the Home it reached, never the loopback URL the Child connects to.
   expect(counted.links[0]!.alias).toBe("unknown");
   expect(JSON.stringify(counted.links[0])).not.toContain(connection.serverUrl);
 });

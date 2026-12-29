@@ -462,7 +462,6 @@ for (const lane of ["native", "translated"] as const) describe(`${lane} Anthropi
       expect(failed).toBeDefined();
       expect(failed.response.error).toMatchObject({ type: "invalid_request_error", code: "invalid_request_error",
         message: "routed provider emitted undeclared client tool; only request-declared tools may be called (called tool: billing_tool)" });
-      // Only the refusal names the tool; no tool item reaches the client.
       expect(text.match(/billing_tool/g)).toHaveLength(2);
       expect(text).not.toContain("tool_billing_fixture");
     } else expect(text).toContain(kind === "text" ? "billing recovered" : "billing_tool");

@@ -37,26 +37,7 @@ export interface PinnedHttpRequestOptions {
 /** @deprecated Use {@link PinnedHttpRequestOptions}. */
 export type PinnedHttpGetOptions = PinnedHttpRequestOptions;
 
-/**
- * Undo the content-coding this transport has to undo itself, under the caller's byte ceiling.
- *
- * `maxBytes` keeps its existing meaning for the bytes that arrive on the socket, and gains the
- * same meaning for the bytes the caller ends up reading. Bounding only the coded side would let
- * a small compressed response expand past a ceiling the caller set precisely so it would not
- * have to hold an unbounded body in memory.
- *
- * A completed body is not torn down here. The response already ended, so there is nothing to
- * release, and destroying it would take a connection the agent is entitled to reuse. That
- * matches the identity path, which also only closes. Teardown belongs to the paths that end a
- * response early: a decode failure, an exceeded ceiling, and a caller that cancels.
- *
- * Only a decoder failure is renamed. A mid-body reset, a stalled response and an exceeded
- * socket-byte ceiling all reach this pipeline as "the stream failed", and calling any of them a
- * decode failure would tell the caller the peer sent unreadable bytes when the truth is that the
- * connection died. The source failure is recorded as it passes so the original error survives;
- * what is left after that is the decompressor's own, and that one is named because the caller's
- * alternative is a bare TypeError from a stream it never constructed.
- */
+/** Undo the content-coding this transport has to undo itself, under the caller's byte ceiling. */
 function decodedBody(
   source: ReadableStream<Uint8Array>,
   format: "gzip" | "deflate",
@@ -87,11 +68,6 @@ function decodedBody(
       return sourceReader.cancel(reason);
     },
   });
-  // `DecompressionStream` declares its writable side as `WritableStream<BufferSource>`, and
-  // TypeScript measures `WritableStream` as invariant in its chunk type, so the pair is not
-  // assignable to `ReadableWritablePair<Uint8Array, Uint8Array>` even though every chunk this
-  // body produces is a valid `BufferSource`. The conversion states that relationship and
-  // nothing else; it does not widen what is actually written.
   const decompressor = new DecompressionStream(format) as unknown as ReadableWritablePair<Uint8Array, Uint8Array>;
   const reader = attributed.pipeThrough(decompressor).getReader();
   let decoded = 0;

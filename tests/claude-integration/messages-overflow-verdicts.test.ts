@@ -15,6 +15,5 @@ for (const lane of ["passthrough", "count_tokens"] as const) for (const pair of 
   expect(a.bodyLength).toBe(b.bodyLength);
   expect(a.bodySha256).not.toBe(b.bodySha256);
   if (pair === "id") expect(golden.outcomes[key(left)]![9]).not.toBe(golden.outcomes[key(right)]![9]);
-  // The baseline proxy already decodes upstream UTF-8; compare its real returned bytes separately.
   else expect(golden.outcomes[key(left)]![9]).toBe(golden.outcomes[key(right)]![9]);
 });

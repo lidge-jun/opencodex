@@ -109,7 +109,6 @@ export function createAnthropicThinkingRecovery(
           const event = next.value;
           if (replaySafe && event.type === "error" && event.retryable !== false && !isReplayRefusalCode(event.code)
             && prepare(event.message, adapterName(), attempt, response)) {
-            // Close the rejected body before acquiring another dispatch/pacing slot.
             await iterator.return?.();
             source = retry();
             recovered = true;

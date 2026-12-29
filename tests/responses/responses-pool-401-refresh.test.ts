@@ -1390,7 +1390,6 @@ describe("ordinary pool 401 refresh and replay (#2887)", () => {
       },
     );
 
-    // The 400 is surfaced rather than paid for out of the other account.
     expect(response.status).toBe(400);
     expect(harness.sends).toEqual(["Bearer rejected-access", "Bearer refreshed-access"]);
   });
@@ -1424,7 +1423,6 @@ describe("ordinary pool 401 refresh and replay (#2887)", () => {
     );
 
     expect(response.status).toBe(403);
-    // The backup target is never sent to, and the account is charged exactly twice.
     expect(harness.sends).toEqual(["Bearer rejected-access", "Bearer refreshed-access"]);
     expect(harness.refreshes).toEqual(["refresh-grant"]);
   });
@@ -1477,7 +1475,6 @@ describe("ordinary pool 401 refresh and replay (#2887)", () => {
     // downstream fallback is unreachable here for a reason that has nothing to do with this fix.
     expect(dispatchSignals).toBe(0);
     expect(harness.sends.filter(send => send === "Bearer refreshed-access")).toEqual([]);
-    // The refresh did happen — this is the post-refresh replay being rejected, not an earlier stop.
     expect(harness.refreshes).toEqual(["refresh-grant"]);
     expect(response.status).toBe(429);
   });
@@ -1510,13 +1507,11 @@ describe("ordinary pool 401 refresh and replay (#2887)", () => {
       config(),
       { model: "", provider: "" } as RequestLogContext,
       {
-        // The single configured account stays entitled across both resolutions.
         resolveCodexModelEntitlements: async () => daybreakEntitlements([ACCOUNT_ID]),
       },
     );
 
     expect(response.status).toBe(200);
-    // Three sends, every one of them on the same account.
     expect(harness.sends).toEqual([
       "Bearer rejected-access",
       "Bearer refreshed-access",
@@ -1655,8 +1650,6 @@ describe("Codex account retries share the workflow send ceiling", () => {
         expect(records.filter(record => record.kind === "dispatch")).toHaveLength(expectedSends);
 
         if (expectedSends === 8) {
-          // The exception is consumed once across derived views. It cannot replenish itself
-          // or lend its expanded physical allowance to an ordinary alternate-account ladder.
           const sameTargetKey = `openai|${gatedModel}`;
           const derived = deriveRequestExecutionBudget(budget, budget.policy);
           const recovery = createBoundedSameTargetRecovery(budget, sameTargetKey, 7);

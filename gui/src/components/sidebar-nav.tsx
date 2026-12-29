@@ -1,11 +1,3 @@
-/**
- * The sidebar's rows, with a menu search beside the Everyday heading, keyboard shortcuts
- * for the rows people open most, and a Fine-tuning tier that stays folded until asked.
- *
- * Rows come from nav-groups.ts, one tier at a time; this file only decides how they are
- * shown. Search covers every page a row owns (Logs inside Usage & Logs, Startup inside
- * Home, Claude inside Route), so a page two clicks deep is one search away.
- */
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Page } from "../app-routing";

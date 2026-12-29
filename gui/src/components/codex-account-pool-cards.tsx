@@ -80,12 +80,6 @@ export function CodexAccountPoolCards({
   autoSwitchDisabled: boolean;
   /** In-flight manual switch, which writes the same pin an order write clears. */
   switchingId: string | null;
-  /**
-   * The account an operator pinned by hand, which is not always the selected one: under
-   * round-robin and fill-first the pin caps selection at its own tier while the cursor
-   * moves inside that tier. Marking the pinned card rather than the selected one keeps the
-   * badge on the account the operator actually chose.
-   */
   pinnedId?: string | null;
   /** Opens the release confirm for the pinned card: selecting the badge again unpins. */
   onUnpin: (account: CodexAccountEntry) => void;
@@ -189,11 +183,6 @@ export function CodexAccountPoolCards({
               </button>
             </>}
             more={
-              /*
-                Rarely used settings fold into a labelled disclosure (aria-expanded from the
-                native details; controls revealed inline, DOM tab order — not a menu role).
-                Switch/pause/reauth stay on the row: those are the daily decisions.
-              */
               <AccountMore
                 label={`${t("codexAuth.moreActions")} — ${a.email}`}
                 title={t("codexAuth.moreActions")}
@@ -205,11 +194,6 @@ export function CodexAccountPoolCards({
                     <AccountPriorityControl
                       value={a.priority}
                       selectId={`codex-account-priority-${a.id}`}
-                      // Every row, not just the one being written: the controller serializes order
-                      // writes behind one mutation ref, so a second row's pick would come back "busy"
-                      // and be dropped with no toast. Same global lock the pause button uses.
-                      // A pending switch counts too — it writes the same pin this clears, so the
-                      // controller refuses to overlap them, and that refusal is equally silent.
                       disabled={priorityUpdatingId !== null || switchingId !== null}
                       onChange={(priority) => onPriorityChange(a, priority)}
                     />
@@ -288,8 +272,6 @@ export function CodexAccountPoolCards({
                 <QuotaBars
                   quota={a.quota}
                   plan={a.plan}
-                  threshold={a.autoSwitchThresholdOverride ?? threshold}
-                  displayMode="remaining"
                   t={t}
                   pending={a.quota == null && (loading || !showCredits)}
                   afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={a.credits} t={t} locale={locale} /> : undefined}

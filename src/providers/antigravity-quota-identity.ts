@@ -7,12 +7,7 @@ const ARGON_TOKEN = /(?:^|[^a-z0-9])argon(?:[^a-z0-9]|$)/i;
 /** Argon has an independent quota pool, including its native effort-suffixed identities. */
 export function isAntigravityArgonIdentity(identity: string): boolean { return ARGON_TOKEN.test(identity); }
 
-/**
- * The OAuth store key whose account both inference and the quota probe resolve. Inference reads
- * `store[route.providerName]` and refreshes through the OAuth definition registered under that same
- * name, and `ocx login` only accepts registered names, so a renamed provider row never authenticates
- * as this account. Evidence is bound to this key alone; a renamed row reads unknown.
- */
+/** The OAuth store key whose account both inference and the quota probe resolve. */
 export const ANTIGRAVITY_OAUTH_STORE_KEY = "google-antigravity";
 
 /** Accounting and inference must refer to the same OAuth store entry and the supported Antigravity destination. */

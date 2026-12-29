@@ -64,7 +64,7 @@ const SQL_KEYWORDS = new Set([
 
 const BOOLEANS = new Set(["true", "false", "null", "undefined", "NaN", "Infinity", "True", "False", "None", "nil"]);
 
-export function normalizeHighlightLang(lang?: string): string | undefined {
+function normalizeHighlightLang(lang?: string): string | undefined {
   if (!lang) return undefined;
   const cleaned = lang.trim().toLowerCase().split(/[\s,{]/)[0] ?? "";
   return cleaned || undefined;

@@ -243,8 +243,6 @@ describe("the inbound scope survives the handleResponses replay", () => {
   });
 
   test("a Codex WebSocket turn keeps real streaming upstream", async () => {
-    // The #875 bounded-JSON force is retired for deepseek: the documented terminal
-    // (response.completed, no [DONE]) closes the stream, so WS turns stream live.
     const request = await drive("responses", "websocket");
     expect(request.url).toBe("https://api.deepseek.com/responses");
     expect(request.body.stream).toBe(true);
@@ -430,8 +428,6 @@ describe("the inbound scope survives the handleResponses replay", () => {
         { inboundTransport: "websocket" },
       );
       await followup.text();
-      // The relayed turn carried no reasoning item, so the strict wire gets the fixed placeholder
-      // ahead of the call (#7298), exactly as the Chat wire injects `reasoning_content: " "`.
       expect(requestBodies[1]?.input).toEqual([
         { type: "reasoning", summary: [], content: [{ type: "reasoning_text", text: " " }] },
         { type: "function_call", call_id: "call_ws", name: "probe", arguments: "{\"text\":\"OK\"}" },
@@ -489,7 +485,6 @@ describe("the inbound scope survives the handleResponses replay", () => {
       "response.completed",
     ]);
     expect(text).toContain("data: [DONE]");
-    // The function-call item survives with id/call_id byte-identical.
     expect(text).toContain('"fc_1"');
     expect(text).toContain('"call_1"');
   });
@@ -614,12 +609,6 @@ describe("the inbound scope survives the handleResponses replay", () => {
 
 });
 
-/**
- * Bounded-JSON reliability mechanism (#875) — deepseek no longer opts in, so these
- * tests keep the mechanism reachable through a synthetic registry entry. The knob
- * is deliberately retained as a one-line rollback for public-beta upstreams; if it
- * ever loses all users AND this fixture, delete the mechanism itself.
- */
 describe("the bounded-JSON mechanism stays alive behind a synthetic registry entry", () => {
   const originalFetch = globalThis.fetch;
   const FIXTURE_ID = "bounded-json-fixture";
@@ -779,12 +768,6 @@ describe("the bounded-JSON mechanism stays alive behind a synthetic registry ent
   });
 });
 
-/**
- * DeepSeek documents "the API is stateless: responses and conversations are not
- * stored on the server", so parameters that reference server-held state can never be
- * honoured. Multi-turn context still works because the proxy expands
- * previous_response_id into a full input replay before the adapter runs.
- */
 describe("stateless Responses upstreams get no stateful parameters", () => {
   function buildBody(provider: OcxProviderConfig, rawBody: Record<string, unknown>): Record<string, unknown> {
     const built = createResponsesPassthroughAdapter(provider).buildRequest({
@@ -999,7 +982,6 @@ describe("stateless Responses upstreams get no stateful parameters", () => {
     expect(body.input).toContainEqual(injected);
     expect(body.input).toContainEqual(tail);
     expect(body.input.some(item => item.type === "function_call_output")).toBe(true);
-    // The orphan output must not be forwarded raw; it is flattened into a user message.
     expect(body.input.some(item => item.type === "function_call_output" && item.call_id === "call_orphan")).toBe(false);
   });
 

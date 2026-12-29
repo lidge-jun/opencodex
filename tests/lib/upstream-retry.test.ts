@@ -50,7 +50,6 @@ describe("isConnectionResetError", () => {
     const epipe = new Error("write failed");
     (epipe as Error & { code: string }).code = "EPIPE";
     expect(isConnectionResetError(epipe)).toBe(true);
-    // Message-only match (no code property).
     expect(isConnectionResetError(new Error("The socket connection was closed unexpectedly."))).toBe(true);
     expect(isConnectionResetError(new Error("read: connection reset by peer"))).toBe(true);
     expect(isConnectionResetError(new Error("The connection was closed."))).toBe(true);
@@ -80,7 +79,6 @@ describe("sleepWithHeartbeats", () => {
     for await (const event of sleepWithHeartbeats(3, undefined, 0)) {
       events.push(event.type);
     }
-    // 3ms of wait with a clamped 1ms step -> exactly 3 beats, then termination (no spin).
     expect(events).toHaveLength(3);
   });
 
@@ -227,7 +225,6 @@ describe("fetchWithResetRetry", () => {
   test("does not retry when the signal aborts during the failing attempt", async () => {
     const ac = new AbortController();
     const doFetch = async (): Promise<Response> => {
-      // Simulate a client disconnect racing the reset: signal is aborted by the time we reject.
       ac.abort(new DOMException("client closed", "AbortError"));
       throw bunResetError();
     };
@@ -890,8 +887,6 @@ describe("operator-granted replacement of an ambiguous reset", () => {
     expect(mock.calls).toHaveLength(2);
   });
 
-  // 429 and 529 are the cases the gateway-only transient set let through: the client retry table
-  // and the proxy's own quota rotation both resend them. 401 and 402 are proxy recovery triggers.
   test.each([307, 308, 401, 402, 408, 409, 413, 429, 500, 501, 503, 507, 529])(
     "a %d answer to a spent replacement settles as the refusal and releases its body",
     async (status) => {
@@ -971,7 +966,6 @@ describe("operator-granted replacement of an ambiguous reset", () => {
     });
     expect(await response.text()).toBe("ok");
     expect(mock.calls).toHaveLength(3);
-    // One report, from the one layer that owns the budget: three sends, counted once each.
     expect(reports).toEqual([3]);
   });
 });

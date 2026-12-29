@@ -191,8 +191,6 @@ describe("web-search sidecar 429 replays", () => {
   });
 
   test("reset recovery and 429 replays share one three-send budget", async () => {
-    // Each quota leg used to open its own three-send reset allowance, so resets in front of every
-    // 429 could reach nine paid requests. The script repeats reset, reset, 429 indefinitely.
     let calls = 0;
     const recorded: Array<number | string> = [];
     const outcome = await searchWith(async () => {

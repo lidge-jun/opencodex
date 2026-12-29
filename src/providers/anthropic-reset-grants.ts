@@ -1,18 +1,8 @@
 /**
- * Anthropic usage-limit reset grants (upstream program `cedar_ember`).
- *
- * Claude Pro/Max/Team subscriptions can carry a one-time grant that clears the
- * 5-hour and weekly usage windows. The contract here mirrors the Claude Code CLI
- * (2.1.278) byte for byte where it matters:
- *
- * - read:   GET  /api/oauth/usage?cedar_ember=1&skip_spend=1  (block `cedar_ember`)
- * - org:    GET  /api/oauth/profile                           (`organization.uuid`)
- * - redeem: POST /api/organizations/{org}/reset_rate_limits
- *           body {program:"cedar_ember", grant_id, request_id}
- *
- * Parsing is fail-closed: a malformed block is an error, never "zero grants",
- * because the dashboard spends from what this module returns. Nothing here logs,
- * and no upstream body, token, or organization id leaves through an error message.
+ * Anthropic usage-limit reset grants (upstream program `cedar_ember`). Claude Pro/Max/Team
+ * subscriptions can carry a one-time grant that clears the 5-hour and weekly usage windows. Parsing
+ * is fail-closed: a malformed block is an error, never "zero grants", because the dashboard spends
+ * from what this module returns.
  */
 import { CLAUDE_CLI_USER_AGENT } from "./claude-cli-identity";
 
@@ -157,10 +147,7 @@ function parseGrant(value: unknown): AnthropicResetGrant | null {
   };
 }
 
-/**
- * Parses the `cedar_ember` block. Returns null for a missing or malformed block;
- * one malformed grant, a duplicate id, or a bad timestamp rejects the whole block.
- */
+/** Parses the `cedar_ember` block. */
 export function parseAnthropicResetGrantStatus(block: unknown): AnthropicResetGrantStatus | null {
   if (!isRecord(block) || typeof block.eligible !== "boolean") return null;
   const rawGrants = block.grants ?? [];
@@ -281,10 +268,9 @@ export interface AnthropicResetClaimAnswer {
 }
 
 /**
- * Files one claim. Resolves only with a terminal answer; throws
- * {@link AnthropicResetGrantUnknownOutcome} whenever the claim may have run
- * upstream without an answer we can read (transport error, timeout, 5xx,
- * unreadable body). Validation failures throw before anything is sent.
+ * Files one claim. Resolves only with a terminal answer; throws {@link
+ * AnthropicResetGrantUnknownOutcome} whenever the claim may have run upstream without an answer we
+ * can read (transport error, timeout, 5xx, unreadable body).
  */
 export async function claimAnthropicResetGrant(options: AnthropicResetClaimOptions): Promise<AnthropicResetClaimAnswer> {
   if (!ORGANIZATION_UUID_RE.test(options.organizationUuid)

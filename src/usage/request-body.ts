@@ -1,11 +1,4 @@
-/**
- * The request body as the proxy received it (#3023): its bytes on the wire, its Content-Encoding and
- * the bytes it decoded to. Carried on request-log rows and usage.jsonl as `requestBody` so a reader
- * can see what a client actually sent, for example a Remote Link Child's bytes per input token.
- * Only bodies the shared JSON reader decoded completely are recorded, so the encoding is one of the
- * codings it accepts. A row written before this field existed has none; a malformed value is dropped
- * on read rather than guessed.
- */
+/** The request body as the proxy received it: its bytes on the wire, its Content-Encoding and the bytes it decoded to. */
 export type RequestBodyEncoding = "identity" | "zstd" | "gzip" | "deflate";
 
 export interface RequestBodyFacts {

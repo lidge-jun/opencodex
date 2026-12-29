@@ -1,16 +1,3 @@
-/**
- * Remembers combo writes whose outcome is not known, per proxy address.
- *
- * A marker goes to localStorage before a write is sent. A store that refuses the marker therefore stops
- * the write, and a store that fails later cannot lose its outcome. The marker starts with "2:" while the
- * write is open and with "1:" once its outcome is unknown. Another tab, or this one after a reload, reads
- * both as unresolved. A write with a known outcome takes its marker away again. The state of this window
- * is kept in memory, so it outlives the page component and any failing store.
- *
- * Another tab may see a marker late. Where the browser has Web Locks, a window therefore also holds one while it
- * writes, and a tab that cannot get it does not write. Without them, as on a page served over plain HTTP from another
- * machine, the marker alone keeps the tabs apart.
- */
 import { createBoundedFetch } from "./bounded-fetch";
 
 type WriteState = {
@@ -35,11 +22,6 @@ export type ComboWriteGuard = <T>(send: (signal: AbortSignal) => Promise<T>) => 
 export type ComboWriteSender = (path: string, init: RequestInit) => Promise<Response>;
 type StoreName = "localStorage" | "sessionStorage";
 
-/**
- * A closed or reloaded page never takes its marker away, so a verified reload may clear one that is older than
- * this. A younger one stays even for the page that wrote it, because its outcome may still become known.
- * A page gives its request up earlier than that. The proxy refuses one that arrives after the verified reload.
- */
 const OPEN_WRITE_MS = 60_000;
 const WRITE_DEADLINE_MS = 45_000;
 const CHANNEL = "ocx.combos.unknown.v1";
@@ -218,10 +200,6 @@ function openElsewhere(state: WriteState, key: string): boolean {
     && Date.now() - Number(marker.split(":")[1]) < OPEN_WRITE_MS;
 }
 
-/**
- * Call after a verified reload. False means that this tab stays blocked, because the write of another page
- * may still be open, or because an open write of this one cannot be recorded. A tab without an unresolved write leaves every marker alone.
- */
 export function resolveComboWrites(key: string): boolean {
   const state = stateFor(key);
   if (!state.unresolved) return true;
@@ -242,10 +220,6 @@ export function resolveComboWrites(key: string): boolean {
   return true;
 }
 
-/**
- * Report an unknown outcome in another tab, or in an earlier page of this one. "onReleased" follows when
- * this tab only waited for another tab's write and that tab knows its outcome, at once or after a verified reload.
- */
 export function watchComboWrites(key: string, onUnresolved: () => void, onReleased: () => void): () => void {
   const state = stateFor(key);
   const report = () => {

@@ -16,10 +16,6 @@ import { withTestTranslatorBudget } from "../helpers/translator-budget";
 // Both are wrong for the same reason, so they are asserted together.
 const NON_RECORD_PAYLOADS = ["null", "42", '"text"', "true", "[]"] as const;
 
-// The syntactically-invalid control. It was already handled correctly before this fix; every
-// assertion below is written as parity against it so the test states the actual requirement —
-// a valid-JSON non-record frame is treated exactly like an unparseable one — rather than
-// re-encoding each adapter's terminal message and drifting when those messages change.
 const INVALID_JSON_PAYLOAD = "{not json}";
 
 // A token distinctive enough that finding it anywhere in a log line proves the frame's content
@@ -49,9 +45,6 @@ function chatText(events: AdapterEvent[]): string {
   return events.flatMap(event => (event.type === "text_delta" ? [event.text] : [])).join("");
 }
 
-// The reporter's captured stream from issue #1219, with the middle frame substituted. The point
-// of the shape is that the frame under test sits BETWEEN content deltas and the terminal frames,
-// so a parser that stops on it throws away an answer that has already fully arrived.
 function healthyChatStream(midFrame: string): Response {
   return new Response([
     'data: {"choices":[{"delta":{"content":"P"},"finish_reason":null,"index":0}],"usage":null}\n\n',
@@ -94,10 +87,6 @@ const anthropicProvider = {
 
 describe("SSE data frames that parse to a non-record", () => {
   describe("openai-chat adapter", () => {
-    // The shape the reporter actually captured (issue #1219): `data: null` is a benign padding
-    // frame BETWEEN content deltas, with the finish chunk and [DONE] arriving right after it.
-    // Terminating here discarded a completed answer — they measured the full text arriving and
-    // the turn failing anyway. Skipping is what makes the reported provider work.
     test.each(NON_RECORD_PAYLOADS)("a mid-stream `data: %s` is skipped and the turn completes", async payload => {
       const events = await collect(createOpenAIChatAdapter(openAIChatProvider).parseStream(healthyChatStream(payload)));
 
@@ -211,7 +200,6 @@ describe("SSE data frames that parse to a non-record", () => {
       try {
         await parseSidecarSSE(sse(payload));
 
-        // The warning has to actually fire, or the marker assertion below passes vacuously.
         expect(warn).toHaveBeenCalled();
         const logged = warn.mock.calls.flat().map(String).join("\n");
         expect(logged).not.toContain(MARKER);

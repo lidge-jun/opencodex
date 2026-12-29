@@ -169,7 +169,6 @@ describe("a failure and a success that cross", () => {
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
     expect(isAccountNeedsReauth("a")).toBe(false);
   };
-  /** The grant may be tried once more, and the account is served meanwhile. */
   const expectServed = async (accessToken: string) => {
     expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
     expect(await getValidCodexToken("a")).toMatchObject({ accessToken });
@@ -206,7 +205,6 @@ describe("a failure and a success that cross", () => {
     } finally { releaseSpendHome(); }
   });
 
-  /** An error response whose body ends only when the test says so. */
   const stalledBody = (body: unknown, status: number) => {
     let end = () => {};
     const stream = new ReadableStream<Uint8Array>({ start(controller) {
@@ -290,7 +288,6 @@ describe("a failure and a success that cross", () => {
       markCodexAccountValidated("a", Date.now(), record("a").generation);
       for (const id of ["a", "b"]) expect(record(id).refreshGrantFailedFingerprint).toBeUndefined();
       expect(record("a").lastCodexValidationStatus).toBe("ok");
-      // The other account has proved nothing.
       expect(record("b")).toMatchObject({ lastCodexValidationTerminal: true, lastCodexValidationCode: "account_deactivated" });
       if (again === "granted") expect((await getValidCodexToken("a")).accessToken).toBe("bearer-y");
       else {
@@ -403,7 +400,6 @@ describe("a failure and a success that cross", () => {
       write.mockRestore();
       prove();
       await failure(getValidCodexToken("a"));
-      // The refusal itself could not be stored either, so its recovery record stays and stops the grant for good.
       expect(sent).toHaveLength(1);
     } finally { write.mockRestore(); errors.mockRestore(); }
   });
@@ -483,7 +479,6 @@ describe("a failure and a success that cross", () => {
     await expectServed("bearer-x");
     await unwritable(() => { noteCodexBearerRejected("a", 1); });
     expect(await failure(getValidCodexToken("a"))).toBeInstanceOf(Error);
-    // The next write of any kind saves what is known.
     seed("b", { access: "bearer-b", grant: "grant-b" });
     expect(record("a").sameBearer401State).toMatchObject({ count: 0, rejected: expect.any(String) });
   });

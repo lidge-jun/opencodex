@@ -1,7 +1,3 @@
-/**
- * The shared media data-URL decoder: one accepted form, every other form refused, and the
- * one-pass validation agreeing exactly with a strict decode (decode, re-encode, compare).
- */
 import { describe, expect, test } from "bun:test";
 import { decodeMediaDataUrl, parseMediaDataUrl } from "../../src/lib/media-data-url";
 
@@ -68,8 +64,6 @@ describe("refused forms", () => {
 
 describe("size cap, applied from the payload length before any scan", () => {
   test("every refused data URL with a payload still reports a conservative size bound", () => {
-    // Translated routes refuse these, but native Responses passthrough forwards them, so input
-    // admission needs a size for each one (review round 8).
     expect(parseMediaDataUrl(`data:video/mp4;base64,${"A".repeat(4003)}`).decodedBytes).toBe(3002);
     expect(parseMediaDataUrl(`data:video/mp4;base64,${"%".repeat(4000)}`).decodedBytes).toBe(3000);
     expect(parseMediaDataUrl(`data:video/mp4,${"é".repeat(1000)}`).decodedBytes).toBe(2000);
@@ -128,7 +122,6 @@ describe("property: the one-pass check is the strict decode", () => {
       if (parsed.ok) accepted++;
       else refused++;
     }
-    // Both branches were exercised.
     expect(accepted).toBeGreaterThan(50);
     expect(refused).toBeGreaterThan(50);
   });

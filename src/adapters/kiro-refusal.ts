@@ -13,10 +13,7 @@ const SUSPENSION_WORDS = [
   "locked your account", "locked it as a",
 ] as const;
 
-/**
- * Classify a Kiro HTTP error for account rotation and quota or suspension evidence.
- * Reads bounded, top-level JSON fields; unrecognized 429 bodies retain rate recovery.
- */
+/** Classify a Kiro HTTP error for account rotation and quota or suspension evidence. */
 export function classifyKiroRefusal(status: number, bodyText: string): KiroRefusal {
   if (Buffer.byteLength(bodyText, "utf8") > BOUNDED_BODY_MAX_BYTES)
     return { kind: status === 429 ? "rate" : "other" };
@@ -33,9 +30,7 @@ export function classifyKiroRefusal(status: number, bodyText: string): KiroRefus
     && (reason === "MONTHLY_REQUEST_COUNT" || reason === "OVERAGE_REQUEST_LIMIT_EXCEEDED"))
     return { kind: "monthly_quota" };
   // A 400 whose own validator calls the body improperly formed is not proof that the request is
-  // impossible: Kiro answers this shape when the identity a request was routed under cannot serve
-  // it. Treating it as `other` leaves the account selected and the same 400 reaches the client.
-  // Both vendor tokens are required, so a bad payload or a caller echoing one token stays terminal.
+  // impossible: Kiro answers this shape when the identity a request was routed under cannot serve it.
   if (status === 400 && typeof message === "string" && IMPROPER_REQUEST_WORD.test(message)
     && (reason === VALIDATION_EXCEPTION || message.includes(VALIDATION_EXCEPTION)))
     return { kind: "profile" };
@@ -49,14 +44,7 @@ export function classifyKiroRefusal(status: number, bodyText: string): KiroRefus
 /** The adapter's own prefix for a normalized 400 (`normalizedKiroErrorMessage` in kiro-errors.ts). */
 const KIRO_INVALID_REQUEST_PREFIX = "Kiro invalid request: ";
 
-/**
- * The same verdict at the combo layer. There the text is either the adapter's normalized message
- * ("Kiro invalid request: ValidationException: Improperly formed request", what a combo child's
- * failure carries) or a raw JSON body, each possibly behind the "Provider error 400: " frame.
- * JSON goes through the parsed `reason`/`message` rules of `classifyKiroRefusal` (tokens in
- * unrelated fields never count); prose counts only behind the adapter's own prefix. Callers must
- * also know the failed target is a Kiro adapter.
- */
+/** The same verdict at the combo layer. */
 export function isKiroAccountProfileRefusal(status: number, bodyText: string): boolean {
   if (status !== 400 || Buffer.byteLength(bodyText, "utf8") > BOUNDED_BODY_MAX_BYTES) return false;
   const text = bodyText.replace(/^Provider error \d{3}: /, "");

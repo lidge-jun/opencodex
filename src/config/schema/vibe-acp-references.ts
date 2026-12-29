@@ -1,8 +1,3 @@
-/**
- * Vibe owns sign-in. Only a provider row with a saved interactive-only restriction
- * excludes unattended selectors. Process and installation overrides apply at admission
- * so they never delete a saved selector during configuration load.
- */
 import {
   agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
   type AgyAcpConfigIssue, type ConfigLike,
@@ -49,12 +44,10 @@ export function vibeAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssu
   return issues;
 }
 
-/** Selectors that would send an unattended helper or subagent to Vibe. */
 export function vibeAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return localAcpUnattendedTargetIssues(config, restrictedVibe, LABEL);
 }
 
-/** Every Vibe rule; empty when no Vibe provider is configured. */
 export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const acp = new Set(vibeProviders(config).filter(([name, row]) => restrictedVibe(name, row)).map(([name]) => name));
   return vibeAcpProviderFieldIssues(config).concat(localAcpComboIssues(config, acp, LABEL), vibeAcpUnattendedTargetIssues(config));

@@ -140,7 +140,8 @@ process snapshots must agree. The target runtime PID, `ocx.pid`, and the PID in
 The attestation secret is never included in supervision evidence. On Windows, `ocx.pid` and `runtime-port.json` must both name the runtime PID; its direct parent must be a live `opencodex-desktop.exe`; both images must have drive-qualified paths, with the runtime matching the Desktop image's sibling `ocx.exe` case-insensitively; parent and child must share a session; and the parent must have been created strictly before the child.
 Two snapshots must agree. Each acquisition is one bounded PowerShell `Win32_Process`
 read of the runtime row and its parent's row, emitted as JSON. Both snapshots share a
-six-second scheduling budget. Before each acquisition, the caller requires at least
+six-second scheduling budget, shortened if the caller supplies an earlier deadline.
+Before each acquisition, the caller requires at least
 250 ms remaining and assigns the PowerShell subprocess a timeout of at most three
 seconds. Synchronous system-directory resolution occurs before that subprocess starts
 and has no separate timeout, so these are not hard wall-clock bounds for the complete

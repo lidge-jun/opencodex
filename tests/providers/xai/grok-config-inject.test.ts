@@ -137,7 +137,6 @@ describe("Grok config injection", () => {
     expect(content).toContain("[model.ocx-quoted-2]");
     expect(content).toContain("[model.ocx-spaced-2]");
     expect(content).toContain("[model.ocx-single-2]");
-    // Exactly one bare-form [model.ocx-quoted] must NOT exist (only the user's quoted header).
     expect(content).not.toContain("[model.ocx-quoted]");
     // The whole file must stay valid TOML (no duplicate table definitions).
     expect(() => Bun.TOML.parse(content)).not.toThrow();

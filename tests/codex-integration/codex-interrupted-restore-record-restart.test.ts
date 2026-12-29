@@ -298,7 +298,6 @@ test("a restore under another provider leaves a later interrupted one reported",
   dieInRestore("before config");
   run(`require("./src/codex/restore-record").closeInterruptedCodexRestore(${JSON.stringify(found)}); print({});`);
   expect(reason()).toContain("before config.toml was written");
-  // Control: the one it found is closed.
   run('const store = require("./src/codex/restore-record"); store.closeInterruptedCodexRestore(store.interruptedCodexRestoreId()); print({});');
   expect(reason()).toBeNull();
 });

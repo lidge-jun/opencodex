@@ -34,10 +34,6 @@ export const WINDOWS_STOP_CAPS = {
   inheritedReceiptProbe: 3_000,
   partBHoldFloor: 6_000,
   partBWindowCeiling: 12_000,
-  /**
-   * A port sample may start at the very end of the window (the hold is measured between
-   * sample starts), so the closing sample can run this long past it. 030 did not count it.
-   */
   partBClosingSample: 500,
   partBFinalEnumeration: 5_000,
   reserve: 3_000,
@@ -49,14 +45,8 @@ export const DEFAULT_WINSW_STOP_TIMEOUT_MS = 20_000;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** Deadline of a caller that passes none (a terminal, a script, an older Desktop). */
 export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
-/**
- * Deadline of the stop a package update runs before it replaces files, when that stop is given
- * neither --deadline-ms nor OCX_STOP_DEADLINE_MS (#9270). The registered-scheduler worst case is
- * 53.5 s plus 3 s per distinct inherited endpoint, so the 60 s default refused a host with three
- * of them before it changed anything. 75 s holds three with margin and matches the Desktop drain
- * budget; the dashboard worker's update timeout counts it in full ahead of the install (#9273), so
- * package replacement keeps the time it had.
- */
+// Deadline of the stop a package update runs before it replaces files, when that stop is given
+// neither --deadline-ms nor OCX_STOP_DEADLINE_MS.
 export const WINDOWS_UPDATE_STOP_DEADLINE_MS = 75_000;
 
 export interface WindowsStopBudgetInput {
@@ -103,10 +93,6 @@ export function windowsPartAWorstCaseMs(input: Pick<WindowsStopBudgetInput, "man
   return ms;
 }
 
-/**
- * Part B's sampling window: min(12 s, remaining - closing sample - final enumeration -
- * reserve), floor 6 s.
- */
 export function windowsPartBWindowMs(remainingMs: number, reserveMs: number = C.reserve): number {
   const room = remainingMs - C.partBClosingSample - C.partBFinalEnumeration - reserveMs;
   return Math.max(C.partBHoldFloor, Math.min(C.partBWindowCeiling, room));

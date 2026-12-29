@@ -173,7 +173,6 @@ describe("store / restore", () => {
 
     expect(config.providers.relay!.apiKey).toBe("keychain:other");
     expect(readFileSync(join(testDir, "config.json"), "utf8")).not.toContain(POOL_SECRET);
-    // The real owner's secret is still in the keychain and still resolves for that provider.
     expect(store.size).toBe(1);
     expect(resolveProviderApiKey(config.providers.other!.apiKey)).toBe(POOL_SECRET);
   });

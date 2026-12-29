@@ -69,7 +69,6 @@ afterEach(async () => {
 
 describe("weekly window rollover", () => {
   test("a credits-only observation after the weekly reset drops the stale percentage", () => {
-    // Previous window: 98% used, reset already in the past.
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(-3600) });
     expect(getAccountQuota(ACCOUNT)?.weeklyPercent).toBe(98);
 
@@ -85,7 +84,6 @@ describe("weekly window rollover", () => {
   test("a still-live weekly window keeps carrying its percentage forward", () => {
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(3600) });
 
-    // Same window, credits-only refresh: the known reading is still valid evidence.
     setAccountQuotaFromParsed(ACCOUNT, creditsOnly);
 
     expect(getAccountQuota(ACCOUNT)?.weeklyPercent).toBe(98);
@@ -151,7 +149,6 @@ describe("weekly window rollover", () => {
   });
 
   test("a credits-only refresh retains an expired policy reading for recheck", () => {
-    // A credits-only refresh cannot replace the retained usage tuple.
     observePolicy({ weeklyPercent: 99, weeklyResetAt: secondsFromNow(-3600) });
     observePolicy(creditsOnly);
     expect(getMainPolicyQuota()?.weeklyPercent).toBe(99);
@@ -187,7 +184,6 @@ describe("weekly window rollover", () => {
  */
 describe("redeemed reset ticket", () => {
   test("a redeemed ticket retires the pre-redemption percentage", () => {
-    // One ticket available, window still live, 98% used.
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(7200), resetCredits: 1 });
 
     // The user redeems it elsewhere. The next observation may carry only credits plus the new
@@ -200,7 +196,6 @@ describe("redeemed reset ticket", () => {
   });
 
   test("a granted ticket says nothing about usage and keeps the reading", () => {
-    // Upstream periodically tops tickets up. That is not evidence the window emptied.
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(7200), resetCredits: 0 });
 
     setAccountQuotaFromParsed(ACCOUNT, { ...creditsOnly, resetCredits: 1 });
@@ -216,7 +211,6 @@ describe("redeemed reset ticket", () => {
   });
 
   test("a missing ticket count is not a redemption", () => {
-    // Absent evidence must never be read as "spent" — that would erase live readings.
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(7200), resetCredits: 1 });
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 97, weeklyResetAt: secondsFromNow(7200) });
 
@@ -224,12 +218,6 @@ describe("redeemed reset ticket", () => {
   });
 });
 
-/**
- * The WHAM (`/backend-api/wham/usage`) write path pre-seeds from the existing snapshot and only
- * overwrites when the caller supplies a value. It has the same hazard as the header path, and had
- * the same missing guard, so an expired weekly reading could survive there even after the merge
- * path was fixed.
- */
 describe("wham usage path", () => {
   test("a credits-only WHAM update cannot resurrect an expired weekly reading", () => {
     setAccountQuotaFromParsed(ACCOUNT, { weeklyPercent: 98, weeklyResetAt: secondsFromNow(-3600) });

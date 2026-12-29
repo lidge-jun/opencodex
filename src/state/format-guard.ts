@@ -1,13 +1,3 @@
-/**
- * Refusal of stores written in a data format this build does not know.
- *
- * An older build that reads a newer store as empty replaces it on its next save. A store owner
- * therefore compares the version on disk with its row in `formats.ts` before it uses the content and
- * before it replaces the file, and stops with `StateStoreForwardFormatError` without writing.
- *
- * Only the version in the store decides. `state-manifest.json` is not consulted: it can be missing,
- * stale or restored on its own, and the file it describes is what a save would destroy.
- */
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { STATE_STORE_FORMATS, type StateStoreFormat } from "./formats";
 
@@ -35,11 +25,6 @@ export function assertStoreFormatSupported(id: string, found: unknown): void {
 const LEADING_BYTES = 4096;
 const LEADING_MEMBER = /\s*"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)\s*([,}]|$)/y;
 
-/**
- * Check the plain members a JSON store starts with, up to its first object or array. This needs no
- * valid JSON behind them, so a newer file that is cut short or line-delimited is still recognised.
- * Answers whether the version was among them.
- */
 export function assertLeadingJsonSupported(id: string, text: string, field = "version"): boolean {
   const start = /^\uFEFF?\s*\{/.exec(text);
   if (!start) return false;
@@ -98,7 +83,6 @@ function accept(path: string, state: string): void {
   accepted.set(path, state);
 }
 
-/** Run a check that reads a whole file only when the file changed since it last passed. Missing files pass. */
 export function checkOncePerFileState(path: string, check: (size: bigint) => void): void {
   const file = fileState(path);
   if (!file || accepted.get(path) === file.state) return;
@@ -106,10 +90,6 @@ export function checkOncePerFileState(path: string, check: (size: bigint) => voi
   accept(path, file.state);
 }
 
-/**
- * Read a store file. Calling `accept` after its content was checked saves the next check a full read;
- * it has no effect when the path was replaced while it was read.
- */
 export function readStoreFile(path: string): { bytes: Buffer; accept: () => void } {
   const before = fileState(path);
   const bytes = readFileSync(path);
@@ -117,10 +97,6 @@ export function readStoreFile(path: string): { bytes: Buffer; accept: () => void
   return { bytes, accept: () => { if (before && before.state === after?.state) accept(path, before.state); } };
 }
 
-/**
- * After a save: record the file as supported if the path still holds exactly what was written.
- * `replaced` is the file the save replaced behind a link, recorded too if the path still leads to it.
- */
 export function noteWrittenStoreFile(path: string, written: Uint8Array, replaced = path): void {
   try {
     const file = readStoreFile(path);

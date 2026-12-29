@@ -4,14 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OcxProviderConfig } from "../../src/types";
 
-/**
- * Data-driven reasoning ladders (models.dev snapshot + learned refusals).
- *
- * OpenCode Zen Go publishes model ids only, so the catalog used to advertise whatever the
- * registry hardcoded -- including rungs the upstream refuses (muse-spark max -> 400 "requires an
- * active Muse Code subscription"). These cases pin the metadata fallback, the wire clamp and the
- * learned-refusal filter that keeps a rejected rung out of every later request.
- */
 
 const ZEN_GO: OcxProviderConfig = {
   adapter: "openai-chat",
@@ -93,7 +85,6 @@ describe("models.dev reasoning metadata", () => {
       expect(effort.configuredReasoningEfforts(ZEN_GO, MUSE_SPARK, { refreshMetadata: false })).toEqual(["low", "high"]);
       expect(requests).toBe(0);
       expect(readFileSync(file, "utf8")).toBe(before);
-      // Positive control: omission keeps the existing refresh behavior.
       expect(effort.configuredReasoningEfforts(ZEN_GO, MUSE_SPARK)).toEqual(["low", "high"]);
       expect(requests).toBe(1);
     } finally {
@@ -316,7 +307,6 @@ describe("learned rung refusals", () => {
       apiKey: "serving-secret",
       _apiKeyAttempt: { reference: "${OCX_REASONING_METADATA_TEST_KEY}" },
     } as OcxProviderConfig;
-    // Rotate behind the stable reference after routing but before the refusal is recorded.
     process.env["OCX_REASONING_METADATA_TEST_KEY"] = "rotated-secret";
     try {
       expect(metadata.recordUnsupportedReasoningEffort(requestSide, DEEPSEEK_FLASH, "max")).toBe(true);
@@ -360,10 +350,6 @@ describe("learned rung refusals", () => {
     expect(metadata.isReasoningEffortRejection(undefined)).toBe(false);
   });
 
-  // The near miss the parameter name alone cannot tell apart: the upstream is refusing
-  // `max_tokens` and merely echoing the request it received, `reasoning_effort` included.
-  // Reading that as a refusal spends the turn's one downgrade replay and persists a refusal
-  // that clamps the ladder for thirty days.
   test("an unrelated refusal that echoes reasoning_effort is not a reasoning-effort refusal", async () => {
     const { metadata } = await load();
     const echoed = JSON.stringify({
@@ -503,8 +489,6 @@ describe("destination resolution", () => {
     expect(effort.configuredReasoningEfforts(trailingSlash, MUSE_SPARK)).toEqual(["low", "high"]);
   });
 
-  // 36 of the registry's 83 destinations match a models.dev provider, so resolving by URL alone
-  // would move ladders for providers this change has no evidence for. The gate stays explicit.
   test("a destination that only matches by URL stays gated out", async () => {
     const { effort } = await load(metadataFileV2(
       { "some-upstream": MODEL },

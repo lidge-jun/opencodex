@@ -103,7 +103,7 @@ public struct NativeTrayProvider: Decodable, Identifiable {
     public let iconPaint: String?
     /// Whether the host can switch this provider's active account. Absent on older hosts.
     public let switchable: Bool?
-    /// `remaining` for OpenAI (Codex login). Absent on older hosts; unknown values read as `used`.
+    /// `remaining` for every provider. Absent on older hosts; unknown values read as `used`.
     public let quotaDisplay: String?
     public var display: NativeTrayQuotaDisplay {
         quotaDisplay.flatMap(NativeTrayQuotaDisplay.init(rawValue:)) ?? .used

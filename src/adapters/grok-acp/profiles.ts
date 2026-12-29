@@ -8,7 +8,7 @@
  * `grok-legacy-oauth`, `xai`).
  */
 import { randomUUID } from "node:crypto";
-import { lstatSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -25,6 +25,7 @@ import {
   readProfileMetadataMap,
   updateProfileMetadataEntry,
   validAcpProfileName,
+  writePrivateFileAtomic,
   type ProfileMetadataEntry,
 } from "../acp-core/index";
 import { GROK_ACP_DISPLAY_NAME, GROK_ACP_PROVIDER_ID } from "./metadata";
@@ -80,10 +81,7 @@ export async function prepareGrokProfileDir(
   return created;
 }
 
-/**
- * Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile.
- * When `requireSignedIn` is true (default), named profiles must have a private `auth.json`.
- */
+/** Resolve isolated launch env and profile identity for `"default"` or a named Grok Build profile. */
 export function launchForGrokProfile(
   name: string,
   options: { root?: string; requireSignedIn?: boolean } = {},
@@ -207,13 +205,7 @@ export function removeGrokProfile(
       renameSync(dir, retired);
     } catch (error) {
       if (wasSelected) {
-        const temp = `${selectedFile}.${randomUUID()}`;
-        try {
-          writeFileSync(temp, `${name}\n`, { mode: 0o600, flag: "wx" });
-          renameSync(temp, selectedFile);
-        } finally {
-          rmSync(temp, { force: true });
-        }
+        writePrivateFileAtomic(configDir, GROK_ACP_SELECTED_FILE, `${name}\n`);
       }
       throw error;
     }

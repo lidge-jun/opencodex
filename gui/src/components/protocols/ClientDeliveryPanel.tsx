@@ -2,14 +2,6 @@ import { normalizeClientDelivery } from "../../../../src/usage/client-delivery";
 import { clientDeliveryModeLabelKey, formatClientDeliveryDuration } from "../../client-delivery-live-format";
 import type { TFn } from "../../i18n/shared";
 
-/**
- * The client delivery section of the Logs detail dialog (#9692): the client's own `stream` value,
- * whether the proxy answered as an SSE stream or as collected JSON, and for SSE the visible text
- * deltas it queued with their request-relative first and last offsets. A Messages row without
- * the field says it was not recorded instead of reading as zero; other rows show nothing.
- * With `live`, the same counters advance in the live request dialog and add the time since the
- * last queued text; an enqueue is still not proof the client received or rendered it.
- */
 export function ClientDeliveryPanel({ delivery, messages, t, live }: {
   delivery: unknown;
   messages: boolean;

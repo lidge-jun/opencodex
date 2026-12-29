@@ -117,7 +117,6 @@ describe("spill jobs after a newer snapshot was refused", () => {
     expect(files().length).toBeGreaterThan(0);
     const kept = files();
     setPlatformForTests("win32");
-    // Room for the job only once a spilled continuation is gone, and that removal checks the format.
     setSpilledResponseByteCapForTests(15_000);
     writeFileSync(snapshot(), JSON.stringify({ version: stateStoreFormat("responses-state").format + 1, states: [] }));
     expect(evictOldestResponseContinuationForBudget()).toBe(0);

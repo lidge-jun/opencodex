@@ -1,10 +1,3 @@
-/** In-memory ring buffer of multi-agent guidance-injection / effort-cap log lines.
- *
- * Injection debug lines were previously console-only, so the GUI had an "Injection log"
- * toggle with nothing to display. This buffer mirrors the provider debug buffer so the
- * management API and GUI can tail injection lines the same way. Callers keep their own
- * `isInjectionDebugEnabled()` guard; this module only stores what it is given. */
-
 import type { DebugLogEntry } from "./debug-log-buffer";
 import { retainedUtf8Bytes, truncateRetainedUtf8 } from "./admission";
 import { enforceAppOwnedMemoryBudget } from "./app-owned-memory";

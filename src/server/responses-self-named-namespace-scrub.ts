@@ -108,16 +108,7 @@ export function collectSelfNamedNamespaceScrubAuthorization(
   };
 }
 
-/**
- * Drop a tool-call `namespace` that merely repeats the call's own `name` (#3217).
- *
- * codex-rs resolves a client tool call as `ToolName::new(namespace, name)` and treats only
- * `None | "" | "functions"` as the default namespace; anything else is concatenated into a flat
- * name before routing. A backend answer of `{ name: "exec", namespace: "exec" }` therefore
- * becomes `execexec`, which no client tool matches, and Codex re-issues the same call forever.
- * The malformed shape is scrubbed only when the current turn authorized a bare custom tool
- * with that name. A genuine namespaced tool may intentionally use the same namespace and name.
- */
+/** Drop a tool-call `namespace` that merely repeats the call's own `name`. */
 export function scrubSelfNamedToolCallNamespace(
   value: unknown,
   authorization: SelfNamedNamespaceScrubAuthorization,

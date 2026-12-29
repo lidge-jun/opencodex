@@ -212,7 +212,6 @@ async function inspectIgnoredPorts(
   return states.includes("listed") ? "listed" : states.includes("unknown") ? "unknown" : "clear";
 }
 
-/** Runs `wslinfo --networking-mode` and resolves its stdout; rejects with the spawn or exit error. */
 export type WslinfoRunner = (timeoutMs: number) => Promise<string>;
 
 const WSLINFO_TIMEOUT_MS = 2_000;

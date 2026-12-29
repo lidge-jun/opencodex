@@ -14,14 +14,6 @@ export type CachedCombosPage = {
   routingRevision?: string;
 };
 
-/**
- * The order of the combo loads of one window, per workspace.
- *
- * Loads are numbered as they start. Rows of loads up to "superseded" never reach the page: a verified
- * reload supersedes every load it overlapped once it commits, and so does a combo write once it settles.
- * Among the others, a load that started before the accepted one is too old. The order is kept outside the
- * page component, because a load or a write of a closed page can end after the page was opened again.
- */
 interface ComboLoadOrder {
   started: number;
   authoritative: number;

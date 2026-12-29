@@ -94,8 +94,6 @@ test("metered metadata survives dashboard saves, explicit false clears it, malfo
   }
 });
 
-// A subagent fallback naming a combo alias is collapsed to one pick by the router and dispatched
-// outside the combo loop, so its metered pick must be refused there too.
 test("a subagent fallback that collapses a combo onto its metered target needs key consent", async () => {
   const previous = { home: process.env.OPENCODEX_HOME, codex: process.env.CODEX_HOME };
   const home = mkdtempSync(join(tmpdir(), "ocx-metered-fallback-"));

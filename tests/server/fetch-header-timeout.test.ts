@@ -92,7 +92,6 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
     const { codexWsExecutorBinding, providerFetch, sendWithConnectionPolicy } = await import("../../src/server/responses/fetch-helpers");
     const { BOUNDED_WS_RUNTIME, streamingInit } = await import("../helpers/ws-upstream-fixtures");
     const received = Promise.withResolvers<void>();
-    // Expired by hand once the request has arrived, however long that takes.
     const deadline = holdTimer(123_457);
     let finish: ((response: Response) => void) | undefined;
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {

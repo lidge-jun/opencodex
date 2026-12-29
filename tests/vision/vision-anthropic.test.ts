@@ -364,8 +364,6 @@ describe("Anthropic vision planning and management config", () => {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            // Auth-slot id: survives the #2188 membership gate on a config with
-            // no providers, so the vision round-trip below still executes.
             webSearch: { model: "claude-haiku-4-5", backend: "anthropic", reasoning: "high" },
             vision: { model: "claude-sonnet-5", backend: "anthropic", maxDescriptionsPerTurn: 4 },
           }),
@@ -494,7 +492,6 @@ describe("Anthropic vision planning and management config", () => {
         );
         expect(resp?.status).toBe(400);
       }
-      // No malformed request mutated the config.
       expect(config.visionSidecar).toBeUndefined();
       expect(config.webSearchSidecar).toBeUndefined();
     } finally {

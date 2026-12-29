@@ -37,7 +37,6 @@ function taskIdentity(item: unknown): string | null {
   return JSON.stringify(message.content);
 }
 
-/** An explicit manual exemption requires every authoritative metadata copy to agree. */
 function isManual(req: Request, body: Record<string, unknown>, options: HandleResponsesOptions): boolean {
   const copies: unknown[] = [];
   const header = req.headers.get("x-codex-turn-metadata");

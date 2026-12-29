@@ -10,7 +10,6 @@ const COMMAND_CODE_STUDIO_URL = "https://commandcode.ai";
 const COMMAND_CODE_CALLBACK_PORT = 5959;
 const LOGIN_TIMEOUT_MS = 120_000;
 const CALLBACK_PATH = "/callback";
-/** The callback is five short strings. */
 const CALLBACK_BODY_LIMIT = 16 * 1024;
 
 interface CommandCodeCallback {
@@ -145,7 +144,6 @@ function createCallbackServer(state: string): {
   }
 }
 
-/** Validate a raw pasted Command Code API key and return the validated identity. */
 async function validatePastedApiKey(apiKey: string): Promise<{ userId: string; userName: string } | undefined> {
   try {
     const response = await fetch(COMMAND_CODE_WHOAMI_URL, {

@@ -58,14 +58,6 @@ export interface CodexSyncResult {
 export interface CodexSyncOptions {
   /** A person asked to connect or sync Codex. See InjectCodexOptions. */
   explicitConnect?: boolean;
-  /**
-   * Explicit `ocx sync` is also the refresh path for side profiles that consume
-   * the OpenCodex catalog without injection. When set, the sync still refreshes
-   * the catalog and models cache even if the Codex integration toggle is OFF or
-   * an external `model_provider` owns config.toml. Config/history injection is
-   * skipped in those two cases. A paginated-history refusal is NOT one of them:
-   * the injector writes config and stands only its relabel unit down.
-   */
   catalogEvenWhenNotInjected?: boolean;
 }
 
@@ -142,7 +134,6 @@ export async function syncModelsToCodex(
   const gateSnapshot = loadConfig();
   const desiredDisabled = !shouldSyncCodexOnStart(gateSnapshot);
   const catalogEvenWhenNotInjected = options.catalogEvenWhenNotInjected === true;
-  // The client-writers kill switch also covers the catalog, which lives in the Codex home.
   if (desiredDisabled && (!catalogEvenWhenNotInjected || clientWriteRefusal() !== null)) {
     return {
       status: "skipped",
@@ -292,11 +283,6 @@ export async function syncModelsToCodex(
   const preflight = await deps.injectCodexConfig(p, config, { validateOnly: true, ...(explicitConnect ? { explicitConnect } : {}) });
   if (!preflight.success) {
     // A paginated-history refusal used to be downgraded here to a `catalog-only` success.
-    // That is what made the model picker regression silent: the catalog file was rewritten
-    // and reported synchronized while config.toml kept no provider table and no catalog
-    // path, so Codex offered only its native models. The injector now writes config and
-    // stands the relabel unit down instead, so nothing reaches this branch for that reason
-    // and a surviving refusal is a real config/integrity failure again.
     log?.error(preflight.message);
     reportCodexHomeTarget(log, deps.collectCodexHomeDiagnostic ?? collectOrcaCodexHomeDiagnostic);
     return {
@@ -408,8 +394,6 @@ export async function syncModelsToCodex(
   }
   if (result.success) log?.log(result.message);
   else log?.error(result.message);
-  // The config was written; only the relabel unit stood down. Carry that as a warning so a
-  // caller reading the structured result sees it without parsing the display message.
   if (result.success && result.historyPreflightFailureReason) {
     const historyWarning = `Codex conversation-history relabel left to Codex's native writer: ${result.historyPreflightFailureReason}.`;
     warning = warning ? `${warning} ${historyWarning}` : historyWarning;

@@ -82,7 +82,6 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     return null;
   }
 
-  // GET /api/claude-remote — list configured remote hosts + live tunnel status.
   if (pathname === CLAUDE_REMOTE_PREFIX && ctx.req.method === "GET") {
     const hosts = configuredRemoteHosts(ctx).map(entry => buildHostView(ctx, entry));
     return jsonResponse({
@@ -93,7 +92,6 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     }, 200, ctx.req, ctx.config);
   }
 
-  // GET /api/claude-remote/status — detailed status, with optional `?probe=1` & `?host=<alias>`.
   if (pathname === `${CLAUDE_REMOTE_PREFIX}/status` && ctx.req.method === "GET") {
     const filterHost = ctx.url.searchParams.get("host")?.trim() || null;
     if (filterHost !== null && !isValidRemoteSshHost(filterHost)) {
@@ -124,7 +122,6 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     }, 200, ctx.req, ctx.config);
   }
 
-  // POST /api/claude-remote — add & optionally provision a remote host, persist config, start reverse tunnel.
   if (pathname === CLAUDE_REMOTE_PREFIX && ctx.req.method === "POST") {
     const refusal = interceptStartRefusal(ctx);
     if (refusal) return refusal;
@@ -144,7 +141,6 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
       return jsonResponse({ ok: false, error: "remotePort must be an integer between 1 and 65535." }, 400, ctx.req, ctx.config);
     }
     const shouldProvision = body.provision !== false;
-    // The body and the proxy start above can take a while, and so can provisioning, so the save checks again.
     assertPersistedConfigNotNewer();
     const localPort = await (ctx.deps.ensureClaudeRemoteProxy ?? ensureClaudeRemoteProxy)().catch(() => null);
     if (localPort === null) {
@@ -197,7 +193,6 @@ export async function handleClaudeRemoteRoutes(ctx: ManagementContext): Promise<
     }, 200, ctx.req, ctx.config);
   }
 
-  // DELETE /api/claude-remote/{host} — stop tunnel, remove from config, optionally deprovision remote host.
   if (pathname.startsWith(`${CLAUDE_REMOTE_PREFIX}/`) && ctx.req.method === "DELETE") {
     const refusal = interceptStartRefusal(ctx);
     if (refusal) return refusal;

@@ -1,5 +1,3 @@
-/* The version-mismatch banner stays in view while the page scrolls: it explains why a change was
-   refused and holds the only action that helps. Neutral surface; the icon carries the warning. */
 .runtime-banner {
   position: sticky;
   top: 0;
@@ -32,7 +30,6 @@
 .chunk-load-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 
 .brand .ver--mismatch, .sidebar-version-pair { color: var(--amber); }
-/* The footer row beside "GitHub" fits one version; two of them get a line of their own. */
 .sidebar-version-pair {
   padding: 0 10px 4px 35px;
   font-size: var(--text-micro);
@@ -41,8 +38,6 @@
 }
 
 @media (max-width: 760px) {
-  /* On a phone it would cover a quarter of the screen, so it scrolls away with the page and pins only
-     after a refused change. Pinned below the sticky top bar (44px controls, 4px padding, 1px border). */
   .runtime-banner { position: static; flex-wrap: wrap; padding: 10px 16px; }
   .runtime-banner--blocked { position: sticky; top: 53px; }
   .runtime-banner-text { flex-basis: calc(100% - 40px); }

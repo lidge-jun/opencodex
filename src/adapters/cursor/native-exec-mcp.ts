@@ -27,10 +27,7 @@ import { errorText } from "./native-exec-common";
 import type { CursorNativeToolDeps } from "./native-exec-tools";
 import { encodeCursorInputSchema } from "./tool-definitions";
 
-/**
- * Build the `McpToolDefinition[]` advertised to the Cursor agent via `requestContextResult`.
- * Without this, the Cursor server never knows any MCP tool exists and never sends `mcpArgs`.
- */
+/** Build the `McpToolDefinition[]` advertised to the Cursor agent via `requestContextResult`. */
 export async function buildMcpToolDefinitions(manager: CursorMcpManager): Promise<McpToolDefinition[]> {
   const handles = await manager.listToolHandles();
   return handles.map(handle => create(McpToolDefinitionSchema, {
@@ -42,13 +39,7 @@ export async function buildMcpToolDefinitions(manager: CursorMcpManager): Promis
   }));
 }
 
-/**
- * Adapt a live `CursorMcpManager` into the `CursorNativeToolDeps` the native-exec dispatcher
- * consumes. Every method maps SDK results to protobuf and NEVER throws — a thrown error here
- * would propagate into the stream loop and fail the whole conversation (the dispatcher does not
- * wrap `listMcpResources`). Tool-not-found is RETURNED as a typed `toolNotFound`, not thrown,
- * because the dispatcher's catch maps throws to a generic `error`.
- */
+/** Adapt a live `CursorMcpManager` into the `CursorNativeToolDeps` the native-exec dispatcher consumes. */
 export function mcpDepsFromManager(manager: CursorMcpManager): CursorNativeToolDeps {
   return {
     async mcp(args: McpArgs) {

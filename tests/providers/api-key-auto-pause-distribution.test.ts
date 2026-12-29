@@ -188,7 +188,6 @@ test("setProviderApiKeyPaused rotates in ring order, preserves auto-pause detail
   expect(config.providers["google-vertex"]!.apiKey).toBe("vertex-A");
   expect(setProviderApiKeyPaused(config, "google-vertex", "A", true)).toBe(true);
   expect(config.providers["google-vertex"]!.apiKey).toBeUndefined();
-  // Resuming B into an all-paused pool restores B as active and clears pauseDetails.
   expect(setProviderApiKeyPaused(config, "google-vertex", "B", false)).toBe(true);
   expect(config.providers["google-vertex"]!.apiKey).toBe("vertex-B");
   expect(config.providers["google-vertex"]!.apiKeyPool![1]!.pauseDetails).toBeUndefined();

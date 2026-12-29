@@ -51,7 +51,6 @@ export interface WindowsProcessEntry {
   foreignOwner?: boolean | null;
 }
 
-/** Get-ScheduledTask State, collapsed to what the stop decision needs. */
 export type WindowsTaskState = "running" | "not-running" | "unknown";
 
 /** SCM view of the WinSW service registration and its live process. */
@@ -67,11 +66,6 @@ export interface WindowsWinswServiceInfo {
  * default implementation exits early off win32, mirroring probeWindowsSchedulerTask.
  */
 export interface WindowsGuardedManagerDeps {
-  /**
-   * The table may carry creation times (windowsProcessSnapshot, #7771): only then can a
-   * surviving wrapper of a not-running task be bound (bound-stray). A table without them
-   * leaves every such wrapper unreadable, which stays unknown.
-   */
   winProcs?: () => WindowsProcessEntry[] | null;
   /** The Task Scheduler service host PID from the SCM, for the binding rule's lineage. */
   winSchedulePid?: () => number | null;
@@ -271,12 +265,6 @@ export function isDescendantOf(
   return false;
 }
 
-/**
- * Every ancestor of pid whose own command line carries a canonical wrapper path,
- * nearest first. A hit means the wscript/cmd supervision chain between the task
- * action and the proxy is intact for THIS home — not just that some OpenCodex
- * process exists somewhere on the box.
- */
 export function ancestorWrapperPids(
   pid: number,
   processes: readonly WindowsProcessEntry[],
@@ -350,10 +338,6 @@ export function unreadableAncestorWrapperPids(pid: number, processes: readonly W
   return found;
 }
 
-/**
- * Unreadable wrapper candidates that are the former manager process or descend from it. After
- * the approved child exits, such a survivor can still respawn it, so post-stop it is unknown.
- */
 export function unreadableWrappersOfManager(managerPid: number, processes: readonly WindowsProcessEntry[]): number[] {
   const byPid = new Map(processes.map(entry => [entry.pid, entry]));
   return processes.filter(entry => {

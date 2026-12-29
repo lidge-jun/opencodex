@@ -189,22 +189,9 @@ export async function providerRedirectError(response: Response, requestUrl: stri
   return `provider returned ${response.status} redirect to ${target}; configure the final provider URL directly`;
 }
 
-/**
- * Default client identity for proxy-originated provider outbound requests.
- *
- * Every request through the provider outbound wrapper — connection tests, model
- * discovery, quota probes — is initiated by the proxy itself, so there is no
- * client request to inherit a User-Agent from, and the pinned Node-style
- * transport sends none. WAF/CDN front ends commonly answer UA-less requests
- * with a 403 that surfaced as "provider added but no models" (#5104). A caller
- * that materializes its own User-Agent — registry static headers, provider
- * `headers`, or a vendor-specific client fingerprint — keeps that value and is
- * never given a second User-Agent; this only fills the name nobody claimed.
- * The value is what survives, not its spelling: both the pinned transport and
- * the SOCKS transport rebuild the set through `new Headers()`, which lowercases
- * every name before it reaches the wire. Inference traffic never uses this
- * wrapper, so the client-fingerprint rationale of #1751 is unaffected.
- */
+// A caller that materializes its own User-Agent — registry static headers, provider `headers`, or a
+// vendor-specific client fingerprint — keeps that value and is never given a second User-Agent; this
+// only fills the name nobody claimed.
 const PROVIDER_OUTBOUND_DEFAULT_USER_AGENT = "opencodex";
 
 function hasUserAgentHeader(headers: HeadersInit | null | undefined): boolean {
@@ -281,9 +268,6 @@ async function providerOutboundRequest(
     if (assessment?.kind === "metadata" || assessment?.kind === "link-local" || assessment?.kind === "unspecified") {
       throw new ProviderOutboundPolicyError(`provider URL targets ${assessment.detail}`);
     }
-    // Registry defaults count here too, not just the operator flag: a stock Ollama entry is
-    // local by definition and previously passed config validation only to be refused at the
-    // fetch (#758). Metadata/link-local/unspecified were already rejected above.
     const allowPrivate = providerAllowsPrivateNetwork(name, provider);
     if (!allowPrivate) {
       const destinationError = providerDestinationConfigError(name, {
@@ -296,27 +280,14 @@ async function providerOutboundRequest(
     return provider.fetch(url, { ...init, method, redirect: "manual" });
   }
   const parsed = postUrl ?? new URL(url);
-  // The provider's own route, decided against this request URL. `inherit` leaves every value
-  // below exactly as the global decision computed it.
   const egress = resolveProviderEgress({ providerName: name, provider, url: parsed });
   const providerProxy = egress.kind === "proxy" ? egress.proxyUrl : null;
   // Snapshot the proxy fetch would actually use once, before the DNS await, so admission
   // and transport below reason about the same value. `null` here means "no proxy fetch
   // would actually use", even if some other proxy variable is set.
   const globalProxy = effectiveProxyFor(parsed);
-  // The request leaves the DNS-pinned transport only when a proxy will actually carry it:
-  // a proxy variable fetch would use for this URL that NO_PROXY does not exempt.
-  // A scheme-mismatched or unusable variable, a NO_PROXY match, or an ALL_PROXY
-  // this target's scheme cannot use must not downgrade pinning or admit
-  // proxy-only DNS answers.
-  //
-  // A provider route replaces that decision outright rather than combining with it. An
-  // explicit provider proxy is never traded for direct egress where global NO_PROXY exempts the
-  // host: `configuredOutboundFetch` refuses that send, because Bun would skip the proxy there.
-  // `providers.<name>.noProxy` is the exemption that belongs to the operator's choice, and
-  // `resolveProviderEgress` has already applied it. A
-  // provider pinned to `direct` keeps the DNS-pinned transport, which reaches the peer
-  // through no proxy at all — the one route on this path that needs nothing from Bun.
+  // A scheme-mismatched or unusable variable, a NO_PROXY match, or an ALL_PROXY this target's scheme
+  // cannot use must not downgrade pinning or admit proxy-only DNS answers.
   const proxyApplies = egress.kind === "inherit"
     ? globalProxy !== null && !noProxyMatches(parsed)
     : providerProxy !== null;
@@ -347,19 +318,7 @@ async function providerOutboundRequest(
     resolved = await resolveAddresses(url, {
       context: "provider URL",
       allowPrivateNetwork: allowPrivate,
-      // Clash/Surge/Mihomo fake-IP DNS (198.18.0.0/15) answers are admitted only
-      // when this exact host will use the configured outbound proxy: the hostname
-      // then rides the proxy as an ordinary CONNECT instead of failing as a private
-      // destination or being pin-connected to the fake-IP (credit #1748). A NO_PROXY
-      // match is a direct route, so it keeps the benchmark answer rejected. Image/Lab
-      // fetch never passes this flag.
-      //
-      // TUN-mode transparency: with no proxy env, Clash/Surge/Mihomo TUN still
-      // intercepts the fake-IP destination itself, so the REGISTRY's own fixed
-      // discovery URL stays reachable by pin-connecting through the TUN. The
-      // proof is on the final request URL — not the provider name — because an
-      // OAuth/forward name matches any baseUrl by design while the bearer is
-      // pinned to the registry destination independently.
+      // Image/Lab fetch never passes this flag.
       allowBenchmarkAddresses: proxyApplies
         || transparentFakeIpException(url, parsed, isCanonicalUrl, name),
       // Mihomo IPv6 fake-IP (fdfe:dcba:9876::/48) answers are admitted either when bound
@@ -376,8 +335,6 @@ async function providerOutboundRequest(
     if (!proxyApplies) throw error;
     warnProxyBoundaryOnce();
     warnProxyDnsDegradationOnce();
-    // An explicit provider proxy stays pinned through the degradation too; re-inferring the
-    // route from the environment here would quietly move the request to a different exit.
     assertSendAllowed();
     return configuredOutboundFetch(url, {
       ...init, method, redirect: "manual",

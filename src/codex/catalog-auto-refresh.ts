@@ -1,23 +1,4 @@
 /**
- * Default-on periodic catalog refresh so newly released models appear without a
- * manual `ocx sync` (issue #3630).
- *
- * This is load-bearing, not a convenience. The served model set is otherwise
- * only rewritten by an explicit sync, a management mutation, or startup
- * convergence, so an overnight provider release stays invisible until someone
- * happens to run one of those. The overnight case is the whole reason the
- * scheduler exists.
- *
- * Shape follows src/quota/reset-poller.ts: a module-singleton unref'd interval
- * whose config gate lives in the callee, so toggling `enabled` or changing the
- * cadence takes effect on the next tick without a restart (the rationale
- * spelled out at src/oauth/token-guardian.ts:276). Importing this module at
- * startup must cost nothing — src/server/background-lifecycle.ts loads it
- * statically — so the config barrel, the admission snapshot, and the
- * convergence funnel are all dynamic import()s inside the tick.
- */
-
-/**
  * Keep these numeric literals aligned with CATALOG_AUTO_REFRESH_* in src/config.ts.
  * They cannot be imported from there: this module is a static edge from
  * background-lifecycle, and the config barrel is a heavy import reserved for the tick.
@@ -68,28 +49,20 @@ let generation = 0;
 /** Keys the last drift heal found missing, and whether this process already warned about one. */
 let lastHealMissingKeys: readonly string[] = [];
 let healReported = false;
-/** setInterval does not skip a firing while the previous callback is still awaiting. */
 let inFlight = false;
 
-/** Refreshes already-connected clients after a changed catalog; owned by the server lifecycle. */
 export type CatalogChangedClientFanout =
   (isCurrent: () => boolean) => Promise<ReadonlyArray<{ readonly ok: boolean }>>;
 let clientFanout: CatalogChangedClientFanout | null = null;
 export function setCatalogAutoRefreshClientFanout(fanout: CatalogChangedClientFanout | null): void {
   clientFanout = fanout;
 }
-/**
- * Notified after a tick committed a changed catalog. Owned by the link Child-ops scheduler, which registers only while
- * this Home has links, so a Home without links pays one null check. Synchronous and fire-and-forget: the scheduler
- * debounces and does its own work later.
- */
 export type CatalogChangedLinkFanout = () => void;
 let linkFanout: CatalogChangedLinkFanout | null = null;
 export function setCatalogAutoRefreshLinkFanout(fanout: CatalogChangedLinkFanout | null): void {
   linkFanout = fanout;
 }
 
-/** Read only a regular file, with a byte limit even if it grows after the stat. */
 function readBoundedRegularFile(path: string, maxBytes: number): string | null {
   let fd: number | undefined;
   try {
@@ -251,10 +224,6 @@ async function tick(): Promise<void> {
     // and the unref'd timer is left running so flipping the minutes back on is
     // picked up without a process restart.
     if (configured === 0) return;
-    // Hubs refresh their own Pool roster independently of local-client ownership. A sibling
-    // still leaves discovery to the live owner. Other unmanaged installs refresh only the
-    // OpenCodex provider roster, unless they opted into convergence, which gathers it itself.
-    // A connected client is left out: its models come from its Home.
     const { shouldSyncCodexOnStart } = await import("./desired-state");
     const { siblingOfLivePort } = await import("./sibling-start");
     const codexManaged = shouldSyncCodexOnStart(config);
@@ -293,11 +262,6 @@ async function tick(): Promise<void> {
     }
     // A person decides about an unclear interruption first. Until then no tick writes a Codex file. What is above writes none.
     if ((await import("./change-record")).automaticCodexWriteSkip()) return;
-    // Config-surface healing precedes catalog work: a desktop app rewrite that stripped the
-    // injected routing keys leaves the catalog file untouched, so the converge below would
-    // report "no change" while Codex serves its native model picker. Re-injecting through the
-    // standard sync rewrites the keys, re-journals the baseline, and only runs when the
-    // integration is on and this install is allowed to manage its local client.
     const heal = await healCodexConfigDrift(config, entryGeneration);
     if (entryGeneration !== generation) return;
     if (heal === "healed") {
@@ -332,8 +296,6 @@ async function tick(): Promise<void> {
     });
     const outcome = await converge(createCatalogConvergeRequest({ deadlineMs: TICK_DEADLINE_MS }));
     if (entryGeneration !== generation) return;
-    // createManagementConvergeCodex always projects catalog-only. Any other kind is a
-    // funnel contract break, not something this scheduler should re-classify.
     if (outcome.kind !== "catalog-only") return;
     const { recordCatalogAutoRefreshOutcome, lastCatalogAutoRefreshOutcome } = await import("./catalog-refresh-status");
     const reloadRequired = (outcome.changed || lastCatalogAutoRefreshOutcome()?.reloadRequired === true)
@@ -416,15 +378,7 @@ export function isCatalogAutoRefreshRunning(): boolean {
   return timer !== null;
 }
 
-/**
- * Adopt the operator's configured cadence at startup.
- *
- * The caller starts the scheduler synchronously with the default interval, because
- * resolving the config here would mean a static edge to ../config from a module
- * background-lifecycle imports at load time. Resolving it through import() keeps
- * that edge dynamic, at the cost of the timer running at the default for the few
- * microtasks before this settles.
- */
+/** Adopt the operator's configured cadence at startup. */
 export async function syncCatalogAutoRefreshCadence(): Promise<void> {
   const entryGeneration = generation;
   const { loadConfig, resolveCatalogAutoRefreshIntervalMs } = await import("../config");

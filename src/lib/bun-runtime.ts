@@ -1,15 +1,3 @@
-/**
- * Bundled Bun runtime resolution.
- *
- * opencodex ships the Bun runtime via the `bun` npm dependency (esbuild-style:
- * a tiny main package + platform-specific `@oven/bun-*` optionalDependencies,
- * finalized by the package's own postinstall `node install.js`). The npm `bin`
- * launcher (bin/ocx.mjs) and the durable service/shim integrations both need a
- * stable path to that binary. This module is the single source of truth.
- *
- * In a from-source dev checkout the `bun` dependency may be absent; callers fall
- * back to `process.execPath` (which is itself Bun when run via `bun src/cli/index.ts`).
- */
 import { createRequire } from "node:module";
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,21 +11,10 @@ const require = createRequire(import.meta.url);
 
 const BUN_OVERRIDE_ENV = "OPENCODEX_BUN_PATH";
 
-/**
- * Env marker stamped by whichever launcher selected the Bun binary, then read back
- * inside the launched process.
- *
- * Provenance has to travel with the launch because it cannot be recovered afterwards:
- * resolving it at report time answers "what would this shell pick now", not "what was
- * this service started with", and those differ exactly when the answer matters.
- */
+// Env marker stamped by whichever launcher selected the Bun binary, then read back inside the
+// launched process.
 export const BUN_RUNTIME_SOURCE_ENV = "OCX_BUN_RUNTIME_SOURCE";
 
-/**
- * The binary the marker was minted for. Stamped beside the source so a reader can tell
- * whether a marker still describes the process holding it, without re-deriving the
- * selection from an environment that may no longer contain it.
- */
 export const BUN_RUNTIME_PATH_ENV = "OCX_BUN_RUNTIME_PATH";
 
 export type BunRuntimeSource = "override" | "bundled" | "process" | "standalone";
@@ -64,16 +41,7 @@ export type DurableBunRuntime = {
   fallback?: DurableBunRuntime & { cli?: string };
 };
 
-/**
- * The provenance this process was launched with, or `undefined` when nothing
- * trustworthy is recorded.
- *
- * Deliberately never falls back to `durableBunRuntime()`. A service installed before
- * the marker existed has no provenance, and guessing one from the current environment
- * would report a confident wrong answer — "unknown" is the honest result and callers
- * are expected to say so. Values outside the allowlist are treated as absent rather
- * than passed through.
- */
+/** The provenance this process was launched with, or `undefined` when nothing trustworthy is recorded. */
 export function reportedBunRuntimeSource(
   env: NodeJS.ProcessEnv = process.env,
 ): BunRuntimeSource | undefined {
@@ -94,24 +62,8 @@ export function bunRuntimeProvenanceEnv(runtime: DurableBunRuntime): Record<stri
   return { [BUN_RUNTIME_SOURCE_ENV]: runtime.source, [BUN_RUNTIME_PATH_ENV]: runtime.path };
 }
 
-/**
- * Child environment for a proxy started with `process.execPath` — the runtime this
- * process is already using.
- *
- * These launchers re-exec the current runtime rather than resolving a binary, so the
- * provenance to report is whatever launched THIS process. Without this the marker would
- * be silently dropped on `ocx ensure`, GUI start, restart, and update-relaunch, and the
- * service would report an unknown origin it actually knows.
- *
- * An inherited marker is carried forward only when the binary it was minted for is the
- * one about to be re-executed. Inheritance travels down a process tree, so a marker can
- * outlive its binary — something started under a marked process but running a different
- * Bun would otherwise relaunch the daemon with a provenance contradicting the binary
- * actually serving it. The check compares the recorded path rather than re-deriving the
- * selection, because a service installed with a shell-local override keeps neither that
- * shell nor its `OPENCODEX_BUN_PATH`, and re-deriving would demote a correct `override`
- * to `process` on its first relaunch.
- */
+// Child environment for a proxy started with `process.execPath` — the runtime this process is
+// already using.
 export function withProcessRuntimeProvenance(
   env: NodeJS.ProcessEnv,
 ): NodeJS.ProcessEnv {
@@ -154,12 +106,6 @@ function samePath(left: string, right: string): boolean {
   return canonical(left) === canonical(right);
 }
 
-/**
- * Absolute path to the bundled Bun binary, or null if the `bun` dependency is
- * not installed/resolvable (or only the un-downloaded placeholder is present).
- * The npm `bun` package ships the binary as `bin/bun.exe` on every platform;
- * we also probe `bin/bun` for forward compatibility.
- */
 export function bundledBunPath(): string | null {
   try {
     const bunDir = dirname(require.resolve("bun/package.json"));
@@ -201,11 +147,6 @@ export function durableBunPath(): string {
   return durableBunRuntime().path;
 }
 
-/**
- * Environment for a child started on {@link durableBunPath}. When that is the bundled runtime
- * and this process is a different Bun (the CI test runner), an inherited transpiler cache is
- * scoped to the child's version: the two releases' .pile formats evict each other.
- */
 export function durableBunChildEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const runtime = durableBunRuntime();
   if (runtime.source !== "bundled" || samePath(runtime.path, process.execPath)) return env;

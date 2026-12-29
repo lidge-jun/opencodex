@@ -32,14 +32,7 @@ function jwtPlanFromPoolCredential(accountId: string): string | undefined {
   return cred ? extractChatgptPlanType(undefined, cred.accessToken) : undefined;
 }
 
-/**
- * WHAM-wins gate (release-audit fix). A JWT-derived plan may be persisted only when no
- * WHAM-sourced plan exists for the CURRENT credential generation. A token refresh bumps the
- * generation, and the refreshed JWT is then genuinely newer information than the previous
- * generation's WHAM read, so it may write again until WHAM re-observes. A refresh that returned the
- * same access token brings no newer JWT, so the token's own generation decides. Records without
- * provenance (legacy) stay writable so the original #1989 recovery still works.
- */
+/** WHAM-wins gate (release-audit fix). */
 function jwtMayWritePlan(account: CodexAccount, tokenGeneration: number): boolean {
   if (account.planSource !== "wham") return true;
   const whamGeneration = account.planCredentialGeneration;

@@ -5,7 +5,8 @@ import type { CodexAccountEntry } from "./codex-account-pool-types";
 import { CodexCreditItem, CreditExpiry } from "./codex-account-pool-helpers";
 import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool-handlers";
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
-import { expiryTime, formatCreditDate, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
+import { formatCreditDate } from "../intl-formatters";
+import { expiryTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
 import { ResetSessionNotice } from "./reset-session-notice";
 import type { ResetSessionPairing } from "../reset-session-pairing";
 
@@ -44,13 +45,6 @@ function CreditDates({ credit, locale, t }: { credit: CodexResetCredit; locale: 
   );
 }
 
-/**
- * Reset-credit dialog for the dashboard. When the proxy reports
- * credit ids it offers a picker and hands the chosen credit to `onRedeemCredit`; without ids it
- * is the count-only spend, says that OpenAI picks the credit, and never names one. A chosen-credit
- * spend with an unknown outcome is held per `holdScope` and account: reopening the dialog shows
- * only a retry of that same credit and operation id, never sent on open.
- */
 export function CodexAccountResetModal({
   resetPopup,
   resetConfirm,

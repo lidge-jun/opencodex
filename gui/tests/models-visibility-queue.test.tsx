@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Models from "../src/pages/Models";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "fetch", "setInterval", "clearInterval"] as const;
-let previous: PropertyDescriptor[];
+let dom: DomHarness;
 let win: Window;
 let container: HTMLElement;
 let root: Root;
@@ -23,52 +22,55 @@ const providers = [{ name: "proxy", liveModels: false, models: ["a", "b"] }];
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previous = globals.map(key => Object.getOwnPropertyDescriptor(globalThis, key)!);
-  win = new Window({ url: "http://localhost/#models" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    setInterval: { configurable: true, value: () => 1 }, clearInterval: { configurable: true, value: () => {} },
-  });
-  requests = []; writes = []; reads = 0; writeSignal = undefined; disabled = new Set(); heldRead = null;
+  dom = installDom({ url: "http://localhost/#models", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch", "setInterval", "clearInterval"], createHost: true });
+  win = dom.window;
+  container = dom.host;
+  dom.setGlobal("setInterval", () => 1);
+  dom.setGlobal("clearInterval", () => {});
+  requests = [];
+  writes = [];
+  reads = 0;
+  writeSignal = undefined;
+  disabled = new Set();
+  heldRead = null;
   win.localStorage.setItem("ocx-models-collapsed:v2", "[]");
   win.sessionStorage.setItem("ocx.models.catalog.v1:http://localhost", JSON.stringify({ models: models(), providers,
     selectedModels: {}, disabled: [], contextCaps: {}, contextCapValue: 350_000 }));
-  globalThis.fetch = (async (input, init) => {
-    const path = new URL(String(input)).pathname;
-    if (path === "/api/model-visibility") {
-      const body = JSON.parse(String(init?.body));
-      requests.push(body);
-      writeSignal = init?.signal;
-      return new Promise<Response>(resolve => writes.push(response => {
-        if (!response || response.ok) for (const target of body.targets) {
-          if (body.enabled) disabled.delete(target.id); else disabled.add(target.id);
-        }
-        resolve(response ?? Response.json({ ok: true, clientIntegrations: [] }));
-      }));
-    }
-    if (path === "/api/models") { reads++; return heldRead ? heldRead.promise : Response.json(models()); }
-    if (path === "/api/providers") return Response.json(providers);
-    if (path === "/api/selected-models") return Response.json({ selected: {} });
-    if (path === "/api/provider-context-caps") return Response.json({ caps: {} });
-    if (path === "/api/subagent-models") return Response.json({ pickerAvailable: [], pickerOrder: [], pickerOrderMode: null });
-    if (path === "/api/combos") return Response.json({ combos: [] });
-    if (path === "/api/shadow-call-settings") return Response.json({ enabled: false, model: "" });
-    if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "default" });
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-  container = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(container as never);
+  dom.setFetch((async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (path === "/api/model-visibility") {
+        const body = JSON.parse(String(init?.body));
+        requests.push(body);
+        writeSignal = init?.signal;
+        return new Promise<Response>(resolve => writes.push(response => {
+          if (!response || response.ok) for (const target of body.targets) {
+            if (body.enabled) disabled.delete(target.id); else disabled.add(target.id);
+          }
+          resolve(response ?? Response.json({ ok: true, clientIntegrations: [] }));
+        }));
+      }
+      if (path === "/api/models") { reads++; return heldRead ? heldRead.promise : Response.json(models()); }
+      if (path === "/api/providers") return Response.json(providers);
+      if (path === "/api/selected-models") return Response.json({ selected: {} });
+      if (path === "/api/provider-context-caps") return Response.json({ caps: {} });
+      if (path === "/api/subagent-models") return Response.json({ pickerAvailable: [], pickerOrder: [], pickerOrderMode: null });
+      if (path === "/api/combos") return Response.json({ combos: [] });
+      if (path === "/api/shadow-call-settings") return Response.json({ enabled: false, model: "" });
+      if (path === "/api/v2") return Response.json({ enabled: false, multiAgentMode: "default" });
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  clearClientResourceStoresForTests();
-  win.close();
-  globals.forEach((key, i) => {
-    if (previous[i]) Object.defineProperty(globalThis, key, previous[i]); else Reflect.deleteProperty(globalThis, key);
-  });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 async function mount(apiBase = "http://localhost") {

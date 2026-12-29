@@ -1,13 +1,3 @@
-/**
- * The `/api/models` row list and its projection into export models.
- *
- * Extracted from model-routes.ts so `/api/client-config` and the integration
- * routes read the SAME visible-model list. Two callers computing "which models
- * does this user actually have" independently is how the export and the toggle
- * would quietly disagree about what a client was told.
- *
- * Bodies are unchanged from their previous home; only `export` was added.
- */
 import { modelCapabilitySourceResolver, type ModelCapabilitySourceFields } from "./model-capability-sources";
 import type { CatalogModel } from "../../codex/catalog";
 import { antigravityFamilyDisabled } from "../../providers/antigravity-effort-families";
@@ -107,11 +97,6 @@ export async function refreshProviderDiscovery(config: OcxConfig, name: string) 
   });
 }
 
-/**
- * One row of the `/api/models` list. Routed rows spread a `CatalogModel`, so the shape is
- * that model plus the identity/visibility fields this boundary computes for every row
- * regardless of source. `disabled` is always present; the rest vary by row origin.
- */
 export type ManagementModelRow = Partial<CatalogModel> & {
   provider: string;
   id: string;
@@ -136,32 +121,16 @@ export type ManagementModelRow = Partial<CatalogModel> & {
    * one thing and saves another, so its own writes never appear to take.
    */
   inputModalitiesDeclared?: string[];
-  /**
-   * The runtime's verdict on whether the Vision Sidecar describes this model's images, from
-   * the same predicate the request path consults (legacy `noVisionModels`, registry
-   * enrichment, explicit declarations, custom rows). `inputModalitiesDeclared` cannot answer
-   * this: a model covered ONLY by legacy `noVisionModels` has no declaration while its
-   * advertised modalities are widened to image, so a client inferring consumer status from
-   * declared-vs-advertised modalities misclassifies the row after reload.
-   */
+  // The runtime's verdict on whether the Vision Sidecar describes this model's images, from the same
+  // predicate the request path consults (legacy `noVisionModels`, registry enrichment, explicit
+  // declarations, custom rows).
   visionSidecarConsumer?: boolean;
   /** Exact stored context override, distinct from the effective catalog window. */
   contextWindowDeclared?: number;
-  /**
-   * True when the provider config actually CHANGES reasoning for this model. A persisted key is
-   * not proof of an operator edit — OpenCodex itself writes the registry ladder into the provider
-   * config — so this compares values against what the model would inherit anyway.
-   */
   reasoningOverridden?: boolean;
   /** Per-axis provenance and same-name estimates (`model-capability-sources.ts`); routed rows only. */
   capabilitySources?: ModelCapabilitySourceFields["capabilitySources"];
   inferredCapabilities?: ModelCapabilitySourceFields["inferredCapabilities"];
-  /**
-   * Tool support a canonical source positively asserts (native identity, a catalog row's
-   * `"tools"` capability, or the parallel-call opt-in — the same evidence
-   * `src/routing/capability.ts` counts). A row without positive evidence stays absent:
-   * unknown is not false.
-   */
   supportsTools?: boolean;
   /**
    * A canonical source's explicit capability, or positive evidence from reasoning efforts
@@ -169,18 +138,11 @@ export type ManagementModelRow = Partial<CatalogModel> & {
    * effort is not adjustable, not that the model cannot reason.
    */
   supportsReasoning?: boolean;
-  /**
-   * Effective export projection for a row, resolved from canonical sources only — for a
-   * custom row the full effective view (the raw override fields above stay exactly what the
-   * editor wrote), for routed and native rows the authoritative declared default where the
-   * row's own `defaultReasoningEffort` is the picker's preference order instead. Additive on
-   * `/api/models`, and its PRESENCE is the authority signal: an absent field inside it means
-   * "no declared value", never "fall back to the row".
-   */
+  // Additive on `/api/models`, and its PRESENCE is the authority signal: an absent field inside it
+  // means "no declared value", never "fall back to the row".
   exportMetadata?: EffectiveModelExportMetadata;
 };
 
-/** Resolve the exact text and source shown for one routed discovered model. */
 export function effectiveManagementDisplayName(
   config: Pick<OcxConfig, "providers">,
   model: CatalogModel,
@@ -221,20 +183,9 @@ export function declaredModelInputModalities(
   return Array.isArray(declared) && declared.length > 0 ? [...declared] : undefined;
 }
 
-/**
- * The ladder that actually applies to this model: an explicit declaration wins, then the
- * registry-enriched provider map, then the pinned native OpenAI table for a resold native id,
- * then the catalog's own effort hints.
- *
- * The registry enrichment is not optional. The catalog reads the enriched provider, so a registry
- * declaration (google-antigravity's `gemini-3.8-flash`, for one) IS the model's ladder; reading
- * the saved config alone would report no ladder for a model that has one.
- *
- * The catalog's own hints are the one source that costs a file read per lookup. `catalogLadders`
- * is the batched form of it: a roster projection resolves every routed id once and passes the map
- * down, instead of asking `catalogModelEfforts` per row and re-parsing the same file each time.
- * Omitting it keeps the single-model behaviour for every other caller.
- */
+// The ladder that actually applies to this model: an explicit declaration wins, then the
+// registry-enriched provider map, then the pinned native OpenAI table for a resold native id, then
+// the catalog's own effort hints.
 export type CatalogLadderLookup = ReadonlyMap<string, string[]>;
 
 /** Catalog entries for routed rows carry the Codex-facing `provider/model` slug, never the bare id. */
@@ -244,9 +195,6 @@ function catalogLadder(ladders: CatalogLadderLookup | undefined, providerName: s
 }
 
 export function effectiveModelReasoningEfforts(config: OcxConfig, providerName: string, modelId: string, declaredEfforts?: string[], catalogLadders?: CatalogLadderLookup): string[] | undefined {
-  // An empty array is a declaration, not an absence: the operator stored "this model has no
-  // reasoning rungs", and falling through to the inherited ladder here would report a ladder the
-  // row does not have and hand it back to the editor on the next refresh.
   if (Array.isArray(declaredEfforts)) return declaredEfforts;
   const provider = config.providers[providerName];
   if (provider) {
@@ -278,8 +226,6 @@ export function effectiveModelDefaultReasoningEffort(config: OcxConfig, provider
     if (stored) return stored;
   }
   if (efforts && efforts.length > 0) {
-    // The default is the ladder's own preference order, not its first entry: a model offering
-    // low..high defaults to medium, and only a ladder that omits it falls back to low.
     if (efforts.includes("medium")) return "medium";
     if (efforts.includes("low")) return "low";
     return efforts[0];
@@ -287,16 +233,8 @@ export function effectiveModelDefaultReasoningEffort(config: OcxConfig, provider
   return undefined;
 }
 
-/**
- * Whether the saved config really overrides reasoning for this model, decided by VALUE rather
- * than by key presence.
- *
- * The distinction is the whole point: OpenCodex writes the registry ladder (and its default) into
- * the provider config itself, so a bare `hasOwnProperty` test reports every registry-declared
- * model as hand-edited. An entry that resolves to the same ladder and default the model would
- * inherit anyway is not an override, and an editor that pre-fills an "override" checkbox from one
- * claims an edit nobody made.
- */
+// Whether the saved config really overrides reasoning for this model, decided by VALUE rather than
+// by key presence.
 export function reasoningOverrideFor(config: OcxConfig, providerName: string, modelId: string, catalogLadders?: CatalogLadderLookup): boolean {
   const provider = config.providers[providerName];
   if (!provider) return false;
@@ -336,7 +274,6 @@ export function inheritedModelReasoningEfforts(config: OcxConfig, providerName: 
   return effectiveModelReasoningEfforts(view, providerName, modelId, undefined, catalogLadders);
 }
 
-/** The default this model inherits when no per-model default override exists. */
 export function inheritedModelDefaultReasoningEffort(config: OcxConfig, providerName: string, modelId: string, catalogLadders?: CatalogLadderLookup): string | undefined {
   const provider = config.providers[providerName];
   if (!provider) return undefined;
@@ -370,14 +307,7 @@ export async function listManagementModelRows(
     providerContentRevisions?: Map<string, string>;
   } = {},
 ): Promise<ManagementModelRow[]> {
-  /*
-   * A supplied roster skips the gather, and that is the point rather than an optimization.
-   * `fetchAllModels` reaches providers and can persist an initial model selection, which a
-   * read-only caller must not do. Everything below this line is the projection — the disabled
-   * computation, native and account-bound rows, custom rows and the public list — so a caller
-   * that brings its own roster still sees exactly what a writer would, and the two cannot
-   * disagree about the roster for any reason except the roster itself.
-   */
+  // A supplied roster skips the gather, and that is the point rather than an optimization.
   // A passive read (#6959) also skips the entitlement refresh, which reaches the Codex accounts.
   const models = options.models === undefined
     ? isPassiveRead() ? [] : (await Promise.all([
@@ -427,9 +357,6 @@ export async function listManagementModelRows(
       ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
       inputModalities: nativeInputModalities(row.slug),
       ...(row.contextWindow !== undefined ? { contextWindow: row.contextWindow } : {}),
-      // The input ceiling is a separate number from the window for GPT-5.6 (922k under
-      // 1.05M). Dropping it here made /api/models describe a native row as if the whole
-      // window were usable as input, which is the claim the measurement disproved.
       ...(row.maxInputTokens !== undefined ? { maxInputTokens: row.maxInputTokens } : {}),
       ...(row.autoCompactTokenLimit !== undefined
         ? { autoCompactTokenLimit: row.autoCompactTokenLimit }
@@ -488,9 +415,6 @@ export async function listManagementModelRows(
   // Custom metadata wins when a physical live/static row resolves to the same Codex-facing
   // slug, while a combo keeps the same precedence it has in routing and /v1/models.
   const customNamespaced = new Set(visibleCustomModels.map(c => c.namespaced));
-  // One catalog read for the whole roster. Every `catalogModelEfforts` call parses the catalog
-  // file and scans it once per requested slug, so resolving these per row (and twice per row, as
-  // the guard and the value) re-read the same file thousands of times on a large roster.
   const routedSlugs = publicModels.filter(m => m.provider !== "combo").map(m => routedSlug(m.provider, m.id));
   const catalogLadders = catalogModelEfforts([...new Set(routedSlugs)]);
   // The gathered roster, keyed once by Codex-facing slug. A custom row looks itself up here —
@@ -530,7 +454,6 @@ export async function listManagementModelRows(
     const nativeAlias = m.provider === "combo" && m.nativeAlias === true;
     const displayName = effectiveManagementDisplayName(config, m);
     const routed = m.provider !== "combo";
-    // Resolved once each: the spread below used to evaluate the same helpers again for the guard.
     const reasoningEfforts = routed
       ? m.supportsReasoningEffort === false || m.supportsReasoning === false ? []
         : effectiveModelReasoningEfforts(config, m.provider, m.id, m.reasoningEfforts, catalogLadders)
@@ -647,22 +570,13 @@ export async function listManagementModelRows(
       ...(pending ? { disabled: true, initialSelectionPending: true } : {}),
       fastRowAvailable: !row.disabled && !pending
         && !knownIds.has(fastRowId(row.namespaced)) && catalogFastRowEligible(config, row),
-      // An explicit false survives; derivation itself is true-or-nothing.
       ...(typeof supportsTools === "boolean" ? { supportsTools } : {}),
       ...(typeof supportsReasoning === "boolean" ? { supportsReasoning } : {}),
     };
   });
 }
 
-/**
- * `/api/models` row → the narrower input the client-config serializers accept.
- *
- * A row's `exportMetadata`, when present, is the authority: custom rows project through it
- * because their own fields are stored overrides (an absent field means "not overridden"),
- * and routed/native rows carry the declared default in it because the row-level
- * `defaultReasoningEffort` is the picker's preference order, whose medium → low → first
- * fallback fabricates a default no source declared.
- */
+/** `/api/models` row → the narrower input the client-config serializers accept. */
 export function toExportModel(row: ManagementModelRow): ExportModel {
   const effective = row.exportMetadata;
   const contextWindow = effective?.contextWindow ?? row.contextWindow;
@@ -696,37 +610,23 @@ export function toExportModel(row: ManagementModelRow): ExportModel {
     ...(maxTokens !== undefined ? { maxTokens } : {}),
     ...(maxInputTokens !== undefined ? { maxInputTokens } : {}),
     ...(inputModalities ? { inputModalities } : {}),
-    // An empty array is a declaration ("no rungs"), and `[]` is truthy: it survives here.
     ...(reasoningEfforts ? { reasoningEfforts } : {}),
     ...(typeof supportsThinkingToggle === "boolean" ? { supportsThinkingToggle } : {}),
     ...(typeof supportsReasoningEffort === "boolean" ? { supportsReasoningEffort } : {}),
     ...(typeof defaultThinkingEnabled === "boolean" ? { defaultThinkingEnabled } : {}),
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
-    // An explicit false is evidence and survives; only derivation is true-or-nothing.
     ...(typeof supportsTools === "boolean" ? { supportsTools } : {}),
     ...(typeof supportsReasoning === "boolean" ? { supportsReasoning } : {}),
     ...(supportsReasoningSummaries !== undefined ? { supportsReasoningSummaries } : {}),
   };
 }
 
-/**
- * Visible (non-disabled) rows as export models — the ONE loader both
- * `/api/client-config` and the integration routes use, so the two can never
- * disagree about which models a client is told about.
- *
- * The visibility filter lives HERE rather than at each call site: the export
- * core serializes what it is given, so a model the user disabled in the Models
- * tab is absent from `/v1/models` and exporting it would hand the client a
- * selector the proxy refuses to route.
- */
+// Visible (non-disabled) rows as export models — the ONE loader both `/api/client-config` and the
+// integration routes use, so the two can never disagree about which models a client is told about.
 export async function loadExportModels(
   config: OcxConfig,
   models?: readonly CatalogModel[],
 ): Promise<ExportModel[]> {
-  // Initial selection adopts into the live configuration and persists it, so it has to finish
-  // before anything is admitted. Admitting first would bind this roster to bytes the same load is
-  // about to rewrite, and finalizing against a detached copy would adopt the choices into the copy
-  // while leaving the live configuration pending.
   if (models === undefined && pendingModelSelectionProviders(config).size > 0) {
     const { resolvePendingInitialModelSelection } = await import("../../providers/initial-model-selection-runtime");
     await resolvePendingInitialModelSelection(config);
@@ -780,11 +680,6 @@ export async function loadExportModels(
   // Management deliberately lists the full roster so hidden models can be enabled.
   // A client picker must also honor the provider selection, not just its blocklist.
   const visibleRouted = new Set(filterCatalogVisibleModels(rows.filter(row => !row.native), admitted));
-  // A native row is only selectable while the canonical OpenAI provider can route it. The
-  // router answers a bare `gpt-*` with `NoEnabledOpenAiProviderError` as soon as that provider
-  // is disabled, so exporting the row would hand a client a selector the proxy refuses. The
-  // account-qualified rows that `listManagementModelRows` only builds under
-  // `shouldIncludeAccountBoundNativeOpenAi` are therefore already absent here in that state.
   const nativeRoutable = isNativeOpenAiProviderEnabled(admitted);
   const projected = attachNestedSelectors(admitted, attachExportAliasSelectors(admitted, rows.map(toExportModel)));
   const exported = projected.filter((_, index) => !rows[index]!.disabled
@@ -806,15 +701,7 @@ export async function loadExportModels(
   // supplied and no gather happened, where there is nothing tighter to use.
   const cacheStamp = gathered.size > 0 ? stampFrom(admitted, gathered) : modelCacheStamp(admitted);
   const retained = lastExportSnapshot;
-  /*
-   * An identical roster keeps the identity it already had.
-   *
-   * The generation moved on every load, so an ordinary read that rebuilt the same rows, which the
-   * Integrations collection does, invalidated a confirmation an operator was in the middle of
-   * submitting. Nothing about the roster had changed; only the counter had. The rows themselves
-   * are compared rather than assumed equal from the configuration and the cache stamp, because a
-   * projection also reads entitlement state neither of those two describes.
-   */
+  // An identical roster keeps the identity it already had.
   const projection = Object.freeze(structuredClone(exported));
   if (retained !== null
     && retained.cacheStamp === cacheStamp
@@ -826,50 +713,19 @@ export async function loadExportModels(
   return exported;
 }
 
-/**
- * The completed export roster from the last ordinary load, if it still describes this config.
- *
- * A preview may not gather, so it reads only what an authoritative load already finished. The
- * admission it carries proved, when the roster was built, that the configuration in hand was the
- * one on disk; a later read repeats that proof, so a rewritten file, an edited resident object or
- * a mutated working copy each retire the snapshot rather than letting a preview plan against a
- * configuration nobody has.
- *
- * A cold process has no snapshot and the caller answers a bounded refusal, and an ordinary load
- * populates one: the Integrations collection read calls `loadExportModels`, so the page an
- * operator opens before confirming anything is usually the page that fills this in. That is not a
- * repair for every refusal. A configuration that disagrees with its file keeps refusing however
- * many times the page is opened, because nothing here reloads or reconciles anything; once the
- * two agree again the next ordinary read rebuilds the snapshot by itself.
- */
+/** The completed export roster from the last ordinary load, if it still describes this config. */
 let lastExportSnapshot:
   | { admission: ExportConfigAdmission; cacheStamp: string; generation: number; models: readonly ExportModel[] }
   | null = null;
 let exportSnapshotGeneration = 0;
 
-/**
- * A process-local prefix for the roster identity a caller carries between a preview and the
- * mutation that confirms it.
- *
- * The identity used to be the configuration digest with a counter appended, which handed a
- * dashboard an opaque-looking string that was in fact a fingerprint of the operator's
- * configuration file. It only has to be unforgeable within this process and distinct across
- * restarts, so it says nothing about the configuration at all.
- */
 const rosterIdentityPrefix = `r${Math.trunc(Math.random() * 0xffffffff).toString(36)}`;
 
 function rosterIdentity(generation: number): string {
   return `${rosterIdentityPrefix}:${generation}`;
 }
 
-/**
- * Where the gathered half of the roster stands, observed without changing it.
- *
- * The config key cannot see a provider's models changing underneath an unchanged configuration,
- * which is exactly what discovery does. This reads the cache's own generation for each configured
- * provider through the passive observer, so a completed discovery retires the snapshot and a
- * preview stops planning against a roster that no longer reflects the provider.
- */
+/** Where the gathered half of the roster stands, observed without changing it. */
 function modelCacheStamp(config: OcxConfig): string {
   return Object.keys(config.providers ?? {})
     .sort()
@@ -891,15 +747,7 @@ function stampFrom(config: OcxConfig, gathered: ReadonlyMap<string, string>): st
     .join(",");
 }
 
-/**
- * Opaque identity of the snapshot a caller is holding, or null when there is none for this config.
- *
- * A fingerprint check that rebuilt its own roster could validate against one snapshot while the
- * mutation wrote from another, because an ordinary load can replace the snapshot at any moment and
- * nothing about that is serialised against the writer lock. Carrying this identity alongside the
- * captured roster lets a revalidation prove the snapshot it captured is still the current one
- * without ever swapping the roster the mutation is about to use.
- */
+/** Opaque identity of the snapshot a caller is holding, or null when there is none for this config. */
 export function exportSnapshotIdentity(config: OcxConfig): string | null {
   const snapshot = lastExportSnapshot;
   if (snapshot === null) return null;
@@ -913,18 +761,7 @@ export function resetExportSnapshotForTests(): void {
   lastExportSnapshot = null;
 }
 
-/**
- * The export roster for a read that must change nothing at all, or null when there is not one.
- *
- * Skipping the initial-selection finalizer was not enough. Discovery itself refreshes credentials
- * and writes the provider model cache, so a preview that gathered would still be a write dressed
- * as a read, and "the models list already does this" describes what a GET happens to do rather
- * than what a preview is allowed to do.
- *
- * So this reads already-captured per-provider cache entries and never fetches. When no provider
- * has a cached roster there is no honest snapshot to plan against, and the caller reports a
- * bounded refusal rather than triggering a gather to manufacture one.
- */
+/** The export roster for a read that must change nothing at all, or null when there is not one. */
 export function previewExportSnapshot(
   config: OcxConfig,
 ): { models: readonly ExportModel[]; identity: string } | null {

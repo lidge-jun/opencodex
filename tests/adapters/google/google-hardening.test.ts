@@ -127,9 +127,6 @@ describe("google provider hardening", () => {
     expect(events.some(event => event.type === "done")).toBe(false);
   });
 
-  // `content.parts` sits one rung below the candidate guard above. It is claimed model output
-  // inside a well-formed frame, so it follows the same fail-closed rule rather than #1240's
-  // root-frame padding rule. Before this, each of these escaped as a raw TypeError.
   const invalidPartsCases: [string, unknown, string][] = [
     ["an object container", {}, "google response contained invalid content parts (parts_not_array; valueType=object)"],
     ["a number container", 5, "google response contained invalid content parts (parts_not_array; valueType=number)"],
@@ -230,10 +227,6 @@ describe("google provider hardening", () => {
     });
   }
 
-  // `content` itself has the same status as `parts`: claimed output the parser cannot read. The
-  // one tolerated non-record form is an empty array, which is how a JSON writer with no distinct
-  // empty-object form spells an empty `content`. A NON-empty array is where the payload used to
-  // disappear: `content?.parts` reads `undefined` from it, so the candidate completed empty.
   const invalidContentCases: [string, unknown, string][] = [
     ["a number", 5, "google response contained invalid content (content_not_object; valueType=number)"],
     ["a string", "txt", "google response contained invalid content (content_not_object; valueType=string)"],
@@ -265,8 +258,6 @@ describe("google provider hardening", () => {
   }
 
   test("a null candidates container mid-stream is absence, not corruption", async () => {
-    // The #1219 shape one rung in: before this, the frame between the content delta and the
-    // finish chunk terminated a turn whose answer had already fully arrived.
     const events = await collect(createGoogleAdapter(provider()).parseStream(
       sseResponse([
         { candidates: [{ content: { parts: [{ text: "PONG" }] } }] },
@@ -295,8 +286,6 @@ describe("google provider hardening", () => {
   });
 
   test("a malformed nested candidate is a terminal non-streaming error too", async () => {
-    // The streaming parser has rejected these since #1332; the buffered parser returned a bare
-    // `done`, reporting a claimed-but-malformed candidate to the caller as a successful empty turn.
     for (const [candidates, valueType] of [[[null], "null"], [[5], "number"], [["x"], "string"], [[[]], "array"]] as const) {
       const events = await createGoogleAdapter(provider()).parseResponse!(
         new Response(JSON.stringify({ candidates }), { status: 200 }),
@@ -672,9 +661,6 @@ describe("google provider hardening", () => {
     expect(JSON.parse(high.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "high" });
     expect(JSON.parse(unset.body).generationConfig).toBeUndefined();
     expect(JSON.parse(legacy.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "medium" });
-    // Antigravity used to encode the tier in the wire id, so it sent no thinkingConfig.
-    // Now that Google has retired the suffixed 3.6 ids, that tier has nowhere to live
-    // except an explicit thinkingLevel on the current model.
     expect(JSON.parse(antigravity.body).model).toBe("gemini-3.7-flash-tiered");
     expect(JSON.parse(antigravity.body).request.generationConfig.thinkingConfig)
       .toEqual({ thinkingLevel: "high" });
@@ -718,7 +704,6 @@ describe("google provider hardening", () => {
     });
 
     expect(JSON.parse(proHigh.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "high" });
-    // minimal is not on the pro-preview ladder; the clamp lands on the nearest supported tier.
     expect(JSON.parse(proMinimal.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "low" });
     expect(JSON.parse(proUnset.body).generationConfig).toBeUndefined();
     expect(JSON.parse(unladdered.body).generationConfig).toBeUndefined();

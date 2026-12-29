@@ -11,26 +11,8 @@ import {
   type UsageApp, type UsageModel, type UsageProvider, type UsageSummaryTotals,
 } from "./usage-model";
 
-/*
- * Breakdowns by model and provider: plain tables with the share drawn inline, so the long tail
- * reads at a glance before anyone compares a column. Every column the old report had is still
- * here; the identity and the three comparison figures lead, the per-request detail follows.
- */
-
 type UsageCostRow = Pick<UsageModel, "estimatedCostUsd" | "pricedRequests" | "unpricedRequests" | "requests" | "measuredRequests">;
 
-/**
- * Renders a row's API list-price estimate with explicit pricing coverage.
- * Newer proxies return the coverage fields even when every request is
- * unpriced; older proxies have none of them, so their cells stay unavailable
- * rather than making an unknown amount look free.
- *
- * The coverage caption is `usage-cost-note`, which the stylesheet makes a block so it always
- * begins the line under the amount instead of trailing it and folding mid-phrase. Its leading
- * space stays in the markup: a block box drops leading white space when it lays out, so the cell
- * reads the same either way, and the space keeps the rendered text exactly what it was for
- * anything reading the cell as one string.
- */
 function UsageListPrice({ row, locale, t }: { row: UsageCostRow; locale: Locale; t: TFn }) {
   const hasPriceData = row.estimatedCostUsd !== undefined
     || row.pricedRequests !== undefined
@@ -83,7 +65,7 @@ function ShareBar({ ratio }: { ratio: number }) {
 }
 
 /** One report section: a titled card that is also the anchor the page links to. */
-export function UsageWorkspaceSection({
+function UsageWorkspaceSection({
   title,
   titleId,
   meta,
@@ -309,10 +291,6 @@ export function UsageProvidersTable({ providers, locale, t }: { providers: Usage
   );
 }
 
-/**
- * How the request count splits by what is known about its tokens, as one stacked meter
- * (React Bits Pro dashboard-5) with the exact counts beside each swatch.
- */
 export function UsageCoveragePanel({ summary, locale, t }: { summary: UsageSummaryTotals; locale: Locale; t: TFn }) {
   const number = new Intl.NumberFormat(locale);
   if (coverageOrUnknown(summary) === undefined || summary.measuredRequests === undefined || summary.reportedRequests === undefined || summary.estimatedRequests === undefined || summary.unreportedRequests === undefined || summary.unsupportedRequests === undefined) return <UsageWorkspaceSection title={t("usage.section.coverage")} titleId="usage-coverage-title" meta={t("usageV2.dayModelUnavailable")}><p>{t("usageV2.dayModelUnavailable")}</p></UsageWorkspaceSection>;

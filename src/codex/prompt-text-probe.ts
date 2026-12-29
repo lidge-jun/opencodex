@@ -1,24 +1,3 @@
-/**
- * Reading the prompt text Codex actually assembles.
- *
- * The read-only dialog used to say Codex "does not expose" a layer's text. That
- * was wrong: Codex is open source and ships `codex debug prompt-input`, which
- * renders the model-visible input list as JSON. Reading it is the difference
- * between describing a layer and showing it.
- *
- * What this does NOT cover, stated rather than implied:
- *
- * - `base-instructions` is absent from the probed output: Codex returns
- *   `prompt.input` and discards `base_instructions`, so the base prompt never
- *   appears there. It is read here from the configured sources instead - the
- *   `model_instructions_file` override when one is set, otherwise the selected
- *   model's catalog row - and reported separately as `base`.
- * - World-state sections are DIFF-rendered (`add_section` registers state, it does
- *   not emit text). A section that renders nothing on a first turn is missing
- *   from this output even though its layer exists.
- * - The output reflects the invoking directory and the current config, not a
- *   universal prompt.
- */
 import { spawn } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -40,17 +19,7 @@ import {
   type ResolveCodexRuntimeResult,
 } from "./runtime";
 
-/**
- * Layer id -> the tag Codex actually renders it under.
- *
- * Every entry here was read off live `codex debug prompt-input` output across the
- * feature flags that enable each section. None is inferred from the Rust section
- * `ID` constants: those are identifiers for diffing, not wrapper tags, and an
- * earlier guess from them mapped `permissions` to the wrong name while the real
- * tag - `permissions instructions`, with a space - went unmatched.
- *
- * A layer absent from this map is reported as unsupported, never as silent.
- */
+/** Layer id -> the tag Codex actually renders it under. */
 const LAYER_SECTION_TAGS: Record<string, string> = {
   skills: "skills_instructions",
   apps: "apps_instructions",
@@ -90,22 +59,11 @@ const UNMAPPED_LAYER_IDS = [
 ] as const;
 
 export interface LayerText {
-  /** Rendered text, when this layer produced a section on the probed turn. */
   text: string | null;
   /** Why the text is absent, when it is. */
   reason: "ok" | "empty-source" | "not-rendered" | "not-exposed" | "unmapped" | "unavailable";
   bytes: number;
-  /**
-   * `expanded` is text Codex sends as written. `template` is a catalog
-   * `instructions_template`, which Codex expands before sending. Absent for every
-   * layer read out of the probed output, whose text is rendered by definition.
-   */
   representation?: "expanded" | "template";
-  /**
-   * For `empty-source`: the file that exists but has nothing in it. For
-   * `base-instructions`: the configured file the base prompt was read from, or
-   * the one that could not be read.
-   */
   sourcePath?: string;
 }
 
@@ -135,7 +93,6 @@ export interface BasePromptText {
   text: string | null;
   reason: BasePromptReason;
   bytes: number;
-  /** The model selected in `config.toml`, when the config named one. */
   model: string | null;
   /** The file the answer came from, when a file was reached at all. */
   sourcePath: string | null;
@@ -196,7 +153,6 @@ const MAX_PROBE_OUTPUT_BYTES = 8 * 1024 * 1024;
 /** stderr is captured only to classify the failure, never to echo back. */
 const MAX_PROBE_STDERR_BYTES = 64 * 1024;
 
-/** Read chunk for local prompt sources; the ceiling is MAX_PROBE_OUTPUT_BYTES. */
 const PROMPT_SOURCE_CHUNK_BYTES = 64 * 1024;
 
 function errorWithCode(message: string, code: string): NodeJS.ErrnoException {
@@ -241,8 +197,6 @@ function readBoundedPromptSource(path: string): string {
       const read = readSync(descriptor, view, 0, view.length, total);
       if (read === 0) break;
       total += read;
-      // One byte past the ceiling is the whole answer: refuse before the content
-      // is retained, so an oversized source costs no more than a bounded read.
       if (total > MAX_PROBE_OUTPUT_BYTES) {
         throw errorWithCode(`prompt source exceeds ${MAX_PROBE_OUTPUT_BYTES} bytes: ${path}`, "EFBIG");
       }
@@ -276,18 +230,7 @@ function publishedString(entry: RawEntry, key: string): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
 
-/**
- * The base prompt for the configured model, read from the same files Codex reads.
- *
- * Precedence follows Codex: `model_instructions_file` replaces the base prompt
- * outright, so an override that is set decides the answer whether or not it can be
- * read. Without one, the selected catalog row's `base_instructions` is the
- * published text, and `model_messages.instructions_template` is the fallback -
- * reported as a template, because that is what it is.
- *
- * Every failure is a reason, never an exception: this feeds a GET that must
- * degrade to "we could not read it" rather than to a 500.
- */
+/** The base prompt for the configured model, read from the same files Codex reads. */
 function readBasePrompt(codexHome: string): BasePromptText {
   const configPath = join(codexHome, "config.toml");
   let configText: string;
@@ -379,16 +322,7 @@ function readBasePrompt(codexHome: string): BasePromptText {
   return unavailableBase("not-published", model, catalogPath);
 }
 
-/**
- * Project the base prompt onto the legacy `base-instructions` layer slot.
- *
- * The slot is lossy by construction - six coarse reasons, no renderer that reads
- * `representation` - so it carries only what it can carry honestly: published text
- * when the source is text Codex sends, and otherwise no text at all. A template is
- * deliberately NOT `ok` here, because the dialog labels every `ok` layer "Text
- * sent to the model" and an unexpanded template is not that. The detailed answer
- * stays on `base`.
- */
+/** Project the base prompt onto the legacy `base-instructions` layer slot. */
 function promptLayerForBase(base: BasePromptText): LayerText {
   const source = base.sourcePath ? { sourcePath: base.sourcePath } : {};
   if (base.reason === "ok" && base.text !== null && base.representation === "expanded") {
@@ -422,10 +356,6 @@ interface PromptProbeExecution {
   closed: Promise<void>;
 }
 
-/**
- * The process outcome travels with its classification so a shared flight hands
- * every joined caller the same `failure`, not just the same null.
- */
 interface PromptProbeExecutionResult {
   raw: string | null;
   failure: PromptProbeFailure | null;
@@ -697,8 +627,6 @@ function runProbe(
       ));
     });
     proc.on("close", code => {
-      // Decode once, at the end: `String(chunk)` per chunk corrupts any UTF-8
-      // character that straddles a chunk boundary.
       const recordClose = () => {
         if (stopping) {
           finish({
@@ -722,7 +650,6 @@ function runProbe(
       if (barrier) void barrier.then(recordClose, recordClose);
       else recordClose();
     });
-    // Close the race between the pre-spawn check and listener registration.
     if (signal.aborted) terminate();
   };
 
@@ -854,25 +781,8 @@ function extractSections(raw: string): Map<string, string> {
     for (const match of text.matchAll(/<([a-zA-Z_][a-zA-Z0-9_ -]*)>([\s\S]*?)<\/\1>/g)) {
       sections.set(match[1]!, match[2]!.trim());
     }
-    // AGENTS.md is NOT tagged: it arrives as a `# AGENTS.md instructions`
-    // block among the tagged sections. Matching only on tags would report the
-    // layer as unrendered while its text sits in the same message.
-    //
-    // Bounded at both ends. Capturing to end-of-message swept up any unrelated
-    // untagged prose that happened to follow, and stripping tag-shaped blocks
-    // first also deleted XML-like text the user had written INSIDE their own
-    // AGENTS.md. Codex wraps the body in <INSTRUCTIONS>, so that is the boundary.
-    // No line anchor: the block is concatenated directly onto the previous
-    // section's closing tag, so requiring a newline before it never matched.
-    //
-    // The `for <path>` suffix is OPTIONAL. Upstream emits three shapes from
-    // `contextual_user_fragment().render()` (core/src/context.rs) and this has
-    // to read all three rather than the one that existed when the probe was
-    // written: the legacy single-root form `# AGENTS.md instructions for
-    // <dir>`, the no-directory form `# AGENTS.md instructions`, and the
-    // multi-environment form where each project's block is labeled `for \`<env>\`
-    // with root <cwd>` INSIDE the INSTRUCTIONS wrapper. The labels are part of
-    // what the model sees, so they stay in the captured body.
+    // AGENTS.md is NOT tagged: it arrives as a `# AGENTS.md instructions` block among the tagged
+    // sections.
     const projectDoc = /# AGENTS\.md instructions(?: for [^\n]*)?\n+<INSTRUCTIONS>\n?([\s\S]*?)\n?<\/INSTRUCTIONS>/.exec(text);
     if (projectDoc) sections.set("__agents_md", projectDoc[1]!.trim());
     else if (/# AGENTS\.md instructions/.test(text)) {
@@ -1107,16 +1017,8 @@ async function probePromptTextWithinDeadline(
       // An unreadable file stays "not-rendered": we cannot claim it is empty.
     }
   }
-  // Read from configuration above, not from this output: Codex discards
-  // `base_instructions` before rendering `prompt.input`.
   Object.assign(layers, baseLayers);
 
-  // Layers whose rendered tag we have not confirmed against live output. Leaving
-  // them absent made the GUI fall through to "unavailable", which claims the probe
-  // failed when it succeeded. Keep this distinct from the base prompt's
-  // "not-exposed", which is confirmed to travel outside the printable message
-  // list - reusing it showed a base-prompt-specific explanation for unrelated
-  // layers.
   for (const id of UNMAPPED_LAYER_IDS) {
     layers[id] ??= { text: null, reason: "unmapped", bytes: 0 };
   }

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  compareRoster, lostLines, parseRoster, REMOVALS_FILE, renderRoster, ROSTER_FILE, runTestRoster, updatedRoster, type Removal,
+  compareRoster, lostLines, parseRoster, REMOVALS_DIR, renderRoster, ROSTER_FILE, runTestRoster, updatedRoster, type Removal,
 } from "../../scripts/check-test-roster";
 import { casesOf, collectCases, type Cases } from "../../scripts/lib/test-cases";
 import { initFixtureRepo } from "../helpers/git-fixture";
@@ -245,7 +245,7 @@ test("the command fails on an unrecorded deletion, passes on a recorded one, and
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   };
-  const removals = (list: Removal[]): void => write(REMOVALS_FILE, JSON.stringify({ removals: list }));
+  const removals = (list: Removal[]): void => write(join(REMOVALS_DIR, "001.json"), JSON.stringify({ removals: list }));
   try {
     const git = initFixtureRepo(root);
     write("tests/a/one.test.ts", `${HEADER}test("first", () => {});\ntest("second", () => {});\n`);
@@ -269,4 +269,51 @@ test("the command fails on an unrecorded deletion, passes on a recorded one, and
   } finally {
     removeTreeWithRetry(root);
   }
+});
+
+test("checks growth from the live base even when the roster is stale, then records bulk reductions", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-roster-growth-"));
+  try {
+    const git = initFixtureRepo(root);
+    const dir = join(root, REMOVALS_DIR);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(root, "tests"));
+    writeFileSync(join(dir, "001.json"), '{"removals":[]}');
+    writeFileSync(join(root, ROSTER_FILE), "");
+    const cases = (count: number) => writeFileSync(join(root, "tests/base.test.ts"), HEADER + 'test("same", run);\n'.repeat(count));
+    const base = ["--base", "HEAD"];
+    cases(2);
+    git("add", ".");
+    git("commit", "-qm", "base");
+    cases(27);
+    expect(runTestRoster(root, base)).toBe(0);
+    cases(28);
+    expect(runTestRoster(root, base)).toBe(1);
+    const exempt = [...base, "--allow-test-growth", "exhaustive table"];
+    expect(runTestRoster(root, exempt)).toBe(0);
+    cases(2);
+    for (let i = 1; i <= 4; i++) {
+      writeFileSync(join(root, "tests/" + i + ".test.ts"), HEADER);
+      if (i >= 3) expect(runTestRoster(root, base)).toBe(i === 3 ? 0 : 1);
+    }
+    writeFileSync(join(root, ROSTER_FILE), "3\tsame\n" + Array.from({ length: 100 }, (_, i) => "1\tgone" + i + "\n").join(""));
+    git("add", ROSTER_FILE);
+    git("commit", "-qm", "recorded cases");
+    const consolidate = ["--consolidate", "duplicate-removed", "--reason", "covered by table"];
+    expect(() => runTestRoster(root, ["--consolidate", "other", "--reason", "unknown"])).toThrow();
+    expect(runTestRoster(root, [...base, ...consolidate])).toBe(1);
+    expect(runTestRoster(root, [...exempt, ...consolidate])).toBe(0);
+    const shard = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8")).removals;
+    expect(shard("002.json")).toHaveLength(100);
+    expect(shard("003.json")).toEqual([{ name: "same", category: "duplicate-removed", reason: "covered by table", count: 1 }]);
+    expect(runTestRoster(root, [])).toBe(0);
+    cases(1);
+    expect(runTestRoster(root, ["--consolidate", "consolidated", "--reason", "one shared call"])).toBe(0);
+    expect(shard("003.json")[0].count).toBe(2);
+    expect(shard("003.json")[0].reason).toContain("covered by table");
+    expect(shard("003.json")[0].reason).toContain("one shared call");
+    expect(runTestRoster(root, [])).toBe(0);
+    writeFileSync(join(dir, "004.json"), readFileSync(join(dir, "003.json")));
+    expect(runTestRoster(root, [])).toBe(1);
+  } finally { removeTreeWithRetry(root); }
 });

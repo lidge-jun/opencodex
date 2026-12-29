@@ -187,10 +187,6 @@ function restoredApprovedProviderContent(content: string, record: RoutingRecord,
   return next;
 }
 
-/**
- * Read-only: `content` after the approved-provider URL restore a native restore finishes with.
- * Throws exactly where that restore would fail (invalid or foreign recovery evidence).
- */
 export function previewApprovedCodexProviderRestore(content: string): string {
   const record = readRecord();
   return Object.keys(record.providers).length === 0 ? content : restoredApprovedProviderContent(content, record);

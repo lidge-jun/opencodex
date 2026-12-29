@@ -51,7 +51,6 @@ async function hostScopedTrust(caSha1: string, run: SecurityRunner): Promise<boo
     const xml = readFileSync(file, "utf8");
     const at = xml.indexOf(`<key>${caSha1.replace(/:/g, "").toUpperCase()}</key>`);
     if (at < 0) return false;
-    // The entry's trustSettings array holds flat dictionaries, so its first </array> ends it.
     const end = xml.indexOf("</array>", at);
     return xml.slice(at, end < 0 ? undefined : end).includes("<key>kSecTrustSettingsPolicyString</key>");
   } catch { // no-excuse-ok: catch -- unreadable trust settings are no evidence of a host scope.

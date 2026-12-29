@@ -3,34 +3,7 @@ import type { AdapterEvent } from "../types";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import { validatesRestoredValue } from "./command-code-restored-schema";
 
-/**
- * MiMo tool-call markup on the Command Code /v1/generate stream.
- *
- * Xiaomi MiMo writes tool calls in its native chat-template grammar,
- * `<tool_call><function=NAME><parameter=KEY>VALUE</parameter></function></tool_call>`, with string
- * values raw, every other type as JSON, and a freeform tool's input as the raw body with no
- * parameter tags (MiMo-V2.6 chat template; the `mimo` tool parsers in vLLM and SGLang read the same
- * grammar). When Command Code's gateway cannot turn that markup into a call — Codex's freeform
- * `exec` body is raw JavaScript, which fails the gateway's JSON parse of the lowered `{input}`
- * schema — it forwards the markup as a `text-delta` block and then, in the observed case, a native
- * `tool-call` marked `invalid` carrying the same input. Relaying both put the call on screen as
- * assistant text (captured 2026-09-23 from `codex exec` on `xiaomi/mimo-v2.6-flash`).
- * The echo can also omit `</function>` entirely (`<tool_call><function=exec>RAW</parameter></tool_call>`,
- * captured the same day through the live proxy); a parameter-free body is read the same way then.
- * Parameter bodies keep the canonical close, which SGLang's and vLLM's MiMo parsers require too.
- *
- * A text block that opens with `<tool_call>` is therefore held instead of streamed. It is dropped
- * when a native call proves it is a duplicate, or restored on an eligible clean MiMo finish when
- * it names a declared tool with arguments that fit its schema. Other markup is released unchanged.
- * MiMo can also append the markup after ordinary prose inside one text block. A marker that
- * follows prose can never become a call: its envelope is still held — a matching native call
- * strips it as an echo — and otherwise it is released as the presentation text it is.
- * A leading bare envelope remains eligible under the declared-tool rules.
- * A malformed envelope that still opens and closes around a declared function name, but that the
- * strict parser rejects, is dropped instead of released when the native call for that same function
- * arrives, and on the clean-finish path, so the echo never reaches the client.
- * Later text waits behind unresolved markup within the same byte bound.
- */
+/** MiMo tool-call markup on the Command Code /v1/generate stream. */
 
 export const TOOL_CALL_MARKER = "<tool_call>";
 /** A held block larger than this is released as text rather than buffered further. */
@@ -39,11 +12,7 @@ export const MAX_HELD_TOOL_TEXT_BYTES = 64 * 1024;
 export interface CommandCodeDeclaredTool {
   freeform: boolean;
   schema: Record<string, unknown>;
-  /**
-   * The caller's original schema when `schema` is a normalized wire view of it. The wire view
-   * flattens root alternatives lossily, so restored arguments must satisfy both; a declared
-   * schema the restored-value validator cannot evaluate (a `$ref`, say) fails closed.
-   */
+  /** The caller's original schema when `schema` is a normalized wire view of it. */
   declaredSchema?: Record<string, unknown>;
 }
 export type CommandCodeDeclaredTools = ReadonlyMap<string, CommandCodeDeclaredTool>;
@@ -94,13 +63,8 @@ function tryJson(value: string): unknown {
   try { return JSON.parse(value); } catch { return undefined; }
 }
 
-/**
- * The declared function name of an envelope echo the strict parser rejected, or undefined when the
- * text is anything else: malformed parameter tags, a missing `</function>`, garbage inside the body.
- * Opening and closing as an envelope with a known function name is enough to keep it off the client
- * once the native duplicate call for that same name — which carries the canonical execution —
- * arrives; a native call for another tool says nothing about this envelope.
- */
+// The declared function name of an envelope echo the strict parser rejected, or undefined when the text
+// is anything else: malformed parameter tags, a missing `</function>`, garbage inside the body.
 function looseEnvelopeName(text: string, declared: CommandCodeDeclaredTools | undefined): string | undefined {
   const trimmed = text.trim();
   if (!trimmed.startsWith(TOOL_CALL_MARKER) || !trimmed.endsWith("</tool_call>")) return undefined;
@@ -204,12 +168,7 @@ function decodeParameter(raw: string, schema: unknown): unknown {
   return DECODE_FAILED;
 }
 
-/**
- * Arguments for a call restored from markup, or undefined when the markup does not fit the
- * declared tool. A freeform tool takes a parameter-free body as its single lowered string field; a
- * function tool takes parameters that include every required key, name only declared keys, and
- * decode to their declared types.
- */
+/** Arguments for a call restored from markup, or undefined when the markup does not fit the declared tool. */
 export function salvagedArguments(markup: ToolCallMarkup, tool: CommandCodeDeclaredTool): string | undefined {
   const properties = tool.schema.properties && typeof tool.schema.properties === "object" && !Array.isArray(tool.schema.properties)
     ? tool.schema.properties as Record<string, unknown>
@@ -246,9 +205,8 @@ interface TextBlock {
   ended: boolean;
   interrupted: boolean;
   /**
-   * Tool inputs the block could echo: those open when it started, plus, for a post-prose tail,
-   * at most one later input of the envelope's own tool. The block waits only while one of them
-   * is still open.
+   * Tool inputs the block could echo: those open when it started, plus, for a post-prose tail, at
+   * most one later input of the envelope's own tool.
    */
   candidates: Set<string>;
   /** The one later input a post-prose tail admitted as a candidate, if any. */
@@ -287,10 +245,8 @@ const encoder = new TextEncoder();
 export class CommandCodeToolTextFilter {
   private readonly openInputs = new Map<string, string>();
   private readonly blocks = new Map<string, TextBlock>();
-  /**
-   * Only blocks still deciding whether their text is markup (state "probing") need boundary visits;
-   * a held block is deliberately absent, so no interleaved event can interrupt it.
-   */
+  // Only blocks still deciding whether their text is markup (state "probing") need boundary visits; a
+  // held block is deliberately absent, so no interleaved event can interrupt it.
   private readonly activeProbes = new Map<string, TextBlock>();
   /** Held blocks in arrival order, including ended ones awaiting a verdict. */
   private held: TextBlock[] = [];
@@ -313,10 +269,7 @@ export class CommandCodeToolTextFilter {
     const events = this.breakOpenBlocks();
     if (typeof id === "string" && typeof name === "string") {
       this.openInputs.set(id, name);
-      // A post-prose echo can precede the start of the native input it duplicates. An echo
-      // duplicates one call, so a complete tail admits one later input of its own tool and no
-      // other: unrelated or repeated starts cannot keep extending the wait. Once every candidate
-      // closes without a match, matchNative releases the tail as text.
+      // A post-prose echo can precede the start of the native input it duplicates.
       for (const block of this.held) {
         if (!block.interrupted || block.candidates.size === 0 || block.lateCandidate !== undefined) continue;
         if (looseEnvelopeName(block.markupParts.join(""), this.declared) !== name) continue;
@@ -334,12 +287,8 @@ export class CommandCodeToolTextFilter {
     for (const [key, block] of this.activeProbes) {
       this.queueOperations++;
       if (key === exceptKey) continue;
-      // Guard only: a held block is not tracked here (textDelta adds probing blocks and drops them
-      // from the map on the transition to held). It must stay held until settle, in arrival order —
-      // interrupting it on interleaved events (reasoning deltas, other blocks, the native call
-      // itself) cleared complete and malformed envelopes alike and released the echoed call as text.
-      // The queued-byte bound (makeRoom) still caps memory and wait, flushing everything as text if a
-      // held envelope never resolves while the stream keeps producing.
+      // Guard only: a held block is not tracked here (textDelta adds probing blocks and drops them from
+      // the map on the transition to held).
       if (block.state !== "probing") continue;
       this.activeProbes.delete(key);
       block.interrupted = true;
@@ -435,10 +384,6 @@ export class CommandCodeToolTextFilter {
     return preceding;
   }
 
-  /**
-   * Emit or retain the prose that precedes a mid-prose marker. Streamed text takes the same
-   * immediate path it would have without a marker; anything queued stays on the wire order.
-   */
   private enqueueTailProse(block: TextBlock, text: string): AdapterEvent[] {
     if (text === "") return [];
     if (block.state === "streaming" && this.head === this.pending.length) {
@@ -447,11 +392,7 @@ export class CommandCodeToolTextFilter {
     return this.retainChunk(block, text);
   }
 
-  /**
-   * Open a budgeted probing/held tail for markup or a marker prefix that followed prose. The tail shares the native-call matching of
-   * an ordinary held block — a same-content call drops it as an echo — but `interrupted` bars
-   * restoration forever: prose-prefixed markup can never mint a call, only disappear or be text.
-   */
+  /** Open a budgeted probing/held tail for markup or a marker prefix that followed prose. */
   private openHeldTail(key: string, text: string): AdapterEvent[] {
     const tail: TextBlock = { id: key, markupParts: [], probe: "", bytes: 0, state: "probing", ended: false, interrupted: true, candidates: new Set(this.openInputs.keys()) };
     this.blocks.set(key, tail);
@@ -528,12 +469,9 @@ export class CommandCodeToolTextFilter {
       }
       block.candidates.delete(id);
       if (block.candidates.size === 0) {
-        // A malformed envelope cannot match a native input, but it is still an envelope: when the
-        // native call is for the function it declares, that call carries the execution, so drop the
-        // echo rather than releasing it as text. A native call for any other tool proves nothing
-        // about this envelope, so it keeps the release-as-text path below.
-        // A held tail (markup after prose) never drops on name alone — its context is ordinary
-        // prose the model wrote, so only an exact input match can prove it is an echo.
+        // A malformed envelope cannot match a native input, but it is still an envelope: when the native
+        // call is for the function it declares, that call carries the execution, so drop the echo rather
+        // than releasing it as text.
         if (!block.interrupted && markup === undefined && looseEnvelopeName(text, this.declared) === name) {
           this.drop(block);
           block.state = "dropped";
@@ -594,11 +532,8 @@ export class CommandCodeToolTextFilter {
           lastTextBlock = undefined;
         } else if (restore && !block.interrupted && markup === undefined
           && looseEnvelopeName(block.markupParts.join(""), this.declared) !== undefined) {
-          // A malformed envelope is still an envelope: the native duplicate (observed in every
-          // capture) carries the call, so the echo is dropped rather than rendered as text.
-          // Releasing it would put the raw markup back on screen; restoring it could execute a
-          // second time alongside the native call. The parser must have rejected the text, so an
-          // envelope that parses but does not fit its schema keeps the release-as-text contract.
+          // A malformed envelope is still an envelope: the native duplicate (observed in every capture)
+          // carries the call, so the echo is dropped rather than rendered as text.
           this.drop(block);
           block.state = "dropped";
           lastTextBlock = undefined;

@@ -98,7 +98,16 @@
     "structure:index": "bun scripts/structure-ssot.ts --fix",
     "structure:check": "bun scripts/structure-ssot.ts",
     "check:arch": "bun scripts/check-arch.ts",
+    "check:comments": "bun scripts/check-comment-discipline.ts",
+    "check:function-budgets": "bun scripts/check-function-budgets.ts",
+    "check:lint": "bun run lint:root",
+    "check:ratchets": "bun scripts/check-ratchets.ts",
+    "check:source-oracles": "bun scripts/check-source-oracles.ts",
     "check:test-roster": "bun scripts/check-test-roster.ts",
+    "check:baseline-tamper": "bun scripts/check-baseline-tamper.ts",
+    "check:test-quality": "bun scripts/check-test-quality.ts",
+    "check:vague-modules": "bun scripts/check-vague-modules.ts",
+    "check:unused-exports": "bun scripts/check-unused-exports.ts",
     "check:i18n": "bun scripts/check-i18n.ts",
     "check:state-registry": "bun scripts/check-state-registry.ts",
     "ratchet:update": "bun scripts/file-size-ratchet.ts --update",
@@ -118,6 +127,7 @@
     "release": "bun scripts/release.ts",
     "release:watch": "bun scripts/release.ts watch",
     "prepush": "bun run typecheck && bun run typecheck:gui:if-changed && bun run lint:gui:if-changed && bun run test && bun run privacy:scan && bun run doctor:gui:if-changed",
+    "lint:root": "bun run --bun oxlint src scripts tests",
     "lint:gui": "cd gui && bun run lint",
     "lint:gui:if-changed": "bun scripts/lint-gui-if-changed.ts",
     "doctor:gui": "cd gui && bun run doctor",
@@ -134,6 +144,8 @@
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
+    "oxc-parser": "0.142.0",
+    "oxlint": "1.78.0",
     "typescript": "7.0.2"
   },
   "optionalDependencies": {

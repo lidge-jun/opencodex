@@ -94,7 +94,6 @@ describe("meta-muse registry entry", () => {
     expect(note).toContain("UNSUPPORTED");
     expect(note).toContain("treat every call as billable");
     expect(note).toContain("auth store");
-    // The env-var trap: Meta calls it MODEL_API_KEY, opencodex reads META_MODEL_API_KEY.
     expect(note).toContain("META_MODEL_API_KEY");
     // The quota sentence must stay true in both directions: it now claims a reading,
     // so it must also say why that reading can be old and where it is absent.
@@ -161,7 +160,6 @@ describe("meta-muse credential import", () => {
   });
 
   test("a controller without a signal still logs in", async () => {
-    // AbortSignal.any([undefined, ...]) throws; the CLI controller supplies no signal.
     await expect(loginMetaMuse({}, deps())).resolves.toBeDefined();
   });
 
@@ -229,7 +227,6 @@ describe("meta-muse credential import", () => {
     expect(creds.source).toBe("manual");
   });
 
-  // The paste path must not be a weaker credential wearing the same provider id.
   test("a pasted key still faces the grammar check and the live validation", async () => {
     await expect(loginMetaMuse(
       { onManualCodeInput: async () => "not-a-meta-key" },
@@ -297,9 +294,6 @@ describe("meta-muse credential import", () => {
     const denied = (async () => new Response("nope", { status: 401 })) as unknown as typeof fetch;
     const torn = (async () => { throw new Error("socket hang up"); }) as unknown as typeof fetch;
 
-    // Both origins and both failure shapes. The import path alone used to stand in for
-    // "no failure path", which stopped being true once a pasted key could reach the
-    // same validator by a different route.
     const cases = [
       { label: "imported/rejected", platform: "darwin", fetchImpl: denied },
       { label: "imported/unreachable", platform: "darwin", fetchImpl: torn },

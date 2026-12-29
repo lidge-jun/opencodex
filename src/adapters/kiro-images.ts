@@ -36,17 +36,7 @@ export function extractKiroImages(content: string | OcxContentPart[]): KiroImage
   return out;
 }
 
-/**
- * Count images Kiro cannot inline, so the loss is never silent.
- *
- * Kiro's wire carries base64 bytes only, so a remote reference genuinely cannot be
- * sent, and this proxy does not fetch one on a request path. Such a part used to be
- * dropped with neither bytes nor any trace that an attachment existed. Counting them
- * lets the payload builder attach a bounded marker instead.
- *
- * The count is all that crosses: a remote image URL can carry a signed token, so the
- * URL itself is never echoed into prose.
- */
+/** Count images Kiro cannot inline, so the loss is never silent. */
 export function countKiroUninlinableImages(content: string | OcxContentPart[]): number {
   if (typeof content === "string") return 0;
   let count = 0;
@@ -80,15 +70,7 @@ export function kiroImageOmissionMarker(content: string | OcxContentPart[]): str
   return [remote, inline].filter(Boolean).join("\n");
 }
 
-/**
- * Conservative POLICY caps for the CodeWhisperer GenerateAssistantResponse payload.
- * The 100-image request cap comes from Kiro's IMAGE_COUNT_EXCEEDED error
- * ("101 exceeds limit 100"); the per-message and byte limits are undocumented
- * and derived from adjacent AWS surfaces
- * (devlog/260714_image_normalization_pipeline/050): Bedrock `Message` allows 20 images
- * per message (Converse), and `InvokeModel` caps requests at 25,000,000 bytes — 18MiB
- * bounds the IMAGE share of the body with headroom for text/tools.
- */
+/** Conservative POLICY caps for the CodeWhisperer GenerateAssistantResponse payload. */
 export const KIRO_IMAGE_BASE64_BUDGET = 18 * 1024 * 1024;
 export const KIRO_MAX_IMAGES_PER_MESSAGE = 20;
 export const KIRO_MAX_IMAGES_PER_REQUEST = 100;
@@ -134,11 +116,10 @@ function countsTowardRequestCap(image: KiroImage): boolean {
 }
 
 /**
- * Apply the generous image pipeline to a built CodeWhisperer payload (mutates in
- * place): per-message 20-image cap, then the 100-image request cap over
- * structurally usable images (oldest dropped), then the shared tier machinery
- * with the kiro budget and terminal-overflow DROP (kiro has no downstream guard).
- * Test seams (encode/validate) forward into the core.
+ * Apply the generous image pipeline to a built CodeWhisperer payload (mutates in place): per-message
+ * 20-image cap, then the 100-image request cap over structurally usable images (oldest dropped), then
+ * the shared tier machinery with the kiro budget and terminal-overflow DROP (kiro has no downstream
+ * guard).
  */
 export async function normalizeKiroImages(
   payload: unknown,
@@ -155,11 +136,8 @@ export async function normalizeKiroImages(
     appendNote(carrier, COUNT_CAP_NOTE);
   }
 
-  // Request count cap BEFORE the byte budget: a surplus image must not push survivors to
-  // lower tiers, which #4532 then pins across turns. Only structurally usable images count
-  // (bytes present, within the bomb limits, dimensions sniffable), so a corrupt image cannot
-  // evict valid history; the normalizer below still drops it with its own marker. This stays
-  // a cheap header check: truncated data that still sniffs as an image does count.
+  // Request count cap BEFORE the byte budget: a surplus image must not push survivors to lower tiers,
+  // which #4532 then pins across turns.
   let excess = carriers.reduce((count, carrier) => count + (carrier.images ?? []).filter(countsTowardRequestCap).length, 0)
     - KIRO_MAX_IMAGES_PER_REQUEST;
   for (const carrier of carriers) {

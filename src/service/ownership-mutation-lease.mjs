@@ -145,7 +145,6 @@ function readIncompleteOwner(path) {
   } catch { return null; }
 }
 
-/** The current executable at the recorded PID, identity unverified; null if unreadable within a second. */
 function processImage(pid) {
   try {
     // This module also runs in the Node npm/pnpm launcher, before Bun is available.
@@ -213,7 +212,6 @@ export function inspectOwnershipMutationLease(statePaths, options = {}) {
   return leaseHolder(options.lockPath ?? leasePath(statePaths), options.now ?? Date.now, options, options.processImage ?? processImage);
 }
 
-/** One status line naming the recorded PID, identity unverified, or null when the lease is free. */
 export function ownershipMutationLeaseStatusLine(statePaths, options = {}) {
   const holder = inspectOwnershipMutationLease(statePaths, options);
   if (!holder) return null;

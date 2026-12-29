@@ -205,7 +205,6 @@ import { cleanClientHistory } from "./reply-label-history";
 import { eagerCodexToolCatalogSurface, warnEagerCodexToolCatalog } from "./codex-tool-catalog";
 import { codexTurnStartsNewHistory } from "../../adapters/anthropic/per-message-effort";
 
-/** Parses, selects, and admits one request without changing the dispatch policy. */
 export async function prepareResponsesRequest(
   requestContext: Pick<ResponsesRequestContext, "options" | "config" | "req" | "logCtx">,
   admissionState: ResponsesAdmissionState,
@@ -265,11 +264,6 @@ export async function prepareResponsesRequest(
       transport: options.inboundTransport,
     });
   }
-  // Codex's memory pipeline names a destination per phase. The phase is read from Codex's own turn
-  // metadata, never from the model id: Phase 1 shares `gpt-5.6-luna` with the app's title/commit
-  // helper calls. Read here, ahead of the shadow intercept below, because the phase decision is the
-  // more specific of the two settings and must be the one that survives when both match one request.
-  // A JEV decision-model call is the router's own auxiliary turn, never a Codex memory phase.
   const memoryModelPhase = options.internalDecisionCall ? undefined : options.memoryModelPhase
     ?? ((config.memoryModels?.extract || config.memoryModels?.consolidation)
       && !concreteSelection && !options.compactionRoutingOverride && inboundWire === "responses"
@@ -285,8 +279,6 @@ export async function prepareResponsesRequest(
   // as its base id, so the selector is normalized here, before comboIdFromRawBody reads model.
   const comboRows = !concreteSelection && body && typeof body === "object" && !Array.isArray(body)
     && typeof (body as { model?: unknown }).model === "string"
-    // One parse for both grammars, from the selector as the client sent it. Parsing them
-    // separately made the outcome depend on which ran first.
     ? parseSyntheticRowId((body as { model: string }).model, config)
     : { fastRow: null, effortRow: null };
   const comboEffortRow = comboRows.effortRow;
@@ -331,16 +323,8 @@ export async function prepareResponsesRequest(
       }
     }
   }
-  // A shadow-call replacement that names a COMBO is routing policy, not the identity of any
-  // one pick. The late intercept site below resolves it through routeModel/tryPickComboModel,
-  // which collapses the table to a single target while still tagging `routeKind: "combo"`, so
-  // the combo gate on the next line never fires, handleComboResponses never runs, and 429/5xx
-  // hops — which only exist inside that loop — are unreachable (#4129). Rewrite the selector
-  // here instead, before comboIdFromRawBody reads `model`, and identify the combo by CONFIG
-  // LOOKUP so the check can never observe a one-candidate collapse.
-  // A memory target that names a combo has to reach the combo dispatcher as `model`, or its own
-  // failover loop is unreachable (#4129) — the same reason the shadow intercept rewrites its combo
-  // target here. Every other target is resolved at the late site, where the admission scope exists.
+  // A shadow-call replacement that names a COMBO is routing policy, not the identity of any one
+  // pick.
   let memoryModelComboRouted = false;
   if (memoryModelApplies && memoryModelTarget && body && typeof body === "object" && !Array.isArray(body)) {
     const memoryComboId = resolveComboId(config, memoryModelTarget.model);
@@ -489,8 +473,6 @@ export async function prepareResponsesRequest(
     : body && typeof body === "object" && typeof (body as { previous_response_id?: unknown }).previous_response_id === "string" ? "unexpanded" : "none");
   options.responsesInstructionImage ||= responsesHasInstructionImage(body);
   options.responsesFileImage ||= responsesHasFileImage(body);
-  // Counted after replay expansion so the catalog this request pays for is the one measured:
-  // input restored from stored continuation state is history, and the prefix removes it.
   if (inboundWire === "responses" && !concreteSelection) {
     warnEagerCodexToolCatalog(body, req.headers, {
       surface: eagerCodexToolCatalogSurface(body, options.compactionRecoveryKind),
@@ -627,13 +609,6 @@ export async function prepareResponsesRequest(
       && typeof parsed.options.promptCacheKey === "string"
       && parsed.options.promptCacheKey.trim().length > 0
     ) {
-      // Claude Code has no Codex parent-thread header, but its metadata.user_id is
-      // translated into a stable per-session prompt_cache_key. Use it as the replay
-      // thread identity so Gemini thought signatures are remembered by call_id for
-      // Anthropic Messages clients too (#1735/#1926). Keep `_clientThreadId` unset so
-      // existing provider session-id derivation (first-user-text fallback) is unchanged.
-      // Normalize through anthropicSessionKeyFromParts so overlong keys are hashed and
-      // trimming matches the affinity/session-key path exactly (no raw >128-char ids).
       const normalizedCacheKey = anthropicSessionKeyFromParts({
         promptCacheKey: parsed.options.promptCacheKey,
         // The enclosing branch already proves this is not the shared cohort.
@@ -748,8 +723,6 @@ export async function prepareResponsesRequest(
     return markProxyError(formatErrorResponse(401, "authentication_error", "Anthropic Pool 2 requires an enabled configured provider"));
   }
   const admissionScope = options.admissionScope ?? resolveAdmissionModelScope(config, options.admission);
-  // Whether the admitted key is listed now, taken with the scope and before any later await. A
-  // configured key that is not listed stays unscoped, as resolveAdmissionModelScope treats it.
   const admittedKeyId = options.admission?.kind === "configured" ? options.admission.keyId : undefined;
   const admittedKeyListed = (current: OcxConfig): boolean =>
     admittedKeyId !== undefined && (current.apiKeys ?? []).some(key => key.id === admittedKeyId);
@@ -865,15 +838,7 @@ export async function prepareResponsesRequest(
     if (lockedTarget && candidate.modelId !== resolvedComboDestination(config, lockedTarget).model) {
       throw new ComboModelChangeRefusedError();
     }
-    // Every route this request path produces passes through here: the direct
-    // name, an alias, a policy or combo selection, a compaction override, a
-    // shadow-intercept target and both subagent-fallback re-routes. Checking
-    // the key's scope at this one point is what stops a rewrite from reaching
-    // a destination the front door would have refused.
-    // A shadow-intercept target is probed before interception is decided, so it
-    // skips the request-owned policy capture here; the accepted target is
-    // captured where it becomes the request's route. A declined policy target
-    // must not lend its eligibility or "policy" route kind to the request.
+    // A declined policy target must not lend its eligibility or "policy" route kind to the request.
     if (captureRequestPolicy) capturePolicyRequestRoute(policyScope, candidate);
     candidate.staticPolicy = captureRouteStaticPolicy(
       candidate.providerName,
@@ -895,10 +860,6 @@ export async function prepareResponsesRequest(
     return candidate;
   };
   try {
-    // A `compaction_trigger` turn may name a bare native model the operator has
-    // no canonical OpenAI route for (#2901). Only the initial compaction route
-    // may fall back to the configured default provider; combo attempts and the
-    // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
       const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
         ?? (concreteSelection ? routeConcreteModel(config, modelId) : parsed._compactionRequest === true
@@ -957,11 +918,6 @@ export async function prepareResponsesRequest(
         if (parsed._rawBody && typeof parsed._rawBody === "object") {
           (parsed._rawBody as { model?: string }).model = shadowTargetModel;
         }
-        // Record the operator-configured prefix that matched, NOT the caller's raw model string.
-        // Matching is by prefix, so a caller can append arbitrary text and still intercept; that
-        // raw value would then land in usage.jsonl and /api/logs behind a pattern-based redactor
-        // that does not recognize every credential family. The prefix is a value the operator
-        // configured, so no caller-controlled string is persisted.
         logCtx.shadowCallRewrittenFrom = sanitizeLogMetadataString(
           shadowSourceModelPrefix(_sciOriginal, _sci.sourceModels),
         );
@@ -977,8 +933,6 @@ export async function prepareResponsesRequest(
     if (!shadowRoute && !memoryRoute && !options.shadowCallIntercepted && !options.memoryModelPhase && !options.compactionRoutingOverride && !options.internalDecisionCall && (preserveShadowModel || !isShadowSourceModel(parsed.modelId, _sci?.sourceModels))) rememberConversationProvider(shadowConversation, route.providerName);
     // A copy, since final normalization rewrites the route in place.
     if (options.comboChildRoute) Object.assign(options.comboChildRoute, { route: { ...route }, identity: comboToolLoopRouteIdentity(route) });
-    // Selection-free hard-lock preflight grants no hop. Enforce the actual ranked destination
-    // against the locked source before admitting this first selection.
     const hardLockProfileTrace = options.mainHardLockFallbackOverride ? route.routeDecision?.profile : undefined;
     if (hardLockProfileTrace && options.mainHardLockFallbackOverride) {
       const override = options.mainHardLockFallbackOverride;
@@ -1077,11 +1031,6 @@ export async function prepareResponsesRequest(
     options,
   ).requestScopedMainCredential && hasCallerCodexBearer(previewAuthHeaders);
   const nativeMainRecoveryBlocked = isNativeMainTrafficBlocked();
-  // The same three inputs final auth ORs together (src/codex/auth-context.ts). Request-owned
-  // ownership is first there and has to be first here: computing the preview fence from
-  // recovery and drain state alone let a `thread_spawn` carrying a forwardable caller bearer
-  // read the physical main token it is forbidden to touch, and score main differently than the
-  // resolution this preview exists to predict.
   const nativeMainReadsForbidden = previewRequestScopedMainCredential
     || nativeMainRecoveryBlocked
     || previewSelectionAdmission?.mainProfileDraining === true;
@@ -1115,17 +1064,7 @@ export async function prepareResponsesRequest(
   const previewSelectionOptions = {
     nativeMainSelectionOnly: !nativeMainRecoveryBlocked
       && previewSelectionAdmission?.mainProfileDraining === true,
-    // Pool eligibility was the last part of preview still outside the fence (#4850). Without
-    // this seam `codexAccountUnusableReason` takes its default branch into
-    // `isMainAccountCredentialUsable()`, which opens the physical `auth.json` -- twice per
-    // spawn, because subagent fallback re-enters the preview through the callback below.
-    //
-    // Scoped to ownership, and carrying final auth's value rather than a constant, because
-    // preview exists to predict final auth. The request really is served by its own main
-    // credential whenever that bearer is forwardable, so main stays eligible; while retained
-    // recovery or a profile drain fences the physical identity, final auth drops main and preview
-    // has to drop it too. A hardcoded `true` would be wrong in the second case and `false` in
-    // the first.
+    // Pool eligibility was the last part of preview still outside the fence.
     requestOwnedMainCredential: previewRequestScopedMainCredential,
     isMainAccountTokenLive: previewRequestScopedMainCredential
       ? () => previewRequestOwnedMainCredentialLive
@@ -1208,8 +1147,6 @@ export async function prepareResponsesRequest(
       {
         ...previewSelectionOptions,
         modelEligibleAccountIds,
-        // Each candidate needs its own model-specific evidence, matching final auth (#4768).
-        // Apply final auth's main read fence to keep preview and resolution consistent.
         deniedModelAccountIds: cachedDeniedCodexAccountIdsForModel(modelId, previewNow, {
           excludeAccountIds: nativeMainReadsForbidden ? new Set([MAIN_CODEX_ACCOUNT_ID]) : undefined,
         }),
@@ -1401,10 +1338,6 @@ export async function prepareResponsesRequest(
                 route,
                 options,
               ).requestScopedMainCredential && hasCallerCodexBearer(recoveryAuthHeaders);
-              // Recovery's own answer to the same question, against the route it may have moved
-              // to. Reconstructing the options without it is what left pool eligibility outside
-              // the fence on the first preview (#4850); recovery re-previews, so it would leave
-              // the same two reads on the one path that runs after decryption.
               const recoveryRequestOwnedMainPin = requestOwnedMainPinState(
                 recoveryAuthHeaders,
                 config,
@@ -1429,12 +1362,6 @@ export async function prepareResponsesRequest(
                 isMainAccountTokenLive: recoveryRequestScopedMainCredential
                   ? () => recoveryRequestOwnedMainCredentialLive
                   : undefined,
-                // #4778, same reason as `previewSelectionOptions` above: this preview decides
-                // which account subagent fallback scores against, and final auth passes the
-                // retention. Recovery is exactly where the two could diverge -- it re-previews
-                // against the DECRYPTED body, which is the first point at which a file reference
-                // that was ciphertext-only becomes readable, so reconstructing the options
-                // without the bit lets preview report a quota move the request will not make.
                 retainAccountForUploadedFiles: conversationCarriesUploadedFiles(parsed._rawBody),
               };
               const recoveryNow = Date.now();
@@ -1582,18 +1509,9 @@ export async function prepareResponsesRequest(
   // out, so do the repair here instead. Recovery above has already had its chance to turn the
   // same bytes into real plaintext; only what it could not rescue reaches this.
   if (inboundWire === "responses" && !finalRouteCanPassThroughEncryptedTask) {
-    // Only the raw Responses passthrough puts input items on the wire verbatim, so that is the
-    // only wire this has to repair: translated wires rebuild the body from parsed messages, where
-    // `inputContentParts` drops an encrypted part instead of forwarding it. The exemption is the
-    // canonical Codex backend alone, because it is the one destination that minted these bytes and
-    // can read them. `authMode: "forward"` is NOT that test -- a noncanonical forward gateway is
-    // somebody else's server that happens to be configured for passthrough, and it receives the
-    // ciphertext like any other third party.
-    //
-    // Combo children run this too. Each child carries its own `structuredClone` of the body
-    // (`concreteComboRequestBody`) and its own concrete route, so a sibling's repair is invisible
-    // here and a target that resolves to a routed Responses wire would otherwise send the
-    // ciphertext that the parent's own dispatch no longer does.
+    // Only the raw Responses passthrough puts input items on the wire verbatim, so that is the only
+    // wire this has to repair: translated wires rebuild the body from parsed messages, where
+    // `inputContentParts` drops an encrypted part instead of forwarding it.
     const wireProvider = resolveWireProtocolOverride(
       route.providerName,
       route.modelId,
@@ -1746,21 +1664,9 @@ export async function prepareResponsesRequest(
       options.admission, options.visionDescribeTerminal === true)) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE));
   }
-  // #4940: the opt-in is off, so every Reserve affordance in this process is inert -- no catalog
-  // row, no main-credential substitution, no authorization handshake, and no `luna-reserve` header
-  // on the send. Forwarding `gpt-reserve` as an ordinary native model therefore buys nothing but a
-  // 429 "The usage limit has been reached", which names neither the real cause nor the setting the
-  // operator would have to change. Refuse here instead, on the same terms and in the same place as
-  // the helper refusal above: after alias/combo resolution, before auth, host-circuit budget or any
-  // upstream byte.
-  //
-  // Two narrowings beyond the predicate, both about not answering a question this refusal cannot
-  // answer correctly. A terminal vision/search helper is excluded because enabling the opt-in would
-  // not make it work -- it would produce the helper refusal above instead, so telling that caller to
-  // enable the flag is advice that does not hold. Non-native inbound wires are excluded because a
-  // `gpt-reserve` selector reaching us over Chat or Anthropic Messages is an operator-authored
-  // route (a `claudeCode.modelMap` entry, say), not a Codex client that was forced onto Reserve by
-  // its own usage snapshot, and that route keeps whatever behavior it has today.
+  // The opt-in is off, so every Reserve affordance in this process is inert -- no catalog row, no
+  // main-credential substitution, no authorization handshake, and no `luna-reserve` header on the
+  // send.
   if (inboundWire === "responses"
     && options.visionDescribeTerminal !== true
     && isCanonicalOpenAiForwardProvider(route.provider)

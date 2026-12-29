@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
@@ -14,12 +14,9 @@ import { standaloneApiTargets } from "../src/api-targets";
  * must fence the PUT and the read-back, and a late answer must not apply to B.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let writes: unknown[];
 let putGate: Promise<void> | null;
 let releasePut: (() => void) | null;
@@ -84,61 +81,46 @@ function controller(): CodexAccountPoolController {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   writes = [];
   putGate = null;
   releasePut = null;
-  originalFetch = globalThis.fetch;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname.endsWith("/api/settings")) {
-        if (init?.method === "PUT") {
-          writes.push(JSON.parse(String(init.body)));
-          if (putGate) await putGate;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname.endsWith("/api/settings")) {
+          if (init?.method === "PUT") {
+            writes.push(JSON.parse(String(init.body)));
+            if (putGate) await putGate;
+            return Response.json({ codexQuotaAutoRefresh: {} });
+          }
           return Response.json({ codexQuotaAutoRefresh: {} });
         }
-        return Response.json({ codexQuotaAutoRefresh: {} });
-      }
-      if (url.pathname.endsWith("/api/codex-auth/active")) {
-        return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
-      }
-      if (url.pathname.startsWith("/same/api/codex-auth/")) {
-        return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
-      }
-      return Response.json({});
-    },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+        if (url.pathname.endsWith("/api/codex-auth/active")) {
+          return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
+        }
+        if (url.pathname.startsWith("/same/api/codex-auth/")) {
+          return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    root = null;
-    await act(async () => { current.unmount(); });
+  try {
+    if (root) {
+      const current = root;
+      root = null;
+      await act(async () => { current.unmount(); });
+    }
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  } finally {
+    try {
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-  await win.happyDOM?.close?.();
 });
 
 async function mount(targetKey: string): Promise<void> {

@@ -28,14 +28,7 @@ function ensureProcessStateDir(): void {
   else hardenConfigDir();
 }
 
-/**
- * Whether this process has written `ocx.pid` or `runtime-port.json` in its own lifetime (#8552).
- *
- * Set before the write, deliberately even when the write then throws, and never cleared: a record
- * this process wrote (or may have written) and later removed still means its PID once named a live
- * owner of this home, so it can never be told apart from an earlier lifetime of the same PID number.
- * Moving the assignment after the write would let a failed write fail open.
- */
+/** Moving the assignment after the write would let a failed write fail open. */
 let publishedOwnershipRecords = false;
 
 export function hasPublishedOwnershipRecords(): boolean {
@@ -87,10 +80,6 @@ export function runtimeOwnerScope(): RuntimeOwnerScope {
 
 export { INIT_PID_NAMESPACE_SCOPE, rootOverlayUpperdirFromMountinfo };
 
-/**
- * Whether a recorded owner scope proves the record was written where this process runs. Only an
- * exact, well-formed match counts; anything else (absent, malformed, partial) is "no".
- */
 export function sameRuntimeOwnerScope(recorded: unknown, own: RuntimeOwnerScope): boolean {
   if (!recorded || typeof recorded !== "object" || Array.isArray(recorded)) return false;
   const record = recorded as Record<string, unknown>;
@@ -160,11 +149,6 @@ export type RuntimePortState = {
    * accepted here so a later value never invalidates the record.
    */
   restartOwner?: string;
-  /**
-   * The live proxy's port when this runtime is a sibling instance started beside it
-   * (`src/codex/sibling-start.ts`). `ocx stop` reads it to leave shared client routing alone.
-   * Absent for every other runtime.
-   */
   siblingOfPort?: number;
   /**
    * {@link runtimeOwnerScope} of the owner, stamped by {@link writeRuntimePort} when this process
@@ -271,15 +255,7 @@ export function removeRuntimePortIfPidIs(snapshotPid: number | null): void {
   try { unlinkSync(getRuntimePortPath()); } catch { /* ignore */ }
 }
 
-/**
- * Does this command line belong to an opencodex process at all, whatever it is doing?
- *
- * {@link isOcxStartCommandLine} answers the narrower question the pidfile needs — "is this
- * the proxy?" — by additionally requiring the `start` verb. Ownership of a pending-teardown
- * receipt is the broader question: the owner is whichever invocation claimed it, which is an
- * `ocx stop` or the `ocx update` worker that drove it, never an `ocx start`. Asking the
- * start-shaped question there would call every real owner foreign.
- */
+/** Does this command line belong to an opencodex process at all, whatever it is doing? */
 export function isOcxCommandLine(commandLine: string): boolean {
   const normalized = commandLine.toLowerCase().replace(/\\/g, "/");
   // Keep legacy source launches and npm's in-place Windows rename recognizable:
@@ -341,18 +317,6 @@ export function ocxStartProcessCacheSizeForTests(): number {
   return ocxStartProcessCache.size;
 }
 
-/**
- * One observation of whether a candidate PID is an `ocx start` process.
- *
- * `readPid()` and `verifyPidIdentity()` ask this on every short liveness poll, and the
- * read-only tracked-record inspection in `tracked-runtime-inspection.ts` asks it once per
- * guarded stop, so all of them share this single cache-backed answer rather than probe
- * twice: a hit performs no native command at all, and a miss performs exactly one
- * {@link readProcessCommandLine} probe. Only a definite answer is cached; an unreadable
- * command line is reported as `"unverifiable"`, left uncached, and re-probed on the next
- * ask. `"unverifiable"` is not evidence of a permission boundary, a foreign process, or a
- * different account or elevation — only that the probe could not answer this time.
- */
 export type OcxStartIdentityObservation = "match" | "mismatch" | "unverifiable";
 
 export function inspectOcxStartProcessIdentity(pid: number): OcxStartIdentityObservation {

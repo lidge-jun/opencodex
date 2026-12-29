@@ -71,7 +71,6 @@ for (const instance of ["anthropic", "anthropic2"] as const) {
     const snapshot = await binding.resolveAnthropicHelperSnapshot(config, instance, fixture.model);
     expect(snapshot.provider).toBe(instance);
     expect(snapshot.accountId).toBe(fixture.ids[1]);
-    // A helper reads the pool's selection; it never promotes the active pointer.
     expect(fixture.store.getAccountSet(instance)?.activeAccountId).toBe(fixture.ids[0]);
     let sends = 0;
     globalThis.fetch = (async (_url, init) => {

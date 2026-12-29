@@ -73,11 +73,6 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
   const ultraMode = ultraModeCurrent ? ultraState.mode : UNLOADED_ULTRA_MODE;
   const [ultraSaving, setUltraSaving] = useState(false);
   /** A base/v2 selection from this page waiting on the approval dialog. */
-  /**
-   * A base/v2 selection waiting on the approval dialog, tagged with the endpoint it was staged
-   * for. Switching endpoints with the dialog open must not apply one proxy's answer to another,
-   * and tagging beats clearing it from an effect, which would be a cascading render.
-   */
   const [pendingSurface, setPendingSurface] = useState<{ mode: "default" | "v2" | "v2-plaintext"; apiBase: string } | null>(null);
   const [ultraLoadFailed, setUltraLoadFailed] = useState(false);
   const ultraLoadGeneration = useRef(0);
@@ -120,11 +115,6 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
       keepNativeChatGptOnV1: data.keepNativeChatGptOnV1 === true,
       hintText: data.multiAgentModeHintText ?? null,
       recommendation,
-      // Ultra mode replaces Codex's effort-derived policy for every model. The
-      // `default` surface still preserves upstream V1 pins (for example luna),
-      // so only an explicitly forced V2 catalog is an effective surface here.
-      // 'v2-plaintext' is also a forced V2 surface: every catalog row is pinned v2
-      // while the global feature stays off.
       multiAgentV2Enabled: (data.enabled === true && data.multiAgentMode === "v2")
         || data.multiAgentMode === "v2-plaintext",
       multiAgentMode: data.multiAgentMode === "v1" || data.multiAgentMode === "v2" || data.multiAgentMode === "v2-plaintext"
@@ -442,10 +432,6 @@ export default function Subagents({ apiBase }: { apiBase: string }) {
           onSave: patch => { void delegation.save(patch); },
           ultraMode,
           ultraSaving: ultraSaving || !ultraModeCurrent,
-          // This page carries the same v1/base/v2 switch as Models and the Dashboard, so it
-          // needs the same gate: base and v2 wait for an answer, everything else writes.
-          // 'v2-plaintext' also waits — for its own consent dialog, which stages the
-          // plaintext acknowledgement onto the same request as the mode.
           onUltraModeSave: patch => {
             if (patch.multiAgentMode === "default" || patch.multiAgentMode === "v2" || patch.multiAgentMode === "v2-plaintext") {
               setPendingSurface({ mode: patch.multiAgentMode, apiBase });

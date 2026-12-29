@@ -55,11 +55,9 @@ describe("Codex CLI updater launcher policy", () => {
     expect(guard).toContain("!codexCliUpdateInspection");
     expect(guard).toContain("recoversUpdates");
     expect(source).toContain('const recoversUpdates = installMethod === "npm" && isNodeModulesInstall() && !isBunGlobalInstall();');
-    // The other calls belong to the update command and to a Desktop handoff, which excludes this namespace.
     expect(source.match(/recoverBeforeLaunch\((?:true)?\)/g)).toHaveLength(3);
     expect(source).toContain('desktopPlan.kind === "handoff" && recoversUpdates && !passiveDiscovery && !recoverBeforeLaunch(true)');
     expect(source).toContain("const bunRuntime = resolveBun({ allowInstall: !passiveSync && !orchestratedUpdate && !passiveDiscovery && !codexCliUpdateInspection, allowMissing: orchestratedUpdate || passiveSync });");
-    // A missing bundle makes installJs nullable; allowInstall still gates its execution.
     expect(source).toContain(
       'if (allowInstall && installJs && existsSync(installJs)) {\n    const r = probeSpawnSync(process.execPath, [installJs], { stdio: "inherit" });',
     );

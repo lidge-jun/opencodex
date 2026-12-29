@@ -1,15 +1,3 @@
-/**
- * Who refreshes the native main ChatGPT credential (#2999).
- *
- * Codex owns `CODEX_HOME/auth.json`. It rewrites the file in place and serializes its own
- * refreshes only inside one process, so any second writer can race it, and a lost race
- * retires the grant. In "codex" mode OpenCodex never writes the file: it asks the Codex
- * binary to refresh through `app-server` `getAuthStatus` and uses the bearer that call
- * returns. In "opencodex" mode the guarded writer in `main-account.ts` refreshes as before.
- *
- * The default is "codex" only when a version-checked binary is available. Without one, or
- * when the operator sets `nativeMainRefresh: "opencodex"`, the guarded writer stays.
- */
 import {
   CodexExecTrustError,
   validatedCodexExecInvocationAsync,
@@ -118,7 +106,6 @@ async function resolveNativeMainRefreshOwner(
 export interface CodexAuthStatusRequest {
   refresh: boolean;
   signal: AbortSignal;
-  /** Runs when Codex has read its login and was not asked yet. If it throws, Codex is not asked. */
   beforeRequest?: () => void;
   /** asked: false until Codex is asked. It stays unset if the request is not made here. */
   progress?: { asked?: boolean };
@@ -206,7 +193,6 @@ function stopAppServer(proc: { stdin: { end(): unknown }; kill(signal?: number |
 
 const MAX_APP_SERVER_LINE_BYTES = 1_048_576;
 
-/** Reads the answers of one process in order. */
 function responseReader(stream: ReadableStream<Uint8Array>): (id: number) => Promise<Record<string, unknown>> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();

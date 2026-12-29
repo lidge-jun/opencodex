@@ -1,10 +1,3 @@
-/**
- * What the request-history index keeps on disk, and when its file goes away.
- *
- * The index stores where a ledger row is, never the row, so a stale position must not answer with
- * another request. Its file is removed after an upgrade or a month without a read, but only while
- * the ledger still holds everything it was built from and nobody has it open.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {

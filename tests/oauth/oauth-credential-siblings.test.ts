@@ -190,7 +190,6 @@ describe("Kimi (Responses) is a reachable sibling of the Kimi login (#8087)", ()
     try {
       expect(hasFailoverAccountQuorum("kimi-responses", now)).toBe(true);
       expect((await setAccountPaused("kimi", ids[0]!, true)).status).toBe("updated");
-      // Same clock reading: only an invalidated cache can answer with the new count.
       expect(hasFailoverAccountQuorum("kimi-responses", now)).toBe(false);
       expect(hasFailoverAccountQuorum("kimi", now)).toBe(false);
     } finally {

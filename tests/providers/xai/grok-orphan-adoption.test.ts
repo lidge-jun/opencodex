@@ -205,12 +205,9 @@ describe("Grok orphan adoption (#511)", () => {
     const content = readFileSync(configPath, "utf8");
     expect(content).toContain("[ui]");
     expect(content).toContain('theme = "dark"');
-    // No key from the removed table leaked into [ui].
     expect(content).not.toContain('api_backend = "responses"\ntheme');
   });
 
-  // F5: an orphan with no replacement stays, and its reference is not rewritten to
-  // something arbitrary — a working config beats a dangling default.
   test("keeps an orphan whose model is no longer in the catalog", () => {
     writeFileSync(configPath, [
       "[models]",
@@ -951,7 +948,6 @@ describe("Grok orphan adoption (#511)", () => {
     expect(content).toContain('[subagents.personas.concise]\ninstructions = "Be concise"');
   });
 
-  // F7: the sweep must converge, or `changed` is meaningless to callers.
   test("is idempotent: the second sync reports no change", () => {
     writeOrphanedConfig();
     injectGrokConfig(10100, MODELS, { grokHome });
@@ -1013,7 +1009,6 @@ describe("Grok orphan adoption (#511)", () => {
     expect(result).toMatchObject({ ok: true, changed: true });
 
     const content = readFileSync(configPath, "utf8");
-    // Both opencodex duplicates collapse into the single regenerated entry.
     expect(modelTables(content).filter(alias => alias.startsWith("ocx-"))).toHaveLength(1);
     expect(content).toContain("context_window = 372000");
     // The user's model and settings are untouched.
@@ -1025,8 +1020,6 @@ describe("Grok orphan adoption (#511)", () => {
     expect(content).toContain(`[model.${survivor}]`);
   });
 
-  // F8: an ambiguous fence must refuse BEFORE the sweep, or "outside the region" could
-  // mean the entire file.
   test("refuses to sweep when the end marker is missing", () => {
     const content = [
       "[model.ocx-gpt-5-6-sol]",
@@ -1044,17 +1037,6 @@ describe("Grok orphan adoption (#511)", () => {
     expect(readFileSync(configPath, "utf8")).toBe(content);
   });
 
-  /**
-   * The 2026-07-27 field failure. Grok re-serialized the file (marker comments gone,
-   * `extra_headers` promoted to sub-tables) and, separately, the proxy had once run on a
-   * different port. The result is a generation of OUR OWN entries pinned to a port
-   * nothing listens on, with `[models] default` naming one of them: the TUI shows the
-   * right context window (the stale entry carries it) while every turn retries against a
-   * refused connection and nothing ever reaches the proxy.
-   *
-   * A stale entry is only distinguishable from the live one by VALUE — its loopback port
-   * is not the port being injected — so port equality has to be part of the sweep.
-   */
   test("adopts our own entries left on a port the proxy no longer listens on", () => {
     writeFileSync(configPath, [
       "[models]",
@@ -1081,7 +1063,6 @@ describe("Grok orphan adoption (#511)", () => {
     expect(result).toMatchObject({ ok: true, changed: true });
 
     const content = readFileSync(configPath, "utf8");
-    // No opencodex-owned entry may still point at the dead port.
     expect(content).not.toContain("127.0.0.1:4179/v1\"\napi_backend");
     expect(modelTables(content).filter(alias => alias.startsWith("ocx-"))).toHaveLength(1);
     // Its orphaned sub-table went with it, or the alias stays reserved forever.
@@ -1091,22 +1072,11 @@ describe("Grok orphan adoption (#511)", () => {
     expect(survivor).toBeDefined();
     expect(content).toContain(`[model.${survivor}]`);
     expect(content).toContain('base_url = "http://127.0.0.1:10100/v1"');
-    // The user's own entry keeps its port, whatever it is.
     expect(content).toContain("[model.hand-written]");
     expect(content).toContain('api_key = "not-ours"');
   });
 });
 
-/**
- * Follow-up to the #511 fix: the sweep computed an orphan's span as "up to the next TABLE
- * HEADER", but the fence opens with a COMMENT. When nothing separated the orphan from the
- * fence, the span swallowed the BEGIN marker and the sweep deleted the fence opener — so the
- * block was re-appended at EOF, the old END marker was stranded, and every later sync
- * rewrote the file forever with `default` alternating between the two aliases.
- *
- * Every fixture in the suite above puts a blank line and another table between the orphan and
- * the fence, which is why 55 green tests missed it. Adjacency is the whole point here.
- */
 describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
   const END_MARKER = "# <<< opencodex managed block <<<";
   let root: string;
@@ -1162,12 +1132,10 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     const results = [1, 2, 3].map(() => injectGrokConfig(10100, MODELS, { grokHome }));
     const content = readFileSync(configPath, "utf8");
 
-    // The fence survives: exactly one of each marker, never a stranded second END.
     expect(count(content, BEGIN_MARKER)).toBe(1);
     expect(count(content, END_MARKER)).toBe(1);
     // The duplicate is gone, not routed around.
     expect(tables(content)).toEqual(["ocx-gpt-5-6-sol"]);
-    // Convergence: only the first run may change the file.
     expect(results.map(result => result.changed)).toEqual([true, false, false]);
     // `default` settles instead of alternating between the two aliases every sync.
     expect(content).toContain('default = "ocx-gpt-5-6-sol"');
@@ -1310,7 +1278,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
   });
 
   test("adopting an orphan backs the user's config up first", () => {
-    // The backup used to appear only as a side effect of the fence being destroyed.
     writeFileSync(configPath, [
       "[models]",
       'default = "ocx-gpt-5-6-sol"',
@@ -1328,12 +1295,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     expect(backup).toContain("[model.ocx-gpt-5-6-sol-2]");
   });
 
-  // A stale [model_providers.opencodex] block from a previous managed fence (written by
-  // the provider-inheritance shape) sits outside the current fence if the fence was
-  // removed and re-added. The sweep must remove it just like a per-model orphan, or the
-  // next sync writes a second [model_providers.opencodex] and Grok rejects the duplicate.
-  // The fenced writer always emits the durable marker on the provider, so a real leftover
-  // carries it even after a fence removal.
   test("sweeps a stale model_providers.opencodex block outside the fence", () => {
     writeFileSync(configPath, [
       "[model_providers.opencodex]",
@@ -1349,7 +1310,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     injectGrokConfig(10100, MODELS, { grokHome });
 
     const content = readFileSync(configPath, "utf8");
-    // Exactly one [model_providers.opencodex] table survives, inside the fence.
     expect(content.match(/\[model_providers\.opencodex\]/g) ?? []).toHaveLength(1);
     expect(content.indexOf("[model_providers.opencodex]")).toBeGreaterThan(content.indexOf(BEGIN_MARKER));
   });
@@ -1384,7 +1344,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
 
     injectGrokConfig(10100, MODELS, { grokHome });
 
-    // A remote base_url with our key is not ours to delete.
     expect(readFileSync(configPath, "utf8")).toContain('base_url = "https://example.com/v1"');
   });
 
@@ -1415,7 +1374,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     expect(result).toMatchObject({ ok: true, changed: true });
 
     const content = readFileSync(configPath, "utf8");
-    // The unfenced provider + model are adopted; exactly one of each survives, inside the fence.
     expect(content.match(/\[model_providers\.opencodex\]/g) ?? []).toHaveLength(1);
     expect(content.match(/\[model_providers\.opencodex\.extra_headers\]/g) ?? []).toHaveLength(0);
     expect(tables(content).filter(alias => alias.startsWith("ocx-"))).toHaveLength(1);
@@ -1426,8 +1384,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     expect(() => Bun.TOML.parse(content)).not.toThrow();
   });
 
-  // The other re-serialization order: keys first, sub-table after. The provider's own
-  // body still judges, and the child must be swallowed or the same key collision returns.
   test("sweeps a reserialized provider block whose sub-table follows its keys", () => {
     writeFileSync(configPath, [
       "[model_providers.opencodex]",
@@ -1596,7 +1552,6 @@ describe("Grok orphan adoption — fence boundary (#511 follow-up)", () => {
     expect(result).toMatchObject({ ok: true, changed: true });
 
     const content = readFileSync(configPath, "utf8");
-    // The fence and the retired model are both gone; no dangling reference survives.
     expect(content).not.toContain("model_provider = \"opencodex\"");
     expect(content).not.toContain("[model_providers.opencodex]");
     expect(content).toContain('fork_secondary_model = "grok-build"');

@@ -73,7 +73,6 @@ function seedKiroCliDb(token: {
   profile_arn?: string;
   region?: string;
 }) {
-  // Host-resolved layout (issue #710): mirrors resolveKiroCliNativeSessionEntries.
   const dir = process.platform === "win32"
     ? join(tmp, "AppData", "Local", "Kiro-Cli")
     : process.platform === "darwin"
@@ -607,7 +606,6 @@ describe("oauth refresh hardening", () => {
     }, getAccountCredential("anthropic", id)!)).rejects.toBe(transient);
     expect(refreshRecordState("anthropic", "rt-old")).toBe("absent");
 
-    // Upstream recovers: the retry the caller was promised must actually succeed.
     await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => ({ access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 }),

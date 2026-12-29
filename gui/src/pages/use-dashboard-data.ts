@@ -195,11 +195,6 @@ export function useDashboardData(apiBase: string, refreshEpoch = 0, targetKey?: 
 const [maBusy, setMaBusy] = useState(false);
   const [maError, setMaError] = useState<string | null>(null);
  /** The runtime's one-time advisory, and whether this page load has answered it. */
-  /**
-   * The runtime's one-time advisory and any staged base/v2 selection, each tagged with the
-   * endpoint it came from. This hook stays mounted across an endpoint switch, and clearing the
-   * state from an effect would be a cascading render, so the tag is what scopes them.
-   */
   const [maAdvisoryState, setMaAdvisoryState] = useState<{ advisory: SubagentSurfaceAdvisory | null; apiBase: string } | null>(null);
   const [maAdvisoryAnsweredFor, setMaAdvisoryAnsweredFor] = useState<string | null>(null);
   const [pendingMaModeState, setPendingMaModeState] = useState<{ mode: Exclude<MaMode, "v1">; apiBase: string } | null>(null);
@@ -257,7 +252,6 @@ const [maBusy, setMaBusy] = useState(false);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-
   useEffect(() => () => {
     updateRequestEpochRef.current += 1;
     if (updateRetryTimerRef.current !== null) {
@@ -298,12 +292,6 @@ const [maBusy, setMaBusy] = useState(false);
     setStartupHealth(startupHealthRef.current);
   }, [apiBase, cachedStartup]);
 
-  /*
-   * `/api/startup-health` answers instantly from a 30s cache and resolves the real probe in the
-   * background, so a cold answer is a conservative placeholder. Waiting for the next 30s tick is
-   * what made the chip look stuck until an unrelated action (refresh quota, tab hop) remounted it.
-   * Re-ask in ~2s while the server says it is still working.
-   */
   const startupHealthStale = probeNeedsFastRetry(startupHealthPoll.data);
   const refreshStartupHealth = startupHealthPoll.refresh;
   useEffect(() => {
@@ -312,7 +300,6 @@ const [maBusy, setMaBusy] = useState(false);
     return () => window.clearTimeout(timer);
   }, [startupHealthStale, refreshStartupHealth]);
 
-  // Wave 1: status/uptime/providers must not wait on injection-model / usage.
   const overviewPoll = useKeyedClientResource(
     `dashboard-overview:${apiBase}`,
     [apiBase, refreshEpoch],
@@ -352,7 +339,6 @@ const [maBusy, setMaBusy] = useState(false);
     { pollMs: 5000 },
   );
 
-  // Wave 2: heavier peers start after overview commits (or session seed) to cut contention.
   const multiAgentPoll = useKeyedClientResource(
     `dashboard-multi-agent:${apiBase}`,
     [apiBase, refreshEpoch],
@@ -425,10 +411,6 @@ const [maBusy, setMaBusy] = useState(false);
     writeSessionListCache(`${MA_MODE_CACHE_PREFIX}${apiBase}`, maModePoll.data.maMode);
   }, [maModePoll.data, apiBase]);
 
-  // The runtime advertises the fourth mode with supportsPlaintextV2Mode, proven per
-  // apiBase by the live poll. A cached 'v2-plaintext' still renders as the stored
-  // selection, but it cannot prove this server accepts the write — the same apiBase
-  // may have been downgraded or replaced — so the option follows support only.
   const maSupportsPlaintextV2 =
     maPlaintextSupportState?.apiBase === apiBase && maPlaintextSupportState.supports === true;
 
@@ -616,10 +598,6 @@ const [maBusy, setMaBusy] = useState(false);
         body: JSON.stringify(patch),
       });
       const data = await requireJson<SidecarData>(res, "save failed");
-      // The Codex-side write is a separate outcome from the stored switch: it can be refused
-      // while the setting is saved, and the card has to say so instead of implying it happened.
-      // A save that did not move this switch answers `not_requested` about a file it never
-      // touched, so it must not clear an earlier failure.
       setSidecarCodexApply(previousReport => nextSidecarCodexApply(previousReport, data.codexWebSearch));
       setSidecar({
         webSearch: data.webSearch,
@@ -761,11 +739,6 @@ const [maBusy, setMaBusy] = useState(false);
     // 'v2-plaintext' writes with its dedicated acknowledgement in a single PUT — the mode
     // itself records the consent, and the runtime rejects the write without the field.
     if (pending === "v2-plaintext") { await writeMaMode(pending, false, true); return; }
-    // A selection answers the advisory too. Without that, continuing to base or v2 leaves the
-    // notice raised and the next poll asks the same question the operator just answered.
-    // Unconditionally, not gated on the poll's current `required`: that projection goes false
-    // while the mode is v1 without the version having been stored, so a later confirmed base or
-    // v2 would skip the acknowledgement and be asked all over again.
     if (pending) { await writeMaMode(pending, true); return; }
     await acknowledgeMaAdvisory();
   };
@@ -858,10 +831,6 @@ const [maBusy, setMaBusy] = useState(false);
   const toggleCodexClientCompaction = () => toggleCodexSetting("codexClientCompaction");
   const toggleReplayRefusalRetryable = () => toggleCodexSetting("replayRefusalRetryable");
 
-  // Clears the sync result/error in this hook. The dashboard toast owns its own dismissal
-  // timer but must publish the dismissal here: syncResult/syncError live above the dashboard
-  // tabs, so a component-local flag alone would let a stale result remount as a fresh toast
-  // after the Overview panel unmounts and comes back.
   const clearSyncFeedback = useCallback(() => {
     setSyncResult(null);
     setSyncError(null);
@@ -953,15 +922,6 @@ const [maBusy, setMaBusy] = useState(false);
     void fetchUpdateCheck(channel, true);
   };
 
-  /**
-   * Sidebar update button deep link (`#dashboard/update`). Opening happens straight from
-   * the hashchange listener — an external event, not a render-time effect — so no
-   * intermediate state or ref hand-off is needed. The hash is normalized back to
-   * `#dashboard` before opening, so Back never re-triggers the dialog.
-   *
-   * `openUpdateDialogRef` keeps the listener registration stable while still calling the
-   * latest handler; it is only ever written inside an effect.
-   */
   const openUpdateDialogRef = useRef(openUpdateDialog);
   useEffect(() => {
     openUpdateDialogRef.current = openUpdateDialog;

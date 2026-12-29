@@ -25,10 +25,6 @@ const NO_STORE = { "cache-control": "no-store" };
 
 let revisionMonitor: CatalogRevisionMonitor | undefined;
 
-/**
- * The production Home catalog revision: the same hub projection as `/v1/catalog`, hashed like its etag, with the
- * revision persisted as `homeCatalog` in child-observations.json. Created lazily on the first `?children=1` read.
- */
 export function catalogRevisionForRoutes(): CatalogRevisionMonitor {
   return revisionMonitor ??= createCatalogRevisionMonitor({
     catalogPath: () => readCodexCatalogPath(),
@@ -44,18 +40,15 @@ export function catalogRevisionForRoutes(): CatalogRevisionMonitor {
   });
 }
 
-/**
- * One engine per Home process (Revision 5). wp2 kept one per route state, which link-routes.ts keys by the config
- * object, so a config reload started a second engine without the first one's locks, and the wp5 scheduler must submit
- * to the engine the routes read. state.childOps stays the seam a direct test can set.
- */
+// One engine per Home process (Revision 5). wp2 kept one per route state, which link-routes.ts keys
+// by the config object, so a config reload started a second engine without the first one's locks,
+// and the wp5 scheduler must submit to the engine the routes read.
 export function childOpsEngineFor(state: LinkRouteState): ChildOpsEngine {
   return state.childOps ??= sharedChildOpsEngine();
 }
 
 const errorName = (error: unknown): string => error instanceof Error ? error.name : "unknown";
 
-/** The env captures this request's seams for the job's lifetime; every read is live. wp5 passes the policy idleAfterMs. */
 export function childOpsEnvFor(ctx: ManagementContext, state: LinkRouteState, idleAfterMs = DEFAULT_IDLE_AFTER_MS): ChildOpsEnv {
   const now = ctx.deps.now ?? Date.now;
   const runner = runnerFor(ctx);
@@ -75,7 +68,6 @@ export function childOpsEnvFor(ctx: ManagementContext, state: LinkRouteState, id
       return snapshot ? { inFlight: snapshot.inFlight, idle: isLinkIdle(snapshot, now(), idleAfterMs) } : null;
     },
     sleep: ms => Bun.sleep(ms),
-    // wp2's observe deps, unchanged: the peer and activity listeners are optional on LinkRouteListener.
     observe: record => observeChild(record, { runner, knownHostsFile: hosts, homeVersion,
       peer: linkId => state.listener.peerObservation?.(linkId) ?? { observed: null, refused: null },
       platformOf: link => requireRemotePlatform(runner, link.alias, link.explicitRoute ?? null, hosts),
@@ -95,15 +87,9 @@ export function childOpsEnvFor(ctx: ManagementContext, state: LinkRouteState, id
 
 export interface ParsedOperation { op: ChildOp; linkIds: string[] | "all"; restart: ChildRestart; ignoreActivity?: true }
 
-/**
- * Exactly {op, linkIds, restart?}. A2 / M8: any request that carries a restart (sync with restart, or restart-codex,
- * whose restart defaults to app-server) must name its links; "all" is accepted only when restart is "none".
- * Scope (audit r2 R6): this rule binds this API route and the ocx link verbs only; ocx sync --restart-children (040)
- * and the automatic restart policy (050) select links themselves and apply the same run-time activity check.
- * No body can set trigger: the route always submits manual operations. ignoreActivity (D8, the operator's explicit
- * restart past activity) is accepted only as true, on a sync or restart-codex request with a restart and exactly one
- * link id; an update's own restart keeps the activity gate, so the flag is refused there.
- */
+// Exactly {op, linkIds, restart?}. A2 / M8: any request that carries a restart (sync with restart,
+// or restart-codex, whose restart defaults to app-server) must name its links; "all" is accepted
+// only when restart is "none".
 export function parseOperation(body: unknown): ParsedOperation | null {
   if (!isRecord(body) || Object.keys(body).some(key => key !== "op" && key !== "linkIds" && key !== "restart" && key !== "ignoreActivity")) return null;
   if (!(CHILD_OPS as readonly unknown[]).includes(body.op)) return null;
@@ -128,7 +114,6 @@ function refusal(code: SubmitRefusal): Response {
     case "link_not_found": return fail(code, "The link was not found.", 404);
     case "link_not_home_initiated": return fail(code, "Only a Home-initiated link can be operated from this computer.", 409);
     case "link_operation_in_progress": return fail(code, "Another operation is running on this link.", 409);
-    // Returned only when links.json has no link at all, so the message says exactly that.
     case "no_eligible_links": return fail(code, "This Home has no links.", 409);
   }
 }

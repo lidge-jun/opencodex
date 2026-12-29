@@ -1,8 +1,3 @@
-/*
- * Copy for the remaining-share display of a quota window (#10204). One row per key, columns in the
- * order of `locales`; spread into the catalogs through `shellV2Copy(locale)` so all 12 locales stay
- * in sync and `check:i18n` validates every key. Pairs with `quota.usedPercent`.
- */
 type Locale = "en" | "ko" | "de" | "fr" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
 const locales: readonly Locale[] = ["en", "ko", "de", "fr", "zh", "zh-TW", "ru", "ja", "tr", "vi", "pt", "es"];
 type Row = readonly [string, string, string, string, string, string, string, string, string, string, string, string];

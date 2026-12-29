@@ -1,7 +1,3 @@
-/**
- * The unrepresentable-feature guard (PF-06, src/protocols/guard.ts): only a declared
- * `unsupported` disposition on the request path refuses, and only under the reject policy.
- */
 import { describe, expect, test } from "bun:test";
 import { checkRepresentable, unrepresentableMessage } from "../../src/protocols/guard";
 import type { ProtocolFeature } from "../../src/protocols/features";

@@ -1,9 +1,3 @@
-/*
- * v2 building blocks for the Subagents page, after the React Bits Application UI settings
- * forms (`settings-form-1`, `settings-form-3`) and the editable plan list (`agent-plan-2`):
- * a quiet panel with a head, an inset body of ruled rows, and an optional foot for status
- * and actions. Explanations stay one line; the rest opens from a "?" next to the title.
- */
 import { useId, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
@@ -68,7 +62,7 @@ export function FrameBody({ children, className, as: Tag = "div" }: { children: 
 /** Status on the left, actions on the right. */
 export function FrameFoot({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] text-fg-muted", className)}>
+    <div className={cn("flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] text-fg-muted", className)}>
       {children}
     </div>
   );

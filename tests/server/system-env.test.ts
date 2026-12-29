@@ -545,7 +545,6 @@ describe("system environment cleanup", () => {
     ]) {
       expect(execFileSpy).toHaveBeenCalledWith("/bin/launchctl", ["unsetenv", name]);
     }
-    // Two deletes: shell env file + tracking file
     expect(unlinkSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -596,7 +595,6 @@ describe("system environment cleanup", () => {
     globalThis.fetch = mock(async () => { throw new Error("connection refused"); }) as unknown as typeof fetch;
 
     expect(await cleanStaleSystemEnv()).toEqual({ cleaned: true });
-    // Two deletes: shell env file + tracking file
     expect(unlinkSpy).toHaveBeenCalledTimes(2);
   });
 });
@@ -917,7 +915,6 @@ describe("systemEnv lever keys (devlog 136 B6)", () => {
     const shell = writes.find(w => w.path.includes("claude-env.sh"))!.data;
     expect(shell).toContain(`[ -z "\${ANTHROPIC_DEFAULT_OPUS_MODEL+x}" ] && export ANTHROPIC_DEFAULT_OPUS_MODEL='ocx-claude-native--gpt-6.1-sol' && [ -z "\${ANTHROPIC_DEFAULT_OPUS_MODEL_NAME+x}" ] && export ANTHROPIC_DEFAULT_OPUS_MODEL_NAME='gpt-6.1-sol (native)'`);
     expect(shell).toContain(`export ANTHROPIC_DEFAULT_SONNET_MODEL='ocx-claude-p--it'\\''s' && [ -z "\${ANTHROPIC_DEFAULT_SONNET_MODEL_NAME+x}" ] && export ANTHROPIC_DEFAULT_SONNET_MODEL_NAME='it'\\''s (p)'`);
-    // A slot that is not an alias keeps its plain conditional line.
     expect(shell).not.toContain("ANTHROPIC_SMALL_FAST_MODEL_NAME");
   });
 
@@ -935,7 +932,6 @@ describe("systemEnv lever keys (devlog 136 B6)", () => {
     expect(await injectSystemEnv(4096, config)).toEqual({ injected: true });
     const setCalls = launchctlCommands();
     expect(setCalls.filter(c => c.includes("ANTHROPIC_DEFAULT_OPUS_MODEL") && !c.includes("getenv"))).toEqual([]);
-    // The tracked haiku slot now holds a first-party id, so its tracked label is withdrawn.
     expect(setCalls).toContain("launchctl setenv ANTHROPIC_DEFAULT_HAIKU_MODEL claude-haiku-5-5");
     expect(setCalls).toContain("launchctl unsetenv ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME");
     const keys = JSON.parse(writes.filter(w => w.path.includes("system-env-port")).at(-1)!.data).injectedKeys as string[];

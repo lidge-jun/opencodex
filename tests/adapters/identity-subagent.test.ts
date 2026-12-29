@@ -86,8 +86,6 @@ describe("sub-agent identity inheritance (#5217)", () => {
   });
 
   test("nameRoutedIdentity names the model-neutral catalog line", () => {
-    // The catalog block is model-neutral on disk (#5217), so a routed adapter that builds its own
-    // system text has to be given the destination id here — the neutral text alone names no model.
     const out = nameRoutedIdentity(`${NEUTRAL_IDENTITY_LINE}\n\nUse tools carefully.`, WORKER_MODEL);
     expect(out).toContain(`powered by the ${WORKER_MODEL}`);
     expect(out).toContain(`identify as ${WORKER_MODEL}`);
@@ -103,8 +101,6 @@ describe("sub-agent identity inheritance (#5217)", () => {
   });
 
   test("a native destination drops the model-neutral catalog line too", () => {
-    // Since #5217 the on-disk catalog block carries this line, so it reaches a native worker with
-    // no routed parent involved — and there it contradicts the identity Codex sends itself.
     const out = stripRoutedIdentity(`${NEUTRAL_IDENTITY_LINE}\n\nYou and the user share one workspace.`);
     expect(out).not.toContain("Do not claim to be GPT-5");
     expect(out).not.toContain(NEUTRAL_IDENTITY_LINE);
@@ -133,7 +129,6 @@ describe("sub-agent identity inheritance (#5217)", () => {
   });
 
   test("the parser leaves Codex's own GPT identity line alone", () => {
-    // Adapters handle that line; naming a routed model is this layer's job only.
     expect(systemPromptOf(CODEX_GPT5_IDENTITY_LINE)).toBe(CODEX_GPT5_IDENTITY_LINE);
   });
 
@@ -150,7 +145,6 @@ describe("sub-agent identity inheritance (#5217)", () => {
     expect(textOf(developer!.content)).toContain(`identify as ${WORKER_MODEL}`);
     expect(textOf(developer!.content)).not.toContain("deepseek-v4.1-flash");
     expect(textOf(neutralDeveloper!.content)).toContain(`identify as ${WORKER_MODEL}`);
-    // A user turn is the caller's own content; it stays byte-identical.
     expect(textOf(user!.content)).toBe(PARENT_IDENTITY);
   });
 

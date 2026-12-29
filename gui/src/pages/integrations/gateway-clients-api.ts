@@ -1,8 +1,3 @@
-/**
- * Wire types for the Antigravity and agy connect routes
- * (src/server/management/gateway-client-routes.ts). Every note, override and refusal carries a
- * code; the page translates the code and never shows the server's English sentence.
- */
 import {
   gatewayActionRequest, gatewayClientState, gatewayClientsRequest, type GatewayClientId, type GatewaySafetyState,
 } from "../../../../src/integrations/client-contract";
@@ -31,11 +26,6 @@ export interface GatewayClientStatus {
   defaultModel?: string;
 }
 
-/**
- * `reached` is false when the request never produced a readable answer from the proxy. A refusal
- * carries a `code`, with a home-relative `profilePath` for agy restore refusals;
- * a success carries what was done: `changed` and, for a disconnect, `restore`.
- */
 export interface GatewayClientActionOutcome {
   reached: boolean;
   ok: boolean;

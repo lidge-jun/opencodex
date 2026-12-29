@@ -158,9 +158,6 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("GAP A: reasoning item arriving AFTER its function_call is attached to its turn", () => {
-    // Reconstructed histories (resume/retry/synthetic) may order the reasoning
-    // item after the call it belongs to. The parser used to clear the pending
-    // buffer at function_call_output and serialize the turn bare.
     const { messages } = wireFor([userMessage(), functionCallItem(), reasoningItem(), functionCallOutputItem()]);
     const assistant = toolCallAssistant(messages);
     expect(assistant).toBeDefined();
@@ -279,11 +276,6 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("P2 guard: preserve-listed providers with toggleable thinking opt out of the placeholder (MiniMax)", () => {
-    // MiniMax-M3 low effort maps to thinking disabled, so a legitimate tool
-    // round can carry no reasoning; the registry seeds
-    // requiresReasoningPlaceholderModels: [] for minimax so a cache miss never
-    // fabricates one (chatgpt-codex-connector P2 on #1205). Real recorded
-    // reasoning still replays via preserveReasoningContentModels.
     const minimaxWire = (input: unknown[], clientPrincipalId?: string) => {
       const parsed = parseRequest({ model: "minimax/MiniMax-M3", input, stream: true });
       const minimaxReplayScope = replayScope("test-thread-minimax", {
@@ -351,12 +343,6 @@ describe("issue #950 — tool-call reasoning replay invariant (openai-chat wire)
   });
 
   test("P2 guard: a requires-only custom model never gets a placeholder on the orphan path", () => {
-    // requiresReasoningPlaceholderModels narrows which preserve-listed models
-    // get a fabricated placeholder. A custom entry listing a model ONLY in the
-    // requires list (not in preserveReasoningContentModels) must behave like
-    // the main-assistant path, which never serializes reasoning_content for
-    // non-preserve models: the synthesized orphan tool_call stays bare
-    // (chatgpt-codex-connector P2 on #1205).
     const parsed = parseRequest({ model: "custom-chat/plain-model", input: [userMessage(), functionCallOutputItem()], stream: true });
     const config: OcxConfig = {
       port: 10100,
@@ -421,7 +407,6 @@ describe("issue #950 — reasoning replay cache bounds", () => {
     rememberReasoningForCall("call_1", "thread beta reasoning", threadB);
     expect(peekReasoningForCall("call_1", threadA)).toBe("thread alpha reasoning");
     expect(peekReasoningForCall("call_1", threadB)).toBe("thread beta reasoning");
-    // An unscoped read must not see either scoped entry.
     expect(peekReasoningForCallRaw("call_1")).toBeUndefined();
   });
 
@@ -470,7 +455,6 @@ describe("issue #950 — reasoning replay cache bounds", () => {
   test("oldest valid entries are evicted when their combined size exceeds 256 KiB", () => {
     const chunk = "x".repeat(65 * 1024);
     for (let i = 0; i < 4; i++) rememberReasoningForCall(`call_bytes_${i}`, chunk);
-    // 4 x 65 KiB = 260 KiB > 256 KiB: exactly the oldest entry is evicted.
     expect(peekReasoningForCall("call_bytes_0")).toBeUndefined();
     expect(peekReasoningForCall("call_bytes_1")).toBe(chunk);
     expect(peekReasoningForCall("call_bytes_3")).toBe(chunk);

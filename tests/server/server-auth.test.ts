@@ -624,8 +624,6 @@ describe("server local API auth", () => {
         for (const header of stainless.split(",").map(h => h.trim())) {
           expect(allowed).toContain(header);
         }
-        // The static contract survives alongside the echoed headers, and content-type is not
-        // duplicated just because the caller also asked for it.
         expect(allowed).toContain("x-opencodex-api-key");
         expect(allowed.split(",").filter(h => h.trim() === "content-type")).toHaveLength(1);
         expect(res.headers.get("vary")).toContain("Access-Control-Request-Headers");
@@ -928,8 +926,6 @@ describe("server local API auth", () => {
       const health = await fetch(`http://127.0.0.1:${server.port}/healthz`);
       expect(health.status).toBe(200);
       const healthBody = await health.json() as Record<string, unknown>;
-      // OCX-2: the opaque Home instance id is the one identity field, present once the install
-      // identity exists and always in its fixed random shape.
       if ("instanceId" in healthBody) expect(healthBody.instanceId).toMatch(/^home_[0-9a-f]{32}$/);
       expect(Object.keys(healthBody).filter(key => key !== "instanceId").sort()).toEqual([
         "asideSyncCapability",
@@ -1289,7 +1285,6 @@ describe("server local API auth", () => {
 
     const server = startServer(0);
     try {
-      // codex-rs FallbackToHttp: the 426 must leave the connection/session fully usable for HTTP.
       const upgrade = await fetch(new URL("/v1/responses", server.url), {
         method: "GET",
         headers: { connection: "Upgrade", upgrade: "websocket" },
@@ -1380,7 +1375,6 @@ describe("server local API auth", () => {
     const upstream = Bun.serve({
       port: 0,
       fetch() {
-        // Anthropic non-stream response carrying the summarizer's text.
         return Response.json({
           content: [{ type: "text", text: "compact summary body" }],
           usage: { input_tokens: 10, output_tokens: 5 },
@@ -2716,9 +2710,6 @@ describe("server local API auth", () => {
     );
     try {
       const response = await harness.request({ model });
-      // No roster carries this model, so the failure is an unsupported selection rather than a
-      // credential problem: 400 invalid_request_error, not the 401 invalid_api_key this used to
-      // report. What the case actually pins is the empty dispatch list below.
       expect(response.status).toBe(400);
       expect(await response.text()).toContain("None of the checked Codex account model lists include this model.");
       expect(harness.dispatches).toEqual([]);
@@ -3511,8 +3502,6 @@ describe("server local API auth", () => {
     }
   }, { timeout: SERVER_BUDGET_MS });
 
-  // #2398 changed what the caller sees here, and this test had to move with it.
-  //
   // The invariant this test exists for is unchanged and still asserted: an oversized 400
   // must NOT authorize a pool retry, so exactly one account is dispatched and neither
   // account is marked unhealthy. What changed is the body. Relaying 65 KiB of
@@ -3520,9 +3509,6 @@ describe("server local API auth", () => {
   // caller now gets #452's bounded status-only JSON instead of the original prefix
   // (pinned from the other side by "oversized passthrough errors become bounded
   // status-only JSON" in tests/codex-integration/issue-452-empty-503.test.ts).
-  //
-  // The upstream's own headers still survive, which is what keeps pool-retry diagnostics
-  // honest — that part is still checked below.
   test("oversized 400 body never authorizes a pool retry", async () => {
     const hostileSuffix = "x".repeat(65_536);
     const body = `${unsupportedModelBody()}${hostileSuffix}`;

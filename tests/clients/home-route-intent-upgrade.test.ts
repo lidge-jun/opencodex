@@ -46,13 +46,11 @@ test("the Home's own Grok switch governs the Home; defaults govern Children and 
   const childIntent = () => projectHomeRouteIntent(config, "1", "lnk_0123456789abcdef", readHomeRouteIntentState(config)).clients.grok.enabled;
   expect(homeIntent()).toBe(true);
   setRouteClientIntent("grok", { enabled: false });
-  // The absent switch is on; only the write deciding Grok applies the default to the Home.
   expect(homeIntent()).toBe(true);
   expect(homeIntent("grok")).toBe(false);
   expect(childIntent()).toBe(false);
   config.clientIntegrations = { grok: false };
   expect(homeIntent()).toBe(false);
-  // A Home-only decision carries its own value, whatever the default.
   expect(homeIntent("grok", { enabled: true })).toBe(true);
   config.clientIntegrations = { grok: true };
   expect(homeIntent()).toBe(true);
@@ -81,7 +79,6 @@ test.each(["codex", "claude", "grok", "claude-desktop"] as const)("route intent 
   const config = { port: 18274, hostname: "127.0.0.1", providers: {} } as OcxConfig;
   expect(() => setRouteClientIntent(client, { enabled: false }, "home")).toThrow();
   writeRouteIntentState({ version: 1, defaults: {}, devices: { home: { [client]: { enabled: false }, pi: { enabled: true } } } });
-  // An old entry never decides the Home: an absent switch is on.
   expect(projectHomeRouteIntent(config, "1", "home", readHomeRouteIntentState(config)).clients[client].enabled).toBe(true);
   initializeHomeRouteIntentDefaults(config, "1");
   expect(readRouteIntentState().devices.home).toEqual({ pi: { enabled: true } });

@@ -166,7 +166,6 @@ export interface ProviderModelsResult {
 }
 export const refreshingModelsAuthResolver: ModelsAuthResolver = { kind: "refreshing" };
 
-/** Build a synchronous non-refreshing credential resolver from a captured auth-store buffer. */
 export function observedModelsAuthResolver(
   authStoreBuffer: Uint8Array | null,
   outcomes: CatalogGatherProviderAuthOutcome[],
@@ -205,7 +204,6 @@ export function isProviderDiscoveryInFlight(name: string): boolean {
   return activeProviderDiscoveries.has(name);
 }
 
-/** Track occupancy only. Every admitted caller keeps its own result and authority. */
 export async function withProviderDiscoveryInFlight<T>(name: string, run: () => Promise<T>): Promise<T> {
   activeProviderDiscoveries.set(name, (activeProviderDiscoveries.get(name) ?? 0) + 1);
   try {
@@ -440,7 +438,6 @@ async function fetchProviderModelsUncached(
     }
     return observed(project(getStaleCached(name, authority) ?? configured), "degraded");
   }
-  // One Vertex deadline covers ADC, the first request and every follow-up page.
   const vertexDeadline = effectiveGoogleMode(name, prov) === "vertex" ? vertexDiscoveryDeadline() : undefined;
   let vertexAuth: VertexDiscoveryAuth | undefined;
   const auth: ModelsAuthResolution = prov.authMode === "oauth" && !mayResolveModelsOAuth(name, prov)
@@ -712,16 +709,6 @@ async function fetchProviderModelsUncached(
       baseUrl: destination,
     });
     if (liveResult.ok) {
-      // Live catalog is the source of truth — use the discovered base models
-      // directly, not a filtered subset of the static seed.
-      //
-      // That extends to the context window. Cognition publishes no window
-      // anywhere, so the per-account catalog is the only first-party number,
-      // and the shipped static table is a degraded-mode guess that was wrong
-      // for nine of its eleven rows. The live value is applied first and the
-      // config hints run after it, so an explicit per-model override and an
-      // enabled Context cap still win — this only replaces the number nobody
-      // chose.
       const result = liveResult.models.map((id) => {
         const liveWindow = liveResult.contextWindows[id];
         return {

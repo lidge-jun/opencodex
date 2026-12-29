@@ -21,10 +21,6 @@ export function gatewayInboundProtocols(claudeCodeEnabled: boolean): GatewayInbo
     : ["responses", "chat"];
 }
 
-/**
- * Classify a `/v1/models` row. Bare IDs keep their callable id; the explicit
- * combo marker takes precedence over the compatibility-oriented `owned_by`.
- */
 export function classifyExternalModel(row: {
   id: string;
   owned_by?: string;
@@ -61,24 +57,13 @@ export function externalModelId(model: ExternalModelRow): string {
 }
 
 /** A destination as a key's access lists and budgets name it, with the provider it routes to. */
-export interface PolicyDestination {
+interface PolicyDestination {
   id: string;
   provider: string;
 }
 
-/**
- * The suffixes the server publishes selector rows under: `--fast` (src/server/fast-row.ts) and
- * `--<effort>` for each declared effort but `none` (src/server/effort-row.ts).
- */
 const SELECTOR_ROW_SUFFIXES = new Set(["fast", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 
-/**
- * The destinations a key policy can name, from `/v1/models` rows. The server matches a policy
- * against the routed provider and model, so a row counts as its `policy_id` when it has one (an
- * account-qualified `<selector>/<model>` row), else as its `native_id` when published under an
- * alias, and a `--fast` or `--<effort>` selector counts as the base row it was derived from.
- * Combos are left out: they resolve to their targets.
- */
 export function policyDestinations(models: readonly ExternalModelRow[]): PolicyDestination[] {
   const byId = new Map<string, PolicyDestination>();
   for (const model of models) {

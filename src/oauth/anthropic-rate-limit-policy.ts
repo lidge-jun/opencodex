@@ -6,11 +6,6 @@ export type AnthropicRateLimitKind = "shared-quota" | "family-quota" | "transien
 export type RateLimitHeaders = Pick<Headers, "get">;
 export const ANTHROPIC_SHORT_RETRY_MS = 100;
 export const ANTHROPIC_MAX_INLINE_THROTTLE_MS = 1_000;
-/**
- * Anthropic-only pass-six-accounts ceiling, used ONLY when the 5h or 7d window itself
- * explicitly reports `rejected`. Bounded by the existing 18-send OAuth request ceiling
- * without changing `GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST` or increasing total sends.
- */
 export const ANTHROPIC_PROVEN_SPENT_WINDOW_MAX_ACCOUNTS = 18;
 /**
  * How long a transient pause keeps marking its account as only detoured from (#7813). A detour

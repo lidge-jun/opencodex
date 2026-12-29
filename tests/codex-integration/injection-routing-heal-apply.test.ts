@@ -232,7 +232,6 @@ describe("codex routing heal against the real injector", () => {
     expect(first?.success).toBe(false);
     expect(first?.retryable).not.toBe(true);
     expect(String(first?.message)).toContain("The admitted state changed before the commit could be made under the lock.");
-    // No backoff: a fresh dead streak over the rewritten bytes heals it on the next attempt.
     expect(out.attempts).toBe(2);
     expect(out.healed).toMatchObject({ toPort: 10100 });
     const after = String(out.after);

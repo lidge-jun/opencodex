@@ -1,9 +1,3 @@
-/**
- * One token exchange of a Codex pool account, through the credential protocol.
- *
- * account-store.ts decides when an account needs a new access token and shares one refresh between
- * callers. This file sends the refresh token and maps the outcome to the errors of the pool.
- */
 import { exchangeCredential, CredentialShutdownError, rowsOfLogin, type CredentialExchangeAttempt, type CredentialRecordNext, type CredentialRow } from "../oauth/credential-protocol";
 import { CredentialNotSentError, CredentialUnusableAccessError, isRetryableCredentialRefusal, provenNotSent, reportRotatedToken } from "../oauth/credential-protocol/exchange";
 import { CHATGPT_CREDENTIAL_ISSUER, credentialProviderPolicy } from "../oauth/credential-protocol/provider-class";
@@ -30,7 +24,6 @@ export interface PoolExchangeOptions {
   onOtherWorkspace(refreshToken: string): Promise<void>;
 }
 
-/** Settles when every account that holds the token has the refusal. False: it could not be stored. */
 interface PoolRefusal { recorded?: Promise<boolean> }
 
 async function sendPoolRefresh(account: PoolExchangeAccount, attempt: CredentialExchangeAttempt, options: PoolExchangeOptions, refusal: PoolRefusal): Promise<CredentialRecordNext> {
@@ -93,7 +86,6 @@ export type PoolTokenExchange =
     /** False while the save goes on in the background; durable settles when it ends. */
     stored: boolean;
     durable: Promise<void>;
-    /** Every pool account that receives the credential, with the generation it had. */
     accounts: ReadonlyMap<string, number>;
   };
 
@@ -123,7 +115,6 @@ export async function exchangePoolToken(account: PoolExchangeAccount, options: P
   } catch (cause) {
     if (cause instanceof CredentialUnusableAccessError) return { kind: "other-workspace" };
     if (cause instanceof CredentialShutdownError) throw new CodexCredentialRefreshBusyError();
-    // Every consumer of the pool knows this error as "nothing learned about the login, try again".
     if (isRetryableCredentialRefusal(cause) || (cause instanceof NativeProfileError && cause.retryable)) {
       throw new CodexCredentialRefreshLockTimeoutError("Codex account refresh did not start: " + cause.message, { cause });
     }

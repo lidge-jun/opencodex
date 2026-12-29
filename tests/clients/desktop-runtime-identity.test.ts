@@ -61,7 +61,6 @@ describe("desktop runtime identity", () => {
     expect(body).toContain("recorded.pid != binding.identity.pid");
     expect(body).toContain("recorded.port != binding.identity.port");
     expect(body).toContain("if self.binding() != Some(binding)");
-    // The minted proof is bound to the method and path, and the raw token is never read here.
     expect(body).toContain("CapabilityHeaders::mint(&recorded, method, path)");
     expect(body).not.toContain("self.auth.token()");
   });

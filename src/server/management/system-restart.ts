@@ -171,11 +171,6 @@ function waitForBoundedSettlement(
   });
 }
 
-/**
- * Accepted stops and signals permanently veto automatic handoff. Management requests carry
- * separate temporary intents while teardown awaits, so a refusal can release its own intent
- * without clearing another pending stop, an accepted stop, or a signal.
- */
 let explicitShutdownRequested = false;
 const pendingShutdownIntents = new Set<object>();
 const shutdownIntentWaiters = new Set<() => void>();
@@ -234,14 +229,7 @@ function spawnFailureCode(err: unknown): string {
   return "spawn_failed";
 }
 
-/**
- * After a failed handoff, keep Codex routing when a client connection has committed.
- *
- * `connectClient` already pointed Codex at the client runtime that the next start (a service
- * relaunch, the desktop app, or `ocx start`) serves on this same port. Restoring native Codex here
- * would be a silent local fallback while client state says connected. An unreadable state is not
- * proof of a join, so it keeps today's restore.
- */
+/** After a failed handoff, keep Codex routing when a client connection has committed. */
 function keepRoutingForCommittedClient(io: SystemRestartIo): void {
   let connected = false;
   try {
@@ -252,11 +240,6 @@ function keepRoutingForCommittedClient(io: SystemRestartIo): void {
   if (connected) (io.markRecycling ?? markRecyclingForExit)();
 }
 
-/**
- * Hand the restart to the desktop app that spawned this process: keep Codex routing for the
- * replacement it starts on this port, and exit with the code it restarts on. False when nothing
- * supervises this process that way, and then nothing happened.
- */
 function handOffToDesktop(io: SystemRestartIo, exitProcess: (code: number) => void): boolean {
   if (!(io.isDesktopSupervised ?? isDesktopSupervised)()) return false;
   (io.markRecycling ?? markRecyclingForExit)();

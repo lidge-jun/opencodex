@@ -98,7 +98,6 @@ describe("gatherRoutedModels single-flight", () => {
 
     const first = gatherRoutedModels(config);
     const second = gatherRoutedModels(config);
-    // Both must have joined before the live fetch resolves.
     await Promise.resolve();
     expect(fetchCount).toBe(1);
     release();
@@ -404,11 +403,9 @@ describe("gatherRoutedModels single-flight", () => {
     const first = gatherRoutedModels(base);
     const second = gatherRoutedModels(withSel);
     await Promise.resolve();
-    // Distinct flight keys => two live discoveries (cannot reuse unfiltered result).
     expect(fetchCount).toBe(2);
     release();
     const [all, withSelModels] = await Promise.all([first, second]);
-    // gather itself is unfiltered; visibility is applied by callers.
     expect(all.map(m => m.id).sort()).toEqual(["drop-me", "keep-me"]);
     expect(withSelModels.map(m => m.id).sort()).toEqual(["drop-me", "keep-me"]);
     expect(filterCatalogVisibleModels(all, base).map(m => m.id).sort()).toEqual(["drop-me", "keep-me"]);

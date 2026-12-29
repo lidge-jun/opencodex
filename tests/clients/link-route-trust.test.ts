@@ -71,9 +71,7 @@ test("a hashed line written by an older release counts for the alias it hashes, 
   const extra = hashedHost("pen-alpha", Buffer.alloc(20, 3)) + " ssh-ed25519 " + KEY_B;
   expect(checkRouteTrust("pen-alpha ssh-ed25519 " + KEY_A + "\n" + extra + "\n", "pen-alpha", FP_A)).toEqual({ ok: false, code: "pin_mismatch" });
   expect(confirmedLineTrust("home ssh-ed25519 " + KEY_A + "\n" + hashedHost("home") + " ssh-ed25519 " + KEY_B + "\n", "home", "home ssh-ed25519 " + KEY_A)).toBe("key_changed");
-  // A line hashed from another spelling never matches: OpenSSH hashes the lowercased alias.
   expect(checkRouteTrust(hashedHost("PEN-ALPHA") + " ssh-ed25519 " + KEY_B + "\npen-alpha ssh-ed25519 " + KEY_A + "\n", "pen-alpha", FP_A).ok).toBe(true);
-  // A malformed hashed field still fails the whole file.
   expect(checkRouteTrust("|1|c2FsdA==|aGFzaA== ssh-ed25519 " + KEY_B + "\npen-alpha ssh-ed25519 " + KEY_A + "\n", "pen-alpha", FP_A)).toEqual({ ok: false, code: "trust_file_unexpected" });
 });
 
@@ -95,7 +93,6 @@ test("several lines for the alias pass when they all carry the pinned key, as le
   expect(checkRouteTrust(first + "\n" + second + "\n", "pen-alpha", FP_A)).toEqual({ ok: true, line: first });
   expect(checkRouteTrust(first + "\n" + plain + "\n", "pen-alpha", FP_A)).toEqual({ ok: true, line: first });
   expect(confirmedLineTrust(first + "\n" + plain + "\n", "pen-alpha", plain)).toBe("trusted");
-  // A second, different key for the alias still fails, whatever its form.
   expect(checkRouteTrust(first + "\n" + hashedHost("pen-alpha", Buffer.alloc(20, 4)) + " ssh-ed25519 " + KEY_B + "\n", "pen-alpha", FP_A)).toEqual({ ok: false, code: "pin_mismatch" });
   expect(checkRouteTrust(first + "\npen-alpha ssh-rsa " + KEY_A + "\n", "pen-alpha", FP_A)).toEqual({ ok: false, code: "pin_mismatch" });
 });

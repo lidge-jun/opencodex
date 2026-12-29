@@ -1,7 +1,3 @@
-/**
- * Let shutdown wait for exchanges that are under way. Stopping between a token request and its answer
- * would cost the user a login. The hook registry bounds the wait.
- */
 import { trackBackgroundWork } from "../../lib/background-work";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 
@@ -18,7 +14,6 @@ async function settleExchanges(): Promise<void> {
   while (running.size > 0) await Promise.allSettled([...running]);
 }
 
-/** Tracked from the start: the answer can arrive after shutdown has collected its hooks. */
 export function settleBeforeShutdown(exchange: Promise<unknown>): void {
   registerAsyncOptionalShutdownHook("credential-exchanges", settleExchanges);
   running.add(exchange);

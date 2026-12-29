@@ -1,18 +1,3 @@
-/**
- * The sidebar's rows, in order.
- *
- * A row is a navigation group, not a page. Most rows hold one page. Home, Route, Usage & Logs,
- * and Remote Link each hold several existing pages, reached through the section switcher
- * App renders above the page. Grouping changes no route: every member keeps the hash it
- * always had, so bookmarks and deep links still open the same page, and the row that
- * owns that page lights up.
- *
- * The first member is the row's destination. Order is the contract: Usage opens first
- * inside Usage & Logs because it leads that list.
- *
- * `embedded` pages belong to a row without being switcher members: Claude lives as a tab
- * inside the Route page, keeps its own #claude/* hashes, and lights Route up.
- */
 import type { Page } from "./app-routing";
 import type { TKey } from "./i18n/shared";
 import { IconActivity, IconBot, IconBoxes, IconCodex, IconGrid, IconList, IconMonitor, IconPlug, IconRoute, IconServer, IconStar } from "./icons";
@@ -30,11 +15,6 @@ export type NavGroupId =
   | "advisor"
   | "advanced";
 
-/**
- * Design system v2 sorts every row by how often people touch it: things used every day,
- * and fine-tuning most people never open.
- * The sidebar prints one heading per tier, in this order.
- */
 export type NavTier = "daily" | "advanced";
 
 export const NAV_TIERS: readonly { tier: NavTier; tkey: TKey }[] = [
@@ -81,11 +61,6 @@ export function groupForPage(page: Page): NavGroup | null {
   return NAV_GROUPS.find(group => group.pages.includes(page) || group.embedded?.includes(page)) ?? null;
 }
 
-/**
- * Members the switcher may offer right now. Remote Workspace exists only while a hub
- * exposes it; a bookmark to it still opens its own recovery notice, but the switcher
- * does not advertise a page that cannot load.
- */
 export function visibleGroupPages(group: NavGroup, opts: { remoteWorkspaceAvailable: boolean }): Page[] {
   return group.pages.filter(page => page !== "remote-workspace" || opts.remoteWorkspaceAvailable);
 }

@@ -24,27 +24,7 @@ export interface CollectRoutingAdoptionOptions {
   injectedAtMs?: number | null;
 }
 
-/**
- * Infer whether running Codex clients had an opportunity to read the
- * injected opencodex-local route (#4550).
- *
- * "adopted" is not an observation of live traffic. It means every matched
- * running Codex client started after the route was written. That is the
- * inference the operator needed, and it is also the overclaim we must not
- * make. Known sources of a false adopted this evidence does not cover:
- * a client the matcher does not recognise; a restored or resumed thread
- * that keeps an already-open direct WebSocket even though the process
- * started after injection; OPENAI_BASE_URL / profile overrides in the
- * client's own environment; a start time in the SAME second as the
- * injection, which we deliberately treat as not stale; an empty match
- * set, which is vacuously adopted; a client running against a different
- * CODEX_HOME or config path than the journal we read; and Codex surfaces
- * the CLI predicate does not match at all, such as codex-code-mode-host,
- * Electron helpers, and VS Code extension hosts. Anything that cannot
- * be verified is "unknown", never a clean bill of health — matching the
- * #476 restart contract where enumeration failure means no verified
- * targets.
- */
+/** Infer whether running Codex clients had an opportunity to read the injected opencodex-local route. */
 export function deriveRoutingAdoption(inputs: {
   routingKind: CodexRoutingKind;
   injectedAtMs: number | null;
@@ -83,29 +63,13 @@ export function deriveRoutingAdoption(inputs: {
   return { adoption: "adopted", injectedAtMs, staleClients: [], observedClients };
 }
 
-/**
- * ps lstart is second-granularity; app-server-processes.ts uses <= for catalog
- * staleness for the opposite reason (a rewrite in the same second may be unseen).
- * Here a start in the same wall-clock second as the injection cannot be proven
- * to predate it, so a rounding artifact must not produce a false pending-restart
- * warning (#4550). Truncate both sides to seconds; strictly earlier seconds are
- * stale.
- */
+// ps lstart is second-granularity; app-server-processes.ts uses <= for catalog staleness for the
+// opposite reason (a rewrite in the same second may be unseen).
 function startedBeforeInjection(startedAtMs: number, injectedAtMs: number): boolean {
   return Math.floor(startedAtMs / 1000) < Math.floor(injectedAtMs / 1000);
 }
 
-/**
- * Gather journal + process evidence for deriveRoutingAdoption.
- *
- * Injection time is the newer of the journal timestamp and JOURNAL_PATH mtime:
- * writeJournal records the native snapshot time and then no-ops, while
- * markJournalInjectedState rewrites the file (mtime moves) without touching
- * timestamp. The journal is parsed here instead of through readJournal, which
- * can delete a corrupt file; a status read must never mutate state. Ownership
- * matches journaledInjectedOpenaiBaseUrl plus journalOwner: we only bound a
- * route we recorded writing.
- */
+/** Gather journal + process evidence for deriveRoutingAdoption. */
 export function collectRoutingAdoption(options: CollectRoutingAdoptionOptions): RoutingAdoptionEvidence {
   const { routingKind } = options;
   if (routingKind !== "opencodex-local") {

@@ -1,10 +1,3 @@
-/**
- * Refresh of one stored OAuth account.
- *
- * src/oauth/index.ts decides when a request needs a new access token and shares one refresh between
- * callers. This file decides which token may be used and what a result means for the account. The token
- * itself is sent and stored by the credential protocol, for every provider in the same way.
- */
 import { captureConfigGeneration } from "../lib/state-store-sweeper";
 import { awaitsAnthropicProof, type AnthropicIdentityResolver } from "./anthropic-identity";
 import { captureAnthropicCredentialOwnerForInstance, claudeAdoptionSlotCurrent, claudeCredentialGenerationCurrent, newerClaudeCredentialForInstance } from "./anthropic-continuity";
@@ -186,14 +179,12 @@ export async function refreshStoredAccount(
   /** The new refresh token of this operation's own exchange. */
   let received: string | undefined;
 
-  /** One exchange of one token for this account and every row that shares it. */
   const exchange = async (account: StoredAccount, sent: OAuthCredentials, deferMark: boolean, mustProve?: { account: string | undefined }) => {
     const base = credentialGeneration(account.credential);
     let unproven = false;
     // The proof of a stored account belongs to its access token and is lost with it. So the new token waits in the record
     // until the whole answer is there, also when the answer names the account already.
     const isUnverified = isAnthropicOAuthInstance(provider) && (mustProve !== undefined || awaitsAnthropicProof(account.credential, undefined));
-    // The token of a vendor CLI works only with the client that it was issued to.
     const cliClient = sent !== account.credential && sent.kiro ? { kiro: sent.kiro } : undefined;
     let answered: OAuthCredentials | undefined;
     const result = await withCredentialStores(policy.issuer, sent.refresh, stores => exchangeCredential({
@@ -240,7 +231,6 @@ export async function refreshStoredAccount(
     throw new OAuthLoginRequiredError(provider);
   };
 
-  /** The token of the Kiro CLI was refused as well. After any other failure it is worth another try. */
   const isRefusedCliToken = (error: unknown): error is KiroTokenRefreshError => error instanceof KiroTokenRefreshError && error.httpStatus !== 429
     && (error.httpStatus === 400 || classifyExchangeFailure(error, policy).kind === "refused");
 
@@ -332,7 +322,6 @@ export async function refreshStoredAccount(
     const current = getAccountCredentialWithStatus(provider, accountId);
     if (current && current.loginId === account.loginId) {
       const { refresh, access, expires } = current.credential;
-      // The row may hold the new refresh token already, when only the rest of the answer was unusable.
       if (refresh !== account.credential.refresh && refresh !== received) {
         // Another process stored a newer login, for example from the vendor CLI. The answer was not about that one.
         if (access !== "" && access !== refused && expires > now() + REFRESH_SKEW_MS) return ready(current.credential);

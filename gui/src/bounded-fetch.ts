@@ -1,8 +1,3 @@
-/**
- * Bound a fetch with AbortSignal.timeout when available; otherwise a manual
- * timer that must be cleared after settlement / unmount.
- */
-
 export type BoundedFetch = {
   controller: AbortController;
   signal: AbortSignal;
@@ -56,10 +51,6 @@ export async function withFetchDeadline<T>(ms: number, caller: AbortSignal | und
   }
 }
 
-/**
- * Release a response body without letting cleanup delay or replace the caller's
- * status classification: a rejected, stalled, or throwing cancel is ignored.
- */
 export function discardResponseBody(response: Response): void {
   try { void response.body?.cancel().catch(() => {}); } catch { /* best effort */ }
 }

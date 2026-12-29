@@ -34,7 +34,6 @@ export interface StateSweepResult {
 export interface StateStoreSweeperOptions {
   /** Override the 60 s interval (tests only; production uses the default). */
   intervalMs?: number;
-  /** Injectable clock for tests. */
   now?: () => number;
 }
 

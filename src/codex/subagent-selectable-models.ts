@@ -3,16 +3,8 @@ import { slugEquals, slugsEquivalent } from "../providers/slug-codec";
 import { codexAccountNamespaceForModel } from "./account-namespace-match";
 import { catalogModelSlug, type CatalogModel } from "./catalog";
 
-/**
- * The models a subagent can be pinned to: enabled native slugs first, then visible routed
- * models, then any saved roster slot that has since gone out of view.
- *
- * One list behind both the dashboard's subagent roster and role-model pickers
- * (GET /api/subagent-models) and the role auto-assign candidates, so a proposal can only name a
- * model the picker would offer. A saved roster slot stays representable after its model is
- * disabled elsewhere: the roster UI treats this list as the rows it can render, and a Save of a
- * list missing that slot would silently truncate the persisted roster.
- */
+// The models a subagent can be pinned to: enabled native slugs first, then visible routed models,
+// then any saved roster slot that has since gone out of view.
 export function subagentSelectableModels(
   config: Pick<OcxConfig, "disabledModels" | "subagentModels">,
   models: readonly CatalogModel[],
@@ -32,10 +24,6 @@ export function subagentSelectableModels(
   ];
 }
 
-/**
- * Saved roster ids that no enabled catalog row serves. They keep their slot, but Codex answers a
- * spawn that names a missing row with "Unknown model", so the dashboard has to say so.
- */
 export function unavailableSubagentModels(
   config: Pick<OcxConfig, "disabledModels" | "subagentModels" | "codexAccountNamespaces">,
   visibleModels: readonly CatalogModel[],

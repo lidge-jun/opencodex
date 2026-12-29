@@ -1,15 +1,3 @@
-/**
- * Order failover candidates by what we know about their remaining allowance.
- *
- * Rotation without this walks the roster blind: the account right after the one that just
- * 429'd may itself be spent, so the request burns a second rotation from a budget of three
- * to learn what a cached quota row already knew.
- *
- * Deliberately NOT a scoring function. Percentages from different providers measure
- * different things, and a weight would invite tuning a number nobody can validate. Three
- * categories answer the only question rotation asks — "which of these is most likely to
- * serve the retry" — and within the healthy group a simple headroom sort is enough.
- */
 import { getCachedProviderAccountQuota, hasPassiveAccountQuota } from "../providers/quota";
 import { kiroAccountEvidence } from "../providers/kiro-usage";
 import type { ProviderAccount } from "./types";
@@ -60,25 +48,9 @@ interface Ranked {
   index: number;
 }
 
-/**
- * How old a PASSIVELY observed quota may be and still steer routing.
- *
- * A probed row is fresh by construction: it exists only because a probe wrote it, and
- * `fetchAccountQuota` re-probes once `ACCOUNT_QUOTA_TTL_MS` has passed. So no caller has
- * ever needed an explicit age check, and `getCachedProviderAccountQuota` does not apply
- * one.
- *
- * A passive row breaks that invariant — nothing re-probes it, so it can be hours or days
- * old. Routing on such a reading is worse than routing on none: the unranked ring at
- * least rotates, while a stale ranking sends every first attempt to an account that may
- * have been spent since. The bound is longer than the probe TTL (an hour-old reading of
- * a five-hour window is still informative) and far shorter than the six-hour disk
- * horizon, which exists to preserve a value for DISPLAY — where the age is shown to the
- * user and no automatic decision rides on it.
- */
+/** How old a PASSIVELY observed quota may be and still steer routing. */
 const PASSIVE_HEADROOM_MAX_AGE_MS = 60 * 60_000;
 
-/** Reset stamps arrive in seconds or milliseconds; routing compares milliseconds. */
 function resetMs(raw: number | undefined): number | undefined {
   if (typeof raw !== "number" || !Number.isFinite(raw)) return undefined;
   return raw < 1e11 ? raw * 1000 : raw;
@@ -123,12 +95,6 @@ function routingWindowsOf(
   return windows.length ? { windows, updatedAt: quota.updatedAt } : null;
 }
 
-/**
- * Remaining headroom across every window the provider reports.
- *
-* The minimum wins: an account at 5% of its five-hour window is unusable right now even if
-* its monthly allowance is barely touched.
-*/
 function headroomOf(provider: string, accountId: string, requestedModelId?: string | null, account?: ProviderAccount): number | null {
   const measured = routingWindowsOf(provider, accountId, requestedModelId, account, Date.now());
   return measured ? 100 - Math.max(...measured.windows.map(window => window.percent)) : null;
@@ -162,12 +128,6 @@ export function isAccountQuotaExhausted(
   return headroom !== null && headroom <= 0;
 }
 
-/**
- * How long a spent reading with no reset time may keep an account out of rotation.
- *
- * Matches the last-good display horizon: past it nothing re-measured the account, and refusing
- * a request on a reading that old would trade a possible 429 for a certain one.
- */
 const SPENT_WITHOUT_RESET_MAX_AGE_MS = 30 * 60_000;
 
 /**
@@ -222,15 +182,8 @@ export function accountResetTimestamp(
   return ms > now ? ms : null;
 }
 
-/**
- * Rank candidates by soonest reset timestamp first among healthy accounts.
- * Accounts whose quota will reset earliest get priority so allowances do not expire unused.
- *
- * When a passive provider has incomplete quota evidence (some ring members with no
- * cached record), reset timestamps are unreliable: an unknown account converts to
- * Infinity and always loses to a known near-exhausted one. Fall back to headroom
- * order instead of inventing a reset ordering.
- */
+// Rank candidates by soonest reset timestamp first among healthy accounts. Accounts whose quota will
+// reset earliest get priority so allowances do not expire unused.
 export function rankAccountsByResetFirst(
   provider: string,
   ring: readonly string[],
@@ -260,12 +213,6 @@ export function rankAccountsByResetFirst(
   return [...sortedHealthy, ...exhausted];
 }
 
-/**
- * Order candidates best-first.
- *
- * Returns the input untouched when no candidate has quota evidence, which keeps every
- * provider without per-account quota on exactly the behaviour it has today.
- */
 export function rankAccountsByHeadroom(
   provider: string,
   ring: readonly string[],
@@ -303,29 +250,12 @@ export function rankAccountsByHeadroom(
     .map(entry => entry.id);
 }
 
-/**
- * Do we hold any measurement at all for these accounts?
- *
- * Ranking a single candidate is trivially the identity, which makes it useless as an
- * evidence test: a caller that has already filtered its list down to one account would be
- * told "ranked" when nothing was measured. Pre-dispatch selection asks this first so it
- * can decline to act on a roster it knows nothing about.
- */
 export function hasHeadroomEvidence(
   provider: string,
   ids: readonly string[],
   requestedModelId?: string | null,
   accounts?: ReadonlyMap<string, ProviderAccount>,
 ): boolean {
-  // A PASSIVE provider needs evidence for EVERY candidate, not any one of them.
-  //
-  // A probe fills the whole roster in one pass (fetchProviderAccountQuotas), so "any"
-  // and "every" coincide there. An observation arrives one account at a time, so the
-  // normal passive state is "one measured, N unknown" -- and RANK_UNKNOWN (1) sorts
-  // AFTER RANK_HEALTHY (0), including behind a measured row sitting at 100% with zero
-  // headroom. Accepting partial evidence would therefore redirect the first attempt
-  // AWAY from an unmeasured account and TOWARD the one account known to be spent, which
-  // is the exact inversion of what ranking is for.
   if (hasPassiveAccountQuota(provider)) {
     return ids.length > 0 && ids.every(id => headroomOf(provider, id, requestedModelId) !== null);
   }

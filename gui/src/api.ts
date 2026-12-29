@@ -17,11 +17,6 @@ export interface ApiTargetCapture {
   requestGeneration: number;
   transport: ApiTarget["transport"];
   relayTargetCheck?: "expected-target-v1";
-  /**
-   * An embedded component supplied its own base while this dashboard had no discovered
-   * topology. Such a capture is authoritative only until discovery configures a machine
-   * or shared plane; after that the live target wins and the capture is stale.
-   */
   standalone?: true;
 }
 
@@ -65,12 +60,6 @@ function isProviderAccountAuth401Path(path: string | null): boolean {
   return path !== null && PROVIDER_ACCOUNT_AUTH_401_PATHS.has(path);
 }
 
-/**
- * Reset-grant and reset-coupon routes answer 401 `{ error: { code: "auth_failed" } }`
- * when an upstream provider OAuth account is paused, stale, or rejected upstream —
- * whereas management auth failures carry string errors. Treating that provider-account
- * refusal as a management 401 wipes the dashboard session and loops the login prompt.
- */
 async function isProviderAccountAuth401(
   path: string | null,
   response: Response,
@@ -126,10 +115,6 @@ export function sourceInventoryEventMatches(event: Event, apiBase: string): bool
   catch { return false; }
 }
 
-/**
- * Fired after an unauthorized request cannot recover a session. The shell synchronizes
- * its existing readiness state; cancelled callers and newer valid sessions emit no notice.
- */
 export const SESSION_UNAVAILABLE_EVENT = "opencodex:session-unavailable";
 /** Token identity changed; contains only the plane, never credential material. */
 export const SESSION_CHANGED_EVENT = "opencodex:session-changed";
@@ -193,7 +178,7 @@ export type WriteDecision = { refused: Response } | {
   /** Nothing else ties this write to the checked server, so it names the build even with a session. */
   nameBuild?: boolean;
 };
-export interface ManagementWriteGuard {
+interface ManagementWriteGuard {
   check(write: ManagementWrite): Promise<WriteDecision>;
   /** The answer for a write whose server could not be established. */
   unverified(): Response;
@@ -308,23 +293,11 @@ function runtime(plane: ApiPlane): TargetRuntime {
 
 export function currentApiTargets(): ApiTargets { return ensureTargets(); }
 
-/**
- * Changes whenever the plane's session does. Null without a dashboard session, including for an
- * admin token, which more than one server process accepts. Never exposes the credential.
- */
+// Returns the plane's opaque session-generation token (null without a dashboard session); never exposes the credential.
 export function apiSessionRevision(plane: ApiPlane): object | null {
   return hasApiSession(plane) ? runtime(plane).generation : null;
 }
 
-/**
- * Run the version guard for one write and name the session it holds for.
- *
- * A server accepts only session tokens it issued itself. A token that was current before the check
- * began, and still is when the write is sent, therefore came from the process that answered or from
- * an earlier one, and a process started since then rejects it. If the session changed meanwhile, the
- * answer may describe a server that is gone, so the check is repeated. The caller compares the
- * session once more in the same turn as it sends.
- */
 async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): Promise<{ refused: Response } | { session: object; build: string | null; nameBuild?: boolean }> {
   for (let attempt = 0; attempt < WRITE_CHECK_ATTEMPTS; attempt++) {
     const targetGeneration = apiTargetGeneration;
@@ -341,11 +314,6 @@ async function clearWrite(guard: ManagementWriteGuard, write: ManagementWrite): 
   return { refused: guard.unverified() };
 }
 
-/**
- * An admin token is accepted by every process of this installation, so it does not tie a write to the
- * server that was checked. The write names that build, and a server that replaced it refuses the write.
- * v2.100.38 and older ignore the header, but whatever replaces them may be newer than this page.
- */
 function nameExpectedBuild(
   plane: ApiPlane, input: RequestInfo | URL, init: RequestInit | undefined, { build, nameBuild }: { build: string | null; nameBuild?: boolean },
 ): RequestInit | undefined {
@@ -363,15 +331,6 @@ async function explainBuildChange(guard: ManagementWriteGuard, write: Management
   return "refused" in decision ? decision.refused : response;
 }
 
-/**
- * Capture the logical target at the user action boundary, before any await.
- *
- * A component may be mounted with its own `apiBase` (the dashboard's public embedding
- * contract). While this page has no discovered topology that base is the target: the
- * dashboard is standalone and the prop names the server the component manages. Once
- * discovery configures a machine/shared plane the live target is authoritative, so a
- * caller cannot retarget a configured dashboard by passing a different base.
- */
 export function captureApiTarget(plane: ApiPlane = "shared", explicitBase?: string): ApiTargetCapture {
   const targets = ensureTargets();
   const state = runtime(plane);
@@ -463,12 +422,6 @@ async function legacyRelayPreflight(capture: ApiTargetCapture): Promise<Response
   }
 }
 
-/**
- * Send a mutation through the target captured when the user acted. Authentication is read
- * only after the captured target is verified. The expected-target header carries the
- * capture's origin; whether that header is negotiated comes from the live target, so a
- * same-identity downgrade uses the fresh legacy preflight.
- */
 export async function targetFetch(
   capture: ApiTargetCapture,
   input: RequestInfo | URL,
@@ -692,7 +645,7 @@ function clearLegacySessionToken(): void {
   } catch { /* do not read or migrate old bearer tokens */ }
 }
 
-export function canRememberDashboardDevice(plane: ApiPlane): boolean {
+function canRememberDashboardDevice(plane: ApiPlane): boolean {
   const target = runtime(plane).target;
   return target.transport !== "relay" && target.serverOrigin === window.location.origin
     && (window.location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname));

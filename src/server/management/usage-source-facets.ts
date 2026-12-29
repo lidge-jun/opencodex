@@ -16,14 +16,7 @@ type SourceFacets = ReturnType<ReturnType<typeof createSourceFacetAccumulator>["
   usageIncomplete: boolean;
 };
 
-/**
- * Fold the window into `accumulator` and report whether the ledger had unreadable rows.
- *
- * The filter index already projects every field a source filter reads, so it answers all app and
- * device counts with grouped counts instead of a full ledger scan (a 2 GB ledger took about a
- * minute to scan, past the dashboard's deadline). A passive read must not write the projection,
- * and an unusable projection returns null; both keep the streaming scan.
- */
+/** Fold the window into `accumulator` and report whether the ledger had unreadable rows. */
 async function foldFacetRows(
   accumulator: ReturnType<typeof createSourceFacetAccumulator>,
   window: { since: number; until: number },

@@ -87,7 +87,6 @@ test('the physical-send callback reports the delta and then the full recovery fr
   expect(await (await run(follow, 'principal:alice', {}, body => reported.push(body))).text()).toContain('response.completed');
   const texts = Socket.all[0]!.texts;
   expect(texts).toHaveLength(3);
-  // The replay guard judges exactly what physically left: the delta first, then the full create.
   expect(reported).toEqual([texts[1], texts[2]]);
   expect(JSON.parse(reported[0] as string).previous_response_id).toBe('response-0-1');
   expect(JSON.parse(reported[1] as string)).toEqual({ ...Socket.all[0]!.frames[0], input: follow });

@@ -1,11 +1,4 @@
-/**
- * Structured details from a Google error body (google.rpc.Status `details`).
- *
- * Google states the reason for a refusal and when to retry in typed detail entries:
- * `google.rpc.ErrorInfo` (`reason`, `domain`, `metadata.quotaResetDelay`) and `google.rpc.RetryInfo`
- * (`retryDelay`). Those are the stable contract; the prose in `error.message` changes. Reading them is
- * bounded and never throws: an unreadable body yields an empty result.
- */
+/** Structured details from a Google error body (google.rpc.Status `details`). */
 import { parseUpstreamJsonPayload } from "./upstream-http-error";
 
 export interface GoogleErrorDetails {
@@ -91,10 +84,9 @@ export function googleErrorDetails(payloadText: string): GoogleErrorDetails {
 }
 
 /**
- * A Cloud Code Assist account suspension, judged only from the original body with CPA's shape:
- * an object root (not an array), `error.code` 403, `error.status` PERMISSION_DENIED, and a typed
- * `google.rpc.ErrorInfo` entry anywhere in `details` whose reason is TOS_VIOLATION. Prose, untyped
- * reasons and other codes never qualify.
+ * A Cloud Code Assist account suspension, judged only from the original body with CPA's shape: an
+ * object root (not an array), `error.code` 403, `error.status` PERMISSION_DENIED, and a typed
+ * `google.rpc.ErrorInfo` entry anywhere in `details` whose reason is TOS_VIOLATION.
  */
 export function isAntigravityTosViolationBody(payloadText: string): boolean {
   const parsed = parseUpstreamJsonPayload(payloadText);

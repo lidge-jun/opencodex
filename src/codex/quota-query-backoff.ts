@@ -5,7 +5,6 @@ const BASE_DELAY_MS = 5 * 60_000;
 const MAX_DELAY_MS = 60 * 60_000;
 const MAX_ENTRIES = 256;
 
-/** One capped schedule for failed queries and successful-but-blocked recovery. */
 export function nextQuotaQueryDelay(previous = BASE_DELAY_MS / 2): number {
   return Math.min(previous * 2, MAX_DELAY_MS);
 }
@@ -44,7 +43,6 @@ export interface CodexUsageSchedule {
   recoveryProbe?: true;
   /** The sweep's clock also drives its quota-query deadline. */
   now?: () => number;
-  /** The account's own route for this credentialed read (`codexAccountFetch`); absent uses the global fetch. */
   transport?: typeof globalThis.fetch;
 }
 

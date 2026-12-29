@@ -1,12 +1,3 @@
-/**
- * Provider-origin reachability health and the optional logical-request circuit.
- *
- * Issue #914 owns the observational ledger. The circuit is deliberately opt-in:
- * a threshold of 0 preserves the ledger-only behavior. Only proven
- * `connect_neutral` failures may settle a lease as host failure; timeout, reset,
- * HTTP, redirect, authentication, and local failures remain outside this module.
- */
-
 export const UPSTREAM_HOST_HEALTH_MAX_ENTRIES = 128;
 export const UPSTREAM_HOST_FAILURE_WINDOW_MS = 10 * 60_000;
 export const UPSTREAM_HOST_CIRCUIT_COOLDOWN_MS = 30_000;
@@ -160,10 +151,6 @@ function settleLease(entry: InternalUpstreamHostHealth, lease: UpstreamHostAdmis
   if (entry.halfOpenLeaseId === lease.leaseId) delete entry.halfOpenLeaseId;
 }
 
-/**
- * Admit one logical request. A disabled threshold returns a null lease and has
- * byte-for-byte compatible call-site behavior with the observational ledger.
- */
 export function acquireUpstreamHostAdmission(
   key: string,
   thresholdValue: unknown,
@@ -249,7 +236,6 @@ export function disableUpstreamHostCircuitForKey(key: string, now = Date.now()):
   return true;
 }
 
-/** Record one terminal logical `connect_neutral` failure. */
 export function recordUpstreamHostFailure(
   key: string,
   opts: {

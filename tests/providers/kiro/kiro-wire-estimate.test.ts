@@ -42,7 +42,6 @@ describe("kiro wire token estimate", () => {
       + estimateTokens("\uac00".repeat(cjk), prefixed),
     );
     expect(estimateKiroWireTokens(korean, model)).toBe(expectedFor(`kiro/${model}`));
-    // The old path fell back to the bare "kiro" id for an empty model; both select the Kiro ratio.
     expect(estimateKiroWireTokens(korean, "")).toBe(expectedFor("kiro"));
   });
 

@@ -1,14 +1,3 @@
-/**
- * Core-owned slot for Auto speed and JEV advisory quota evidence.
- *
- * Credential stores and quota producers call these helpers on every install. The activation
- * owner (`src/combos/jev-quota-activation.ts`) alone imports the decision snapshot and registers
- * its sink while Auto speed or a JEV combo's decisionQuotaSignals is enabled. Otherwise every
- * helper returns immediately without projecting, hashing, retaining or publishing anything.
- *
- * Calls are synchronous and never throw: advisory evidence must not alter a store load, a persist
- * or a quota update. Same pattern as `src/lib/optional-shutdown-hooks.ts`.
- */
 import type { DecisionQuotaAccount, DecisionQuotaWindow } from "../providers/quota-decision-snapshot";
 import type { OcxProviderConfig } from "../types";
 import type { AuthStore } from "../oauth/store";
@@ -52,7 +41,6 @@ export function registerDecisionQuotaSink(next: DecisionQuotaSink): () => void {
   return () => { if (sink === next) sink = undefined; };
 }
 
-/** Whether any sink is registered; producers may use it to skip building evidence. */
 export function decisionQuotaSinkActive(): boolean { return sink !== undefined; }
 
 function forward(call: (active: DecisionQuotaSink) => void): void {

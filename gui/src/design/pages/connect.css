@@ -1,19 +1,5 @@
-/* v2 styles for the Connect (integrations, Claude, API keys) and the Set up hub pages. Imported by design/theme.css into the `bridge`
-   layer, after bridge.css: above every v1 sheet, below Tailwind utilities. Prefer
-   Tailwind classes in the components; keep this file for what utilities cannot say.
-
-   Connect markup keeps the v1 class names its tests and v1 layout rules rely on
-   (stretched card link, overflow-safe card grid, workspace container queries), so this
-   file repaints those classes in the React Bits application-UI language: 12px surface
-   cards with a hairline, an 8px inset for code, ruled rows, quiet ghost actions and the
-   inverse primary only for what is on or selected. */
-
-/* ---- one width for every Connect tab ------------------------------------------
-   The API keys and Claude panels stay mounted (hidden) after a visit and each asked
-   .main-inner for its own width, so the page head jumped when switching tabs. */
 .main-inner:has(.integrations-page) { max-width: 1120px; }
 
-/* ---- tab strip: one recessed track that wraps, the current tab raised ---------- */
 .integrations-page > .page-sub { max-width: 68ch; margin-top: 6px; }
 .connect-tabs {
   display: flex;
@@ -48,11 +34,9 @@
 }
 .connect-tabs > .page-tab:focus-visible { outline: 2px solid var(--ocx-highlight); outline-offset: 1px; }
 .connect-tabs > .page-tab > .client-mark { margin-right: 0; }
-/* inactive marks sit back a little, so the strip reads as words first */
 .connect-tabs > .page-tab:not(.page-tab--active) > .client-mark { opacity: 0.8; }
 .connect-tabs-divider { width: 1px; height: 18px; margin: 0 6px; background: var(--ocx-line-strong); }
 
-/* ---- overview: stat tiles ------------------------------------------------------- */
 .integrations-overview .integration-summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
@@ -90,7 +74,6 @@
   white-space: nowrap;
 }
 
-/* ---- overview: catalog head with "?" and the bulk action -------------------------- */
 .connect-catalog-head { display: flex; align-items: center; gap: 4px; margin: 0 0 12px; }
 .connect-catalog-head > h3,
 .integrations-overview > h3 { margin: 0; font-size: 15px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; }
@@ -100,7 +83,6 @@
 .integrations-overview > h3 { margin: 40px 0 12px; }
 .integrations-overview > .gateway-clients-overview { margin-top: 40px; }
 
-/* ---- overview: the API keys row, one quiet line -------------------------------- */
 .integrations-overview .integration-api-keys-row {
   margin: 0 0 12px;
   padding: 10px 12px 10px 16px;
@@ -112,7 +94,6 @@
 .integrations-overview .integration-api-keys-copy h4 { font-size: 14px; font-weight: 600; }
 .integrations-overview .integration-api-keys-row .integration-meta { font-size: 13px; color: var(--ocx-fg-muted); }
 
-/* ---- overview: app cards --------------------------------------------------------- */
 .integrations-overview .integration-cards {
   grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
   gap: 12px;
@@ -149,7 +130,6 @@
 .integrations-overview .integration-card-actions > .btn:hover:not(:disabled) { color: var(--ocx-fg); background: var(--ocx-surface-2); }
 .integrations-overview .integration-card-actions > .btn-danger { color: var(--ocx-danger); }
 
-/* state pill: a dot and a word, so the colour is never the only signal */
 .integrations-overview .integration-card .badge,
 .integration-client-page .integration-client-head .badge {
   gap: 6px;
@@ -175,7 +155,6 @@
 :is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="conflict"], [data-integration-state="unavailable"]) { background: var(--ocx-danger-soft); color: var(--ocx-danger); }
 :is(.integrations-overview .integration-card, .integration-client-page .integration-client-head) .badge:is([data-integration-state="off"], [data-integration-state="not-installed"], [data-integration-state="unknown"]) { background: transparent; color: var(--ocx-fg-subtle); padding-left: 0; }
 
-/* ---- overview: apps not on this computer, folded ----------------------------- */
 .connect-elsewhere { margin: 16px 0 0; border-radius: 12px; }
 .connect-elsewhere > summary {
   display: flex;
@@ -217,7 +196,6 @@
 .integrations-overview .integration-cards--elsewhere .integration-card :is(.integration-path, .integration-meta, .integration-card-actions) { display: none; }
 .integrations-overview .integration-cards--elsewhere .badge { display: none; }
 
-/* ---- overview: empty file-client panel and the rollback list --------------------- */
 .integrations-overview .integration-empty { margin-top: 16px; border: 0; border-radius: 12px; background: var(--ocx-surface); color: var(--ocx-fg-muted); }
 .integrations-overview .integration-empty h4 { margin: 0 0 4px; color: var(--ocx-fg); font-size: 14px; font-weight: 600; }
 .integrations-overview .integration-empty p { margin: 0; }
@@ -228,7 +206,6 @@
 .integration-history-row { padding: 10px 14px; }
 .integration-history-kind { font-size: 12px; }
 
-/* ---- Claude tab: settings as quiet framed rows, sections with air between ---------- */
 .claude-page--embedded > .page-sub { margin: 0 0 20px; max-width: 68ch; }
 .claudecode-doc { gap: 28px; }
 .claudecode-doc .ccw-section { gap: 10px; }
@@ -263,7 +240,6 @@
 .claudecode-doc .ccw-savebar { padding: 10px 0 12px; border-top-color: var(--ocx-line); background: var(--ocx-bg); }
 .claudecode-doc .ccw-savebar-state.dirty { color: var(--ocx-warning); }
 
-/* ---- API keys tab: the embedded page head steps down a level under "Connect" --------- */
 .integrations-page .api-page > .page-head > h2 { font-size: 20px; line-height: 28px; letter-spacing: -0.02em; }
 .integrations-page .api-page > .page-sub { max-width: 72ch; color: var(--ocx-fg-muted); }
 .integrations-page .api-page :is(.api-panel, .panel) {
@@ -273,7 +249,6 @@
   box-shadow: inset 0 0 0 1px var(--ocx-line);
 }
 .integrations-page .api-page .panel-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
-/* key list: a framed table of ruled rows (React Bits settings-form-5) */
 .integrations-page .awi-keylist-table { border-collapse: separate; border-spacing: 0; }
 .integrations-page .awi-keylist-table th {
   padding: 8px 12px;
@@ -307,7 +282,6 @@
 }
 .integrations-page .api-key-reveal code { font-family: var(--font-code); overflow-wrap: anywhere; }
 
-/* client config: one framed list of ruled rows; copy stays the row's main action, but quiet */
 .integrations-page .awi-clientconfig-rows {
   gap: 0;
   overflow: hidden;

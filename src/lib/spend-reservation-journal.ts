@@ -1,9 +1,3 @@
-/**
- * Spend-ledger journal.
- *
- * The file, the salt, and the line parser live here. Admission accounting stays in
- * spend-reservation-ledger.ts, which re-exports this module's public names.
- */
 import { randomBytes } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -131,20 +125,12 @@ export function parseSpendJournalRecord(line: string): JournalRecord | undefined
   }
 }
 
-/** Record kinds that carry accounting. `satisfies` keeps this complete as the union grows. */
 const ACCOUNTING_KINDS = {
   reserve: true, dispatch: true, settle: true, lost: true, abandon: true, forget: true, drop: true, checkpoint: true,
 } satisfies Record<JournalRecord["kind"], true>;
 
-/**
- * Whether a line `parseSpendJournalRecord` rejected may be skipped without weakening accounting.
- *
- * A newer build marks a record `"ignorable": true` to promise that no total depends on it. Only a
- * complete record with a version, an unknown kind and that exact flag qualifies. A kind that moves
- * a counter never does, at any version: a `reserve` this build cannot read is spend it cannot see,
- * whatever its flag says. Compaction drops skipped records, so a writer must not mark anything it
- * needs to read back later.
- */
+// A kind that moves a counter never does, at any version: a `reserve` this build cannot read is
+// spend it cannot see, whatever its flag says.
 export function isIgnorableSpendJournalRecord(line: string): boolean {
   let raw: unknown;
   try {
@@ -199,13 +185,6 @@ function hardenLedgerFile(path: string, options: { readonly force?: boolean } = 
   } catch { /* best-effort: a non-owner cannot chmod */ }
 }
 
-/**
- * Fault injection for the journal's own filesystem steps. Internal test contract, not config.
- *
- * The compaction cleanup only runs when a step after the exclusive create fails, and there is no
- * portable way to make a validate, harden or rename fail on demand. Without a seam the cleanup
- * would ship asserted by reading alone, which is how a failure path stays broken.
- */
 export type SpendJournalFaultStep = "stat" | "create" | "write" | "validate" | "harden" | "rename";
 
 let journalFaultForTests: ((step: SpendJournalFaultStep, temp: string) => void) | undefined;
@@ -256,16 +235,7 @@ export type SpendLedgerFileRefusal =
   | "foreign-owner"
   | "invalid-salt";
 
-/**
- * A ledger file failed a safety condition.
- *
- * The guard is unchanged; this only says which file role and which condition refused it. Issue
- * #6314 sat for days on "could not be opened safely" because the same sentence covered five
- * conditions and two files, and the one that fired (a second hard link to the journal, most
- * likely held briefly by a cloud-sync daemon) could only be found with an instrumented build.
- * Role and condition are fixed vocabulary, so the message carries no path, salt, alias or
- * request content.
- */
+/** A ledger file failed a safety condition. */
 export class SpendLedgerFileRefusedError extends SpendLedgerOwnerError {
   constructor(readonly role: SpendLedgerFileRole, readonly refusal: SpendLedgerFileRefusal) {
     super(
@@ -293,16 +263,11 @@ export function assertSafeLedgerFile(path: string, role: SpendLedgerFileRole): v
   if (refusal !== undefined) throw new SpendLedgerFileRefusedError(role, refusal);
 }
 
-/**
- * The production journal. Its location comes from the owned state directory and every touch
- * proves that ownership, so there is no entrypoint here that writes a caller-chosen path.
- */
 export function createOwnedFileSpendJournal(storage: SpendLedgerStorage): SpendJournal {
   assertStorageOwned(storage);
   const path = spendLedgerStoragePath(storage);
   const ensureDir = (): string => {
     const dir = dirname(path);
-    // The guard runs before any mutation so a rejected write leaves nothing behind.
     assertNotRealHomeUnderTest(dir);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     return dir;
@@ -335,9 +300,7 @@ export function createOwnedFileSpendJournal(storage: SpendLedgerStorage): SpendJ
       const temp = `${path}.compact-${process.pid}-${randomBytes(6).toString("hex")}`;
       // The creation is INSIDE the cleanup, not before it. The name carries random bytes, so a
       // failure anywhere after the entry exists used to leave a uniquely named file and the next
-      // attempt made another: repeated failures accumulated instead of overwriting one fixed
-      // name. Only an entry this call created is removed, so a name that turned out to belong to
-      // something else is left alone, and the original journal and the primary error survive.
+      // attempt made another: repeated failures accumulated instead of overwriting one fixed name.
       let fd: number | undefined;
       let created = false;
       let renamed = false;

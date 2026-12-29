@@ -56,11 +56,6 @@ export interface AutoContextMode {
 
 export const AUTO_CONTEXT_OFF: AutoContextMode = { enabled: false, compactWindow: AUTO_COMPACT_WINDOW_DEFAULT };
 
-/**
- * Marking mode for surfaces whose runner may not inherit the compaction env (Desktop pickers,
- * discovery, generated subagents). shouldMarkOneMillion under it equals isLongContextWindow
- * (long-context.ts); kept as a mode so the existing marker helpers serve every surface.
- */
 export const UNPAIRED_AUTO_CONTEXT: AutoContextMode = { enabled: true, compactWindow: AUTO_COMPACT_WINDOW_DEFAULT };
 
 /** The "200k" opt-in: no widening, no compact-window injection, no automatic marker. */
@@ -77,22 +72,6 @@ function inAutoCompactRange(value: number): boolean {
   return Number.isInteger(value) && value >= AUTO_COMPACT_WINDOW_MIN && value <= AUTO_COMPACT_WINDOW_MAX;
 }
 
-/**
- * Resolve the auto-context mode from claudeCode config. Disabled when the user
- * turned it off OR when maxContextTokens is set. That override injects only
- * CLAUDE_CODE_MAX_CONTEXT_TOKENS: compact stays enabled (no DISABLE_COMPACT) and
- * Claude Code compacts against that window for ocx-claude-* ids, so no
- * CLAUDE_CODE_AUTO_COMPACT_WINDOW is injected beside it and [1m] auto-marking stays
- * off. maxContextTokens accepts values outside the compact variable's 100k–1M
- * range, so deriving that variable from it could only produce ignored values.
- *
- * `envOverride` is the raw CLAUDE_CODE_AUTO_COMPACT_WINDOW the USER already
- * exported (user-wins injection keeps it): a valid value drives the marking
- * predicate so marker and threshold never separate (audit 021 #2); an invalid
- * value disables auto marking entirely (the CLI would ignore it, leaving marked
- * sub-1M models without their safety net). Out-of-range CONFIG values fall back
- * to AUTO_COMPACT_WINDOW_DEFAULT (the management API rejects them; this guards hand-edits).
- */
 export function resolveAutoContext(claudeCode: AutoContextConfigSlice | undefined, envOverride?: string): AutoContextMode {
   // The 200k opt-in wins over every other lever, a user-exported compact window included.
   if (claudeCode?.contextAccounting === "200k") return ACCOUNTING_200K;
@@ -108,21 +87,7 @@ export function resolveAutoContext(claudeCode: AutoContextConfigSlice | undefine
   return { enabled: true, compactWindow };
 }
 
-/**
- * Config value -> ENABLE_TOOL_SEARCH wire value (#4838).
- *
- * Claude Code parses this variable itself and accepts more than a boolean:
- * "true", "auto", "auto:N" (N is a percentage floor for non-deferred tools; its
- * parser rejects anything under 100) and "force", which also overrides an
- * OS-level managed-settings suppression. Passing a string through verbatim keeps
- * that whole vocabulary reachable instead of flattening it to a boolean that
- * would have to be re-expanded here later.
- *
- * `false`, absent and blank inject nothing rather than injecting "false". Every
- * caller injects with user-wins semantics, so an operator's own export survives
- * either way, and writing "false" would be the one path that could quietly
- * disagree with it.
- */
+/** Config value -> ENABLE_TOOL_SEARCH wire value. */
 export function claudeToolSearchEnv(value: boolean | string | undefined): string | undefined {
   if (value === true) return "true";
   if (typeof value !== "string") return undefined;
@@ -223,17 +188,10 @@ export function buildClaudeContextWindows(
   return out;
 }
 
-/** Strip a trailing [1m] marker before map lookup (selector may already carry it). */
 function bareSelector(value: string): string {
   return stripOneMillionMarker(value);
 }
 
-/**
- * Apply the [1m] context-variant marker to a model selector when its authoritative
- * window is >= 1M (Claude Code accounts exactly 1M for the marker; compaction stays
- * alive) — or, in auto-context mode, when the window clears the marking predicate
- * above. Already-marked selectors pass through; unknown selectors stay untouched.
- */
 export function withOneMillionMarker(selector: string | undefined, windows: Record<string, number>, auto: AutoContextMode = AUTO_CONTEXT_OFF): string | undefined {
   if (!selector) return selector;
   if (hasOneMillionMarker(selector)) return selector;
@@ -329,12 +287,6 @@ export function olderClaudeCodeTiers(
   });
 }
 
-/**
- * Tier slots Claude Code pairs with a `<slot>_NAME` label (#6926). Its /model tier row is
- * `label: <slot>_NAME ?? <first-party display name> ?? <slot value>` (2.1.296), and an
- * `ocx-claude-*` alias is not a first-party id, so without the label the row prints the alias.
- * The alias itself stays the submitted id: saved selections and inbound resolution depend on it.
- */
 export const CLAUDE_TIER_LABEL_SLOTS = [
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -348,16 +300,8 @@ export function isClaudeTierLabelSlot(name: string): name is ClaudeTierLabelSlot
   return (CLAUDE_TIER_LABEL_SLOTS as readonly string[]).includes(name);
 }
 
-/**
- * The picker label for a tier slot holding an OpenCodex alias, spelled like the discovery
- * row's `display_name` (model-info.ts): `<slug> (native)`, `<model> (<provider>)` and a
- * ` · 1M` variant. The native-namespaced `claude-*` selector is the Anthropic Fable picker
- * alias, which discovery labels `(anthropic)`. A trailing `--fast` stays in the model name:
- * without the catalog this cannot tell a synthetic Fast sibling from a real model whose id ends
- * in `--fast`, and naming the exact model beats a prettier label that could name the wrong one.
- * Anything that is not an alias (a first-party id, `provider/model`, a bare slug) gets no
- * label: Claude Code either names it itself or the id is already what the user typed.
- */
+// The picker label for a tier slot holding an OpenCodex alias, spelled like the discovery row's
+// `display_name` (model-info.ts): `<slug> (native)`, `<model> (<provider>)` and a ` · 1M` variant.
 export function claudeTierDisplayName(selector: string): string | undefined {
   const trimmed = selector.trim();
   const oneMillion = hasOneMillionMarker(trimmed);

@@ -1,13 +1,3 @@
-/**
- * Kiro (AWS CodeWhisperer) OAuth — import-first.
- *
- * Normal login imports the locally installed kiro-cli session. Account-add login deliberately
- * asks kiro-cli to switch identities in its supported browser flow, then imports that fresh session.
- *
- * Ported from jawcode packages/ai/src/providers/kiro.ts (readKiroCliSqlite, refreshKiroDesktopToken).
- * profileArn/region/client registration are persisted per OCX account so switching the account pool
- * never combines one account's access token with another account's local Kiro profile metadata.
- */
 import { reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import type { KiroOAuthMetadata, OAuthController, OAuthCredentials } from "./types";
 import {
@@ -112,7 +102,6 @@ function logoutKiroCliBestEffort(): void {
   }
 }
 
-/** Settle the external CLI side of a forced login after OCX credential persistence resolves. */
 export function settleKiroLoginTransaction(credential: OAuthCredentials, persisted: boolean): void {
   const snapshot = pendingKiroLoginTransactions.get(credential);
   const emptyPrior = pendingKiroEmptyPriorSessions.has(credential);
@@ -397,12 +386,6 @@ export function readKiroCliSqlite(): ImportedKiroToken | null {
   return imported ? { access: imported.access, refresh: imported.refresh, expires: imported.expires } : null;
 }
 
-/**
- * Import-first login: kiro-cli SQLite → KIRO_ACCESS_TOKEN env → manual paste (CLI only).
- * When no local token is available, resolves the login flow via onAuth with instructions
- * so the GUI renders the paste-input field, then blocks on onManualCodeInput for the token.
- * If neither onAuth nor onManualCodeInput is available, throws a clear error.
- */
 export async function loginKiro(ctrl: OAuthController, options: KiroLoginOptions = {}): Promise<OAuthCredentials> {
   const runner = options.cliRunner ?? defaultKiroCliRunner;
   // A prior process may have exited after switching the external CLI account but before
@@ -750,7 +733,6 @@ async function localKiroCliSessionBelongsToUser(
   return current !== null && (current.refresh || current.access) === (local.refresh || local.access);
 }
 
-/** One exchange of one token. The fallback to the Kiro CLI login is a second exchange, see kiroCliCredentialFor. */
 export async function refreshKiroToken(
   refresh: string,
   signal?: AbortSignal,
@@ -762,10 +744,6 @@ export async function refreshKiroToken(
   return await refreshAwsSsoOidcToken(refresh, signal, credential, onRotated);
 }
 
-/**
- * The Kiro CLI login that may replace a refused stored token: another token of the same profile, held by
- * the same proven user. Undefined when there is none.
- */
 export async function kiroCliCredentialFor(
   credential: OAuthCredentials, options: { cliRunner?: KiroCliRunner; signal?: AbortSignal } = {},
 ): Promise<OAuthCredentials | undefined> {

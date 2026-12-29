@@ -1,12 +1,4 @@
 import { unavailableProviders } from "../providers/registry";
-/**
- * The OAuth vendor table: which providers can log in, and how.
- *
- * `src/oauth/index.ts` still runs login, refresh locking, and account
- * publication. This file only names each vendor's login, refresh, and the
- * config row a first login writes. Callers keep importing the table from
- * `src/oauth/index.ts`.
- */
 import type { OAuthController, OAuthCredentials } from "./types";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import type { LoginOpts } from "./index";
@@ -42,22 +34,12 @@ export interface OAuthProviderDef {
     credential?: OAuthCredentials,
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
-    /**
-     * Puts the new refresh token on disk. Every provider that exchanges a token awaits this as soon as
-     * the answer is parsed, before it checks other fields or makes another request.
-     */
     onRotated?: ReportRotatedToken,
   ): Promise<OAuthCredentials>;
   /** provider entry written into config.json on first login. */
   providerConfig: OcxProviderConfig;
-  /** Resolve login-owned config from the latest disk state (for configurable OAuth origins). */
   resolveProviderConfig?: (config: OcxConfig) => OcxProviderConfig;
   defaultModel: string;
-  /**
-   * Built-in proactive-refresh policy, risk-tiered by the provider's ToS exposure (devlog
-   * 260703_oauth-multi-account-refresh-and-tos). A user's per-provider `config.providers[x].refreshPolicy`
-   * overrides this. Default when unset here: "lazy-only".
-   */
   defaultRefreshPolicy?: RefreshPolicy;
   /** Provider-hosted page that DISPLAYS the code; its presence enables `codeMode`. */
   codeRedirectUri?: string;

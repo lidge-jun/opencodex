@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useQuotaRefreshCoordinator } from "../src/pages/Providers";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null;
 let coordinator: ReturnType<typeof useQuotaRefreshCoordinator>;
@@ -21,20 +21,18 @@ function deferred<T>() {
   return { promise, resolve };
 }
 beforeEach(async () => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"] });
+  win = dom.window;
   const host = win.document.createElement("div");
   win.document.body.appendChild(host);
   await act(async () => { root = createRoot(host as unknown as HTMLElement); root.render(<Harness />); });
 });
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); root = null; });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await win.happyDOM.close();
+  try {
+    if (root) await act(async () => { root!.unmount(); root = null; });
+  } finally {
+    await dom.teardown();
+  }
 });
 
 test("production coordinator supersedes tickets and joins only matching report/account outcomes", async () => {

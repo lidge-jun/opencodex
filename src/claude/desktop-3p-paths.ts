@@ -78,7 +78,6 @@ export function resolveConfigLibraryDir(inputs: DesktopPathInputs): string {
   return joinForPlatform(inputs.platform, resolveUserDataDir(inputs), "configLibrary");
 }
 
-/** Runtime wrapper. Keep it thin: all branching lives in the pure functions above. */
 export function claudeDesktopConfigLibraryDir(): string {
   return resolveConfigLibraryDir({ env: process.env, platform: process.platform, home: homedir() });
 }

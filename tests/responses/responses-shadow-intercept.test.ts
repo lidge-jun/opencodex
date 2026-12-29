@@ -1,9 +1,3 @@
-/**
- * Shadow call intercept source-model matching (issue #311): Codex 0.145.0 moved
- * its hard-coded helper model from gpt-5.4-mini to gpt-5.6-luna. The current
- * default follows modern clients (gpt-6-luna since Codex 0.154.0, with gpt-5.6-luna
- * kept for 0.145.0-0.153.x), while sourceModels keeps an escape hatch.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,7 +199,6 @@ describe("shadow-call turn provenance (#6921)", () => {
     // own connection keeps its model even when a frame carries no or helper metadata.
     expect(shadowCallPreservesSelectedModel(frame(helper), headers(undefined, "collab_spawn"), "websocket")).toBe(true);
     expect(shadowCallPreservesSelectedModel({}, headers(undefined, "collab_spawn"), "websocket")).toBe(true);
-    // A per-frame turn-metadata child marker left on the upgrade is stale and does not.
     expect(shadowCallPreservesSelectedModel(frame(helper), headers(child), "websocket")).toBe(false);
   });
 
@@ -373,7 +366,6 @@ describe("shadow call intercept request path (issue #311)", () => {
     await post(interceptConfig(), "gpt-5.6-luna", "memory");
 
     expect(bodies.length).toBe(1);
-    // Routed through xai openai-chat: upstream model is the decoded routed id, not the helper id
     expect(String(bodies[0]?.model ?? "")).toContain("grok-4.5");
     const effort = (bodies[0]?.reasoning as { effort?: string } | undefined)?.effort
       ?? bodies[0]?.reasoning_effort;
@@ -520,8 +512,6 @@ describe("shadow call intercept request path (issue #311)", () => {
     }) as typeof fetch;
 
     const response = await post(interceptConfig(), "gpt-5.6-terra");
-    // gpt-5.6-terra is not routable in this minimal config: the request must fail
-    // routing (404) BEFORE any upstream fetch — proving no shadow rewrite happened.
     expect(sawFetch).toBe(false);
     expect(response.status).toBe(404);
   });
@@ -575,15 +565,6 @@ describe("shadow call intercept request path (issue #311)", () => {
   });
 });
 
-/**
- * A shadow-call replacement naming a COMBO used to run exactly one attempt and never enter
- * the failover loop (#4129). Two cooperating causes: the combo gate reads the UN-rewritten
- * body, where the model is still the bare helper slug, and the late intercept resolved the
- * replacement through routeModel/tryPickComboModel, which collapses the combo table to a
- * single target while still tagging routeKind "combo" — so the reported "combo route, one
- * attempt" was a collapsed native pick, and 429/5xx hops (which only exist inside
- * handleComboResponses) were unreachable.
- */
 function comboInterceptConfig(
   targets: Array<{ provider: string; model: string }>,
   shadowCallIntercept: Record<string, unknown> = { enabled: true, model: "combo/shadow" },
@@ -694,7 +675,6 @@ describe("a combo shadow-call target enters the failover loop (#4129)", () => {
     const response = await post(config, "gpt-5.6-luna", "turn", logCtx);
 
     expect(response.ok).toBe(true);
-    // The whole point: two upstream attempts, in configured order.
     expect(urls).toHaveLength(2);
     expect(urls[0]).toContain("api.x.ai");
     expect(urls[1]).toContain("alt.example");
@@ -743,14 +723,11 @@ describe("a combo shadow-call target enters the failover loop (#4129)", () => {
     const response = await post(config, "custom-helper", "turn", logCtx);
 
     expect(response.ok).toBe(true);
-    // A healthy first target still costs exactly one upstream call.
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("api.x.ai");
     expect(logCtx.provider).toBe("combo");
     expect(logCtx.comboId).toBe("shadow");
     expect(logCtx.routeDecision?.routeKind).toBe("combo");
-    // Red before the fix: shouldInterceptShadowCall saw the collapsed pick as a self-target,
-    // skipped the rewrite, and the request left as a plain native route with no marker.
     expect(logCtx.shadowCallRewrittenFrom).toBe("custom-helper");
   });
 
@@ -774,11 +751,6 @@ describe("a combo shadow-call target enters the failover loop (#4129)", () => {
   });
 });
 
-/**
- * The GUI badge/tooltip used to hard-code "5.4-mini", so it kept naming a model
- * Codex no longer sends. The management API is the single source of truth for
- * which models are intercepted; every client renders what it reports.
- */
 async function withTempHome<T>(run: () => Promise<T>): Promise<T> {
   const previousHome = process.env.OPENCODEX_HOME;
   const dir = mkdtempSync(join(tmpdir(), "ocx-shadow-"));
@@ -1003,8 +975,6 @@ describe("shadow-call settings API reports the intercepted source models", () =>
         sourceModels: ["gpt-6-luna"],
       }, () => { throw new Error("disk full"); })).rejects.toThrow("disk full");
 
-      // The request path reads the same live block; a failed save must not leave the new
-      // enabled/model/sourceModels tuple visible after the caller was told it did not persist.
       expect(config.shadowCallIntercept).toEqual({
         enabled: true,
         model: "xai/grok-4.5",

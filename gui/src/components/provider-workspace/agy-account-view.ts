@@ -1,7 +1,3 @@
-/**
- * What one Antigravity CLI account card shows, derived from the management response.
- * Pure: the caller passes the clock, so the same response always gives the same card.
- */
 import type { AccountPoolStrategy } from "../../../../src/providers/account-pool/selector";
 import type { QuotaWindowKind, UnifiedAccountQuota } from "../../../../src/providers/quota-unified/types";
 import type { TKey } from "../../i18n/shared";
@@ -69,13 +65,6 @@ export const QUOTA_WINDOW_LABELS: Partial<Record<QuotaWindowKind, TKey>> = {
   "5h": "quota.fiveHourLimit",
   weekly: "quota.weeklyLimit",
 };
-
-/** Whole percent left. A sliver of quota shows as 1% and a nearly full window as 99%, never 0 or 100. */
-export function remainingPercent(fraction: number): number {
-  const percent = Math.max(0, Math.min(1, fraction)) * 100;
-  if (percent <= 0 || percent >= 100) return percent;
-  return Math.max(1, Math.min(99, Math.round(percent)));
-}
 
 /** An account that cannot serve is not offered, and choosing changes nothing while every conversation picks its own. */
 export function canUseAccount(list: AgyAccountList, { name, quota }: AgyAccount): boolean {

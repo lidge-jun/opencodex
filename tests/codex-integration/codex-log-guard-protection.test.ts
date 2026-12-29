@@ -334,9 +334,7 @@ describe("Codex Log Guard protection", () => {
     db.exec("ALTER TABLE logs ADD COLUMN future_field TEXT");
     db.close();
 
-    // Installing into the unknown schema stays refused...
     expect(protectCodexLogs("quiet", deps)).toEqual({ ok: false, error: "unsupported_schema" });
-    // ...but taking our own trigger back out is always available.
     expect(unprotectCodexLogs(deps).ok).toBe(true);
     expect(triggers(databasePath)).toEqual([]);
   });
