@@ -104,46 +104,27 @@ import { closeHeldCursorRun, parkCursorRunForReuse, resumeHeldCursorRun, type He
 export { armTimeoutDestroyFallback, createTerminalSettler, finalizeAfterDrain, parseConnectEndStreamError } from "./stream-pipeline";
 const CURSOR_RUN_PATH = "/agent.v1.AgentService/Run";
 const HEARTBEAT_MS = 5_000;
-/**
- * T04 (senpi #1062 second half): after the first frame, a turn with NO inbound decoded
- * frames for this long is failed instead of waiting for the 300s bridge stall watchdog
- * (issue #2210). Reset on every decoded AgentServerMessage.
- */
+// T04 (senpi #1062 second half): after the first frame, a turn with NO inbound decoded frames for this
+// long is failed instead of waiting for the 300s bridge stall watchdog.
 const CURSOR_STREAM_SILENCE_FAIL_MS = 30_000;
-/**
- * A stream that produces ONLY liveness frames (server heartbeat / conversationCheckpointUpdate)
- * for this long is equally stuck — the server is alive but the turn is not progressing.
- * Reset on every decoded frame that is not liveness-only.
- */
+// A stream that produces ONLY liveness frames (server heartbeat / conversationCheckpointUpdate) for this
+// long is equally stuck — the server is alive but the turn is not progressing.
 const CURSOR_STREAM_HEARTBEAT_ONLY_FAIL_MS = 90_000;
-/**
- * The production T04 clock. The watchdog reads time and schedules its one timer through this
- * object so a test can supply a clock it advances by hand; nothing else about the transport's
- * timers moves with it.
- */
+/** The production T04 clock. */
 const REAL_STREAM_HEALTH_CLOCK: CursorStreamHealthClock = {
   now: () => Date.now(),
   setTimeout: (callback, ms) => setTimeout(callback, ms),
   clearTimeout: timer => clearTimeout(timer),
 };
-/**
- * After `turnEnded` is decoded, the application turn is complete. A server that keeps
- * HTTP/2 open past this point cannot hold the turn hostage (senpi #1062): we close our side
- * after a short grace so any trailing frames (late usage, checkpoint) still land.
- */
+/** After `turnEnded` is decoded, the application turn is complete. */
 const TURN_ENDED_CLOSE_GRACE_MS = 500;
 const CLIENT_TOOL_FINALIZE_GRACE_MS = 50;
 const GENERIC_TOOL_COUNT_MIN_FINALIZE_GRACE_MS = 750;
 const GENERIC_TOOL_COUNT_MAX_FINALIZE_GRACE_MS = 1_800;
 const GENERIC_TOOL_COUNT_PER_TOOL_GRACE_MS = 125;
-/**
- * A client-tool turn suspends before `turnEnded`, and upstream sends that turn's conversation
- * checkpoint right after `toolCallStarted` — after the 50 ms drain grace, so it used to be
- * cancelled away and every such turn full-replayed with `cached_tokens: 0`. Measured on a live
- * account with the tool catalog held constant: 50 ms captures nothing, 1500 ms captures 3036
- * bytes (#4245, devlog 260911_cursor_checkpoint_capture). This window is paid only by a turn
- * that never sends one; `handleServerMessage` finalizes early as soon as the frame lands.
- */
+// A client-tool turn suspends before `turnEnded`, and upstream sends that turn's conversation checkpoint
+// right after `toolCallStarted` — after the 50 ms drain grace, so it used to be cancelled away and every
+// such turn full-replayed with `cached_tokens: 0`.
 const CHECKPOINT_CAPTURE_GRACE_MS = 1_500;
 const cursorContextUsageTracker = createCursorContextUsageTracker();
 
@@ -180,30 +161,14 @@ function encodeClientMessage(message: Parameters<typeof create<typeof AgentClien
   return encodeConnectFrame(toBinary(AgentClientMessageSchema, create(AgentClientMessageSchema, message)));
 }
 
-/**
- * Decide how to handle an `execServerMessage.mcpArgs` frame for a client (Responses-provider) tool.
- *
- * A stateless Responses proxy cannot send Cursor a real `mcpResult` later (Cursor's MCP exec is
- * synchronous on the live h2 stream; there is no deferred-result signal). So when Cursor asks us to
- * run a client Responses tool we must:
- *   1. surface the tool call to Codex (tool_call_start/delta/end),
- *   2. deliberately END turn 1 as `done`/completed — Cursor will never send `turnEnded` because it
- *      is waiting for an `mcpResult` that never comes, so relying on the stall watchdog would make
- *      turn 1 `response.incomplete` and drop the conversation id (continuation dies at step 1), and
- *   3. cancel the Cursor run WITHOUT writing any fake `mcpResult`.
- * The real tool result arrives on the NEXT /v1/responses request as structured history.
- *
- * Pure (no I/O) so the decision is unit-testable. `handleServerMessage` performs the side effects.
- */
+/** Decide how to handle an `execServerMessage.mcpArgs` frame for a client (Responses-provider) tool. */
 export interface McpArgsPlan {
   handledByResponsesBridge: boolean;
   events: CursorServerMessage[];
   cancelCursorRun: boolean;
   /**
    * The Responses bridge owns this exec and every known client tool call is committed, but turn 1 is
-   * NOT ended synchronously: a sibling call may still be announced in a later receive chunk. The
-   * transport arms a revocable grace timer and only ends the turn (see finalizeAfterDrain) if the set
-   * is still drained when it fires.
+   * NOT ended synchronously: a sibling call may still be announced in a later receive chunk.
    */
   finalizeWhenDrained: boolean;
   writeMcpResult?: never;
@@ -234,12 +199,7 @@ export function planMcpArgsHandling(
     return { handledByResponsesBridge: true, events: toolEvents, cancelCursorRun: true, finalizeWhenDrained: false };
   }
 
-  // Parallel safety ("tool use N"): Cursor sends one exec mcpArgs per client tool call. An empty
-  // openToolCalls set proves only that every KNOWN call is committed, not that Cursor has finished
-  // announcing siblings — a sibling's toolCallStarted can still arrive in a later receive chunk. So
-  // never end turn 1 synchronously here: surface this call's events, and when the set is drained flag
-  // finalizeWhenDrained so the transport arms a revocable grace timer (finalizeAfterDrain re-checks
-  // the guard when it fires). While siblings are still open, just keep the stream open.
+  // Parallel safety ("tool use N"): Cursor sends one exec mcpArgs per client tool call.
   return {
     handledByResponsesBridge: true,
     events: toolEvents,
@@ -248,29 +208,6 @@ export function planMcpArgsHandling(
   };
 }
 
-/**
- * Build the `interactionResponse` reply for a server `interactionQuery`. Cursor's server-side agent
- * BLOCKS on these queries until the client answers (matching `id`); an unanswered query is the
- * proven cause of the heartbeat-only stall → watchdog `upstream_stall_timeout` → upstream 502 loop
- * (devlog 260702_cursor-live-stability-rca). ocx is a headless non-interactive client, so:
- *   - createPlan: acknowledge success (the agent proceeds to execute); the plan text is surfaced to
- *     Codex as visible output so the user still sees it.
- *   - askQuestion: reject with a reason — the agent must proceed autonomously; there is no human to
- *     answer mid-turn. (Future: bridge to a Codex user-input request.)
- *   - webSearch / exaSearch / exaFetch: APPROVE (empty approval). These are approve/reject
- *     permission gates, not client-run requests — the response schema has no result field, so
- *     approval delegates the search to Cursor's SERVER, which runs it and injects results into the
- *     model server-side (the answer then streams back as textDelta; the display-plane
- *     web_search_tool_call/exa_*_tool_call result frames are native, non-mcp, and safely dropped by
- *     the event mapper). Rejecting them (the old default) killed the model's web capability on the
- *     Cursor path. Tradeoff: approval consumes the user's Cursor web-search/Exa quota. The synthetic
- *     web_search sidecar (src/web-search) is an orthogonal proxy-side path used only when the client
- *     sends a hosted web_search tool; it does not cover Cursor-native web search.
- *   - switchMode: reject (deterministic default; no non-interactive mode switch).
- *   - setupVmEnvironment: the result schema has no error case — reply success so the agent is not
- *     left waiting; the command itself was never run locally.
- * Pure (no I/O) for unit testing; `handleServerMessage` writes the frame and emits liveness.
- */
 export function planInteractionQueryReply(query: InteractionQuery): { response: InteractionResponse; replyCase: string; planText?: string } {
   const NON_INTERACTIVE_REASON = "opencodex bridge is non-interactive; proceed without this interaction.";
   const q = query.query;
@@ -360,10 +297,8 @@ export function planInteractionQueryReply(query: InteractionQuery): { response: 
       replyCase: "unsupported:setupVmEnvironment",
     };
   }
-  // Unknown interaction query case — Cursor added a new query type that our protobuf definition
-  // does not include yet. Gracefully reply with an empty InteractionResponse (matching id, no
-  // result) so the server unblocks and the stream stays alive. Previously this threw, which
-  // propagated through .catch → failAndClear and killed the entire connection (#116).
+  // Unknown interaction query case — Cursor added a new query type that our protobuf definition does not
+  // include yet.
   return {
     response: respond({ case: undefined, value: undefined }),
     replyCase: `unsupported:${q.case ?? "unknown"}`,
@@ -374,11 +309,6 @@ export function planInteractionQueryReply(query: InteractionQuery): { response: 
 /**
  * Whether a drained client-tool turn should wait one more bounded window for the conversation
  * checkpoint instead of cancelling now.
- *
- * This mirrors `finalizeAfterDrain`'s two guards rather than calling it, and that is load-bearing:
- * `finalizeAfterDrain` reaches `finalizeTurnEvents`, which sets `state.terminated`, and then returns
- * `[]` for a terminated state. Draining first and re-arming would make the retry return early at the
- * length check and leave the stream uncancelled. Pure for unit testing.
  */
 export function shouldExtendForCheckpointCapture(input: {
   /** Optional on the event state, so accept its real shape rather than forcing a cast at the call site. */
@@ -396,10 +326,9 @@ export function shouldExtendForCheckpointCapture(input: {
 export function clientToolFinalizeGraceMsForRequest(request: CursorRunRequest, baseGraceMs = CLIENT_TOOL_FINALIZE_GRACE_MS): number {
   if (request.rawMessages?.at(-1)?.role === "toolResult") return baseGraceMs;
   const text = activePromptText(request);
-  // Parallel-tool requests with several advertised tools get the expanded window regardless of
-  // prompt shape: external models (grok) assemble sibling calls serially over multiple frames,
-  // and the 50ms drain grace ended the turn after 1-2 of them (devlog 260826_cursor_responses_gap,
-  // live 10-parallel probe: calls=2 then calls=1).
+  // Parallel-tool requests with several advertised tools get the expanded window regardless of prompt
+  // shape: external models (grok) assemble sibling calls serially over multiple frames, and the 50ms
+  // drain grace ended the turn after 1-2 of them.
   if (request.parallelToolCalls === true && (request.tools?.length ?? 0) > 1) {
     const advertised = request.tools?.length ?? 0;
     return Math.max(
@@ -424,7 +353,7 @@ export function clientToolFinalizeGraceMsForRequest(request: CursorRunRequest, b
 export class LiveCursorTransport implements CursorTransport {
   /** The pipeline reading the current turn (stream-pipeline.ts). */
   pipeline?: CursorStreamPipeline;
-  /** The binding of the turn reading this stream; a held run parks and resumes it (#8986). */
+  /** The binding of the turn reading this stream; a held run parks and resumes it. */
   currentBinding?: CursorStreamBinding;
   /** Set by the adapter when this run may be held; undefined keeps today's cancel-and-replay path. */
   heldRunKey?: string;
@@ -443,13 +372,7 @@ export class LiveCursorTransport implements CursorTransport {
   heartbeat?: ReturnType<typeof setInterval>;
   firstFrameTimer?: ReturnType<typeof setTimeout>;
   private turnEndedCloseTimer?: ReturnType<typeof setTimeout>;
-  /**
-   * T04 inbound stream-health watchdog. Armed after the request is on the wire, reset by
-   * every DECODED frame (raw chunks deliberately do not count — TLS keepalive noise must not
-   * defeat it), disarmed by any settle/expected-close path. One timer covers both thresholds:
-   * it always fires at min(lastInbound + silence, lastMeaningful + heartbeatOnly) and re-arms
-   * when neither deadline has actually elapsed.
-   */
+  /** T04 inbound stream-health watchdog. */
   private streamHealthTimer?: ReturnType<typeof setTimeout>;
   lastInboundFrameAt = 0;
   lastMeaningfulFrameAt = 0;
@@ -461,11 +384,7 @@ export class LiveCursorTransport implements CursorTransport {
   frameAbort?: AbortController;
   afterReceivedFrames?: (run: () => void) => void;
   finishSuspendedRun?: () => void;
-  /**
-   * True once a terminal (`done` or `error`) has been admitted to the outbound queue. Read only
-   * by the EOF branch below: after a mapper error the bridge has already failed the turn, so
-   * failing again on EOF would add a duplicate adapter error for no benefit.
-   */
+  /** True once a terminal (`done` or `error`) has been admitted to the outbound queue. */
   emittedTerminal = false;
   pendingFinalize?: ReturnType<typeof setTimeout>;
   /** The armed finalize body, so the checkpoint frame can run it early instead of waiting out the window. */
@@ -533,12 +452,7 @@ export class LiveCursorTransport implements CursorTransport {
     }
   }
 
-  /**
-   * Connect MCP servers and compute the tool definitions advertised to the Cursor server.
-   * MUST complete before the first `requestContextArgs` (the server only calls MCP tools it was
-   * told about), so `run()` awaits this before opening the stream. Preparation failures reject the
-   * turn instead of silently running with MCP disabled.
-   */
+  /** Connect MCP servers and compute the tool definitions advertised to the Cursor server. */
   private prepareMcp(): Promise<void> {
     if (!this.mcpManager) return Promise.resolve();
     if (!this.mcpPrepared) {
@@ -598,14 +512,10 @@ export class LiveCursorTransport implements CursorTransport {
       return err;
     };
     /**
-     * A cancel we did not request is a real transport failure, but as a raw `NGHTTP2_CANCEL` it
-     * gets swallowed twice over: the adapter re-decides "benign" from the error code alone
-     * (`cursor.ts:181`) and drops the turn, and any message that survives is re-matched
-     * downstream and labelled an intentional "Cursor stream suspended". Raising a typed error
-     * carries the provenance this class already holds.
-     *
-     * Suppressed once a terminal was emitted: the turn already ended, and a second terminal flips
-     * a completed buffered response to failed.
+     * A cancel we did not request is a real transport failure, but as a raw `NGHTTP2_CANCEL` it gets
+     * swallowed twice over: the adapter re-decides "benign" from the error code alone
+     * (`cursor.ts:181`) and drops the turn, and any message that survives is re-matched downstream
+     * and labelled an intentional "Cursor stream suspended".
      */
     const classifyTurnFailure = (err: Error): Error => {
       if (!this.expectedClose && !this.emittedTerminal && isCursorBenignCancelError(err)) {
@@ -721,10 +631,8 @@ export class LiveCursorTransport implements CursorTransport {
   }
 
   updateTransportFlowControl(): void {
-    // High-water pauses keep their hysteresis; a decode pause ends as soon as no decode is pending,
-    // so an incomplete frame tail buffered between the two marks can still be read. A decode's
-    // output ceiling is clipped to the free buffer space, so only buffered data outside a decode
-    // latches the byte high-water mark.
+    // High-water pauses keep their hysteresis; a decode pause ends as soon as no decode is pending, so an
+    // incomplete frame tail buffered between the two marks can still be read.
     const decoding = this.pendingCompressedDecodes > 0;
     // With no frame work left, the buffer holds at most one incomplete frame (bounded by the frame cap),
     // and only another read can drain it.
@@ -794,16 +702,7 @@ export class LiveCursorTransport implements CursorTransport {
     this.streamHealthFail = undefined;
   }
 
-  /**
-   * T04: arm (or re-arm) the inbound stream-health watchdog. `fail` is the turn's
-   * failAndClear; the timer owns nothing else. Never armed before the first decoded
-   * frame (the first-frame timer covers dial + first response), and disarmed by
-   * every settle / expected-close path alongside the other timers.
-   *
-   * Both clocks and the timer go through `streamHealthClock`, which is the globals in
-   * production. The `elapsedMs` diagnostic below deliberately stays on the wall clock,
-   * because `turnStartedAt` is stamped there and the pair has to subtract coherently.
-   */
+  /** T04: arm (or re-arm) the inbound stream-health watchdog. */
   private armStreamHealthTimer(fail: (error: Error) => void): void {
     if (this.streamHealthTimer) this.streamHealthClock.clearTimeout(this.streamHealthTimer);
     if (this.expectedClose) return;
@@ -844,12 +743,7 @@ export class LiveCursorTransport implements CursorTransport {
     }, Math.max(0, deadline - now));
   }
 
-  /**
-   * T04: record a decoded inbound frame. Liveness-only frames (server heartbeat,
-   * conversationCheckpointUpdate) keep the silence clock fresh but not the progress
-   * clock — matching senpi's split so a server that only pings still fails at the
-   * heartbeat-only threshold.
-   */
+  /** T04: record a decoded inbound frame. */
   noteInboundFrame(livenessOnly: boolean): void {
     const now = this.streamHealthClock.now();
     this.lastInboundFrameAt = now;
@@ -857,12 +751,8 @@ export class LiveCursorTransport implements CursorTransport {
     if (this.streamHealthFail) this.armStreamHealthTimer(this.streamHealthFail);
   }
 
-  /**
-   * A clean Connect END_STREAM owns the turn terminal even when Cursor keeps the
-   * HTTP body open or tears it down with an abort/reset immediately afterward.
-   * Stop client-side liveness work and classify that later transport close as
-   * expected without actively sending an RST_STREAM back to Cursor.
-   */
+  // A clean Connect END_STREAM owns the turn terminal even when Cursor keeps the HTTP body open or tears
+  // it down with an abort/reset immediately afterward.
   markProtocolComplete(): void {
     this.expectedClose = true;
     this.clearPendingFinalize();
@@ -932,12 +822,7 @@ export class LiveCursorTransport implements CursorTransport {
     void this.startShellCleanup().catch(() => { /* close() observes the same cleanup promise */ });
   }
 
-  /**
-   * T03 (#1062): after the server sends `turnEnded`, the application turn is complete.
-   * A server that keeps the HTTP/2 stream open past this point cannot hold the turn
-   * hostage until a 300s bridge idle timeout. Close our side after a short grace so any
-   * trailing frames (late usage, checkpoint) still land before we release the socket.
-   */
+  /** T03: after the server sends `turnEnded`, the application turn is complete. */
   private closeAfterTurnEnded(): void {
     if (this.turnEndedCloseTimer) return;
     // The application turn is over: the T03 grace timer owns the socket from here.
@@ -946,11 +831,10 @@ export class LiveCursorTransport implements CursorTransport {
     this.clearStreamHealthTimer();
     this.turnEndedCloseTimer = setTimeout(() => {
       this.turnEndedCloseTimer = undefined;
-      // Only expectedClose (client-tool suspend cancel) blocks the close.
-      // emittedTerminal is intentionally NOT checked here: finalizeTurnEvents sets it
-      // synchronously during turnEnded mapping, ~500ms before this timer fires, so
-      // checking it would make the close unreachable on every real path (the exact
-      // scenario this PR exists to fix — senpi #1062).
+      // Only expectedClose (client-tool suspend cancel) blocks the close. emittedTerminal is
+      // intentionally NOT checked here: finalizeTurnEvents sets it synchronously during turnEnded
+      // mapping, ~500ms before this timer fires, so checking it would make the close unreachable on every
+      // real path (the exact scenario this PR exists to fix — senpi #1062).
       if (this.expectedClose) return;
       debugProviderDiagnostic("cursor", "turn-ended-close", {
         committed: this.committed,
@@ -987,21 +871,13 @@ export class LiveCursorTransport implements CursorTransport {
     this.pendingFinalizeRun = undefined;
   }
 
-  /**
-   * Any frame that records or commits a client tool call revokes a pending finalize: the call set is
-   * about to change, so the drain that armed the timer is no longer authoritative. The timer re-arms
-   * when the set drains again (see scheduleClientToolFinalize).
-   */
+  // Any frame that records or commits a client tool call revokes a pending finalize: the call set is
+  // about to change, so the drain that armed the timer is no longer authoritative.
   private noteClientToolActivity(): void {
     this.clearPendingFinalize();
   }
 
-  /**
-   * Arm the revocable grace timer that ends a drained client-tool turn. On fire it re-checks the
-   * drain guard (finalizeAfterDrain): a sibling announced during the window reopened the set, so it
-   * emits nothing and waits for the next drain; otherwise it pushes the terminal `done` and cancels
-   * the Cursor run with RST_STREAM. No fake mcpResult is ever written.
-   */
+  /** Arm the revocable grace timer that ends a drained client-tool turn. */
   private scheduleClientToolFinalize(
     state: ReturnType<typeof createCursorProtobufEventState>,
     push: (message: CursorServerMessage) => void,
@@ -1013,8 +889,8 @@ export class LiveCursorTransport implements CursorTransport {
       this.pendingFinalize = undefined;
       this.pendingFinalizeRun = undefined;
       if (this.expectedClose) return;
-      // The checkpoint for THIS turn is the one we most want and the one we used to throw
-      // away. Extend once, bounded, before draining (#4245).
+      // The checkpoint for THIS turn is the one we most want and the one we used to throw away. Extend
+      // once, bounded, before draining.
       if (shouldExtendForCheckpointCapture({
         terminated: state.terminated,
         openToolCallCount: state.openToolCalls.size,
@@ -1078,8 +954,6 @@ export class LiveCursorTransport implements CursorTransport {
     for (const tool of cursorVisibleTools ?? []) {
       const cursorWireName = cursorToolWireName(tool, cursorVisibleTools);
       // Normalize against Responses/Codex field names, not the Cursor advertisement schema.
-      // Advertising `cmd` while also storing that schema here left `cmd` unmapped and Codex
-      // rejected shell_command with "missing field `command`" (#399).
       toolSchemas.set(cursorWireName, cursorToolArgNormalizeSchema(tool));
       cursorToolNameMap.set(cursorWireName, namespacedToolName(tool.namespace, tool.name));
     }
@@ -1141,8 +1015,8 @@ export class LiveCursorTransport implements CursorTransport {
       this.heldRunKey = undefined;
     }
     const turn = this.prepareTurnState(activeRequest);
-    // Build the payload once. The estimate is only worth deriving when there is no
-    // carry-forward to fall back on — with a carry present it would never be used (#373).
+    // Build the payload once. The estimate is only worth deriving when there is no carry-forward to fall
+    // back on — with a carry present it would never be used.
     const prepared = prepareCursorRunRequest(activeRequest, {
       estimateInputTokens: turn.contextUsage.carryForwardTokens === undefined,
     });
@@ -1272,9 +1146,6 @@ export class LiveCursorTransport implements CursorTransport {
         this.capturedCheckpointBytes = undefined;
       }
       // We are only still open because the grace was extended waiting for exactly this frame.
-      // Stop waiting, so a turn that does send a checkpoint pays arrival latency rather than the
-      // whole window. Deferred one tick so this frame finishes being mapped and pushed first;
-      // finalizing inline would emit the terminal events ahead of it.
       if (this.checkpointGraceExtended && this.pendingFinalizeRun && this.capturedCheckpointBytes) {
         const run = this.pendingFinalizeRun;
         this.clearPendingFinalize();
@@ -1304,10 +1175,8 @@ export class LiveCursorTransport implements CursorTransport {
           return;
         }
       }
-      // Native exec/MCP is handled inside this transport and can mutate files/process state
-      // without emitting a Responses tool event. Mark the turn replay-unsafe before executing so
-      // an eventual invalid_argument cannot cause the adapter's fresh-conversation fallback to
-      // run the same local action twice.
+      // Native exec/MCP is handled inside this transport and can mutate files/process state without
+      // emitting a Responses tool event.
       push({ type: "local_side_effect" });
       const replies = await handleCursorNativeExec(message.message.value, {
         ...this.execContext, foregroundShellOwner: this.foregroundShellOwner, signal: this.requestSignal,
@@ -1375,8 +1244,6 @@ export class LiveCursorTransport implements CursorTransport {
     if (mapped.length > 0) {
       // A client tool call announced/committed via interactionUpdate (toolCallStarted/partialToolCall/
       // toolCallCompleted) changes the call set, so revoke any finalize armed by an earlier drain.
-      // A completion can also commit and drain a late call without a following mcpArgs frame; in
-      // that case re-arm finalization here so the Responses bridge does not wait forever.
       const clientToolFrame = completesOpenClientTool || isClientToolFrame(message);
       if (clientToolFrame) {
         this.noteClientToolActivity();
@@ -1391,11 +1258,9 @@ export class LiveCursorTransport implements CursorTransport {
     }
     // The frame produced no outward Responses event (e.g. toolCallStarted / partialToolCall args
     // buffering, a completion waiting for native args, toolCallDelta, tokenDelta, or a checkpoint
-    // update). Tool-call protocol events are deferred to completion for atomic, parallel-safe
-    // emission, so a turn that silently assembles several tool calls can otherwise exceed the
-    // bridge's stall watchdog (upstream_stall_timeout).
-    // Emit a liveness heartbeat for these progress frames so the watchdog sees the upstream is alive.
-    // Never after a terminal (done/truncation): a stray post-terminal frame must stay fully inert.
+    // update). Tool-call protocol events are deferred to completion for atomic, parallel-safe emission,
+    // so a turn that silently assembles several tool calls can otherwise exceed the bridge's stall
+    // watchdog (upstream_stall_timeout).
     if (!state.terminated && (isCursorProgressFrame(message) || beganAwaitingNativeClientToolArgs)) {
       if (isClientToolFrame(message) || beganAwaitingNativeClientToolArgs) {
         this.noteClientToolActivity();
@@ -1407,10 +1272,7 @@ export class LiveCursorTransport implements CursorTransport {
 
 /**
  * Build the best-effort partial usage for a turn that failed before a clean `done` (upstream 502,
- * stream error, abort). Mirrors the clean-finalize math in `finalizeTurnEvents`: the last absolute
- * checkpoint (`contextTokens`) is the cumulative context, the streamed delta stays in outputTokens.
- * Returns undefined when the stream died before ANY token signal (nothing meaningful to report).
- * Exported for unit testing.
+ * stream error, abort).
  */
 export function partialUsageFromEventState(state: ReturnType<typeof createCursorProtobufEventState>): OcxUsage | undefined {
   const out = state.usage.outputTokens;
@@ -1420,25 +1282,21 @@ export function partialUsageFromEventState(state: ReturnType<typeof createCursor
   // usage math after this turn emits output, but cannot by itself prove that a first-frame failure
   // consumed anything.
   if (!hasCurrentCheckpoint && !hasCurrentOutput) return undefined;
-  // Same resolution order as a clean turn, so a failed turn does not silently drop
-  // back to inputTokens=0 when only the request-local estimate is available (#373).
+  // Same resolution order as a clean turn, so a failed turn does not silently drop back to inputTokens=0
+  // when only the request-local estimate is available.
   return { ...resolvedTurnUsage(state), estimated: true };
 }
 
-/**
- * Attach partial usage to a transport failure so the adapter's error path can surface real token
- * consumption for 502/stall rows instead of `usageStatus: unreported` with 0 tokens.
- */
+// Attach partial usage to a transport failure so the adapter's error path can surface real token
+// consumption for 502/stall rows instead of `usageStatus: unreported` with 0 tokens.
 function attachPartialUsage(failure: Error, state: ReturnType<typeof createCursorProtobufEventState>): Error {
   const usage = partialUsageFromEventState(state);
   if (usage) (failure as Error & { partialUsage?: OcxUsage }).partialUsage = usage;
   return failure;
 }
 
-/**
- * Compact frame descriptor for provider debug (`ocx debug provider on`): outer case plus the inner
- * interactionUpdate/exec case and tool-call union case when present. No payload content is logged.
- */
+// Compact frame descriptor for provider debug (`ocx debug provider on`): outer case plus the inner
+// interactionUpdate/exec case and tool-call union case when present.
 function describeCursorServerFrame(message: AgentServerMessage): Record<string, unknown> {
   const out: Record<string, unknown> = { case: message.message.case ?? (hasCursorTtftBreakdown(message) ? "ttftBreakdown" : "unknown") };
   if (message.message.case === "interactionUpdate") {
@@ -1462,12 +1320,8 @@ function describeCursorServerFrame(message: AgentServerMessage): Record<string, 
   return out;
 }
 
-/**
- * True when a server frame represents real upstream progress that produced no outward Responses
- * event (so the bridge's stall watchdog would otherwise see silence). Covers tool-call assembly,
- * token/checkpoint accounting, lifecycle steps, and newer wire extensions that
- * `mapCursorProtobufServerMessage` intentionally swallows.
- */
+// True when a server frame represents real upstream progress that produced no outward Responses event (so
+// the bridge's stall watchdog would otherwise see silence).
 function isCursorProgressFrame(message: AgentServerMessage): boolean {
   if (message.message.case === "conversationCheckpointUpdate") return true;
   if (hasCursorTtftBreakdown(message)) return true;
@@ -1490,13 +1344,7 @@ function isCursorProgressFrame(message: AgentServerMessage): boolean {
   }
 }
 
-/**
- * A tool-call lifecycle frame that can change the CLIENT tool call set (announce a new sibling or
- * commit one). Used to revoke a pending finalize so a late-announced parallel call is never dropped.
- * Only frames whose inner ToolCall is an ocx-bridged Responses tool (`mcpToolCall` with our provider)
- * count: Cursor-native tool frames (readToolCall/editToolCall/...) are display-plane and must not
- * revoke a pending client-tool finalize. Exported for unit testing.
- */
+/** A tool-call lifecycle frame that can change the CLIENT tool call set (announce a new sibling or commit one). */
 export function isClientToolFrame(message: AgentServerMessage): boolean {
   if (message.message.case !== "interactionUpdate") return false;
   const update = message.message.value.message;

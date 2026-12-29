@@ -237,12 +237,7 @@ function containsZedCredential(text: string, credentials: ZedCredentials): boole
 
 /**
  * Rethrow a rejection from a credential-bearing Zed call without the account token or user id.
- *
- * The decision is made on content alone: a rejection that carries neither value is rethrown by
- * identity, so a clean abort stays the same object. One that carries either is replaced, keeping
- * its `name` (a DOMException stays a DOMException, so AbortError/TimeoutError still read as
- * cancellation) and any numeric `status`. The original is not kept as `cause`, because its
- * message is exactly what must not travel.
+ * Never attaches the original error as `cause` so its message cannot leak credentials.
  */
 export function scrubZedRejection(error: unknown, credentials: ZedCredentials): never {
   const message = rejectionMessage(error);

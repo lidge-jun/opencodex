@@ -1,12 +1,5 @@
-/**
- * ACP session config options for `agy acp`: model and thought-level selection, and the Gemini/Claude
- * model proof (plan 080, revision 4).
- *
- * Config options arrive as a complete state on session/new, on every session/set_config_option reply
- * and on every config_option_update; each replaces the previous state entirely, so a selector the old
- * state had is never kept. Select values may be flat or grouped, categories are optional metadata,
- * and a chosen option is always sent by its advertised `value` with its real `configId`.
- */
+// ACP session config options for `agy acp`: model and thought-level selection, and the Gemini/Claude
+// model proof (plan 080, revision 4).
 
 export interface AcpSelectValue { value: string; name: string }
 export interface AcpConfigOption {
@@ -185,15 +178,7 @@ export type ModelProof =
   | { ok: true; selector: AcpConfigOption; target?: AcpSelectValue }
   | { ok: false; reason: "no_selector" | "ambiguous_selector" | "unknown_current" | "not_gemini" | "requested_not_offered" | "requested_ambiguous" | "not_requested" };
 
-/**
- * Phase-aware Gemini/Claude model proof (plan 080 R3-1).
- * - initial (after session/new): one selector with a resolvable current value; the requested model
- *   matches exactly one advertised Gemini or Claude option (the current value may still differ); without a
- *   request the current value itself must be Gemini or Claude.
- * - pending (a model setter is outstanding): the selector exists and its current value resolves.
- * - selected (after the setter, before and during the prompt): the current value is the requested
- *   option (or, without a request, a Gemini or Claude option).
- */
+/** Phase-aware Gemini/Claude model proof (plan 080 R3-1). */
 export function proveModel(state: readonly AcpConfigOption[], phase: ModelPhase, requested: string | undefined): ModelProof {
   const found = findSelector(state, "model");
   if (!found.ok) return { ok: false, reason: found.reason === "missing" ? "no_selector" : "ambiguous_selector" };

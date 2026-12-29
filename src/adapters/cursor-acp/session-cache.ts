@@ -1,19 +1,4 @@
-/**
- * Zero Prompt-Cache Breakage session store for Cursor ACP (`cursor-agent --disable-auto-update acp`).
- *
- * Keeps initialized `cursor-agent acp` child processes alive across turns (15m live TTL, 30m
- * resume TTL, capped at 8 live / 64 kept), keyed by `parsed._acpResumeOwner`.
- *
- * Before reusing a live child OR issuing `session/resume`, validates ALL FOUR invariants:
- * 1. Canonical history prefix hash (every message up to the previous turn boundary, INCLUDING
- *    assistant `toolCall` IDs/names/arguments and `toolResult` `toolCallId`/`isError`/content).
- * 2. Model ID (`requested`).
- * 3. System prompt hash (`systemKey`).
- * 4. Canonical tool catalog hash (`toolsKey`) + launch/profile/executable identity.
- *
- * Any prefix edit/compaction or drift actively retires the old session (reaping its live child and
- * cleaning up its workspace) and starts a clean `session/new`.
- */
+/** Zero Prompt-Cache Breakage session store for Cursor ACP (`cursor-agent --disable-auto-update acp`). */
 import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import type { OcxMessage, OcxParsedRequest } from "../../types";
@@ -173,11 +158,7 @@ export function retireKeptCursorSession(entry: KeptCursorSession, removeWorkspac
   );
 }
 
-/**
- * Persist a session (and optionally its live initialized child) for `owner`.
- * Enforces `CURSOR_MAX_LIVE_SESSIONS` (8), `CURSOR_MAX_KEPT_SESSIONS` (64),
- * `CURSOR_LIVE_TTL_MS` (15m), `CURSOR_RESUME_TTL_MS` (30m), and shutdown hooks.
- */
+/** Persist a session (and optionally its live initialized child) for `owner`. */
 export function keepCursorSession(params: {
   owner: ResumeOwner;
   sessionId: string;
@@ -307,14 +288,7 @@ function claimKept(kept: KeptCursorSession): { live?: LiveCursorChild; liveTail?
   return { live, liveTail };
 }
 
-/**
- * Attempt to claim a kept Cursor ACP session for `parsed`.
- *
- * Validates canonical history prefix hash, model, system prompt, and canonical tool catalog.
- * If a session exists for `owner.key` but the prefix was compacted/edited or model/system/tools
- * drifted, the stale session is retired immediately and `undefined` is returned so the caller
- * starts a clean `session/new`.
- */
+/** Attempt to claim a kept Cursor ACP session for `parsed`. */
 export function takeKeptCursorSession(
   parsed: OcxParsedRequest,
   model: string,
@@ -348,10 +322,8 @@ export function takeKeptCursorSession(
     return undefined;
   }
 
-  // Delta contains the messages appended after the confirmed prefix (e.g. toolResult(s) or next
-  // user turn). When the previous turn ended with cancelled client tool_use calls, prepend the
-  // assistant toolCall declarations so Cursor can correlate OpenCodex's minted `call_<32hex>` IDs
-  // with their tool names and arguments on continuation.
+  // Delta contains the messages appended after the confirmed prefix (e.g. toolResult(s) or next user
+  // turn).
   const newMessages = messages.slice(prefixLen);
   const prevAssistant = kept.lastToolCallIds.length > 0 ? messages[prefixLen - 1] : undefined;
   const toolCallsAnchor = prevAssistant && prevAssistant.role === "assistant" && Array.isArray(prevAssistant.content)
@@ -383,7 +355,6 @@ export function keptCursorSessionStats(): { kept: number; live: number } {
   return { kept: keptByOwner.size, live };
 }
 
-/** Test hook: clear all kept sessions and reap any live children. */
 export async function clearKeptCursorSessionsForTests(): Promise<void> {
   const entries = [...keptByOwner.values()];
   keptByOwner.clear();

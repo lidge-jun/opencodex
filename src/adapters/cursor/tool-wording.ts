@@ -12,8 +12,7 @@ export const CURSOR_TOOL_CALL_CONTINUATION = "Continue the task with that tool c
 
 /**
  * Cursor can defer the Codex client tools behind its own GetDynamicTools/CallDynamicTool pair, so a
- * code-mode turn may list `exec` without the model seeing it at the top level (#8132). Name the
- * deferred call path instead of asserting top-level reach.
+ * code-mode turn may list `exec` without the model seeing it at the top level.
  */
 export const CURSOR_DEFERRED_TOOL_FALLBACK = "If a tool this turn lists, including `exec`, is missing from your top-level tool list, Cursor has deferred it: "
   + `call \`CallDynamicTool\` with namespace \`${OCX_RESPONSES_TOOL_PROVIDER}\`, \`toolName\` set to that tool's name, and the tool's own arguments under \`arguments\`.`;

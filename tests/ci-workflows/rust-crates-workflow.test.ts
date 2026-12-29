@@ -330,7 +330,7 @@ describe("the workflow", () => {
   test("the parity job builds the host from its own checkout and lets nothing pass over a failure", () => {
     const job = workflow.jobs.parity! as Job & { "runs-on": string; "continue-on-error"?: unknown; permissions?: unknown; env?: unknown };
     expect(job.needs).toBe("changes");
-    expect(job.if).toBe("needs.changes.outputs.parity == 'true'");
+    expect(job.if).toBe("needs.changes.outputs.parity == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_parity != 'false')");
     // Both engines start here, so the job stays off the pool that keeps its homes and services.
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect([job["continue-on-error"], job.permissions, job.env]).toEqual([undefined, undefined, undefined]);
@@ -353,7 +353,7 @@ describe("the workflow", () => {
   test("the namespace suites run on a hosted machine only, here and in lane=all, and nothing passes over a failure", () => {
     type HostedJob = Job & { "runs-on": string; "continue-on-error"?: unknown; permissions?: unknown; env?: unknown };
     const [here, all] = [workflow, load("ci.yml")].map(({ jobs }) => jobs["netns-parity"] as HostedJob);
-    expect(here!.if).toBe("needs.changes.outputs.netns == 'true'");
+    expect(here!.if).toBe("needs.changes.outputs.netns == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_netns_parity != 'false')");
     expect((workflow.jobs.changes as unknown as { outputs: Record<string, string> }).outputs.netns).toBe("${{ steps.select.outputs.netns }}");
     // ocx-child needs Rust 1.95. ci.yml uses the stable toolchain in every job.
     expect([here!, all!].map(job => job.steps[2]!.with?.toolchain)).toEqual(["${{ env.RUST_VERSION }}", "stable"]);

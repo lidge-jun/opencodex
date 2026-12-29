@@ -14,16 +14,10 @@ export interface OcxApiKeyBudget {
 
 /** Lifecycle and consumption policy of a generated data-plane key, on top of its scope. */
 export interface OcxApiKeyPolicy {
-  /**
-   * Suspends the key without deleting it. A disabled key is refused at admission exactly like an
-   * unknown one, on every data-plane surface. Absent means enabled.
-   */
+  /** Suspends the key without deleting it. */
   disabled?: boolean;
   /** ISO 8601 instant from which the key is refused at admission. Absent means it never expires. */
   expiresAt?: string;
-  /**
-   * Consumption ceilings for this key. Absent or empty means unlimited. See
-   * `structure/api-key-policies.md` for how consumption is counted and enforced.
-   */
+  /** Consumption ceilings for this key. */
   budgets?: OcxApiKeyBudget[];
 }

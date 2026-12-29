@@ -113,7 +113,7 @@ restart result, which a `void` helper cannot provide.
 | N11 | helper spawn `args` recipe is unspecified for installed vs checkout `ocx` | `020` §4.2 |
 | N12 | `open -b` foregrounds the app; make it deliberate | `010` §4 |
 | N13 | `010` §3.1's reason union is extended by wp5 | `010` §3.1 |
-| N14 | `warnIfStaleCodexAppServersAfterStartupWrite` stays warn-only | `030` §5 |
+| N14 | Startup warns about stale Codex app-servers without restarting them | `030` §5 |
 | N15 | `layout.explicit` must equal the fixture table if anyone adds an entry | `030` §6 |
 
 ## Confirmed by live probe, not assumed

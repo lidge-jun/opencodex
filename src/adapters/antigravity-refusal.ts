@@ -38,16 +38,7 @@ const VERIFY_ACCOUNT_WORDS = [
   "verify your account",
 ] as const;
 
-/**
- * Classify an Antigravity (Cloud Code Assist) HTTP refusal.
- *
- * Only the observed 403 verification demand convicts: Google answers
- * `PERMISSION_DENIED` with "Please verify your account to continue using
- * Antigravity." when the account itself is blocked, while the stored OAuth
- * grant (and its refresh) stays valid. Anything else — rate limits, location
- * refusals, malformed or oversized bodies — is "other" and must never mark
- * the account.
- */
+/** Classify an Antigravity (Cloud Code Assist) HTTP refusal. */
 export function classifyAntigravityRefusal(status: number, bodyText: string): AntigravityRefusal {
   if (status !== 403) return { kind: "other" };
   if (Buffer.byteLength(bodyText, "utf8") > BOUNDED_BODY_MAX_BYTES)

@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep, toNamespacedPath } from "node:path";
 import { homedir } from "node:os";
+import { icaclsNamesPath } from "../lib/icacls-output.mjs";
 import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
 import { parseUpdateContract } from "./state-compatibility.mjs";
 import { PRE_CONTRACT_READS } from "./pre-contract-stores.mjs";
@@ -211,7 +212,7 @@ function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
     const result = spawnSync(executable("icacls.exe"), [targetPath, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     if (result.error || result.status !== 0) fail(`Windows ACL SID verification failed${statusDetail(result)}`, "EACL");
-    return String(result.stdout ?? "").includes(targetPath);
+    return icaclsNamesPath(String(result.stdout ?? ""), targetPath);
   };
   const removeSid = sid => {
     const remaining = aclDeadline - Date.now();

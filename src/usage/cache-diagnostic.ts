@@ -51,11 +51,7 @@ export interface CacheDiagnosticFinalFacts {
   accountLogLabel?: string;
   affinityMove?: string;
   affinityReason?: string;
-  /**
-   * The cache counter exactly as the upstream usage object carried it, read before any
-   * client-wire defaulting. Undefined means the upstream object had no cache counter at
-   * all, which keeps a measured zero distinct from an absent-then-defaulted zero.
-   */
+  /** The cache counter exactly as the upstream usage object carried it, read before any client-wire defaulting. */
   rawCacheCounterValue?: number;
   normalizedCacheValue?: number;
   cacheProvenance: CacheTelemetryProvenance;
@@ -305,9 +301,8 @@ export function observeInbound(
 }
 
 /**
- * Alias a later form of the same request body (for example after previous-response
- * expansion) to an existing draft, so the outbound observation at the adapter seam can
- * find it. The inbound fingerprint intentionally stays the literal pre-expansion body.
+ * Alias a later form of the same request body (for example after previous-response expansion) to an
+ * existing draft, so the outbound observation at the adapter seam can find it.
  */
 export function rebindCacheDiagnosticBodyAlias(body: unknown, draft: CacheDiagnosticDraft | undefined): void {
   if (!isCacheDiagnosticEnabled() || !draft) return;

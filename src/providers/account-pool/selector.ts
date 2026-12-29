@@ -1,9 +1,4 @@
-/**
- * Which account of one provider serves the next request.
- *
- * Pure: no I/O, no clock, no module state. The caller passes what it knows about each account and
- * keeps the result, so every provider with several accounts can share the same rules.
- */
+/** Which account of one provider serves the next request. */
 import type { UnifiedAccountQuota } from "../quota-unified/types";
 
 export const ACCOUNT_POOL_STRATEGIES = ["sticky-cache", "round-robin", "least-used", "pinned"] as const;

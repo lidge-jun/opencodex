@@ -139,10 +139,7 @@ function antigravityWindowsFromModels(body: Record<string, unknown> | null): Pro
   return [...customWindows, ...modelWindows];
 }
 
-/**
- * Parse Google Antigravity quota from `v1internal:retrieveUserQuotaSummary`.
- * Groups contain Gemini models and Claude/3P models, each with 5h and weekly limit buckets.
- */
+/** Parse Google Antigravity quota from `v1internal:retrieveUserQuotaSummary`. */
 function parseAntigravityQuotaSummary(body: Record<string, unknown> | null, knownFamiliesOnly = false): ProviderQuota | null {
   const groups = Array.isArray(body?.groups) ? (body.groups as unknown[]) : [];
   if (groups.length === 0) return null;
@@ -232,31 +229,21 @@ let antigravityOutboundDependencies: ProviderOutboundDependencies = {
   isCanonicalUrl: isCanonicalAntigravityQuotaUrl,
 };
 
-/** Test seam: inject resolver/pinned transport for provider and per-account probes. */
 export function setAntigravityAccountQuotaTransportForTests(dependencies: ProviderOutboundDependencies | null): void {
   antigravityOutboundDependencies = { ...dependencies, isCanonicalUrl: isCanonicalAntigravityQuotaUrl };
 }
 
 /**
- * Per-account Antigravity quota (#1082). Always probes Google's own Cloud Code Assist host
- * through the pinned provider-outbound transport: a configured `baseUrl` is a routing choice
- * for requests, not a second source of Google's accounting for a stored credential, and fixing
- * the destination keeps the `provider\0accountId` cache identity exact across config changes.
- * A redirect or non-2xx yields null (unavailable), never a partial row.
+ * Per-account Antigravity quota. Always probes Google's own Cloud Code Assist host through the pinned
+ * provider-outbound transport: a configured `baseUrl` is a routing choice for requests, not a second
+ * source of Google's accounting for a stored credential, and fixing the destination keeps the
+ * `provider\0accountId` cache identity exact across config changes.
  */
 type AntigravityQuotaProbeResult =
   | { kind: "available"; quota: ProviderQuota; source: "google-antigravity:retrieveUserQuotaSummary" | "google-antigravity:fetchAvailableModels" }
   | { kind: "unavailable"; failure: QuotaFailureCode; legacy: { kind: "null" } | { kind: "throw"; error: unknown } };
 
-/**
- * Every pinned-transport failure code, classified once.
- *
- * A conditional that named one code and sent the rest to `timeout` was correct only for as long
- * as the union held exactly the codes it was written against. When the transport learned to
- * report a coding it cannot undo, that answer was reported as a timeout, which is a different
- * operational story entirely. A total map makes a new code a compile error here rather than a
- * quiet misdiagnosis.
- */
+/** Every pinned-transport failure code, classified once. */
 const PINNED_QUOTA_FAILURES = {
   connect_timeout: "timeout",
   first_byte_timeout: "timeout",
@@ -280,12 +267,7 @@ function unavailableAntigravityQuota(failure: QuotaFailureCode): AntigravityQuot
   return { kind: "unavailable", failure, legacy: { kind: "null" } };
 }
 
-/**
- * Prefer a summary network-policy diagnosis over a vaguer fallback. A blocked
- * destination is an actionable local-network fact, while "upstream_error" tells
- * the operator to go look at Google. A successful models probe still clears
- * the first failure completely.
- */
+/** Prefer a summary network-policy diagnosis over a vaguer fallback. */
 function antigravityUnavailableFailure(
   summaryFailure: QuotaFailureCode | undefined,
   fallbackFailure: QuotaFailureCode,
@@ -363,12 +345,7 @@ export type AntigravitySummaryOnceResult =
 
 const SUMMARY_ERROR_BODY_MAX_BYTES = 8 * 1024;
 
-/**
- * Exactly one read-only `retrieveUserQuotaSummary` request under the CLI fingerprint, for the
- * per-account probe. Unlike {@link probeAntigravityUsageQuota} there is no 403 retry under the IDE
- * UA and no models fallback: the operator asked what Google answers this account, and the first
- * answer is that evidence. The caller owns the token; nothing here refreshes or stores it.
- */
+/** Exactly one read-only `retrieveUserQuotaSummary` request under the CLI fingerprint, for the per-account probe. */
 export async function fetchAntigravityQuotaSummaryOnce(
   accessToken: string,
   projectId: string,

@@ -1,13 +1,4 @@
-/**
- * Shared Command Code CLI v1 wire constants and client headers.
- *
- * Dependency-free so the native adapter (`src/adapters/command-code.ts`),
- * OAuth identity verification (`src/oauth/command-code.ts`), and quota probe
- * (`src/providers/quota/vendor-probes-key.ts`) stay on one endpoint and
- * version contract. Command Code migrated its CLI endpoints from `/alpha/*`
- * to `/v1/*` in CLI 1.95.0 and requires CLI >= 1.96.0 on the Go plan
- * (https://commandcode.ai/docs/plans/go#faq-api-v1-transition).
- */
+/** Shared Command Code CLI v1 wire constants and client headers. */
 
 export const COMMAND_CODE_BASE_URL = "https://api.commandcode.ai";
 export const COMMAND_CODE_GENERATE_PATH = "/v1/generate";

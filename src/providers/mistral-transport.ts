@@ -12,11 +12,7 @@ import type { OcxProviderTransport } from "./xai-transport";
 const MAX_IDENTITIES = 128;
 /** Queued waiters per credential+model identity; one hot identity never refuses another. */
 const MAX_WAITERS_PER_IDENTITY = 128;
-/**
- * Process-wide waiter bound. Model strings come from clients, so identities are not bounded by
- * configuration; this keeps memory and pending requests finite. It is a multiple of the
- * per-identity cap, so no single identity can fill it alone.
- */
+/** Process-wide waiter bound. */
 const MAX_WAITERS_TOTAL = 4 * MAX_WAITERS_PER_IDENTITY;
 const DEFAULT_MAX_WAIT_MS = 60_000; // Existing retry wait budget, not an inferred rate window.
 const MINUTE_MS = 60 * 1000; // Unit named by the observed headers, never an account quota.
@@ -71,12 +67,9 @@ export class MistralBudgetPacer {
   private readonly recoveries = new Map<string, RecoveryState>();
   /** Latest live deadline evicted at capacity; unknown identities wait it out instead of sending early. */
   private evictedUntil = 0;
-  /**
-   * Parked waiters keyed by identity. A request counts only once it is about to wait, so a held
-   * credential or model fills only its own queue and a request that can send now is never answered
-   * queue_full (HTTP 429). The map holds identities with live waiters only; the total is capped by
-   * MAX_WAITERS_TOTAL.
-   */
+  // Parked waiters keyed by identity. A request counts only once it is about to wait, so a held
+  // credential or model fills only its own queue and a request that can send now is never answered
+  // queue_full (HTTP 429).
   private readonly waiting = new Map<string, number>();
   private waitingTotal = 0;
 

@@ -40,13 +40,7 @@ function boundedDescription(text: string): string {
   return text.slice(0, end) + REDUCED_EXEC_DESCRIPTION_MARKER;
 }
 
-/**
- * Automatic tool choice over the bridge's tool cap. A Codex code-mode catalog (one bare freeform `exec` whose
- * description advertises the nested `ALL_TOOLS` discovery API, and no bare shell bridge) reaches its helpers as
- * `tools.<name>(...)` inside exec, so only exec and its `wait` companion are staged. Such a catalog used to
- * fail the whole turn; any other oversized automatic catalog still fails, with an actionable message.
- * Explicit selections (a named tool, allowed tools, "none") keep the bridge's own semantics and cap.
- */
+/** Automatic tool choice over the bridge's tool cap. */
 function boundedCatalog(parsed: OcxParsedRequest): { request: OcxParsedRequest; declared?: number } {
   const tools = parsed.context.tools;
   const choice = parsed.options.toolChoice;

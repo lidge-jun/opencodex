@@ -55,10 +55,8 @@ const CHAT_PASSTHROUGH_FIELDS = [
 ] as const;
 
 /**
- * Build a provider request from an inbound Chat Completions body without translating it
- * through the Responses contract. This is deliberately a whitelist: Chat-only caller
- * fields retain their exact wire representation, while provider capability gates remain
- * centralized beside the ordinary openai-chat adapter.
+ * Build a provider request from an inbound Chat Completions body without translating it through the
+ * Responses contract.
  */
 export function buildOpenAIChatPassthroughRequest(
   provider: OcxProviderConfig,
@@ -75,22 +73,14 @@ export function buildOpenAIChatPassthroughRequest(
   clientPrincipalId?: string,
 ): AdapterRequest {
   const { url, headers, hasCredential } = openAIChatTransport(provider, { replayScope, incomingHeaders, clientPrincipalId });
-  // A chat-only model gets no tool fields; a choice that obliges a tool call is refused (#9556).
+  // A chat-only model gets no tool fields; a choice that obliges a tool call is refused.
   const chatOnly = chatToolCallingDisabled(provider, modelId);
   if (chatOnly && rawChatToolChoiceRequiresTool(rawBody.tool_choice)) throw new Error(chatOnlyToolChoiceRefusal(modelId));
   const callerTools = !chatOnly && Array.isArray(rawBody.tools) && rawBody.tools.length > 0;
 
   const body: Record<string, unknown> = {
     model: provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId,
-    // The caller's messages retain their wire shape. An operator who
-    // recorded that this destination rejects the `developer` role gets that role converted in
-    // place. Verbatim was not neutral there — it sent the role anyway and the turn failed
-    // upstream with a 400 before the model saw it. An unrecorded destination is still verbatim,
-    // and the conversion changes the role of those messages and nothing else, so the position
-    // of every message and every other field survive unchanged. Missing thinking history is
-    // repaired below using the same preserve policy as the translated Chat builder.
-    // The explicit single-system policy can then merge instruction slots, and the per-request
-    // image cap and image-detail policy apply as they do to translated Chat.
+    // The caller's messages retain their wire shape.
     messages: prepareChatImages(singleLeadingSystemMessages(applyExplicitChatDeveloperRole(
       frameAgentRouterMessages(provider.baseUrl, rawBody.messages),
       provider,
@@ -161,15 +151,10 @@ export function buildOpenAIChatPassthroughRequest(
     delete body.presence_penalty;
     delete body.frequency_penalty;
   }
-  // Exact match, unlike the gates above: `noStructuredOutputModels` is documented as
-  // "only an exact requested-model match omits the field" (#1424), and the Responses
-  // ingress enforces exactly that. A prefix match here would strip response_format from
-  // `<listed>:<tag>` siblings the operator never opted out, silently returning prose.
+  // Exact match, unlike the gates above: `noStructuredOutputModels` is documented as "only an exact
+  // requested-model match omits the field", and the Responses ingress enforces exactly that.
   if (provider.noStructuredOutputModels?.includes(modelId)) delete body.response_format;
-  // Narrower neighbour: the model takes `json_object` but rejects `json_schema`. Downgrade
-  // rather than drop, so a caller that asked for JSON still gets JSON. The type check also
-  // makes the kill switch above win without an else — after its `delete` there is no type
-  // left to match.
+  // Narrower neighbour: the model takes `json_object` but rejects `json_schema`.
   const passthroughFormat = body.response_format;
   if (provider.noJsonSchemaModels?.includes(modelId)
       && typeof passthroughFormat === "object" && passthroughFormat !== null
@@ -193,9 +178,8 @@ export function buildOpenAIChatPassthroughRequest(
     body.prompt_cache_key = rawBody.prompt_cache_key;
   }
   if (hasTools) {
-    // Same three provider states as the translated path, and the same defect in the unset one:
-    // a caller's explicit false was dropped here too (#5211). The native route reads the bit off
-    // the raw request rather than the parsed options, since nothing projects this body.
+    // Same three provider states as the translated path, and the same defect in the unset one: a caller's
+    // explicit false was dropped here too.
     const requested = typeof rawBody.parallel_tool_calls === "boolean" ? rawBody.parallel_tool_calls : undefined;
     const parallelToolCalls = chatParallelToolCallsWireValue(provider, requested);
     if (parallelToolCalls !== undefined) body.parallel_tool_calls = parallelToolCalls;

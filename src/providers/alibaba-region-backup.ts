@@ -32,29 +32,7 @@ const DEFAULT_IO: AlibabaBackupIO = {
 
 export class AlibabaBackupIntegrityError extends Error {}
 
-/**
- * Immutable pre-migration snapshot of `config.json`.
- *
- * Written to a temp file first and published by `link`, which fails with EEXIST
- * rather than replacing. Exclusive *creation* alone is not enough: a crash
- * mid-copy can leave a truncated destination that the next run would accept as a
- * valid rollback point. Copy-verify-link means a published snapshot is always a
- * complete one.
- *
- * An existing snapshot is NOT required to equal the current config. Demanding
- * that has a false positive that would brick a working install: a run that
- * created the snapshot and then aborted for an unrelated reason leaves a
- * perfectly valid snapshot, the user then edits `config.json` legitimately, and
- * every subsequent start would throw out of `startServer` and refuse to boot. A
- * safety net must never become the thing that stops the product.
- *
- * So an existing snapshot is reused as-is — it is the earliest one, which is
- * exactly what a rollback point should be. Integrity is carried by publication.
- *
- * Deliberately not built on `backupConfigBeforeOpenAiTierMigration`: that
- * function's stale/rollback classification exists for a repeatable migration and
- * would be wrong here.
- */
+/** Immutable pre-migration snapshot of `config.json`. */
 export function backupConfigBeforeAlibabaRegionMigration(
   configPath = getConfigPath(),
   io: AlibabaBackupIO = DEFAULT_IO,

@@ -1,9 +1,8 @@
 /**
- * Shared scoped child-process environment and egress helper for ACP adapters.
- *
- * Starts from `baseScopedEnv()`, scrubs unrelated provider/host credentials, forces `NO_COLOR=1`
- * and workspace-local temp directories, pins profile-isolation variables last so extra env cannot
- * hijack profile boundaries, and applies provider `proxy`/`noProxy` egress + CA trust stores.
+ * Shared scoped child-process environment and egress helper for ACP adapters. Starts from
+ * `baseScopedEnv()`, scrubs unrelated provider/host credentials, forces `NO_COLOR=1` and
+ * workspace-local temp directories, pins profile-isolation variables last so extra env cannot hijack
+ * profile boundaries, and applies provider `proxy`/`noProxy` egress + CA trust stores.
  */
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -169,10 +168,7 @@ export interface AcpNetworkEgressOptions {
   caProbe?: AcpCaProbe;
 }
 
-/**
- * Apply CA trust-store variables and validated provider `proxy`/`noProxy` egress rules to a
- * scoped ACP environment. Throws {@link InvalidProviderEgressError} on malformed proxy config.
- */
+/** Apply CA trust-store variables and validated provider `proxy`/`noProxy` egress rules to a scoped ACP environment. */
 export function applyAcpNetworkEgress(
   baseEnv: Record<string, string>,
   options: AcpNetworkEgressOptions,

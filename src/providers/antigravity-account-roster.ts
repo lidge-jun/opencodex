@@ -3,21 +3,10 @@ import { credentialGeneration, getAccountCredentialWithStatus } from "../oauth/s
 import { ANTIGRAVITY_MODEL_ALIASES, canonicalAntigravityUsageModel, type AntigravityAvailableModel } from "./antigravity-models";
 
 /**
- * Per-account Antigravity model rosters, taken from each account's own live
- * `:fetchAvailableModels` discovery.
- *
- * Google gates models per account, not per client. Measured 2026-10-14: one account lists
- * `claude-sonnet-4-6` / `claude-opus-4-6-thinking` and answers 404 "Requested entity was not
- * found" for every `claude-{opus,sonnet}-5-5-*` id, while other accounts list only the 5.5
- * families. Gemini 4 Argon is likewise Ultra / Enterprise only. Google documents Claude 5.5 as
- * needing a directly billed, non-trial Pro or Ultra plan and rolls it out gradually, so the static
- * lineup is a superset and only discovery says what one account can actually call.
- *
- * Refreshing discovery exposes the union of usable accounts' discovered rows. This store keeps
- * each account's own last roster and credential generation so
- * that account selection can prefer an account that lists the requested model, instead of
- * landing a 5.5 request on a 4.6-only account. Absence of a roster is "unknown", never "no":
- * an account that was never active during discovery stays fully usable.
+ * Per-account Antigravity model rosters, taken from each account's own live `:fetchAvailableModels`
+ * discovery. This store keeps each account's own last roster and credential generation so that
+ * account selection can prefer an account that lists the requested model, instead of landing a 5.5
+ * request on a 4.6-only account.
  */
 
 /** A roster older than this is treated as unknown; entitlements change with plan and rollout. */
@@ -145,9 +134,8 @@ export function antigravityAccountRosterModelIds(
 }
 
 /**
- * Whether one account's roster lists `modelId`: `true` / `false` from its last discovery,
- * `undefined` when that account has no fresh roster. A picker id, one of its tier wire ids, or a
- * compatibility alias of either all count as listed.
+ * Whether one account's roster lists `modelId`: `true` / `false` from its last discovery, `undefined`
+ * when that account has no fresh roster.
  */
 export function antigravityAccountSupportsModel(
   providerName: string,

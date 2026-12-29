@@ -107,9 +107,10 @@ export function setUpKillTests(removeHome: (path: string) => Promise<void>): voi
   beforeAll(() => {
     if (!hasPrevious) return;
     previousTemp = mkdtempSync(join(tmpdir(), "ocp1-previous-"));
-    const archive = spawnSync("git", ["archive", PREVIOUS, "src", "bin", "package.json", "tsconfig.json"], { cwd: repoRoot(), maxBuffer: 1 << 30 });
-    expect(archive.status).toBe(0);
-    expect(spawnSync("tar", ["-x", "-C", previousTemp], { input: archive.stdout }).status).toBe(0);
+    const archive = spawnSync("git", ["archive", "--format=tar", PREVIOUS, "src", "bin", "package.json", "tsconfig.json"], { cwd: repoRoot(), maxBuffer: 1 << 30 });
+    expect(archive.status, archive.error?.message || archive.stderr?.toString().trim()).toBe(0);
+    const unpacked = Bun.spawnSync(["tar", "-xf", "-"], { cwd: previousTemp, stdin: archive.stdout, stdout: "ignore", stderr: "pipe" });
+    expect(unpacked.exitCode, unpacked.stderr.toString().trim()).toBe(0);
     symlinkSync(join(repoRoot(), "node_modules"), join(previousTemp, "node_modules"), "junction");
     previousRoot = previousTemp;
   });

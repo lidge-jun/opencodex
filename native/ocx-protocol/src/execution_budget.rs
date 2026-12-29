@@ -247,11 +247,6 @@ impl ExecutionBudget {
         self.ambiguous_claimed > 0
     }
 
-    /// Remaining base allowance, capped by `cap` and never floored to 1.
-    pub fn remaining_base_sends(&self, cap: u32) -> u32 {
-        cap.min(self.policy.base_send_allowance.saturating_sub(self.spent))
-    }
-
     /// Reserve one physical send up front (the reservation IS the charge).
     pub fn reserve(
         &mut self,

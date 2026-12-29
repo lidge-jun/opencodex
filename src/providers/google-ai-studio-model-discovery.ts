@@ -16,14 +16,7 @@ function positiveSafeInteger(value: unknown): number | undefined {
     : undefined;
 }
 
-/**
- * Extracts and normalizes supported model items from a Google AI Studio
- * /v1beta/models response payload.
- *
- * Validates the native models[] envelope, strips the 'models/' prefix, filters
- * to rows supporting 'generateContent', maps input/output token limits, and
- * resiliently skips toxic or malformed individual rows.
- */
+/** Extracts and normalizes supported model items from a Google AI Studio /v1beta/models response payload. */
 export function extractGoogleAiStudioModelItems(
   value: unknown,
   maxModels: number,

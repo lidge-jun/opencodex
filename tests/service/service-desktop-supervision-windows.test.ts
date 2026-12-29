@@ -165,6 +165,15 @@ test("one inspection shares a 6 s budget: slow successful reads pass, an exhaust
   const exhausted = fixture(); exhausted.state.readCostMs = 5_900;
   expect(inspectDesktopSupervision(exhausted.deps)).toEqual({ kind: "unknown", reason: "probe-timeout", desktopSeen: true });
   expect(exhausted.state.reads).toBe(1);
+
+  // Installer admission spent 1.2 s on ownership before the two snapshots.
+  const admission = fixture();
+  admission.state.clock = 1_200;
+  admission.state.readCostMs = 2_900;
+  expect(inspectDesktopSupervision({ ...admission.deps, deadlineAt: 7_000 })).toEqual(DESKTOP);
+  expect(admission.state.timeouts).toEqual([3_000, 2_900]);
+  expect(inspectDesktopSupervision({ ...admission.deps, deadlineAt: 7_000 })).toMatchObject({ kind: "unknown", reason: "probe-timeout" });
+  expect(admission.state.reads).toBe(2);
 });
 
 test("the default reader uses a trusted system directory, disables autoloading and sanitizes its environment", () => {

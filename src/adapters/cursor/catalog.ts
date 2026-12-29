@@ -5,22 +5,7 @@ import {
 } from "./claude-id";
 import { createHash } from "node:crypto";
 
-/**
- * Cursor umbrella catalog — the single source of truth for cursor model
- * identities (devlog 260828_cursor_umbrella_catalog).
- *
- * Design (003_design.md, audited): one capability record per BASE model.
- * Thinking / fast / thinking-fast are DIMENSIONS of the base, each with its
- * own effort ladder and wire order, because the live wire really does differ
- * per variant (claude-opus-5-fast stops at high while its thinking-fast runs
- * to max). The umbrella picker row defaults to the thinking variant when one
- * exists; every legacy variant id keeps resolving through the alias grammar.
- *
- * Max Mode is evidence-gated and separate from context-window size: prior
- * live probes (devlog 260822_senpi_cursor_transfer/210+310) found maxMode
- * only on specific variants, so `maxModeVerified` marks bases with proven
- * support (kimi-k3, user-verified) and live `maxModeModels` extends it.
- */
+/** Cursor umbrella catalog — the single source of truth for cursor model identities. */
 
 export type CursorVariantKind = "regular" | "thinking" | "fast" | "thinkingFast";
 
@@ -39,11 +24,7 @@ export interface CursorCapability {
   readonly variants: Partial<Record<CursorVariantKind, CursorVariantSpec>>;
   /** Which variant the umbrella picker row selects (thinking merges into the base). */
   readonly defaultVariant: CursorVariantKind;
-  /**
-   * Human picker label, in Cursor's own spelling. Codex would otherwise show the raw
-   * routed slug (`cursor/kimi-k3`), because `routedDisplayName` passes it through
-   * unchanged for every provider (codex/catalog/sync.ts).
-   */
+  /** Human picker label, in Cursor's own spelling. */
   readonly displayName: string;
   /** Context-window metadata (display/routing only — never implies maxMode). */
   readonly window: number;
@@ -69,10 +50,9 @@ const T = "thinking-then-effort" as const;
 const E = "effort-then-thinking" as const;
 
 /**
- * One entry per base model. Ladders mirror the live GetUsableModels roster the
- * retired effort-map recorded (260813-260825 captures); windows follow the
- * per-family table verified against senpi's AvailableModels capture
- * (001_reference_analysis.md).
+ * One entry per base model. Ladders mirror the live GetUsableModels roster the retired effort-map
+ * recorded (260813-260825 captures); windows follow the per-family table verified against senpi's
+ * AvailableModels capture (001_reference_analysis.md).
  */
 export const CURSOR_CAPABILITIES: Record<string, CursorCapability> = {
   "claude-4.5-opus": {
@@ -195,8 +175,8 @@ export const CURSOR_CAPABILITIES: Record<string, CursorCapability> = {
     window: CONTEXT_1M,
     defaultVariant: "thinking",
     variants: {
-      // Regular stays quarantined (devlog 260826: dead-model quarantine) while
-      // the thinking/fast siblings remain live — quarantine is per-variant.
+      // Regular stays quarantined while the thinking/fast siblings remain live — quarantine is
+      // per-variant.
       regular: { levels: FULL, quarantined: true },
       thinking: { levels: FULL, order: T },
       fast: { levels: ["low", "medium", "high"] },
@@ -281,9 +261,7 @@ export const CURSOR_CAPABILITIES: Record<string, CursorCapability> = {
   },
   // 261126 preemptive cold-start fallback: Cursor's models page lists Gemini 4 Neon with model ID
   // gemini-4-neon (cursor.com/docs/models/gemini-4-neon). cursorUmbrellaRows() exposes this row in
-  // CURSOR_STATIC_MODELS before live discovery confirms the account serves it. Cursor publishes no
-  // effort section for Neon, so the ladder is Google's (low..xhigh) and no default is claimed. The
-  // window is Cursor's published 1M maximum, the same value the Hydrogen row uses for that pair.
+  // CURSOR_STATIC_MODELS before live discovery confirms the account serves it.
   "gemini-4-neon": {
     displayName: "Gemini 4 Neon",
     window: CONTEXT_GEMINI,
@@ -332,7 +310,7 @@ export const CURSOR_CAPABILITIES: Record<string, CursorCapability> = {
       fast: { levels: ["low", "medium", "high", "xhigh"] },
     },
   },
-  // Live Cursor ids and xAI's 500k window: devlog/_fin/260923_grok47_parity/010_probe-evidence.md.
+  // Live Cursor ids and xAI's 500k window:md.
   "grok-4.7": {
     displayName: "Cursor Grok 4.7",
     window: CONTEXT_500K,
@@ -444,10 +422,9 @@ export interface ParsedCursorVariantId {
 }
 
 function stripLevelSuffix(id: string): { stem: string; level?: string } {
-  // Prefer the parse whose stem is a KNOWN capability, and among known stems
-  // the most specific (longest) one: "gpt-5.5-extra-high" must parse as
-  // gpt-5.5-extra + high (its real single-rung wire id), not gpt-5.5 +
-  // extra-high (A-gate blocker 2 family).
+  // Prefer the parse whose stem is a KNOWN capability, and among known stems the most specific (longest)
+  // one: "gpt-5.5-extra-high" must parse as gpt-5.5-extra + high (its real single-rung wire id), not
+  // gpt-5.5 + extra-high (A-gate blocker 2 family).
   let fallback: { stem: string; level?: string } | undefined;
   let best: { stem: string; level?: string } | undefined;
   for (const token of LEVEL_TOKENS) {
@@ -461,17 +438,10 @@ function stripLevelSuffix(id: string): { stem: string; level?: string } {
   return best ?? fallback ?? { stem: id };
 }
 
-/**
- * Parse any cursor-facing id (picker slug tail, legacy variant id, or wire id)
- * into its base + dimensions. Precedence is exact-identity-first so ids like
- * `gpt-5.1-codex-max` and `gpt-5.5-extra` — whose tails collide with effort
- * tokens — never mis-parse (A-gate round-1 blocker 2).
- */
-/**
- * Real wire ids that merely END in "-1m" — they are distinct catalog rows the
- * wire serves verbatim, never the synthetic ultra marker (A-gate blocker 2:
- * a real legacy wire identity must not parse as `<base>-1m`).
- */
+/** Parse any cursor-facing id (picker slug tail, legacy variant id, or wire id) into its base + dimensions. */
+// Real wire ids that merely END in "-1m" — they are distinct catalog rows the wire serves verbatim, never
+// the synthetic ultra marker (A-gate blocker 2: a real legacy wire identity must not parse as
+// `<base>-1m`).
 const REAL_1M_WIRE_IDS: ReadonlySet<string> = new Set(["claude-4-sonnet-1m"]);
 
 function normalizeCursorClaudeVariantOrFlat(raw: string): NormalizedCursorClaudeId | undefined {
@@ -562,15 +532,7 @@ function defaultKindFor(baseId: string): CursorVariantKind {
   return CURSOR_CAPABILITIES[baseId]?.defaultVariant ?? "regular";
 }
 
-/**
- * Promote a variant to its fast sibling when the base declares one, else leave it alone.
- *
- * Thinking must map to thinkingFast rather than to the plain fast variant: the umbrella row
- * for a Claude base routes THINKING, and its regular-fast sibling is a different product
- * with a shorter ladder (claude-opus-5-fast stops at high) whose regular family is
- * quarantined. A base with no fast dimension keeps its kind, so Fast degrades to today's
- * behavior instead of erroring.
- */
+/** Promote a variant to its fast sibling when the base declares one, else leave it alone. */
 export function upgradeToFast(baseId: string, kind: CursorVariantKind): CursorVariantKind {
   const variants = CURSOR_CAPABILITIES[baseId]?.variants;
   if (!variants) return kind;
@@ -588,18 +550,7 @@ export function cursorFastCapableBases(): string[] {
     .map(([baseId]) => baseId);
 }
 
-/**
- * The id to LIST for a base when the global fast switch is on, for clients that have no
- * Fast toggle of their own. Undefined when the base has no fast dimension, so a caller
- * cannot advertise an id that would not route.
- *
- * Composed from the base's defaultVariant rather than a bare `-fast` suffix. Measured: for a
- * thinking-default base, `claude-opus-5-fast` parses back as the REGULAR-fast sibling and
- * resolves to `claude-opus-5-high-fast` — a shorter ladder, in the quarantined regular
- * family, and a different wire from what the Codex toggle sends. The mirror case is equally
- * wrong: grok has no thinkingFast spec, so `grok-4.6-thinking-fast` would fall back to the
- * regular spec and emit a bare `grok-4.6` with no effort and no fast marker at all.
- */
+/** The id to LIST for a base when the global fast switch is on, for clients that have no Fast toggle of their own. */
 export function cursorFastIdFor(baseId: string): string | undefined {
   const capability = CURSOR_CAPABILITIES[baseId];
   if (!capability) return undefined;
@@ -658,11 +609,9 @@ export interface CursorResolvedSelection {
 
 type CursorLiveClaudeWireIdentity = Pick<NormalizedCursorClaudeId, "sourceBaseId" | "spelling">;
 
-/**
- * Compose a variant's flattened wire id, reproducing the legacy effort-map
- * order rules exactly (thinking-then-effort / effort-then-thinking / bare;
- * fast marker terminal; wrong order is ERROR_BAD_MODEL_NAME on the wire).
- */
+// Compose a variant's flattened wire id, reproducing the legacy effort-map order rules exactly
+// (thinking-then-effort / effort-then-thinking / bare; fast marker terminal; wrong order is
+// ERROR_BAD_MODEL_NAME on the wire).
 function composeWireId(
   baseId: string,
   kind: CursorVariantKind,
@@ -692,14 +641,7 @@ function composeWireId(
   return fast ? `${baseId}-${effort}-fast` : `${baseId}-${effort}`;
 }
 
-/**
- * Resolve any picked cursor id + Codex reasoning effort to the wire identity.
- * Legacy slugs (thinking/fast/-1m variants) keep resolving forever — picker
- * rows shrink, routability does not (alias-retention contract, 003).
- *
- * `liveMaxModeIds` optionally extends the static maxMode evidence with the
- * bases the live GetUsableModels roster flags (union semantics).
- */
+/** Resolve any picked cursor id + Codex reasoning effort to the wire identity. */
 export function resolveCursorSelection(
   pickedId: string,
   reasoning: string | undefined,
@@ -741,12 +683,7 @@ export function resolveCursorSelection(
   return { wireId, canonicalId, maxMode: ultraRequested && maxModeArmed, known: true };
 }
 
-/**
- * Live Max-Mode evidence (GetUsableModels maxModeModels). Provider discovery
- * records the BASES the live roster flags; the resolver unions this with the
- * static `maxModeVerified` gate so ultra generalizes automatically as evidence
- * arrives — never from window size (devlog 260828 blocker-4 fold).
- */
+/** Live Max-Mode evidence (GetUsableModels maxModeModels). */
 let liveCursorMaxModeBases: ReadonlySet<string> = new Set();
 let liveCursorClaudeWireIdentities: ReadonlyMap<string, CursorLiveClaudeWireIdentity> = new Map();
 const liveCursorMaxModeBasesByScope = new Map<string, ReadonlySet<string>>();
@@ -829,10 +766,8 @@ export interface CursorUmbrellaRow {
 }
 
 /**
- * Grok Fast keeps the parameterized wire shape (base id + effort/fast
- * parameters) rather than a flattened -fast id — current Cursor clients send
- * it that way and the flat form is rejected. Returns undefined for every
- * other id.
+ * Grok Fast keeps the parameterized wire shape (base id + effort/fast parameters) rather than a
+ * flattened -fast id — current Cursor clients send it that way and the flat form is rejected.
  */
 export function cursorGrokFastSelection(
   pickedId: string,
@@ -845,8 +780,7 @@ export function cursorGrokFastSelection(
   const kind = fast === true ? upgradeToFast(parsed.baseId, parsed.kind) : parsed.kind;
   if (!parsed.known || kind !== "fast") return undefined;
   const capability = CURSOR_CAPABILITIES[parsed.baseId];
-  // 4.7 has no cursor- prefix and uses a flattened effort-fast id instead:
-  // devlog/_fin/260923_grok47_parity/010_probe-evidence.md.
+  // 4.7 has no cursor- prefix and uses a flattened effort-fast id instead:md.
   if (capability?.wirePrefix !== "cursor-") return undefined;
   const spec = capability.variants.fast;
   if (!spec) return undefined;
@@ -855,11 +789,7 @@ export function cursorGrokFastSelection(
   return { wireBaseId: parsed.baseId, effort };
 }
 
-/**
- * The umbrella picker rows: one per base whose default variant is selectable.
- * Thinking merges into the base row; fast/thinking-fast/legacy slugs stay
- * routable as aliases but add no rows. Router ids stay in discovery.
- */
+/** The umbrella picker rows: one per base whose default variant is selectable. */
 export function cursorUmbrellaRows(): CursorUmbrellaRow[] {
   const rows: CursorUmbrellaRow[] = [];
   for (const [baseId, capability] of Object.entries(CURSOR_CAPABILITIES)) {

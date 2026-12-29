@@ -3,45 +3,7 @@ import { THOUGHT_SIGNATURE_BYPASS } from "./google-antigravity-replay";
 import type { AntigravitySessionAnchor } from "./google-antigravity-wire";
 import { isGoogleThinkingConfigErrorText, isGoogleToolSchemaErrorText } from "./google-wire-compiler";
 
-/**
- * Content-free structural projection of a compiled Google-family wire request (#5008).
- *
- * Why this exists. The report behind #5008 is an intermittent HTTP 400 on the FIRST upstream
- * send of a long, tool-heavy Antigravity session: "Please ensure that function call turn comes
- * immediately after a user turn or after a function response turn." The reporter's own static
- * matrix (A-F on the issue) exercised every adjacency hazard the translator can produce and all
- * of them returned 200, so the failing wire cannot be reconstructed from the repro shapes. What
- * is missing is a description of the request that actually failed, and the only description a
- * user can attach to a public bug report is one that carries no conversation in it.
- *
- * This module is that description. It reads the request object AFTER compileGoogleWireBody and
- * after Antigravity replay/signature adjustment — the exact object the envelope carries — and
- * returns counts, positions, kinds and booleans.
- *
- * What it never retains, by construction rather than by redaction: prompt or system text, tool
- * arguments, tool results, tool or function names, original or wire tool-call ids, thought
- * signature text or any hash of it, inline file bytes, project or account identifiers, the
- * request id, the Cloud Code Assist session id, the Codex thread or session ids, and the first
- * user message. Tool-call identity survives only as a request-internal ordinal assigned in
- * first-appearance order, which is enough to show pairing structure and is meaningless outside
- * the single request that produced it.
- *
- * Totals are computed over the whole request; per-turn detail is cut at
- * GOOGLE_WIRE_SHAPE_TURN_CEILING and the summary is marked truncated. A 440-message session
- * therefore still reports its true turn and call counts.
- *
- * This is a projection, not a validator. It does not decide whether a request is acceptable to
- * the upstream, and nothing in the request path consults its output.
- *
- * What it costs. With provider debug off the projection never runs: the call site passes a
- * builder to debugProviderDiagnosticLazy, which returns before invoking it. With provider debug
- * ON it runs synchronously on the dispatch path, before the request is sent, and it walks every
- * turn, every part and every call id, then serializes, redacts and writes one line. The cost is
- * linear in history length, which is largest for exactly the long sessions this exists to
- * describe. That is the price of observing the real outbound body rather than a reconstruction,
- * and an operator who turns provider debug on for a 440-message session is paying it on every
- * turn.
- */
+/** Content-free structural projection of a compiled Google-family wire request. */
 
 /** Per-turn detail beyond this many turns is dropped; totals are unaffected. */
 export const GOOGLE_WIRE_SHAPE_TURN_CEILING = 64;
@@ -55,12 +17,6 @@ const UPSTREAM_ERROR_SCAN_LIMIT = 2048;
 /**
  * Serialized ceiling for one summary, held at half the debug buffer's per-line cap so the event
  * prefix and any redaction copy still fit under it.
- *
- * The item ceilings above are not sufficient on their own: 64 retained turns carrying 16 ordinals
- * each serialize past the buffer's limit, and the buffer truncates at a byte boundary. That
- * leaves a consumer with JSON it cannot parse whose retained prefix still says truncated is
- * false — a cut that hides itself. Trimming here instead keeps the line parseable and keeps the
- * flag honest.
  */
 export const GOOGLE_WIRE_SHAPE_MAX_SERIALIZED_BYTES = Math.floor(MAX_DEBUG_LINE_BYTES / 2);
 
@@ -74,20 +30,7 @@ export type GoogleWirePartKind =
   | "inlineData"
   | "other";
 
-/**
- * Ordering classes transcribed from the upstream error text, not inferred from it.
- *
- * The message names one relationship — a function-call turn must follow a user turn or a
- * function-response turn — so call-turn-opens-request and call-turn-after-model-turn are the two
- * ways a well-formed request can contradict it, call-turn-after-unknown-turn covers a predecessor
- * that is neither, and response-turn-without-call-turn is its converse.
- * request-ends-with-model-turn is a different upstream 400 that messagesToGeminiFormat already
- * guards with its "(continue)" nudge; it is projected so a defeated guard is visible rather than
- * silent.
- *
- * A flag is not a verdict. The reporter's case A produces call-turn-after-model-turn and
- * returned 200, which is itself worth being able to observe in a real failing request.
- */
+/** Ordering classes transcribed from the upstream error text, not inferred from it. */
 export type GoogleWireOrderingViolation =
   | "call-turn-opens-request"
   | "call-turn-after-model-turn"
@@ -153,7 +96,6 @@ export type GoogleWireShapeSummary = {
   callsWithoutId: number;
   /** Function responses that carried no id at all. */
   responsesWithoutId: number;
-  /** Call ordinals no response answers. */
   unansweredCalls: number;
   /** Response ordinals no call introduced. */
   unmatchedResponses: number;
@@ -170,15 +112,9 @@ export type GoogleWireShapeSummary = {
     sentinelCalls: number;
     /** Signed at translation time, from client history or the durable replay store. */
     historySignedCalls: number;
-    /**
-     * The remainder the Antigravity session cache supplied, clamped at zero. The cache never
-     * overwrites an existing signature, so the three counts partition the signed calls.
-     */
+    /** The remainder the Antigravity session cache supplied, clamped at zero. */
     sessionCacheSignedCalls: number;
-    /**
-     * A durable replay scope was attached. Whether it was COMPLETE enough to key a lookup is
-     * decided inside lookupReplayThoughtSignature and is deliberately not claimed here.
-     */
+    /** A durable replay scope was attached. */
     replayScopeBound: boolean;
   };
   orderingViolations: number;
@@ -206,10 +142,7 @@ function partKind(part: Record<string, unknown>): GoogleWirePartKind {
   return "other";
 }
 
-/**
- * A function call or response id, read only to be replaced by an ordinal. The value never
- * leaves this function.
- */
+/** A function call or response id, read only to be replaced by an ordinal. */
 function callIdOf(call: Record<string, unknown>): string | undefined {
   const id = call.id;
   return typeof id === "string" && id.length > 0 ? id : undefined;
@@ -251,13 +184,7 @@ interface TurnFacts {
   hasFunctionResponse: boolean;
 }
 
-/**
- * The first ordering class this turn contradicts, judged against the turn before it.
- *
- * "Function response turn" is read as a user turn carrying at least one functionResponse, which
- * is the shape messagesToGeminiFormat emits for a tool-result batch. A plain user turn satisfies
- * the rule on its own, so a call turn after either one is unflagged.
- */
+/** The first ordering class this turn contradicts, judged against the turn before it. */
 function violationFor(turn: TurnFacts, previous: TurnFacts | undefined, isLast: boolean): GoogleWireOrderingViolation | undefined {
   if (turn.role === "model" && turn.hasFunctionCall) {
     if (!previous) return "call-turn-opens-request";
@@ -277,12 +204,7 @@ function serializedBytes(summary: GoogleWireShapeSummary): number {
   return new TextEncoder().encode(JSON.stringify(summary)).length;
 }
 
-/**
- * Drop per-turn detail from the tail until the summary serializes under its byte budget.
- *
- * Trimming from the tail rather than the head is deliberate: the opening turns of a request are
- * where a first-send ordering violation lives, and they are what a reader needs most.
- */
+/** Drop per-turn detail from the tail until the summary serializes under its byte budget. */
 function fitToSerializedBudget(summary: GoogleWireShapeSummary): GoogleWireShapeSummary {
   if (serializedBytes(summary) <= GOOGLE_WIRE_SHAPE_MAX_SERIALIZED_BYTES) return summary;
   let kept = summary.turnShapes.length;
@@ -294,12 +216,7 @@ function fitToSerializedBudget(summary: GoogleWireShapeSummary): GoogleWireShape
   return fitted;
 }
 
-/**
- * Project the structure of a compiled Google wire request body.
- *
- * Pure and non-mutating: every field is read, nothing is written back, and the returned object
- * shares no reference with the input.
- */
+/** Project the structure of a compiled Google wire request body. */
 export function summarizeGoogleWireShape(
   body: unknown,
   facts: GoogleWireShapeFacts = {},
@@ -440,12 +357,7 @@ export function summarizeGoogleWireShape(
   });
 }
 
-/**
- * Classify an upstream rejection into one of a fixed set of classes.
- *
- * Bounded in both directions: at most UPSTREAM_ERROR_SCAN_LIMIT characters are inspected, and
- * only the class is returned, so no upstream text reaches a caller through this function.
- */
+/** Classify an upstream rejection into one of a fixed set of classes. */
 export function classifyGoogleWireUpstreamError(message: unknown): GoogleWireUpstreamErrorClass {
   if (typeof message !== "string" || message.length === 0) return "other";
   const scanned = message.slice(0, UPSTREAM_ERROR_SCAN_LIMIT);

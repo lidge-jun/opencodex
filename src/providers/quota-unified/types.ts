@@ -1,8 +1,6 @@
 /**
- * One account's remaining quota, in the same shape for every provider that can report it.
- *
- * Management routes and the dashboard read this shape instead of a provider's own usage format. It
- * holds display and selection facts only: no credential, no provider payload and no error text.
+ * One account's remaining quota, in the same shape for every provider that can report it. It holds
+ * display and selection facts only: no credential, no provider payload and no error text.
  */
 
 /** How the reading was made. A new integration adds its own member. */
@@ -56,10 +54,7 @@ export interface QuotaGroup {
 export interface UnifiedAccountQuota {
   provider: string;
   accountId: string;
-  /**
-   * The account's own email or name, when the provider reports one. An email follows `privacy.maskEmails`
-   * (src/lib/privacy.ts). For Antigravity CLI, this is read from `agy login --status` without touching token files.
-   */
+  /** The account's own email or name, when the provider reports one. */
   accountLabel?: string;
   /** Optional subscription plan tier reported by the provider (e.g. `Google AI Pro`), omitting sign-in methods like `Google OAuth`. */
   planLabel?: string;

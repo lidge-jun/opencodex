@@ -98,6 +98,13 @@ function isDynamic(name: string): boolean {
   return !/[A-Za-z0-9]/.test(name.replace(/\.(?:jsonl|json|sqlite3?|db)$/, ""));
 }
 
+/**
+ * Sound pre-filter: a source without `.(json|sqlite|db)` or any JS escape that can spell one of
+ * its characters (identity escapes of `. d e i j l o q s`, hex/unicode/octal escapes, or a line
+ * continuation) cannot emit a `FILENAME` match after string-literal unescaping.
+ */
+const POTENTIAL_DATA_EXTENSION = /(?:\.|\\.)(?:json|sqlite|db)|\\(?:[\r\n\u2028\u2029]|[deijloqsux0-7.])/i;
+
 export function checkStateRegistry(
   root: string,
   stores: readonly { filename: string }[] = STATE_STORE_FORMATS,
@@ -110,7 +117,9 @@ export function checkStateRegistry(
     const path = found.replaceAll("\\", "/");
     if (path === REGISTRY_SOURCE) continue;
     files += 1;
-    for (const { text, line } of stringLiterals(readFileSync(join(root, found), "utf8"))) {
+    const source = readFileSync(join(root, found), "utf8");
+    if (!POTENTIAL_DATA_EXTENSION.test(source)) continue;
+    for (const { text, line } of stringLiterals(source)) {
       for (const name of filenamesIn(text)) {
         const place = `${path}:${line}`;
         if (isDynamic(name)) dynamic.push(place);

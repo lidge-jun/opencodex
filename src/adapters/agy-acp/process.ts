@@ -1,11 +1,8 @@
 /**
- * Process and workspace lifetime for one `agy acp` turn.
- *
- * Each turn gets a fresh directory outside the OpenCodex home. It has mode 0700 on POSIX and a
- * private NTFS ACL on Windows, with its own temp directory. The CLI's request-review permission
- * engine scopes file access to this workspace, which serves as both the spawn and session cwd.
- * POSIX signals the child's group and waits for leader exit and group disappearance. Windows
- * requires a successful System32 taskkill /T /F while the leader is alive and leader closure.
+ * Process and workspace lifetime for one `agy acp` turn. It has mode 0700 on POSIX and a private NTFS
+ * ACL on Windows, with its own temp directory. POSIX signals the child's group and waits for leader
+ * exit and group disappearance. Windows requires a successful System32 taskkill /T /F while the
+ * leader is alive and leader closure.
  */
 import { spawnOwnedAcp } from "../../runtime/owned-processes";
 import { execFile, type ChildProcess } from "node:child_process";

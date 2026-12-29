@@ -1,19 +1,4 @@
-/**
- * Shared capture-only client-tool and parked/live session hook surface for ACP adapters.
- *
- * Keeps initialized ACP children parked between turns with strict four-invariant cache validation:
- * 1. Canonical history prefix hash (preserving assistant `toolCall` IDs/names/args and
- *    `toolResult` `toolCallId`/`isError`/whitespace).
- * 2. Model ID.
- * 3. System prompt hash.
- * 4. Canonical tool catalog digest + profile key + executable identity.
- *
- * Any prefix drift, compaction, or profile/binary change actively retires the stale session and
- * starts a clean `session/new`.
- *
- * Turns that wait for client tool results are kept apart from these idle sessions, in
- * `parked-store.ts`, and are found by tool call id.
- */
+/** Shared capture-only client-tool and parked/live session hook surface for ACP adapters. */
 import { randomBytes } from "node:crypto";
 import type { StringDecoder } from "node:string_decoder";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";

@@ -40,6 +40,8 @@ export interface DesktopSupervisionDeps {
   windowsProcesses?: (pid: number, options: Pick<WindowsProcessReadOptions, "onExecutable" | "timeoutMs">) => WindowsProcessPair | null;
   resolveWindowsSystemDirectory?: () => string;
   now?: () => number;
+  /** An earlier caller deadline for the two Windows snapshots, in epoch milliseconds. */
+  deadlineAt?: number;
 }
 
 export function desktopSupervisionPaths(): { pid: string; runtimePort: string };

@@ -123,9 +123,8 @@ export function loginRevision(name: string, root = profileRoot()): string | unde
 }
 
 /**
- * Identity of one account's login; undefined when signed out. Deleting a label and registering it again, or signing
- * in to it again, gives a new one, so readings, cooldowns and signed-out marks of the old login no longer apply.
- * A prompt identity needs a verifiable credential file. An opaque default keychain can still serve a fresh turn.
+ * Identity of one account's login; undefined when signed out. A prompt identity needs a verifiable
+ * credential file. An opaque default keychain can still serve a fresh turn.
  */
 export function agyAccountAuthority(
   name: string, config = getConfigDir(), root = profileRoot(), purpose: "account" | "prompt" = "account",

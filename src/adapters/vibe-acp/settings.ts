@@ -1,14 +1,4 @@
-/**
- * Persisted settings and D7 delegation resolution for Mistral Vibe (ACP).
- *
- * D7 Default-Open Delegation + Opt-Out:
- * - `OCX_VIBE_ACP_DELEGATION=0` forces local-interactive-only restriction (overrides config).
- * - `OCX_VIBE_ACP_DELEGATION=1` forces delegation open (overrides config).
- * - Unset (or any other value) defers to persisted `restrictToLocalInteractive` (default `false`,
- *   i.e., open across local, subagents, combos, Hub, and Child).
- *
- * Pool settings default to `sticky-cache` (matching the unified multi-account pool contract).
- */
+/** Persisted settings and D7 delegation resolution for Mistral Vibe (ACP). */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
