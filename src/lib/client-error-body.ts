@@ -251,6 +251,7 @@ const PROXY_FIXED_MESSAGES: ReadonlyMap<string, string> = literalMap([
   "upstream stream stalled without meaningful progress",
   "routed provider emitted a client tool call outside the current request's explicit tool catalog",
   "upstream stream ended before a terminal frame (truncated response)",
+  "upstream stream ended without a terminal signal — possible truncation",
   COMMAND_CODE_DECISION_MODEL_MESSAGE,
   AGY_FORCED_TOOL_CHOICE_MESSAGE,
   ...DISABLED_PROVIDER_MESSAGES,

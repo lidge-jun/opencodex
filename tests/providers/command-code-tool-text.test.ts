@@ -289,7 +289,7 @@ describe("Command Code MiMo tool-call text", () => {
       { name: "held chunks straddle reasoning", wire: [{ type: "text-start", id: "held" }, { type: "text-delta", id: "held", text: "<tool" }, { type: "reasoning-delta", text: "thought" }, { type: "text-delta", id: "held", text: held.slice(5) }, { type: "finish", rawFinishReason: "stop" }], expected: ["text:<tool", "thinking:thought", `text:${held.slice(5)}`, "done:stop"] },
       { name: "error finish", wire: [...text("held", held), { type: "finish", rawFinishReason: "error" }], expected: [`text:${held}`, "error"] },
       { name: "length finish", wire: [...text("held", held), { type: "finish", rawFinishReason: "length" }], expected: [`text:${held}`, "done:length"] },
-      { name: "EOF", wire: [...text("held", held)], expected: [`text:${held}`, "done:"] },
+      { name: "EOF", wire: [...text("held", held)], expected: [`text:${held}`, "error"] },
     ];
     for (const entry of cases) expect(sequence(await adapterEvents(entry.wire)), entry.name).toEqual(entry.expected);
   });

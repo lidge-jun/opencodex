@@ -505,8 +505,11 @@ endpoint. The `tokenlab` provider uses the same endpoint-bound pin for `claude-*
 TokenLab declares for Chat and Messages only, on `https://api.tokenlab.sh/v1/messages`.
 Command Code supports forwarding `prompt_cache_key`; this is separate
 from the OAuth adapter's session header and does not guarantee a provider cache hit.
-The OAuth `command-code` preset streams `/v1/generate` as NDJSON. MiMo tool-call
-markup echoed by the gateway as text is removed when it duplicates a real call. Markup
+The OAuth `command-code` preset streams `/v1/generate` as NDJSON. A stream that Command Code cuts
+off before its finish event is reported as an error, so a client can repeat the step, and not as a
+complete answer.
+
+MiMo tool-call markup echoed by the gateway as text is removed when it duplicates a real call. Markup
 after ordinary prose, including a marker split across later deltas of the same text block,
 is held and removed only if a native call carries the same content. Otherwise it is
 released as text and never restored as a call. It waits only while a native call it could

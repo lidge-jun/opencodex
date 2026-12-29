@@ -673,6 +673,8 @@ function supportedCommandCodeEffort(provider: OcxProviderConfig, modelId: string
   return (supported as readonly string[]).includes(wire) ? wire : undefined;
 }
 
+const TRUNCATED_STREAM_MESSAGE = "upstream stream ended without a terminal signal — possible truncation";
+
 export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderAdapter {
   const executor = (provider as OcxProviderConfig & { fetch?: typeof globalThis.fetch }).fetch ?? globalThis.fetch;
   // Only an OAuth row has sibling accounts for the rewritten 429 to rotate to.
@@ -773,7 +775,7 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
       }
     },
     async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {
-      let sawFinish = false;
+      let sawTerminal = false;
       const toolText = new CommandCodeToolTextFilter(budget, lastDeclaredTools);
       for await (const event of ndjson(response, budget)) {
         switch (event.type) {
@@ -816,23 +818,21 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
             // Both events are terminal on the current wire; streams commonly carry both, so
             // only the first one emits the done. finish-step carries `usage`; finish may carry
             // `totalUsage` (current flows) or `usage`.
-            if (sawFinish) break;
-            sawFinish = true;
+            if (sawTerminal) break;
+            sawTerminal = true;
             const usageValue = event.totalUsage ?? event.usage;
             let stopReason = typeof event.rawFinishReason === "string" ? event.rawFinishReason : typeof event.finishReason === "string" ? event.finishReason : undefined;
             // The AI SDK's `error` finish reason means the generation failed upstream, not that it
             // stopped.
-            if (stopReason === "error") {
+            // Command Code's own client also fails on a connection-error reason, and on `other` without
+            // a provider reason, which is how the AI SDK finishes a stream that was cut off.
+            const cutOff = stopReason === "other" && typeof event.rawFinishReason !== "string";
+            if (cutOff || stopReason === "error" || /^(?:network|connection|upstream)[-_\s]?error$/i.test(String(stopReason))) {
               yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
               // Keep the usage: a failed turn still consumed tokens, and dropping it makes the
               // turn look free in accounting and reports zeros to the client.
-              yield {
-                type: "error",
-                message: "Command Code upstream ended the turn with finishReason \"error\"",
-                status: 502,
-                errorType: "upstream_error",
-                usage: usage(usageValue),
-              };
+              const message = cutOff ? TRUNCATED_STREAM_MESSAGE : `Command Code upstream ended the turn with finishReason "${stopReason}"`;
+              yield { type: "error", message, status: 502, errorType: "upstream_error", usage: usage(usageValue) };
               break;
             }
             const restored = (stopReason === "stop" || isToolCallFinishReason(stopReason)) && restoreMiMoTools
@@ -845,6 +845,7 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
             break;
           }
           case "error": {
+            sawTerminal = true;
             yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
             const message = eventError(event.error);
             if (isMissingToolResultError(message)) {
@@ -861,11 +862,11 @@ export function createCommandCodeAdapter(provider: OcxProviderConfig): ProviderA
             if (restoreMiMoTools) yield* emitOrderedToolEvents(toolText.boundary(), budget);
         }
       }
-      // A stream that ends without a finish event still needs a terminal done so the
-      // server does not wait on an adapter that silently stopped emitting.
-      if (!sawFinish) {
+      // Every complete answer carries a finish event, so a stream without one was cut off. A `done`
+      // here passed the partial answer to the client as a complete one.
+      if (!sawTerminal) {
         yield* emitOrderedToolEvents(toolText.releaseAll(), budget);
-        yield { type: "done", usage: undefined, stopReason: undefined };
+        yield { type: "error", message: TRUNCATED_STREAM_MESSAGE };
       }
     },
     async parseResponse(response: Response, budget: TranslatorBudget): Promise<AdapterEvent[]> {
