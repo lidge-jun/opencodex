@@ -4,10 +4,11 @@ import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
+import { remainingPercentFromUsed, usedPercentFromFraction } from "../src/quota/unified-model";
 import AgyAccounts from "../src/components/provider-workspace/AgyAccounts";
 import AgyProviderSettings from "../src/components/provider-workspace/AgyProviderSettings";
 import {
-  agyAccountHealth, agyAccountNote, canUseAccount, remainingPercent, type AgyAccount, type AgyAccountList,
+  agyAccountHealth, agyAccountNote, canUseAccount, type AgyAccount, type AgyAccountList,
 } from "../src/components/provider-workspace/agy-account-view";
 import type { ProviderUpdatePatch, ProviderUpdateResult } from "../src/components/provider-workspace/types";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -63,8 +64,9 @@ describe("account card state", () => {
     expect(agyAccountNote(unread("a", { status: "error", detail: "probe_failed" }), "unread")).toBe("agyAccounts.noteFailed");
     expect(agyAccountNote({ name: "a", quota: quota("a") }, "active")).toBeNull();
   });
-  test("a sliver of quota is not shown as empty, nor a nearly full window as full", () => {
-    expect([0, 0.001, 0.5, 0.999, 1, 1.4, -1].map(remainingPercent)).toEqual([0, 1, 50, 99, 100, 100, 0]);
+  test("ACP fractions follow the same exhaustion boundary and whole-percent rounding", () => {
+    expect([0, 0.001, 0.005, 0.0051, 0.5, 0.999, 1, 1.4, -1].map(usedPercentFromFraction).map(remainingPercentFromUsed))
+      .toEqual([0, 0, 0, 1, 50, 100, 100, 100, 0]);
   });
   test("an account can be chosen when that changes the next turn", () => {
     const list = (patch: Partial<AgyAccountList>): AgyAccountList => ({
@@ -148,6 +150,25 @@ async function typeLabel(value: string) {
   });
 }
 
+test("ACP keeps a fractional reading on the correct side of each cutoff", async () => {
+  const buckets = [0.300000001, 0.100000001, 0.005000001, 0.005].map((remainingFraction, index) => ({
+    id: String(index), window: "5h" as const, remainingFraction,
+  }));
+  account("boundaries", { quota: quota("boundaries", { groups: [{ id: "gemini", name: "Gemini", buckets }] }) });
+  await panel();
+  const rows = [...card("boundaries").querySelectorAll(".agy-quota")];
+  expect(rows.map(row => [
+    row.querySelector(".agy-quota-left")?.textContent,
+    row.querySelector<HTMLElement>(".bar-fill")?.style.getPropertyValue("--bar-scale"),
+    row.querySelector(".bar-fill")?.className,
+  ])).toEqual([
+    ["31% left", "0.31", "bar-fill uq-fill--normal"],
+    ["11% left", "0.11", "bar-fill uq-fill--warn"],
+    ["1% left", "0.01", "bar-fill uq-fill--critical"],
+    ["0% left", "0", "bar-fill uq-fill--exhausted"],
+  ]);
+});
+
 test("a card shows the health, both model groups and what is left in each window", async () => {
   account("work", { cooldownUntil: Date.now() + 2 * HOUR });
   account("old", { quota: quota("old", { groups: [], updatedAt: null, status: "needs_login" }) });
@@ -160,7 +181,7 @@ test("a card shows the health, both model groups and what is left in each window
   const rows = Array.from(own.querySelectorAll(".agy-quota"));
   expect(rows.map(row => [row.closest("section")!.getAttribute("aria-label"), row.querySelector(".agy-quota-window")!.textContent, row.querySelector(".agy-quota-left")!.textContent])).toEqual([
     ["Gemini", "5-hour limit", "62% left"], ["Gemini", "Weekly limit", "81% left"], ["Claude & GPT", "5-hour limit", "12% left"]]);
-  expect(rows.map(row => row.querySelector(".bar-amber") !== null)).toEqual([false, false, true]);
+  expect(rows.map(row => row.querySelector(".uq-fill--warn") !== null)).toEqual([false, false, true]);
   expect(host.querySelector("form label")?.getAttribute("for")).toBe(host.querySelector("form input")!.id);
   expect(card("work").querySelector("[data-health]")?.textContent).toBe("Cooldown");
   expect(card("work").querySelector(".agy-card-note")?.textContent).toContain("Used again in");

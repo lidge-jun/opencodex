@@ -10,10 +10,9 @@ export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
 
 const UNIFIED_QUOTA_WARN_PERCENT = 70;
 const UNIFIED_QUOTA_CRITICAL_PERCENT = 90;
-const UNIFIED_QUOTA_EXHAUSTED_PERCENT = 99.5;
+export const UNIFIED_QUOTA_EXHAUSTED_PERCENT = 99.5;
 
 export type UnifiedQuotaTier = "normal" | "warn" | "critical" | "exhausted" | "unknown";
-export type UnifiedQuotaDisplayMode = "used" | "remaining";
 type UnifiedQuotaWindowKind =
   | "five_hour"
   | "weekly"
@@ -159,53 +158,33 @@ function clampQuotaPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-/** Remaining share complementary to used percent so used + remaining stay aligned. */
-export function remainingPercentFromUsed(usedPercent: number): number {
-  return Math.max(0, Math.min(100, 100 - clampQuotaPercent(usedPercent)));
+/** The half-point cutoff is applied before flooring so only exhausted windows show zero. */
+export function remainingPercentFromUsed(usedPercent: number | undefined): number | null {
+  if (!isFiniteNumber(usedPercent)) return null;
+  return isQuotaPercentExhausted(usedPercent) ? 0 : 100 - Math.floor(clampQuotaPercent(usedPercent));
 }
 
-/** Display-only exhaustion cutoff (99.5%+ rounds to 100%). */
+export function usedPercentFromFraction(remainingFraction: number): number {
+  const used = 100 - remainingFraction * 100;
+  // A decimal boundary like 0.55 can produce 44.99999999999999. Compare in the input
+  // domain so a genuine sliver above the boundary never rounds down to that boundary.
+  const boundary = Math.round(used * 2) / 2;
+  const atBoundary = (100 - boundary) / 100;
+  if (remainingFraction === atBoundary) return boundary;
+  if (used === boundary && remainingFraction > atBoundary) return boundary - 100 * Number.EPSILON;
+  return used;
+}
+
 export function isQuotaPercentExhausted(usedPercent: number | undefined): boolean {
   return isFiniteNumber(usedPercent) && usedPercent >= UNIFIED_QUOTA_EXHAUSTED_PERCENT;
 }
 
-export function classifyQuotaTier(
-  usedPercent: number | undefined,
-  options: { warnThreshold?: number; criticalThreshold?: number } = {},
-): UnifiedQuotaTier {
+export function classifyQuotaTier(usedPercent: number | undefined): UnifiedQuotaTier {
   if (!isFiniteNumber(usedPercent)) return "unknown";
   if (isQuotaPercentExhausted(usedPercent)) return "exhausted";
-  const criticalThreshold = options.criticalThreshold ?? UNIFIED_QUOTA_CRITICAL_PERCENT;
-  const warnThreshold = options.warnThreshold ?? UNIFIED_QUOTA_WARN_PERCENT;
-  if (criticalThreshold > 0 && usedPercent >= criticalThreshold) return "critical";
-  if (warnThreshold > 0 && usedPercent >= warnThreshold) return "warn";
+  if (usedPercent >= UNIFIED_QUOTA_CRITICAL_PERCENT) return "critical";
+  if (usedPercent >= UNIFIED_QUOTA_WARN_PERCENT) return "warn";
   return "normal";
-}
-
-export function formatQuotaSharePercent(
-  usedPercent: number | undefined,
-  options: { mode?: UnifiedQuotaDisplayMode; rounding?: "round" | "floor" } = {},
-): number | null {
-  if (!isFiniteNumber(usedPercent)) return null;
-  const clamped = clampQuotaPercent(usedPercent);
-  const usedDisplay = isQuotaPercentExhausted(clamped)
-    ? 100
-    : options.rounding === "round"
-      ? Math.round(clamped)
-      : Math.floor(clamped);
-  return options.mode === "remaining" ? Math.max(0, 100 - usedDisplay) : usedDisplay;
-}
-
-export function quotaDisplayModeForProvider(provider: string): UnifiedQuotaDisplayMode {
-  return provider === "openai" ? "remaining" : "used";
-}
-
-export function unifiedBarWidthPercent(usedPercent: number, mode: UnifiedQuotaDisplayMode = "used"): number {
-  const share = mode === "remaining"
-    ? formatQuotaSharePercent(usedPercent, { mode }) ?? 0
-    : clampQuotaPercent(usedPercent);
-  if (share <= 0) return 0;
-  return Math.max(4, Math.round(share));
 }
 
 /** Normalize seconds-or-milliseconds epoch timestamps and reject values outside JS Date range. */

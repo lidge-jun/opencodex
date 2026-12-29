@@ -309,7 +309,7 @@ describe("ComboSuggestions card", () => {
             models={models([["kimi-responses", "gemini-3.8-flash"], ["xai", "gemini-3.8-flash"], ["kimi", "kimi-k3-1-pro"], ["xai", "kimi-k3.1-pro"]])}
             hiddenModels={new Set()}
             providers={PROVIDERS}
-            remainingPercent={() => undefined}
+            memberQuota={() => undefined}
             validate={() => null}
             errorText={() => "bad"}
             onCreate={async (item) => { saved.push({ kind: "create", item }); return { ok: true }; }}
@@ -405,7 +405,7 @@ describe("ComboSuggestions card", () => {
           models={models([["kimi-responses", "gemini-3.8-flash"], ["xai", "gemini-3.8-flash"], ["kimi", "gemini-3.8-flash"]])}
           hiddenModels={new Set()}
           providers={PROVIDERS}
-          remainingPercent={() => undefined}
+          memberQuota={() => undefined}
           validate={() => null}
           errorText={() => "bad"}
           onCreate={async () => ({ ok: true })}
@@ -438,7 +438,7 @@ describe("ComboSuggestions card", () => {
         models={models([["xai", "claude-sonnet-5-5"], ["kimi-responses", "claude-sonnet-5-5"]])}
         hiddenModels={new Set()}
         providers={PROVIDERS}
-        remainingPercent={() => undefined}
+        memberQuota={() => undefined}
         validate={() => null}
         errorText={() => "bad"}
         onCreate={async () => ({ ok: true })}
@@ -449,10 +449,11 @@ describe("ComboSuggestions card", () => {
   );
 
   test("quota reordering the same members keeps an open draft's edits", async () => {
-    const leading = (first: string) => (provider: string) => (provider === first ? 90 : 10);
-    await mount(sonnet({ remainingPercent: leading("xai") }));
+    const leading = (first: string) => (provider: string) => (provider === first ? { rank: 71.5, used: 28.5 } : { rank: 71, used: 29.5 });
+    await mount(sonnet({ memberQuota: leading("xai") }));
     await act(async () => { button(card("claude-sonnet-5-5"), "Generate").click(); });
     const draft = () => card("claude-sonnet-5-5").querySelector<HTMLElement>(".rb-suggest-draft")!;
+    expect([...draft().querySelectorAll("li .rb-suggest-note")].map(node => node.textContent)).toEqual(["72% left", "71% left"]);
     const idInput = () => draft().querySelector<HTMLInputElement>("input.rb-suggest-id")!;
     await act(async () => {
       const setValue = Object.getOwnPropertyDescriptor(testWindow.HTMLInputElement.prototype, "value")!.set!;
@@ -460,7 +461,7 @@ describe("ComboSuggestions card", () => {
       idInput().dispatchEvent(new testWindow.Event("input", { bubbles: true }) as unknown as Event);
     });
     await act(async () => { button(draft().querySelectorAll("li")[0]!, "Move xAI Grok claude-sonnet-5-5 down").click(); });
-    await act(async () => { root!.render(sonnet({ remainingPercent: leading("kimi-responses") })); });
+    await act(async () => { root!.render(sonnet({ memberQuota: leading("kimi-responses") })); });
     expect(idInput().value).toBe("my-sonnet");
     expect([...draft().querySelectorAll("li code")].length).toBe(2);
     expect(draft().querySelectorAll("li")[0]!.textContent).toContain("Kimi");
@@ -622,7 +623,7 @@ describe("ComboSuggestions card", () => {
     const name = "kimi-k3-1-pro";
     await mount(<LanguageProvider><ComboSuggestions
       combos={[]} models={models(["kimi", "xai", "google-vertex", "anthropic-apikey"].map((provider) => [provider, name]))}
-      providers={PROVIDERS} hiddenModels={new Set()} remainingPercent={() => undefined}
+      providers={PROVIDERS} hiddenModels={new Set()} memberQuota={() => undefined}
       validate={() => null} errorText={() => "bad"}
       onCreate={async () => ({ ok: true })} onExtend={async () => ({ ok: true })}
     /></LanguageProvider>);

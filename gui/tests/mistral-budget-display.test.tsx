@@ -77,7 +77,7 @@ test("summary chip shows the measured percent and no warning for the unknown bud
   const view = await mountSummary(summaryRows());
   const item = view.container.querySelector(".quota-summary-item")!;
   expect(item.className).toBe("quota-summary-item quota-summary-item--normal");
-  expect(item.querySelector(".quota-summary-pct")!.textContent).toBe("25%");
+  expect(item.querySelector(".quota-summary-pct")!.textContent).toBe("75% left");
   expect(item.querySelector(".quota-summary-flag")).toBeNull();
   await view.unmount();
 });
@@ -96,12 +96,12 @@ test("an unknown-only chip and detail row say Quota unknown, never a percentage"
 });
 
 test("QuotaBars renders the unknown budget as Quota unknown with its reset, not as a percentage", () => {
-  const html = render(<QuotaBars quota={quota} plan={null} threshold={80} t={t} />);
+  const html = render(<QuotaBars quota={quota} plan={null} t={t} />);
   expect(html).toContain(en["cws.quota.unknown"]);
   expect(html).toContain("Vibe budget (TEAM)");
   // The measured row shows its display text, and the raw label remains the row identity.
   expect(html).toContain("API budget (EUR 12.50 of EUR 50.00 used; TEAM)");
-  expect(html).toContain("25%");
+  expect(html).toContain("75% left");
   const rows = buildQuotaRows(quota, null, t);
   expect(rows.map(row => row.customLabel)).toEqual(["API budget"]);
   expect(rows[0]!.displayLabel).toBe("API budget (EUR 12.50 of EUR 50.00 used; TEAM)");
@@ -158,7 +158,7 @@ test("popover shows the measured amount and plan, and the unknown budget beside 
   const headers = [...popover.querySelectorAll("th")].map(cell => cell.textContent);
   expect(headers).toEqual(["API budget (EUR 12.50 of EUR 50.00 used; TEAM)", "Vibe budget (TEAM)"]);
   const cells = [...popover.querySelectorAll("tr")].map(row => [...row.querySelectorAll("td")].map(cell => cell.textContent));
-  expect(cells[0]![0]).toBe("25%");
+  expect(cells[0]![0]).toBe("75% left");
   expect(cells[1]![0]).toBe(en["cws.quota.unknown"]);
   await view.unmount();
 });
