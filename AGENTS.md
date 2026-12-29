@@ -31,8 +31,6 @@ Bun-native TypeScript with no separate server compile step.
   executables, not XCTest bundles — Command Line Tools ships neither a usable
   XCTest module nor the swift-testing runtime.
 - `docs-site/` — public docs (Astro + Starlight), deployed to GitHub Pages.
-- `go/` — retired Go native-runtime experiment; kept only where the TypeScript
-  runtime still references it. New work does not go here.
 - `structure/` — maintainer invariants and architecture notes; read before
   changing shared subsystems. [`structure/INDEX.md`](./structure/INDEX.md) is the
   reading order and the source-ownership table, and

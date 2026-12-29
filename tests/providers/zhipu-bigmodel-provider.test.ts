@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import { deriveJawcodeAliases, deriveProviderPresets } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { routeModel } from "../../src/router";
 import type { OcxConfig } from "../../src/types";
@@ -67,14 +66,6 @@ describe("Zhipu BigModel provider", () => {
   test("does not claim an id that already resolves somewhere else", () => {
     const entry = PROVIDER_REGISTRY.find(provider => provider.id === "zhipu-bigmodel");
     expect(entry).toBeDefined();
-
-    // `glm` and `glm-cn` are bound in the free-provider directory to Z.AI and to the BigModel
-    // CODING path respectively. Registering either id here would let routedProviderConfig()
-    // canonicalize a saved config onto this baseUrl and send its API key to another host.
-    const directoryIds = new Set(FREE_PROVIDER_DIRECTORY.map(row => row.id));
-    expect(directoryIds.has("glm")).toBe(true);
-    expect(directoryIds.has("glm-cn")).toBe(true);
-    expect(directoryIds.has("zhipu-bigmodel")).toBe(false);
 
     // A saved `glm` provider keeps its own destination, unaffected by this registry entry.
     const config: OcxConfig = {

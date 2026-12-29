@@ -2,18 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-  assignEventId,
-  labLedgerPath,
-  labSqlitePath,
-  purgeSensitiveEvidence,
-  subjectIdForSubject,
-  type ObservationEvent,
-  type ProtocolSubjectV1,
-} from "../../src/lab";
-import { labCommunityDir } from "../../src/lab/paths";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER } from "../../src/lab/constants";
+import { subjectIdForSubject } from "../../src/lab/digest";
+import { assignEventId } from "../../src/lab/events/validate";
+import type { ObservationEvent, ProtocolSubjectV1 } from "../../src/lab/events/types";
+import { labCommunityDir, labLedgerPath, labSqlitePath } from "../../src/lab/paths";
 import {
   buildPublicEvidenceBundle,
   createPublicEvidenceRevocation,
@@ -23,6 +16,7 @@ import {
   listCommunityEvidence,
   projectPublicEvidence,
   publicEvidenceId,
+  purgeLocalPublicEvidenceCopies,
   signPublicEvidenceBundle,
   signPublicPublisherDigest,
   verifyPublicEvidenceRevocation,
@@ -212,12 +206,7 @@ describe("CL-10 community quarantine", () => {
     importCommunityEvidenceBundle(thirdPartyBundle, consumerDir);
     expect(listCommunityEvidence(consumerDir)).toHaveLength(2);
 
-    purgeSensitiveEvidence({
-      configDir: consumerDir,
-      targetArtifactDigests: [hex("sensitive-purge-target")],
-      purgeActions: ["export"],
-      recordedAt: Date.UTC(2026, 7, 12, 18, 0, 0),
-    });
+    purgeLocalPublicEvidenceCopies(consumerDir);
 
     expect(existsSync(localStored)).toBe(false);
     expect(listCommunityEvidence(consumerDir).map((row) => row.bundleId)).toEqual([thirdPartyBundle.bundleId]);

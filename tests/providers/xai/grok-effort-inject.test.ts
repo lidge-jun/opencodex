@@ -13,7 +13,7 @@ import {
 } from "../../../src/codex/model-entitlements";
 import { buildGrokManagedBlock, injectGrokConfig, type GrokInjectModel } from "../../../src/grok/inject";
 import { grokDefaultReasoningEffort, sanitizeGrokReasoningEfforts } from "../../../src/grok/effort";
-import { buildGrokInjectModels } from "../../../src/grok/models";
+import { projectGrokCatalog } from "../../../src/grok/catalog";
 import { syncGrokConfig } from "../../../src/grok/sync";
 import { handleManagementAPI } from "../../../src/server/management-api";
 import type { ManagementApiDeps } from "../../../src/server/management/context";
@@ -86,16 +86,16 @@ function expectedNativeEfforts(slug: string): string[] {
 
 describe("Grok inject model catalog", () => {
   test("applies native OpenAI context limits to Grok rows", () => {
-    const defaults = buildGrokInjectModels(baseConfig(), []);
+    const defaults = projectGrokCatalog([], baseConfig()).models;
     expect(defaults.find(model => model.id === NATIVE_SOL)?.contextWindow).toBe(272_000);
 
-    const groupOptIn = buildGrokInjectModels({
+    const groupOptIn = projectGrokCatalog([], {
       ...baseConfig(),
       providerContextCaps: { openai: 872_000 },
-    }, []);
+    }).models;
     expect(groupOptIn.find(model => model.id === NATIVE_SOL)?.contextWindow).toBe(872_000);
 
-    const perModelOptIn = buildGrokInjectModels({
+    const perModelOptIn = projectGrokCatalog([], {
       ...baseConfig(),
       providers: {
         openai: {
@@ -104,7 +104,7 @@ describe("Grok inject model catalog", () => {
           modelContextWindows: { [NATIVE_SOL]: 500_000 },
         },
       },
-    }, []);
+    }).models;
     const sol = perModelOptIn.find(model => model.id === NATIVE_SOL);
     expect(sol?.contextWindow).toBe(500_000);
     expect(sol?.reasoningEfforts).toEqual(nativeReasoningEfforts(NATIVE_SOL));
@@ -117,7 +117,7 @@ describe("Grok inject model catalog", () => {
       contextWindow: 1_048_576,
       reasoningEfforts: ["minimal", "low", "medium", "high", "xhigh", "max"],
     };
-    const block = buildGrokManagedBlock(10100, buildGrokInjectModels(baseConfig(), [routed]));
+    const block = buildGrokManagedBlock(10100, projectGrokCatalog([routed], baseConfig()).models);
     const table = tableByModelId(parseModels(block), "meta-muse/muse-spark-1.3-contributor");
     expect(table.reasoning_efforts?.map(row => row.value)).toEqual([
       "minimal", "low", "medium", "high", "xhigh", "max",

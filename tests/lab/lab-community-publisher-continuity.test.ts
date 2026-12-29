@@ -2,14 +2,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-  assignEventId,
-  subjectIdForSubject,
-  type ObservationEvent,
-  type ProtocolSubjectV1,
-} from "../../src/lab";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER } from "../../src/lab/constants";
+import { assignEventId } from "../../src/lab/events/validate";
+import { subjectIdForSubject } from "../../src/lab/digest";
+import type { ObservationEvent, ProtocolSubjectV1 } from "../../src/lab/events/types";
 import {
   createPublicEvidenceRevocation,
   importCommunityEvidenceBundle,

@@ -6961,6 +6961,7 @@
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
+1	does not find it in the output for a SID without an entry, or in the one for another path
 1	does not prefetch or arm before a downstream read
 6	does not retry an owner refusal without a deadline: %s
 1	does not time out a slow consumer after a single chunk
@@ -7068,6 +7069,7 @@
 1	endpoint teardown releases a lease acquired after the body was aborted
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
+1	enforces non-empty same-line gaps, boundary positions, metacharacters, and repeated prefixes
 1	enforces the existing model contract and bounded input and nesting
 2	engine %s retries a released unsupported lease when locking recovers
 2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
@@ -7438,6 +7440,7 @@
 1	finally releases the held handler even when the test body throws
 1	finds a model after multi-megabyte Anthropic and Responses inputs
 1	finds the earliest counted gift expiry, excluding daily slices and unrelated packages
+1	finds the path whatever became of the characters outside ASCII
 1	fingerprint comparisons fail closed when identity is missing
 1	finish reservation pressure invalidates capture and preserves foreign retained bytes
 1	finish writes final outcome before releasing mutex; failed marker write keeps mutex
@@ -8417,6 +8420,7 @@
 1	matched credit pricing survives an invalid token breakdown on requests and attempts
 1	matched route excludes active outsider before an upstream send
 1	matches JSON.parse for varied valid object structures and duplicate models
+1	matches in bounded linear time on alternating non-ASCII and ASCII paths
 1	matching install, XDG login entry and the app supervising its sidecar grant desktop protection on Linux
 1	matching install, loaded login item and exact supervisor paths grant desktop protection
 1	matching local import preserves previous plan when profile is unavailable
@@ -14581,6 +14585,7 @@
 1	artifacts are bounded and catalog exposes task evidence
 1	authoritative route subject is bound into trusted outcomes
 1	canonical TaskSubjectV1 identity is stable
+1	catalog exposes task evidence
 1	declared sandbox policy denies network MCP shell and user repo
 1	deterministic_correct harness passes without trusted authority
 1	duplicate outcome delivery is idempotent; distinct attempts remain distinct
@@ -26122,6 +26127,7 @@
 1	runs through plain Node without importing Bun or TypeScript
 1	snapshots whose updater died before the new package went live do not pile up
 1	validates the completion marker attempt and entry count
+1	works in a home directory whose name icacls does not print in UTF-8
 1	write failure leaves no accepted complete snapshot
 # U-06 Node state snapshots > starting while a state restore is unfinished
 1	agrees with the parsers of the CLI about which arguments ask for help

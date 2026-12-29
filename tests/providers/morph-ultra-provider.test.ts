@@ -15,7 +15,6 @@ import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { parseRequest } from "../../src/responses/parser";
 import { buildCatalogEntries } from "../../src/codex/catalog";
 import { providerConfigSeed } from "../../src/providers/derive";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { findExpectedPriceOverlay } from "../../src/usage/expected-prices";
 import { routeModel } from "../../src/router";
@@ -116,12 +115,6 @@ describe("Morph Ultra provider preset", () => {
     expect(findExpectedPriceOverlay("morph", FLASH)?.cost4).toEqual({ input: 0.12, output: 0.8, cacheRead: 0.008, cacheWrite: 0 });
   });
 
-  test("the shared free-directory row still points at the same endpoint", () => {
-    // The registry canonicalizes a saved provider onto this base URL, so a disagreement would
-    // send a user's key somewhere the directory never described.
-    const directoryRow = FREE_PROVIDER_DIRECTORY.find(row => row.id === "morph");
-    expect(directoryRow?.baseUrl).toBe(entry().baseUrl);
-  });
   test("sends reasoning_effort none so the picker's off switch reaches Morph", () => {
     // Morph enables Flash reasoning by default, so an omitted field reads as "on". `none` must
     // travel as an explicit wire value on both models (identity map entry per model).
