@@ -161,9 +161,7 @@ export function classifyGrokAcpError(
   if (!input) return "protocol";
   const raw = flattenDetailRaw(input);
   const dataStatus = extractStructuredHttpStatus(input.data);
-  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) {
-    return "protocol";
-  }
+  if (dataStatus === 407 || PROXY_AUTH_407_RE.test(raw)) return "protocol";
   const text = raw.replaceAll("proxy authentication", "");
   if (NOT_ELIGIBLE_MARKERS.some(marker => text.includes(marker))) {
     return "not_eligible";

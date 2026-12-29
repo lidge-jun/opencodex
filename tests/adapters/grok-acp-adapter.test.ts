@@ -10,27 +10,11 @@ import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
 import { createAcpSessionPool, type AcpChildProcess, type AcpSpawnFn } from "../../src/adapters/acp-core";
 import {
-  CURSOR_ACP_MIGRATION_METADATA,
-  GROK_ACP_ACCOUNT_TYPE,
-  GROK_ACP_BIN_ENV,
-  GROK_ACP_PROVIDER_ID,
-  GROK_FOUR_WAY_PROVIDERS,
-  classifyGrokAcpError,
-  classifyGrokUsageFailure,
-  clearGrokVersionCacheForTests,
-  createGrokAcpAdapter,
-  grokAcpNetworkEnv,
-  grokAcpProbeEnv,
-  grokInitializeRefusal,
-  grokProfileStore,
-  launchForGrokProfile,
-  parseGrokUsageOutput,
-  parseGrokVersion,
-  prepareGrokProfileDir,
-  probeGrokAcpQuota,
-  probeGrokVersion,
-  resolveGrokBinary,
-  signedInGrokProfile,
+  CURSOR_ACP_MIGRATION_METADATA, GROK_ACP_ACCOUNT_TYPE, GROK_ACP_BIN_ENV, GROK_ACP_PROVIDER_ID,
+  GROK_FOUR_WAY_PROVIDERS, classifyGrokAcpError, classifyGrokUsageFailure, clearGrokVersionCacheForTests,
+  createGrokAcpAdapter, grokAcpNetworkEnv, grokAcpProbeEnv, grokInitializeRefusal, grokProfileStore,
+  launchForGrokProfile, parseGrokUsageOutput, parseGrokVersion, prepareGrokProfileDir,
+  probeGrokAcpQuota, probeGrokVersion, resolveGrokBinary, signedInGrokProfile,
 } from "../../src/adapters/grok-acp";
 
 const tempDirs: string[] = [];
