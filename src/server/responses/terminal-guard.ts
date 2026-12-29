@@ -76,7 +76,7 @@ class BrowserCompletion {
     const answer = event.text.slice(cut).trimStart();
     this.hasAnswer = answer.length > 0;
     const output: AdapterEvent[] = [];
-    if (cut) output.push({ type: "text_delta", text: event.text.slice(0, cut) }, { type: "assistant_boundary" });
+    if (cut) output.push({ type: "text_delta", text: event.text.slice(0, cut) }, { type: "assistant_boundary", keepSources: true });
     if (answer) output.push({ type: "text_delta", text: answer });
     if (budget) {
       releaseTranslatedEvent(event, budget);

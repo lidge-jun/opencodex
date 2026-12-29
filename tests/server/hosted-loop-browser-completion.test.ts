@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { buildResponseJSON } from "../../src/bridge";
 import { handleResponses } from "../../src/server/responses";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
@@ -99,10 +100,12 @@ async function run(replies: Reply[], { hosted = "web_search" as Hosted, stream =
   const terminals = frames.filter(frame => /^response\.(completed|incomplete|failed)$/.test(frame.type));
   if (stream) expect(terminals).toHaveLength(1);
   const final = stream ? terminals[0].response : JSON.parse(body);
-  const messages = ((final.output ?? []) as Array<{ type: string; phase?: string; content?: Array<{ text: string }> }>)
-    .filter(item => item.type === "message").map(item => [item.phase, item.content?.[0]?.text]);
+  const items = ((final.output ?? []) as Array<{ type: string; phase?: string; content?: Array<{ text: string; annotations?: Array<{ url: string }> }> }>)
+    .filter(item => item.type === "message");
+  const messages = items.map(item => [item.phase, item.content?.[0]?.text]);
+  const sources = items.map(item => (item.content?.[0]?.annotations ?? []).map(source => source.url));
   const deltas = frames.filter(frame => frame.type === "response.output_text.delta").map(frame => frame.delta).join("");
-  return { final, messages, deltas, log };
+  return { final, messages, sources, deltas, log };
 }
 
 const loops = [
@@ -175,6 +178,15 @@ for (const { hosted, live, streams = [true, false] } of loops) for (const stream
 }
 
 for (const live of [false, true]) {
+  for (const stream of [true, false]) test(`the sources of a search belong to the answer, not to the marker (live=${live} stream=${stream})`, async () => {
+    for (const replies of [[{ text: `${marker}\n\n${answer}` }], [{ text: marker }, { text: answer }]]) {
+      bodies = [];
+      const { messages, sources } = await run([{ search: "price" }, ...replies], { live, stream });
+      expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
+      expect(sources).toEqual([[], ["https://example.invalid/fixture"]]);
+    }
+  });
+
   test(`gathered search results stay in the history of the re-ask (live=${live})`, async () => {
     const { final, messages } = await run([{ search: "price" }, { text: marker }, { text: answer }], { live });
     expect(final.status).toBe("completed");
@@ -203,3 +215,17 @@ for (const live of [false, true]) {
     expect(text.indexOf("using the web search results already gathered above")).toBeLessThan(text.indexOf("browser completion marker"));
   });
 }
+
+test("a buffered JSON response keeps the sources for the message after the marker only", () => {
+  const url = "https://example.invalid/fixture";
+  const sources = (boundary: { keepSources?: true }) => (buildResponseJSON([
+    { type: "web_search_call_end", id: "ws_1", queries: ["price"], sources: [{ url }] },
+    { type: "text_delta", text: marker },
+    { type: "assistant_boundary", ...boundary },
+    { type: "text_delta", text: answer },
+    { type: "done" },
+  ], "routed/model").output as Array<{ type: string; content: Array<{ annotations: Array<{ url: string }> }> }>)
+    .filter(item => item.type === "message").map(item => item.content[0]!.annotations.map(source => source.url));
+  expect(sources({ keepSources: true })).toEqual([[], [url]]);
+  expect(sources({})).toEqual([[url], []]);
+});
