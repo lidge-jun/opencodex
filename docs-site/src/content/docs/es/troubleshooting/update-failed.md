@@ -256,8 +256,8 @@ Se sientan al lado del paquete en la carpeta global de npm, generalmente `%APPDA
 
 | Carpeta | Creado por | Qué hacer |
 |---|---|---|
-| `.opencodex-<random>` | npm en sí, mientras que la sustitución del paquete durante un `npm install -g` directo | Elimínelo una vez que no se ejecute el proceso OpenCodex |
-| `.ocx-staging-<timestamp>` | la instalación del actualizador OpenCodex | Se informa de una etapa marcada de más de media hora, pero se deja en su lugar; elimínelo a mano una vez que `ocx start` funcione y no se ejecute ningún proceso OpenCodex. Una etapa sin un marcador `.ocx-update-owner.json` tiene un origen no verificado: una actualización interrumpida puede dejarla, pero también puede hacerlo cualquier otra cosa que elija el prefijo, así que confirme que pertenece a OpenCodex antes de eliminarlo |
+| `.opencodex-<random>` | npm en sí, mientras que la sustitución del paquete durante un `npm install -g` directo | Elimínelo una vez que no se ejecute ningún proceso OpenCodex desde esa carpeta |
+| `.ocx-staging-<timestamp>` | la instalación del actualizador OpenCodex | Se informa de una etapa marcada de más de media hora, pero se deja en su lugar; elimínelo a mano una vez que `ocx start` funcione y no se ejecute ningún proceso OpenCodex desde esa carpeta. Una etapa sin un marcador `.ocx-update-owner.json` tiene un origen no verificado: una actualización interrumpida puede dejarla, pero también puede hacerlo cualquier otra cosa que elija el prefijo, así que confirme que pertenece a OpenCodex antes de eliminarlo |
 | `.ocx-backup-<timestamp>` | copia del actualizador de la versión anterior | Déjalo; se elimina automáticamente después de que la nueva versión comience saludable y se restaura si no lo hace. Si no se pudo restaurar tu configuración, permanece hasta que la hayas [resuelto](#if-an-update-could-not-put-your-settings-back). |
 | `.ocx-lkg-<version>` | copia del actualizador de la última versión que funcionó | Déjala. La siguiente actualización correcta la reemplaza |
 | `.ocx-failed-<id>` | una versión nueva que no arrancó y se revirtió | Puedes eliminarla. La siguiente actualización correcta la elimina |
