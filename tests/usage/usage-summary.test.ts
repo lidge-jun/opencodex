@@ -10,6 +10,7 @@ import {
   rangeWindow,
   summarizeUsage,
 } from "../../src/usage/summary";
+import { parseRange as parseRangeOwner, parseUsageSurface as parseUsageSurfaceOwner, rangeWindow as rangeWindowOwner } from "../../src/usage/summary-window";
 import type { PersistedUsageEntry } from "../../src/usage/log";
 import { buildRouteDecisionTrace } from "../../src/routing/trace";
 import { isUnresolvedRequestedModel } from "../../src/usage/model-identity";
@@ -2045,5 +2046,13 @@ describe("UsageSummaryAccumulator modes", () => {
     for (let index = 1; index <= 100; index++) compact.add(combo(index));
 
     expect(compact.estimatedBytes).toBe(firstSignatureBytes);
+  });
+});
+
+describe("usage range parsing stays on the summary import", () => {
+  test("summary.ts re-exports the window owner", () => {
+    expect(parseRange).toBe(parseRangeOwner);
+    expect(parseUsageSurface).toBe(parseUsageSurfaceOwner);
+    expect(rangeWindow).toBe(rangeWindowOwner);
   });
 });
