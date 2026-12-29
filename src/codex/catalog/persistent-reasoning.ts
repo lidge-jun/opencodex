@@ -77,6 +77,19 @@ export function persistentNativePin(slug: string): RawEntry | undefined {
   return validPersistentModelMessages(pin.model_messages) ? pin : undefined;
 }
 
+/**
+ * The shipped native row that actually carries Persistent instructions and a turn budget.
+ * Third-party slugs have no such row of their own. Routed catalog entries borrow this one so
+ * Codex can offer the level without inventing a second budget.
+ */
+export function shippedPersistentPin(): RawEntry | undefined {
+  for (const entry of UPSTREAM_NATIVE_ENTRIES.values()) {
+    if (!entryReasoningEfforts(entry).includes(PERSISTENT_REASONING_EFFORT)) continue;
+    if (validPersistentModelMessages(entry.model_messages)) return entry;
+  }
+  return undefined;
+}
+
 /** True when the shipped native row for `slug` offers Persistent. */
 export function nativeModelSupportsPersistent(slug: string): boolean {
   return persistentNativePin(slug) !== undefined;
@@ -129,9 +142,15 @@ export function repairPersistentLevel(entry: RawEntry, supported: ReadonlySet<st
 }
 
 export function applyRoutedPersistentLevel(entry: RawEntry, modelId: string): void {
-  const pin = persistentNativePin(modelId);
+  const pin = persistentNativePin(modelId) ?? shippedPersistentPin();
   const messages = validPersistentModelMessages(pin?.model_messages);
   if (!messages || !Array.isArray(entry.supported_reasoning_levels)) return;
+  const hasRankedEffort = entry.supported_reasoning_levels.some(level => {
+    const effort = level.effort;
+    return effort === "low" || effort === "medium" || effort === "high"
+      || effort === "xhigh" || effort === "max" || effort === "ultra";
+  });
+  if (!hasRankedEffort) return;
   if (!entry.supported_reasoning_levels.some(level => level.effort === PERSISTENT_REASONING_EFFORT)) {
     entry.supported_reasoning_levels.push({ ...PERSISTENT_REASONING_LEVEL });
   }

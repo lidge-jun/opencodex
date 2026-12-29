@@ -53,7 +53,7 @@ describe("ollama-native — reasoning wire clamp (catalog universality preserved
     const models = await gatherRoutedModels({ providers: { "ollama-cloud": provider({ "deepseek-v4-flash:0731": ["low", "medium", "high"] }) } } as never);
     const entries = buildCatalogEntries(null, [], models);
     const levels = ((entries.find(e => e.slug === "ollama-cloud/deepseek-v4-flash:0731")?.supported_reasoning_levels ?? []) as Array<{ effort?: string }>).map(l => l.effort);
-    expect(levels).toEqual(["low", "medium", "high", "max", "ultra"]);
+    expect(levels).toEqual(["low", "medium", "high", "max", "ultra", "persistent"]);
   });
 
   test("an explicit __omit__ mapping leaves the reasoning field OFF the wire", async () => {

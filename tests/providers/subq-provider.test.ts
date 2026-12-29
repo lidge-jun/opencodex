@@ -162,7 +162,7 @@ describe("SubQ provider preset", () => {
       supports_reasoning_summaries: false,
     });
     // Codex synthesizes its client-facing ultra rung on routed ladders; it folds to max at the boundary.
-    expect((row?.supported_reasoning_levels ?? []).map(level => level.effort)).toEqual(["low", "high", "max", "ultra"]);
+    expect((row?.supported_reasoning_levels ?? []).map(level => level.effort)).toEqual(["low", "high", "max", "ultra", "persistent"]);
   });
 
   test("routes both Savant ids and keeps same-named custom destinations", () => {

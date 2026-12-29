@@ -197,7 +197,7 @@ describe("ollama-native — reasoning ladder", () => {
     // Catalog universality (upstream design): every reasoning-capable routed row advertises the
     // synthetic top rungs so subagent effort overrides validate by catalog membership. The
     // ollama-native adapter is responsible for keeping the WIRE honest (see the wire-clamp tests).
-    expect(efforts("ollama-cloud/deepseek-v4-flash:0731")).toEqual(["low", "medium", "high", "max", "ultra"]);
+    expect(efforts("ollama-cloud/deepseek-v4-flash:0731")).toEqual(["low", "medium", "high", "max", "ultra", "persistent"]);
     for (const id of ["glm-5.3-flash", "glm-5.2", "kimi-k3"]) {
       expect(efforts(`ollama-cloud/${id}`)).toContain("max");
       expect(efforts(`ollama-cloud/${id}`)).toContain("ultra");

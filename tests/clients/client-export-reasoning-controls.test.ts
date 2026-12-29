@@ -136,7 +136,9 @@ describe("OpenCode and Kilo export real per-model controls", () => {
       }
       for (const template of [null, { slug: "template", supported_reasoning_levels: [{ effort: "max" }] }]) {
         const entry = deriveEntry(template, row.namespaced, "test", 1, { ...row });
-        expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(expected);
+        const ranked = expected.some(effort => effort === "low" || effort === "medium" || effort === "high" || effort === "xhigh" || effort === "max" || effort === "ultra");
+        expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort))
+          .toEqual(ranked ? [...expected, "persistent"] : expected);
         if (capabilities.supportsThinkingToggle) expect(entry.default_reasoning_level).toBe("none");
         if (expected.length === 0) expect(entry.default_reasoning_level).toBeUndefined();
       }
@@ -151,7 +153,7 @@ describe("OpenCode and Kilo export real per-model controls", () => {
       expect(v2.variants.map(variant => variant.id)).toEqual(["none", "high"]);
       for (const entry of [v1, kilo]) expect(entry.options).toBeUndefined();
       const codex = deriveEntry(null, row.namespaced, "test", 1, row);
-      expect(codex.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(["none", "high"]);
+      expect(codex.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(["none", "high", "persistent"]);
       expect(codex.default_reasoning_level).toBeUndefined();
     }
   });
@@ -182,14 +184,14 @@ describe("OpenCode and Kilo export real per-model controls", () => {
     for (const template of [null, { slug: "template", supported_reasoning_levels: [{ effort: "xhigh" }] }]) {
       const entry = deriveEntry(template, "synthetic/legacy", "test", 1, row);
       expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort))
-        .toEqual(["low", "medium", "high", "max", "ultra"]);
+        .toEqual(["low", "medium", "high", "max", "ultra", "persistent"]);
       expect(entry.default_reasoning_level).toBe("medium");
       const suppressedMax = deriveEntry(template, "synthetic/legacy", "test", 1, { ...row, suppressSyntheticMax: true });
       expect(suppressedMax.supported_reasoning_levels.map((level: { effort: string }) => level.effort))
-        .toEqual(["low", "medium", "high", "ultra"]);
+        .toEqual(["low", "medium", "high", "ultra", "persistent"]);
       const exact = deriveEntry(template, "synthetic/legacy", "test", 1, { ...row, supportsThinkingToggle: false });
       expect(exact.supported_reasoning_levels.map((level: { effort: string }) => level.effort))
-        .toEqual(["low", "medium", "high"]);
+        .toEqual(["low", "medium", "high", "persistent"]);
       const fixed = deriveEntry(template, "synthetic/legacy", "test", 1, { ...row, supportsReasoningEffort: false });
       expect(fixed.supported_reasoning_levels).toEqual([]);
       const disabled = deriveEntry(template, "synthetic/legacy", "test", 1, { ...row, supportsReasoning: false });

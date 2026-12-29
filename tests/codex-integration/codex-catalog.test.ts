@@ -673,7 +673,7 @@ describe("combo catalog capability intersection", () => {
 
     expect(visible).toEqual([provider]);
     expect(exactComboCatalogSlugs(config)).toEqual(new Set());
-    expect(efforts).toEqual(["low", "medium", "max", "ultra"]);
+    expect(efforts).toEqual(["low", "medium", "max", "ultra", "persistent"]);
   });
 
   test("never repairs an exact combo with an empty modality intersection", () => {
@@ -1988,7 +1988,7 @@ describe("Google Gemini catalog metadata", () => {
     // The registry ladder declares minimal for Gemini 3.6 Flash; it now flows through
     // (previously sanitize silently dropped it) plus the mock top rungs for subagent spawns.
     expect((entry?.supported_reasoning_levels as Array<{ effort: string }>).map(level => level.effort))
-      .toEqual(["minimal", "low", "medium", "high", "max", "ultra"]);
+      .toEqual(["minimal", "low", "medium", "high", "max", "ultra", "persistent"]);
     expect(entry?.input_modalities).toEqual(["text", "image"]);
     expect(entry?.context_window).toBe(1_048_576);
   });
@@ -2017,7 +2017,7 @@ describe("Cursor Kimi K3 catalog default effort", () => {
 
     expect(entry).toBeDefined();
     expect((entry?.supported_reasoning_levels as Array<{ effort: string }>).map(level => level.effort))
-      .toEqual(["low", "high", "max", "ultra"]);
+      .toEqual(["low", "high", "max", "ultra", "persistent"]);
     expect(entry?.default_reasoning_level).toBe("max");
   });
 });
@@ -2628,7 +2628,7 @@ describe("configured CatalogModel displayName -> catalog display_name", () => {
       const levels = (row?.supported_reasoning_levels ?? []).map((l: { effort: string }) => l.effort);
       // The sync appends the mock top rungs (max/ultra) for subagent spawn compatibility;
       // the declared medium/max survive verbatim, the inherited low/high does not.
-      expect(levels).toEqual(["medium", "max", "ultra"]);
+      expect(levels).toEqual(["medium", "max", "ultra", "persistent"]);
       expect(row?.default_reasoning_level).toBe("max");
     } finally {
       globalThis.fetch = originalFetch;
@@ -2758,7 +2758,7 @@ describe("configured CatalogModel displayName -> catalog display_name", () => {
       const entries = buildCatalogEntries(nativeTemplate(), [], models);
       const row = entries.find(e => e.slug === "custom-provider/renamed-model");
       const levels = (row?.supported_reasoning_levels ?? []).map((l: { effort: string }) => l.effort);
-      expect(levels).toEqual(["none", "low", "max", "ultra"]);
+      expect(levels).toEqual(["none", "low", "max", "ultra", "persistent"]);
       // `none` is declared but real rungs exist: the implicit default must be low, not none.
       expect(row?.default_reasoning_level).toBe("low");
     } finally {
@@ -2808,7 +2808,7 @@ describe("configured CatalogModel displayName -> catalog display_name", () => {
       const entries = buildCatalogEntries(nativeTemplate(), [], models);
       const row = entries.find(e => e.slug === "custom-provider/renamed-model");
       const levels = (row?.supported_reasoning_levels ?? []).map((l: { effort: string }) => l.effort);
-      expect(levels).toEqual(["low", "max", "ultra"]);
+      expect(levels).toEqual(["low", "max", "ultra", "persistent"]);
       // No high in the ladder, so the fallback default is medium? low is the first rung —
       // applyReasoningLevels picks medium when present, else high, else the first entry.
       expect(row?.default_reasoning_level).toBe("low");
@@ -3420,7 +3420,7 @@ describe("Codex catalog routed normalization", () => {
     const routed = entries.find(e => e.slug === "anthropic/claude-sonnet-4-6");
 
     expect(routed).toBeDefined();
-    expect(routed).not.toHaveProperty("model_messages");
+    expect(Object.keys((routed?.model_messages ?? {}) as object).sort()).toEqual(["persistent_instructions", "persistent_turn_budget"]);
     expect(routed?.tool_mode).toBe("code_mode_only");
     // Routed entries do not inherit a native template's surface pin; the global
     // Codex v2 flag can choose the surface freely unless upstream pins the model.
@@ -4075,7 +4075,7 @@ describe("Codex catalog routed normalization", () => {
     { name: "openai", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "key", modelId: "gpt-6-astra", efforts: ["low"], defaultEffort: "low", catalogEfforts: ["low"] },
     { name: "openai", adapter: "openai-chat", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "key", modelId: "gpt-6-astra", efforts: ["low"], defaultEffort: "low", catalogEfforts: ["low"] },
     { name: "openai-apikey", adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", modelId: "gpt-6-astra", efforts: ["low"], defaultEffort: "low", catalogEfforts: ["low"] },
-    { name: "openai", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", modelId: "gpt-unproven", efforts: ["none", "minimal", "low"], defaultEffort: "minimal", catalogEfforts: ["none", "minimal", "low", "max", "ultra"] },
+    { name: "openai", adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward", modelId: "gpt-unproven", efforts: ["none", "minimal", "low"], defaultEffort: "minimal", catalogEfforts: ["none", "minimal", "low", "max", "ultra", "persistent"] },
   ] satisfies Array<{ name: string; adapter: OcxProviderConfig["adapter"]; baseUrl: string; authMode: OcxProviderConfig["authMode"]; modelId: string; efforts: string[]; defaultEffort: string; catalogEfforts: string[] }>)(
     "custom $name/$modelId does not inherit native identity from $baseUrl / $authMode / $adapter",
     async fixture => {
@@ -5141,7 +5141,7 @@ describe("Codex catalog routed normalization", () => {
       const catalogEntries = buildCatalogEntries(null, [], models);
       const multiAgentCatalog = catalogEntries.find(entry => entry.slug === "xai/grok-4.20-multi-agent-0309");
       expect((multiAgentCatalog?.supported_reasoning_levels as { effort: string }[]).map(level => level.effort))
-        .toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
+        .toEqual(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
       expect(models.find(model => model.provider === "xai" && model.id === "grok-4.20-multi-agent-0309")?.supportsReasoningSummaries)
         .toBeUndefined();
       expect(getModelMetadata("xai", "grok-4.20-multi-agent-0309")).toMatchObject({
@@ -6086,19 +6086,19 @@ describe("Codex catalog routed normalization", () => {
 
   test("built-in DeepSeek and GLM effort models opt into Codex reasoning propagation (#1100)", async () => {
     const expected = [
-      { slug: "deepseek/deepseek-v4-flash", efforts: ["low", "high", "max", "ultra"] },
-      { slug: "deepseek/deepseek-flash", efforts: ["low", "high", "max", "ultra"] },
+      { slug: "deepseek/deepseek-v4-flash", efforts: ["low", "high", "max", "ultra", "persistent"] },
+      { slug: "deepseek/deepseek-flash", efforts: ["low", "high", "max", "ultra", "persistent"] },
       { slug: "opencode-go/deepseek-v4-flash", efforts: ["low", "high", "max"] },
       { slug: "opencode-go/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
       { slug: "opencode-go/glm-5.2", efforts: ["low", "medium", "high", "xhigh", "max"] },
       { slug: "opencode-go/glm-5.1", efforts: ["low", "medium", "high", "xhigh", "max"] },
       { slug: "opencode-go/glm-5", efforts: ["low", "medium", "high", "xhigh", "max"] },
-      { slug: "zai/glm-5.2", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-      { slug: "zai/glm-5.2[1m]", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-      { slug: "zhipu-bigmodel/glm-4.6", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-      { slug: "zhipu-bigmodel/glm-4.7", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-      { slug: "zhipu-bigmodel/glm-5", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
-      { slug: "zhipu-bigmodel/glm-5.1", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"] },
+      { slug: "zai/glm-5.2", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+      { slug: "zai/glm-5.2[1m]", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+      { slug: "zhipu-bigmodel/glm-4.6", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+      { slug: "zhipu-bigmodel/glm-4.7", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+      { slug: "zhipu-bigmodel/glm-5", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
+      { slug: "zhipu-bigmodel/glm-5.1", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] },
     ];
     const models = await gatherRoutedModels({
       providers: {
@@ -6297,7 +6297,7 @@ describe("Codex catalog routed normalization", () => {
 
     expect(
       (routed?.supported_reasoning_levels as Array<{ effort: string }> | undefined)?.map(level => level.effort),
-    ).toEqual(["low", "high", "max", "ultra"]);
+    ).toEqual(["low", "high", "max", "ultra", "persistent"]);
     expect(routed?.supports_reasoning_summaries).toBe(false);
   });
 
@@ -6862,7 +6862,7 @@ describe("OpenAI API trusted catalog augmentation", () => {
       context_window: 1_050_000, auto_compact_token_limit: 922_000,
       additional_speed_tiers: ["fast", "flex"],
       // Routed catalogs advertise OCX's synthetic Ultra; the API wire ladder above stops at max.
-      supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map(effort => expect.objectContaining({ effort })),
+      supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"].map(effort => expect.objectContaining({ effort })),
     });
     const capped = augmentRoutedModelsWithRegistryOpenAiApiRows([], openAiApiCatalogConfig({ modelMaxOutputTokens: { "gpt-6-astra": 16_000 } }));
     expect(capped.find(row => row.id === "gpt-6-astra")?.maxOutputTokens).toBe(16_000);

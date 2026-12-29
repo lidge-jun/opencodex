@@ -23,7 +23,7 @@ test("other providers retain their existing virtual tiers", () => {
   const entry = deriveEntry(null, "other/model", "Other", 1, {
     provider: "other", id: "model", reasoningEfforts: ["high"],
   });
-  expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(["high", "max", "ultra"]);
+  expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(["high", "max", "ultra", "persistent"]);
 });
 
 test("sync does not reintroduce max for Muse", () => {
