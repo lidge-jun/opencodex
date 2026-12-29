@@ -474,13 +474,9 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Keep its real listener lifecycle in a fresh process on every platform.
   "codex-integration/active-registry-admission.test.ts",
   "update/update-stop-first.test.ts",
-  // The real-proxy rollback cases together exceeded the hosted 120s deadline,
-  // including when run alone. Each group keeps its original per-case bounds.
+  // Keep upstream's two real-proxy rollback files separate even without timing data.
   "update/update-rollback-launcher.test.ts",
-  "update/update-rollback-launcher-state.test.ts",
-  "update/update-rollback-launcher-commands.test.ts",
-  "update/update-rollback-launcher-download.test.ts",
-  "update/update-rollback-launcher-handoff.test.ts",
+  "update/update-rollback-launcher-prepare.test.ts",
   // On hosted Linux the combined matrix used 119.6 s of a 120 s batch (job 162248200982).
   // Preserve each installer's full matrix, but isolate it from the other installers
   // and the registered-service cases. Do not raise the hosted batch deadline.
@@ -788,7 +784,7 @@ export async function runTestLane(
     if (stderr) writers.stderr(stderr);
     const output = stdout + "\n" + stderr;
     if (result && !result.complete) {
-      console.error("[test] captured output is incomplete; collected output is shown above.");
+      writers.stderr("[test] captured output is incomplete; collected output is shown above.\n");
       if (exitCode === 0) exitCode = 1;
     }
     if (exitCode === null) {
