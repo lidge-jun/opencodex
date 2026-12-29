@@ -57,7 +57,6 @@ describe("logical-request spend aggregation", () => {
 
     const spend = rows[0]?.spend;
     expect(rows[0]?.logicalRequestId).toBe("lr-combo-1");
-    // Four sends for one user turn, where the largest single attempt reports two.
     expect(spend?.sends).toBe(4);
     expect(spend?.settled).toBe(4);
     expect(spend?.unresolved).toBe(0);
@@ -115,7 +114,6 @@ describe("logical-request spend aggregation", () => {
       expect(persisted.logicalRequestId).toBe("lr-persist-1");
       expect(persisted.spend).toEqual({ sends: 4, settled: 3, unresolved: 1, reserved: 4, moveReasons: ["quota_refusal"] });
       expect(persisted.cacheProvenance).toBe("observed");
-      // #4592's trap one layer down: the row carried the move and the disk projection dropped it.
       expect(persisted.affinity).toBe("rebound");
       expect(persisted.affinityReason).toBe("quota_refusal");
       const hydrated = requestLogEntryFromPersistedUsage(persisted);
@@ -155,8 +153,6 @@ describe("logical-request spend aggregation", () => {
     const dto = requestLogDto(row("synthesized", 0));
     expect(dto.logicalRequestId).toBe("lr-dto-1");
     expect(dto.spend).toEqual({ sends: 4, settled: 4, unresolved: 0, reserved: 4 });
-    // A zero emitted for wire compatibility qualifies the estimate exactly as a missing detail
-    // does, rather than pricing the turn as a measured full-price uncached send.
     expect(reasonsFor(row("synthesized", 0))).toContain("cache_detail_missing");
     expect(reasonsFor(row("observed", 400))).not.toContain("cache_detail_missing");
   });

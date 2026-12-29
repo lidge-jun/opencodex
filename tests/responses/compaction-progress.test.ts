@@ -65,15 +65,12 @@ function bridged() {
     async send(text: string) {
       await source.waitingForRead();
       source.send(text);
-      // The next upstream read occurs after the bridge consumes any adapter heartbeat.
       await source.waitingForRead();
     },
   };
 }
 
 describe("buffered Responses compaction progress", () => {
-  // Codex oracle: openai/codex d2d5b702, codex-api/src/sse/responses.rs:367-408.
-  // Indices make these canonical reasoning fixtures; progress itself carries no content.
   for (const delta of [
     { type: "response.output_text.delta", delta: "Buffered progress" },
     { type: "response.reasoning_summary_text.delta", delta: "Buffered progress", summary_index: 0 },

@@ -294,7 +294,6 @@ describe("Anthropic rate-limit headers feed the routing cache", () => {
       "anthropic-ratelimit-unified-5h-utilization": "0.25",
     }), 0);
     recordAnthropicAccountQuotaFromHeaders(ids[0]!, new Headers({ "content-type": "application/json" }), 0);
-    // A response that says nothing about quota is not evidence that the quota is gone.
     expect(getCachedProviderAccountQuota("anthropic", ids[0]!)?.fiveHourPercent).toBe(25);
   });
 
@@ -811,7 +810,6 @@ describe("Anthropic known-reset expiry", () => {
     try { observe(id!); } finally { timer.mockRestore(); }
     now += 60_000;
     flush();
-    // The fired callback admits its write after any overlapping config-root ACL flight (#7815).
     await settleAccountQuotaPersistForTests();
     const disk = JSON.parse(readFileSync(join(home, "provider-account-quota-cache.json"), "utf8"));
     const key = `anthropic\u0000${id}`;

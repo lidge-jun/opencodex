@@ -253,8 +253,6 @@ test.each([false, true])("first text is replayed once and later errors stay SSE 
 });
 
 test("a disabled stall watchdog still gives Devin a finite preflight", async () => {
-  // stallTimeoutSec: 0 disables the stream watchdog (#5876); it must not turn into a zero-length
-  // preflight that commits SSE before the first event.
   const response = await run({ stallTimeoutSec: 0 });
   expect(response.status).toBe(429);
   expect(response.headers.get("retry-after")).toBe("60");

@@ -46,7 +46,6 @@ function selectionSessionFixture() {
     convergeCodexCatalog: async () => ({ status: "failed", reason: "disk" }),
     syncClaudeAgentDefsBestEffort: async () => {},
   };
-  // Cache this Request's original admission: subsequent stream checks must ignore it.
   expect(requireManagementAuth(req, state, ctx.config)).toBeNull();
   return { ctx, state, token };
 }
@@ -365,7 +364,6 @@ describe("multiauth accounts API", () => {
       const first = body.accounts.find(account => account.id === "aaaa1111");
       expect(first?.email).toBe("first@example.com");
       expect(first?.accountLabel).toBe("first@example.com");
-      // The tray-facing masked label keeps its contract regardless of the flag.
       expect(first?.maskedLabel).toBe("f***t@example.com");
       expect(first?.maskedLabel).not.toBe(first?.email);
     } finally { await server.stop(true); }
@@ -489,11 +487,6 @@ describe("multiauth accounts API", () => {
       const body = await res.json() as { accounts: Array<{ id: string; plan?: string | null }> };
       const account = body.accounts[0]!;
 
-      // The key must be PRESENT and null, not omitted. A consumer weighting a pool by seat size
-      // has to tell "this version looked and upstream did not say" apart from "this proxy is too
-      // old to report a tier"; omitting the key collapses those and invites assuming a tier
-      // (#3777). Anthropic's usage endpoint carries no subscription field, so null is the only
-      // truthful answer available today.
       expect("plan" in account).toBe(true);
       expect(account.plan).toBeNull();
     } finally {

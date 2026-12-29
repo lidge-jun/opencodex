@@ -49,7 +49,6 @@ test("Aside preserves high file identities without admitting shared targets or d
       currentAccountId: 0, accounts: [{ id: 0 }, { id: 1 }],
     }));
     for (const path of paths) fs.writeFileSync(path, "{}");
-    // Controlled IDs must not hide a runtime lacking native BigInt stat support.
     expect(typeof nativeStat(paths[0]!, { bigint: true }).ino).toBe("bigint");
     expect(typeof nativeLstat(paths[0]!, { bigint: true }).ino).toBe("bigint");
     const lstatSpy = spyOn(fs, "lstatSync");

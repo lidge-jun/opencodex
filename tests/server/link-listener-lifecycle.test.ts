@@ -394,7 +394,6 @@ describe("hub-link listener lifecycle", () => {
       captureRouteDefaults: () => { attempts += 1; if (attempts < 3) throw new Error("config lock busy"); },
     });
     lifecycle.start(context());
-    // The listener still serves while the capture is owed.
     expect(lifecycle.status().state).toBe("listening");
     expect(attempts).toBe(1);
     for (let i = 0; i < 100 && attempts < 3; i += 1) await Bun.sleep(5);

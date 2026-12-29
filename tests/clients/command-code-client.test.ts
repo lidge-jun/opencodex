@@ -121,7 +121,6 @@ describe("Command Code user home resolution", () => {
 
   for (const HOME of ["relative", "", " \t "]) {
     test(`falls back to the default home for invalid HOME ${JSON.stringify(HOME)}`, () => {
-      // A present but invalid HOME must not fall through to USERPROFILE.
       expect(commandCodeConfigPath({ HOME, USERPROFILE: userProfile }, homedir(), "win32"))
         .toBe(join(homedir(), ".commandcode", "providers.json"));
     });
@@ -152,13 +151,6 @@ describe("Command Code user home resolution", () => {
   });
 });
 
-// A routed model reaches this exporter under ONE canonical selector, but the proxy
-// publishes it under two interchangeable spellings: the raw selector with inner
-// slashes (what /v1/models emits) and the Codex-facing encoded form where inner
-// slashes became dashes (what ~/.codex/config.toml stores). Command Code addresses
-// models by exact key, so a client that resolves the active model from one surface
-// and looks it up in the other writes a config whose own active model is absent
-// from its catalog.
 describe("Command Code model-key spelling", () => {
   test("keys every model by the spelling the client can actually call", () => {
     const document = buildCommandCodeClientConfig({
@@ -220,7 +212,6 @@ describe("Command Code model-key spelling", () => {
       ],
     }) as CommandCodeGeneratedConfig;
     const models = document.provider[OPENCODE_PROVIDER_ID]!.models;
-    // Both must survive: neither is a spelling of the other.
     expect(Object.keys(models).length).toBe(2);
     expect(models["command-code/vendor/a/b"]?.contextWindow).toBe(1_000_000);
     expect(models["command-code/vendor/a-b"]?.contextWindow).toBe(500_000);

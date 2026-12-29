@@ -586,7 +586,6 @@ describe("integration mutation plan: what an undo would change", () => {
 
     expect(plan.changes).toContainEqual({ kind: "replace", path: "settings.providers.opencodex" });
     expect(plan.changes.some(change => change.kind === "remove" || change.kind === "add")).toBe(false);
-    // The plan names places, never what is in them or where the file lives.
     expect(JSON.stringify(plan)).not.toContain(CANARY);
     expect(JSON.stringify(plan)).not.toContain(CONFIG_PATH);
   });

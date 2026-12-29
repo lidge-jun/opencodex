@@ -40,8 +40,6 @@ const EXPECTED_ADAPTER_NAMES = {
 function provider(adapter: string): OcxProviderConfig {
   return {
     adapter,
-    // mimo-free throws for non-canonical endpoints since #1714; every other
-    // adapter accepts the placeholder URL.
     baseUrl: adapter === "mimo-free"
       ? "https://api.xiaomimimo.com/api/free-ai/openai/chat"
       : adapter === "codebuddy"

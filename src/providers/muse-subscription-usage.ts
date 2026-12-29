@@ -1,26 +1,4 @@
-/**
- * Meta's subscription-usage SSE frame.
- *
- * Meta publishes no quota endpoint — 17 plausible REST paths were probed and every one
- * 404s, and no `x-ratelimit-*` header appears on any of three measured request shapes
- * (devlog/_plan/260903_muse_spark_plan_oauth/003 §E). The only machine-readable usage
- * Meta emits arrives mid-stream, as one extra event alongside the ordinary
- * `response.*` sequence on a streaming `POST /v1/responses`.
- *
- * That inverts the usual seam: this module is fed by the request path, not by a probe,
- * and nothing can refresh its output on demand — obtaining a newer value would mean
- * spending a real inference turn.
- *
- * Measured payload (2026-09-03):
- *
- * ```json
- * { "type": "response.subscription_usage",
- *   "subscription": {
- *     "tier": "27681393394859588",
- *     "window": { "used_percent": 0, "resets_at": 1788431188, "window_duration_mins": 300 },
- *     "weekly": { "used_percent": 0, "resets_at": 1788739200 } } }
- * ```
- */
+/** Meta's subscription-usage SSE frame. */
 import { asRecord, normalizePercent, normalizeResetAt, toFiniteNumber } from "./quota-wire";
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
 import { parseMuseMspSubscriptionUsage } from "./muse-msp-wire";
@@ -36,16 +14,7 @@ export function isMuseSubscriptionUsagePayload(payload: unknown): boolean {
   return asRecord(payload)?.type === MUSE_SUBSCRIPTION_USAGE_TYPE;
 }
 
-/**
- * Translate the frame into a `ProviderQuota`.
- *
- * Returns null — never throws — for anything unrecognizable. This runs inside SSE
- * inspection on a live request, where the only acceptable failure is silence: a parse
- * error must not cost the user their turn.
- *
- * `subscription.tier` is deliberately dropped. It is an opaque numeric id, not the plan
- * label the Muse CLI prints, so surfacing it would show a meaningless number.
- */
+/** Translate the frame into a `ProviderQuota`. */
 export function museUsageWindowsToQuota(usage: unknown): ProviderQuota | null {
   const subscription = asRecord(usage);
   if (!subscription) return null;
@@ -96,12 +65,8 @@ export function museUsageWindowsToQuota(usage: unknown): ProviderQuota | null {
 }
 
 /**
- * The streaming-frame entry point.
- *
- * Kept as a thin adapter over the shared mapper: the frame nests the same two windows
- * under `subscription`, the muse-code/key response nests them under `subs_usage`
- * (devlog/_fin/260912_muse_device_oauth/001 C). Two parsers would drift, and the
- * five-hour-window discrimination above is the part that must not.
+ * The streaming-frame entry point. Kept as a thin adapter over the shared mapper: the frame nests the
+ * same two windows under `subscription`, the muse-code/key response nests them under `subs_usage`.
  */
 export function parseMuseSubscriptionUsage(payload: unknown): ProviderQuota | null {
   return museUsageWindowsToQuota(asRecord(payload)?.subscription);

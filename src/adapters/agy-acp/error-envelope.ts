@@ -1,10 +1,4 @@
-/**
- * Bounded leading hold for bare upstream INVALID_ARGUMENT envelopes.
- *
- * The text is model-channel output, so both checks scan it line by line in linear time. A single
- * backtracking regex over the bullet list ran exponentially on a held envelope ending in a lone
- * `*` and stalled the event loop until the engine's backtrack limit (about 1.2 s per check).
- */
+/** Bounded leading hold for bare upstream INVALID_ARGUMENT envelopes. */
 const LIMIT = 8192;
 const PREFIX = "INVALID_ARGUMENT (code 400):";
 

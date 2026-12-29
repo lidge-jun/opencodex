@@ -38,15 +38,7 @@ export interface WindowsServiceStopCommandIo {
   claim?: typeof claimPendingTeardown;
   stopTracked?: typeof stopTrackedProxyForServiceCommand;
   resolveTarget?: typeof resolveTrackedProxyTarget;
-  /**
-   * Tri-state probe of an endpoint. Only a definitive "dead" on EVERY candidate permits
-   * deleting the task; "live" and "unknown" refuse and keep the receipt.
-   */
   endpointLiveness?: (endpoint: { hostname: string; port: number }) => Promise<EndpointLiveness>;
-  /**
-   * Every endpoint this home could be serving on, for the absent-Part-A proof. Defaults to
-   * `endpointsToProve(readRuntimePort(), loadConfig())` — the set `ocx uninstall` proves.
-   */
   endpoints?: () => ProbeEndpoint[];
 }
 
@@ -121,14 +113,6 @@ export function completeWindowsServiceStopReceipt(nonce: string | undefined, cle
   if (!clear(nonce)) console.warn("⚠️  The deferred-teardown receipt could not be removed; the next 'ocx stop' will finish it.");
 }
 
-/**
- * ocx service uninstall / remove: stop and confirm before the task is deleted.
- *
- * Part A leaves the scheduler task registered, so a receipt-less POST still answers
- * `respawnable_service` (409) and the uninstall then refuses with the proxy left running.
- * The receipt is therefore claimed with Part A's record before the child stop, exactly as
- * `ocx service stop` does, and kept until the caller's restore succeeds.
- */
 export async function windowsServiceRemovalStop(
   io: Pick<WindowsServiceStopCommandIo, "stopTracked" | "resolveTarget" | "ownsSharedTeardown" | "claim" | "endpointLiveness" | "endpoints"> = {},
 ): Promise<{ ok: boolean; nonce?: string }> {
@@ -160,15 +144,7 @@ export async function windowsServiceRemovalStop(
     orphanDiscoveryCapMs: WINDOWS_STOP_CAPS.orphanDiscovery,
   });
   if (partA.outcome === "absent") {
-    // "absent" says no manager is registered, not that nothing is serving. `findLiveProxy`
-    // inside the tracked stop can return null when its discovery cap runs out while the
-    // endpoint is live, and `proxyStillLiveAfterStop` returns that same null for a probe
-    // that timed out or failed — which the old branch read as success. Ask the endpoints
-    // themselves, tri-state, and delete the task only when EVERY candidate is definitively
-    // "dead": the receipt endpoint is only one of the addresses this home can serve on, and
-    // a stale runtime record pointing at a closed port used to prove removal while the
-    // configured port had a live listener. No respawn hold: with no manager registered
-    // there is nothing to relaunch the proxy.
+    // "absent" says no manager is registered, not that nothing is serving.
     const proof = await endpointsAllDead(endpoints, io.endpointLiveness ?? probeEndpointLiveness);
     if (proof.dead) return withNonce(nonce);
     console.error(proof.live.length > 0

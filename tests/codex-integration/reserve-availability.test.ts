@@ -400,7 +400,6 @@ describe("native user identity claims", () => {
     expect(nativeUserIdClaims(token({ chatgpt_user_id: "user-a", user_id: "user-a" })))
       .toEqual({ userId: "user-a", conflict: false });
     expect(nativeUserIdClaims(token({ user_id: "user-b" }))).toEqual({ userId: "user-b", conflict: false });
-    // An empty or non-string primary claim selects nothing rather than falling through.
     expect(nativeUserIdClaims(token({ chatgpt_user_id: "", user_id: "user-c" })))
       .toEqual({ userId: undefined, conflict: false });
     expect(nativeUserIdClaims(token({ chatgpt_user_id: 17, user_id: "user-d" })))

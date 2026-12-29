@@ -77,10 +77,6 @@ describe("resend permission", () => {
     expect(leaks).toEqual([]);
   });
 
-  /**
-   * The #4989 boundary. A stream that announced itself and produced nothing may be replaced; the
-   * first output-bearing event closes that door for every cause at once.
-   */
   test("the prelude may still be replaced and the two observed stages may not", () => {
     expect(resendPermission("protocol-prelude", "upstream-declined")).toBe("permitted");
     for (const stage of ["semantic-output", "side-effect"] as const) {
@@ -121,11 +117,6 @@ describe("resend permission", () => {
 });
 
 describe("the four refusals an operator has to tell apart", () => {
-  /**
-   * #5180 reported these arriving as one undifferentiated failure. Waiting, changing account,
-   * changing the prompt and dropping stale ciphertext are four different responses, so the
-   * decision each one produces has to differ somewhere a caller can read.
-   */
   test("rate limit, quota exhaustion, policy refusal and ciphertext refusal never collapse", () => {
     const quartet = ["rate-limit", "quota-exhausted", "policy-refusal", "ciphertext-refusal"] as const;
     const decisions = quartet.map(cause => JSON.stringify([
@@ -151,11 +142,6 @@ describe("the four refusals an operator has to tell apart", () => {
 });
 
 describe("send funding agrees with the permission table", () => {
-  /**
-   * Funding follows the disposition, not the permission. A cause the table refuses to resend
-   * automatically may still be resent by a bounded opt-in recovery, and that send must still be
-   * bought from the request-wide budget -- an unfunded path is how a per-layer counter returns.
-   */
   test("a budget class is named for every cause a resend could ever help", () => {
     const disagreements: string[] = [];
     for (const cause of CAUSES) {
@@ -166,8 +152,6 @@ describe("send funding agrees with the permission table", () => {
   });
 
   test("the bounded opt-in recoveries the proxy already performs are funded", () => {
-    // #4942's reset replay, the empty-completion rebuild and the transient 5xx ladder are all
-    // refused automatically and all really send, so all three need an allowance to draw on.
     for (const cause of ["transport-ambiguous", "empty-output", "upstream-fault"] as const) {
       expect(permitsResend(resendPermission("pre-header", cause))).toBe(false);
       expect(resendSendClass(cause)).toBe("transient");
@@ -192,12 +176,6 @@ describe("recovery kinds speak the shared dictionary", () => {
     expect(causeForRecoveryKind("reasoning-effort-downgrade")).toBe("parameter-rejected");
   });
 
-  /**
-   * Every kind in the roster names a recovery this proxy actually performs, so none of them may
-   * classify as futile. The first draft put the 413 image rebuild and the gateway upload replay
-   * under a futile cause, which would have had the shared model assert that recoveries visible in
-   * the durable log were forbidden and unfunded.
-   */
   test("no recorded recovery classifies as a resend that cannot help", () => {
     // Except the Codex 402 account move: re-asking the exhausted account is futile, and the move
     // to another account is a route decision this table explicitly does not make.

@@ -75,7 +75,6 @@ describe("an encoded body reserves what it is expected to decode to, not what a 
   const json = (text: string) => new TextEncoder().encode(JSON.stringify({ input: text }));
   /** Random text behaves like a real session: about 1.3 times its wire size. */
   const session = zstdCompressSync(json(randomBytes(1_300_000).toString("base64")));
-  /** Repeated text decodes to far more than four times its wire size, and past the 8 MiB floor. */
   const repetitive = json(randomBytes(256 * 1024).toString("base64") + "a repeated line ".repeat(MiB));
   const dense = zstdCompressSync(repetitive);
   const bound = compressedBodyDecodeLimit(dense.byteLength, MAX_DECOMPRESSED_BODY_BYTES);
@@ -223,7 +222,6 @@ describe("an encoded body reserves what it is expected to decode to, not what a 
   });
 
   test("a body that is longer once its numbers are normalized is charged at that length", async () => {
-    // Each "1e20," becomes "100000000000000000000,"; random text keeps the bound above the result.
     const text = `{"input":"${randomBytes(200_000).toString("base64")}","list":[${"1e20,".repeat(MiB)}1]}`;
     const body = zstdCompressSync(new TextEncoder().encode(text));
     const normalized = JSON.stringify(JSON.parse(text)).length;

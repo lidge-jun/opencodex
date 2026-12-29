@@ -128,10 +128,6 @@ function ConnectionCard({ view }: { view: ConnectionView }) {
   );
 }
 
-/**
- * The read-only Connections panel (catch-up 010, G-001): one card per client and Claude home,
- * read once per visit and on Refresh — no timer, the projection reads several files.
- */
 export default function ConnectionsPanel({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const load = useCallback((signal: AbortSignal) => loadConnections(apiBase, signal), [apiBase]);
@@ -146,7 +142,7 @@ export default function ConnectionsPanel({ apiBase, active = true }: { apiBase: 
     <section className="connections-panel" aria-labelledby="connections-panel-title">
       <div className="connect-catalog-head">
         <h3 id="connections-panel-title">{t("connections.title")}</h3>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => resource.refresh({ forceLoading: true })}>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={() => resource.refresh({ forceLoading: true })}>
           {t("connections.refresh")}
         </button>
       </div>

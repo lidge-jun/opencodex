@@ -1,8 +1,3 @@
-/**
- * Multi-agent compatibility shims (follow-up to devlog/260709_v2_gated_ultra):
- * models are no longer v1-pinned by ocx, but legacy/v1-surface requests still need
- * the Proactive delegation prompt when they arrive with the synthetic top tier.
- */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +60,6 @@ type CatalogFixtureModel = {
   accountBound?: boolean;
 };
 
-/** Write an injected-catalog fixture into the active CODEX_HOME. */
 function catalogFixture(dir: string, models: CatalogFixtureModel[]): void {
   writeFileSync(join(dir, "opencodex-catalog.json"), JSON.stringify({
     models: models.map((model, index) => ({
@@ -199,9 +193,6 @@ describe("multiAgentGuidanceText", () => {
       const text = await multiAgentGuidanceText(parsed, options, {
         collectCatalogState: async () => ({ state }),
       });
-      // #1395: withhold OpenCodex's disk-derived claims, but do not prohibit
-      // options the active spawn_agent tool advertises — the global catalog
-      // observation cannot be attributed to the request that triggered it.
       expect(text).toBeNull();
     }
 
@@ -261,8 +252,6 @@ describe("multiAgentGuidanceText", () => {
       const text = await multiAgentGuidanceText(parsed, options, {
         collectCatalogState: () => ({ state }),
       });
-      // No preferred model, no roster, no fallback, and no override prohibition.
-      // The active tool schema stays authoritative.
       expect(text).toBeNull();
     }
 
@@ -332,8 +321,6 @@ describe("multiAgentGuidanceText", () => {
       { subagentModels: configured },
     );
     expect(text).toContain('"gpt-5.6-sol"');
-    // Since upstream 6d4d9442c only an explicit "disabled" pin excludes a model.
-    // Unpinned (null) rows and "v1"-pinned rows are both eligible leaf workers.
     expect(text).toContain('"gpt-5.5"');
     expect(text).toContain('"gpt-5.6-terra"');
     expect(text).toContain('"gpt-5.6-luna"');
@@ -696,7 +683,6 @@ describe("multiAgentGuidanceText", () => {
       parsedFixture({ tools: [{ name: "spawn_agent" }] }),
       { injectionModel: "anthropic/claude-sonnet-5", subagentModels: roster },
     );
-    // differing ladders -> per-model annotation
     expect(v2).toContain('"gpt-5.6-sol" (high/max/ultra)');
     expect(v2).toContain('"anthropic/claude-sonnet-5" (low/medium/high/xhigh)');
     expect(v2).not.toContain("missing/model"); // not in the catalog -> omitted
@@ -715,7 +701,6 @@ describe("multiAgentGuidanceText", () => {
     const v1Tools = [{ name: "spawn_agent", namespace: "multi_agent_v1" }, { name: "send_input", namespace: "multi_agent_v1" }];
     const unset = await multiAgentGuidanceText(parsedFixture({ reasoning: "max", tools: v1Tools }));
     expect(unset).not.toContain("Available models");
-    // an UNRESOLVED roster does not fire guidance on v2 either
     expect(await multiAgentGuidanceText(parsedFixture({ tools: [{ name: "spawn_agent" }] }), { subagentModels: ["nope/none"] })).toBeNull();
   });
 
@@ -780,7 +765,6 @@ describe("multiAgentGuidanceText", () => {
     // v1 ignores injectionPrompt entirely — it only mirrors the upstream Proactive text
     expect(v1).toContain("Proactive multi-agent delegation is active");
     expect(v1).not.toContain("V1 BODY");
-    // gates unchanged: custom prompt does NOT make a bare v2 surface fire
     expect(await multiAgentGuidanceText(parsedFixture({ tools: [{ name: "spawn_agent" }] }), { injectionPrompt: custom })).toBeNull();
   });
 

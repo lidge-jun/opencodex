@@ -12,34 +12,21 @@ export interface CursorRequestedModelParameter {
 
 export interface CursorRunRequest {
   modelId: string;
-  /**
-   * Normalized Cursor identity scope carried from request parsing so checkpoint
-   * observations stay scope-local. Transport metadata only; never serialized on the wire.
-   */
+  /** Normalized Cursor identity scope carried from request parsing so checkpoint observations stay scope-local. */
   _cursorIdentityScope?: string;
   /** Cursor model-picker parameters encoded through AgentRunRequest.requested_model. */
   requestedModelParameters?: readonly CursorRequestedModelParameter[];
   /** Cursor Router optimization parameter; valid only while modelId is the `default` wire model. */
   routingLevel?: CursorRoutingLevel;
-  /**
-   * Cursor Max Mode (ultra/big-context). Set from a synthetic `-1m` picker variant; the wire
-   * keeps the original model id and raises RequestedModel.maxMode + ModelDetails.maxMode
-   * (both fields — missing either can invalid_argument upstream). Devlog 260826 070.
-   */
+  /** Cursor Max Mode (ultra/big-context). */
   maxMode?: boolean;
   /**
-   * Bare API callers (no caller tools, no Codex thread identity) pay a ~10-15K input-token
-   * preamble because an absent AgentRunRequest.mcp_tools field makes Cursor inject its default
-   * native tool catalog. When true, an explicitly empty McpTools wrapper is serialized instead,
-   * suppressing that default. Codex-identified sessions keep the absent-field behavior.
+   * Bare API callers (no caller tools, no Codex thread identity) pay a ~10-15K input-token preamble
+   * because an absent AgentRunRequest.mcp_tools field makes Cursor inject its default native tool
+   * catalog.
    */
   suppressDefaultCursorToolCatalog?: boolean;
-  /**
-   * Corrective active-turn text for the single envelope-echo retry (devlog 260826 gap-10).
-   * When set on an external tool-result continuation, buildPreparedCursorRunRequest uses it as
-   * the userMessageAction prefix instead of the standard continuation text; rawMessages stay
-   * untouched so history replay is unchanged.
-   */
+  /** Corrective active-turn text for the single envelope-echo retry. */
   echoRetryContinuationText?: string;
   conversationId: string;
   /** Prompt fallback for Responses structured output; Cursor has no native schema field. */
@@ -47,33 +34,19 @@ export interface CursorRunRequest {
   system: string[];
   messages: CursorRequestMessage[];
   rawMessages?: readonly OcxMessage[];
-  /**
-   * Images for the active user/developer turn or an external model's trailing tool-result run.
-   * Encoded as SelectedImage blobIdWithData refs under
-   * UserMessage.selected_context (bytes live in the request-scoped KV store for getBlobArgs
-   * hydration). Bounded sourceLabel metadata from tool images is appended to the active action,
-   * outside prunable history; it is not a new image wire field. Native Composer selection stays
-   * unchanged. History stays text-only. data: URLs only in this slice.
-   */
+  /** Images for the active user/developer turn or an external model's trailing tool-result run. */
   selectedImages?: readonly ResolvedCursorImage[];
   tools?: OcxTool[];
   toolChoice?: OcxRequestOptions["toolChoice"];
   parallelToolCalls?: boolean;
-  /**
-   * Clear provider-private context-usage carry-forward before this run. Used when Codex starts a
-   * newly observed compacted context epoch, so pre-compaction totals are not over-reported while
-   * historical previous_response_id replay remains idempotent.
-   */
+  /** Clear provider-private context-usage carry-forward before this run. */
   contextUsageReset?: boolean;
   /**
    * Defaults to true. Set false for compaction summarizer turns: their checkpoints describe the
    * pre-compaction history being summarized and must not become the next turn's carry-forward total.
    */
   contextUsageStoreCheckpoints?: boolean;
-  /**
-   * Reuse a previously captured ConversationStateStructure instead of rebuilding historical
-   * root/turn blobs. Absent means the existing full-replay path.
-   */
+  /** Reuse a previously captured ConversationStateStructure instead of rebuilding historical root/turn blobs. */
   checkpointBytes?: Uint8Array;
   continuationMode?: "full-replay" | "checkpoint";
   checkpointInvalidationReason?: CursorCheckpointInvalidationReason;
@@ -86,10 +59,7 @@ export interface CursorRunRequest {
   _clientToolTraceIngress?: CursorClientToolTraceIngress;
   /** Internal handle carrying the active trace turn across retries; never serialized on the wire. */
   _clientToolTraceTurn?: ActiveCursorClientToolTraceTurn;
-  /**
-   * Internal: the logical turn owner already decided trace eligibility for this request.
-   * Physical attempts and remints reuse that decision instead of claiming a newly armed capture.
-   */
+  /** Internal: the logical turn owner already decided trace eligibility for this request. */
   _clientToolTraceDecided?: boolean;
 }
 

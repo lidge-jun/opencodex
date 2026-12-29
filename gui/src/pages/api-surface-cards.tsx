@@ -1,8 +1,3 @@
-/**
- * Gateway endpoint cards show the state reported by the server. Closed APIs stay visible so
- * the operator can reopen them. Toggles patch protocol settings on the selected target and
- * reload the keys payload.
- */
 import { useState } from "react";
 import { Notice, Switch } from "../ui";
 import { useI18n, type TKey } from "../i18n/shared";

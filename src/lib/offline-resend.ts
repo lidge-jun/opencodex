@@ -10,11 +10,6 @@ export const MAX_OFFLINE_RESEND_WAIT_SEC = 300;
 /** Interval between reachability probes while offline. */
 export const OFFLINE_REACHABILITY_PROBE_INTERVAL_MS = 1_000;
 
-/**
- * Only a DNS resolution failure qualifies (#7958): DNS answering again is exactly the evidence that
- * failure lacked. A refused or unreachable connection would resend into the same failure, and with
- * an outbound proxy a direct reachability probe would not test the path the request takes.
- */
 const DNS_FAILURE_CODES = new Set(["ENOTFOUND", "EAI_AGAIN"]);
 const MAX_CAUSE_DEPTH = 3;
 
@@ -37,7 +32,6 @@ export function isDnsResolutionFailure(error: unknown): boolean {
 export type OfflineResendWait = (error: unknown, signal?: AbortSignal) => Promise<boolean>;
 
 export interface OfflineResendDependencies {
-  /** Resolves when the host resolves; rejects while it does not. */
   resolveHost?: (hostname: string) => Promise<unknown>;
   /** Abortable delay between probes. */
   delay?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -53,22 +47,12 @@ export function setOfflineResendDependenciesForTests(dependencies: OfflineResend
   testDependencies = dependencies;
 }
 
-/** The configured wait in milliseconds, or 0 when the opt-in is off or malformed. */
 export function resolveOfflineResendWaitMs(configuredSec: unknown): number {
   if (typeof configuredSec !== "number" || !Number.isFinite(configuredSec) || configuredSec <= 0) return 0;
   return Math.ceil(Math.min(configuredSec, MAX_OFFLINE_RESEND_WAIT_SEC) * 1_000);
 }
 
-/**
- * Opt-in offline wait for one request (#7958). After a send fails because the destination's name
- * did not resolve (`isDnsResolutionFailure`), poll its DNS until it resolves or `maxWaitMs` passes,
- * then allow one resend. An IP-literal destination never qualifies: DNS proves nothing about it.
- * Nothing was delivered, so the resend cannot repeat an upstream effect; the caller's send budget
- * still counts it. A rejection that is not pre-connect, a second failure, an exhausted wait or a
- * client abort returns the original failure. A client abort answers false rather than throwing:
- * the abort reason would replace the DNS error, and a Codex pool send would then classify a
- * host-wide `connect_neutral` failure as account-attributed `connect_error`.
- */
+/** Opt-in offline wait for one request. */
 export function createOfflineResendWait(url: string, maxWaitMs: number): OfflineResendWait | undefined {
   if (!(maxWaitMs > 0)) return undefined;
   let hostname: string;
@@ -116,16 +100,8 @@ function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * The URL whose name the provider's send actually resolves, or `undefined` when that is unknown.
- * A proxied send resolves the proxy's name, and its DNS failure is the proxy's, so the wait probes
- * the proxy; probing the provider instead could resend into a proxy that still fails, or wait out
- * a provider name only the proxy can resolve. The route follows `configuredOutboundFetch`: the
- * provider's own `proxy`/`noProxy` first, then the global proxy unless `NO_PROXY` exempts the URL.
- * A caller-supplied executor picks its own transport, so it gets no probe; OpenCodex's own wrappers
- * (xAI, Mistral Chat) carry the egress-transparent mark because they send through that same route.
- * A malformed route fails the send anyway.
- */
+// A caller-supplied executor picks its own transport, so it gets no probe; OpenCodex's own wrappers
+// (xAI, Mistral Chat) carry the egress-transparent mark because they send through that same route.
 export function offlineResendProbeUrl(providerName: string, provider: OcxProviderConfig, url: string): string | undefined {
   const executor = (provider as { fetch?: unknown }).fetch;
   if (typeof executor === "function" && !isEgressTransparentExecutor(executor)) return undefined;
@@ -139,7 +115,6 @@ export function offlineResendProbeUrl(providerName: string, provider: OcxProvide
   return globalProxy !== null && !noProxyMatches(target) ? globalProxy : url;
 }
 
-/** The request's offline waiter (#7958), probing the name its send resolves; `undefined` when off. */
 export function createProviderOfflineResendWait(
   providerName: string, provider: OcxProviderConfig, url: string, configuredSec: unknown,
 ): OfflineResendWait | undefined {

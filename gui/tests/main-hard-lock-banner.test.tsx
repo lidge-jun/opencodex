@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MainHardLockBanner } from "../src/components/main-hard-lock-banner";
+import { DICTS, I18nContext, interpolate } from "../src/i18n/shared";
 import { LanguageProvider } from "../src/i18n/provider";
 
 test("blocked windows display their individual limits and actions", () => {
@@ -9,12 +10,19 @@ test("blocked windows display their individual limits and actions", () => {
     { kind: "long" as const, period: "weekly" as const, state: "blocked" as const, percent: 99, threshold: 98 },
   ] };
   const html = renderToStaticMarkup(<LanguageProvider><MainHardLockBanner policy={policy} apiBase="" onChanged={async () => true} /></LanguageProvider>);
-  expect(html).toContain("98% / limit 98%");
+  expect(html).toContain("2% left · Limit 98%");
   expect(html).toContain("Use until 100%");
+  const taiwan = renderToStaticMarkup(
+    <I18nContext.Provider value={{ locale: "zh-TW", setLocale: () => {}, t: (key, vars) => interpolate(DICTS["zh-TW"][key], vars) }}>
+      <MainHardLockBanner policy={policy} apiBase="" onChanged={async () => true} />
+    </I18nContext.Provider>,
+  );
+  expect(taiwan).toContain("剩餘 2% · 限額 98%");
+  expect(taiwan).not.toContain("切換閾值");
   expect(html).toContain("reset time unknown");
 });
 
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { parseHardLockOverrides, parseHardLockWindows } from "../src/main-hard-lock-parse";
@@ -22,27 +30,21 @@ import { parseHardLockOverrides, parseHardLockWindows } from "../src/main-hard-l
 const short = { kind: "short" as const, period: "short" as const, state: "blocked" as const, percent: 98, threshold: 98, resetAt: Date.now() + 3600000 };
 const long = { kind: "long" as const, period: "weekly" as const, state: "blocked" as const, percent: 99, threshold: 98, resetAt: Date.now() + 7200000 };
 const response = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 
 async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx: { host: HTMLElement; click: (label: string, index?: number) => Promise<void>; writes: Record<string, unknown>[]; finish: (r: Response) => void; rerender: (windows: MainAccountHardLockStatus["windows"], identity?: string) => Promise<void> }) => Promise<void>, options: { pending?: boolean; overrides?: unknown[]; identity?: string } = {}) {
-  const previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  const win = new Window({ url: "http://localhost/" });
+  const dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
   let root: Root | undefined;
   let finish!: (r: Response) => void;
   const writes: Record<string, unknown>[] = [];
   try {
-    Object.defineProperty(win.navigator, "language", { value: "en-US", configurable: true });
-    for (const key of ["document", "window", "navigator", "localStorage"] as const) Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-    Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, writable: true, value: true });
-    globalThis.fetch = (async (_input, init) => {
+    dom.setFetch((async (_input, init) => {
       if (init?.method === "PUT") {
         writes.push(JSON.parse(String(init.body)));
         return options.pending ? await new Promise<Response>(resolve => { finish = resolve; }) : response({ mainAccountHardLockOverrides: [] });
       }
       return response({ mainAccountHardLock: { overrides: options.overrides ?? [] } });
-    }) as typeof fetch;
-    const host = win.document.createElement("div") as unknown as HTMLElement;
-    win.document.body.appendChild(host as never);
+    }) as typeof fetch);
+    const host = dom.host;
     const { createRoot } = await import("react-dom/client");
     await act(async () => { root = createRoot(host); root.render(<LanguageProvider><MainHardLockBanner apiBase="" identity={options.identity} policy={{ enabled: true, state: "blocked", windows }} onChanged={async () => true} /></LanguageProvider>); });
     const click = async (label: string, index = 0) => {
@@ -53,9 +55,7 @@ async function interact(windows: MainAccountHardLockStatus["windows"], run: (ctx
     const rerender = async (next: MainAccountHardLockStatus["windows"], identity = options.identity) => { await act(async () => { root!.render(<LanguageProvider><MainHardLockBanner apiBase="" identity={identity} policy={{ enabled: true, state: "blocked", windows: next }} onChanged={async () => true} /></LanguageProvider>); }); };
     await run({ host, click, writes, finish: r => finish(r), rerender });
   } finally {
-    await act(async () => { root?.unmount(); });
-    await win.happyDOM.close();
-    for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+    await dom.teardown(root);
   }
 }
 import type { MainAccountHardLockStatus } from "../src/hooks/useCodexAccountPool";
@@ -140,7 +140,7 @@ test("ready and unknown windows remain visible", async () => {
 });
 
 test("monthly blocked windows use the monthly label", async () => {
-  await interact([{ ...long, period: "monthly" }], async ({ host }) => { expect(host.textContent).toContain("Monthly 99% / limit 98%"); });
+  await interact([{ ...long, period: "monthly" }], async ({ host }) => { expect(host.textContent).toContain("Monthly 1% left · Limit 98%"); });
 });
 
 test("changing the window invalidates an unknown-reset confirmation", async () => {

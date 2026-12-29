@@ -53,8 +53,6 @@ describe("llama.cpp served context ingestion (#1797)", () => {
   });
 
   test("a recognized context field still wins over meta", () => {
-    // Contested on purpose: meta entries are appended last so no provider
-    // already supplying a recognized field changes behavior.
     const hints = catalogHintsFromModelsApiItem("lidge", {
       id: "both",
       context_length: 32768,
@@ -92,8 +90,6 @@ describe("llama.cpp served context ingestion (#1797)", () => {
   });
 
   test("a model present only in the sibling array is still ignored", () => {
-    // Membership is decided entirely by data[]; the conservative boundary that
-    // refuses a stray models key is preserved.
     const extracted = extractProviderModelItems({
       models: [{ id: "ghost" }],
       data: [{ id: "real" }],
@@ -111,11 +107,6 @@ describe("llama.cpp served context ingestion (#1797)", () => {
     expect(items[0]!.context_length).toBeUndefined();
   });
   test("sibling metadata cannot admit a model the provider filter rejects", () => {
-    // Enrichment used to run BEFORE admission filtering, so a models[] entry
-    // could supply the exact field a filter required. Reproduced against the
-    // real Chutes policy: a row without supported_features:["tools"] was
-    // admitted once a same-id sibling provided it. Enrichment may change what
-    // is KNOWN about a model, never WHICH models are published.
     const extracted = extractProviderModelItems({
       models: [{ id: "not-proven-tool-capable", supported_features: ["tools"] }],
       data: [{ id: "not-proven-tool-capable" }],

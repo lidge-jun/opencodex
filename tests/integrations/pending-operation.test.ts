@@ -1,7 +1,3 @@
-/**
- * The pending file: what it holds, which of it a reader keeps, and which files it refuses to act on.
- * The kill matrix is integration-crash-recovery.test.ts.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -123,7 +119,6 @@ describe("the pending file of a change", () => {
   test("the marker of a change goes with a pending file that could not be written, and is no backup", async () => {
     await interrupted();
     const { entry, before, nextText, priorRecord } = JSON.parse(readFileSync(pendingPath(), "utf8")) as PendingOperation;
-    // One backup and one marker: only the backup counts towards what retention reports.
     expect(readdirSync(join(store.root, "snapshots", "opencode")).sort()).toEqual([entry.opId, `${entry.opId}.pending`]);
     expect(store.countSnapshots("opencode")).toBe(1);
 
@@ -399,7 +394,6 @@ ${JSON.stringify(entry)}
     expect(store.listOperations("opencode").map(row => row.opId)).toEqual([opId]);
     expect(store.listOperations()).toHaveLength(1);
     expect(readFileSync(join(store.root, "journal.jsonl"), "utf8").startsWith(damaged)).toBe(true);
-    // The recovered row and its backup are usable, not only listed.
     expect((await restoreIntegrationCoordinated({ ...input(), opId })).ok).toBe(true);
     expect(text()).toBe(ORIGINAL);
   });

@@ -579,7 +579,6 @@ describe("Responses V2 pre-turn compaction HTTP 429 fallback (#9543)", () => {
     expect(streamed.status).toBe(429);
     expect(streamed.headers.get("retry-after")).toBeNull();
 
-    // Verify carryProxyError + carryCodexAccountCooldownResponse provenance survives Retry-After stripping.
     const res = await runWithCompactionRecovery(
       makeRequest(compactionBody(), { "x-codex-turn-metadata": meta }),
       baseConfig(),
@@ -866,7 +865,6 @@ describe("rejected cmp_ compaction item opaque-blob recovery parity (cc-switch 3
       alreadyAttempted: false,
     })).toBe(true);
 
-    // Unknown reasons remain refused.
     expect(shouldAttemptOpaqueBlobRecovery({
       status: 400,
       adapterName: "openai-responses",

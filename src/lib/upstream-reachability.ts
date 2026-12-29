@@ -76,10 +76,6 @@ export function classifyTransportFailureKind(err: unknown): TransportFailureKind
   const rejection = evidence ? evidence.cause : err;
   if (rejection instanceof Error && rejection.name === "TimeoutError") return "timeout";
   if (isPreConnectReachabilityError(rejection)) {
-    // A transient upstream response (5xx) or a credential-visible connection
-    // reset before the rejection proves the host and credential path were
-    // reached: the failure is account-attributable, never the pre-connection
-    // neutral class (issue #914 review).
     if (evidence && (evidence.transientStatuses.length > 0 || evidence.resetSeen)) return "connect_error";
     return "connect_neutral";
   }

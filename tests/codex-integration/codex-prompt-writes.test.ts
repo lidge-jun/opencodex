@@ -242,14 +242,10 @@ describe("toggle restore-default (enabled: null)", () => {
     expect(config).toContain("model = \"x\"");
     const apps = res.body.snapshot.toggles.find((t: any) => t.id === "apps");
     expect(apps.userFileValue).toBeNull();
-    // The switch itself still reads on — absent means default, and the default is on.
     expect(apps.defaultedUserValue).toBe(true);
   });
 
   test("null removes a key from inside a table without orphaning the table", async () => {
-    // skills.include_instructions lives under [skills]; removing the key leaves
-    // the header, which is valid TOML and keeps any hand-written comments
-    // reachable.
     const fx = fixture("model = \"x\"\n\n[skills]\ninclude_instructions = false\n");
     const res = await call("PUT", "/api/codex-prompt/toggle", fx, {
       id: "skills", enabled: null, revision: await revision(fx),
@@ -276,7 +272,6 @@ describe("toggle restore-default (enabled: null)", () => {
     });
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("invalid_body");
-    // fixture("") creates the file; the refusal leaves it byte-identical.
     expect(read(fx.configPath)).toBe("");
   });
 
@@ -292,9 +287,6 @@ describe("toggle restore-default (enabled: null)", () => {
   });
 
   test("a toggle write replaces a non-boolean value instead of duplicating the key", async () => {
-    // `= "bogus"` is a bad fact about the same key. A matcher that only knew
-    // `true|false` used to append a second assignment — and TOML refuses
-    // duplicate keys, so the whole file stopped parsing.
     const fx = fixture("model = \"x\"\ninclude_apps_instructions = \"bogus\"\n");
     const res = await call("PUT", "/api/codex-prompt/toggle", fx, {
       id: "apps", enabled: true, revision: await revision(fx),
@@ -306,8 +298,6 @@ describe("toggle restore-default (enabled: null)", () => {
   });
 
   test("an adjacent comment survives a root toggle write AND a restore-default removal", async () => {
-    // `false# note` — no space before `#` — is still a comment. A matcher that
-    // required whitespace used to drop it on write and on removal.
     const fx = fixture("include_apps_instructions = false# keep me\n");
     const res = await call("PUT", "/api/codex-prompt/toggle", fx, {
       id: "apps", enabled: true, revision: await revision(fx),
@@ -319,7 +309,6 @@ describe("toggle restore-default (enabled: null)", () => {
       id: "apps", enabled: null, revision: await revision(fx),
     });
     expect(res2.status).toBe(200);
-    // The assignment is gone; the comment the user wrote beside it is not.
     expect(read(fx.configPath)).toBe("# keep me\n");
     expect(() => Bun.TOML.parse(read(fx.configPath)!)).not.toThrow();
   });
@@ -330,7 +319,6 @@ describe("toggle restore-default (enabled: null)", () => {
       id: "apps", enabled: false, revision: await revision(fx),
     });
     expect(res.status).toBe(200);
-    // The quoted value is replaced whole; the real comment is preserved.
     expect(read(fx.configPath)).toBe('include_apps_instructions = false # real comment\n');
     expect(() => Bun.TOML.parse(read(fx.configPath)!)).not.toThrow();
   });
@@ -376,7 +364,6 @@ describe("POST /api/codex-prompt/base/import", () => {
     expect(existsSync(fx.storePath)).toBe(false);
     expect(existsSync(journalPathFor(fx.storePath))).toBe(false);
   });
-  /** An external pointer plus the file it names, inside the fixture's own dir. */
   function externalFixture(body: string, name = "somebody-elses.md"): { fx: Fixture; externalPath: string } {
     const root = mkdtempSync(join(tmpdir(), "ocx-prompt-ext-"));
     roots.push(root);
@@ -393,7 +380,6 @@ describe("POST /api/codex-prompt/base/import", () => {
       title === undefined ? { confirm: false } : { confirm: false, title });
   }
 
-  /** Preview (with `title` when given), then confirm bound to exactly that preview. */
   async function importConfirmed(fx: Fixture, title?: string) {
     const preview = await previewImport(fx, title);
     expect(preview.status).toBe(200);
@@ -412,12 +398,9 @@ describe("POST /api/codex-prompt/base/import", () => {
     expect(res.status).toBe(200);
     expect(res.body.changed).toBe(false);
     const p = res.body.preview;
-    // The serialized text is what Codex will read: `# {title}` + the body.
     expect(p.serialized).toBe("# somebody-elses\nShip the external base.");
     expect(p.suggestedTitle).toBe("somebody-elses");
     expect(p.effectiveTitle).toBe("somebody-elses");
-    // The two byte counts are separately named: the body carries the 64 KiB
-    // budget, the serialized figure is the complete file.
     expect(p.bodyBytes).toBe(Buffer.byteLength("Ship the external base.", "utf8"));
     expect(p.serializedBytes).toBe(Buffer.byteLength(p.serialized, "utf8"));
     expect(p.previewSha256).toMatch(/^[0-9a-f]{64}$/);
@@ -453,13 +436,10 @@ describe("POST /api/codex-prompt/base/import", () => {
     const variant = snapshot.baseVariants[0];
     expect(variant.title).toBe("somebody-elses");
     expect(variant.body).toBe("Ship the external base.");
-    // The key now names OUR copy — selection resolves as a managed variant.
     expect(snapshot.baseSelection).toEqual({ kind: "variant", id: variant.id });
     expect(read(join(fx.baseVariantDir, `${variant.id}.md`))).toContain("Ship the external base.");
-    // The user's file is left where it was; nothing external is modified.
     expect(read(externalPath)).toBe("Ship the external base.");
     expect(read(fx.configPath)!).toContain(variant.id + ".md");
-    // Format-agnostic: the original file's basename is gone from the key.
     expect(read(fx.configPath)!).not.toContain("somebody-elses.md");
   });
 
@@ -569,7 +549,6 @@ describe("POST /api/codex-prompt/base/import", () => {
     expect(res.status).toBe(200);
     const p = res.body.preview;
     expect(p.suggestedTitle!.length).toBeLessThanOrEqual(80);
-    // The bounded suggestion is what the heading shows — not the full basename.
     expect(p.serialized.startsWith(`# ${p.suggestedTitle}\n`)).toBe(true);
   });
 
@@ -644,8 +623,6 @@ describe("POST /api/codex-prompt/base/import", () => {
     expect(rewritten).toBe(true);
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("import_body_changed");
-    // Nothing was activated, the newer source survives, and the copied variant
-    // file that provably no config references is cleaned up.
     expect(read(fx.configPath)).toBe(configBefore);
     expect(read(externalPath)).toBe("edited while the confirm held the locks");
     expect(existsSync(fx.baseVariantDir) ? readdirSync(fx.baseVariantDir) : []).toEqual([]);
@@ -769,8 +746,6 @@ describe("POST /api/codex-prompt/base/import", () => {
     });
     expect(res.status).toBe(409);
     expect(res.body.code).toBe("stale_revision");
-    // The variant file is written BEFORE the transaction touches config.toml;
-    // a refused commit must not leave it behind.
     expect(existsSync(fx.baseVariantDir) ? readdirSync(fx.baseVariantDir) : []).toHaveLength(0);
   });
 
@@ -785,8 +760,6 @@ describe("POST /api/codex-prompt/base/import", () => {
   });
 
   test("a single-quoted model_instructions_file is replaced, not duplicated", async () => {
-    // TOML literal strings are legal here; a matcher that only knew "..." used
-    // to append a second assignment and corrupt the file.
     const root = mkdtempSync(join(tmpdir(), "ocx-prompt-ext-"));
     roots.push(root);
     const externalPath = join(root, "quoted.md");
@@ -802,8 +775,6 @@ describe("POST /api/codex-prompt/base/import", () => {
   });
 
   test("a double-quoted key is replaced too, and an adjacent comment survives", async () => {
-    // "key" assigns the same key as bare `key` — skipping it used to append a
-    // duplicate; and `# note` glued to the value is a comment, not value text.
     const root = mkdtempSync(join(tmpdir(), "ocx-prompt-ext-"));
     roots.push(root);
     const externalPath = join(root, "dq.md");

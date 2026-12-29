@@ -243,7 +243,6 @@ test("conflicting authenticated refresh proof fails with durable replay guard", 
   expect(getAccountCredential("anthropic", id)).toEqual(credential);
   expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBe(true);
   expect(refreshRecordState("anthropic", credential.refresh)).toBe("unknown");
-  // Its only copy.
   expect(listCredentialRecords()).toMatchObject([{ record: { next: { refresh: "synthetic-other-rt" } } }]);
 });
 
@@ -559,7 +558,6 @@ test("a row saved without an organization is observed by its own bearer before a
   await saveCredential("anthropic", orgCredential("synthetic-org-b", ORG_B));
   expect(asked).toEqual(["synthetic-legacy"]);
   expect(anthropicRows()).toHaveLength(2);
-  // Observation decides the slot only; the legacy row itself is not rewritten.
   expect(getAccountCredential("anthropic", legacy.id)).toEqual(legacy.credential);
   await saveCredential("anthropic", orgCredential("synthetic-org-a", ORG_A));
   expect(anthropicRows()).toHaveLength(2);
@@ -1360,7 +1358,6 @@ test("UUID recovery refuses ambiguous slots and preserves other accounts and org
   const incoming = orgCredential("synthetic-incoming", ORG_A);
   const row = (id: string, credential: OAuthCredentials) => ({ id, credential, addedAt: 0 });
   const emailOnly = row("email-only", emailOnlyCredential("synthetic-email-only", ORG_A));
-  // Never a row of another known account or organization, and never a guess between candidates.
   expect(findAnthropicLoginSlot([row("other-account", orgCredential("synthetic-other", ORG_A, "synthetic-account-b"))], incoming)).toBeUndefined();
   expect(findAnthropicLoginSlot([row("other-organization", emailOnlyCredential("synthetic-org-b", ORG_B))], incoming)).toBeUndefined();
   expect(() => findAnthropicLoginSlot([emailOnly, row("twin", emailOnlyCredential("synthetic-twin", ORG_A))], incoming))

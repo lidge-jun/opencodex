@@ -1,4 +1,3 @@
-/** Both instances enter the real translated handlers and preserve one canonical Anthropic wire. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createAnthropicInstanceFixture, instanceFixtureUuid, type AnthropicInstanceFixture } from "../helpers/anthropic-instance-fixture";
 import type { AnthropicInstanceId } from "../../src/providers/anthropic-instance-id";

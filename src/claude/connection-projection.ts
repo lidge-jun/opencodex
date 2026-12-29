@@ -1,11 +1,3 @@
-/**
- * Read-only Claude rows of the Connections view (catch-up 010, G-001/G-002).
- *
- * One Claude Code row per registered home (the default `claudeConfigDir` plus the explicit
- * `claudeCode.extraConfigDirs`; nothing is discovered on disk) and one Claude Desktop row. The
- * first-party switch acts on the default home only, so only that row carries an intent, drift
- * and a switch-off preview; extra homes report what their settings.json routes to.
- */
 import { join } from "node:path";
 import { claudeDesktopIntegrationEnabled } from "../codex/desired-state";
 import type { ConnectionDriftReason, ConnectionObserved, ConnectionOwner, ConnectionView } from "../integrations/connection-view";

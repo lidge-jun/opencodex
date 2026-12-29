@@ -103,7 +103,6 @@ test("envelopes from a newer build are relayed verbatim and one rejection does n
     expect(sent[1]).not.toContain(value);
   }
   expect(sent.join("")).not.toContain("future summary");
-  // Recovery shapes one send. The history the client replays next turn keeps every byte.
   expect(history).toEqual(stored);
 });
 

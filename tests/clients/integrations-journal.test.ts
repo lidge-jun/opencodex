@@ -9,7 +9,6 @@ import { createIntegrationStateStore, type IntegrationStateStore } from "../../s
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
-/** Activation coverage for devlog/_fin/260802_client_toggle_api/021 §6. */
 let root: string;
 let store: IntegrationStateStore;
 
@@ -58,7 +57,6 @@ describe("append and read back", () => {
 
   test("a torn final line is skipped, not thrown", () => {
     store.appendJournal(entry({ opId: "intact" }));
-    // Simulate a crash mid-append.
     appendFileSync(join(root, "journal.jsonl"), '{"opId":"torn","clientI');
     expect(store.listOperations().map(row => row.opId)).toEqual(["intact"]);
   });
@@ -140,12 +138,6 @@ describe("snapshots", () => {
   });
 
   test("ten BACKUPS are kept, not ten operations", () => {
-    /*
-     * An apply to an absent file records `snapshot: none` — a real row with
-     * nothing stored. Retention used to take the newest ten ROWS and then
-     * filter, so a history alternating stored and none kept only five backups
-     * while the docs promised ten. Interleave them and count the files.
-     */
     for (let index = 0; index < SNAPSHOT_RETENTION * 2; index += 1) {
       const opId = `op-${String(index).padStart(3, "0")}`;
       const snapshot = index % 2 === 0
@@ -227,7 +219,6 @@ describe("store isolation", () => {
       otherStore.captureSnapshot("pi", "elsewhere", "bytes\n");
       otherStore.markPruneFailure("pi", "boom");
 
-      // Nothing leaked into the first store.
       expect(store.listOperations()).toEqual([]);
       expect(store.readMaintenance()).toEqual({ pruneFailures: {} });
       expect(existsSync(join(root, "snapshots", "pi", "elsewhere"))).toBe(false);
@@ -377,19 +368,6 @@ describe("store isolation", () => {
   });
 });
 
-/**
- * `OperationKind` is declared three times and imported zero times across the
- * boundaries that carry it: the store writes it, the management route re-declares
- * it in its envelope, and the GUI adapter re-declares it again. Neither of the
- * latter two imports from `src/integrations/journal`, so the compiler has nothing
- * to compare and a kind added in one place is a silent gap in the others -- the
- * rollback list renders a raw i18n key and no build fails.
- *
- * Only the GUI's `JOURNAL_KIND_KEY` is compiler-checked, and only against the
- * GUI's own copy of the union. This reads all three declarations as text, which
- * is unpleasant and is also the only thing that can see across three trees that
- * do not share a module graph.
- */
 describe("the operation-kind union agrees across the three trees that redeclare it", () => {
   const UNION = /"apply"\s*\|\s*"disable"\s*\|\s*"refresh"\s*\|\s*"restore"[^;]*/;
 
@@ -428,14 +406,6 @@ describe("the operation-kind union agrees across the three trees that redeclare 
   });
 });
 
-/**
- * Deletion as an APPEND (devlog/_plan/260904_priority65_closeout/060 §2.2).
- *
- * The naive implementation rewrites journal.jsonl without the row, which breaks
- * the three things this file's header promises. These tests pin the tombstone
- * shape instead: the physical line survives, a later record retires it, and the
- * public reader never leaks the retirement record into `JournalEntry[]`.
- */
 describe("tombstones retire a row without rewriting the log", () => {
   test("a retired row disappears from list and find, and the file only grew", () => {
     store.appendJournal(entry({ opId: "keep-me" }));
@@ -452,7 +422,6 @@ describe("tombstones retire a row without rewriting the log", () => {
     const after = readFileSync(join(root, "journal.jsonl"), "utf8");
     expect(after.startsWith(before)).toBe(true);
     expect(after.length).toBeGreaterThan(before.length);
-    // And the retired row's own line was never touched.
     expect(after).toContain('"opId":"retire-me"');
   });
 
@@ -474,12 +443,6 @@ describe("tombstones retire a row without rewriting the log", () => {
   });
 
   test("a tombstone hides the row on the per-client read too", () => {
-    /*
-     * The tombstone carries an opId, not a clientId, so a pass that filtered by
-     * client BEFORE collecting tombstones would drop it and resurrect the row on
-     * the filtered route while the global route hid it. The two routes read the
-     * same log and must agree.
-     */
     store.appendJournal(entry({ opId: "pi-a", clientId: "pi" }));
     store.appendJournal(entry({ opId: "pi-b", clientId: "pi" }));
     store.appendJournal(entry({ opId: "kimi-a", clientId: "kimi" }));
@@ -506,14 +469,6 @@ describe("tombstones retire a row without rewriting the log", () => {
   });
 
   test("a retired row stops occupying a retention slot", () => {
-    /*
-     * Documented fallout, not an accident (060 §3.1 consumer 3). `pruneSnapshots`
-     * builds its keep set from `listOperations`, so retiring one row slides the
-     * slice(0, N) window down by one and an older backup that was next in line
-     * for collection is kept instead. The direction is safe -- snapshots survive
-     * LONGER, never disappear early -- but "ten backups per client" now means ten
-     * LIVE rows, not ten operations.
-     */
     const opIds: string[] = [];
     for (let index = 0; index < SNAPSHOT_RETENTION; index += 1) {
       const opId = `op-${String(index).padStart(3, "0")}`;
@@ -521,7 +476,6 @@ describe("tombstones retire a row without rewriting the log", () => {
       const snapshot = store.captureSnapshot("pi", opId, `bytes ${index}\n`);
       store.appendJournal(entry({ opId, snapshot }));
     }
-    // Exactly at the bound: every backup is still on disk, none collected yet.
     expect(store.countSnapshots("pi")).toBe(SNAPSHOT_RETENTION);
     const oldest = opIds[0]!;
 

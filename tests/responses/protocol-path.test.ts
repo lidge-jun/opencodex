@@ -1,6 +1,3 @@
-/**
- * The lane-to-path rule shared by the observed trace and the planner (src/protocols/path.ts).
- */
 import { describe, expect, test } from "bun:test";
 import { deliveryModeForLane, requestPathForLane, responsePathForLane } from "../../src/protocols/path";
 

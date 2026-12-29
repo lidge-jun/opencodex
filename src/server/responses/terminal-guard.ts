@@ -146,11 +146,6 @@ function recentTurnHasToolActivity(parsed: OcxParsedRequest): boolean {
   return false;
 }
 
-/**
- * Reports whether the current turn already executed tools: a tool call or tool result after the
- * latest user message. A text-only plan announcement after the last tool activity means the turn
- * stalled there, so it does not count, matching `recentTurnHasToolActivity`.
- */
 function toolActivitySinceLatestUser(parsed: OcxParsedRequest): boolean {
   for (let i = parsed.context.messages.length - 1; i >= 0; i -= 1) {
     const message = parsed.context.messages[i];
@@ -222,9 +217,6 @@ function assistantMessageFromEvents(events: readonly AdapterEvent[], timestamp: 
 
 export function buildContinuationRequest(parsed: OcxParsedRequest, events: readonly AdapterEvent[], nudge = TERMINAL_GUARD_NUDGE): OcxParsedRequest {
   const messages = [...parsed.context.messages];
-  // One clock read for the whole rebuild. Two Date.now() calls could straddle a millisecond
-  // boundary, which made the retained-heartbeat contract test fail intermittently in CI on a
-  // 1ms skew between the assistant message and the nudge that follows it.
   const timestamp = Date.now();
   const assistant = assistantMessageFromEvents(events, timestamp);
   if (assistant) messages.push(assistant);
@@ -236,25 +228,12 @@ export interface GuardedEventStreamOptions {
   parsed: OcxParsedRequest;
   firstEvents: AsyncIterable<AdapterEvent>;
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
-  /**
-   * Physical sends made by this request's continuations so far. A lazy continuation can be
-   * refused before it sends, and then it owes no charge reading. Without this callback, every
-   * continuation that was created counts as sent.
-   */
   continuationSends?: () => number;
   adapterName?: string;
   inboundWire?: InboundWire;
   /** Buffered translations own event leases even when one text block becomes two. */
   bufferedBudget?: TranslatorBudget;
   maxAutoContinuations?: number;
-  /**
-   * Receives the usage of the legs the guard re-asked, so the caller can meter them. When it is
-   * set, a successful terminal carries only the final leg's usage: clients size their context
-   * window from it, and every leg re-sends the whole conversation, so a sum reads as a context
-   * about twice its real size (#8877). A truncated `done` (rendered incomplete), an
-   * `incomplete` or `error` terminal, and a final leg without usage carry the sum of every leg
-   * and hand nothing to this callback. Without it, the terminal always carries the sum.
-   */
   onHiddenUsage?: (usage: OcxUsage) => void;
 }
 
@@ -268,7 +247,6 @@ export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
   return event.type === "heartbeat" || event.type === "tool_call_delta";
 }
 
-/** Merge two reported usages (canonical Responses convention). Shared with the advisor guard. */
 export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undefined, firstIsAttempt = false): OcxUsage | undefined {
   if (!first || !second) {
     const usage = first ?? second;
@@ -305,18 +283,8 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   };
 }
 
-/**
- * Forward adapter events and re-ask only short, suspicious no-tool completions.
- * Retention is bounded per turn; tools or overflow disable analysis without truncating output.
- * Reported usage from completed legs survives a continuation-factory failure. Unreported
- * usage stays absent, and source-iteration failures propagate to the caller's transport handler.
- *
- * @param options Initial stream, parsed history, and continuation callback. The caller owns
- * provider opt-in; the continuation limit defaults to one and is clamped to at most two.
- * @yields Content events, internal assistant boundaries, and terminal events with
- * accumulated reported usage when available (only the final leg's on a successful terminal when
- * `onHiddenUsage` takes the earlier legs). Returning the iterator closes its active source.
- */
+// Forward adapter events and re-ask only short, suspicious no-tool completions. Retention is bounded
+// per turn; tools or overflow disable analysis without truncating output.
 export async function* guardTerminalEventStream(options: GuardedEventStreamOptions): AsyncGenerator<AdapterEvent> {
   const maxContinuations = Math.max(0, Math.min(2, Math.floor(options.maxAutoContinuations ?? 1)));
   let parsed = options.parsed;
@@ -327,7 +295,6 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
   const browserTurn = options.adapterName === "anthropic" && (options.inboundWire ?? "responses") === "responses"
     && maxContinuations > 0 && hasCurrentBrowserResult(parsed);
   let awaitingBrowserAnswer = false;
-  /** Whether the current leg is a continuation that reached the provider. */
   const continuationSent = (): boolean => continuations > 0
     && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
 

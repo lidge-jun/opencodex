@@ -1,18 +1,4 @@
-/**
- * Drop a saved `noVisionModels` list that is still, byte for byte, a retired registry seed.
- *
- * `enrichProviderFromRegistry` fills `noVisionModels` all-or-nothing, so a provider row saved
- * while the registry seeded a blanket list keeps that list after the registry stops seeding it.
- * Qoder Global seeded its whole static discovery roster as text-only until the Global adapter
- * began forwarding image input to the Qoder CLI (#6906). The saved copy would keep every image
- * on the vision sidecar path, stripped or captioned before the adapter could forward it.
- *
- * This projection removes one thing: a saved list identical, in order, to a seed this file names,
- * on a row the registry still owns (same adapter, and the registry transport rule enrichment uses),
- * and only while the registry no longer seeds the list at all. Any edited list does not match and
- * is left alone. `modelCapabilities` and `modelInputModalities` are untouched; they are where a
- * deliberate per-model text-only declaration belongs.
- */
+/** Drop a saved `noVisionModels` list that is still, byte for byte, a retired registry seed. */
 import { PROVIDER_REGISTRY, providerMatchesRegistryTransport } from "./registry";
 import type { OcxConfig } from "../types";
 
@@ -40,9 +26,9 @@ export const STALE_NO_VISION_SEEDS: readonly StaleNoVisionSeed[] = [
   {
     provider: "qoder",
     seeds: [
-      // 2026-09-03 (Qoder Global PAT provider) until the DeepSeek V4.1 transition (#4282).
+      // 2026-09-03 (Qoder Global PAT provider) until the DeepSeek V4.1 transition.
       ["Qwen3.8-Max", "Qwen3.7-Max", "Qwen3.7-Plus", "Kimi-K3", "Kimi-K2.7-Code", "GLM-5.3", "GLM-5.2", "DeepSeek-V4-Pro"],
-      // #4282 until Global image input (#6906).
+      // #4282 until Global image input.
       ["Qwen3.8-Max", "Qwen3.7-Max", "Qwen3.7-Plus", "Kimi-K3", "Kimi-K2.7-Code", "GLM-5.3", "GLM-5.2"],
     ],
   },

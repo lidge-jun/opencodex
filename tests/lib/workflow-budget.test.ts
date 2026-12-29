@@ -82,7 +82,6 @@ describe("workflow count caps", () => {
     const denied = admitWorkflowTurn("r1", "worker", smallPolicy, "c-extra");
     expect(denied?.admitted).toBe(false);
     if (denied && !denied.admitted) expect(denied.reason).toBe("workflow-concurrency-exhausted");
-    // The interactive turn that owns the fan-out still gets in.
     expect(admitWorkflowTurn("r1", "interactive", smallPolicy)?.admitted).toBe(true);
   });
 
@@ -349,7 +348,6 @@ describe("workflow spend reservation", () => {
     }
     const after = ledger.snapshot("root", "r1");
     expect(after?.unresolved).toBe(50);
-    // And a late settle for the lost send is correctly refused.
     expect(settleWorkflowSpend("s2", { inputTokens: 30, outputTokens: 20 }, ledger)).toBe(false);
   });
 
@@ -358,8 +356,6 @@ describe("workflow spend reservation", () => {
     const admitted = admitWorkflowTurn("r1", "interactive", DEFAULT_WORKFLOW_BUDGET_POLICY,
       undefined, 1_000, { sendId: "never-sent", inputTokens: 100, outputCeilingTokens: 50 }, ledger);
     expect(admitted?.admitted).toBe(true);
-    // Admission is not dispatch. A local validation or routing failure between the two used
-    // to be booked as unresolved spend, which invents debt the account never incurred.
     if (admitted?.admitted) admitted.lease.release();
     const snapshot = ledger.snapshot("root", "r1");
     expect(snapshot?.reserved).toBe(0);

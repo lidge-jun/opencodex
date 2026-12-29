@@ -25,7 +25,7 @@ export interface TelemetryStatusSnapshot {
   previewEligible?: boolean;
 }
 
-export const TELEMETRY_TIMEOUT_MS = 15_000;
+const TELEMETRY_TIMEOUT_MS = 15_000;
 export const TELEMETRY_STATUS_CHANGED_EVENT = "ocx:telemetry-status-changed";
 
 const VALID_REASONS: ReadonlySet<string> = new Set([
@@ -82,10 +82,6 @@ export function parseTelemetryStatus(value: unknown): TelemetryStatusSnapshot | 
   };
 }
 
-/**
- * True when the first-run or post-update consent dialog should be presented:
- * undecided install, no environment opt-out override, and reason is awaiting-notice or default-on.
- */
 export function shouldShowTelemetryConsentPrompt(status: TelemetryStatusSnapshot): boolean {
   if (status.decision !== null) return false;
   if (status.envOverride !== null) return false;
@@ -107,10 +103,6 @@ function notifyTelemetryStatusChanged(snapshot: TelemetryStatusSnapshot): void {
   }
 }
 
-/**
- * True when another modal `<dialog>` in `document` is currently open.
- * Used by telemetry dialogs so two modal overlays never stack.
- */
 export function hasOtherOpenModalDialog(ownSelector?: string): boolean {
   if (typeof document === "undefined") return false;
   const dialogs = document.querySelectorAll("dialog");
@@ -233,10 +225,6 @@ export class TelemetrySaveError extends Error {
   }
 }
 
-/**
- * The server records consent only from a human dashboard session; a session restored from a
- * remembered device is refused with `agent_consent_required` and cannot succeed by retrying.
- */
 export function isTelemetryConsentSessionRefused(error: unknown): boolean {
   return error instanceof TelemetrySaveError && error.code === "agent_consent_required";
 }

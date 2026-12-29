@@ -663,7 +663,6 @@ export interface InspectRemoteHostOptions {
   timeoutMs?: number;
 }
 
-/** Read-only remote probe: checks CA fingerprint, settings ownership/drift, and remote port forward reachability. */
 export async function inspectRemoteHost(options: InspectRemoteHostOptions): Promise<RemoteInspectionResult> {
   let host: string;
   let remotePort: number;

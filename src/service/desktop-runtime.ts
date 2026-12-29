@@ -26,7 +26,6 @@ import { verifyWindowsEntriesAcl, WINDOWS_OWNER_ACL_TIMEOUT_MS, type WindowsAclE
 import { windowsDesktopInstall, type WindowsDesktopInstall } from "../desktop-update/install";
 import { readServiceInstallState, type ServiceInstallState } from "./state";
 
-/** Listed by a Desktop build whose updater stops and resumes a service running its ocx.exe. */
 export const DESKTOP_SERVICE_RUNTIME_CONTRACT = "service.desktop-runtime/1";
 /** Keeps this installation's runtime for the service (also the Desktop CLI handoff opt-out). */
 export const DESKTOP_RUNTIME_OPT_OUT_ENV = "OCX_NO_DESKTOP_HANDOFF";
@@ -99,7 +98,6 @@ foreach ($hive in @(${hives})) {
 `;
 }
 
-/** Parse the registry script's lines; unknown lines are dropped. */
 export function parseInstallDirReadings(stdout: string): InstallDirReading[] {
   const roots: Record<string, InstallDirReading["root"]> = { CurrentUser: "HKCU", LocalMachine: "HKLM" };
   const readings: InstallDirReading[] = [];
@@ -149,7 +147,6 @@ function isInside(dir: string, path: string): boolean {
   return rel === "" || (!win32.isAbsolute(rel) && rel.split("\\")[0] !== "..");
 }
 
-/** Every directory from the drive root down to (excluding) `dir`. */
 function ancestors(dir: string): string[] {
   const list: string[] = [];
   for (let current = win32.dirname(dir); ; current = win32.dirname(current)) {

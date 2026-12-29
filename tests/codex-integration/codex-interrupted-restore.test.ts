@@ -1,7 +1,3 @@
-/**
- * A native restore that dies half way. Nothing may resume it by itself once config.toml may have been written: the state
- * says recovering and why, every file stays as it is, and each explicit way out ends in the user's own configuration.
- */
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

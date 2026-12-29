@@ -56,10 +56,6 @@ export function readSqliteWithoutWriting<T>(path: string, read: (database: Datab
 const RESERVED_DESCRIPTORS = process.platform === "win32" ? 0 : 4;
 const reserved: number[] = [];
 
-/**
- * Set file descriptors aside for `closeWithoutCheckpoint`, which may have to open a reader when the
- * process has none left. Called before a store opens its database for writing.
- */
 export function reserveReaderDescriptors(): void {
   try { while (reserved.length < RESERVED_DESCRIPTORS) reserved.push(openSync("/dev/null", "r")); }
   catch { /* none to spare now; the next store that opens tries again */ }
@@ -104,7 +100,6 @@ function closeLeftOpen(): void {
   }
 }
 
-/** Whether the connection could be closed while a reader held the database. */
 function closeBehindReader(connection: Database, path: string): boolean {
   try {
     // SQLite leaves the WAL of a database alone that is no longer at its path.

@@ -13,10 +13,6 @@ import { observeTurnReplayReceipt } from "../../src/lib/turn-replay-receipt";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #7148: a refusal that ends an iteration carrying a complete image_gen call must end the turn.
- * Fulfilling the call and re-asking would send the refused context back to the model.
- */
 const originalFetch = globalThis.fetch;
 const previousHome = process.env.OPENCODEX_HOME;
 let home = "";

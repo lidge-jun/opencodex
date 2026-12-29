@@ -1,10 +1,4 @@
-/**
- * The indexer's side of one rebuild worker (#6990): spawn it, send the build
- * request, and take it down again. Every exit settles: a worker that errors or
- * exits rejects the pending build. dispose() is bounded; afterExit() runs
- * cleanup only once the thread has really exited, so build files the thread
- * may still hold are never removed under it.
- */
+/** The indexer's side of one rebuild worker: spawn it, send the build request, and take it down again. */
 
 import { spawnWorker } from "../../lib/worker-embed";
 import { storageWorkerOsJoinSettleMs } from "../../storage/worker-lifecycle";
@@ -111,11 +105,7 @@ export class RebuildWorkerJob {
     return this.disposal;
   }
 
-  /**
-   * Dispose, then run `cleanup` once the thread has exited. A thread that
-   * overran the bound (blocked in native I/O) gets its cleanup when it does
-   * exit; the returned promise does not wait for that.
-   */
+  /** Dispose, then run `cleanup` once the thread has exited. */
   async afterExit(cleanup: () => void): Promise<void> {
     await this.dispose();
     if (this.exitedCleanly) {

@@ -1,11 +1,3 @@
-/**
- * Undo the pauses of Codex pool accounts that a downgrade added (src/oauth/credential-protocol/drain.mjs).
- *
- * A login lifts such a pause, here and in older versions, because it has the details of an automatic one. The
- * drain also lists it in credential-drain-journal.json, for an account that got another token without a login.
- * The list names the revision of each pause, because the user may have resumed the account and paused it again
- * since. auth.json needs no list: used-token-pause.ts names the token in the pause itself.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { readCodexAccountFile } from "../codex/account-store";

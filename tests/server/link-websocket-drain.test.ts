@@ -32,7 +32,6 @@ function upgradeRequest(): Request {
   } });
 }
 
-/** The shared handler's bookkeeping: a create starts a turn the test finishes by hand. */
 function turnHandler() {
   const delivered: string[] = [];
   const finishes: Array<() => void> = [];
@@ -354,7 +353,6 @@ describe("restore of refused results across overlapping turns (T5d1-R5-01)", () 
     activity.notifyAccepted(inputA);
     finishA();
     finishB();
-    // Still owed: pending, or untracked when the id was reused while an older turn could restore it.
     expect(activity.idle).toBe(false);
   });
 
@@ -372,7 +370,6 @@ describe("restore of refused results across overlapping turns (T5d1-R5-01)", () 
     activity.beginTurn(toolResult("call_n"))();
     activity.notifyAccepted(inputA);
     finishA();
-    // Still owed: pending, or untracked when the id was reused while an older turn could restore it.
     expect(activity.idle).toBe(false);
   });
 
@@ -389,7 +386,6 @@ describe("restore of refused results across overlapping turns (T5d1-R5-01)", () 
     activity.notifyAccepted(inputA);
     finishA();
     finishC();
-    // Still owed: pending, or untracked when the id was reused while an older turn could restore it.
     expect(activity.idle).toBe(false);
   });
 
@@ -406,7 +402,6 @@ describe("restore of refused results across overlapping turns (T5d1-R5-01)", () 
     finishA();
     activity.notifyAccepted(inputB);
     finishB();
-    // Still owed: pending, or untracked when the id was reused while an older turn could restore it.
     expect(activity.idle).toBe(false);
   });
 

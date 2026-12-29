@@ -11,12 +11,9 @@ export interface AlibabaRegionStartupDeps {
 }
 
 /**
- * Run the #457 recovery migration at startup.
- *
- * Fail-closed: a backup failure throws, and nothing between here and
- * `startServer` catches it, so the proxy does not start rather than rewriting
- * credentials without a rollback point. That is the same posture the OpenAI tier
- * migration takes.
+ * Run the #457 recovery migration at startup. Fail-closed: a backup failure throws, and nothing
+ * between here and `startServer` catches it, so the proxy does not start rather than rewriting
+ * credentials without a rollback point.
  */
 export function runAlibabaRegionStartupMigration(
   config: OcxConfig,

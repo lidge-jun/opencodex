@@ -1,10 +1,3 @@
-/**
- * The TypeScript half of the shared answer vectors in native/ocx-e2e/vectors.
- *
- * native/ocx-core-wasm/tests/shared_vectors.rs reads the same files for Rust, so changing one expected
- * value fails both suites. TypeScript is authoritative. Where live code answers the same question as the
- * core, that code is checked against the vector too, and not only the bridge's copy of the Rust functions.
- */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -56,7 +56,6 @@ describe("T3 Code client integration", () => {
       { name: "ANTHROPIC_API_KEY", value: "", sensitive: false },
       { name: "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", value: "1", sensitive: false },
     ]);
-    // Slugs are the proxy selectors T3 Code sends verbatim, in normalized order with Fast rows.
     expect(instance.config.customModels).toEqual([
       { slug: "mock/a", name: "Model A" },
       { slug: "mock/a--fast", name: "Model A Fast" },

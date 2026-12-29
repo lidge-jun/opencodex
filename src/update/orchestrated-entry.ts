@@ -13,7 +13,7 @@ import { diagnoseService } from "../service/diagnostics";
 import { detectInstallOwnership, defaultUpdateTag, latestVersion, resolveCurrentPnpmGlobalOwner } from "./index";
 import { parseOrchestratedUpdateArgs, type OrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";
 import { buildOrchestratedPlan, type PlanInputs } from "./orchestrated-plan";
-import { inspectLiveOrchestratedIdentity } from "./orchestrated-live-identity";
+import { inspectLiveOrchestratedIdentity, orchestratedProbeOptions } from "./orchestrated-live-identity";
 import type { ServingIdentity } from "./orchestrated-identity";
 import { planUpdateRuntimeHandling } from "./runtime-ownership.mjs";
 import { isUpdateInFlight } from "./sync-update-mutex";
@@ -35,7 +35,7 @@ export interface OrchestratedPlanDeps {
   install(): { installer: DetectedInstaller; cliRoot: string; desktopPath: boolean };
   currentVersion(): string;
   identity(): Promise<ServingIdentity>;
-  ownership(identity: ServingIdentity): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
+  ownership(identity: ServingIdentity, deadlineAt?: number): { runtimeOwner: PlanInputs["runtimeOwner"]; permits: boolean };
   target(selector: string, installer: PlanInputs["installer"]): string | null;
   inFlight(): boolean;
   /** Whether going down to target would leave linked Children behind; asked only for an explicit downgrade. */
@@ -74,9 +74,9 @@ const defaultDeps: OrchestratedPlanDeps = {
     if (config.source === "fallback") return { kind: "unknown" };
     return inspectLiveOrchestratedIdentity(getConfigDir(), { port: config.config.port ?? 10100, hostname: config.config.hostname });
   },
-  ownership(identity) {
+  ownership(identity, deadlineAt) {
     const owner = resolveServiceOwnership();
-    const supervision = identity.kind === "live" ? inspectDesktopSupervision({ targetPid: identity.runtime.pid }) : { kind: "none" as const };
+    const supervision = identity.kind === "live" ? inspectDesktopSupervision({ targetPid: identity.runtime.pid, deadlineAt }) : { kind: "none" as const };
     let serviceInstalled: boolean | null = false;
     if (identity.kind === "live" && owner.kind === "owned" && owner.ownership.owner === "cli") {
       const service = diagnoseService();
@@ -115,10 +115,12 @@ const defaultDeps: OrchestratedPlanDeps = {
 
 /** Passive identity and plan-bound fields for a Node update child. */
 export async function inspectNodeOrchestratedIdentity(cliRoot: string, targetVersion?: string, installer?: "npm" | "pnpm") {
+  // Leave 1 s of the Node launcher's 8 s for overhead. Windows supervision shares the rest with attestation.
+  const deadlineAt = Date.now() + 7_000;
   const root = realpathSync.native(cliRoot);
   const identity = await defaultDeps.identity();
   if (!targetVersion || !installer) return { ...identity, cliRoot: root };
-  const ownership = defaultDeps.ownership(identity);
+  const ownership = defaultDeps.ownership(identity, deadlineAt);
   const live = identity.kind === "live" ? identity : null;
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown };
   if (typeof manifest.version !== "string") throw new Error("invalid package version");
@@ -226,7 +228,8 @@ export async function applyOrchestratedBun(plan: Plan, request: Request, deps: B
       try {
       const after = await deps.identity();
       if (after.kind === "live" && sameInstallPath(after.servingRoot, activeRoot)) {
-        const health = await proxyIdentityAt(after.runtime.port, { hostname: after.runtime.hostname, expectedPid: after.runtime.pid });
+        const health = await proxyIdentityAt(after.runtime.port,
+          { hostname: after.runtime.hostname, expectedPid: after.runtime.pid }, orchestratedProbeOptions());
         runtimeHealthy = health?.version === (outcome?.phase === "installed" ? plan.targetVersion : plan.currentVersion);
         restarted = after.runtime.pid !== live?.runtime.pid;
       }

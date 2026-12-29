@@ -12,7 +12,6 @@ import { keyFingerprint } from "../../src/link/route-trust";
 import { resetSharedChildOpsEngineForTests, sharedChildOpsEngine } from "../../src/link/child-ops-engine";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/** O6: an exclusive link refuses every route edit; GET stays a read. */
 const LINK = "lnk_0123456789abcdef";
 const KEY = Buffer.from("pinned host key blob").toString("base64");
 const ROUTE = { proxyCommand: "/usr/local/bin/pen pipe --node 7f3a9c 22", user: "ubuntu", port: 22 };
@@ -92,7 +91,6 @@ test("remove and order are refused on an exclusive link too; GET still answers",
 });
 
 test("a link that turned exclusive while its new route was probed is not edited", async () => {
-  // The store gains exclusive during the route probe: the commit's fresh read must refuse it.
   const h = harness(record(), store => { store.links[0]!.exclusive = true; });
   const before = record({ exclusive: true });
   const added = await h.call("POST", { op: "add", route: "alpha-lan" });

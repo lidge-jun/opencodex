@@ -1,23 +1,3 @@
-/**
- * Dashboard-driven Codex app-server restart (#1046 follow-up).
- *
- * The defect: Codex builds a static model manager from the catalog once at
- * app-server startup and never rereads the file, so an app-server that outlives a
- * catalog write serves a roster that no longer exists on disk. Detection already
- * existed and already fired — but it warns on stderr, and the thing keeping an SSH
- * workspace's app-server alive is the Codex app, not a human at a terminal.
- *
- * This module is the consent boundary the startup path deliberately refuses to
- * cross (see `warnIfStaleCodexAppServersAfterStartupWrite`): a login is not consent
- * to interrupt an in-flight turn, but a dashboard click is.
- *
- * The route is a thin adapter over these two functions. Decisions live here so a
- * test can drive every branch through {@link CodexRestartServiceIo} instead of
- * mocking modules — a route test that could not stub this would really terminate
- * the developer's own Codex.
- *
- * Plan and audit history: `devlog/_fin/260815_gui_codex_restart/010_phase1_backend_endpoint.md`.
- */
 import {
   collectCodexAppServerCatalogState,
   collectCodexAppServerCatalogStateWithin,
@@ -82,7 +62,6 @@ export interface CodexRestartServiceIo {
   macSsh?: SshAppServerIo;
   /** Desktop-restart seam, so a route test cannot terminate the developer's own Codex. */
   restartDesktopApp?: () => Promise<CodexDesktopRestartSummary>;
-  /** Whether the desktop picker predates the catalog; decides if the shell must restart. */
   desktopPickerState?: () => Promise<DesktopPickerState>;
   /** The catalog config.toml binds, read before and after the sync to catch a rebinding. */
   catalogBinding?: () => Promise<string | null>;
@@ -90,11 +69,6 @@ export interface CodexRestartServiceIo {
   processIo?: CodexAppServerProcessIo;
   /** Catalog refresh seam. Resolves to whether a catalog or cache write happened. */
   syncCatalog?: (port?: number) => Promise<boolean>;
-  /**
-   * Live listen port. `config.port` names the PREFERRED port; after a fallback
-   * start the bound port differs, and syncing the preferred one would point Codex
-   * at a dead listener (same reason the CLI startup path passes the live port).
-   */
   listenPort?: () => number | undefined;
   collectState?: typeof collectCodexAppServerCatalogState;
   /** Deadline for the default dashboard state read (ms). */
@@ -102,15 +76,9 @@ export interface CodexRestartServiceIo {
   listProcesses?: typeof listCodexAppServerProcesses;
   restart?: typeof restartCodexAppServers;
   resetStateCache?: () => void;
-  /** Start-time reader used to re-confirm process identity before signalling. */
   readStartMs?: (pids: readonly number[]) => Map<number, number | null>;
 }
 
-/**
- * Thrown by the final identity gate when a pid no longer belongs to the process
- * that was classified. restartCodexAppServers turns a kill throw into a `failed`
- * entry, which is the honest outcome: nothing was signalled and the caller is told.
- */
 class CodexAppServerIdentityChanged extends Error {
   constructor(pid: number) {
     super(`codex app-server identity changed before signal (pid ${pid})`);
@@ -118,14 +86,6 @@ class CodexAppServerIdentityChanged extends Error {
   }
 }
 
-
-/**
- * Single-flight latch. Two dashboard surfaces can each hold their own controller,
- * so a user can press restart twice while the first request is still syncing the
- * catalog. Without this, the second call re-signals processes the first already
- * terminated and both report success — and it widens the window in which a pid can
- * be recycled between classification and signalling.
- */
 let inFlight: Promise<CodexRestartResponse> | null = null;
 
 /**
@@ -237,24 +197,8 @@ async function runCodexRestart(
   const before = (io.collectState ?? collectCodexAppServerCatalogState)(io.processIo ?? {});
   if (restartSsh) await restartSsh();
 
-  // Decided here, before the early returns, because the model picker lives in the DESKTOP
-  // app: "no app-server is running" is not a reason to leave a stale roster on screen.
-  //
-  // The shell gets a restart attempt whenever its picker cannot be proven current: at
-  // or before the catalog mtime it is stale, and newer is unknown because an earlier
-  // sync may have rebound an already-existing catalog file (#4761). Quitting it
-  // discards composer drafts, unsent picker selections and pending approvals. The
-  // attempt is explicit, not a guarantee: the restart helper can refuse or partially
-  // fail, and desktopApp reports that outcome.
-  //
-  // allowHandoff is false and that is deliberate. The handoff waits for the CALLING
-  // process to exit, and this runs inside a long-lived proxy that does not, so every
-  // handoff started here would sit out its window and fail after the operator had
-  // already been told it was handed off. An honest refusal beats that.
-  //
-  // A sync that rebinds model_catalog_json without rewriting the catalog bytes leaves the
-  // catalog mtime older than the shell, yet the shell loaded the previous binding. Seen
-  // across this request's own sync, that is proof of staleness, so it skips the probe.
+  // Decided here, before the early returns, because the model picker lives in the DESKTOP app: "no
+  // app-server is running" is not a reason to leave a stale roster on screen.
   const bindingAfter = await readBinding(io);
   const rebound = bindingBefore === undefined || bindingAfter === undefined || bindingBefore !== bindingAfter;
   const picker: DesktopPickerState = rebound ? "stale" : await readPickerState(io);
@@ -280,10 +224,6 @@ async function runCodexRestart(
     code: before.state === "unknown" ? "enumeration_unavailable" : "nothing_running",
   });
 
-  // `unknown` is not only the empty enumeration-failure case: the classifier also
-  // returns it WITH processes when the catalog mtime or a start time is unreadable.
-  // In that state it has not established that any server predates the catalog, so
-  // signalling would kill a possibly-current app-server on a guess.
   if (before.state === "unknown" || before.processes.length === 0) return nothingToDo();
 
   // The classifier carries { pid, startedAtMs } and no command line, but
@@ -317,9 +257,6 @@ async function runCodexRestart(
   });
 
   if (targets.length === 0) {
-    // Every classified process exited, or the pid now belongs to a different
-    // process. Reporting "stopped" would claim credit for work this request did
-    // not do.
     return {
       success: true,
       stateBefore: before.state,

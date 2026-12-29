@@ -1,4 +1,3 @@
-/** `/api/antigravity-acp/accounts` returns each account's quota without holding the list for a slow CLI. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -66,7 +65,6 @@ test.skipIf(process.platform === "win32")("every account carries its own quota, 
   expect(launched).toHaveLength(2);
   await call("?refresh=1");
   expect(launched).toHaveLength(4);
-  // Selecting an account answers from what is known.
   expect((await call("", undefined, { action: "use", name: "work" })).body.accounts[0]!.quota.status).toBe("ok");
   expect(launched).toHaveLength(4);
 });

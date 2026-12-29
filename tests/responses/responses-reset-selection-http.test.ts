@@ -5,7 +5,6 @@ import { handleResponses } from "../../src/server/responses";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-// Every leg here is real local HTTP: the client sees a head only once the proxy actually wrote one.
 const realFetch = globalThis.fetch;
 const encoder = new TextEncoder();
 const frame = (type: string, extra: Record<string, unknown> = {}) =>

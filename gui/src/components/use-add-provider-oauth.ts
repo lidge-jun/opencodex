@@ -13,10 +13,6 @@ import { useRenderTargetCapture } from "../use-render-target-capture";
 
 export const OAUTH_LOGIN_POLL_INTERVAL_MS = 2_000;
 
-/**
- * Who owns a login's target capture, for a pasted code. The add-provider form owns the logins it
- * starts; an Accounts row in the same modal is started by the providers page, which owns that one.
- */
 export type OAuthLoginCaptureOwner = {
   /** The capture of the provider's login in flight, if one is running. */
   active: (providerId: string) => ApiTargetCapture | undefined;
@@ -87,10 +83,6 @@ export function useAddProviderOAuth({
     return generation;
   }, []);
 
-  /**
-   * Cancel a login on the target it started against. A missing capture fails closed:
-   * falling back to the live target would send an old login's cancel to the new server.
-   */
   const cancelServerLogin = useCallback((capture: OAuthLoginAttempt, providerId: string) =>
     cancelOAuthLogin(capture, providerId), []);
 
@@ -304,10 +296,6 @@ export function useAddProviderOAuth({
     const { setManualCodeBusy, setManualCode, setManualCodeOk, setManualCodeMsg } = setters;
     setManualCodeBusy(true);
     setManualCodeMsg("");
-    // The code belongs to the login that produced the device URL. Without its capture the
-    // flow is gone, so refuse instead of posting to the live target — a stale code must never
-    // reach another server. A login that ended on the still-current target says so (#8618);
-    // anything else is a target change.
     const capture = owner ? owner.active(providerId) : activeCapturesRef.current.get(providerId);
     if (!capture) {
       const ended = owner ? owner.ended(providerId) : endedCapturesRef.current.get(providerId);

@@ -66,7 +66,6 @@ function projectProfile(profile: NativeProfilePublic, mask: boolean): NativeProf
   return { ...rest, ...(email ? { email } : {}) };
 }
 
-/** Every profile leaves the manager through here, so its address follows the operator's `privacy.maskEmails` decision. */
 function profileResponse(
   result: { profile?: NativeProfilePublic; activeProfile?: unknown; profiles?: NativeProfilePublic[] }, req: Request, config: OcxConfig,
 ): Response {

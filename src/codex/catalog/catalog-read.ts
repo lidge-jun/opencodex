@@ -72,7 +72,6 @@ export function isNativeOpenAiEntry(entry: RawEntry): boolean {
   return typeof entry.slug === "string" && !entry.slug.includes("/");
 }
 
-/** Normalize a row for Codex's catalog parser, stripping native eligibility from routed rows unless explicitly preserved. */
 export function ensureStrictCatalogFields(
   entry: RawEntry,
   options: { preserveExactInputModalities?: boolean; isRouted?: boolean; preserveNativeAccessPrograms?: boolean } = {},
@@ -129,15 +128,7 @@ export function ensureStrictCatalogFields(
   // when both turns supply one; a synthetic value forces native/routed switches to compact
   // even below the token limit. Keep authoritative strings and represent unknown as null.
   if (typeof entry.comp_hash !== "string") entry.comp_hash = null;
-  // Routed rows must not carry NATIVE eligibility metadata. `deriveEntry` deep-clones a
-  // native template and deletes a fixed denylist, so these eligibility fields survive onto rows backed
-  // by unrelated provider credentials — advertising ChatGPT plan eligibility for a model
-  // that never touches a ChatGPT account (#2813).
-  //
-  // This lives here rather than only in `normalizeRoutedCatalogEntry` because that runs on
-  // freshly derived rows only. Degraded-provider and foreign routed rows are preserved
-  // from disk and reach the merge through this function alone, so sanitizing there would
-  // leave already-contaminated rows contaminated forever.
+  // Routed rows must not carry NATIVE eligibility metadata.
   if (options.isRouted === true) {
     entry.supported_in_api = true;
     // Exact Codex-forward aliases still use a ChatGPT credential and may retain their native

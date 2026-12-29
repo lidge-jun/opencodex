@@ -396,7 +396,6 @@ describe("publication never overwrites an external Codex writer (#2999)", () => 
   });
 
   test("an uncontested publication still succeeds", async () => {
-    // The guard must not make the ordinary path fail closed.
     const authPath = join(home, "auth.json");
     seedExpired(authPath);
     const token = await getValidMainAccountToken({ refreshToken: refreshOk });

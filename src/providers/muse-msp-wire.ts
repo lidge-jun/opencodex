@@ -1,9 +1,5 @@
-/**
- * Pure Meta Muse (MSP 1.4 / `@muse-code/sdk` 1.4.6) JSON-RPC 2.0 NDJSON wire protocol,
- * subscription usage projection, admission/RPC error classification, and failure classification.
- *
- * Pure module: never spawns a process, reads credentials, or touches the filesystem.
- */
+// Pure Meta Muse (MSP 1.4 / `@muse-code/sdk` 1.4.6) JSON-RPC 2.0 NDJSON wire protocol, subscription usage
+// projection, admission/RPC error classification, and failure classification.
 import { ACP_METHOD_NOT_FOUND, type JsonRpcFrame, type JsonRpcId } from "../adapters/acp-core/framing";
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
 import { asRecord, toFiniteNumber } from "./quota-wire";
@@ -152,9 +148,7 @@ export interface MuseMspRpcErrorVerdict {
   failureClass: MuseMspFailureClass | null;
 }
 
-/**
- * Inspect an MSP 1.4 JSON-RPC error object `{ code, message, data: { kind } }`.
- */
+/** Inspect an MSP 1.4 JSON-RPC error object `{ code, message, data: { kind } }`. */
 export function classifyMuseMspRpcError(error: {
   code?: unknown;
   message?: unknown;
@@ -207,10 +201,7 @@ const FAILURE_PATTERNS: ReadonlyArray<{ kind: MuseMspFailureClass; re: RegExp }>
   },
 ];
 
-/**
- * Classify a Muse CLI / MSP failure message on its first 2,000 UTF-16 code units into a closed
- * failure class. Never echoes raw CLI text or credentials.
- */
+/** Classify a Muse CLI / MSP failure message on its first 2,000 UTF-16 code units into a closed failure class. */
 export function classifyMuseMspFailure(text: string | undefined): MuseMspFailureClass | null {
   if (typeof text !== "string" || text.length === 0) return null;
   const bounded = text.slice(0, MAX_FAILURE_SCAN_UNITS);
@@ -264,13 +255,8 @@ export interface MuseMspUsageProjection {
 }
 
 /**
- * Parse an MSP 1.4 subscription usage notification payload:
- * `{ observedAtMs, tier, window: { usedPercent, windowDurationMins, resetsAtMs }, weekly: { usedPercent, resetsAtMs } }`.
- *
- * Validates positive finite timestamps (`<= 8.64e15`, rejecting `observedAtMs` beyond a small
- * clock-skew allowance above `nowMs`), rejects negative/NaN percents, clamps to `[0, 100]`,
- * rounds `windowDurationMins = Math.floor(d + 0.5)` (`>= 1`), and maps session/5h + weekly
- * (`10080` mins) into OpenCodex's `ProviderQuota`.
+ * Parse an MSP 1.4 subscription usage notification payload: `{ observedAtMs, tier, window: {
+ * usedPercent, windowDurationMins, resetsAtMs }, weekly: { usedPercent, resetsAtMs } }`.
  */
 export function parseMuseMspSubscriptionUsage(
   payload: unknown,

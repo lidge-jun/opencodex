@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { domainExportName, LOCALE_DOMAINS } from "../../scripts/lib/i18n-domains";
 import {
   DICTS,
   LOCALES,
@@ -101,6 +102,12 @@ describe("i18n locale contracts", () => {
 
   test("locale source files contain no duplicate dictionary keys", async () => {
     const duplicates: string[] = [];
+    const englishKeys: string[] = [];
+    for (const domain of Object.keys(LOCALE_DOMAINS)) {
+      const module = await import(`../src/i18n/locales/en/${domain}.ts`);
+      englishKeys.push(...Object.keys(module[domainExportName(domain)]));
+    }
+    englishKeys.sort();
 
     for (const { code } of LOCALES) {
       const text = await readLocaleModules(code);
@@ -118,8 +125,7 @@ describe("i18n locale contracts", () => {
         }
       }
 
-      // The strings must really be in the text just read, or this finds no duplicate in anything.
-      expect(seen.size, code).toBeGreaterThan(5000);
+      expect([...seen].sort(), code).toEqual(englishKeys);
     }
 
     expect(duplicates).toEqual([]);

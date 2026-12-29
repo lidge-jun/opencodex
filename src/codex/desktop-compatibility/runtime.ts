@@ -32,7 +32,6 @@ export interface DesktopRuntimeIo {
   upstreamFetch?: typeof fetch;
   connectionStore?: DesktopConnectionStore;
   routingSupported?: () => boolean;
-  /** Whether another OpenCodex provider still has usage; defaults to the provider quota reports. */
   routedCapacity?: () => Promise<boolean>;
   /** Synthetic-test execution is admitted only with explicit fixture identity and CA seams. */
   testOnly?: boolean;

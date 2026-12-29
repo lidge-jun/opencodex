@@ -1086,7 +1086,6 @@ describe("owned keyring account identity and quota", () => {
     expect(context.kind === "main-pool" && context.mainQuotaWriter).toBeDefined();
     if (context.kind === "main-pool") expect(isMainQuotaWriterLive(context.mainQuotaWriter!)).toBe(true);
     expect(calls).toEqual([false, false]);
-    // Ordinary Pool selection records its active slot; operator policy stays unchanged.
     expect(cfg).toEqual({ ...before, activeCodexAccountId: "__main__" });
     expect(isMainQuotaWriterLive(old.writer)).toBe(false);
   });

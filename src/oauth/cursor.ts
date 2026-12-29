@@ -50,7 +50,6 @@ export function decodeCursorJwtPayload(token: string): CursorJwtPayload | undefi
   }
 }
 
-/** Build OAuthCredentials from Cursor tokens, extracting stable identity from JWT `sub` for multiauth. */
 export function credentialsFromCursorTokens(accessToken: string, refreshToken: string): OAuthCredentials {
   const payload = decodeCursorJwtPayload(accessToken) ?? decodeCursorJwtPayload(refreshToken);
   const accountId = cursorJwtIdentity(payload?.sub);
@@ -102,7 +101,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Terminal poll statuses (T07, senpi PR #905): the login is denied/expired — retrying cannot succeed. */
+/** Terminal poll statuses: the login is denied/expired — retrying cannot succeed. */
 const POLL_TERMINAL_STATUSES = new Set([400, 401, 403, 410]);
 
 export class CursorAuthTerminalError extends Error {
@@ -171,7 +170,6 @@ export async function pollCursorAuth(
   throw new Error("Cursor authentication polling timeout");
 }
 
-/** Run the standalone Cursor login: surface the URL via `onAuth`, then poll until approved. */
 export async function loginCursor(
   ctrl: OAuthController,
   pollBaseDelayMs: number = POLL_BASE_DELAY_MS,
@@ -219,14 +217,7 @@ function refreshTimeoutSignal(parent: AbortSignal | undefined): AbortSignal {
   return parent ? AbortSignal.any([parent, timeout]) : timeout;
 }
 
-/**
- * Exchange a refresh token for fresh credentials. Keeps the old refresh if the server omits one.
- *
- * Each attempt has its own timeout. Only HTTP 429 is retried: it refuses the request before any
- * rotation. Any other failure ends the refresh, because the server may have rotated the token (see
- * {@link CursorRefreshAmbiguousError}). 400/401/403 name a dead grant so the caller can ask for a
- * new login. Errors never include the token value.
- */
+/** Exchange a refresh token for fresh credentials. */
 export async function refreshCursorToken(
   refresh: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
 ): Promise<OAuthCredentials> {
@@ -274,7 +265,6 @@ export async function refreshCursorToken(
   }
 }
 
-/** Resolve a token's expiry (epoch ms) from its JWT `exp`, minus a 5-minute skew; ~1h fallback. */
 export function getTokenExpiry(token: string): number {
   const decoded = decodeCursorJwtPayload(token);
   if (typeof decoded?.exp === "number") return decoded.exp * 1000 - EXPIRY_SKEW_MS;

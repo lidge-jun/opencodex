@@ -23,16 +23,6 @@ import {
   type SetupUsageSummary,
 } from "../home-session-cache";
 
-/*
- * The "Set up" tier: everything people do once, in the order they do it. Each row opens
- * the existing page that owns the job, so no setup flow is duplicated here — this page is
- * the map and the progress, the pages stay the source of truth.
- *
- * Laid out after the React Bits `onboarding-3` checklist: the essentials are one ruled
- * list under a progress line, each row naming its state and the one button that moves it
- * forward. The two optional jobs stay cards below, so they never count against "done".
- */
-
 interface SetupHubProps {
   apiBase: string;
   navigate: (page: Page, subPath?: string) => void;

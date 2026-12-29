@@ -139,8 +139,6 @@ for (const streaming of [true, false]) {
       expect(await run(streaming, false, media)).toContain("search-enabled answer");
       expect(attempts).toHaveLength(1);
       expect(attempts[0].context.tools?.some(t => t.webSearch)).toBe(true);
-      // Hosted image tools are already normalized by the request parser;
-      // video_gen, in contrast, is injected only by the media bridge.
       expect(attempts[0].context.tools?.some(t => t.name === "video_gen")).toBe(false);
     });
   }
@@ -362,7 +360,6 @@ for (const scenario of ["failed", "missing", "cancel"] as const) {
     }), config, { model: "", provider: "" });
     if (scenario === "cancel") setTimeout(() => abort.abort(), 20);
     const response = await pending;
-    // A failed terminal is a final Response object (HTTP 200), as on the adapter's own stream:false path.
     expect(response.status).toBe(scenario === "failed" ? 200 : scenario === "missing" ? 502 : 499);
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(releasedFixtureProbe).toBe(true);

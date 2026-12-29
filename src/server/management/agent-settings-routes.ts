@@ -191,11 +191,6 @@ async function injectionModelOptions(config: OcxConfig, models: readonly Catalog
   return [...nativeModels, ...routedModels];
 }
 
-/**
- * The GET /api/injection-model body. `routed` is the discovered routed catalog, or `null` in a
- * passive read (a Remote Link Child's, #6959). That body lists the native
- * options and the current pick, which is all a read-only Child shows.
- */
 export async function injectionModelView(config: OcxConfig, routed: readonly CatalogModel[] | null) {
   const { CODEX_REASONING_LEVELS } = await import("../../reasoning-effort");
   const available = await injectionModelOptions(config, routed ?? []);
@@ -292,15 +287,9 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     if (featureRoute) return featureRoute;
   }
 
-  // Subagent prompt injection model: single native or routed model whose info is
-  // dynamically injected into the v1 proactive prompt, plus an optional reasoning
-  // effort the prompt tells the agent to pass to spawn_agent. GET returns the current
-  // picks + available models/efforts; PUT sets or clears them.
   if (url.pathname === "/api/injection-model" && req.method === "GET") {
     return jsonResponse(await injectionModelView(config, isPassiveRead() ? null : await fetchAllModels(config)));
   }
-  // Read-only: sizes the described delegated work and proposes a model and effort from the
-  // same options GET offers. The page applies an accepted proposal through the PUT below.
   if (url.pathname === "/api/injection-model/suggest" && req.method === "POST") {
     let body: unknown;
     try { body = await readManagementJsonBody(req); } catch (error) {
@@ -396,7 +385,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       if (!("model" in body)) nextModel = config.injectionModel;
       if (!("effort" in body)) nextEffort = config.injectionEffort;
       if (!("prompt" in body)) nextPrompt = config.injectionPrompt;
-      // Clearing the model always clears model-dependent settings before sync/effort gates.
       if (!nextModel) {
         nextEffort = undefined;
         nextSyncCodexSubagentDefaults = false;
@@ -440,9 +428,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     });
   }
 
-  // Hard reasoning-effort caps (devlog/260710_subagent_effort_intercept): a global ceiling and a
-  // sub-agent-only ceiling, enforced per-request in handleResponses (src/server/effort-policy.ts).
-  // Key semantics per field: absent -> unchanged; null/"" -> clear; ladder value -> set; else 400.
   if (url.pathname === "/api/effort-caps" && req.method === "GET") {
     const { CODEX_REASONING_LEVELS } = await import("../../reasoning-effort");
     return jsonResponse({
@@ -702,8 +687,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           throw new Error(`현재 사용할 수 없는 모델은 기본값으로 지정할 수 없습니다: ${nextDefault}`);
         }
       }
-      // Applied markers are server-owned bookkeeping. Discard client copies, then
-      // restore the trusted markers only if the desired profile stayed identical.
       const editable = { version: 1 as const, assignments: parsed.assignments, defaults: parsed.defaults };
       const state = await buildClaudeDesktopState(initial, editable);
       const rebuilt = reconcileDesktopProfile(state.profile, state.models);
@@ -876,7 +859,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           const modeSaved = await persistDesktopModeField(config, "first-party");
           modeCommitted = modeSaved.ok;
           const { firstPartyAccountRisk } = await import("../../claude/desktop-risk");
-          // Picker mode is on by default in first-party; only a committed mode turns it on.
           const picker = modeSaved.ok && pickerPreferenceOn(loadConfig())
             ? await ops.enableLocked({ persist: false, context: "server" })
             : await pickerStatusFor(loadConfig());
@@ -962,7 +944,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           desiredEnabled: claudeDesktopIntegrationEnabled(loadConfig()), saved: true, applied: false, ...(picker ? { picker } : {}) }, 409) });
         // Before the picker goes: with the gateway refused, first-party would be left without it.
         if (clientWriteRefusal() !== null) return stopped();
-        // Picker mode belongs to first-party: stop terminating claude.ai before the gateway lands.
         const pickerOff = await ops.disableLocked({ persist: false });
         pickerDisabled = true;
         const result = await settleConfigRoot(configRoot(), () => {
@@ -1068,7 +1049,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         // What the running proxy routes with right now (live config), not the file on disk.
         modelBindings: readInterceptBindings(config.claudeCode),
         pickerSuggestions: [...DESKTOP_PICKER_ID_SUGGESTIONS],
-        // Picker mode: the controller's view while it runs, else the static offline status.
         picker: await (await import("./claude-desktop-picker-routes")).pickerStatusFor(persisted),
       };
       const appliedModels = gatewayApplied
@@ -1120,7 +1100,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         savedFingerprint,
         onDiskFingerprint: observed.fingerprint ?? null,
         configPath: observed.selectedProfilePath,
-        // The list Desktop runs now (#7702), so the dashboard can count and diff against it.
         appliedModels,
         stale,
         // Tri-state by ID match, independent of profile health: null =
@@ -1269,8 +1248,6 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       ? (await import("../../adapters/cursor/catalog")).cursorFastIdFor
       : undefined;
     for (const slug of availableNative) {
-      // Readable CLI-surface alias with hash fallback (devlog 050 / audit 051 #2) —
-      // the same shared helper the /v1/models ?ids=cli path uses.
       aliases.push({ id: claudeCodeNativeAlias(slug), display_name: `${slug} (native)` });
     }
     for (const m of availableRouted) {

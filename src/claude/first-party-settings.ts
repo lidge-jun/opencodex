@@ -42,7 +42,6 @@ export type ClaudeFirstPartyReconcileResult =
   | { ok: true; action: "applied" | "removed" | "unchanged"; changed: boolean; path: string }
   | Extract<DesktopFirstPartyApplyResult, { ok: false }>;
 
-// Synchronous leaf: async callers wrap reconciliation in withConfigDirHardeningSettled.
 export function reconcileClaudeFirstPartySettings(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client" | "clientIntegrations">,
   desired: ClaudeFirstPartyDesired,

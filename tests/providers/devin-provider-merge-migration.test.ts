@@ -222,9 +222,6 @@ describe("devin provider merge startup runner", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// rekeyProviderCredentials against a real auth.json in a throwaway home.
-// ---------------------------------------------------------------------------
 
 describe("rekeyProviderCredentials", () => {
   const TEST_DIR = mkdtempSync(join(tmpdir(), "ocx-devin-rekey-"));

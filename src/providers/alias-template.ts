@@ -1,9 +1,4 @@
-/**
- * Opt-in per-provider alias templates (#7705). Pure: no config reads or writes, no expression
- * evaluation. A template is literal text plus the two placeholders `{providerAlias}` and
- * `{modelBasename}`; anything else in braces makes the template invalid. The basename is required,
- * because a template without it would give every model of the provider the same name.
- */
+/** Opt-in per-provider alias templates. */
 /** Defined here so default-aliases can import this module without a cycle; it re-exports it. */
 export const MODEL_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 

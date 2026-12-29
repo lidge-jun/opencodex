@@ -208,19 +208,7 @@ function hasUsableBackingPath(file: ShimFileState): boolean {
     });
 }
 
-/**
- * True when a Codex binary lives inside a version manager's install tree.
- *
- * These trees are rewritten in place on upgrade, which destroys both the shim
- * and the sibling .opencodex-real backup it restores from (#2412). The tempting
- * repair — adopt the newly installed binary as a fresh original — is wrong
- * twice: it records a provenance that never happened, and the next upgrade wipes
- * it again, so the repair silently un-repairs on the version manager's schedule.
- *
- * Scope is the three managers named in the report. nvm/fnm/npm-prefix are
- * deliberately excluded: a false positive here refuses a restore that would
- * otherwise be correct.
- */
+/** True when a Codex binary lives inside a version manager's install tree. */
 export function isVersionManagerOwnedCodexPath(
   path: string,
   platform: NodeJS.Platform = process.platform,

@@ -1,8 +1,3 @@
-/**
- * Which arguments of the wrapped Codex and Claude commands never need the proxy. The CLI, the generated
- * Codex shims and the Node launcher (bin/ocx.mjs) all decide by this file, so it must run on plain Node.
- */
-
 // Shared with launchers that speak the same argv vocabulary (`ocx codex`): the
 // generated shell templates inline this grammar, so the sets are the single
 // source and the shell text is the consumer, not the definition.

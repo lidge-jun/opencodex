@@ -328,7 +328,10 @@ describe("i18n layout check", () => {
   test("this repository follows its own layout in every locale", () => {
     const plan = planLocaleLayout(repoPath());
     expect(checkLocaleLayout(repoPath(), plan)).toEqual([]);
-    for (const locale of GUI_LOCALES) expect(plan.keyFiles.get(locale)!.size, locale).toBeGreaterThan(5000);
+    const englishKeys = [...plan.keys.get("en")!.keys()].sort();
+    for (const locale of GUI_LOCALES) {
+      expect([...plan.keyFiles.get(locale)!.keys()].sort(), locale).toEqual(englishKeys);
+    }
     const used = new Set([...plan.keyFiles.get("en")!.values()].map(path => path.split("/").at(-1)!.slice(0, -3)));
     expect([...used].sort()).toEqual(Object.keys(LOCALE_DOMAINS).sort());
   });

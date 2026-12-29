@@ -44,7 +44,6 @@ afterEach(() => {
   if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
 });
 
-/** A sideband upstream that stays CONNECTING and only reaches CLOSED when the test says so. */
 class PendingUpstreamSocket {
   private readonly listeners = new Map<string, Array<(event: { code?: number; reason?: string }) => void>>();
   readyState: number = WebSocket.CONNECTING;
@@ -217,7 +216,6 @@ test("a client that cancels during credential resolution releases admission befo
     held.reject(new Error("fixture released"));
     client.destroy();
     await server.stop(true);
-    // A prime started late still reads the resolver; restore it only once that work is done.
     primeSettlement = await settleBackgroundWork({ timeoutMs: 5_000 });
     restorePrimeResolver();
     tokenSpy.mockRestore();

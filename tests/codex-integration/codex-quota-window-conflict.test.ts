@@ -191,8 +191,8 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { en } = await import("../../gui/src/i18n/en");
     const t = ((key: string, vars: Record<string, string> = {}) => (en as Record<string, string>)[key]!.replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? "")) as never;
     const text = weeklyWindowConflictText(conflict, t, "en-US")!;
-    expect(text).toContain("100% →");
-    expect(text).toContain("24% →");
+    expect(text).toContain("0% left →");
+    expect(text).toContain("76% left →");
     expect(text).toContain("response-header");
     expect(text).toContain("wham");
     expect(text).toContain("may not restore the full allowance");
@@ -218,7 +218,7 @@ describe("the conflict reaches the dashboard and CLI without free text (#8574)",
     const { parseWeeklyWindowConflicts } = await import("../../src/codex/quota-window-conflict");
     const row = { provider: "openai", type: "codex" as const, id: "pool-flip", label: "prolite", active: false, paused: false, priority: 0,
       quota: { weeklyPercent: 24, shortPercent: 5 }, weeklyQuotaConflicts: parseWeeklyWindowConflicts(conflict) };
-    expect(formatAccountTable([row as never], true)).toContain("wk 24% (weekly windows conflict)");
+    expect(formatAccountTable([row as never], true)).toContain("wk 76% left (weekly windows conflict)");
     expect(parseWeeklyWindowConflicts([{ family: "account", windows: [conflict[0]!.windows[0], { ...conflict[0]!.windows[1], source: "made-up" }] }])).toBeUndefined();
     expect(parseWeeklyWindowConflicts("conflict")).toBeUndefined();
   });

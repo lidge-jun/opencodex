@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -11,9 +11,8 @@ import ProviderWorkspaceShell from "../src/components/provider-workspace/Provide
 import AddProviderModal from "../src/components/AddProviderModal";
 import ApiKeys from "../src/pages/ApiKeys";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Map<string, PropertyDescriptor | undefined>;
-let win: Window, host: HTMLElement, root: Root | null;
+let dom: DomHarness;
+let host: HTMLElement, root: Root | null;
 let usageBody: Record<string, unknown>, keysBody: Record<string, unknown>;
 let hold = false;
 const partial = { usageIncomplete: true, usageIncompleteReason: "oversized_rows" };
@@ -21,16 +20,12 @@ const warning = "Some usage records could not be included";
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previous = new Map(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  win.localStorage.setItem("ocx-lang", "en");
-  const values = { document: win.document, window: win, navigator: win.navigator,
-    localStorage: win.localStorage, sessionStorage: win.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true };
-  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, value });
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   root = null; hold = false;
   usageBody = { ...partial, providers: [], models: [] };
   keysBody = { ...partial, keys: [], authMatrix: [{ endpoint: "/v1/models", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" }] };
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
     if (hold) return new Promise<Response>((_resolve, reject) => {
       if (init?.signal?.aborted) reject(new Error("aborted"));
       else init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
@@ -46,18 +41,18 @@ beforeEach(() => {
       : path.endsWith("/api/provider-presets") ? { providers: [{ id: "test", label: "Test", adapter: "openai-chat", baseUrl: "https://example.test", auth: "key" }] }
       : {};
     return Response.json(body);
-  } });
-  host = document.createElement("div"); document.body.append(host);
+  }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous.get(key);
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

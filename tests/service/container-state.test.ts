@@ -653,7 +653,6 @@ describe("state of a later image", () => {
       const before = fileHashes(home);
       expect(() => restore()).toThrow(WAY_OUT);
       expect(fileHashes(home)).toEqual(before);
-      // The first step of the message is enough here.
       expect(serve("2", "2.101.0")).toMatchObject({ kind: "same-image", snapshot });
       expect(restore()).toMatchObject({ snapshot, changed: 0 });
     }
@@ -952,7 +951,6 @@ describe("going back to the previous image", () => {
     expect(serve("1").kind).toBe("saved");
   });
 
-  // Root ignores the permissions that make the write fail.
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a restore that failed halfway restores the remaining files when it is repeated", () => {
     seedHome();
     writeFile(join(home, "link/client-link.json"), LINK);
@@ -966,7 +964,6 @@ describe("going back to the previous image", () => {
     chmodSync(join(home, "link"), 0o500);
     try { expect(() => restore()).toThrow(`the restore of ${snapshot} did not finish`); }
     finally { chmodSync(join(home, "link"), 0o700); }
-    // Some files are back and the link record is not.
     expect(readJson("config.json").openaiProviderTierVersion).toBe(2);
     expect(readJson("state-manifest.json").stores["client-link-state"].format).toBe(2);
     expect(readJson("link/client-link.json").alias).toBe("after");

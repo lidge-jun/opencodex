@@ -349,14 +349,6 @@ describe("credit price bounds", () => {
   });
 });
 
-/**
- * A credit charge is `providerCredits x creditPriceUsd`. The token rates were resolved on the way
- * in — they have to be, because a provider with no credit reading falls back to them — but they did
- * not produce the amount. A `priorityLowerBound` claims the displayed number is a floor under an
- * unavailable Priority price, and a credit charge is not that: it is exact for the configured
- * price. The marker must therefore never reach a credit-billed estimate, or the Logs page prints
- * `>=` over a number that has no missing rate behind it.
- */
 describe("credit billing does not inherit token-rate lower bounds", () => {
   // grok-4.7 prices over 200k input at the published long-context band, and a confirmed Priority
   // tier at that length is the case that sets `priorityLowerBound` on the token path.
@@ -434,9 +426,6 @@ describe("credit billing does not inherit token-rate lower bounds", () => {
     ]);
 
     expect(combo?.billing).toEqual({ source: "mixed" });
-    // The credit leg is exact, but the sum also contains a token charge that is a floor under a
-    // rate the proxy could not resolve. `credit x price + >=token` is still `>=` the true total,
-    // and the pre-#8452 rule (every leg) hid that behind the exact leg.
     expect(combo?.attempts?.[1]?.priorityLowerBound).toBe(true);
     expect(combo?.priorityLowerBound).toBe(true);
   });

@@ -16,10 +16,6 @@ export interface RetainedStoreRegistration {
   category: AppOwnedRetainedCategory;
   snapshot(): RetainedStoreSnapshot;
   evictOldest(): number;
-  /**
-   * Eviction only releases memory: no spill, snapshot or other write. Only such stores are
-   * demoted inside a passive read (#6959); the rest wait for this process's own next enforcement.
-   */
   passiveEvictable?: true;
 }
 

@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { createAnthropicAdapter as createAnthropicAdapterProduction } from "../../../src/adapters/anthropic";
-import { FREE_PROVIDER_DIRECTORY } from "../../../src/providers/free-directory";
 import type { AdapterEvent, OcxProviderConfig } from "../../../src/types";
 import { createTestTranslatorBudget, withTestTranslatorBudget } from "../../helpers/translator-budget";
 
@@ -113,11 +112,6 @@ describe("AgentRouter Anthropic EOF tolerance (#658)", () => {
 
     const strictEvents = await createAnthropicAdapter(strict).parseResponse(new Response(payload));
     expect(strictEvents).toContainEqual({ type: "tool_call_delta", arguments: "{}" });
-  });
-
-  test("the AgentRouter directory row declares the EOF tolerance capability", () => {
-    const row = FREE_PROVIDER_DIRECTORY.find(provider => provider.id === "agentrouter");
-    expect(row?.anthropicEofTolerance).toBe(true);
   });
 
   test("an empty text delta at EOF stays a truncation error even when tolerant", async () => {

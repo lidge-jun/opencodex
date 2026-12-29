@@ -1,9 +1,3 @@
-/**
- * GetChatMessage request shape and failure mapping, each pinned by a live
- * Cognition measurement: the system prompt rides request #2, a failed tool
- * result sets ChatMessagePrompt #9, Gemini tool schemas lose type arrays, and
- * an oversized history's opaque invalid_argument becomes context_length_exceeded.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -495,7 +495,6 @@ export async function retireAllClaudeSessions(): Promise<void> {
   }
 }
 
-/** Test hook: await all in-flight background retirements without fixed sleeps. */
 export async function waitForPendingClaudeRetirementsForTests(): Promise<void> {
   while (pendingRetirements.size > 0) {
     await Promise.all([...pendingRetirements]);

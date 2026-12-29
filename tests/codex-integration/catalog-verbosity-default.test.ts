@@ -16,14 +16,6 @@ afterEach(() => {
 
 const originalFetch = globalThis.fetch;
 
-/**
- * A serialized row that declares `support_verbosity: false` must not also carry a
- * `default_verbosity`. Codex seeds its picker from `default_verbosity`, so leaving the
- * strict-fields fallback in place re-creates the dead toggle that the explicit opt-out
- * (#2578 architecture) removed. All field names here are the SERIALIZED Codex spellings —
- * `supports_verbosity` does not exist in this format, which is exactly how an earlier
- * assertion passed while every routed row advertised the control.
- */
 describe("catalog — default_verbosity is dropped when verbosity is unsupported", () => {
   test("GREEN: an opted-out routed row carries no verbosity default", async () => {
     const models = await gatherRoutedModels({
@@ -62,11 +54,6 @@ describe("catalog — default_verbosity is dropped when verbosity is unsupported
   });
 
   test("GREEN: a Baseten routed row opts out, defaults included", async () => {
-    // #4630: Baseten Model APIs are Chat Completions only, so `text.verbosity`
-    // — a Responses-only parameter — has nowhere to land. Advertising it made
-    // Codex send `text: { verbosity: "low" }` and the turn 400 before any model
-    // output. The opt-out is provider-wide because Baseten's catalog is live-
-    // discovered: a slug that arrives tomorrow supports it no more than this one.
     const models = await gatherRoutedModels({
       providers: {
         baseten: {

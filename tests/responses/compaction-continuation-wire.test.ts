@@ -1,4 +1,3 @@
-/** Synthetic outbound construction only; no model/provider acceptance is established. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -126,8 +125,6 @@ describe("checkpoint continuation wire construction", () => {
     }
   }
 
-  // Cursor and Devin runTurn routes are not covered. Claude CLI, CodeBuddy and Qoder
-  // per-CLI runTurn routes are also not covered by this shared prompt-construction assertion.
   test("coding-agent prompt contract: shared builder retains parsed instructions and note", () => {
     const system = buildSystemPrompt(parsed("coding-model", [oldRequest, checkpoint]));
     expect(system).toContain(SENTINEL);

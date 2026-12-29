@@ -9,14 +9,7 @@ import { runPassiveRead } from "../lib/passive-read";
 /** The service manager holding the registration; `none` when nothing is registered. */
 export type ServiceStatusBackend = "launchd" | "systemd" | "schtasks" | "winsw" | "none";
 
-/**
- * `ocx service status --json`. Additive within `schemaVersion: 1`.
- *
- * `running` is the service manager's own verdict — the value `ocx status --json` already
- * reports as `startup.serviceRunning` — and `serving` says separately whether a proxy
- * answers on the installed port, because a loaded job that never bound is the failure the
- * text report exists to show.
- */
+/** `ocx service status --json`. */
 export interface ServiceStatusJson {
   schemaVersion: 1;
   platform: NodeJS.Platform;

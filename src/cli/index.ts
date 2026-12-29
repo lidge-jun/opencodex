@@ -778,8 +778,8 @@ async function handleStart(options: { block?: boolean } = {}) {
   // both would warn twice.
   const { consumeStartupCacheInvalidationWrite } = await import("../server");
   if (consumeStartupCacheInvalidationWrite() || startupSync.catalogWritten || startupSync.cacheSynced) {
-    const { warnIfStaleCodexAppServersAfterStartupWrite } = await import("../codex/app-server-processes");
-    warnIfStaleCodexAppServersAfterStartupWrite({ log: console });
+    const { warnIfStaleCodexAppServersAfterStartupWriteAsync } = await import("../codex/app-server-processes");
+    await warnIfStaleCodexAppServersAfterStartupWriteAsync({ log: console });
   }
   if (!siblingStart && !currentExternalCodexModelProvider() && !shouldInjectApiAuthHeader(config) && config.syncResumeHistory !== false) {
     historyGuardian = startHistoryMigrationGuardian();

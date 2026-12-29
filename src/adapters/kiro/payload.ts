@@ -85,17 +85,8 @@ export function kiroCompletionTool(): Record<string, unknown> {
   return {
     toolSpecification: {
       name: KIRO_COMPLETION_TOOL_NAME,
-      // The shared tool-catalog nudge enumerates this name next to ordinary tools and tells every
-      // listed name to count a call only after its tool result returns. Nothing returns a result
-      // here: a valid call becomes the turn's terminal. Left undescribed, the model reads one more
-      // deferrable work tool and keeps calling tools with a finished answer already written as
-      // commentary. So the description states the distinction, the obligation, and the terminality
-      // where the model is actually choosing between tools.
-      //
-      // It also has to name the blocked-on-user state, for the same reason the prose contract does.
-      // This is the surface the model reads while CHOOSING; if it admits only "fully complete", a
-      // model holding a question that blocks progress reads this tool as unavailable and keeps
-      // working instead, which is the measured defect. The two surfaces must not disagree.
+      // The shared tool-catalog nudge enumerates this name next to ordinary tools and tells every listed
+      // name to count a call only after its tool result returns.
       description: "Terminal completion channel, not an ordinary work tool. When the task is fully complete and no more work or tool calls are needed, you must call this tool exactly once instead of providing the final answer as ordinary assistant text. Call it the same way when you cannot continue until the user supplies a decision, information, or a clarification that only they can give: the question itself is the answer. Put the complete user-facing final answer in `answer`. The call is complete when issued: it ends the turn, returns no tool result, and no text or tool call may follow it.",
       inputSchema: {
         json: {
@@ -132,25 +123,13 @@ export function buildKiroPayload(
   const registry = createKiroToolNameRegistry();
   const toolContext = convertKiroToolContext(parsed, registry);
   const ordinaryTools = toolContext.tools;
-  // A turn whose history already ENDS with a delivered final answer has nothing to complete.
-  // Leaving completion "required" here would keep advertising codex_kiro_final_answer with its
-  // instructions, so the model answers again, or replies with ordinary text and trips the
-  // `needsFallback` retry, which ends its payload with KIRO_COMPLETION_RETRY_MESSAGE and reopens
-  // the finished task. Suppressing the mode is what actually closes that loop; the neutral
-  // acknowledgement below only stops the resume wording.
-  //
-  // Read from parsed messages because `completionMode` is needed to build the tool catalog, which
-  // happens before the turn list exists. `forcedCompletionMode` still wins: the fallback retry
-  // passes "text_fallback" explicitly and must not be silently downgraded.
+  // A turn whose history already ENDS with a delivered final answer has nothing to complete. Suppressing
+  // the mode is what actually closes that loop; the neutral acknowledgement below only stops the resume
+  // wording.
   const trailingDeliveredAnswer = hasTrailingDeliveredFinalAnswer(kiroPayloadMessages(parsed), parsed);
-  // Structured output replaces the completion tool as the turn's terminal channel, and it needs
-  // that channel even on a tool-free turn: ordinary text is never an acceptable final answer for a
-  // caller that asked for JSON, so the turn is always "required" and the stream validates whatever
-  // arrives. Both tools at once would offer the model a prose exit from the JSON contract.
-  //
-  // It does not yield to `trailingDeliveredAnswer` the way the completion contract does. The
-  // adapter's `localTerminal` already answers such a turn without sending anything, and a disabled
-  // mode here would relay unvalidated text if any caller ever built that payload directly.
+  // Structured output replaces the completion tool as the turn's terminal channel, and it needs that
+  // channel even on a tool-free turn: ordinary text is never an acceptable final answer for a caller that
+  // asked for JSON, so the turn is always "required" and the stream validates whatever arrives.
   const structuredOutput = kiroStructuredOutputSpec(parsed);
   const completionMode: KiroCompletionMode = forcedCompletionMode
     ?? (structuredOutput || (ordinaryTools.length > 0 && !trailingDeliveredAnswer) ? "required" : "disabled");
@@ -172,21 +151,11 @@ export function buildKiroPayload(
     const boundedAddition = boundedInjectedInstruction(addition, injectedChars);
     if (boundedAddition) systemParts.push(boundedAddition);
   }
-  // Kiro renames tools to satisfy its wire constraints, so resolve neighbor names through the
-  // registry's existing aliases; a bare-name comparison would forbid tools this turn actually
-  // advertises. Read the recorded mapping instead of calling `alias()`, which would REGISTER a
-  // name for a tool that was never advertised and pollute the collision domain.
+  // Kiro renames tools to satisfy its wire constraints, so resolve neighbor names through the registry's
+  // existing aliases; a bare-name comparison would forbid tools this turn actually advertises.
   const advertisedAlias = new Map<string, string>();
   for (const [alias, wireName] of registry.nameMap) advertisedAlias.set(wireName, alias);
   // Code mode is decided on the EMITTED catalog, not the requested list.
-  //
-  // `freeform` only exists on the requested tool objects -- `kiroToolWireNames` has already
-  // reduced the emitted catalog to strings -- so the predicates must read the objects. But the
-  // SHAPE that matters is the one the model receives: the count/byte budget can drop a requested
-  // `exec_command` while `exec` survives, and scanning the requested list would then find a shell
-  // bridge the model cannot call and suppress code mode for a catalog that is code-mode-shaped.
-  // Intersecting the two keeps `tool_choice: "none"` and budget omission correct for free: both
-  // empty the emitted set, so nothing can be named.
   const emittedToolNames = new Set(kiroToolWireNames(kiroTools));
   const emittedAlias = (tool: OcxTool): string | undefined => {
     const wireName = namespacedToolName(tool.namespace, tool.name);
@@ -200,10 +169,7 @@ export function buildKiroPayload(
   const codeModeExecName = emittedCodeModeExec && !emittedShellBridge
     ? emittedAlias(emittedCodeModeExec)
     : undefined;
-  // A tool-free structured-output turn advertises only its output channel. The catalog nudge is a
-  // work-tool contract (shell, file search, result counting) and would describe tools that do not
-  // exist, so it is reserved for turns that carry real tools. Claude Code and Claude Desktop send
-  // their own tool rules with the full catalog, so the Codex-oriented nudge only repeats it.
+  // A tool-free structured-output turn advertises only its output channel.
   const toolCatalogNudge = (structuredOutput && ordinaryTools.length === 0) || parsed._anthropicInbound
     ? undefined
     : buildNonOpenAIToolCatalogNudgeFromNames(
@@ -317,26 +283,21 @@ export function buildKiroPayload(
         throw new Error(`Kiro cannot translate encrypted output for tool call ${JSON.stringify(tr.toolCallId)}`);
       }
       const text = userContentText(tr.content);
-      // An empty code-mode exec result needs the SPECIFIC reason, not the generic fallback: the
-      // model otherwise reads a blank result, concludes its earlier context was lost, and restarts
-      // the task instead of calling text()/notify(). Checked before `text.trim()` because the
-      // wrapper form ("Script completed\nWall time ...\nOutput:\n") is non-blank and would
-      // otherwise pass through as if it were real output.
+      // An empty code-mode exec result needs the SPECIFIC reason, not the generic fallback: the model
+      // otherwise reads a blank result, concludes its earlier context was lost, and restarts the task
+      // instead of calling text()/notify().
       const execOptions = { toolName: tr.toolName, toolNamespace: tr.toolNamespace };
       const normalizedExecText = normalizeEmptyExecToolResultText(text, execOptions);
-      // A host failure string inside a non-empty exec result gets the rule it broke appended, but
-      // only when this request's emitted catalog is genuinely code mode (`codeModeExecName` above):
-      // a structured tool named exec, or exec beside a shell bridge, never ran the isolate. This is
-      // the only substitution the grouping path below also carries: whitespace and empty/failed
-      // wrappers keep their existing raw policy.
+      // A host failure string inside a non-empty exec result gets the rule it broke appended, but only
+      // when this request's emitted catalog is genuinely code mode (`codeModeExecName` above): a
+      // structured tool named exec, or exec beside a shell bridge, never ran the isolate.
       const annotatedExecText = normalizedExecText === undefined && codeModeExecName !== undefined
         ? annotateCodeModeHostFailure(text, execOptions)
         : undefined;
       const omittedImageMarker = kiroImageOmissionMarker(tr.content);
-      // Appended to the SELECTED result text, not to `text`: when an exec normalization
-      // fires, resultText below takes normalizedExecText/annotatedExecText instead, and
-      // a marker attached to `text` would be dropped — reinstating the silent loss this
-      // exists to remove.
+      // Appended to the SELECTED result text, not to `text`: when an exec normalization fires, resultText
+      // below takes normalizedExecText/annotatedExecText instead, and a marker attached to `text` would
+      // be dropped — reinstating the silent loss this exists to remove.
       const chosenText = normalizedExecText ?? annotatedExecText ?? (text.trim() ? text : KIRO_EMPTY_TOOL_RESULT_MESSAGE);
       const resultText = omittedImageMarker
         ? (chosenText ? chosenText + "\n" + omittedImageMarker : omittedImageMarker)
@@ -370,9 +331,6 @@ export function buildKiroPayload(
       }
       finishAdjacentResult();
       // Carrier text is a placeholder for an OTHERWISE EMPTY tool-result turn, not a prefix.
-      // Passing it here would push proxy filler AHEAD of a human instruction that Claude Code
-      // sends in the same turn (mid-turn steering / queued_command, issue #543), burying the
-      // newest user intent behind boilerplate. Backfill below only when nothing else speaks.
       const result: KiroToolResult = {
         content: [{ text: resultText }],
         status: tr.isError ? "error" : "success",
@@ -391,14 +349,8 @@ export function buildKiroPayload(
   if (turns.length === 0 || turns[0].kind === "assistant") {
     turns.unshift({ kind: "user", content: KIRO_CONTINUATION_MESSAGE, images: [], toolResults: [] });
   }
-  // Kiro requires the request to end with a user turn, so a trailing assistant turn always gets
-  // one appended (the pop below throws otherwise). What that turn SAYS is the load-bearing part.
-  //
-  // Normally a trailing assistant turn means the model stopped mid-task, and a continuation/retry
-  // prompt is correct. A DELIVERED final answer is the exception: the turn already ended, and
-  // telling that model to "continue" or to call the completion tool again reopens finished work —
-  // the completed-task-behaves-like-an-open-goal loop. It gets a neutral acknowledgement instead:
-  // structurally valid, but carrying no instruction to resume.
+  // Kiro requires the request to end with a user turn, so a trailing assistant turn always gets one
+  // appended (the pop below throws otherwise).
   const trailing = turns.at(-1);
   if (trailing?.kind === "assistant") {
     const resumeText = completionMode === "text_fallback" ? retryMessage : KIRO_CONTINUATION_MESSAGE;
@@ -411,10 +363,7 @@ export function buildKiroPayload(
     });
   }
 
-  // Give tool-result turns a carrier sentence ONLY when they carry no other text. This runs
-  // before the pop below so the current turn is covered too: skipping it there would ship an
-  // empty current content, which validateKiroConversationState accepts (tool results count as
-  // payload) and would therefore fail silently.
+  // Give tool-result turns a carrier sentence ONLY when they carry no other text.
   for (const turn of turns) {
     if (turn.kind === "user" && !turn.content.trim() && turn.toolResults.length > 0) {
       turn.content = KIRO_TOOL_RESULT_CARRIER_MESSAGE;
@@ -495,7 +444,7 @@ export function buildKiroPayload(
   const effort = effortField && parsed.options.reasoning === "ultra" && KIRO_NATIVE_EFFORTS.includes("max")
     ? "max" : parsed.options.reasoning;
   if (effortField && effort && effort !== "none") {
-    // A new level that is configured for the model goes out as written (#10031).
+    // A new level that is configured for the model goes out as written.
     const configured = isNewReasoningLevel(effort) && configuredEfforts?.includes(effort);
     if (!KIRO_NATIVE_EFFORTS.includes(effort) && !configured && !kiroEmulatesUnsupportedEffort(parsed.modelId, effort)) {
       throw new Error(`Kiro ${normalizeKiroModelId(parsed.modelId)} does not support reasoning effort ${JSON.stringify(effort)}`);

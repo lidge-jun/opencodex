@@ -54,7 +54,6 @@ test("SSE prefixes each preserved JSON line inside an extracted multiline respon
   const frame = `data: {"response":${raw.replaceAll("\n", "\ndata: ")}}\n\n`;
   const result = await transform(frame, 3);
   expect(result).toBe(`data: ${raw.replaceAll("\n", "\ndata: ")}\n\n`);
-  // A standard SSE consumer must recover the complete original JSON, including its newlines.
   const data = result.trimEnd().split("\n").map(line => {
     expect(line.startsWith("data: ")).toBe(true);
     return line.slice(6);
@@ -76,7 +75,6 @@ test("fragmented 1 MiB SSE lines perform only linear UTF-8 encoding work", async
   try { result = await transform(frame, 1024); }
   finally { encoder.mockRestore(); }
   expect(result!).toBe(`data: ${raw}\n\n`);
-  // Input plus output are about 2 MiB; re-encoding retained prefixes would exceed 500 MiB.
   expect(encodedBytes).toBeLessThan(frame.length * 3);
 });
 

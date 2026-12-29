@@ -1,12 +1,4 @@
-/**
- * Account quota from the official Antigravity CLI (`agy usage --json`).
- *
- * The command answers from the account service without a model turn, and a reply that reports a turn
- * is rejected. A CLI from 1.5.20 without the `usage` subcommand answers the same data through
- * `agy -p /usage`. Each probe runs in its own private workspace with the scoped environment, under one
- * deadline, and its process tree is reaped. The CLI's error text is matched against fixed patterns
- * and dropped: it is never stored, logged or returned.
- */
+/** Account quota from the official Antigravity CLI (`agy usage --json`). */
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { getConfigDir } from "../../config/paths";
@@ -89,12 +81,7 @@ export interface AgyLoginStatusInfo {
 const MAX_PLAN_LABEL_LEN = 80;
 const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/u;
 
-/**
- * Parse the official 0-turn `agy login --status` stdout (never reads token files):
- * - `Signed in as user@example.com (Google AI Pro).` -> `{ email: "user@example.com", planLabel: "Google AI Pro" }`
- * - `Signed in as user@example.com (Google OAuth).` -> `{ email: "user@example.com" }` (sign-in method omitted)
- * - `Signed in as Pay-as-you-go.` -> `{ planLabel: "Pay-as-you-go" }`
- */
+/** Parse the official 0-turn `agy login --status` stdout (never reads token files). */
 export function parseAgyLoginStatus(result: AgyCommandResult): AgyLoginStatusInfo | undefined {
   if (result.code !== 0) return undefined;
   for (const rawLine of result.stdout.split(/\r?\n/)) {
@@ -165,11 +152,9 @@ const defaultChildIo: AgyChildIo = {
 export interface AgyCommandOptions { cwd: string; env: Record<string, string>; timeout: number; signal?: AbortSignal }
 
 /**
- * Collect one bounded command. Undefined when it did not finish (timeout, abort, oversize, spawn error);
- * a process tree that is still running is always reaped. After a natural Windows exit taskkill can no
- * longer address the tree (it needs the live leader's PID), so the completed answer is kept; a
- * descendant that outlived a normally exiting `agy` is not reached on Windows. Elsewhere an
- * unconfirmed reap rejects with AgyAcpCleanupError and the caller keeps the workspace.
+ * Collect one bounded command. After a natural Windows exit taskkill can no longer address the tree
+ * (it needs the live leader's PID), so the completed answer is kept; a descendant that outlived a
+ * normally exiting `agy` is not reached on Windows.
  */
 export async function runAgyCommand(
   binary: string, args: string[], options: AgyCommandOptions, io: AgyChildIo = defaultChildIo,
@@ -354,10 +339,7 @@ export function peekAgyAccountQuota(request: AgyQuotaRequest, now = Date.now()):
   return projectEntry(entry, request, entry.quota.stale || aged);
 }
 
-/**
- * The account's quota, at most one minute old. `refresh` skips the cache but joins a probe that is
- * already running. With `quotaPolling: false` only a refresh starts a probe.
- */
+/** The account's quota, at most one minute old. */
 export async function readAgyAccountQuota(request: AgyQuotaRequest, refresh = false): Promise<UnifiedAccountQuota> {
   const { authority, slot, owner, identity } = quotaKeys(request);
   if (!authority) return shape(request, { status: "needs_login" }, null);

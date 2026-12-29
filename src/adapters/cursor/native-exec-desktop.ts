@@ -24,12 +24,7 @@ const DEFAULT_DESKTOP_TIMEOUT_MS = 30_000;
 
 export type { DesktopExecutorConfig } from "./desktop-executor-contract";
 
-/**
- * Build `computerUse` / `recordScreen` deps from external executor commands. Returns `{}` when no
- * command is configured (the dispatcher then falls back to the honest "not supported" default).
- * Every method maps results to protobuf and NEVER throws — a throw would propagate into the
- * stream loop and fail the conversation.
- */
+/** Build `computerUse` / `recordScreen` deps from external executor commands. */
 export function desktopDepsFromConfig(config?: DesktopExecutorConfig): CursorNativeToolDeps {
   if (!config?.computerUseCommand && !config?.recordScreenCommand) return {};
   const deps: CursorNativeToolDeps = {};
@@ -111,9 +106,8 @@ function recordScreenFailure(error: string): RecordScreenResult {
 }
 
 /**
- * Spawn `command` via the platform shell (sh -c on POSIX, cmd.exe /d /s /c on win32 —
- * the configured command is platform-native shell syntax; devlog
- * 260715_cross_platform_audit/020), write `payload` as JSON to stdin, return parsed stdout JSON.
+ * Spawn `command` via the platform shell (`sh -c` on POSIX, `cmd.exe /d /s /c` on win32),
+ * write `payload` as JSON to stdin, and return parsed stdout JSON.
  */
 function runExternalJson(command: string, payload: unknown, config: DesktopExecutorConfig): Promise<unknown> {
   const timeoutMs = config.timeoutMs ?? DEFAULT_DESKTOP_TIMEOUT_MS;
@@ -158,18 +152,10 @@ function runExternalJson(command: string, payload: unknown, config: DesktopExecu
       }
     });
 
-    // A command that never reads stdin - `echo`, a script that exits on a bad flag,
-    // anything that fails before its first read - closes the pipe while we are still
-    // writing to it. The write then fails with EPIPE, and on Linux that surfaces as an
-    // ASYNCHRONOUS 'error' event on the stream rather than a throw, so the try/catch
-    // below never saw it and the rejection escaped as an unhandled stream error. On
-    // macOS the same command usually drains the small payload first, which is why this
-    // only ever went red on the Linux shard.
-    //
-    // EPIPE here is not a failure of the executor CONTRACT: the child's exit code and
-    // stdout are what decide the result, and both are handled in 'close' above. So the
-    // pipe error is swallowed deliberately and the outcome is left to the child, which
-    // is what makes "bad output maps to failure" reachable instead of exploding.
+    // A command that never reads stdin - `echo`, a script that exits on a bad flag, anything that fails
+    // before its first read - closes the pipe while we are still writing to it. The write then fails with
+    // EPIPE, and on Linux that surfaces as an ASYNCHRONOUS 'error' event on the stream rather than a
+    // throw, so the try/catch below never saw it and the rejection escaped as an unhandled stream error.
     child.stdin.on("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") return;
       if (settled) return;

@@ -194,10 +194,8 @@ describe("stored Gemini interactions at the global limit", () => {
     }
     expect(interactionsRetainedStoreSnapshot().count).toBe(1_000);
     expect(rememberInteraction(entry("shared-new", KEYLESS_INTERACTION_OWNER), 5_000)).toBe(false);
-    // A newcomer owns nothing to evict, so its interaction is not kept and nobody loses history.
     expect(rememberInteraction(entry("new", "owner-new"), 5_000)).toBe(false);
     expect(recallInteraction("o0-0", KEYLESS_INTERACTION_OWNER, 5_001)).toBeDefined();
-    // An owner already in the store makes room from its own entries.
     expect(rememberInteraction(entry("o1-next", "owner-1"), 5_002)).toBe(true);
     expect(recallInteraction("o1-0", "owner-1", 5_003)).toBeUndefined();
     expect(recallInteraction("o0-0", KEYLESS_INTERACTION_OWNER, 5_003)).toBeDefined();

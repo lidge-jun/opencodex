@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -35,21 +36,15 @@ function plan(fingerprint: string, path = "providers.opencodex"): IntegrationMut
   };
 }
 
+let dom: DomHarness;
 let windowValue: Window;
 let container: HTMLElement;
 let root: Root | null;
-const previous = new Map<string, unknown>();
 
 beforeEach(() => {
-  windowValue = new Window({ url: "http://localhost/#integrations" });
-  container = windowValue.document.createElement("div") as unknown as HTMLElement;
-  windowValue.document.body.appendChild(container as unknown as Node);
-  for (const key of ["window", "document", "navigator", "localStorage", "sessionStorage", "fetch"] as const) {
-    previous.set(key, Reflect.get(globalThis, key));
-    Object.defineProperty(globalThis, key, { configurable: true, value: Reflect.get(windowValue, key) });
-  }
-  previous.set("IS_REACT_ACT_ENVIRONMENT", Reflect.get(globalThis, "IS_REACT_ACT_ENVIRONMENT"));
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
+  dom = installDom({ url: "http://localhost/#integrations", windowGlobals: ["sessionStorage", "fetch"], createHost: true });
+  windowValue = dom.window;
+  container = dom.host;
   root = createRoot(container);
 });
 
@@ -62,9 +57,8 @@ async function waitFor(predicate: () => boolean): Promise<void> {
 }
 
 afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); root = null; });
-  for (const [key, value] of previous) Object.defineProperty(globalThis, key, { configurable: true, value });
-  previous.clear();
+  await dom.teardown(root);
+  root = null;
 });
 
 test("plan details render a semantic safe-path list without surrounding private values", async () => {

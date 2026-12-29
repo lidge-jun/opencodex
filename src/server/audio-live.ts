@@ -101,7 +101,6 @@ export async function handleExternalLive(
     deadline.signal.throwIfAborted();
     if (resolved instanceof Response) return resolved;
     relay = resolved;
-    // openai/codex realtime_call.rs inserts cove for ChatGPT calls; an API Frameless call defaults to marin.
     if (synthesized && session) session = { ...session, audio: { output: { voice: relay.keyed ? "marin" : "cove" } } };
     session = isolateCodexPoolClientMetadata(session, relay.authContext?.kind === "pool"
       ? relay.authContext.chatgptAccountId : undefined) as typeof session;

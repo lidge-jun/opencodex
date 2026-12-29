@@ -10,8 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #6648: membership refusal follows the caller's wire even when a routed provider uses
-// Responses passthrough. Chat/Anthropic runners may defer tools; Responses fails closed.
 let testDir = "";
 let previousHome: string | undefined;
 let codexHome: IsolatedCodexHome | undefined;
@@ -110,7 +108,6 @@ describe("Responses passthrough deferred tool delivery by inbound wire", () => {
                 body: JSON.stringify(requestBody(wire, stream)),
               });
               const text = await result.text();
-              // Prove the request reached the routed Responses upstream with the partial catalog.
               expect(upstream.seen).toHaveLength(1);
               expect(upstream.seen[0]!.path).toBe("/v1/responses");
               expect(upstream.seen[0]!.body.tools).toEqual(expect.arrayContaining([
@@ -155,9 +152,6 @@ describe("Responses passthrough deferred tool delivery by inbound wire", () => {
   }
 });
 
-// An explicit empty catalog is still a caller declaration — deny-all — even on wires whose
-// absent or partial catalogs may be completed later by the client's own tool registry.
-// The refusal must stay a deterministic catalog violation, never a retryable overload.
 describe("explicit empty tool catalog is deny-all on deferred wires", () => {
   for (const wire of ["chat", "anthropic"] as const) {
     for (const stream of [true, false]) {
@@ -186,7 +180,6 @@ describe("explicit empty tool catalog is deny-all on deferred wires", () => {
           expect(text).toContain("undeclared client tool");
           expect(text).not.toContain("Write");
           if (wire === "anthropic") {
-            // Deterministic refusal: api_error identity, never a retryable overload.
             expect(text).not.toContain("overloaded_error");
             expect(text).toContain("undeclared_tool_call");
             if (stream) {

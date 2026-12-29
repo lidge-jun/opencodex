@@ -26,7 +26,6 @@ describe("request peer scope", () => {
     expect(classifyRequestPeer("hub-link", "127.0.0.1").local).toBe(false);
     expect(classifyRequestPeer("hub-management", "127.0.0.1").local).toBe(false);
     expect(classifyRequestPeer("local-control", undefined).local).toBe(false);
-    // A server that cannot report the peer (no requestIP) is never local, on a local listener too.
     expect(classifyRequestPeer("public", undefined).local).toBe(false);
     expect(classifyRequestPeer("unauthenticated-loopback", null).local).toBe(false);
   });
@@ -87,7 +86,6 @@ describe("use policy with the operator opt-out", () => {
     expect(refused({ "x-codex-turn-metadata": JSON.stringify({ subagent_kind: "thread_spawn" }) })).toBe("agy_acp_interactive_only");
     // The WebSocket frame's own copy of the turn metadata travels in the body.
     expect(refused({}, { client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_source: "memory_consolidation" }) } })).toBe("agy_acp_interactive_only");
-    // An ordinary interactive turn, with ordinary turn metadata, still runs.
     expect(refused({ "x-codex-turn-metadata": JSON.stringify({ thread_source: "user" }) })).toBeUndefined();
   });
 
@@ -378,7 +376,6 @@ describe("OCX_AGY_ACP_DELEGATION startup override", () => {
     expect(saved.runtime).toEqual(refused);
     expect(run("0").runtime).toEqual(refused);
     expect(run("1", true).runtime).toEqual(allowed);
-    // Only an exact value overrides the saved setting.
     expect(run("true", true).runtime).toEqual(refused);
     expect(run("false").runtime).toEqual(allowed);
   });

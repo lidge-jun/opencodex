@@ -209,7 +209,6 @@ describe("advisor admission-scope transport (end-to-end)", () => {
     expect(response.status).toBe(200);
     const frames = await collectSse(response.body!);
 
-    // The consult WAS attempted and carried the captured caller scope on the capability call.
     expect(consults).toHaveLength(1);
     expect(decodeAdvisorAdmissionScope(consults[0]!.scopeHeader))
       .toEqual({ providers: ["worker"], models: ["worker/deepseek-v4"] });
@@ -296,12 +295,6 @@ describe("advisor admission-scope transport (end-to-end)", () => {
   });
 });
 
-/**
- * The scope header has authority ONLY beside the process-owned capability. An ordinary
- * caller that sends the same metadata — absent, foreign, or malformed — must see it
- * ignored, not applied: it can narrow nobody. Only a capability-authenticated caller gets
- * the malformed value refused, which keeps a corrupt sidecar loud instead of silently wide.
- */
 describe("advisor admission-scope metadata without the capability (negative regression)", () => {
   function chatConfig(workerBodies: string[]): OcxConfig {
     return {

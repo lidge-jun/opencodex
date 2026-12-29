@@ -1,6 +1,3 @@
-/**
- * Antigravity ACP adapter driven against a scripted fake ACP child (plan 080). No real agy runs.
- */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, writeFileSync, realpathSync, renameSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";

@@ -1,7 +1,3 @@
-/**
- * Takes stored combos over into the live config: after a verified read, a revision conflict or a saved suggestion.
- * A combo must not go to another provider, account or model here than the file says.
- */
 import { createHash } from "node:crypto";
 import { codexAccountNamespaceAccountId, codexAccountNamespaceForModel } from "../../codex/account-namespace-match";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
@@ -21,16 +17,6 @@ export function comboRevision(combo: OcxComboConfig): string {
   return createHash("sha256").update(JSON.stringify(canonical(combo))).digest("hex");
 }
 
-/**
- * Nothing reloads the live config when another process edits the file, so the
- * dashboard's refresh after a durable conflict would read the same stale combo and
- * every retry would conflict again. Adopt the stored source and destination combos;
- * the next rebasing save would have adopted these unedited disk values anyway.
- * One disk edit can move a public model id (alias) between combos, so a live row that
- * would share an adopted row's public id is adopted too when its stored value differs;
- * otherwise two combos would advertise the same model and routing would pick the first.
- * Returns the ids whose live combo changes.
- */
 function storedComboChanges(config: OcxConfig, stored: Readonly<Record<string, OcxComboConfig>>, ids: readonly string[]): string[] {
   const differs = (comboId: string): boolean => {
     const durable = Object.hasOwn(stored, comboId) ? stored[comboId] : undefined;
@@ -90,7 +76,6 @@ function targetDestination(config: OcxConfig, target: OcxComboConfig["targets"][
   try { return routeDestination(routeComboTargetModel(config, target)); } catch { return undefined; }
 }
 
-/** Whether a combo of the file goes to another provider, account or model here than the file says. A failing target does not. */
 function comboRebound(persisted: OcxConfig, config: OcxConfig, id: string): boolean {
   const row = { [id]: persisted.combos![id]! };
   if (row[id]!.targets.some(target => {
@@ -111,14 +96,12 @@ function decidingCombo(config: OcxConfig, id: string): string | null {
   return typeof model === "string" ? resolveComboId(config, normalizeDecisionModelSelector(config, model.trim())) : null;
 }
 
-/** Whether a combo does here what it does in the file. The combo that decides for it is part of that. */
 export function usedAsStored(config: OcxConfig, persisted: OcxConfig, id: string): boolean {
   const same = (key: string) => sameStoredCombo(config, persisted, key) && !comboRebound(persisted, config, key);
   const deciding = decidingCombo(config, id);
   return same(id) && deciding === decidingCombo(persisted, id) && (deciding === null || same(deciding));
 }
 
-/** Whether requests can use the combo, and the one that decides for it, here as far as the file lets them. */
 export function usableHere(config: OcxConfig, persisted: OcxConfig, id: string): boolean {
   return [id, decidingCombo(config, id)].every(key => key === null || (comboRoutable(config, key, config.combos![key]!)
     && config.combos![key]!.targets.every(target => targetDestination(config, target) !== undefined || targetDestination(persisted, target) === undefined)));
@@ -142,15 +125,9 @@ function storedRowsPortable(config: OcxConfig, persisted: OcxConfig, ids: readon
   });
 }
 
-/**
- * Take over the file as a whole, or nothing of it when a combo could not be routed here afterwards or would go to another
- * provider or account. Returns the ids whose live combo changed, or null.
- */
 export function adoptStoredWorkspace(config: OcxConfig, persisted: OcxConfig): string[] | null {
   const stored = persisted.combos ?? {};
   const projected = projectPublishedConfigForManagement(config, persisted);
-  // Every write changes the live config and the file in one synchronous turn. A combo that only the live
-  // config still has was left behind by a failed recovery, so the file decides.
   const liveOnly = Object.keys(projected.combos ?? {}).filter(id => !Object.hasOwn(stored, id));
   adoptPersistedCombos(projected, stored, liveOnly);
   if (!combosRoutable(persisted) || !combosRoutable(projected)

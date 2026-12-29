@@ -1,19 +1,5 @@
 /**
  * The `anthropic-beta` values a managed native Messages request may carry from its caller (PF-10).
- *
- * A beta header changes what the provider accepts and bills, so the native lane never forwards
- * the caller's header as written. Each value is compared, case-insensitively, against a fixed
- * list for the destination's provider class; a match is re-emitted in this file's own spelling,
- * so no caller byte ever reaches the wire, and everything else is dropped. The caller learns
- * nothing about which value was dropped, and the trace records only that something was
- * (`anthropic-beta-dropped`). The proxy log names a dropped value only when it is on this file's
- * closed list of published beta names ({@link KNOWN_UNFORWARDED_BETAS}); anything else is counted,
- * never echoed, so a caller-chosen value (which may carry an account or tenant name) cannot reach
- * the log, while drift in the known set stays visible by name.
- *
- * Proxy-owned betas (the OAuth pair, the fast-mode beta) are not listed here: the lane sets them
- * itself from the provider's own configuration, exactly as the adapter does.
- *
  * Imports only the leaf schema-pairing table; no provider, credential or transport code.
  */
 
@@ -23,12 +9,7 @@ export { CONTEXT_MANAGEMENT_BETA, THINKING_BINDING_BETA } from "./beta-body-pair
 /** Where the native lane sends: Anthropic's own API, or an Anthropic-compatible third party. */
 export type AnthropicProviderClass = "first-party" | "compatible";
 
-/**
- * Betas a caller may forward to `api.anthropic.com`. Deliberately short: only a value whose
- * effect is limited to how the model uses the body it already sent, with
- * no billing tier and no retained server state, belongs here. Beta-gated body fields
- * are admitted only through the shared pairing table.
- */
+/** Betas a caller may forward to `api.anthropic.com`. */
 const FIRST_PARTY_BETAS: readonly string[] = [
   // Lets thinking blocks appear between tool calls in one assistant turn. No request field;
   // the thinking and tool blocks it affects are already on the lane's field allowlist, and the
@@ -37,17 +18,10 @@ const FIRST_PARTY_BETAS: readonly string[] = [
   ...ANTHROPIC_BETA_BODY_PAIRS.filter(pair => !pair.nativeClientOnly).map(pair => pair.beta),
 ];
 
-/**
- * Betas a caller may forward to an Anthropic-compatible third party. Empty: a third party's
- * beta semantics are its own, an unknown value can fail the request outright, and none is
- * needed for the fields the lane forwards.
- */
+/** Betas a caller may forward to an Anthropic-compatible third party. */
 const COMPATIBLE_BETAS: readonly string[] = [];
 const INLINE_TOOLS_BETA = "inline-tools-2026-09-15";
-/**
- * Published betas this lane recognizes but does not forward. Only these, and the allowlisted
- * values above, are ever named in the log; the list grants nothing on the wire.
- */
+/** Published betas this lane recognizes but does not forward. */
 const KNOWN_UNFORWARDED_BETAS: readonly string[] = [
   "claude-code-20250219",
   "oauth-2025-04-20",
@@ -67,8 +41,7 @@ const KNOWN_UNFORWARDED_BETAS: readonly string[] = [
   "model-context-window-exceeded-2025-08-26",
 ];
 
-/** An observed Claude client already requested these native body schemas. Advisor may
- * perform its explicitly requested model sub-inference; no feature or body is injected. */
+/** An observed Claude client already requested these native body schemas. */
 const NATIVE_CLIENT_BETAS: readonly string[] = [
   ...FIRST_PARTY_BETAS,
   "advisor-tool-2026-03-01",
@@ -102,9 +75,8 @@ export interface AllowlistedAnthropicBetas {
   /** Whether any non-empty caller value was left out. */
   dropped: boolean;
   /**
-   * Log-safe names of the dropped values: a value is named only when it is on this file's closed
-   * list of known beta names; every other dropped value is summarized by
-   * `droppedUnrecognized`. Bounded, deduplicated, never part of the wire or the trace.
+   * Log-safe names of the dropped values: a value is named only when it is on this file's closed list
+   * of known beta names; every other dropped value is summarized by `droppedUnrecognized`.
    */
   droppedNames: string[];
   /** Dropped values left unnamed (not a known beta, past the name cap, or an oversized header). */
@@ -116,10 +88,7 @@ const LOGGABLE_BETA_NAMES: ReadonlySet<string> = new Set([
 ].map(beta => beta.toLowerCase()));
 const MAX_DROPPED_NAMES = 16;
 
-/**
- * Filter the caller's comma-separated `anthropic-beta` header for one provider class. An absent
- * or blank header yields nothing and drops nothing.
- */
+/** Filter the caller's comma-separated `anthropic-beta` header for one provider class. */
 export function allowlistAnthropicBetas(
   callerHeader: string | null | undefined,
   providerClass: AnthropicProviderClass,
@@ -154,11 +123,7 @@ export function allowlistAnthropicBetas(
 const loggedDropSets = new Set<string>();
 const MAX_LOGGED_DROP_SETS = 64;
 
-/**
- * One proxy log line per distinct dropped set per process: `anthropic-beta-dropped=<names>`.
- * Only the log-safe names from {@link allowlistAnthropicBetas} are written; other values are
- * reported as a count. Repeated requests with the same set stay quiet.
- */
+/** One proxy log line per distinct dropped set per process: `anthropic-beta-dropped=<names>`. */
 export function logDroppedAnthropicBetas(
   result: Pick<AllowlistedAnthropicBetas, "droppedNames" | "droppedUnrecognized">,
   warn: (line: string) => void = console.warn,

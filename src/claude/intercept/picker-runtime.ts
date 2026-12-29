@@ -1,18 +1,3 @@
-/**
- * Claude Desktop picker mode: when to terminate claude.ai, and the pieces that do it.
- *
- * Picker mode lists opencodex models by name in Desktop's Code-tab picker while Desktop stays
- * first-party. Desktop's own egress profile (wp4) points the app at the intercept CONNECT proxy;
- * for every tunnel the proxy asks `selectTunnel`, and only `claude.ai:443` can ever come back as
- * `intercept`. Everything else, and claude.ai whenever any condition fails, is a blind tunnel.
- *
- * The decision is cached by `refresh()` and only read by `selectTunnel`, so a CONNECT never
- * waits on the OS trust store or the catalog. Arming needs all of: a supported platform, the persisted resolved mode is
- * first-party (observation-aware, so a pre-field first-party install counts), Desktop intent on,
- * `claudeCode.intercept.picker !== false`, the disarm latch clear, the picker listener up and the
- * current picker CA trusted in the OS root store. `disarm()` stops terminating immediately and
- * latches; only the picker controller's owner-only `rearm()` clears the latch.
- */
 import { join } from "node:path";
 import type { OcxConfig } from "../../types";
 import { withConfigDirHardeningSettled } from "../../config/paths";
@@ -100,11 +85,6 @@ export interface CreatePickerRuntimeOptions {
   log?: (line: string) => void;
 }
 
-/**
- * Whether picker mode should run for this persisted config and resolved mode. Desktop intent uses
- * the durable-intent rule of `claudeDesktopIntegrationEnabled` (src/codex/desired-state.ts): only an
- * explicit `false` turns it off. The picker preference is the same: on unless explicitly false.
- */
 export function pickerDesired(
   config: Pick<OcxConfig, "claudeCode" | "clientIntegrations">,
   mode: ClaudeDesktopMode,

@@ -287,7 +287,6 @@ export const combos = {
   "comboSuggest.tier.metered": "pay per use",
   "comboSuggest.draft.id": "Combo id",
   "comboSuggest.draft.orderHint": "Tried top to bottom: subscriptions first, then Vertex credit, pay-per-use keys and relays last. Reorder or remove before saving.",
-  "comboSuggest.draft.left": "{percent}% left",
   "comboSuggest.draft.strategy": "Strategy: failover. Change it in the row after saving.",
   "comboSuggest.allowPaid": "Allow paid targets (required to save). These targets may bill paid credits or usage.",
   "comboSuggest.enablePaid": "Run {command} to allow paid targets. Suggestions pick up the change on the next combo refresh.",

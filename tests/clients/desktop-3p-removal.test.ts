@@ -332,8 +332,6 @@ test("Desktop library reads refuse a path removed after descriptor validation", 
   } finally { reading.mockRestore(); }
 });
 
-// Both the selected gateway pivot and foreign-selected residue cleanup must preflight
-// serialized metadata before creating a standard row or deleting any profile/backup.
 test.each([true, false])("oversized removal metadata preserves all files with selected gateway=%s", selectedGateway => {
   const library = join(fixtureHome, "oversized-removal");
   mkdirSync(library);

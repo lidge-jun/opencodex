@@ -183,10 +183,6 @@ export function normalizeStorageCleanupPolicy(raw: unknown): StorageCleanupPolic
   };
 }
 
-/**
- * Validate a PUT body. Returns a normalized policy or an error string.
- * Does not invent enabled=true.
- */
 export function parseStorageCleanupPolicyInput(
   raw: unknown,
   previous?: StorageCleanupPolicy,
@@ -319,10 +315,6 @@ export function selectReduceToBytes(
   return out;
 }
 
-/**
- * Minimal percent in 1..100 such that `selectOldestPercent` returns at least `n` of `m`.
- * Returns 0 when n<=0, 100 when n>=m.
- */
 export function percentForAtLeastCount(totalCount: number, selectedCount: number): number {
   if (selectedCount <= 0 || totalCount <= 0) return 0;
   if (selectedCount >= totalCount) return 100;
@@ -343,7 +335,6 @@ export interface PolicySelection {
   candidateRelPaths?: string[];
 }
 
-/** Build a Phase-2-compatible preview for the active policy target. */
 export function selectPolicyPreview(
   policy: StorageCleanupPolicy,
   codexHome: string = resolveCodexHomeDir(),
@@ -494,8 +485,6 @@ export function runStorageCleanupPolicy(deps: PolicyRunDeps): PolicyRunResult {
   const save = deps.savePolicy ?? writeStorageCleanupPolicyToConfig;
   const execute = deps.execute ?? executeArchivedCleanup;
   const policy = normalizeStorageCleanupPolicy(load());
-  // Injected stores retain the existing load/save contract. The production path
-  // recomputes metadata from the latest persisted policy inside the config lock.
   const commitMetadata = deps.loadPolicy !== undefined || deps.savePolicy !== undefined
     ? (patch: PolicyRunMetadataPatch): PolicyRunMetadataCommit => ({
         policy: commitPolicyRunMetadata(load, save, patch),
@@ -587,7 +576,6 @@ export function runStorageCleanupPolicy(deps: PolicyRunDeps): PolicyRunResult {
   }, committed);
 }
 
-/** Startup / schedule tick entry — swallows unexpected errors. */
 export function maybeRunDueStorageCleanupPolicy(
   reason: PolicyRunReason,
   deps?: Omit<PolicyRunDeps, "reason">,

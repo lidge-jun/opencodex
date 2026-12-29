@@ -195,16 +195,7 @@ function validateEntry(entry: unknown): RoleSizingOutcome {
 
 const CODE_FENCE = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\x60{3}$/i;
 
-/**
- * Validate the sizing model's answer for each requested role.
- *
- * The answer must be one JSON object of the shape the rubric asks for. Two leniencies, both for
- * content the mapping never reads: a single surrounding code fence, which models add out of habit,
- * and keys beyond the six fields in a role's entry, which are ignored. Tier, effort, rationale and
- * both move triggers must still be present and valid; a missing domain falls back to "general".
- * Anything else wrong marks the affected role, or every role when the whole answer is unusable,
- * as unsized with the reason.
- */
+/** The answer must be one JSON object of the shape the rubric asks for. */
 export function parseRoleSizingResponse(text: string, roles: readonly string[]): Map<string, RoleSizingOutcome> {
   const out = new Map<string, RoleSizingOutcome>();
   const everyRole = (reason: string) => {

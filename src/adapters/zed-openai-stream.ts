@@ -87,21 +87,7 @@ function incompleteReason(payload: Record<string, unknown>): string {
   return failureMessage(payload);
 }
 
-/**
- * Translate Zed's OpenAI Responses SSE into adapter events.
- *
- * The shared Responses passthrough parser only keeps message text, because its other caller
- * is compaction. Using it here drops function and custom calls, and Codex then stores the
- * first sentence as final_answer and ends the turn. A later synthetic response.completed
- * with empty output (Zed's stream-ended frame) must not wipe usage taken from the real
- * completion, and completed output must not repeat text or calls that already streamed.
- * Adapter tool deltas are unkeyed, so only the oldest open call is emitted. A newer call
- * keeps every later delta until the older call's authoritative item end, then replays in order.
- * Argument-done confirms bytes only; item status or successful response completion closes a call.
- * EOF and response.incomplete flush arguments that already arrived; they do not copy a full
- * arguments field that never came from that call's done or completed item. A compaction
- * ciphertext is carried on done, with the same retained lease as the Responses parser.
- */
+/** Translate Zed's OpenAI Responses SSE into adapter events. */
 export async function* translateZedOpenAiStream(
   body: ReadableStream<Uint8Array> | null,
   budget: TranslatorBudget,
@@ -289,10 +275,7 @@ export async function* translateZedOpenAiStream(
     state.fullBytes = nextBytes;
   }
 
-  /**
-   * A finished call's buffers are dead. Closing the budget call releases exactly the bytes this
-   * call still holds, including the part already emitted, so a turn cannot keep growing.
-   */
+  /** A finished call's buffers are dead. */
   function releaseCall(state: CallState): void {
     budget.closeCall(state.budgetKey);
     budget.releaseRetained(state.authorityBytes ?? 0, { kind: "retained_collectors" });
@@ -306,10 +289,7 @@ export async function* translateZedOpenAiStream(
     state.lastCodeUnit = 0;
   }
 
-  /**
-   * Release everything this generator still holds. A cancelled consumer or a thrown read never
-   * reaches the flush path, so the buffers must not outlive the request.
-   */
+  /** Release everything this generator still holds. */
   function releaseStreamBuffers(): void {
     for (const state of calls.values()) releaseCall(state);
     calls.clear();
@@ -442,11 +422,7 @@ export async function* translateZedOpenAiStream(
     usageRawBytes = bytes;
   }
 
-  /**
-   * Text is kept only to suppress a completed replay. Every replacement is charged to the
-   * request budget and the superseded bytes released, so a long turn cannot accumulate text
-   * outside the per-turn ceiling.
-   */
+  /** Text is kept only to suppress a completed replay. */
   function noteText(itemId: string | undefined, text: string, nextBytes = Buffer.byteLength(text, "utf8"), last = text.charCodeAt(text.length - 1)): void {
     if (itemId) {
       retainIdentity(`text:${itemId}`);

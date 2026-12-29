@@ -1,16 +1,7 @@
 import { googleVertexLocationConfigError } from "../providers/google-vertex-location";
 import { VERTEX_PROJECT_AUTO } from "./google-vertex-key-project";
 
-/**
- * Vertex endpoint selection, shared by inference and replay identity.
- *
- * API keys follow explicit provider configuration only: `provider.project` selects the project
- * endpoint (location defaults to `global`), otherwise the projectless express endpoint is used.
- * `provider.project: "auto"` resolves the project of each key it sends (see
- * google-vertex-key-project.ts), so one key pool may span several projects.
- * Ambient GOOGLE_CLOUD_PROJECT / GCLOUD_PROJECT / GOOGLE_CLOUD_LOCATION belong to ADC, so an
- * unrelated gcloud default in the shell cannot move an express-mode key onto another project.
- */
+/** Vertex endpoint selection, shared by inference and replay identity. */
 export type VertexEndpointSelection =
   | { kind: "express" }
   | { kind: "project"; project: string; location: string };
@@ -40,11 +31,7 @@ export function selectVertexEndpoint(
   return { kind: "project", project, location };
 }
 
-/**
- * Replay namespace for thought-signature continuation; mirrors the endpoint actually used.
- * The endpoint kind is part of the key and the project is encoded, so no configured project
- * (for example one literally named "api-key" or containing ":") can share express mode's space.
- */
+/** Replay namespace for thought-signature continuation; mirrors the endpoint actually used. */
 export function vertexReplayModelKey(selection: VertexEndpointSelection, modelId: string): string {
   return selection.kind === "express"
     ? `vertex:express:${modelId}`

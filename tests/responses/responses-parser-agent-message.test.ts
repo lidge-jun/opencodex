@@ -57,9 +57,6 @@ describe("Responses parser agent_message boundaries", () => {
 
     const messages = parsed.context.messages;
 
-    // Reasoning followed by an agent_message boundary is cleared, not emitted as a
-    // detached assistant turn (grok-build fold contract: reasoning belongs to the
-    // FOLLOWING assistant; a boundary with no following assistant drops it).
     expect(messages.map((message) => message.role)).toEqual([
       "user",
       "assistant",
@@ -88,7 +85,6 @@ describe("Responses parser agent_message boundaries", () => {
       name: "shell_command",
       arguments: { command: "echo ok" },
     });
-    // Responses item ids must not be copied onto thoughtSignature (Antigravity rejects them).
     expect((secondAssistant.content[1] as { thoughtSignature?: string }).thoughtSignature).toBeUndefined();
 
     expect(messages[2]).toMatchObject({

@@ -40,14 +40,7 @@ function provider(config: PolicyConfig, name: string): Record<string, unknown> |
 function route(row: Record<string, unknown> | undefined): string {
   return JSON.stringify([row?.baseUrl, row?.adapter, row?.authMode]);
 }
-/**
- * The policy a provider row actually runs. An explicit opt-in counts every permanent account
- * refusal against its threshold. A row with no policy at all pauses only on a refusal the upstream
- * itself marks permanent and account-wide, and only where one exists: a Cloud Code Assist OAuth
- * provider on a first-party Google destination pauses the sending account on the first Terms of
- * Service ban (#8752). A custom `baseUrl` could relay any refusal, so it needs the explicit opt-in.
- * `enabled: false` opts out.
- */
+/** The policy a provider row actually runs. */
 export function effectiveAccountAutoPause(row: unknown): EffectiveAccountAutoPause | undefined {
   const p = record(row);
   if (!p) return;
@@ -78,8 +71,6 @@ export function normalizeAccountAutoPauseRevisions(before: PolicyConfig | undefi
       if (record(row)?.accountAutoPause !== undefined || effectiveAccountAutoPause(row)) names.add(name);
     }
   }
-  // Records follow the providers that exist after disk-only preservation; a deleted provider's
-  // record is reclaimed and a recreated one is minted a fresh UUID.
   const entries = [...names].filter(name => hasProvider(persisted, name)).map(name => [name, revisionFor(old, name)
     && accountAutoPauseFingerprint(provider(before ?? {}, name)) === accountAutoPauseFingerprint(provider(persisted, name))
     ? revisionFor(old, name)! : randomUUID()]);
@@ -103,11 +94,6 @@ export function observeAccountAutoPauseRevisions(config: PolicyConfig, disk: Pol
       localGen: !old || prior !== fingerprint ? allocateGeneration() : old.localGen });
   }
 }
-/**
- * A loaded snapshot adopts the disk epoch and compares its policy with the previously observed
- * disk policy. Many callers read detached snapshots; comparing one with the live fingerprint would
- * advance localGen on every live/snapshot difference. A disk-to-disk change still advances it.
- */
 function adoptDiskAutoPauseRevisions(config: PolicyConfig): void {
   const path = getConfigPath();
   let entries = observed.get(path);

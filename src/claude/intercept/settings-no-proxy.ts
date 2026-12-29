@@ -29,11 +29,8 @@ export const NO_PROXY_RECEIPT_FILE = "opencodex-no-proxy.json";
 
 export interface NoProxyReceipt {
   version: 1;
-  /** Whether settings env held a NO_PROXY key before the apply. */
   hadKey: boolean;
-  /** The value before the apply (null when the key was absent or held null). */
   previous: string | null;
-  /** The value the apply wrote. */
   written: string;
 }
 
@@ -145,7 +142,6 @@ export function invalidateNoProxyReceipt(configDir: string): boolean {
   }
 }
 
-/** Write raw receipt bytes. Throws on failure; callers decide whether that is fatal. */
 export function writeNoProxyReceiptBytes(configDir: string, content: string): void {
   const path = noProxyReceiptPath(configDir);
   assertNotRealClaudeConfigUnderTest(configDir, path);

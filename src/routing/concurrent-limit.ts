@@ -1,15 +1,7 @@
 /**
- * Classification of transient in-flight concurrency caps returned as HTTP 403 or 429.
- *
- * Some upstreams (notably Kimi Code: HTTP 403 `access_terminated_error`
- * "You've reached your concurrent request limit. Please wait for your ongoing requests to
- * finish and try again.") answer a burst over in-flight concurrency with 403 or 429 prose
- * containing "reached your ... limit". Without a dedicated guard that reads as hard quota
- * exhaustion or an authorization refusal instead of a transient rate limit that clears once
- * an in-flight request finishes.
- *
- * Guard rails exclude billing/credit refusals, explicit reset timestamps, and longer plan
- * windows (daily/weekly/monthly/billing-cycle), which must stay quota or billing verdicts.
+ * Classification of transient in-flight concurrency caps returned as HTTP 403 or 429. Guard rails
+ * exclude billing/credit refusals, explicit reset timestamps, and longer plan windows
+ * (daily/weekly/monthly/billing-cycle), which must stay quota or billing verdicts.
  */
 
 /** Short cooldown for an in-flight concurrency cap that omits Retry-After. */

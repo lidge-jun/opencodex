@@ -382,7 +382,6 @@ describe("remote catalog coordinated installation", () => {
 
   test("lock contention is typed and preserves last-known-good files", async () => {
     const codexHome = home();
-    // Materialize K, then hold BEGIN IMMEDIATE from a separate connection while pull attempts it.
     expect(withCatalogWriteSerialization(codexHome, () => null, TEST_CATALOG_WRITE).kind).toBe("completed");
     const lockPath = resolveCodexCatalogSerializationDatabasePath(resolveEffectiveUserIdentity(), codexHome);
     const holder = new Database(lockPath);
@@ -446,8 +445,6 @@ describe("remote catalog coordinated installation", () => {
       codexHome, fetchImpl: async () => response(next),
     })).rejects.toMatchObject({ code: "write_failed" });
 
-    // Without the restore this reads the SECOND catalog while the cache is stale, and the
-    // caller was told the pull wrote nothing.
     expect(readFileSync(first.catalogPath, "utf8")).toBe(before);
   });
 
@@ -461,8 +458,6 @@ describe("remote catalog coordinated installation", () => {
       codexHome, fetchImpl: async () => response(catalog),
     })).rejects.toMatchObject({ code: "write_failed" });
 
-    // Last-known-good for a home that had no catalog is its absence, not a catalog whose
-    // cache was never built.
     expect(existsSync(catalogPath)).toBe(false);
   });
 });

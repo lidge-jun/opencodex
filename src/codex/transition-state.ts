@@ -1,14 +1,3 @@
-/**
- * CODEX_HOME-keyed transition state and coordinator transaction ownership.
- *
- * The original JSON read/compare/replace was called a CAS while native and
- * history writers held different locks. It was not one: an old Worker could
- * replace N+1 with stale N. This module owns the SQLite row, the conditional
- * UPDATE, and the opaque one-shot capability backed by an already-open
- * `BEGIN IMMEDIATE` transaction.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md §1.
- */
 import { randomUUID } from "node:crypto";
 import {
   chmodSync,

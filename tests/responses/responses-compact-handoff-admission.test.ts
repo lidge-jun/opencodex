@@ -68,7 +68,6 @@ describe("compact handoff route admission namespacing", () => {
     try {
       return await run(poolConfig());
     } finally {
-      // Released before this helper restores and removes its home so no live database is unlinked.
       releaseSpendHome();
       globalThis.fetch = originalFetch;
       clearCodexUpstreamHealth();

@@ -18,13 +18,6 @@
  * and may predate the fix commit.
  */
 
-/**
- * Bump in the SAME commit that bumps package.json's bundled Bun to a version
- * verified to include Bun PR #32120. null = no released version is known-fixed.
- * Bun 1.4.0 (npm stable, bundled by this package.json) carries the fix: PR
- * #32120 merged 2026-06-21, well before the 1.4.0 cut, and the full suite ran
- * green under the 1.4 line on every supported OS (devlog/260814_bun14-preview-dev).
- */
 export const MIN_FIXED_BUN_VERSION: string | null = "1.4.0";
 
 export type StreamMode = "auto" | "legacy-tee" | "eager-relay";
@@ -57,10 +50,6 @@ function hasPrereleaseSuffix(version: string): boolean {
   return /^\d+\.\d+\.\d+-/.test(version.trim());
 }
 
-/**
- * True only when `version` is proven to carry the Bun#32120 async-pull cancel
- * fix. Conservative: unknown, unparseable, prerelease, or no threshold → false.
- */
 export function bunHasAsyncPullCancelFix(
   version: string,
   minFixed: string | null = MIN_FIXED_BUN_VERSION,
@@ -76,10 +65,6 @@ export type EagerRelayDecision = {
   reason: "config-legacy" | "config-eager" | "auto-fixed-runtime" | "auto-known-bad";
 };
 
-/**
- * Decide the runtime/config SSE client-path capability. `version`/`minFixed`
- * are injectable for tests; `selectEagerPath` applies platform policy.
- */
 export function decideEagerRelay(
   mode: StreamMode,
   version: string = Bun.version,

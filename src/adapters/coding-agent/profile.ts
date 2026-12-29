@@ -2,22 +2,16 @@ import { existsSync, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
 
 /**
- * One region-isolated official coding-agent CLI target (§三十一).
- *
- * A profile is the ONLY place a family encodes its per-region differences (binary, credential env
- * var, canonical destination, install hint). Adapters stay profile-driven so there is no scattered
- * `if (provider === "codebuddy-cn")` branching, and so a family's Global and CN variants share one
- * adapter and one parser (§十三).
+ * One region-isolated official coding-agent CLI target (§三十一). A profile is the ONLY place a family
+ * encodes its per-region differences (binary, credential env var, canonical destination, install
+ * hint).
  */
 export interface CodingAgentProviderProfile {
   /** Canonical OpenCodex provider id this profile serves. */
   providerId: string;
   /** Vendor family; selects the arg/env builder in the family adapter. */
   family: "claude" | "codebuddy" | "qoder" | "step";
-  /**
-   * Region; drives the vendor's own region switch and keeps credentials deterministic.
-   * A family with a single destination carries `global`.
-   */
+  /** Region; drives the vendor's own region switch and keeps credentials deterministic. */
   region: "global" | "cn";
   /** Human label for diagnostics/error copy (never sent upstream). */
   label: string;
@@ -30,10 +24,9 @@ export interface CodingAgentProviderProfile {
   /** Executable names to resolve on PATH, in preference order. */
   binaryCandidates: readonly string[];
   /**
-   * Official credential environment variable consumed by the CLI.
-   *
-   * Omitted when the CLI owns its own sign-in (Claude Code reads the operator's `claude` session),
-   * where the adapter neither requires nor injects a key and has no secret to redact.
+   * Official credential environment variable consumed by the CLI. Omitted when the CLI owns its own
+   * sign-in (Claude Code reads the operator's `claude` session), where the adapter neither requires
+   * nor injects a key and has no secret to redact.
    */
   tokenEnv?: string;
   /** Install command surfaced when the CLI is missing (§二十六). */
@@ -52,12 +45,8 @@ export interface PathLookupDeps {
   exists?: (path: string) => boolean;
 }
 
-/**
- * Windows extension order inside ONE PATH directory. A native image comes before a batch
- * dispatcher with the same stem, matching the system's own PATHEXT order (.EXE before .BAT/.CMD).
- * A `.cmd` re-parses argv through cmd.exe and whatever it forwards to, and a vendor dispatcher
- * that hops through PowerShell drops empty-string arguments (#7518).
- */
+// Windows extension order inside ONE PATH directory. A `.cmd` re-parses argv through cmd.exe and whatever
+// it forwards to, and a vendor dispatcher that hops through PowerShell drops empty-string arguments.
 const WINDOWS_PATH_EXTENSIONS = [".exe", ".cmd", ".bat", ""] as const;
 
 /** A `.cmd`/`.bat` target: launched through cmd.exe rather than as a native image. */
@@ -72,13 +61,7 @@ export function clearCodingAgentBinaryCache(): void {
   binaryCache.clear();
 }
 
-/**
- * Default PATH scan: return the first existing executable path for a candidate name.
- *
- * PATH order owns the choice between directories: an earlier directory wins even when a later one
- * holds a native build of the same name. Only inside the winning directory does a same-stem `.exe`
- * beat the `.cmd` beside it.
- */
+/** Default PATH scan: return the first existing executable path for a candidate name. */
 function isExistingFile(path: string): boolean {
   try {
     return statSync(path).isFile();
@@ -109,16 +92,8 @@ export function whichFromPath(candidate: string, deps: PathLookupDeps = {}): str
 }
 
 /**
- * Discover the CLI executable BEFORE a request is sent (§二十六), so a missing CLI is a clear
- * pre-flight error rather than a mid-turn ENOENT.
- *
- * Candidates are the profile's own names for one CLI, in preference order. The first native hit
- * wins, so a vendor layout that puts a `qodercn.cmd` dispatcher and the real `qoderclicn.exe` on
- * PATH launches the executable (#7518). When every hit is a batch dispatcher, the first one is
- * returned and the turn decides whether it can carry the arguments.
- *
- * Only native hits are cached (§三十). A miss or a dispatcher-only result is resolved again on the
- * next turn, so a CLI or native build installed after startup is picked up without a restart.
+ * Discover the CLI executable BEFORE a request is sent (§二十六), so a missing CLI is a clear pre-flight
+ * error rather than a mid-turn ENOENT.
  */
 export function resolveCodingAgentBinary(
   profile: CodingAgentProviderProfile,

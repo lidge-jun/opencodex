@@ -131,6 +131,7 @@ describe.skipIf(process.platform === "win32")("pull-request test lane", () => {
       EVENT_NAME: "${{ github.event_name }}",
       CI_SCOPE: "${{ steps.scope.outputs.ci }}",
       FULL_LABEL: "${{ steps.labels.outputs.full }}",
+      TRAIN_LABEL: "${{ steps.labels.outputs.train }}",
     });
     const run = ci.jobs["test-changed"]?.steps?.map(step => step.run ?? "").join("\n") ?? "";
     expect(run).toContain("bash scripts/ci/run-changed-tests.sh");

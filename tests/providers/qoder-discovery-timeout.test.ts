@@ -15,7 +15,6 @@ import { probeQoderProvider } from "../../src/server/management/qoder-provider-p
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8115: qoder --list-models took 14.5 s on a working install, past the former 8 s bound.
 const NAME = "qoder-slow";
 const provider = { adapter: "qoder", baseUrl: "https://qoder.com", apiKey: "pat", authMode: "key", liveModels: true, models: ["Static-Model"] } as OcxProviderConfig;
 const roster = { stdout: "MODEL\nQwen3.8-Max\n", stderr: "" };

@@ -1,11 +1,3 @@
-/**
- * Gemini Interactions API inbound: POST /v1beta/interactions and /v1/interactions.
- *
- * Same shape as the generateContent inbound (./gemini-inbound): the create body is translated into
- * an internal Chat Completions request handled by the ordinary Chat path, this handler owns the
- * final request-log row, and errors use the Google {error:{code,message,status}} body with a fixed
- * message chosen by status. Streams use the Interactions SSE vocabulary.
- */
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import {
   InteractionsCodecError,
@@ -60,7 +52,6 @@ export function interactionOwner(req: Request, config: OcxConfig, admission: Dat
   return resolveContextPrincipal(req, config, admission) ?? (admission?.kind === "loopback" ? KEYLESS_INTERACTION_OWNER : undefined);
 }
 
-/** POST /v1beta/interactions. `req` is the admitted, session-promoted request. */
 export async function handleGeminiInteraction(
   req: Request,
   config: OcxConfig,

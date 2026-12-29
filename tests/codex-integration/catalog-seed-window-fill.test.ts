@@ -1,14 +1,3 @@
-/**
- * Catalog-layer registry seed fill (#4570).
- *
- * Routing already merges modelContextWindows / modelMaxOutputTokens per key
- * (mergeRecordFill in src/router.ts). The catalog used to enrich a detached
- * clone all-or-nothing, so a persisted partial window map hid newly seeded
- * keys such as glm-5.3-flash. applyRegistryCapabilitySeedFill closes that
- * divergence on the clone captureProviderGather already builds; it must not
- * live in enrichProviderFromRegistry, whose output is saved on a management
- * POST (#1409).
- */
 import { describe, expect, test } from "bun:test";
 import { applyRegistryCapabilitySeedFill } from "../../src/codex/catalog/provider-fetch";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
@@ -20,7 +9,6 @@ function persisted(id: string, overrides: Partial<OcxProviderConfig> = {}): OcxP
   return { adapter: entry.adapter, baseUrl: entry.baseUrl, ...overrides };
 }
 
-/** Mirrors detachedClone in src/codex/catalog/gather-capture.ts. */
 function detachedClone<T>(value: T): T {
   if (Array.isArray(value)) return value.map(item => detachedClone(item)) as T;
   if (value && typeof value === "object") {
@@ -35,12 +23,6 @@ function detachedClone<T>(value: T): T {
 
 describe("catalog registry capability seed fill (#4570)", () => {
   test("a partial persisted window map still receives newly seeded keys", () => {
-    // #4570: an install that persisted zhipu-bigmodel-coding before glm-5.3-flash
-    // joined the seed window map kept a truthy partial map (glm-5.3, glm-5.2)
-    // with no flash key. Modalities already merge per key, so Flash reached
-    // `ocx models live --json` with an empty contextWindow while glm-5.3
-    // reported 1M and Flash's modalities were right. Routing filled the seed
-    // beneath the operator map; the catalog clone did not.
     const seed = getProviderRegistryEntry("zhipu-bigmodel-coding");
     expect(seed?.modelContextWindows?.["glm-5.3-flash"]).toBe(1_000_000);
 
@@ -55,9 +37,6 @@ describe("catalog registry capability seed fill (#4570)", () => {
   });
 
   test("an operator window override outranks the seed", () => {
-    // Fill is beneath the operator map, not over it. A persisted lower window
-    // is an explicit cap; writing the seed on top of it would undo the only
-    // knob an existing install had for that model.
     const prov = persisted("zhipu-bigmodel-coding", {
       modelContextWindows: { "glm-5.3": 32_768 },
     });
@@ -68,8 +47,6 @@ describe("catalog registry capability seed fill (#4570)", () => {
   });
 
   test("modelMaxOutputTokens fills per key the same way", () => {
-    // Same merge as modelContextWindows. zhipu-bigmodel-coding does not seed
-    // this map; zai does, via ZAI_GLM_53_MODELS at 131_072.
     const seed = getProviderRegistryEntry("zai");
     expect(seed?.modelMaxOutputTokens?.["glm-5.3-flash"]).toBe(131_072);
     expect(seed?.modelMaxOutputTokens?.["glm-5.3"]).toBe(131_072);

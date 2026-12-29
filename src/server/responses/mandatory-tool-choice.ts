@@ -68,7 +68,6 @@ export function refuseForcedChoiceBeforeRecovery(input: {
     : refuseMandatoryToolChoice(logCtx, options, route.modelId);
 }
 
-/** The client-facing 400 when no candidate is left to try. */
 export function refuseMandatoryToolChoice(
   logCtx: RequestLogContext,
   options: Pick<HandleResponsesOptions, "inboundWire">,

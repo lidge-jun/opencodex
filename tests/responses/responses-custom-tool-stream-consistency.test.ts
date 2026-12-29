@@ -163,7 +163,6 @@ describe("routed Responses custom-tool stream consistency", () => {
         .filter(block => block.includes("data:") && !block.includes("data: [DONE]"))
         .map(dataPayload);
       const deltas = frames.filter(frame => frame.type === "response.custom_tool_call_input.delta");
-      // Both transports hold the ambiguous preview; completed input is authoritative.
       expect(deltas, "direct split " + split).toEqual([]);
       const done = frames.find(frame => frame.type === "response.custom_tool_call_input.done");
       const item = frames.find(frame => frame.type === "response.output_item.done")?.item as { input: string };
@@ -336,7 +335,6 @@ describe("routed Responses custom-tool stream consistency", () => {
       expect(result.preview, `split ${split}`).toBe("");
       expect(result.doneInput, `split ${split}`).toBe(result.itemInput);
       expect(result.itemInput, `split ${split}`).toBe(result.terminalInput);
-      // The authoritative input is the normalized envelope, not the decorated bytes.
       expect(result.doneInput, `split ${split}`).not.toBe(argumentsText);
       expect(result.doneInput, `split ${split}`).toContain("*** Begin Patch");
       expect(result.doneInput, `split ${split}`).not.toContain("*** Begin Patch ***");
@@ -362,8 +360,6 @@ describe("routed Responses custom-tool stream consistency", () => {
         argumentsText.slice(0, split),
         argumentsText.slice(split),
       ]);
-      // Completion strips the outer fence, so publishing even one fence byte would make
-      // the preview impossible to reconcile with the authoritative item.
       expect(result.preview, `split ${split}`).toBe("");
       expect(result.doneInput, `split ${split}`).toBe("text(1)");
       expect(result.itemInput, `split ${split}`).toBe("text(1)");

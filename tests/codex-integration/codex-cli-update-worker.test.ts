@@ -1,12 +1,4 @@
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
-/**
- * Worker-dispatch integration coverage for the Codex CLI update offload.
- *
- * The generic gate/fence and fixture-worker cases below prove the dispatch
- * contract; they do not by themselves prove the production callers are
- * protected — the real plan/apply worker path and the seven gated parent
- * operations have their own regression cases elsewhere.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -210,7 +202,6 @@ describe("process-wide selection commit gate and cancellation fence", () => {
     const lifetime = createCodexCliWorkerLifetime(() => { detached++; });
     const anchor: { acquisition?: WindowsApplyAcquisition } = {};
     const token = lifetime.retain(anchor);
-    // Model the actual callback order: ctx publication -> pin creation -> failure -> finally.
     anchor.acquisition = new WindowsApplyAcquisition({ fixtureContext: true }, pins);
     const exactPin = pins.keep(456n);
     try { throw new Error("fixture acquisition rejected"); }
@@ -242,7 +233,6 @@ describe("process-wide selection commit gate and cancellation fence", () => {
     expect(pins.remaining).toBe(1);
     lifetime.finish();
     expect(detached).toBe(0);
-    // Explicit fixture-only recovery of the same recorded handle, not production retry.
     fault = false;
     expect(pins.release(handle, kernel)).toBe(true);
     expect(pins.remaining).toBe(0);
@@ -595,7 +585,6 @@ describe("reply correlation, loss and run-once ownership", () => {
     expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ requestId: run.requestId, jobId: run.jobId });
     expect(owner.terminateCalls).toBe(0);
-    // Two input messages are intentional here. No host retry/install replay occurred.
   });
 });
 describe("snapshot target does not fall back to ambient homes", () => {

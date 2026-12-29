@@ -1,20 +1,4 @@
-/**
- * Anthropic per-request image limits (docs.anthropic.com Vision, verified 2026-07-06):
- * - <= 20 images: each image may be up to 8000px on a side.
- * - > 20 images ("many-image request"): each image is capped at 2000px per side;
- *   one offender 400s the whole request:
- *   "At least one of the image dimensions exceed max allowed size for many-image requests: 2000 pixels"
- * - Hard cap: 100 images per request.
- *
- * Codex threads accumulate screenshots in history, so long sessions cross 20 images
- * easily and any single retina capture (>2000px wide) kills every later turn. The
- * PRIMARY layer is now anthropic-image-normalize.ts (Bun.Image resize/re-encode with an
- * age-tier pyramid — devlog/260714_image_normalization_pipeline/020), which runs before
- * this guard; these rules remain the deterministic BACKSTOP for whatever normalization
- * could not shrink (undecodable passthroughs, all-terminal overflow). When this guard
- * must drop, it textifies the OLDEST image blocks — newest screenshots are the ones the
- * model needs.
- */
+/** Anthropic per-request image limits (docs.anthropic.com Vision, verified 2026-07-06). */
 
 export const MANY_IMAGE_THRESHOLD = 20;
 export const MANY_IMAGE_MAX_DIMENSION = 2000;
@@ -22,11 +6,8 @@ export const ABSOLUTE_MAX_DIMENSION = 8000;
 export const MAX_IMAGES_PER_REQUEST = 100;
 
 /**
- * Anthropic rejects any single image over 5MiB ("image exceeds 5 MB maximum", HTTP 400)
- * regardless of dimensions or count. The unit is the BASE64 STRING LENGTH, not decoded
- * bytes — verified in Claude Code's apiLimits.ts against Anthropic's internal API source
- * (devlog/260714_image_normalization_pipeline/001_prior_art.md §1). A decoded-bytes
- * comparison would let images with base64 length in (5.24MiB, 6.99MiB] through to a 400.
+ * Anthropic rejects any single image over 5MiB ("image exceeds 5 MB maximum", HTTP 400) regardless of
+ * dimensions or count.
  */
 export const MAX_IMAGE_BASE64_LENGTH = 5 * 1024 * 1024;
 
@@ -34,29 +15,13 @@ export const MAX_IMAGE_BASE64_LENGTH = 5 * 1024 * 1024;
 export const MAX_IMAGE_FILE_BYTES = MAX_IMAGE_BASE64_LENGTH;
 
 /**
- * Anthropic rejects raw HTTP bodies over ~32MB with 413 request_too_large, and base64
- * image data dominates image-heavy histories (base64 is single-byte ASCII, so base64
- * chars ≈ serialized body bytes for the image share). The guard runs inside buildRequest
- * BEFORE system/tools attach, so it cannot measure the final body; instead we bound the
- * image share to 20MiB, leaving ≥11MB headroom even against a decimal 32,000,000-byte
- * cap — realistic non-image share (context-capped text history + tool schemas) stays
- * well under that. Residual: a request dominated by non-image content can still 413.
+ * Anthropic rejects raw HTTP bodies over ~32MB with 413 request_too_large, and base64 image data
+ * dominates image-heavy histories (base64 is single-byte ASCII, so base64 chars ≈ serialized body
+ * bytes for the image share).
  */
 export const TOTAL_IMAGE_BASE64_BUDGET = 20 * 1024 * 1024;
 
-/**
- * Opt-in prompt-cache stability (`anthropicStableImageHistory`, #7307). Anthropic caches a
- * request prefix byte for byte, and the default 100-image cap below drops exactly enough
- * of the oldest images to fit. Once a history holds more than 100 images, every appended
- * image therefore turns the next-oldest image into text, changing an early block and
- * rewriting the whole cache after it on every turn. With stable history the number of
- * dropped images is rounded up to a whole block, so the dropped set only grows when the
- * history crosses a block boundary. The cost is up to BLOCK - 1 extra older images
- * omitted. The byte-budget backstop (Rule 4) is not rounded: after normalization every
- * image can reach the small terminal tier, so it rarely fires, and rounding it would drop
- * whole blocks of large images. Byte pressure is handled by the normalizer's demotion
- * target instead (anthropic-image-normalize.ts, STABLE_IMAGE_DEMOTION_RATIO).
- */
+/** Opt-in prompt-cache stability (`anthropicStableImageHistory`, #7307). */
 export const STABLE_IMAGE_EVICTION_BLOCK = 20;
 
 export interface AnthropicImageLimitOptions {
@@ -141,11 +106,7 @@ function webpDimensions(b: Uint8Array): ImageDimensions | null {
   return null;
 }
 
-/**
- * Sniff pixel dimensions from the first bytes of a base64 image. Returns null when the
- * format is unrecognized or the header is malformed — callers must treat null as
- * "unknown, assume within limits" so we never drop an image we cannot prove oversized.
- */
+/** Sniff pixel dimensions from the first bytes of a base64 image. */
 export function sniffImageDimensions(base64: string): ImageDimensions | null {
   // ~48KB of decoded header is enough for every sniffer above, including JPEGs whose
   // SOF sits behind large EXIF/APPn segments (segments are skipped by length).
@@ -196,13 +157,7 @@ export function collectImageRefs(messages: unknown[]): ImageBlockRef[] {
   return refs;
 }
 
-/**
- * A rebuilt block must carry the caller's prompt-cache breakpoint. `cache_control` is a
- * SIBLING of `type` on the original block, so replacing that block with a fresh object
- * literal silently deletes it — the prefix is then re-written instead of read, which in a
- * screenshot-driven session re-writes the whole conversation tail every turn. Only
- * `cache_control` is carried over: an image block's `source` must never land on a text block.
- */
+/** A rebuilt block must carry the caller's prompt-cache breakpoint. */
 export function cacheControlOf(ref: ImageBlockRef): { cache_control?: unknown } {
   const cacheControl = (ref.container[ref.index] as { cache_control?: unknown })?.cache_control;
   return cacheControl === undefined ? {} : { cache_control: cacheControl };
@@ -212,16 +167,7 @@ function textify(ref: ImageBlockRef, text: string): void {
   ref.container[ref.index] = { type: "text", text, ...cacheControlOf(ref) };
 }
 
-/**
- * Enforce Anthropic image limits on already-built wire messages (mutates in place).
- * Policy: unconditionally textify >8000px images; when the request would be a
- * many-image request (>20) with at least one image over 2000px, textify oldest
- * images until <=20 so the 8000px allowance applies; always cap at 100 images;
- * textify images over the 5MB per-image cap; and drop oldest base64 images until
- * the total base64 payload fits the request-size budget.
- * With `stableHistory`, the 100-image cap drops whole blocks of the oldest images (see
- * STABLE_IMAGE_EVICTION_BLOCK) so appending one image does not move the cut.
- */
+/** Enforce Anthropic image limits on already-built wire messages (mutates in place). */
 export function enforceAnthropicImageLimits(messages: unknown[], options: AnthropicImageLimitOptions = {}): void {
   const refs = collectImageRefs(messages);
   if (refs.length === 0) return;
@@ -248,10 +194,7 @@ export function enforceAnthropicImageLimits(messages: unknown[], options: Anthro
     }
   }
 
-  // Rule 2: many-image requests cap each image at 2000px. Keep the request at <=20
-  // images (dropping oldest first) whenever a surviving image exceeds that cap OR has
-  // unknown dimensions (URL sources and unsniffable formats): one unverifiable offender
-  // 400s the whole request upstream, so unknown counts as risky, not as safe.
+  // Rule 2: many-image requests cap each image at 2000px.
   const hasRiskyForMany = [...live].some(i => {
     const d = dims[i];
     return d === null || d.width > MANY_IMAGE_MAX_DIMENSION || d.height > MANY_IMAGE_MAX_DIMENSION;

@@ -3,8 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readCodexAccountRecord } from "../../src/codex/account-store";
+import { trustedWindowsSystemDirectory } from "../../src/service/desktop-supervision.mjs";
 import { drainForDowngrade } from "../../src/update/credential-drain.mjs";
-import { helperPath } from "../helpers/repo-root";
+import { helperPath, repoPath } from "../helpers/repo-root";
 import { accessFor, authRow, blockDatabase, children, codexHome, expired, hasPrevious, home, idp, killAfter, kimi, type Login, nativeAuth, operate, pool, PREVIOUS, previousRoot, recordOf, setUpKillTests, start, storedAuth, tmp, until } from "../helpers/credential-kill-harness";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
@@ -108,13 +109,35 @@ describe("going back to an older version after a kill", () => {
     expect(idp.used).toEqual(["rt-a"]);
   });
 
+  const nativeText = (refresh: string) => JSON.stringify({ auth_mode: "chatgpt",
+    tokens: { id_token: accessFor("id"), access_token: expired.access, refresh_token: refresh, account_id: "org-1" }, last_refresh: "2026-01-01T00:00:00Z" });
+  const native: Login = { ...pool, refresh: ["native"], stored: () => nativeAuth().tokens.refresh_token,
+    // The native login is written under its own fence, so stop the process where it retires the token instead.
+    block: () => blockDatabase("local-credential-publication.sqlite", "BEGIN EXCLUSIVE") };
+
+  test.each([["signs in", nativeText("rt-login")], ["signs out", null]] as const)("a Codex that %s while the files are written keeps its own result", async (_name, written) => {
+    const path = join(codexHome, "auth.json"), now = () => existsSync(path) ? readFileSync(path, "utf8") : null;
+    writeFileSync(path, nativeText("rt-a"));
+    await killAfter(7, native);
+    // Codex knows nothing of our locks. Its write lands right before the first rename in its directory.
+    const preload = join(tmp, "codex-writes.mjs");
+    writeFileSync(preload, `import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      const real = fs.closeSync, path = ${JSON.stringify(path)}, text = ${JSON.stringify(written)}; let done = false;
+      fs.closeSync = fd => { real(fd); if (done || !fs.readdirSync(${JSON.stringify(codexHome)}).some(name => name.endsWith(".tmp"))) return;
+        done = true; if (text === null) fs.unlinkSync(path); else fs.writeFileSync(path, text); }; syncBuiltinESMExports();`);
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", "--preload", preload, repoPath("src/oauth/credential-protocol/drain.mjs"), home, codexHome,
+      ...(process.platform === "win32" ? [trustedWindowsSystemDirectory()] : [])], { cwd: tmp, stdout: "pipe", stderr: "pipe" });
+    expect(now()).toBe(written);
+    expect(JSON.parse(run.stdout.toString())).toMatchObject({ status: "recovery_required", reason: "login-busy" });
+    expect(recordOf(native)).toBe("rotated");
+    // The next run decides from what is there now.
+    expect(drain().refused).toBeNull();
+    expect(now()).toBe(written);
+  });
+
   test.each([[5, "refused"], [6, "refused"], [7, "saved"]] as const)("after step %i the native login is %s", async (step, outcome) => {
-    writeFileSync(join(codexHome, "auth.json"), JSON.stringify({ auth_mode: "chatgpt",
-      tokens: { id_token: accessFor("id"), access_token: expired.access, refresh_token: "rt-a", account_id: "org-1" }, last_refresh: "2026-01-01T00:00:00Z" }));
+    writeFileSync(join(codexHome, "auth.json"), nativeText("rt-a"));
     const before = readFileSync(join(codexHome, "auth.json"), "utf8");
-    const native: Login = { ...pool, refresh: ["native"], stored: () => nativeAuth().tokens.refresh_token,
-      // The native login is written under its own fence, so stop the process where it retires the token instead.
-      block: () => blockDatabase("local-credential-publication.sqlite", "BEGIN EXCLUSIVE") };
     await killAfter(step, native);
     const { refused } = drain();
     if (outcome === "refused") {

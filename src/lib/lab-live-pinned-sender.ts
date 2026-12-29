@@ -5,16 +5,8 @@ import type { LabCredentialLeaseV1, LabPinnedSender, TransportErrorCode } from "
 /** Only response metadata required by current live assertions crosses into Lab. */
 const LAB_RESPONSE_HEADER_ALLOWLIST = ["content-type"] as const;
 
-/**
- * Every pinned-transport failure code, mapped to the Lab transport taxonomy or to nothing.
- *
- * A switch over the codes that existed when it was written silently let later ones fall through
- * to a raw rethrow. That is not the same as leaving them unclassified: Lab's executor turns an
- * unrecognized error into `harness_failure` / `execution_error`, so a response the peer coded
- * in a format this transport cannot undo was reported as a fault of the runner. Both unreadable
- * answers therefore carry `unreadable_response`, which Lab classifies as a protocol failure.
- * A total map keeps a future code from acquiring that misattribution by default.
- */
+// A switch over the codes that existed when it was written silently let later ones fall through to a
+// raw rethrow.
 const LAB_TRANSPORT_FAILURES = {
   connect_timeout: { code: "connect_timeout", message: "pinned provider connection timed out" },
   first_byte_timeout: { code: "first_byte_timeout", message: "pinned provider first byte timed out" },

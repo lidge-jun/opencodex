@@ -241,7 +241,6 @@ describe("rotated-JWT plan reconciliation across propagated aliases (#2892 gap 3
       const accounts = loadConfig().codexAccounts ?? [];
       expect(accounts.find(a => a.id === "plan-owner")?.plan).toBe("pro");
       expect(accounts.find(a => a.id === "plan-alias")?.plan).toBe("pro");
-      // The alias is fenced at its OWN committed generation, not the owner's.
       expect(accounts.find(a => a.id === "plan-alias")?.planCredentialGeneration).toBe(alias.generation);
     } finally {
       globalThis.fetch = originalFetch;

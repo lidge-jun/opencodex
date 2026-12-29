@@ -263,8 +263,6 @@ describe("key attempt accounting", () => {
     });
   });
   test("a sent attempt keeps the account-qualified provider it spent its tokens on", () => {
-    // Anthropic pool accounts carry no label at all -- `stampOAuthAccountLabel` skips that base
-    // provider -- so the account lives in the log provider string and the seal used to erase it.
     const oauth = { adapter: "anthropic-messages", authMode: "oauth" as const, baseUrl: "https://example.test" };
     const firstProvider = formatAnthropicProviderForLog("anthropic", "account-a");
     const secondProvider = formatAnthropicProviderForLog("anthropic", "account-b");
@@ -290,14 +288,11 @@ describe("key attempt accounting", () => {
     noteProviderAttemptSend(ctx, "anthropic", oauth, undefined);
     recordKeyAttemptUsage(ctx, { inputTokens: 100, outputTokens: 10 });
     ctx.provider = secondProvider;
-    // The dispatch paths re-seal between sends (src/server/responses/request-transport.ts:691).
-    // That re-stamp is what used to launder the rotation before the split below could read it.
     sealRequestAttemptIdentity(active, ctx.provider, "anthropic-messages", ctx.accountLogLabel);
     noteProviderAttemptSend(ctx, "anthropic", oauth, undefined, "rate-limit-429");
     recordKeyAttemptUsage(ctx, { inputTokens: 50, outputTokens: 5 });
     expect(ctx.activeAttempt).toBe(active);
     expect(ctx.attempts).toHaveLength(2);
-    // Each account keeps the tokens it actually spent.
     expect(ctx.attempts?.[0]).toMatchObject({ ordinal: 1, provider: firstProvider,
       sendCount: 1, usage: { inputTokens: 100, outputTokens: 10 } });
     expect(active).toMatchObject({ ordinal: 2, provider: secondProvider,

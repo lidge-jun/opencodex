@@ -1,8 +1,4 @@
-/**
- * Resolve a baseUrlChoices selection to the form baseUrl value.
- * Known presets write their fixed URL; custom keeps the previous/custom text.
- */
-export type BaseUrlChoice = { id: string; label: string; baseUrl?: string };
+type BaseUrlChoice = { id: string; label: string; baseUrl?: string };
 
 export function baseUrlForChoice(
   choices: BaseUrlChoice[] | undefined,

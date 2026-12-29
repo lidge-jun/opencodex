@@ -66,7 +66,6 @@ export function isVideoHandleKeyError(error: unknown): boolean {
   return error instanceof VideoHandleKeyError;
 }
 
-/** Read an existing key through a no-follow descriptor; undefined when there is no file. */
 function readKeyFile(file: string): Buffer | undefined {
   let fd: number;
   try {
@@ -123,7 +122,6 @@ function loadOrCreateKey(): Buffer {
   return (cachedKey = published);
 }
 
-/** Load (or create) the signing key now, so a failure surfaces before any paid request. */
 export function ensureVideoHandleKey(): void {
   loadOrCreateKey();
 }

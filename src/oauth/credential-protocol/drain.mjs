@@ -185,8 +185,7 @@ function writeDurably(path, content, check = () => {}) {
     writeFileSync(temporary, content, { flag: "r+" });
     flush(temporary, "r+");
     for (let attempt = 1; ; attempt += 1) {
-      check();
-      try { renameSync(temporary, target); break; }
+      try { check(); renameSync(temporary, target); break; }
       catch (error) {
         // A virus scanner can hold the old file for a moment on Windows.
         if (attempt === 5 || !["EPERM", "EACCES", "EBUSY"].includes(codeOf(error))) throw error;
@@ -210,7 +209,6 @@ function isGone(path) {
   try { return lstatSync(path, { throwIfNoEntry: false }) === undefined; } catch { return false; }
 }
 
-/** The parsed object, or undefined when the file does not exist. A link whose target is gone is no missing file. */
 function readObject(path) {
   let text;
   try { text = readFileSync(path, "utf8"); }
@@ -225,12 +223,7 @@ function readObject(path) {
   throw new Refusal("store-unreadable");
 }
 
-/** Codex signs in and out without our locks, so its file is compared right before it is replaced. */
-function assertNativeUnchanged({ nativePath, nativeText }) {
-  let text;
-  try { text = JSON.stringify(readObject(nativePath)); } catch { /* it is being written */ }
-  if (text !== nativeText) throw new Refusal("login-busy");
-}
+const textOf = path => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
 
 const pretty = value => JSON.stringify(value, null, 2) + "\n";
 
@@ -282,11 +275,8 @@ function isOwnerGone({ pid }) {
   return filled(command) && !/bun|node|ocx|opencodex/i.test(command);
 }
 
-/**
- * A lock file of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay, with a time
- * in the far future, and the file is never replaced. isFree: nobody else can be working on this token. A lock that
- * names a token needs that proof, because no time says whether its process still runs.
- */
+// A lock file of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay,
+// with a time in the far future, and the file is never replaced.
 function lockFile(path, staleMs, isFree) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   const ownerId = randomUUID();
@@ -416,7 +406,6 @@ function withRetired(home, work) {
     const entryOf = grant => reading(() => database.query("SELECT successor FROM retired WHERE hash = ?1").get(grant));
     return work({
       has: grant => entryOf(grant) !== null,
-      /** The token that is current now, or null when it is not known. */
       follow(grant) {
         const seen = new Set();
         for (let current = grant; ;) {
@@ -451,7 +440,6 @@ function isPoolRecord({ credential, ...record }) {
     && Object.entries(optional).every(([field, type]) => record[field] === undefined || typeof record[field] === type);
 }
 
-/** normalizeGithubCopilotHost() of src/oauth/github-copilot-host.ts. */
 const GHE_TENANT_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ghe\.com$/;
 function isGithubCopilotHost(value) {
   if (typeof value !== "string") return false;
@@ -461,16 +449,14 @@ function isGithubCopilotHost(value) {
 
 /** The three stores and config.json, with one row for each login that can be refreshed. */
 function readStores(home, codexHome) {
-  const auth = readObject(join(home, "auth.json"));
-  const codex = readObject(join(home, "codex-accounts.json"));
+  const auth = readObject(join(home, "auth.json")), codex = readObject(join(home, "codex-accounts.json"));
   const nativePath = join(codexHome, "auth.json");
-  const native = readObject(nativePath);
-  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, nativeText: JSON.stringify(native), rows: [], unread: [] };
+  const nativeText = textOf(nativePath), native = readObject(nativePath);
+  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, nativeText, rows: [], unread: [] };
   for (const [provider, set] of Object.entries(auth ?? {})) {
     if (set?.accounts !== undefined && !Array.isArray(set.accounts)) throw new Refusal("store-unreadable");
     let accounts = Array.isArray(set?.accounts) ? set.accounts : [];
     if (set?.accounts === undefined && isObject(set) && filled(set.refresh)) {
-      // One login from before multiple accounts. As in normalizeAccountSet() and newAccountId() of store.ts.
       const id = sha256([set.accountId, set.email, set.refresh].find(filled)).slice(0, 32);
       accounts = [{ id, credential: set }];
       auth[provider] = { activeAccountId: id, accounts };
@@ -532,7 +518,6 @@ function readStores(home, codexHome) {
   return stores;
 }
 
-/** The payload of an access token, like decodeJwtPayload() of src/oauth/chatgpt-shared.ts. */
 function tokenClaims(token) {
   const parts = typeof token === "string" ? token.split(".") : [];
   if (parts.length !== 3) return undefined;
@@ -553,7 +538,6 @@ export function namedWorkspace(token) {
   return top && nested && top !== nested ? undefined : top ?? nested;
 }
 
-/** extractAccountIdClaims() of src/oauth/chatgpt.ts. */
 function accountIdClaims(token) {
   const claims = tokenClaims(token);
   if (!claims) return { accountId: undefined, conflict: false };
@@ -579,7 +563,6 @@ function nativeUserIdClaims(token) {
   };
 }
 
-/** extractEmail() of src/oauth/chatgpt-shared.ts. */
 function tokenEmail(token) {
   const claims = tokenClaims(token);
   if (!claims) return undefined;
@@ -589,7 +572,6 @@ function tokenEmail(token) {
   return isObject(profile) ? accountClaim(profile.email)?.toLowerCase() : undefined;
 }
 
-/** extractChatgptPlanType() of src/codex/plan.ts. */
 function tokenPlanType(token) {
   const claims = tokenClaims(token);
   if (!claims) return undefined;
@@ -608,7 +590,6 @@ function sameNativeUser(idToken, accessToken) {
     && Boolean(idEmail) && idEmail === accessEmail;
 }
 
-/** resolveNativeWorkspace().accountId of src/codex/native-workspace.ts. */
 export function nativeWorkspace(tokens) {
   const id = typeof tokens.id_token === "string" ? tokens.id_token : undefined;
   const access = typeof tokens.access_token === "string" ? tokens.access_token : undefined;
@@ -690,7 +671,6 @@ function rotatePoolRecord(record, issued, accounts) {
   if (record.refreshGrantFailedFingerprint !== fingerprint) {
     for (const key of ["refreshGrantFailedFingerprint", "refreshGrantFailedAt", "refreshGrantFailedCode", "lastCodexValidationCode"]) delete record[key];
   }
-  // Every account that has an access token shares what is counted against it.
   if (history) record.sameBearer401State = { ...history, ...(rejected ? { rejected } : {}) };
   else delete record.sameBearer401State;
   if (!sameAccess) return;
@@ -762,7 +742,6 @@ function successorGone(record, records, retired, seen = new Set()) {
 /** standsBehind() of recovery.ts. */
 const standsBehind = (record, row) => record.targets.some(target => target.heldGrant === row.grant && target.loginId === row.loginId && rowOf([row], target));
 
-/** settleUnverified() of recovery.ts: the logins that hold the sent token, or an older one for which it was sent. */
 const rowsAwaiting = (rows, record) => rows.filter(row => row.grant === record.baseGrant || record.targets.some(target => rowOf([row], target)
   && ["base", "spent", "foreign-spent"].includes(targetState(target, row, record.baseGrant, null))));
 
@@ -840,7 +819,6 @@ function decide(stores, found, retired) {
     isUnverified(record) && successorGone(record, found, retired) ? { ...record, state: "unknown", next: null } : record, stores, retired));
   const changed = new Set(), marked = [], paused = [], intents = [], locked = [], retire = [], finished = [], unknown = [], waiting = [];
   const blocked = new Set();
-  /** Logins whose new token waits for a check that only this version can do. */
   const unchecked = new Set();
   let saved = 0;
   // As in settleUnverified(): the provider kept the token, and with its access token expired there is nothing to check.
@@ -850,7 +828,6 @@ function decide(stores, found, retired) {
   for (const record of inOrder(records)) {
     if (over.has(record)) continue;
     if (isUnverified(record)) {
-      // The record stays as it is, and no login gets its token. The one that the provider kept in it is not used up.
       const kept = !record.next.partial && grantOf(record.issuer, record.next.refresh) === record.baseGrant;
       for (const row of rowsAwaiting(stores.rows, record)) { unchecked.add(row); blocked.add(row.grant); }
       if (!kept) retire.push([record.baseGrant, null]);
@@ -878,7 +855,6 @@ function decide(stores, found, retired) {
       .map(row => ({ store: row.store, provider: row.provider, account: row.account, ...(row.loginId === undefined ? {} : { loginId: row.loginId }), baseGen: row.generation, identity: row.identity }));
     for (const target of [...record.targets, ...late]) {
       const row = rowOf(stores.rows, target);
-      // The token of a vendor CLI was sent for this row. Its own is older, and trying it leads to the CLI's token.
       if (next === null && row && row.grant === target.heldGrant && row.loginId === target.loginId) {
         blocked.add(row.grant);
         retire.push([row.grant, null]);
@@ -891,7 +867,6 @@ function decide(stores, found, retired) {
       // The answer repeated the stored credential, so there is nothing to save.
       if (sameToken && holdsAnswer(row, credential, target.marked === true)) continue;
       if (!sameToken && retired.has(next)) {
-        // The result was used up before this row had it. Another target that moved on can lend its token.
         const current = retired.follow(next);
         const lender = record.targets.map(entry => rowOf(stores.rows, entry))
           .find(entry => entry?.identity !== undefined && entry.identity === row.identity && entry.grant === current);
@@ -994,12 +969,13 @@ function apply(home, stores, plan, retired, config, files) {
   writeJournal(home, plan.paused);
   if (plan.changed.has("auth")) writeDurably(join(home, "auth.json"), pretty(stores.auth));
   if (plan.changed.has("codex")) writeDurably(join(home, "codex-accounts.json"), pretty(stores.codex));
-  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native), () => assertNativeUnchanged(stores));
+  // Codex signs in and out without our locks, so its file is compared right before it is replaced.
+  const unchanged = () => { if (stores.nativeText === undefined || textOf(stores.nativePath) !== stores.nativeText) throw new Refusal("login-busy"); };
+  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native), unchanged);
   if (plan.changed.has("config")) {
     writeDurably(join(home, "config.json"), pretty(stores.config));
-    if (config.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_generation'").get()) {
-      config.exec("UPDATE config_generation SET value = value + 1 WHERE singleton = 1");
-    }
+    const counted = config.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_generation'").get();
+    if (counted) config.exec("UPDATE config_generation SET value = value + 1 WHERE singleton = 1");
   }
   for (const row of plan.intents) writeIntent(home, row);
   for (const row of plan.locked) files.find(file => file.path === refreshLockPath(home, row)).keep(row.grant);

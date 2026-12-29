@@ -14,7 +14,6 @@ function parseRemoteCommand(command: string): string[] {
   return words.map(word => word.replace(/'([^']*)'|"([^"]*)"/g, (_, single, double) => single ?? double));
 }
 
-/** ocx sync --overwrite-conflict fans out the plain catalog sync to an ephemeral ocx-child. */
 test("ocx sync never forwards overwrite flags to an ephemeral ocx-child link", async () => {
   const temp = mkdtempSync(join(tmpdir(), "ocx-sync-ephemeral-"));
   const previousHome = process.env.OPENCODEX_HOME, previousExit = process.exitCode;

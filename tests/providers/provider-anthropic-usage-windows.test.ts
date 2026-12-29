@@ -70,7 +70,6 @@ test("an inactive session row with a percent does not resurrect legacy five_hour
   expect(quota?.fiveHourResetAt).toBeUndefined();
   expect(quota?.weeklyPercent).toBe(53);
   expect(rawAnthropicUsageWindows(body, now).map(row => row.window)).toEqual(["weekly"]);
-  // Shown from the current limits row, never from the legacy duplicate.
   expect(quota?.displayWindows).toEqual([{ label: "5h", percent: 42, resetAt: Date.parse(weeklyReset) }]);
 });
 
@@ -296,7 +295,6 @@ test("an inactive Fable row with no legacy key is displayed with its percent, re
   expect(quota).toMatchObject({ weeklyPercent: 91, weeklyResetAt: Date.parse(inactiveFableWeeklyReset) });
   expect(quota?.fiveHourPercent).toBeUndefined();
   expect(quota?.customWindows ?? []).toEqual([]);
-  // The bar is Fable's own 4%, never the weekly-scale used_percent_of_weekly (2).
   expect(quota?.displayWindows).toEqual([expect.objectContaining({ label: "5h", percent: 35 }), { label: "Fable", scope: "model", percent: 4,
     resetAt: Date.parse(inactiveFableWeeklyReset), weeklyAllowancePercent: 50 }]);
   expect(hasAnthropicFamilyEnumeration(quota!)).toBe(true);

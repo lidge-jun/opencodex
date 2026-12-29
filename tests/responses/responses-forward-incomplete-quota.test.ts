@@ -98,7 +98,6 @@ describe("incomplete quota terminal attribution", () => {
 
   for (const status of [402, 429]) {
     test(`parent terminal override ${status} reaches the child recorder`, () => {
-      // Combo/WS inspection owns the parent log, while this recorder closes over a child log.
       const child: RequestLogContext = { model: "gpt-test", provider: "openai" };
       codexForwardTerminalOutcomeRecorder(getDefaultConfig(), auth(true), provider, "gpt-test", child)!("incomplete", status);
       expect(getCodexAccountCooldownUntil("incomplete-quota-fixture")).toBeGreaterThan(Date.now());
@@ -117,7 +116,6 @@ async function exerciseSpawnReporter(path: ReporterPath): Promise<void> {
   const home = mkdtempSync(join(tmpdir(), "ocx-incomplete-quota-"));
   const codexHome = installIsolatedCodexHome("ocx-incomplete-quota-codex-");
   process.env.OPENCODEX_HOME = home;
-  // Taken after this reporter installs its home so every direct dispatch owns its journal.
   const releaseSpendHome = acquireOwnedSpendHome();
   const accountId = "incomplete-quota-endpoint";
   const model = "gpt-test";

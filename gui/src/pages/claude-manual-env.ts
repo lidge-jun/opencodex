@@ -1,12 +1,7 @@
-/**
- * Pure manual-env builder for the Claude Code page (devlog
- * 260720_claude_authmode_persist/020): extracted from ClaudeCode.tsx so the
- * copy-paste shell block is directly unit-testable (tests/gui/claude-manual-env.test.ts).
- */
 import { CLAUDE_CODE_TIER_FILLS } from "../../../src/claude/tier-fills";
 import { AUTO_COMPACT_WINDOW_DEFAULT } from "./claude-code-types";
 
-export type SidecarBackend = "openai" | "anthropic";
+type SidecarBackend = "openai" | "anthropic";
 /** Vision override may carry "routed" (proxy-router describer, #2188). */
 export type VisionOverrideBackend = SidecarBackend | "routed";
 export type AnthropicInstanceId = "anthropic" | "anthropic2";
@@ -22,11 +17,6 @@ export interface AnthropicPoolOptions {
 export interface SidecarOverride { enabled?: boolean; backend?: VisionOverrideBackend; model?: string; anthropicInstance?: AnthropicInstanceId | null }
 
 export interface ClaudeManualEnvState {
-  /**
-   * The intent as stored. Under "auto" the snippet follows `markerMode`, the
-   * daemon-side resolution — which cannot see a key exported only in the user's own
-   * terminal, so this block is guidance, not a universal prediction.
-   */
   authMode: "auto" | "subscription" | "proxy";
   /** Resolved marker decision from the backend (absent on an older proxy). */
   markerMode?: "proxy" | "subscription";
@@ -35,10 +25,6 @@ export interface ClaudeManualEnvState {
   autoCompactWindow: number | null;
   /** Absent on callers built before the field; reads as the "1m" default. */
   contextAccounting?: "1m" | "200k";
-  /**
-   * Accounting that produced `effectiveModelEnv`. Absent means it matches
-   * `contextAccounting`, which is what a caller with only one snapshot has.
-   */
   servedContextAccounting?: "1m" | "200k";
   /** Fable slot from the same read as `effectiveModelEnv`, empty when unconfigured. */
   servedFableModel?: string;
@@ -50,7 +36,7 @@ export interface ClaudeManualEnvState {
   port: number;
 }
 
-export const MODEL_ENV_NAMES = [
+const MODEL_ENV_NAMES = [
   "ANTHROPIC_MODEL",
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -81,16 +67,7 @@ function configuredSlot(state: ClaudeManualEnvState, name: (typeof MODEL_ENV_NAM
   return (raw ?? "").trim();
 }
 
-/**
- * Model exports for the pasted block. An automatic Fable fill is chosen for the daemon's CLI,
- * so the block leaves that choice to the CLI on the user's shell PATH.
- * A 200k draft over a 1M server snapshot must not keep
- * automatic `[1m]` marks or native tier fills: the runtime omits both, and an explicit `[1m]`
- * already on the configured selector stays. A 1M draft over a 200k snapshot cannot re-mark
- * without the window map, so it keeps that snapshot rather than pairing a compact window
- * with unmarked ids.
- */
-export function manualModelEnv(state: ClaudeManualEnvState): Record<string, string> {
+function manualModelEnv(state: ClaudeManualEnvState): Record<string, string> {
   const fableSlot = state.servedFableModel ?? (state.tierModels && (state.tierModels.fable ?? ""));
   const { ANTHROPIC_DEFAULT_FABLE_MODEL: fable, ...withoutFable } = state.effectiveModelEnv;
   const omitFable = fable && (fableSlot === undefined

@@ -457,7 +457,6 @@ describe("Cursor end-stream classification", () => {
 
 describe("Cursor token precedence (R2 gap-close guard)", () => {
   test("managed apiKey beats a forwarded Authorization header", () => {
-    // The unauthenticated gap (devlog 350.98/99) reopens if this ever returns the client token.
     const token = resolveCursorToken(
       { adapter: "cursor", baseUrl: "https://api2.cursor.sh", apiKey: "managed-oauth-token" },
       new Headers({ authorization: "Bearer client-forwarded-token" }),
@@ -487,9 +486,6 @@ describe("Cursor token precedence (R2 gap-close guard)", () => {
   });
 });
 
-// --- #373: the estimate only helps if the transport actually wires it up. Without a
-// test at this level, skipping the wiring leaves the bug in production while every
-// protobuf-request and protobuf-events test stays green. --------------------------
 describe("Cursor live transport context estimate wiring (#373)", () => {
   function makeTransport() {
     return createLiveCursorTransport({
@@ -713,11 +709,8 @@ describe("Cursor live transport context estimate wiring (#373)", () => {
   test("a turn with no carry-forward hands the prepared bytes and estimate to open()", async () => {
     const { encoded, estimate } = await captureOpen(baseRequest);
 
-    // open() must receive encoded bytes, not the request object.
     expect(encoded).toBeInstanceOf(Uint8Array);
     expect(encoded!.byteLength).toBeGreaterThan(0);
-    // A fresh conversation has no tracker entry, so the estimate must be present —
-    // this is exactly the post-restart case from #373.
     expect(estimate).toBeGreaterThan(0);
     // And it must match what the same payload produces on its own.
     const prepared = prepareCursorRunRequest(baseRequest as never, { estimateInputTokens: true });
@@ -725,7 +718,6 @@ describe("Cursor live transport context estimate wiring (#373)", () => {
   });
 
   test("the estimate is skipped when the conversation carries a checkpoint forward", async () => {
-    // Seed the module-level tracker via a completed turn on this conversation id.
     const seeded = { ...baseRequest, conversationId: "c-wiring-373-carry" };
     await captureOpen(seeded);
     const { estimate: first } = await captureOpen(seeded);

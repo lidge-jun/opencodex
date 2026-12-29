@@ -39,20 +39,8 @@ const PORT = 10100;
 /** Derived from the injector's own target builder, so the URL under test is never a literal. */
 const PROXY_BASE_URL = standaloneCodexRoutingTarget(PORT, { codexDesktopAuthless: true }).baseUrl;
 
-/**
- * Where a conversation ends up when nothing this project wrote applies to it: Codex's built-in
- * `openai` entry with no root override, or a `model_provider` id whose table is absent. Both are
- * "not this proxy", which is the outcome these cases exist to rule out.
- */
 const CODEX_OWN_ENDPOINT = "codex-built-in-openai-endpoint";
 
-/**
- * The resolution Codex performs, applied to the config that was actually written.
- *
- * An `openai`-tagged conversation reads the built-in entry, whose base URL is the root
- * `openai_base_url` when one is present. Any other tag reads its own provider table. Asserting
- * on key presence would have passed for a config that names a provider it never defines.
- */
 function destinationOf(config: Record<string, unknown>, modelProvider: string): string {
   if (modelProvider === "openai") {
     const override = config.openai_base_url;
@@ -82,7 +70,6 @@ function paginatedRollout(id: string, modelProvider: string): string {
   }) + "\n";
 }
 
-/** Seed one home: the config bytes, plus a paginated row and rollout per conversation. */
 function seedHome(
   codexHome: string,
   configText: string,
@@ -191,7 +178,6 @@ const RESTORE_SCRIPT = [
   "console.log(JSON.stringify(restoreNativeCodex()));",
 ].join("\n");
 
-/** Run a child and parse its single JSON line, reporting the child's stderr when it failed. */
 function runJson(
   codexHome: string,
   ocxHome: string,
@@ -235,9 +221,6 @@ describe("paginated transition destinations (#5321)", () => {
     });
 
     const config = readConfig(codexHome);
-    // Each conversation the home already had, resolved through whichever entry its own tag
-    // names. The openai-tagged one is the case #5321 was about: it is never relabeled, so the
-    // retained root override is the only thing keeping it off Codex's own endpoint.
     for (const row of readThreads(codexHome)) {
       expect(destinationOf(config, row.model_provider)).toBe(PROXY_BASE_URL);
     }
@@ -605,12 +588,9 @@ describe("paginated transition destinations (#5321)", () => {
 
     const written = readFileSync(join(codexHome, "config.toml"), "utf8");
     const config = Bun.TOML.parse(written) as Record<string, unknown>;
-    // Their line, their destination. The marker that would claim the line as ours is never
-    // written above it, which is what stops a later restore from deleting their setting.
     expect(config.openai_base_url).toBe(operatorUrl);
     expect(written).not.toContain(OCX_ROUTING_MARKER_LINE + "\nopenai_base_url");
     expect(destinationOf(config, "openai")).toBe(operatorUrl);
-    // The transition is still a transition: new threads reach this proxy through the table.
     expect(destinationOf(config, config.model_provider as string)).toBe(PROXY_BASE_URL);
 
     expect(runJson(codexHome, ocxHome, RESTORE_SCRIPT).success).toBe(true);

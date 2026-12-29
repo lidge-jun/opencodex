@@ -46,7 +46,6 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-/** Build the synthetic Kiro completion frames consumed by all three dispatch fixtures. */
 function completedAnswer(searchRound?: number): Response {
   const frame = (type: string, value: Record<string, unknown>) => encodeMessage(
     { ":message-type": "event", ":event-type": type },
@@ -127,8 +126,6 @@ describe("sidecar prompt usage accounting", () => {
       expect(entries).toHaveLength(1);
       expect(entries[0]!.attempts?.map(attempt => attempt.sendCount)).toEqual([sends]);
       expect(entries[0]!.usageStatus).toBe("estimated");
-      // The newest user message is tiny; the persisted request and physical attempt must
-      // still include the replayed prompt, just as the ordinary dispatch path does.
       expect(entries[0]!.usage!.inputTokens).toBeGreaterThan(20_000);
       expect(entries[0]!.attempts![0]!.usage!.inputTokens).toBeGreaterThan(20_000);
       const summary = summarizeUsage(entries, "today", Date.now());

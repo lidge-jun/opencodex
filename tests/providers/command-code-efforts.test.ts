@@ -4,7 +4,6 @@ import { commandCodeReasoningEfforts, refreshCommandCodeReasoningEfforts, resetC
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { OcxParsedRequest } from "../../src/types";
 
-// Issue #5096: measured accepted ladders, including the narrower exceptions.
 const measured: Array<[string, string[]]> = [
   ["deepseek/deepseek-v4.1-flash", ["low", "medium", "high", "xhigh", "max"]],
   ["deepseek/deepseek-v4-flash", ["low", "medium", "high", "xhigh", "max"]],

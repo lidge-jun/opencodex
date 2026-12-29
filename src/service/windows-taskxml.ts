@@ -252,7 +252,6 @@ export function buildWindowsServiceScript(
     cli ? ")" : null,
     cli ? 'if not exist "%OCX_CLI%" goto cli_missing' : null,
     cli ? `"%OCX_BUN%" "%OCX_CLI%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1` : `"%OCX_BUN%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1`,
-    // Stop commands kill the wrapper; a zero child exit alone is not a stop request.
     `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped`,
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s',
     // A Desktop runtime that keeps exiting within the minute it started is treated as broken.
@@ -324,7 +323,6 @@ export function buildWindowsSchtasksCreateArgs(script = windowsServiceScriptPath
   return ["/create", "/tn", TASK, "/xml", xml, "/f"];
 }
 
-/** Build the fixed scheduler-create command from an explicit staged XML document. */
 export function buildWindowsSchtasksCreateArgsForXml(xml: string, replace = true): string[] {
   return ["/create", "/tn", TASK, "/xml", xml, ...(replace ? ["/f"] : [])];
 }
@@ -813,7 +811,6 @@ function windowsTaskCommonHealthy(
     && windowsTaskActionMatches(xml, launcher, wscript, allowLossyPaths);
 }
 
-/** Validate the stable OpenCodex action, principal, settings, and logon trigger. */
 function windowsTaskRegistrationBaseHealthy(
   xml: string,
   wscript = windowsWscript(),
@@ -981,7 +978,6 @@ export function windowsTaskPreservedLaunchMode(
     : WINDOWS_TASK_INTERACTIVE_MODE;
 }
 
-/** Validate the security/lifecycle-critical fields of the registered scheduler task. */
 export function windowsTaskRegistrationHealthy(
   xml: string,
   wscript = windowsWscript(),
@@ -1021,7 +1017,6 @@ function windowsTaskHasNoSessionRecoveryTriggers(triggers: string): boolean {
     && !taskXmlHasPrefixedTag(triggers, "SessionStateChangeTrigger");
 }
 
-/** Stop accepts every recognized shape, including a disabled task, with exact ownership. */
 export function windowsTaskRegistrationMatchesForStop(xml: string, launcher: string, userIds: readonly string[]): boolean {
   if (windowsTaskHeadlessLaunchMode(xml) !== null) {
     return windowsTaskHeadlessRegistrationHealthy(xml, windowsWscript(), launcher, userIds, { allowLossyPaths: false, allowDisabled: true });
@@ -1363,7 +1358,6 @@ export function readWindowsSchedulerXmlState(
 }
 
 // ── macOS (launchd) ──
-/** Read a file as UTF-8, or null when it is absent/unreadable. */
 export function readTextOrNull(path: string): string | null {
   try {
     return readFileSync(path, "utf8");

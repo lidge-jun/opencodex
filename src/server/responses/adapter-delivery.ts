@@ -34,7 +34,6 @@ import { bindBufferedCompactionFailure, guardCompactionSummary } from "../../res
 import { settleAnthropicPerMessageEffort } from "../../adapters/anthropic/per-message-effort";
 import { adapterResponseSpendObserver } from "./request-spend";
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function deliverAdapterResponse(
   requestContext: Pick<ResponsesRequestContext, "logCtx" | "options" | "config">,
   requestState: Pick<
@@ -232,10 +231,6 @@ export async function deliverAdapterResponse(
           continuationSends,
         })
       : eventStream;
-    // The empty-completion guard sits OUTSIDE the terminal guard: a completed
-    // turn with no text and no tool call is retried with the IDENTICAL request
-    // (fetchTerminalGuardContinuation(parsed) replays the cached byte-identical
-    // request — same body, same headers, same signal).
     const completionGuardedEventStream = emptyCompletionGuardEnabled
       ? guardEmptyCompletionEventStream({
           firstEvents: advisorStream,
@@ -252,8 +247,6 @@ export async function deliverAdapterResponse(
     const guardedEventStream = summaryPolicy
       ? guardCompactionSummary(catalogGuardedEventStream, translatorBudget, summaryPolicy) : catalogGuardedEventStream;
     const { toolNsMap, declaredToolNames, toolParameterSchemas, freeformToolNames, bareCustomToolNames, toolSearchToolNames } = deliveryToolBridgeMaps;
-    // One completion owner for both deliveries: the bridge calls it from its terminal, the
-    // direct client encoder from the fold of the same events.
     const onCompletedResponse = (response: Record<string, unknown>, providerState?: OcxProviderContinuationState) => {
       if (!options.abortSignal?.aborted) thinkingSignatureRecovery.rememberSuccess(response);
       settleAnthropicPerMessageEffort(parsed, response, transportState.activeAdapter.name);

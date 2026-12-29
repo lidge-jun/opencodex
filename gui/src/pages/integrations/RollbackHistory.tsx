@@ -1,22 +1,3 @@
-/**
- * The rollback journal, rendered so it cannot swamp the page it sits on.
- *
- * Both Integrations surfaces used to map the whole journal response into a flat
- * list of individually bordered rows: the overview showed the global journal and
- * every client tab showed the same journal filtered, so a user with a few dozen
- * toggles behind them got fifty bordered strips stacked under the real controls,
- * twice. The server caps the response at 50 rows and keeps only 10 restorable
- * snapshots per client, so most of what that list showed could not be undone.
- *
- * Three things fix it. The newest row stays visible, because it is the one a
- * user reaches for after a mistake. The rest go behind a collapsed disclosure,
- * revealed six at a time, the same page size ClaudeDesktop's lane uses. And the
- * rows share one boundary with separators instead of a border each, which is
- * what produced the stacked-strip texture.
- *
- * No total is displayed: the payload is capped and carries neither a total nor a
- * hasMore, so any number shown would be a claim we cannot support.
- */
 import { useState, type ReactNode } from "react";
 import { useT } from "../../i18n/shared";
 import type { IntegrationJournalRow } from "./integration-api";

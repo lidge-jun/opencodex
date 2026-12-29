@@ -95,9 +95,6 @@ function readGrokCouponLedger(filePath: string): GrokResetCouponLedger {
 }
 
 function writeGrokCouponLedger(filePath: string, ledger: GrokResetCouponLedger, now = Date.now()): void {
-  // Prune every record past the 30-day window — including "open" and
-  // "attempted". Idempotency retention is explicitly bounded to 30 days;
-  // operations are not retry authorities after that window.
   const retentionCutoff = now - 30 * 24 * 60 * 60_000;
   ledger.operations = Object.fromEntries(
     Object.entries(ledger.operations).filter(([, op]) => op.updatedAt > retentionCutoff),
@@ -118,7 +115,6 @@ function writeGrokCouponLedger(filePath: string, ledger: GrokResetCouponLedger, 
 
 const MAX_GROK_RESET_COUPON_OPERATION_IDS = 256;
 
-/** Resolve an omitted-account retry from its durable identity, within retention. */
 export function getGrokResetCouponOperationAccountId(
   operationId: string,
   now = Date.now(),
@@ -251,11 +247,6 @@ const UNRESOLVED_COUPON_CODES = new Set([
   "attempt_mark_failed", "operation_token_mismatch", "ledger_unavailable", "capacity",
 ]);
 
-/**
- * Whether a durable record is a definitive outcome this account and token may replay:
- * settled or failed, same account, same token when both are known, and a code that
- * does not itself mean "unconfirmed".
- */
 export function isTerminalGrokCouponReplay(
   record: { status?: string; accountId?: string; tokenId?: string; code?: string } | undefined,
   accountId: string, tokenId: string | undefined,
@@ -275,7 +266,6 @@ function terminalReplay(
   return { kind: "replay", code: existing.code!, tokenId: existing.tokenId, settledAt: existing.updatedAt };
 }
 
-/** Settle a refusal or inspect its winner without releasing the mutation transaction. */
 export function settleGrokResetCouponPreflightRefusal(
   settlement: Extract<GrokResetCouponSettlement, { status: "failed" }>,
   now = Date.now(),

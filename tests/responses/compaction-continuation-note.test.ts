@@ -74,7 +74,6 @@ describe("checkpoint continuation prompt contract (#6764)", () => {
     const parsed = parseRequest({ model: "anthropic/claude-sonnet-4-6", instructions: "Be brief.", input: [oldRequest, checkpoint] });
     expect(parsed.context.systemPrompt?.at(-1)).toBe(EXPECTED_NOTE);
     expect(parsed.context.systemPrompt?.[0]).toContain("Be brief.");
-    // The checkpoint text itself is unchanged, so v1 recovery that matches SUMMARY_PREFIX still works.
     expect(parsed.context.messages[1]?.content).toBe(`${SUMMARY_PREFIX}\n\nA done; B active`);
   });
 

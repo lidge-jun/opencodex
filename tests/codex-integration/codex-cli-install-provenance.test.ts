@@ -375,8 +375,6 @@ describe("Codex CLI install provenance", () => {
       selectionAttested: true,
       inspectShim: () => ({ status: "not-tracked" }),
     });
-    // The flag attests the environment channel only; a persisted candidate records
-    // the configured intent, not the resolved runtime.
     expect(report.selectionAttested).toBe(false);
     expect(report.managed).toBe(false);
     expect(report.reason).toBe("selection_unattested");
@@ -879,7 +877,6 @@ describe("install content binding", () => {
     // PATH is empty: node cannot be resolved, so <node-prefix>/lib/node cannot be
     // probed and the require.resolve failure the fallback needs is unproven.
     const report = await inspectCodexCliInstall(virtualInspectionDeps(fs, { observeInstallContent: true }));
-    // Selection stays intact; only the content observation is refused.
     expect(report.managed).toBe(true);
     expect(report.installContentDigest).toBeNull();
   });
@@ -890,7 +887,6 @@ describe("install content binding", () => {
     });
     const env = { CODEX_CLI_PATH: VIRTUAL_LAUNCHER, PATH: "/virtual-npm/bin" };
     const deps = virtualInspectionDeps(fs, { observeInstallContent: true, env });
-    // Missing HOME/NODE_PATH does not affect a local optional-package hit.
     expect((await inspectCodexCliInstall(deps)).installContentDigest).toMatch(/^[0-9a-f]{64}$/);
 
     fs.remove(VIRTUAL_BACKING_MANIFEST);
@@ -902,7 +898,6 @@ describe("install content binding", () => {
     fs.create(globalRoot + "/vendor/x86_64-unknown-linux-musl/bin/codex", {
       data: VIRTUAL_BACKING_TEXT, mode: 0o755,
     });
-    // This same in-prefix Node-global backing binds with complete lookup seeds.
     expect((await inspectCodexCliInstall({ ...deps, env: { ...env, HOME: "/virtual-home" } }))
       .installContentDigest).toMatch(/^[0-9a-f]{64}$/);
     // Without them, unknown earlier global lanes can shadow the observed hit.
@@ -1050,8 +1045,6 @@ describe("install content binding", () => {
     };
     const fdCount = () => readdirSync("/proc/self/fd").length;
 
-    // A healthy install must bind before the refusal checks: without this the
-    // loops below could pass while never reaching the descriptor path at all.
     writeFileSync(backingBin, "#!/bin/sh\n# synthetic fixture backing\n");
     const healthy = await inspectCodexCliInstall(deps);
     expect(healthy.installContentDigest).toMatch(/^[0-9a-f]{64}$/);
@@ -1152,7 +1145,6 @@ describe("install content binding", () => {
       },
     });
     expect(flipped).toBe(true);
-    // Selection still classified; only the content observation refused.
     expect(report.managed).toBe(true);
     expect(report.installContentDigest).toBeNull();
   });
