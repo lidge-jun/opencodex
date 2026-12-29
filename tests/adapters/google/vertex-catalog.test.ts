@@ -3,6 +3,7 @@ import { gatherRoutedModels as gatherRoutedModelsDirect } from "../../../src/cod
 import { clearModelCache, markModelsFetchFailure, setCached } from "../../../src/codex/model-cache";
 import type { OcxConfig } from "../../../src/types";
 import { withStubbedProviderFetch } from "../../helpers/catalog-provider-fetch";
+import { forgetLiveModelRows } from "../../helpers/forget-live-model-rows";
 
 /** Discovery runs on the pinned transport; hand it back the stubbed global. */
 const gatherRoutedModels: typeof gatherRoutedModelsDirect = (config, options) =>
@@ -325,6 +326,7 @@ describe("Vertex catalog configuration", () => {
       .toEqual(expect.arrayContaining(["gemini-4-carbon", "gemini-4-hydrogen"]));
 
     clearModelCache();
+    forgetLiveModelRows();
     failSecondPage = true;
     warn = spyOn(console, "warn").mockImplementation(() => {});
     const incomplete = await gatherRoutedModels(config);
