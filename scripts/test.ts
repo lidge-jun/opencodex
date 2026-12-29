@@ -455,6 +455,17 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Synchronous injection subprocesses can wedge the long-lived macOS isolate
   // parent while reaping a history Worker; contain them in a fresh bounded lane.
   "codex-integration/codex-inject-write-lock.test.ts",
+  // Recovery matrices took up to 98 s each in runs 52493039081 and 52495766309.
+  // Run them separately so they do not share one 120 s batch deadline.
+  "codex-integration/codex-interrupted-injection-journal.test.ts",
+  "codex-integration/codex-interrupted-injection-lock.test.ts",
+  "codex-integration/codex-interrupted-injection-profile.test.ts",
+  "codex-integration/codex-interrupted-injection-sync.test.ts",
+  "codex-integration/codex-interrupted-injection.test.ts",
+  "codex-integration/codex-interrupted-restore-provider-restart.test.ts",
+  "codex-integration/codex-interrupted-restore-record-restart.test.ts",
+  "codex-integration/codex-interrupted-restore-startup.test.ts",
+  "codex-integration/codex-interrupted-restore.test.ts",
   // Its management API import stalled the long-lived macOS isolate pool before
   // any case ran; the complete file finishes in under a second in a fresh process.
   "routing/subagent-roster-retention.test.ts",

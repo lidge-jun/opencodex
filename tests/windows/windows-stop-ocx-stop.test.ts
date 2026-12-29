@@ -191,6 +191,18 @@ describe("plain ocx stop on Windows: Part B after a stopped Part A", () => {
     expect(run.summary).toMatchObject({ outcome: "stopped", service: "absent" });
     expect("portHeldByForeign" in run.summary).toBe(false);
   });
+
+  test("foreign home's valid Task Scheduler registration maps to absent and does not block custom-home ocx stop", () => {
+    const run = runStop(undefined, undefined, { windowsForeignSchedulerTask: true });
+    expect(run.calls.service, run.stderr).toBe(1);
+    expect(run.urls, run.stderr).toHaveLength(1);
+    expect(run.postPartA).toEqual([{ partA: "absent", manager: { scheduler: false, winsw: false }, wrappers: [] }]);
+    expect(run.calls.partB).toBe(0);
+    expect(run.calls.native).toBe(1);
+    expect(run.receiptExists).toBe(false);
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(run.summary).toMatchObject({ outcome: "stopped", service: "absent", proxy: "stopped", sharedTeardown: "restored" });
+  });
 });
 
 describe("an update handover refused by Part A (#8960)", () => {
