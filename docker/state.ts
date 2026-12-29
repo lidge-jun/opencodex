@@ -23,6 +23,7 @@ import { acquireHomeLease } from "../src/runtime/home-lease";
 import type { HomeLeaseRole } from "../src/runtime/home-lease-descriptor";
 import { STATE_STORE_FORMATS } from "../src/state/formats";
 import { STATE_MANIFEST_SCHEMA, stateManifestPath, writeStateManifest } from "../src/state/manifest";
+import { drainForDowngrade } from "../src/update/credential-drain.mjs";
 import { effectiveCodexHome, interruptedRestoreRefusal } from "../src/update/npm-state-snapshot.mjs";
 import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from "../src/update/pre-contract-stores.mjs";
 import { homeCompatibilityRefusal } from "../src/update/state-compatibility.mjs";
@@ -406,52 +407,70 @@ const recordedReader = (record: ImageRecord | undefined): ReaderEvidence =>
 /** `snapshot` is null when an earlier image used the volume last, so that nothing needs to go back. */
 export interface RestoredState { snapshot: string | null; version: string | null; changed: number }
 
+interface RestorePlan {
+  record: ImageRecord | undefined;
+  /** Null when nothing needs to go back. */
+  name: string | null;
+  reader: SnapshotContent["reader"] | null;
+  /** What to put back, or null when the earlier image reads everything. */
+  selection: { onlyIncompatible: true; currentFormats: { config: number } } | null;
+}
+
+/** Everything that can refuse a restore. Only reads, so the command can ask before it changes a login. */
+function planRestore({ home, codexHome }: StateHomes, image: Pick<ContainerImage, "id">, requested?: string): RestorePlan {
+  const record = readRecord(home);
+  const problem = manifestProblem(home);
+  const unfinished = interruptedRestoreRefusal(["start"], home);
+  // No image starts now, so none can write the manifest again, and without it the restore cannot be finished.
+  if (problem && unfinished) {
+    throw new Error(`state-manifest.json ${problem}, so an unfinished restore cannot go on. Restore the volume backup. Without a backup, follow these steps by hand.\n${unfinished}`);
+  }
+  const foreign = foreignManifest(home);
+  if (foreign) throw new Error(`state-manifest.json ${foreign}`);
+  // Another image ran last. It writes a damaged manifest again, so the way back to it stays open.
+  const otherRanLast = requested === undefined && typeof record?.id === "string" && record.id !== image.id;
+  const refusesDamage = !otherRanLast || readerRefusal(home, recordedReader(record), { allowDamagedManifest: true }) !== undefined;
+  if (hasManifest(home) && refusesDamage) assertRestorableManifest(home);
+  if (requested === undefined && record?.id !== image.id && (record?.id !== null || !record.snapshot)) {
+    // This image never started here, or was already rolled back. A recorded copy is for a still earlier one.
+    const refusal = unfinishedRestore(home)
+      ?? readerRefusal(home, recordedReader(record), { allowDamagedManifest: otherRanLast });
+    if (refusal) throw new Error(refusal);
+    return { record, name: null, reader: null, selection: null };
+  }
+  const name = requested ?? record?.snapshot;
+  if (!name) throw new Error("this volume has no snapshot of an earlier image");
+  if (!SNAPSHOT_NAME.test(name)) throw new Error("name a snapshot as \"list\" prints it");
+  // An earlier image may not know this rule, so it must not be told to start while another restore is half done.
+  const refusal = unfinishedRestore(home, name);
+  if (refusal) throw new Error(refusal);
+  const { reader } = readSnapshot(home, name);
+  const interrupted = isInterrupted(home, name);
+  if (!interrupted && !readerRefusal(home, reader)) return { record, name, reader, selection: null };
+  // A start that failed early may have raised the config before the manifest.
+  const selection = { onlyIncompatible: true, currentFormats: { config: configFormat(home) } } as const;
+  // Throws for a restore that cannot succeed. restoreState marks a refused attempt as failed, and then no image
+  // may start any more, not even the one that can read the state.
+  if (!interrupted) {
+    assertRestorableManifest(home);
+    previousVersionReadsState(snapshotDir(home, name), {}, { ...selection, roots: { "opencodex-home": home, "codex-home": codexHome } });
+  }
+  return { record, name, reader, selection };
+}
+
 /**
  * Put back what the image of a snapshot cannot read. By default that is the image before `image`, which runs
  * this. Throws unless the earlier image may use the volume afterwards.
  */
-export function restoreSavedState({ home, codexHome }: StateHomes, image: Pick<ContainerImage, "id">, requested?: string): RestoredState {
+export function restoreSavedState(homes: StateHomes, image: Pick<ContainerImage, "id">, requested?: string): RestoredState {
+  const { home, codexHome } = homes;
   const ownership = lockHome(home, "cli");
   try {
-    const record = readRecord(home);
-    const problem = manifestProblem(home);
-    const unfinished = interruptedRestoreRefusal(["start"], home);
-    // No image starts now, so none can write the manifest again, and without it the restore cannot be finished.
-    if (problem && unfinished) {
-      throw new Error(`state-manifest.json ${problem}, so an unfinished restore cannot go on. Restore the volume backup. Without a backup, follow these steps by hand.\n${unfinished}`);
-    }
-    const foreign = foreignManifest(home);
-    if (foreign) throw new Error(`state-manifest.json ${foreign}`);
-    // Another image ran last. It writes a damaged manifest again, so the way back to it stays open.
-    const otherRanLast = requested === undefined && typeof record?.id === "string" && record.id !== image.id;
-    const refusesDamage = !otherRanLast || readerRefusal(home, recordedReader(record), { allowDamagedManifest: true }) !== undefined;
-    if (hasManifest(home) && refusesDamage) assertRestorableManifest(home);
-    if (requested === undefined && record?.id !== image.id && (record?.id !== null || !record.snapshot)) {
-      // This image never started here, or was already rolled back. A recorded copy is for a still earlier one.
-      const refusal = unfinishedRestore(home)
-        ?? readerRefusal(home, recordedReader(record), { allowDamagedManifest: otherRanLast });
-      if (refusal) throw new Error(refusal);
-      return { snapshot: null, version: record?.version ?? null, changed: 0 };
-    }
-    const name = requested ?? record?.snapshot;
-    if (!name) throw new Error("this volume has no snapshot of an earlier image");
-    if (!SNAPSHOT_NAME.test(name)) throw new Error("name a snapshot as \"list\" prints it");
-    // An earlier image may not know this rule, so it must not be told to start while another restore is half done.
-    const refusal = unfinishedRestore(home, name);
-    if (refusal) throw new Error(refusal);
-    const { reader } = readSnapshot(home, name);
+    const { record, name, reader, selection } = planRestore(homes, image, requested);
+    if (name === null || reader === null) return { snapshot: null, version: record?.version ?? null, changed: 0 };
     const version = reader.version ?? null;
-    const interrupted = isInterrupted(home, name);
     let changed = 0;
-    if (interrupted || readerRefusal(home, reader)) {
-      // A start that failed early may have raised the config before the manifest.
-      const selection = { onlyIncompatible: true, currentFormats: { config: configFormat(home) } };
-      // Throws for a restore that cannot succeed. restoreState marks a refused attempt as failed, and then no image
-      // may start any more, not even the one that can read the state.
-      if (!interrupted) {
-        assertRestorableManifest(home);
-        previousVersionReadsState(snapshotDir(home, name), {}, { ...selection, roots: { "opencodex-home": home, "codex-home": codexHome } });
-      }
+    if (selection) {
       const result = restoreState({ home, roots: { "codex-home": codexHome }, snapshot: `${SNAPSHOT_RELATIVE_PREFIX}/${name}`, ...selection });
       if (!result.ok) throw new Error(`the restore of ${name} did not finish: ${result.error}. Run "bun docker/state.ts restore ${name}" again before you start any image`);
       const remaining = readerRefusal(home, reader);
@@ -478,12 +497,32 @@ export function listSnapshots(home: string): string[] {
   }).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).map(({ line }) => line);
 }
 
+/**
+ * Finish interrupted login refreshes, or block those logins, because an earlier image may not know their records and could
+ * send a used token again. Throws when a login cannot be protected. The drain takes the locks of the home itself.
+ */
+function drainLogins({ home, codexHome }: StateHomes): void {
+  const refusal = drainForDowngrade({ home, codexHome, bun: () => process.execPath });
+  if (refusal) throw new Error(refusal);
+}
+
 function main([command, name, ...rest]: string[]): void {
   if (command === "list" && name === undefined) {
     const lines = listSnapshots(stateHomes().home);
     console.log(lines.length > 0 ? lines.join("\n") : "This volume has no snapshots.");
   } else if (command === "restore" && rest.length === 0) {
-    const { snapshot, version, changed } = restoreSavedState(stateHomes(), readContainerImage(APP_ROOT), name);
+    const homes = stateHomes();
+    const image = readContainerImage(APP_ROOT);
+    // Logins first, so that a login that cannot be protected leaves the settings alone. Before that, whatever else can
+    // refuse the restore is asked, because the current image goes on then and needs its logins. An unfinished restore
+    // has to end before anything else: no image starts until then, and a new login can need one.
+    const unfinished = interruptedRestoreRefusal(["start"], homes.home) !== null;
+    if (!unfinished) {
+      planRestore(homes, image, name);
+      drainLogins(homes);
+    }
+    const { snapshot, version, changed } = restoreSavedState(homes, image, name);
+    if (unfinished) drainLogins(homes);
     console.log(snapshot === null ? "Nothing to restore: an earlier image was the last one to use the volume." : changed > 0
       ? `Restored ${snapshot} for ${imageName(version)}: ${changed} files changed. Logins and tokens stayed as they are.`
       : `Nothing to restore: ${imageName(version)} can read the current state.`);

@@ -457,6 +457,8 @@ if (url.pathname === "/api/codex-auth/features/default-mode-request-user-input" 
     let destinationChanged = false;
     try {
       assertClientWritesAllowed();
+      const unsettled = (await import("../../codex/change-record")).settleCodexChangeBeforeEdit(configLock.handle);
+      if (unsettled) throw new Error(unsettled);
       selectionWrite.commit(() => runConfigWriteChild(configPath, configLock.handle, (env, validate) => toggle!(body.enabled as boolean, env, validate)));
     } catch (error) {
       if (error instanceof CodexCliSelectionMutationBusyError) throw error;

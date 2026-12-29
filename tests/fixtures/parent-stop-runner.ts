@@ -498,7 +498,7 @@ if (options.exitCleanup) {
     },
     stopRestoreWriteGuard: (await import("../../src/cli/stop-restore-guard")).stopRestoreWriteGuard,
     revertSystemEnv() {}, removePid() {}, removeRuntimePort() {}, serviceEnvironmentOwnedHere: () => true,
-    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false,
+    getCodexHome: () => "fixture", codexHomeIsAbsent: () => false, automaticCodexWriteSkip: () => null,
     restoreNativeCodex: (restoreOptions?: { withWriteGuard?: <T>(write: () => T) => T }) => {
       const write = () => { calls.native++; return options.restore; };
       return restoreOptions?.withWriteGuard ? restoreOptions.withWriteGuard(write) : write();

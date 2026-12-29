@@ -13,17 +13,17 @@
  *    NEVER printed. Only token *lengths* are reported.
  *  - No value derived from a token (access/refresh/JWT) is echoed.
  *  - The refresh runs through the production coordinator
- *    (`refreshGenericAccountWithLock`) — the same generation-aware,
+ *    (`refreshAccessToken`) — the same generation-aware,
  *    account-lock path production uses — so concurrent refreshes cannot
  *    replay a single-use token. The rotated token is persisted by that path,
  *    so the local session stays valid (non-destructive, review blocker #1).
  *  - It performs a single read-only GET against the live model catalog,
  *    accepting either an OpenAI-style `{ data: [...] }` body or a bare array.
  */
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { describe, expect, test } from "bun:test";
 import { getAccountCredential, getAccountSet, getCredential } from "../../src/oauth/store";
 import { NOUS_INFERENCE_BASE_URL, refreshNousToken } from "../../src/oauth/nous";
-import { refreshGenericAccountWithLock } from "../../src/oauth/index";
 import type { OAuthCredentials } from "../../src/oauth/types";
 
 const LIVE = process.env.NOUS_LIVE_TEST === "1";
@@ -64,7 +64,7 @@ describe.skipIf(!LIVE)("Nous Portal live verification (opt-in, no key shared)", 
     // Refresh through the production, generation-aware, account-locked
     // coordinator. It refreshes, persists the rotated token, clears the
     // refresh-intent, and returns a usable access token.
-    const access = await refreshGenericAccountWithLock(
+    const access = await refreshAccessToken(
       "nous",
       rowId!,
       NOUS_DEF,

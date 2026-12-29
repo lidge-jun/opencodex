@@ -140,6 +140,16 @@
     ]
   },
   {
+    "path": "ops/npm-update-order.md",
+    "tier": 6,
+    "title": "Order Of An npm Update",
+    "scope": "Downloading and checking the new npm version while the proxy serves, the checks around the stop, and the handoff to the swap.",
+    "documents": [
+      "bin/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/plugins.md",
     "tier": 6,
     "title": "Local Plugins",

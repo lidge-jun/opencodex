@@ -17,9 +17,14 @@ bir klasör kalabilir.
 
 ## Kurulumun durumu
 
-Güncelleyici proxy'yi durdurur, yeni sürümü ayrı bir hazırlık klasörüne kurar,
-kontrol eder ve ancak sonra eski sürümün yerine geçirir. Kurulum adımı başarısızsa
-değiştirme yapılmaz: önceki sürüm kurulu ve çalıştırılabilir kalır. Güncelleyici
+npm kurulumunda güncelleyici, yeni sürümü proxy çalışırken ayrı bir hazırlık
+klasörüne indirir ve kontrol eder. Bu adım başarısız olursa proxy durdurulmaz. Yalnızca
+kontrolden geçen sürüm, proxy durdurulduktan sonra eskisinin yerine geçer. Bu sırada
+kayıt defterindeki sürüm veya kurulu paket değişirse güncelleyici en fazla iki kez
+yeniden hazırlık yapar.
+
+Bun ve pnpm kurulumları, kurulumdan önce proxy'yi durdurur. Durdurduktan sonraki bir
+adım başarısız olursa önceki sürüm kurulu kalır veya mümkünse geri konur. Güncelleyici
 çıkmadan önce eski arka plan servisini veya proxy'yi yeniden başlatır. Çalışan
 proxy'ye dönmek için yeniden kurmanız gerekmez.
 

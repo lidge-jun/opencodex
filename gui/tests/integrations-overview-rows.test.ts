@@ -360,3 +360,22 @@ test.each(["modified", "conflict"] as const)("a Claude that is switched on and %
   const off = rowById(buildOverviewRows(sources({ native: [{ ...claude, desiredEnabled: false }], claude: { enabled: false } })), "claude");
   expect(off.toggleOn).toBe(false);
 });
+
+test("the Claude Code switch follows the saved intent while its badge reports the settings file", () => {
+  const claude = (unifiedState: NonNullable<NativeStatus["unifiedState"]>, desiredEnabled = true) => {
+    const built = buildOverviewRows(sources({
+      claude: { enabled: desiredEnabled },
+      native: [codexNative({ clientId: "claude", unifiedState, desiredEnabled })],
+    }));
+    return { row: rowById(built, "claude"), applied: countOverviewRows(built.rows).applied };
+  };
+  // A click has to switch these off, so the switch must not look off already.
+  for (const state of ["on", "modified", "conflict", "recovering", "unavailable"] as const) {
+    expect(claude(state).row).toMatchObject({ state, toggleOn: true });
+  }
+  expect(claude("off", false).row).toMatchObject({ state: "off", toggleOn: false, applied: false });
+  // A modified block is still applied and counts as such, as for every other client.
+  expect(claude("modified").row.applied).toBe(true);
+  expect(claude("modified").applied).toBe(claude("on").applied);
+  expect(claude("conflict").row.applied).toBe(false);
+});

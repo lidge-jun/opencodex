@@ -127,6 +127,12 @@ function routeInit(routing: CodexAccountRouting, input: RequestInfo | URL): { pr
   return providerEgressFetchInit(resolveProviderEgress({ providerName: CODEX_POOL_PROVIDER, provider: routing.provider, url, account: routing.account }));
 }
 
+/** Throws what a send to this URL would be refused with, before anything leaves. */
+export function assertCodexAccountRoute(accountId: string, url: string): void {
+  const routing = codexAccountRouting(accountId);
+  if (routing) routeInit(routing, url);
+}
+
 /**
  * A fetch for one account's credentialed call. The route is resolved when the call is sent; a
  * refusal rejects the call before any byte leaves. With a configured route it sends through

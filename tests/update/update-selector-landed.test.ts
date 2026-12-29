@@ -443,8 +443,10 @@ describe("records of the updater", () => {
 
   test("an update says how to repair it, or that it could not prepare that, with and without a service", () => {
     const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
-    const from = source.indexOf('throw new Error("Automatic package update refused.");'), to = source.indexOf("const tx = await transactionalNpmUpdate({", from);
+    const from = source.indexOf('throw new Error("Automatic package update refused.");'), to = source.indexOf("const adapter = transactionAdapter(handoff);", from);
     expect(from).toBeGreaterThan(0);
+    expect(to).toBeGreaterThan(from);
+    expect(source.indexOf("const tx = await transactionalNpmUpdateAsync({", to)).toBeGreaterThan(to);
     const body = source.slice(source.indexOf("\n", from), to);
     for (const serviceWasInstalled of [true, false]) for (const [home, said] of [[fx.home, " repair"], [join(fx.base, "file"), "could not be written"]] as const) {
       if (said !== " repair") writeFileSync(home, "");

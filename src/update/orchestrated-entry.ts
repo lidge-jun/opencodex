@@ -122,7 +122,7 @@ export async function inspectNodeOrchestratedIdentity(cliRoot: string, targetVer
   const live = identity.kind === "live" ? identity : null;
   const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version?: unknown };
   if (typeof manifest.version !== "string") throw new Error("invalid package version");
-  return { ...identity, cliRoot: root, permits: ownership.permits, planToken: createUpdatePlanToken({
+  return { ...identity, cliRoot: root, permits: ownership.permits, runtimeOwner: ownership.runtimeOwner, planToken: createUpdatePlanToken({
     currentVersion: manifest.version, targetVersion, installer, cliRoot: root,
     servingRoot: live?.servingRoot ?? null, runtimeOwner: ownership.runtimeOwner, runtime: live?.runtime ?? null,
   }) };

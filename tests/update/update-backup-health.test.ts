@@ -283,6 +283,17 @@ describe("the previous version outlives an unproven update", () => {
     expect(backupsIn(scopeDir)).toEqual([]);
   });
 
+  test("the backup stays aside while its version could not protect a login", () => {
+    const backup = update("2.0.0");
+    rmSync(join(packageDir, "node_modules"), { recursive: true });
+    const asked: unknown[] = [];
+    const beforeRestore = (...args: unknown[]) => { asked.push(args); return "recovery_required"; };
+    expect(bootRestoreProbe(packageDir, { beforeRestore })).toEqual({ action: "failed", error: "recovery_required" });
+    expect(asked).toEqual([[backup, "1.0.0", "2.0.0"]]);
+    expect([versionOf(packageDir), versionOf(backup)]).toEqual(["2.0.0", "1.0.0"]);
+    expect(bootRestoreProbe(packageDir, { beforeRestore: () => null }).action).toBe("restored");
+  });
+
   const breakTree = () => rmSync(join(packageDir, "node_modules"), { recursive: true });
 
   test("another version on disk cancels the swap for good, whether or not its tree is complete", () => {

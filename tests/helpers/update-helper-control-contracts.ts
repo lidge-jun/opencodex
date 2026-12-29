@@ -4,6 +4,7 @@
 type Contract = readonly [file: string, context: string, call: string, count: number, contract: string];
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { npmPrepareReview } from "./update-review-npm-prepare";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -100,6 +101,11 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/pnpm-read-policy.mjs","withPnpmCommandCwd","ownedArtifactUnlink(join(cwd, name))",1,"remove only this command's private read-policy files"],
   ["src/update/proxy-liveness-probe.mjs","probeProxyEndpoint","probeSpawnSync( process.execPath,",1,"read-only bounded process/registration/registry probe"],
   ["src/update/registry-integrity.mjs","checkRegistryPackageIntegrity","run([\"view\",",1,"read-only bounded process/registration/registry probe"],
+  ["src/update/credential-drain.mjs","drainForDowngrade","guardedSpawnSync(() => true, \"package\", bin, args, options)",1,"starts the credential drain; every caller passed the package authority check immediately before"],
+  ["src/update/credential-drain.mjs","drainForDowngrade","mkdtempSync(join(tmpdir(), \"ocx-credential-drain-\"))",1,"the drain's own temporary directory"],
+  ["src/update/credential-drain.mjs","drainForDowngrade","copyFileSync(DRAIN, program)",1,"copies the drain into its own temporary directory"],
+  ["src/update/credential-drain.mjs","drainForDowngrade","run(runtime, [\"--no-env-file\", program, home, codexHome ?? effectiveCodexHome(), ...system],",1,"bounded run of the credential drain"],
+  ["src/update/credential-drain.mjs","drainForDowngrade","rmSync(directory, { recursive: true, force: true })",1,"removes the drain's own temporary directory"],
   ["src/update/plain-downgrade-guard.mjs","probeHomeDowngrade","run(bun, [...bunProbeFlags(), entry, HOME_DOWNGRADE_PROBE_ARG, current, target ?? \"\"],",1,"read-only bounded Home downgrade guard probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome","run(bin, [...args, ...UPDATE_HOME_PROBE_ARGS],",1,"read-only bounded process/registration/registry probe"],
   ["src/update/service-home-probe.mjs","probeUpdateServiceHome",'run(bin, [...bunProbeFlags(cwd), "--no-install", "-e", LEGACY_HOME_CHECK],',1,"bounded target service path compatibility check"],
@@ -159,4 +165,4 @@ const baseHelperControlContracts: readonly Contract[] = [
   ["src/update/mutation-guard.mjs","ownedArtifactRmAsync","ownedArtifactRm(target, options, native)",1,"asynchronous form of the bounded private transaction artifact cleanup"],
   ["src/update/mutation-guard.mjs","ownedArtifactRm","native(...data)",1,"bounded private transaction artifact cleanup"]
 ];
-export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts, ...selectorReview.contracts];
+export const helperControlContracts: readonly Contract[] = [...baseHelperControlContracts, ...orchestratedEntryReview.contracts, ...orchestratedChildReview.contracts, ...signedSupplyReview.contracts, ...rollbackReview.contracts, ...selectorReview.contracts, ...npmPrepareReview.contracts];

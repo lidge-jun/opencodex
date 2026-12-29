@@ -232,10 +232,10 @@ the previous package is still needed.
   in `src/update/state-compatibility.mjs` and follows the
   [update contract](../state-formats.md#update-contract). A data store added after the contract
   that the staged version does not know stops the swap only past format 1. The check runs before any code of the staged version
-  and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
-  and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
+  and before the proxy stops, and again before the swap. A refusal is the `compatibility` phase: the stage is removed, the live package
+  and the home are unchanged, a stopped proxy is recovered, and the output names the stores and
   formats without offering an install command.
-- **Staged check.** Before the swap the staged version must answer its own service-home probe when it
+- **Staged check.** Before the proxy stops the staged version must answer its own service-home probe when it
   declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
   broken Bun or module tree could otherwise be neither started nor rolled back.
 - **Rollback.** When the updater's own direct start of the new version misses its deadline,

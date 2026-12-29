@@ -18,7 +18,7 @@ Native steering follows [the shared WebSocket contract](../transports/streaming-
 
 Catalog HTTP acquisition follows the [proxy-routing contract](../catalog.md#remote-catalog-http-proxy-routing).
 
-Refresh-lock validation covers fresh unreadable locks, descriptor-matched release, path-probe failures preserving callback outcomes, and confirmed-owner unlink error handling in `tests/codex-integration/codex-account-store.test.ts`; the [catalog contract](../catalog.md#accounts-namespaces-and-pool-rotation) explicitly does not promise atomic compare-and-delete. Cooperating lock metadata changes serialize through the existing SQLite mutation transaction; release keeps the descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery. Async refresh work holds no metadata transaction. Commit contention after a token exchange is covered in `tests/codex-integration/codex-account-store-commit-contention.test.ts`, including a lock held by another process, joined accounts, late commits and shutdown.
+Validation of a credential change runs the tests named in the [credential refresh protocol](../providers/credential-refresh.md), with `tests/codex-integration/codex-account-store-commit-contention.test.ts` for a save that waits for the config lock.
 
 The CLI documents explicit Windows x64 installation observation separately from updates; observation never grants installation authority. See the [read-only observation contract](../runtime.md#explicit-codex-cli-installation-observation).
 

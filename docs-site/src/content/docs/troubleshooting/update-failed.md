@@ -17,10 +17,18 @@ and, afterwards, a folder next to the package that cannot be deleted because `bu
 
 ## What state you are in
 
-The updater stops the proxy, installs the new version into a separate staging folder, checks it,
-and only then swaps it in. When the install step fails, the swap never happens: the previous version
-stays installed and runnable, and the updater restarts the previous background service (or the
-previous proxy) before it exits, when ownership and service-home checks authorize recovery.
+On an npm installation, the updater downloads the new version into a separate staging folder and checks
+it while the proxy keeps running. It compares the download with the checksum that the registry publishes
+and starts the new version once with `--version`. If any of this fails, the proxy is not stopped, and open
+requests continue. Only a version that passed is swapped in, after the proxy has stopped.
+
+If the registry's version or the installed package changes in the meantime, the updater discards the
+download and prepares again, at most twice. If the change shows up only after the stop, it first starts the
+installed version again.
+
+Bun and pnpm installations stop the proxy before they install. For every installation, when a step after
+the stop fails, the previous version stays installed or is put back where possible. The updater restarts the previous background
+service (or the previous proxy) before it exits, when ownership and service-home checks authorize recovery.
 
 If the terminal says that your settings from before the update were not put back, do not retry or
 reinstall yet. Follow
@@ -82,10 +90,10 @@ step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two
 
 ### If npm staging times out
 
-On Windows, the npm-backed `ocx update` staging install has a three-minute budget. A timeout reports
-`ETIMEDOUT` with that budget. On Windows, the updater terminates the installer's entire
-process tree and confirms its exit before removing the stage and recovering the previous
-service. It does not continue extracting into a deleted stage after recovery starts.
+On Windows, the npm-backed `ocx update` staging install has a six-minute budget (the tarball
+download keeps a three-minute budget). A timeout reports `ETIMEDOUT` with that budget. On Windows,
+the updater terminates the installer's entire process tree and confirms its exit before removing
+the stage. The proxy keeps running, because the download comes before the stop.
 
 If installer exit cannot be confirmed, the update fails and keeps the staging folder and
 its ownership marker. Confirm that no installer or OpenCodex process runs from that folder

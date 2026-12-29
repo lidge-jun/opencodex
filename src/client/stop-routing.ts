@@ -1,5 +1,6 @@
 import { restoreNativeCodex } from "../codex/inject";
 import { readCodexHomeJournal } from "../codex/codex-home-owner";
+import { automaticCodexWriteSkip } from "../codex/change-record";
 import { hasInjectedCodexRouting } from "../codex/injected-marker";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import { journalOwner, JOURNAL_PATH } from "../codex/journal";
@@ -86,6 +87,13 @@ export function restoreLinkClientRouting(expected: OcxClientConnectionConfig, op
     return write();
   });
   try {
+    const unclear = automaticCodexWriteSkip();
+    if (unclear) {
+      // A signal decides nothing about an unclear interruption, and it does not need this listener to stay either.
+      console.error(`[client] ${unclear.message}`);
+      const grok = serviceEnvironmentOwnedHere() ? withWriteGuard(() => stripGrokConfig()) : { ok: true, changed: false };
+      return grok.ok ? { success: true, restored: grok.changed, message: unclear.message } : refusal("managed Grok restoration did not complete");
+    }
     withWriteGuard(() => {
       const owner = journalOwner({ readOnly: true });
       if (owner === null) {

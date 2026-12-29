@@ -4,6 +4,7 @@
 // Probe rows confer no update authority. Child rows retain only their own child.
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
+import { npmPrepareReview } from "./update-review-npm-prepare";
 import { rollbackReview } from "./update-review-rollback";
 import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
@@ -13,7 +14,11 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/state-snapshot.mjs:pruneSnapshots:rmdirSync", "under the update lease, removes only an empty attempt directory; rmdir refuses any other"],
   ["src/update/state-snapshot.mjs:createStateSnapshot:rmSync", "snapshot failure cleanup removes only the attempt directory it created, or the copies inside it"],
   ["src/update/directory-identity.mjs:windowsIdentities:probeSpawnSync", "read-only: bounded FILE_ID_INFO query of two directories through the trusted system PowerShell"],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), String(current), latest, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
+  ["src/update/credential-drain.mjs:<module>:import { copyFileSync, existsSync, mkdtempSync, readdirSync, rmSync } from \"node:fs\";", "credential drain: copies its one program into its own new temporary directory and removes that directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:mkdtempSync", "credential drain: creates its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:copyFileSync(DRAIN, program)", "credential drain: copies its one program into its own temporary directory"],
+  ["src/update/credential-drain.mjs:drainForDowngrade:rmSync(directory, { recursive: true, force: true })", "credential drain: removes its own temporary directory"],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:probeHomeDowngrade(probeSpawnSync, resolveBun({ allowInstall: false, allowMissing: true })?.path, join(here, \"..\", \"src\", \"update\", \"home-downgrade-probe-entry.ts\"), from, to, updateHomeProbeEnvironment(process.env, { codexHome: process.env.CODEX_HOME ?? \"\", opencodexHome: configDir() }))", "read-only: bounded Home downgrade guard probe before a plain update stops or installs anything"],
   ["src/update/home-downgrade-probe-entry.ts:<module>:import.meta.main", "direct probe entry detection only"],
   ["src/update/update-failure-guidance.mjs:knownPackageSpec:PACKAGE_SPEC.exec", "read-only: RegExp.exec on a constant pattern splits a package name from its version; it starts no process"],
   ["src/update/config-preflight.ts:<module>:import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from \"node:fs\";", "read-only config preflight: open with O_RDONLY | O_NONBLOCK, inspect and read the fd, then close it"],
@@ -248,4 +253,4 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
   ["src/update/npm-install.mjs:runNpmInstall:process.stderr.write(chunk)","bounded helper protocol output; no successful update publication"],
   ["src/update/refresh-scheduler.ts:createRefreshScheduler:deps.write(tag, latest, deps.now())","version badge cache only; no runtime or install authority"]
 ];
-export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive, ...rollbackReview.primitive, ...selectorReview.primitive];
+export const updatePrimitiveAllowlist: readonly (readonly [string, string])[] = [...basePrimitiveAllowlist, ...orchestratedEntryReview.primitive, ...orchestratedChildReview.primitive, ...signedSupplyReview.primitive, ...rollbackReview.primitive, ...selectorReview.primitive, ...npmPrepareReview.primitive];

@@ -1,6 +1,7 @@
 import type { OcxConfig } from "../types";
 import { resolvePendingInitialModelSelection } from "../providers/initial-model-selection-runtime";
 import { captureCatalogAdmissionSnapshot } from "./catalog-admission";
+import { automaticCodexWriteSkip } from "./change-record";
 import { convergeCodexCatalog } from "./convergence";
 import { siblingOfLivePort } from "./sibling-start";
 import type {
@@ -160,7 +161,8 @@ export function createManagementConvergeCodex(
       await resolvePendingInitialModelSelection(retainedConfig as OcxConfig);
       // The catalog and models cache live in the shared `CODEX_HOME`; a sibling instance leaves
       // them to the live owner. This funnel serves every management caller and the auto-refresh tick.
-      if (siblingOfLivePort() !== null || clientWriteRefusal() !== null) {
+      // An interrupted write that is unclear keeps them as they are, and restoring or connecting writes them anew.
+      if (siblingOfLivePort() !== null || clientWriteRefusal() !== null || automaticCodexWriteSkip() !== null) {
         return projectCatalogOnlyOutcome({
           changed: false,
           catalogRefresh: { status: "skipped", reason: "refused", retryable: false },

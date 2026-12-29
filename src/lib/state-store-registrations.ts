@@ -35,10 +35,7 @@ import {
   reconcileConfigOwnershipRoots,
 } from "./config-ownership";
 import { reconcileGcpAdcTokens, sweepExpiredGcpAdcTokens } from "./gcp-adc";
-import {
-  reconcileOAuthFlowState,
-  sweepExpiredXaiPermanentFailureVerdicts,
-} from "../oauth";
+import { reconcileOAuthFlowState } from "../oauth";
 import { sweepAllAnthropicRoutingHealth, reconcileAnthropicRoutingState } from "../oauth/anthropic-routing";
 import { reconcileAllAnthropicFamilyQuota } from "../oauth/anthropic-model-quota";
 import { reconcileAllAnthropicRatePauses, sweepExpiredAllAnthropicRatePauses } from "../oauth/anthropic-rate-limit-policy";
@@ -157,7 +154,6 @@ export const STATE_STORE_REGISTRATIONS = [
   { name: "anthropic-family-quota", reconcileGeneration: reconcileAllAnthropicFamilyQuota },
   { name: "anthropic-rate-pauses", sweepExpired: sweepExpiredAllAnthropicRatePauses, reconcileGeneration: reconcileAllAnthropicRatePauses },
   { name: "anthropic-cooldown-generations", reconcileGeneration: reconcileAllAnthropicCooldownGenerations },
-  { name: "xai-refresh-verdicts", sweepExpired: sweepExpiredXaiPermanentFailureVerdicts },
   {
     name: "codex-quota-401-recovery",
     // Only backoff windows and abandoned leases expire. A spent fence is durable: expiring

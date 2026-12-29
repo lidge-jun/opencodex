@@ -4,7 +4,8 @@ import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
 import { assertNotRealHomeUnderTest } from "../../src/lib/test-home-guard";
 import { encodeOrchestratedExpect, issueOrchestratedResultCapability } from "../../src/update/orchestrated-session.mjs";
 import { createUpdatePlanToken } from "../../src/update/orchestrated-token.mjs";
@@ -67,15 +68,26 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
     const supervisedLauncher = timedLauncher.replace('markerPath: join(configDir(), "update-orchestrated.json"), authorizeMutation:',
       'markerPath: join(configDir(), "update-orchestrated.json"), timeoutMs: process.env.OCX_FIXTURE_TIMEOUT ? 1000 : 180000, authorizeMutation:');
     if (supervisedLauncher === timedLauncher) throw new Error("installer timeout injection point missing");
-    writeFileSync(launcher, supervisedLauncher);
+    // A new version that turns out incomplete once it is in place has to be rolled back.
+    const breakingLauncher = supervisedLauncher.replace("deps: adapter.deps,", `deps: { rename(from, to) {
+              adapter.deps.rename(from, to);
+              if (process.env.OCX_FIXTURE_ROLLBACK === "1" && to === packageDir && from.includes(".ocx-staging-")) requireFixtureFs.unlinkSync(join(to, "bin/ocx.mjs"));
+            } },`);
+    if (breakingLauncher === supervisedLauncher) throw new Error("rollback injection point missing");
+    // The staged package changes between the two moves, so the swap is undone. The next question then gets a no.
+    const driftingLauncher = breakingLauncher.replace("deps: { rename(from, to) {", `deps: { ...adapter.deps, rename(from, to) {
+              if (process.env.OCX_FIXTURE_DRIFT === "1" && !globalThis.fixtureDrifted && to === packageDir) { globalThis.fixtureDrifted = true; requireFixtureFs.appendFileSync(join(from, "README-drift"), "x"); }`)
+      .replace("const observed = observeIdentity();", "if (globalThis.fixtureDrifted) return false;\n          const observed = observeIdentity();");
+    if (driftingLauncher.split("fixtureDrifted").length !== 4) throw new Error("drift injection point missing");
+    writeFileSync(launcher, driftingLauncher);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
-    symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
+    copyRuntimeDependencies(pkg);
     writeFileSync(join(home, "config.json"), JSON.stringify({ port: 1 }));
     const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
     const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
     if (!node || !node.startsWith("/")) throw new Error("Node executable is not an absolute path");
-    writeFileSync(join(path, "npm"), `#!${node}\nconst fs=require('node:fs'), p=require('node:path'), a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify({args:a,capability:process.env.OCX_UPDATE_RESULT_CAPABILITY??null,outcome:JSON.parse(fs.readFileSync(process.env.OCX_FIXTURE_RESULT))})+'\\n');\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':(process.env.OCX_FIXTURE_MOVED==='1' && a.some(x=>x.endsWith('@2.1.0'))?'2.2.0':'2.1.0'));\nelse if(a[0]==='install'){const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));if(process.env.OCX_FIXTURE_ROLLBACK==='1'){const l=p.join(d,'bin/ocx.mjs'),t=p.join(s,'temporary-launcher');fs.copyFileSync(l,t);fs.unlinkSync(l);fs.symlinkSync(p.relative(p.dirname(l),t),l);}}\nelse process.exit(90);\n`);
+    writeFileSync(join(path, "npm"), `#!${node}\n${NPM_STUB_SOURCE}const fs=require('node:fs'), p=require('node:path'), a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify({args:a,capability:process.env.OCX_UPDATE_RESULT_CAPABILITY??null,outcome:JSON.parse(fs.readFileSync(process.env.OCX_FIXTURE_RESULT))})+'\\n');\nif(stubRegistry(a,'2.1.0')) process.exit(0);\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':(process.env.OCX_FIXTURE_MOVED==='1' && a.some(x=>x.endsWith('@2.1.0'))?'2.2.0':'2.1.0'));\nelse if(a[0]==='install'){while(Date.now()<=Number(process.env.OCX_FIXTURE_WAIT_UNTIL??0))Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,50);const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true,mode:fs.constants.COPYFILE_FICLONE});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n`);
     chmodSync(join(path, "npm"), 0o755);
     const npmScript = join(path, "npm"), npmSource = readFileSync(npmScript, "utf8");
     const npmTimed = npmSource.replace("const s=a[a.indexOf('--prefix')+1]", "if(process.env.OCX_FIXTURE_TIMEOUT==='1'){const c=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync(process.env.OCX_FIXTURE_DESCENDANT,String(c.pid));setInterval(()=>{},1000);return;}const s=a[a.indexOf('--prefix')+1]");
@@ -101,13 +113,13 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       // The fake npm logger reads this even during the parent’s pre-child plan.
       writeFileSync(result, JSON.stringify({ phase: "preflight" }));
     }
-    const run = (planToken: string, deadline?: number, rollback = false) => {
+    const run = (planToken: string, deadline?: number, rollback = false, extra: Record<string, string> = {}) => {
       const encoded = encodeOrchestratedExpect({ home, cliRoot: pkg, servingRoot: null, runtimePid: null, planToken });
       const args = [join(pkg, "bin/ocx.mjs"), "update", "--version", "2.1.0", "--orchestrated-expect", encoded, "--orchestrated-result", result];
       if (deadline) args.push("--not-after", String(deadline));
       rmSync(result, { force: true });
       const { capability } = issueOrchestratedResultCapability(result);
-      return spawnSync(node, args, { cwd: root, env: { ...env, OCX_UPDATE_RESULT_CAPABILITY: capability, OCX_FIXTURE_ROLLBACK: rollback ? "1" : "0" }, encoding: "utf8", timeout: 30000 });
+      return spawnSync(node, args, { cwd: root, env: { ...env, OCX_UPDATE_RESULT_CAPABILITY: capability, OCX_FIXTURE_ROLLBACK: rollback ? "1" : "0", OCX_FIXTURE_WAIT_UNTIL: String(deadline ?? 0), ...extra }, encoding: "utf8", timeout: 30000 });
     };
     const encoded = encodeOrchestratedExpect({ home, cliRoot: pkg, servingRoot: null, runtimePid: null, planToken: token });
     const descendant = join(root, "installer-descendant");
@@ -142,6 +154,24 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       expect(JSON.parse(readFileSync(result, "utf8"))).toMatchObject({ phase: "refused", error: "plan-changed" });
       expect(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version).toBe("2.0.0");
       expect(readFileSync(log, "utf8")).not.toContain('"install"');
+      // The deadline passes during the download. The question before the stop then ends the update and removes its stage.
+      const stages = () => readdirSync(join(pkg, "..")).filter(name => name.startsWith(".ocx-staging-"));
+      // The installer that was killed above could not be confirmed gone, so its folder stays.
+      const kept = stages();
+      expect(kept).toHaveLength(1);
+      const overtaken = run(token, Date.now() + 8_000);
+      expect({ status: overtaken.status, stderr: overtaken.stderr }).toMatchObject({ status: 10, stderr: expect.not.stringContaining("outcome write failed") });
+      expect(readFileSync(log, "utf8")).toContain('"install"');
+      expect(JSON.parse(readFileSync(result, "utf8"))).toMatchObject({ phase: "refused", error: "deadline-passed" });
+      expect(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version).toBe("2.0.0");
+      expect(stages()).toEqual(kept);
+      expect(isUpdateInFlight(home)).toBe(false);
+      const undone = run(token, undefined, false, { OCX_FIXTURE_DRIFT: "1" });
+      expect({ status: undone.status, stderr: undone.stderr }).toMatchObject({ status: 10 });
+      expect(undone.stdout).toContain("Preparing again");
+      expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "refused", error: "plan-changed", rollbackPerformed: true });
+      expect(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version).toBe("2.0.0");
+      expect(stages()).toEqual(kept);
       const rolledBack = run(token, undefined, true);
       expect({ status: rolledBack.status, stdout: rolledBack.stdout, stderr: rolledBack.stderr }).toMatchObject({ status: 1 });
       expect(JSON.parse(readFileSync(result, "utf8"))).toEqual({ phase: "failed", rollbackPerformed: true });
@@ -169,7 +199,9 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       expect(calls.find(call => call.args[0] === "view").outcome.phase).toBe("preflight");
       expect(calls.some(call => call.args[0] === "view" && call.args.includes("dist.integrity") && call.args.includes("@bitkyc08/opencodex@2.1.0"))).toBe(true);
       expect(calls.find(call => call.args[0] === "install").outcome.phase).toBe("mutating");
-      expect(calls.find(call => call.args[0] === "install").args).toContain("@bitkyc08/opencodex@2.1.0");
+      // The download names the version, and the install gets that very file.
+      expect(calls.find(call => call.args[0] === "pack").args).toContain("@bitkyc08/opencodex@2.1.0");
+      expect(calls.find(call => call.args[0] === "install").args.at(-1)).toEndWith("/tarball/package.tgz");
       const installs = calls.filter(call => call.args[0] === "install").length;
       expireFixtureFence(home);
       const current = run(token);
@@ -236,7 +268,7 @@ if (process.env.OCX_FIXTURE_OVERRUN === '1' && process.argv.includes('--yes')) {
       expect(JSON.parse(damaged.stdout)).toMatchObject({ error: "install-unverified", applied: false });
     }
   } finally { rmSync(root, { recursive: true, force: true }); }
-}, 90000);
+}, 240000); // Up to seven complete launcher runs in a row.
 
 test.skipIf(process.platform === "win32")("identity probe is passive through both Node and Bun entrypoints", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-identity-probe-"));

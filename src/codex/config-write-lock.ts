@@ -14,7 +14,8 @@
  *
  * This lock closes that class at its source rather than per call site: every
  * opencodex writer reads `config.toml` and renames over it while holding
- * `<config>.ocx-write.lock`, so no cooperating writer can be computed against
+ * `<config>.lock`, the lock every client integration uses
+ * (src/integrations/writer-lock.ts), so no cooperating writer can be computed against
  * stale bytes and none can land mid-section.
  *
  * What it deliberately does NOT cover:
@@ -38,12 +39,19 @@
  *   caller reports "locked" and the operator retries — the same contract the
  *   prompt store lock already exposes. Async callers (the injector) use the
  *   bounded wait in `acquireConfigWriteLock`.
+ *
+ * OpenCodex up to 2.100 knows only `<config>.ocx-write.lock`. Until 2.102.0 that lock is taken
+ * too, always after `<config>.lock`, so an older process still running stays excluded.
  */
 import { atomicWriteFileStreamed, type AtomicWriteHooks } from "../config/atomic-write";
 import { lstatSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
-import { release, stillHeld, tryAcquire, type AcquireResult, type LockHandle } from "./prompt-lock";
+import { releaseWriterLockSync, tryHoldWriterLockSync, writerLockHeld } from "../integrations/writer-lock";
+import {
+  defaultDeps as olderLockDefaults, release as releaseOlderLock, stillHeld as olderLockHeld, tryAcquire as acquireOlderLock,
+  type AcquireResult, type LockHandle,
+} from "./prompt-lock";
 
 interface Destination { canonical: string; inode: string | null }
 const destinations = new WeakMap<LockHandle, Destination>();
@@ -80,7 +88,33 @@ function destination(path: string): Destination {
 }
 /** Symlink aliases share the lock beside their canonical write destination. */
 export function configWriteLockPath(configPath: string): string {
-  return `${destination(configPath).canonical}.ocx-write.lock`;
+  return `${destination(configPath).canonical}.lock`;
+}
+/** The lock of OpenCodex up to 2.100. Remove with `olderLocks` in 2.102.0. */
+function olderLockPath(canonical: string): string { return `${canonical}.ocx-write.lock`; }
+const olderLocks = new WeakMap<LockHandle, LockHandle>();
+
+function holdLocks(canonical: string): AcquireResult {
+  const attempt = tryHoldWriterLockSync(canonical, "codex-config");
+  if (attempt.kind === "busy") return { ok: false, error: "locked" };
+  if (attempt.kind === "unsafe") return { ok: false, error: "unsafe", detail: `${canonical}.lock` };
+  const handle: LockHandle = attempt.lock;
+  let older: AcquireResult | undefined;
+  // The lock above already keeps every current writer out, so an owner proven dead gets no grace period here.
+  try { older = acquireOlderLock(olderLockPath(canonical), { ...olderLockDefaults, staleAfterMs: 0 }); }
+  finally { if (!older?.ok) releaseWriterLockSync(handle); }
+  if (!older.ok) return older;
+  olderLocks.set(handle, older.handle);
+  return { ok: true, handle };
+}
+function stillHeld(handle: LockHandle): boolean {
+  const older = olderLocks.get(handle);
+  return writerLockHeld(handle) && (older === undefined || olderLockHeld(older));
+}
+function release(handle: LockHandle): void {
+  const older = olderLocks.get(handle);
+  if (older) releaseOlderLock(older);
+  releaseWriterLockSync(handle);
 }
 export const CONFIG_WRITE_LOCKED_MESSAGE =
   "another opencodex process is writing Codex configuration — retry shortly";
@@ -95,7 +129,7 @@ function acquire(configPath: string): ConfigWriteAcquireResult {
     if (error instanceof ConfigWriteParentMissing) return { ok: false, error: "missing-parent", detail: error.path };
     throw error;
   }
-  const acquired = tryAcquire(`${target.canonical}.ocx-write.lock`);
+  const acquired = holdLocks(target.canonical);
   if (!acquired.ok) return acquired;
   try {
     // A preceding writer may atomically replace the file before releasing the lock.
@@ -133,7 +167,7 @@ export type { LockHandle };
 export function assertConfigWriteDestination(configPath: string, held: LockHandle): string {
   const current = destination(configPath);
   const expected = destinations.get(held);
-  if (!stillHeld(held) || held.path !== `${current.canonical}.ocx-write.lock`
+  if (!stillHeld(held) || held.path !== `${current.canonical}.lock`
     || (expected && (current.canonical !== expected.canonical || current.inode !== expected.inode))) {
     throw new Error("Codex configuration destination changed; files and recovery evidence were preserved.");
   }
@@ -266,7 +300,7 @@ export function withConfigWriteRecovery<T>(
     try { assertConfigWriteDestination(configPath, held); } catch { changed = true; }
     try {
       const validateRecovery = (targetPath = canonical) => {
-        if (targetPath !== canonical || !stillHeld(held) || held.path !== `${canonical}.ocx-write.lock`
+        if (targetPath !== canonical || !stillHeld(held) || held.path !== `${canonical}.lock`
           || canonicalFileIdentity(canonical) !== recovery.identity) {
           throw new Error("canonical configuration target changed before recovery");
         }

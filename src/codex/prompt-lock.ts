@@ -55,9 +55,11 @@ export type AcquireResult =
 export interface LockDeps extends Partial<OwnerDeps> {
   isProcessAlive: (pid: number) => boolean | undefined;
   now: () => number;
+  /** How long a dead owner's lock is respected. Default {@link STALE_AFTER_MS}. */
+  staleAfterMs?: number;
   onClaimInitialized?: () => void;
 }
-const defaultDeps: LockDeps = { ...ownerDefaults, now: () => Date.now() };
+export const defaultDeps: LockDeps = { ...ownerDefaults, now: () => Date.now() };
 
 function readRecord(path: string, platform: NodeJS.Platform): LockRecord | null {
   try {
@@ -115,7 +117,7 @@ function acquireReserved(path: string, token: string, deps: OwnerDeps & LockDeps
   const state = ownerState(previous, deps);
   if (state === "unsafe") return { ok: false, error: "unsafe", detail: path };
   if (state !== "dead" || !previous || !Number.isFinite(previous.acquiredAt)
-    || deps.now() - previous.acquiredAt <= STALE_AFTER_MS) return { ok: false, error: "locked" };
+    || deps.now() - previous.acquiredAt < (deps.staleAfterMs ?? STALE_AFTER_MS + 1)) return { ok: false, error: "locked" };
 
   // The reservation excludes cooperating writers; fence external replacements
   // and parent retargets again on every sharing-error retry.

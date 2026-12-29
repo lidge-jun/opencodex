@@ -5,7 +5,12 @@ export function verifyPnpmInstallTree(packageDir: string, expectedVersion?: stri
 export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
-  deps?: { rename?: (from: string, to: string) => void; mayReturn?: (snapshotDir: string) => boolean },
+  deps?: {
+    rename?: (from: string, to: string) => void;
+    mayReturn?: (snapshotDir: string) => boolean;
+    /** Asked before anything moves. A returned reason keeps the broken install. */
+    beforeRestore?: (backup: string, version: string | undefined, installed: string | undefined) => string | null | undefined;
+  },
 ): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** Where the broken tree is kept that a restore replaced. */ replaced?: string; /** A backup kept beside a broken tree: this version cannot read its record, or `reason` says why it did not return. */ unreadable?: string; reason?: string };
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];
@@ -21,6 +26,8 @@ export function renameWithRetry(rename: ((from: string, to: string) => void) | u
 export type UpdateFsDeps = {
   rename?: (from: string, to: string) => void;
   mkdir?: (path: string) => void;
+  /** Asked before the staged package is placed as the last way out. Only true allows it. Without it, it may be placed. */
+  stagedIsCurrent?: () => boolean;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
 };
@@ -59,7 +66,7 @@ type NpmUpdateOptions = {
     beforeSpawn: () => void;
     swap: (options: Pick<NpmUpdateOptions, "beforeActivate"> & {
       stagedPackage: string; snapshot?: { relativePath?: string; path?: string }; mayReplacePackage: () => boolean;
-      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void;
+      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void; stagedIsCurrent?: () => boolean;
     }) => NpmUpdateResult;
   };
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
@@ -79,6 +86,8 @@ type NpmUpdateResult = {
   error?: string;
   rolledBack?: boolean;
   code?: string;
+  /** A partial staging folder that could not be removed. */
+  stageRetained?: string;
   backup?: string;
   snapshot?: string;
   /** With phase "state-restore": the folder that holds the state from before the update. */
