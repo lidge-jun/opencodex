@@ -1,9 +1,10 @@
 import type { AtomicWriteHooks } from "../../config/atomic-write";
 import { existsSync, readFileSync, unlinkSync } from "node:fs";
+import { basename } from "node:path";
 import { withConfigMutationLockSync } from "../../config";
 import { atomicWriteFile } from "../../config/atomic-write";
 import { NotUtf8Error } from "../../lib/editable-text";
-import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
+import { ConfigWriteContentChanged, ConfigWriteLockRefusal, assertConfigWriteDestination, configDigest, publishConfigWrite, publishConfigWriteTarget, recordPublishedCodexProfile, recordPublishedConfigDigest, removeConfigWriteEntry, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "../config-write-lock";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH } from "../paths";
 import { getCodexHome } from "../paths";
 import { assertCodexHomeOwner, codexHomeIsAbsent } from "../codex-home-owner";
@@ -88,7 +89,7 @@ export function cleanExternalProviderJournal(beforeClientWrite?: () => void, hel
   return locked.value;
 }
 /** Where OpenCodex publishes config.toml, or removes the profile; the test seam below names the site. */
-export type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile";
+export type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile" | "setting" | "provider";
 let beforeCodexConfigPublishForTests: ((site: CodexConfigPublishSite) => void) | undefined;
 /** Test seam: runs after a writer decided its bytes and immediately before it publishes config.toml or removes the profile. */
 export function setBeforeCodexConfigPublishForTests(hook: typeof beforeCodexConfigPublishForTests): void {
@@ -98,7 +99,7 @@ function readConfigOrNull(path: string): string | null {
   try { return readFileSync(path, "utf-8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return null; throw error; }
 }
-function holdsText(path: string, text: string | null): boolean {
+export function holdsText(path: string, text: string | null): boolean {
   try {
     const bytes = readFileSync(path);
     return text !== null && bytes.equals(Buffer.from(text, "utf-8"));
@@ -113,13 +114,22 @@ export function replaceIfUnchanged(
     const validateBeforeRename = (target: string) => {
       if (site) beforeCodexConfigPublishForTests?.(site);
       hooks.validateBeforeRename?.(target);
-      if (!holdsText(target, expected)) throw new ConfigWriteContentChanged();
+      if (!holdsText(target, expected)) throw new ConfigWriteContentChanged(`Codex ${basename(target)} changed while OpenCodex was writing it; nothing was overwritten. Retry the command.`);
     };
     if (next !== null) { atomicWriteFile(destination, next, undefined, { ...hooks, validateBeforeRename, afterRename }); return; }
     validateBeforeRename(destination);
     if (expected !== null) unlinkSync(destination);
     afterRename(destination);
   };
+}
+/** Writes one changed setting, unless somebody saved the file since `expected` was read. */
+export function replaceConfigText(path: string, held: LockHandle, expected: string, next: string): { ok: true; changed: true } | { ok: false; error: string } {
+  try { publishConfigWrite(path, held, replaceIfUnchanged(expected, next, { site: "setting" })); }
+  catch (error) {
+    if (error instanceof ConfigWriteContentChanged) return { ok: false, error: error.message };
+    throw error;
+  }
+  return { ok: true, changed: true };
 }
 /**
  * "published" runs as soon as the file is replaced, because the checks after that can still throw.

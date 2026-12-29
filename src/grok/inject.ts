@@ -5,11 +5,7 @@ import { atomicWriteFile } from "../config";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
 import { assertConfigWriteDestination, publishConfigWrite, withConfigWriteLock, type ConfigWriteLockOutcome } from "../codex/config-write-lock";
 import { applyEol, dominantEol, isLoopbackHostname, providerBaseHost } from "../codex/inject";
-import {
-  grokDefaultReasoningEffort,
-  grokReasoningEffortOption,
-  sanitizeGrokReasoningEfforts,
-} from "./effort";
+import { grokDefaultReasoningEffort, grokReasoningEffortOption, sanitizeGrokReasoningEfforts } from "./effort";
 import { clientWriteRefusal } from "../features/kill-switches";
 import { editableText } from "../lib/editable-text";
 

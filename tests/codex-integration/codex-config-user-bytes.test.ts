@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeCodexAgentRoleModel } from "../../src/codex/agent-role-models";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -63,4 +64,51 @@ test("a config.toml that is not UTF-8 is left alone, byte for byte, by every wri
   expect(refused.readable).toBe(false);
   expect(refused.toggle).toMatchObject({ ok: false, error: "config_unreadable" });
   expect(readFileSync(configPath).equals(routed)).toBe(true);
+
+  const role = join(codexHome, "agents", "explorer.toml");
+  mkdirSync(join(codexHome, "agents"));
+  writeFileSync(role, Buffer.concat([korean, Buffer.from('name = "explorer"\nmodel = "gpt-5"\n')]));
+  const before = readFileSync(role);
+  expect(() => writeCodexAgentRoleModel("explorer", "new", codexHome)).toThrow("explorer.toml is not UTF-8 text");
+  expect(readFileSync(role).equals(before)).toBe(true);
+});
+
+/** Saves `text` over `file` in place, once, right before OpenCodex would replace a file for `site`. */
+const lateSave = (site: string, file: string, text: string) => `
+  const fs = require("node:fs");
+  const { setBeforeCodexConfigPublishForTests } = require("./src/codex/inject/config-write-section");
+  let saved = false;
+  setBeforeCodexConfigPublishForTests(at => {
+    if (at !== ${JSON.stringify(site)} || saved) return;
+    saved = true; fs.writeFileSync(${JSON.stringify(file)}, ${JSON.stringify(text)});
+  });
+`;
+
+test("a config.toml saved while a setting is being written keeps what was saved", () => {
+  const config = join(codexHome, "config.toml"), edited = 'model = "gpt-5"\n# mine\n';
+  writeFileSync(config, 'model = "gpt-5"\n');
+  const result = run(`${lateSave("setting", config, edited)}
+    const { setAgentsEnabled } = require("./src/codex/features");
+    const first = setAgentsEnabled(true), kept = fs.readFileSync(${JSON.stringify(config)}, "utf8");
+    console.log(JSON.stringify({ first, kept, again: setAgentsEnabled(true) }));
+  `);
+  expect(result.first).toMatchObject({ ok: false, error: expect.stringContaining("nothing was overwritten") });
+  expect(result.first.retryable).not.toBe(false);
+  expect(result.kept).toBe(edited);
+  expect(result.again).toEqual({ ok: true, changed: true });
+  expect(readFileSync(config, "utf8")).toContain("# mine");
+});
+
+test("a Codex profile saved while OpenCodex connects keeps what was saved", () => {
+  const config = join(codexHome, "config.toml"), profile = join(codexHome, "opencodex.config.toml");
+  const original = 'model = "gpt-5"\n', edited = 'model_reasoning_effort = "high"\n# mine\n';
+  writeFileSync(config, original);
+  writeFileSync(profile, 'model_reasoning_effort = "high"\n');
+  const result = run(`${lateSave("inject", profile, edited)}
+    const { injectCodexConfig } = require("./src/codex/inject");
+    console.log(JSON.stringify(await injectCodexConfig(10100, {})));
+  `);
+  expect(result).toMatchObject({ success: false, retryable: true, message: expect.stringContaining("Codex opencodex.config.toml changed") });
+  expect(readFileSync(profile, "utf8")).toBe(edited);
+  expect(readFileSync(config, "utf8")).toBe(original);
 });

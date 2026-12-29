@@ -1,11 +1,10 @@
 import { CodexRecoveryNeeded, injectApprovedCodexProvider } from "./provider-routing";
 import { automaticCodexWriteSkip, announceCodexConfig, beginCodexChange, codexChangeUnsettled, codexRecoverySkip, endCodexChange, keepCodexChange, stuckCodexEvidence, UNSETTLED_CODEX_CHANGE } from "./change-record";
 import { closeInterruptedCodexRestore, dropCodexRestore, interruptedCodexRestoreId } from "./restore-record";
-import { beginCodexWriteSection, cleanExternalProviderJournal, closeSettledCodexChange, publishCodexArtifact, publishCodexConfigIfUnchanged } from "./inject/config-write-section";
+import { beginCodexWriteSection, cleanExternalProviderJournal, closeSettledCodexChange, publishCodexArtifact, publishCodexConfigIfUnchanged, replaceIfUnchanged } from "./inject/config-write-section";
 import { closeSync, existsSync, openSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import {
-  atomicWriteFile,
   loadConfig,
   observeConfigGeneration,
   readConfigAdmissionSnapshot,
@@ -475,8 +474,7 @@ async function injectCodexConfigImpl(
     publishCodexConfigIfUnchanged(heldConfigWriteLock!, "inject", nativeInput, plan.content);
     historyArtifactStageForTests?.("after-config");
     assertCodexHomeOwner(getCodexHome());
-    profilePublish.published = plan.profileContent;
-    publishCodexArtifact(CODEX_PROFILE_PATH, heldConfigWriteLock, (path, hooks) => atomicWriteFile(path, plan.profileContent, undefined, hooks));
+    publishCodexArtifact(CODEX_PROFILE_PATH, heldConfigWriteLock, replaceIfUnchanged(plan.profileSource, plan.profileContent, { published: () => { profilePublish.published = plan.profileContent; } }));
     publishCodexArtifact(JOURNAL_PATH, heldConfigWriteLock, (_path, hooks) => markJournalInjectedState(plan.content, plan.profileContent, ownership, hooks));
     historyArtifactStageForTests?.("after-artifacts");
     verifyHistoryVersion();

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** A file whose text cannot be written back without losing characters. */
@@ -14,4 +16,11 @@ export class NotUtf8Error extends Error {
  */
 export function editableText(bytes: Uint8Array, path: string): string {
   try { return strictUtf8.decode(bytes); } catch { throw new NotUtf8Error(path); }
+}
+
+/** Why a config.toml that is about to be edited gave no text. */
+export function configNotReadable(path: string): { ok: false; error: string } {
+  try { editableText(readFileSync(path), path); }
+  catch (error) { if (error instanceof NotUtf8Error) return { ok: false, error: error.message }; }
+  return { ok: false, error: `config.toml not readable at ${path}` };
 }

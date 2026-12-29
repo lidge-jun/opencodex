@@ -216,6 +216,23 @@ test("approved restore preserves partial native outcome and reports recovery fai
 });
 
 
+test("a config.toml saved right before the provider URL is written keeps what was saved", () => {
+  run(`
+    allow();
+    const { setBeforeProviderRoutingPublishForTests } = await import("./src/codex/provider-routing");
+    const edited = readFileSync(path, "utf8") + "# mine\\n";
+    setBeforeProviderRoutingPublishForTests(() => writeFileSync(path, edited));
+    const result = await injectCodexConfig(18281, {}).catch(error => ({ success: false, message: error.message }));
+    if (result.success || !result.message.includes("nothing was overwritten")) throw new Error("late edit was not refused: " + JSON.stringify(result));
+    if (readFileSync(path, "utf8") !== edited) throw new Error("late edit was overwritten");
+    const { isApprovedCodexProviderUrl } = await import("./src/codex/provider-routing");
+    if (isApprovedCodexProviderUrl(id, "http://127.0.0.1:18281/v1")) throw new Error("a URL that was never written counts as ours");
+    setBeforeProviderRoutingPublishForTests(undefined);
+    if (!(await injectCodexConfig(18281, {})).success) throw new Error("retry failed");
+    if (!readFileSync(path, "utf8").includes("# mine")) throw new Error("retry lost the edit");
+  `);
+}, SPAWN_BUDGET_MS);
+
 test("a crash between recovery publication and URL publication preserves both recovery candidates", () => {
   run(`
     allow(); await injectCodexConfig(18279, {});

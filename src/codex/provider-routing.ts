@@ -9,13 +9,13 @@ import { editableText } from "../lib/editable-text";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 import { assertCodexHomeOwner } from "./codex-home-owner";
-import { ConfigWriteLockRefusal, publishConfigWriteTarget, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
+import { ConfigWriteContentChanged, ConfigWriteLockRefusal, publishConfigWriteTarget, watchConfigWriteTargets, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
 import { providerTableStart } from "./injected-marker";
 import { CODEX_CONFIG_PATH, getCodexHome, tomlString } from "./paths";
 import { rootSourceLines, sourceAssignment, sourceText } from "./toml-source-lines";
 import { JOURNAL_PATH } from "./journal-file";
-import { removeJournalUnderOtherProvider } from "./inject/config-write-section";
+import { removeJournalUnderOtherProvider, replaceIfUnchanged } from "./inject/config-write-section";
 import { externalCodexModelProvider } from "./inject/config-toml";
 import { readBoundedCodexConfig } from "./inject/bounded-config-reader";
 import { isLoopbackHostname } from "./loopback-target";
@@ -94,12 +94,14 @@ function inWriteSection<T>(run: (held: LockHandle, content: string, record: Rout
   return result.value;
 }
 
-function publish(path: string, content: string, held: LockHandle): void {
-  publishConfigWriteTarget(CODEX_CONFIG_PATH, held, path, (destination, hooks) => atomicWriteFile(destination, content, undefined, hooks));
+/** Refuses when somebody saved config.toml since `expected` was read. */
+function publish(expected: string, next: string, held: LockHandle): void {
+  publishConfigWriteTarget(CODEX_CONFIG_PATH, held, CODEX_CONFIG_PATH, replaceIfUnchanged(expected, next, { site: "provider" }));
 }
 
 function save(record: RoutingRecord, held: LockHandle): void {
-  publish(recordPath(), JSON.stringify(record, null, 2) + "\n", held);
+  publishConfigWriteTarget(CODEX_CONFIG_PATH, held, recordPath(), (destination, hooks) =>
+    atomicWriteFile(destination, JSON.stringify(record, null, 2) + "\n", undefined, hooks));
 }
 
 /** Read-only ownership evidence: consent alone never claims a URL we did not publish. */
@@ -152,10 +154,16 @@ export function injectApprovedCodexProvider(id: string, target: CodexRoutingTarg
       if (field.url === target.baseUrl) return { configChanged: false };
       // Write recovery evidence first. Both the previous and candidate URL remain restorable
       // if publication fails or the process exits between these two atomic renames.
+      const before = saved.managedUrls;
       saved.managedUrls = [...new Set([field.url, target.baseUrl])].filter(url => url !== saved.originalUrl);
       save(record, held);
       beforePublishForTests?.();
-      publish(CODEX_CONFIG_PATH, field.replace(`base_url = ${tomlString(target.baseUrl)}`), held);
+      try { publish(content, field.replace(`base_url = ${tomlString(target.baseUrl)}`), held); }
+      catch (error) {
+        // Refused before the rename, so the candidate URL is not ours.
+        if (error instanceof ConfigWriteContentChanged) { saved.managedUrls = before; save(record, held); }
+        throw error;
+      }
       return { configChanged: true };
     };
     return validateOnly ? apply() : withConfigMutationLockSync(apply);
@@ -169,7 +177,7 @@ export function restoreApprovedCodexProviders(revokeId?: string): boolean {
   if (!ids.length) return false;
   return inWriteSection((held, content, record) => {
     const next = restoredApprovedProviderContent(content, record, revokeId);
-    if (next !== content) publish(CODEX_CONFIG_PATH, next, held);
+    if (next !== content) publish(content, next, held);
     if (revokeId !== undefined) { delete record.providers[revokeId]; save(record, held); }
     return next !== content;
   });

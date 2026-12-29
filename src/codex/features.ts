@@ -5,9 +5,10 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { AtomicWriteResidualTempError, AtomicWriteSecretResidualError, atomicWriteFile, getConfigDir } from "../config";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
-import { editableText, NotUtf8Error } from "../lib/editable-text";
+import { configNotReadable, editableText } from "../lib/editable-text";
 import { ConfigWriteContentChanged, ConfigWriteDestinationChanged, assertNativeConfigWriteDestination, runConfigWriteChild, withConfigWriteRecovery, publishConfigWrite, configWriteLockFailureMessage, withConfigWriteLock, withConfigWriteLockHeld, type LockHandle } from "./config-write-lock";
 import { settleCodexChangeBeforeEdit } from "./change-record";
+import { holdsText, replaceConfigText } from "./inject/config-write-section";
 import { codexHomeIsAbsent } from "./codex-home-owner";
 import { forgetEphemeralSecretPath } from "../lib/windows-secret-acl";
 import { resolveCodexHomeDir } from "./home";
@@ -70,18 +71,10 @@ export function activeCodexConfigPath(): string {
 function readConfigText(configPath?: string): string | null {
   const path = configPath ?? activeCodexConfigPath();
   try {
-    if (!existsSync(path)) return null;
     return editableText(readFileSync(path), path);
   } catch {
     return null;
   }
-}
-
-/** Why readConfigText returned nothing for a config that is about to be edited. */
-function configNotReadable(path: string): { ok: false; error: string } {
-  try { editableText(readFileSync(path), path); }
-  catch (error) { if (error instanceof NotUtf8Error) return { ok: false, error: error.message }; }
-  return { ok: false, error: `config.toml not readable at ${path}` };
 }
 
 /**
@@ -111,8 +104,7 @@ function editCodexConfigToml(
     if (unsettled) return { ok: false, error: unsettled };
     const off = removing ? null : clientWriteRefusal();
     if (off) return { ok: false, error: off, retryable: false };
-    publishConfigWrite(path, held, (destination, hooks) => atomicWriteFile(destination, outcome.next, undefined, hooks));
-    return { ok: true, changed: true };
+    return replaceConfigText(path, held, content, outcome.next);
   });
   if (!locked.ok) return { ok: false, error: configWriteLockFailureMessage(locked), ...(locked.error === "unsafe" ? { retryable: false } : {}) };
   return locked.value;
@@ -1101,7 +1093,7 @@ function applyConfigEditsAtomically(
       ...hooks,
       validateBeforeRename: target => {
         hooks.validateBeforeRename?.(target);
-        if (readConfigText(target) !== content) throw new ConfigWriteContentChanged();
+        if (!holdsText(target, content)) throw new ConfigWriteContentChanged();
       },
     }));
     return { ok: true, changed: true };
