@@ -151,7 +151,7 @@ export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string
  * `streamMode` to "auto"; surface that once so a hand-edited typo (e.g.
  * "legacy_tee") is discoverable instead of silently changing stream shape.
  */
-export function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
+function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
   if (!rawParsed || typeof rawParsed !== "object") return;
   const raw = (rawParsed as Record<string, unknown>).streamMode;
   if (raw !== undefined && validated.streamMode === undefined) {
@@ -732,7 +732,7 @@ export function warnDegradedCodexQuotaAutoRefresh(rawParsed: unknown, validated:
  * also why it needs a voice: nothing else about the config looks different afterwards,
  * and silently ungrouped credentials read as capacity the pool does not have.
  */
-export function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
+function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
   const pool = rawConfigRecord(rawConfigRecord(rawParsed)?.pool);
   if (!pool || pool.credentialGroups === undefined) return null;
   const parsed = credentialGroupsSchema.safeParse(pool.credentialGroups);
@@ -1084,7 +1084,7 @@ export function malformedTelemetryWarning(rawParsed: unknown): string | null {
   return `telemetry${field ? `.${field}` : ""} ignored: invalid telemetry consent configuration`;
 }
 
-export function warnDegradedTelemetry(rawParsed: unknown): void {
+function warnDegradedTelemetry(rawParsed: unknown): void {
   const warning = malformedTelemetryWarning(rawParsed);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }

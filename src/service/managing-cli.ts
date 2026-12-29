@@ -19,7 +19,7 @@ const VERSION_PROBE_TIMEOUT_MS = 5000;
  */
 const VERSION_PROBE_ATTEMPTS = 2;
 
-export interface ManagingCliDeps {
+interface ManagingCliDeps {
   /** Environment to scan PATH/PATHEXT in. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   /** Spawn seam. Defaults to `spawnSync`. */

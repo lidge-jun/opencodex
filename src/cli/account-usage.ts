@@ -3,7 +3,7 @@ import { CliUsageError, RuntimeApiError, terminalSafeText } from "./runtime-api"
 import { scrubCredentialOperands } from "./secret-args";
 
 /** Arguments or local input the CLI refuses itself. Exit 4, 5 and 1 report the outcome of the operation. */
-export const ACCOUNT_USAGE_EXIT = 2;
+const ACCOUNT_USAGE_EXIT = 2;
 const SELECTOR_ERRORS = {
   not_found: { exit: 4, code: "account_not_found" },
   exists: { exit: 5, code: "account_exists" },

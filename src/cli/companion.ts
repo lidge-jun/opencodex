@@ -61,5 +61,3 @@ export async function handleCompanionCommand(argv: string[], deps: ObserveStream
     else throw new CliUsageError(`unknown companion command ${sub}`, USAGE);
   });
 }
-
-export const COMPANION_USAGE = USAGE;

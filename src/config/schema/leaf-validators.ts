@@ -167,9 +167,9 @@ const requestPacingSchema = z.object({
 });
 
 /** Upper bounds for provider-scoped upstream budgets: the largest setTimeout delay, in ms. */
-export const PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2_147_483_647;
-export const PROVIDER_STALL_TIMEOUT_MAX_SEC = 2_147_483;
-export const PROVIDER_TURN_TIMEOUT_MAX_MS = 2_147_483_647;
+const PROVIDER_CONNECT_TIMEOUT_MAX_MS = 2_147_483_647;
+const PROVIDER_STALL_TIMEOUT_MAX_SEC = 2_147_483;
+const PROVIDER_TURN_TIMEOUT_MAX_MS = 2_147_483_647;
 
 /**
  * Validate provider-scoped `connectTimeoutMs` / `stallTimeoutSec` / `turnTimeoutMs` on a strict
@@ -1223,7 +1223,7 @@ export const codexPoolSchema = z.object({
   }).optional(),
 }).strict();
 
-export function isCredentialGroupShape(value: unknown): value is { id: string; credentials: string[] } {
+function isCredentialGroupShape(value: unknown): value is { id: string; credentials: string[] } {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const group = value as { id?: unknown; credentials?: unknown };
   return typeof group.id === "string"

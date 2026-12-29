@@ -26,7 +26,7 @@ import { isAgentDriven, agentDrivenMarkers } from "./agent-driven";
 
 const VALID_EFFORTS = new Set<AgyDelegationEffort>(["minimal", "low", "medium", "high", "xhigh", "max"]);
 
-export type ParsedAgyTaskCommand =
+type ParsedAgyTaskCommand =
   | { subcommand: "status"; json: boolean }
   | {
     subcommand: "enable";
@@ -307,7 +307,7 @@ export function parseAgyTaskArgs(argv: readonly string[]): ParsedAgyTaskCommand 
   return null;
 }
 
-export interface AgyTaskCommandDeps {
+interface AgyTaskCommandDeps {
   env?: NodeJS.ProcessEnv;
   configDir?: string;
   readConfig?: () => ReturnType<typeof readConfigDiagnostics>;

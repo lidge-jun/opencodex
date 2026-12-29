@@ -2,7 +2,7 @@ import { slugEquals } from "../providers/slug-codec";
 import { markProxyError } from "./client-error-body";
 import type { RequestLogContext } from "../server/request-log";
 
-export interface DeniedModelRoute {
+interface DeniedModelRoute {
   readonly providerName: string;
   readonly modelId: string;
 }

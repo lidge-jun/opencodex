@@ -523,7 +523,7 @@ function codexAccountSelectionPreferencesError(value: unknown): string | null {
 
 // The read path drops an invalid grouping, so a degraded write would erase a declaration the
 // operator is still editing and still report success.
-export function poolCredentialGroupsError(value: unknown): string | null {
+function poolCredentialGroupsError(value: unknown): string | null {
   const pool = rawConfigRecord(rawConfigRecord(value)?.pool);
   if (!pool || pool.credentialGroups === undefined) return null;
   const parsed = credentialGroupsSchema.safeParse(pool.credentialGroups);
@@ -772,7 +772,7 @@ function managementIngressConfigError(value: unknown): string | null {
   return null;
 }
 
-export function metricsExportConfigError(value: unknown): string | null {
+function metricsExportConfigError(value: unknown): string | null {
   const raw = rawConfigRecord(value);
   if (!raw || !Object.hasOwn(raw, "metricsExport") || raw.metricsExport === undefined) return null;
   const metricsExport = rawConfigRecord(raw.metricsExport);
@@ -800,7 +800,7 @@ export function openaiBatchConfigError(value: unknown): string | null {
   return null;
 }
 
-export function serviceHealthRecoveryConfigError(value: unknown): string | null {
+function serviceHealthRecoveryConfigError(value: unknown): string | null {
   const raw = rawConfigRecord(value);
   if (!raw || !Object.hasOwn(raw, "serviceHealthRecovery") || raw.serviceHealthRecovery === undefined) return null;
   const section = rawConfigRecord(raw.serviceHealthRecovery);

@@ -2,11 +2,11 @@
 
 import type { OcxProviderConfig } from "../types";
 
-export interface ModelPresetRule {
+interface ModelPresetRule {
   readonly pattern: RegExp;
 }
 
-export interface ModelPreset {
+interface ModelPreset {
   /** Bumped whenever this provider's rules change; drives upgrade reconciliation. */
   readonly version: number;
   readonly rules: readonly ModelPresetRule[];
@@ -84,4 +84,3 @@ export function markModelPresetDiverged(provider: OcxProviderConfig): void {
   if (marker?.mode !== "preset") return;
   provider.modelPreset = { ...marker, mode: "custom" };
 }
-

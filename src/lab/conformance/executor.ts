@@ -650,7 +650,7 @@ async function executeStreamScenario(caseRecord: CaseRecord): Promise<Normalized
   return observation;
 }
 
-export async function executeScenario(caseRecord: CaseRecord): Promise<NormalizedObservation> {
+async function executeScenario(caseRecord: CaseRecord): Promise<NormalizedObservation> {
   if (caseRecord.fixture.role === "synthetic_tool") {
     const observation = executeMcpSyntheticAction(caseRecord);
     attachMcpVerifiers(observation, caseRecord);

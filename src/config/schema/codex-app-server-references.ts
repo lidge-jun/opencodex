@@ -5,8 +5,8 @@ import {
   type ConfigLike,
 } from "./agy-acp-references";
 
-export const CODEX_APP_SERVER_PROVIDER_ID = "codex-app-server";
-export const CODEX_APP_SERVER_ADAPTER = "codex-app-server";
+const CODEX_APP_SERVER_PROVIDER_ID = "codex-app-server";
+const CODEX_APP_SERVER_ADAPTER = "codex-app-server";
 export const CODEX_APP_SERVER_SIGN_IN =
   "Codex (App Server) uses isolated named CODEX_HOME profiles managed with `ocx account codex-app-server`. OpenCodex stores no API key for it.";
 

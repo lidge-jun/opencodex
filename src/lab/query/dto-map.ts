@@ -195,14 +195,7 @@ export function mapArtifactRow(row: Record<string, unknown>): ArtifactMetadataDt
   };
 }
 
-function exclusionFromRow(row: Record<string, unknown>): { excluded: boolean; exclusionReason: string | null } {
-  return {
-    excluded: Number(row.excluded) === 1,
-    exclusionReason: sanitizePublicText(row.exclusion_reason ? String(row.exclusion_reason) : null),
-  };
-}
-
-export function mapValidatedEventToDto(event: LabEvent, excluded: boolean, exclusionReason: string | null): LabEventDto {
+function mapValidatedEventToDto(event: LabEvent, excluded: boolean, exclusionReason: string | null): LabEventDto {
   const base = {
     eventId: event.eventId,
     recordedAt: event.recordedAt,

@@ -1,15 +1,15 @@
-export interface WorkBuddyCreditAmount {
+interface WorkBuddyCreditAmount {
   total: number;
   used: number;
   remaining: number;
   frozen: number;
 }
 
-export const WORKBUDDY_CREDIT_KINDS = ["plan_base", "plan_bonus", "addon", "benefit", "other"] as const;
-export type WorkBuddyCreditKind = typeof WORKBUDDY_CREDIT_KINDS[number];
+const WORKBUDDY_CREDIT_KINDS = ["plan_base", "plan_bonus", "addon", "benefit", "other"] as const;
+type WorkBuddyCreditKind = typeof WORKBUDDY_CREDIT_KINDS[number];
 
 /** Plain decimal text (no sign or exponent) of a validated, bounded credit amount. */
-export interface WorkBuddyExactCredits {
+interface WorkBuddyExactCredits {
   total: string;
   remaining: string;
 }

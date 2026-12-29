@@ -25,11 +25,11 @@ import type { ResolvedIntegrationPaths } from "./registry";
 
 export const HERMES_DEFAULT_PROFILE = "default";
 /** Hermes `PROFILE_ID_RE`: the only names Hermes itself creates or lists. */
-export const HERMES_PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const HERMES_PROFILE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** Hermes `_PROFILE_IDENTITY_MARKERS`: a directory without one is not a profile. */
 const IDENTITY_MARKERS = ["config.yaml", ".env", "SOUL.md", "profile.yaml", "auth.json", "state.db"] as const;
 const TOMBSTONE_DIR = ".deleted";
-export const HERMES_PROFILE_STORE_DIR = "hermes-profiles";
+const HERMES_PROFILE_STORE_DIR = "hermes-profiles";
 
 export interface HermesProfile {
   /** `default`, or the directory name under `<root>/profiles`. */

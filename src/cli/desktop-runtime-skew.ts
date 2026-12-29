@@ -68,9 +68,9 @@ function quoted(bundle: DesktopBundleCli): string {
 }
 
 /** The shell's Check for Updates item; not a command line, but the action that fixes it. */
-export const DESKTOP_UPDATE_ACTION = "Check for Updates…";
+const DESKTOP_UPDATE_ACTION = "Check for Updates…";
 /** The tray item of the other running Desktop that supervises the runtime. */
-export const DESKTOP_QUIT_ACTION = "Quit";
+const DESKTOP_QUIT_ACTION = "Quit";
 
 function remedyFor(skew: VersionSkew, context: DesktopSkewContext): { remedy: string; warning: string } | null {
   const bundle = context.bundle;
@@ -171,7 +171,7 @@ export function withDesktopSkewRemedy(skew: VersionSkew, context: DesktopSkewCon
 }
 
 /** Injectable readers for {@link liveDesktopSkew}; production reads this home's service records. */
-export interface LiveDesktopSkewDeps {
+interface LiveDesktopSkewDeps {
   bundle?: () => DesktopBundleCli | null;
   ownership?: () => ServiceOwnershipResolution;
   service?: () => ServiceStateResolution;
@@ -202,4 +202,3 @@ export function liveDesktopSkew(skew: VersionSkew, liveSource: string | undefine
       : undefined,
   });
 }
-

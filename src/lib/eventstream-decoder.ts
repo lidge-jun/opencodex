@@ -6,7 +6,7 @@ const MIN_MESSAGE_LEN = HEADER_BLOCK_OFFSET + MESSAGE_CRC_LEN;
 const MAX_MESSAGE_LEN = 16 * 1024 * 1024;
 const MAX_HEADERS_LEN = 128 * 1024;
 
-export interface EventStreamMessage {
+interface EventStreamMessage {
 	/** Header casing is preserved verbatim (e.g. `:event-type`, `:message-type`). */
 	headers: Record<string, string>;
 	payload: Uint8Array;

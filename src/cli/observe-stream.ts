@@ -48,13 +48,13 @@ function identity(live: LiveProxy | undefined): string {
   return JSON.stringify(live ? [live.pid, live.port, live.hostname, live.role] : null);
 }
 
-export interface ObserveStream {
+interface ObserveStream {
   signal: AbortSignal;
   get(path: ObservationPath, query: URLSearchParams): Promise<unknown>;
   wait(): Promise<void>;
 }
 
-export interface ObservationContext {
+interface ObservationContext {
   kind: "follow" | "snapshot";
   limitOption?: "--limit" | "--scan-limit";
 }

@@ -28,7 +28,7 @@ export function clinePendingPath(store: IntegrationStateStore, configPath: strin
 }
 
 /** An unfinished two-file change of any Cline configuration, the current one or an earlier one. */
-export interface ClineMarker {
+interface ClineMarker {
   path: string;
   /** `pendingOperationKey` of the settings file. */
   key: string;

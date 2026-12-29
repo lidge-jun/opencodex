@@ -2,7 +2,7 @@ import type { OcxConfig } from "../types";
 import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
 import { sameBudgetProvider } from "../server/api-key-budgets/policy";
 
-export interface ProviderRewriteResult {
+interface ProviderRewriteResult {
   /** Number of references re-pointed. */
   changed: number;
   /** Sites where the destination key already held a value, left untouched. */

@@ -11,7 +11,7 @@ const INTL_ID = "alibaba-token-plan-intl";
 /** Credentials and switches the user owns directly. */
 const USER_OWNED_FIELDS = ["apiKey", "apiKeyPool", "disabled", "baseUrl", "allowPrivateNetwork", "liveModels", "modelCosts"] as const;
 
-export interface AlibabaRegionMigrationProjection {
+interface AlibabaRegionMigrationProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

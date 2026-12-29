@@ -276,7 +276,7 @@ function normalizePolicyRefusalSentence(text: string): string {
     .trim();
 }
 
-export function isUpstreamPolicyRefusalMessage(text: string): boolean {
+function isUpstreamPolicyRefusalMessage(text: string): boolean {
   const extracted = extractPolicyRefusalText(text);
   const originalLower = text.toLowerCase();
   const extractedLower = extracted.toLowerCase();

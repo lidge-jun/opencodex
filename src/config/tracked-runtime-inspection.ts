@@ -43,7 +43,7 @@ import {
 import type { OcxStartIdentityObservation } from "./process-state";
 
 /** The single check that failed, as a stable machine-readable token. */
-export type TrackedRecordRefusal =
+type TrackedRecordRefusal =
   | "pid-record-absent"
   | "pid-record-permission-denied"
   | "pid-record-unreadable"
@@ -58,7 +58,7 @@ export type TrackedRecordRefusal =
   | "runtime-record-pid-mismatch"
   | "unverified";
 
-export type TrackedRecordInspection =
+type TrackedRecordInspection =
   | { status: "verified"; pid: number; port: number; hostname: string | undefined }
   | { status: "refused"; reason: TrackedRecordRefusal };
 
