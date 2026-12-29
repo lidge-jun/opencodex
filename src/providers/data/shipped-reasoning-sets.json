@@ -428,6 +428,9 @@
     "gemini-4-neon": [["high,low,medium,xhigh",null,"high"]],
     "gemini-helium": [["high,low,medium,minimal,xhigh",{"minimal":"minimal"},"high"]]
   },
+  "hopscotch": {
+    "z-ai/glm-5.3": [["high,low,max",null,null]]
+  },
   "kimi": {
     "k3": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"],["max",null,null]],
     "k3-256k": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],

@@ -15,9 +15,9 @@ const digest = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value, (_, v) 
 // Ordered pre-cutover observations at 0b5dda618e. Review any intentional catalog changes
 // alongside the digest updates. No second snapshot of the provider data ships in the tree.
 test("registry, dashboard and config seeds retain every ordered field and canonical guard", () => {
-  expect(digest(registry.PROVIDER_REGISTRY)).toBe("d3e5cf37afee41154410fe1f34f74c96c1b7f9d77493708b2b9df9491e8286ba");
-  expect(digest(deriveProviderPresets())).toBe("7c04d7ae660001f371e3ab74ca861393407ed7c2fdf575baaa8ba769cb6129cc");
-  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("7a70e28c661f9ae9242dcffc7ea2b625d13cbe835ad8301df0445510173305e2");
+  expect(digest(registry.PROVIDER_REGISTRY)).toBe("0f15e40d52d8dba9a6dc0c51e9b47707add1ff7f368c2563fc3bf7b39898f3eb");
+  expect(digest(deriveProviderPresets())).toBe("e2613026a5daa24649f4bbbd6cd8429dcec34a9bf5854ad302c8d5347296db1c");
+  expect(digest(registry.PROVIDER_REGISTRY.map(providerConfigSeed))).toBe("f26b4c69d9e46d2a7244530d39eb0212c3fef653b82d04929b7c93add15b7ccb");
   expect(registry.getProviderRegistryEntry("openrouter")?.modelServiceTierCapabilityBaseUrlGuard).toBe(isCanonicalOpenRouterTarget);
 });
 
