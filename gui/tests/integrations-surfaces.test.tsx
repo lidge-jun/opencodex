@@ -406,7 +406,9 @@ test("a late Orca overview reply cannot replace the newer preference saved in th
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-checked")).toBe("false");
+  const beforeReply = requests.length;
   await act(async () => first.resolve(json({ supported: true, enabled: true })));
+  expect(requests.slice(beforeReply).some(r => r.method === "GET" && r.url.endsWith("/api/orca/route"))).toBe(true);
   expect(toggle.getAttribute("aria-checked")).toBe("false");
   expect(requests.filter(r => r.method === "PUT").map(r => r.body)).toEqual([{ enabled: true }, { enabled: false }]);
 });

@@ -100,6 +100,11 @@ test("Orca waits for the first valid app list and keeps its last known support d
   expect(radio("GOAT").disabled).toBe(false);
   await act(async () => refresh.resolve(response(facets(reads[2]!))));
   expect(radio("Orca").disabled).toBe(false);
+  const appsGroup = radio("Orca").closest('[role="radiogroup"]')!;
+  const tabStops = [...appsGroup.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .filter(button => !button.disabled && button.tabIndex === 0);
+  expect(tabStops).toHaveLength(1);
+  expect(tabStops[0]).toBe(radio("All apps"));
   await click(radio("Orca"));
   expect(calls.some(call => call.url.includes("/api/usage?") && call.url.includes("client=orca"))).toBe(true);
 });
