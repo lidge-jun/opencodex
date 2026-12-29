@@ -1,7 +1,8 @@
-import { afterEach, expect, spyOn, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runExternalAdvisorConsult } from "../../src/advisor/external-consult";
 import { createAdvisorRuntimePlan } from "../../src/advisor/runtime";
 import { createAdvisorActivityStore } from "../../src/advisor/activity";
 import { createAdvisorPreflightLedger } from "../../src/advisor/state";
@@ -12,6 +13,7 @@ import {
   resolveEffectiveAdvisorModel,
 } from "../../src/advisor/settings";
 import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
+import { resolveAdvisorModelForReportedWorker } from "../../src/server/advisor-destination";
 import { handleAdvisorCommand } from "../../src/cli/advisor";
 import { parseRequest } from "../../src/responses/parser";
 import { previewRouteModel } from "../../src/router";
@@ -243,4 +245,54 @@ test("a fallback consultation that spends the last task allowance withdraws the 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+describe("a worker that only reports its model, through MCP or the CLI", () => {
+  const routes = {
+    anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com" },
+    openai: { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" },
+  };
+  const consult = async (workerModel: string | undefined, advisor: Record<string, unknown> = {}) => {
+    const cfg = config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra", ...advisor });
+    cfg.providers = routes as unknown as OcxConfig["providers"];
+    const asked: string[] = [];
+    const { status, body } = await runExternalAdvisorConsult(cfg, { question: "Is this right?", waitMs: 1_000, ...(workerModel === undefined ? {} : { workerModel }) }, {
+      consultFn: async ({ advisorModel }) => {
+        asked.push(advisorModel);
+        return { ok: true, advice: "Yes.", advisorModel, durationMs: 1 };
+      },
+    });
+    expect(status).toBe(200);
+    const { advisor_result: result } = JSON.parse(String(body.content)) as { advisor_result: { model: string; note?: string } };
+    expect([asked, body.advisorModel, result.model]).toEqual([[asked[0]!], asked[0]!, asked[0]!]);
+    return { asked: asked[0]!, note: result.note, same: body.sameModelAsWorker };
+  };
+
+  test.each(["claude-opus-5-5", "anthropic/claude-opus-5-5", " Claude-Opus-5-5 ", "claude-opus-5-5[1m]", "bedrock/claude-opus-5-5"])("%p asks the fallback", async worker => {
+    expect(await consult(worker)).toEqual({ asked: "gpt-6-astra", note: undefined, same: undefined });
+  });
+
+  test.each([undefined, "", "claude-sonnet-5-5", "gpt-6-astra", "opus"])("%p asks the primary", async worker => {
+    expect(await consult(worker)).toEqual({ asked: "anthropic/claude-opus-5-5", note: undefined, same: undefined });
+  });
+
+  test.each(["", "claude-opus-5-5", "anthropic/claude-opus-5-5"])("without a different fallback (%p) the primary answers and says what that is worth", async fallbackModel => {
+    expect(await consult("claude-opus-5-5", { fallbackModel })).toEqual({
+      asked: "anthropic/claude-opus-5-5", note: expect.stringContaining("no independent second opinion"), same: true,
+    });
+  });
+
+  test("a combo or policy counts as a different model, also under the worker's name", async () => {
+    const cfg = config({ model: "combo/mine", fallbackModel: "gpt-6-astra" });
+    cfg.providers = routes as unknown as OcxConfig["providers"];
+    cfg.combos = { mine: { strategy: "failover", targets: [{ provider: "anthropic", model: "claude-opus-5-5" }] } } as unknown as OcxConfig["combos"];
+    expect(resolveAdvisorModelForReportedWorker("claude-opus-5-5", cfg, { model: "combo/mine", fallbackModel: "gpt-6-astra" })).toEqual({ model: "combo/mine", sameModel: false });
+    expect(resolveAdvisorModelForReportedWorker("combo/mine", cfg, { model: "combo/mine", fallbackModel: "gpt-6-astra" })).toEqual({ model: "combo/mine", sameModel: false });
+  });
+
+  test("the answer that is still under way names the model that was asked", async () => {
+    const cfg = config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra" });
+    const { status, body } = await runExternalAdvisorConsult(cfg, { question: "Slow?", waitMs: 0, workerModel: "claude-opus-5-5" }, { consultFn: () => new Promise(() => {}) });
+    expect([status, body.advisorModel]).toEqual([202, "gpt-6-astra"]);
+  });
 });

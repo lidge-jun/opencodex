@@ -36,3 +36,33 @@ export function resolveAdvisorModelForRoute(
     return advisorModelMatchesWorker(ref, worker);
   });
 }
+
+/**
+ * The same choice for a worker that only reported its model, such as an MCP client. The report can do no more than
+ * pick between the two models the user has configured, so it needs no proof. Its provider is unknown or the client's
+ * own, so the model ids alone are compared. Unlike a routed worker, somebody asked for this consultation: without a
+ * different fallback the primary answers, and `sameModel` says that the advice is no independent opinion.
+ */
+export function resolveAdvisorModelForReportedWorker(
+  reported: string,
+  config: OcxConfig,
+  settings: { model: string; fallbackModel?: string },
+): { model: string; sameModel: boolean } {
+  /** Undefined for a combo or policy, which has no single model. */
+  const modelIdOf = (ref: string): string | undefined => {
+    let id = ref.trim();
+    try {
+      const destination = previewRouteModel(config, id);
+      if (destination.combo || destination.routeKind === "combo" || destination.routeKind === "policy") return undefined;
+      id = destination.modelId;
+    } catch {
+      id = id.slice(id.indexOf("/") + 1);
+    }
+    // Claude Code marks a long context window in the name.
+    return id.trim().replace(/\[1m\]$/i, "").toLowerCase();
+  };
+  const worker = modelIdOf(reported);
+  const isWorker = (ref: string): boolean => worker !== undefined && worker !== "" && modelIdOf(ref) === worker;
+  const model = resolveEffectiveAdvisorModel(settings, { modelId: reported }, isWorker);
+  return { model: model ?? settings.model, sameModel: model === null };
+}

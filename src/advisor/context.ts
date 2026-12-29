@@ -716,6 +716,8 @@ export function formatAdvisorAdvice(input: {
   reason: string;
   advice: string;
   channel?: "manual" | "preflight";
+  /** What the worker has to know about the advice itself. */
+  note?: string;
 }): string {
   return JSON.stringify({
     advisor_result: {
@@ -723,6 +725,7 @@ export function formatAdvisorAdvice(input: {
       model: input.advisorModel,
       reason: input.reason,
       channel: input.channel === "preflight" ? "preflight" : "manual",
+      ...(input.note ? { note: input.note } : {}),
       advice: input.advice,
     },
   });
