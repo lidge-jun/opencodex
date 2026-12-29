@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import AddProviderModal from "../src/components/AddProviderModal";
+import { parseCatalogAccountLabel } from "../src/components/provider-catalog/account-row-types";
 
 /**
  * Unified search replaces browse mode instead of filtering inside one tab, and the tab
@@ -246,4 +247,64 @@ test("searching a preset alias like experimental matches the account login row a
   expect(accountRows).toHaveLength(1);
   expect(accountRows[0]?.textContent).toContain("Cursor");
   expect(presetRows).toHaveLength(0);
+});
+
+test("account rows normalize heterogeneous separators and keep flush-right single-row actions", async () => {
+  expect(parseCatalogAccountLabel("OpenAI (Codex login)")).toEqual({ primary: "OpenAI", qualifier: "Codex login" });
+  expect(parseCatalogAccountLabel("Anthropic (Claude)")).toEqual({ primary: "Anthropic", qualifier: "Claude" });
+  expect(parseCatalogAccountLabel("Anthropic · Pool 2")).toEqual({ primary: "Anthropic", qualifier: "Pool 2" });
+  expect(parseCatalogAccountLabel("Command Code - Auth")).toEqual({ primary: "Command Code", qualifier: "Auth" });
+  expect(parseCatalogAccountLabel("Cursor")).toEqual({ primary: "Cursor", qualifier: null });
+  expect(parseCatalogAccountLabel("Cursor (   )")).toEqual({ primary: "Cursor (   )", qualifier: null });
+
+  const logouts: string[] = [];
+  await mount({
+    initialTier: "accounts",
+    accountRows: [
+      { id: "openai", label: "OpenAI (Codex login)", kind: "codex" },
+      { id: "anthropic", label: "Anthropic (Claude)", kind: "oauth" },
+      { id: "anthropic2", label: "Anthropic · Pool 2", kind: "oauth" },
+      { id: "command-code", label: "Command Code - Auth", kind: "oauth" },
+    ],
+    accountStatus: {
+      openai: { loggedIn: true, email: "s***1@example.test" },
+      anthropic: { loggedIn: true },
+      anthropic2: { loggedIn: false },
+      "command-code": { loggedIn: true, email: "j***n@example.test" },
+    },
+    onAccountLogin: () => {},
+    onAccountManage: () => {},
+    onAccountLogout: id => logouts.push(id),
+  });
+
+  const rows = [...win.document.querySelectorAll<HTMLElement>(".provider-catalog-account-row")];
+  expect(rows).toHaveLength(4);
+  expect(rows.map(r => r.querySelector(".title")?.textContent)).toEqual([
+    "OpenAI · Codex login",
+    "Anthropic · Claude",
+    "Anthropic · Pool 2",
+    "Command Code · Auth",
+  ]);
+  for (const row of rows) {
+    expect(row.querySelector(".provider-catalog-row-identity")).not.toBeNull();
+    const actions = row.querySelector(".provider-catalog-account-actions");
+    expect(actions).not.toBeNull();
+    expect(row.querySelector(".provider-catalog-badges")).toBeNull();
+    for (const control of actions!.querySelectorAll(".btn")) {
+      expect(control.classList.contains("btn-sm")).toBe(true);
+    }
+  }
+  const cmdLogout = rows[3]!.querySelector<HTMLButtonElement>(".provider-catalog-logout-btn");
+  expect(cmdLogout?.textContent).toBe("Log out");
+  await act(async () => { cmdLogout!.click(); });
+  expect(logouts).toEqual(["command-code"]);
+
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const css = readFileSync(join(import.meta.dir, "../src/styles/provider-catalog.css"), "utf8");
+  expect(css).toMatch(/\.provider-catalog-account-actions\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  expect(css).toMatch(/\.provider-catalog-account-actions\s*\{[^}]*flex:\s*0 0 auto;/);
+  expect(css).toMatch(/\.provider-catalog-rows\s*>\s*\*\s*\{\s*flex:\s*0 0 auto;\s*\}/);
+  expect(css).toContain(".provider-icon:not(.provider-icon--plate, .provider-icon--plate-dark)");
+  expect(css).not.toContain("var(--fg)");
 });
