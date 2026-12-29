@@ -1,3 +1,5 @@
+import { resolveAlias } from "../claude/alias";
+import { resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { parseComboModelId, preservesPhysicalComboProvider, resolveComboId } from "../combos/identifiers";
 import { previewRouteModel, type RouteResult } from "../router";
 import { parsePolicyModelId, resolvePolicyProfileId } from "../routing/profile";
@@ -50,27 +52,30 @@ export function resolveAdvisorModelForReportedWorker(
   config: OcxConfig,
   settings: { model: string; fallbackModel?: string },
 ): { model: string; sameModel: boolean } {
-  /** Claude Code marks a long context window in the name. */
-  const normalized = (id: string): string => id.trim().replace(/\[1m\]$/i, "").toLowerCase();
-  const bareId = (ref: string): string => normalized(ref.slice(ref.indexOf("/") + 1));
+  /** Claude Code marks a long context window in the name, which no lookup knows. */
+  const unmarked = (ref: string): string => ref.trim().replace(/\[1m\]$/i, "").trim();
+  const bareId = (ref: string): string => ref.slice(ref.indexOf("/") + 1).toLowerCase();
   const combos = !preservesPhysicalComboProvider(config);
   /** Undefined for a combo or policy, which has no single model, also while none of its targets can be used. */
-  const resolvedId = (ref: string): string | undefined => {
-    const selector = ref.trim();
+  const resolvedId = (selector: string): string | undefined => {
     if (resolvePolicyProfileId(config, selector) !== null || (combos && resolveComboId(config, selector) !== null)) return undefined;
     try {
-      return normalized(previewRouteModel(config, selector).modelId);
+      return unmarked(previewRouteModel(config, selector).modelId).toLowerCase();
     } catch {
-      return bareId(ref);
+      return bareId(selector);
     }
   };
   // A client may name an alias of this proxy, or a model it reaches without the proxy, where that alias means nothing.
   // So a name counts as itself even if a combo or policy here has it as an alias. `combo/` and `policy/` are no model names.
-  const name = reported.trim();
-  const isSelector = parsePolicyModelId(name) !== null || (combos && parseComboModelId(name) !== null);
-  const worker = name === "" || isSelector ? [] : [bareId(name), resolvedId(name)];
+  const name = unmarked(reported);
+  // Claude Code and Claude Desktop know routed models only by names this proxy has generated.
+  const selector = resolveAlias(name) ?? resolveDesktop3pAlias(name) ?? name;
+  const isSelector = parsePolicyModelId(selector) !== null || (combos && parseComboModelId(selector) !== null);
+  // The user may have given a Claude model another destination. As in Messages requests, the exact name comes before the dateless one.
+  const mapped = [name, name.replace(/-\d{8}$/, "")].map(id => config.claudeCode?.modelMap?.[id]).find(target => typeof target === "string" && target !== "");
+  const worker = selector === "" || isSelector ? [] : [bareId(name), bareId(selector), resolvedId(selector), mapped && resolvedId(unmarked(mapped))];
   const isWorker = (ref: string): boolean => {
-    const id = resolvedId(ref);
+    const id = resolvedId(unmarked(ref));
     return id !== undefined && id !== "" && worker.includes(id);
   };
   const model = resolveEffectiveAdvisorModel(settings, { modelId: reported }, isWorker);
