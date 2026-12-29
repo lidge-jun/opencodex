@@ -544,7 +544,7 @@ export function computeCiSliceHashes(allEntries, options = {}) {
     macosShards = 4,
     durationsTsv = "",
     windowsDurationsTsv = "",
-    baseRosterSha = "",
+    baseParentSha = "",
     prHeadSha = "",
     changedFiles = null,
     windowsTestFiles = null,
@@ -565,12 +565,12 @@ export function computeCiSliceHashes(allEntries, options = {}) {
     };
   };
 
-  // 1. static: scans entire repo (privacy:scan, structure:check, typechecks, test-roster, guards).
+  // 1. static: scans entire repo and diffs HEAD^1 (privacy, structure, typechecks, anti-bloat, roster).
   addSlice("static", "static", {
     eventName,
     ciScope: Boolean(ciScope),
     guiChanged: Boolean(guiChanged),
-    baseRosterSha: baseRosterSha || "none",
+    baseParentSha: baseParentSha || "none",
   }, allEntries);
 
   // 2. gates: GUI build, storage-policy, api-usage, release scripts (pins desktop/scripts/*),
@@ -1612,7 +1612,6 @@ async function runPlanCli({ workflow, manifestOut, githubOutput, summaryOut, roo
       requestedSliceIds = requested;
       const durationsPath = resolve(rootDir, "scripts/ci/test-durations.tsv");
       const winDurationsPath = resolve(rootDir, "scripts/ci/test-durations.windows.tsv");
-      const baseRosterSha = baseParentSha ? safeGitRevParse(rootDir, `${baseParentSha}:scripts/arch/test-behavior-roster.txt`) : "";
       const changedFiles = baseParentSha ? safeGitDiffNames(rootDir, baseParentSha, "HEAD") : null;
       slices = computeCiSliceHashes(allEntries, {
         rootDir,
@@ -1628,7 +1627,7 @@ async function runPlanCli({ workflow, manifestOut, githubOutput, summaryOut, roo
         macosShards: counts.macosShards,
         durationsTsv: existsSync(durationsPath) ? readFileSync(durationsPath, "utf8") : "",
         windowsDurationsTsv: existsSync(winDurationsPath) ? readFileSync(winDurationsPath, "utf8") : "",
-        baseRosterSha,
+        baseParentSha,
         prHeadSha: ctx.prHeadSha,
         changedFiles,
       });
