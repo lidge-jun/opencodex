@@ -116,26 +116,29 @@ async function run(replies: Reply[], { hosted = "web_search" as Hosted, stream =
   return { final, messages, sources, deltas, log };
 }
 
+// One case per rule, checked in both loops, live and buffered, streamed and as JSON.
+const variants = [false, true].flatMap(live => [true, false].map(stream => ({ live, stream })));
 const loops = [
-  { hosted: "web_search" as const, live: false },
-  { hosted: "web_search" as const, live: true },
+  ...variants.map(variant => ({ hosted: "web_search" as const, ...variant })),
   // The image bridge refuses requests that are not streamed.
-  { hosted: "image_generation" as const, live: false, streams: [true] },
+  { hosted: "image_generation" as const, live: false, stream: true },
 ];
-for (const { hosted, live, streams = [true, false] } of loops) for (const stream of streams) {
-  const name = `${hosted} live=${live} stream=${stream}`;
-  const tool = hosted === "web_search" ? "web_search" : "image_gen";
 
-  test(`${name}: an inline answer follows the marker without another send`, async () => {
+test("an inline answer follows the marker without another send", async () => {
+  for (const { hosted, live, stream } of loops) {
+    bodies = [];
     const { final, messages, deltas } = await run([{ text: `${marker}\n\n${answer}` }], { hosted, live, stream });
-    expect(bodies[0]!.tools.map(entry => entry.name)).toContain(tool);
+    expect(bodies[0]!.tools.map(entry => entry.name)).toContain(hosted === "web_search" ? "web_search" : "image_gen");
     expect(final.status).toBe("completed");
     expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
     if (stream) expect(deltas).toBe(marker + answer);
     expect(bodies).toHaveLength(1);
-  });
+  }
+});
 
-  test(`${name}: a marker on its own asks for the answer once`, async () => {
+test("a marker on its own asks for the answer once", async () => {
+  for (const { hosted, live, stream } of loops) {
+    bodies = [];
     const { final, messages, deltas, log } = await run([{ thinking: "Looked at it.", text: marker }, { text: answer }], { hosted, live, stream });
     expect(final.status).toBe("completed");
     expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
@@ -149,37 +152,47 @@ for (const { hosted, live, streams = [true, false] } of loops) for (const stream
     // The log meters both sends. The client reads the last one, except after the image loop, which reports the whole turn.
     expect(log.usage?.inputTokens).toBe(20);
     expect(final.usage.input_tokens).toBe(hosted === "web_search" ? 10 : 20);
-  });
+  }
+});
 
-  test(`${name}: a marker with a long title asks for the answer too`, async () => {
+test("a marker with a long title asks for the answer too", async () => {
+  for (const { hosted, live, stream } of loops) {
+    bodies = [];
     const long = marker.replace("Checked", "Checked ".repeat(60).trim());
     const { final, messages } = await run([{ text: long }, { text: answer }], { hosted, live, stream });
     expect(final.status).toBe("completed");
     expect(messages).toEqual([["commentary", long], ["final_answer", answer]]);
     expect(bodies).toHaveLength(2);
     expect(bodies[1]!.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ type: "text", text: long }] });
-  });
-
-  for (const [again, text] of [["marker", marker], ["empty reply", ""]] as const) {
-    test(`${name}: a second ${again} fails the turn`, async () => {
-      const { final, log } = await run([{ text: marker }, { text }], { hosted, live, stream });
-      expect(final.status).toBe("failed");
-      expect(final.error.code).toBe("terminal_continuation_failed");
-      expect(bodies).toHaveLength(2);
-      expect(log.usage?.inputTokens).toBe(20);
-    });
   }
+});
 
-  test(`${name}: an upstream failure after the re-ask reports the usage of both sends`, async () => {
+test("a second marker or an empty reply fails the turn", async () => {
+  for (const { hosted, live, stream } of loops) for (const text of [marker, ""]) {
+    bodies = [];
+    const { final, log } = await run([{ text: marker }, { text }], { hosted, live, stream });
+    expect(final.status).toBe("failed");
+    expect(final.error.code).toBe("terminal_continuation_failed");
+    expect(bodies).toHaveLength(2);
+    expect(log.usage?.inputTokens).toBe(20);
+  }
+});
+
+test("an upstream failure after the re-ask reports the usage of both sends", async () => {
+  for (const { hosted, live, stream } of loops) {
+    bodies = [];
     const { final, log } = await run([{ text: marker }, { thinking: "Hm.", stop: "error" }], { hosted, live, stream });
     expect(final.status).toBe("failed");
     expect(final.error.code).not.toBe("terminal_continuation_failed");
     expect(bodies).toHaveLength(2);
     expect(final.usage?.input_tokens).toBe(20);
     expect(log.usage?.inputTokens).toBe(20);
-  });
+  }
+});
 
-  test(`${name}: a tool call, another stop reason or a turn without Browser Use is left alone`, async () => {
+test("a tool call, another stop reason or a turn without Browser Use is left alone", async () => {
+  for (const { hosted, live, stream } of loops) {
+    bodies = [];
     expect((await run([{ text: marker, tool: true }], { hosted, live, stream })).final.output.at(-1)).toMatchObject({ type: "function_call", name: "read_page" });
     expect(bodies).toHaveLength(1);
     bodies = [];
@@ -191,20 +204,24 @@ for (const { hosted, live, streams = [true, false] } of loops) for (const stream
     bodies = [];
     expect((await run([{ text: marker }], { hosted, live, stream, browser: false })).messages).toEqual([["final_answer", marker]]);
     expect(bodies).toHaveLength(1);
-  });
-}
+  }
+});
 
-for (const live of [false, true]) {
-  for (const stream of [true, false]) test(`the sources of a search belong to the answer, not to the marker (live=${live} stream=${stream})`, async () => {
+test("the sources of a search belong to the answer, not to the marker", async () => {
+  for (const { live, stream } of variants) {
     for (const replies of [[{ text: `${marker}\n\n${answer}` }], [{ text: marker }, { text: answer }]]) {
       bodies = [];
       const { messages, sources } = await run([{ search: "price" }, ...replies], { live, stream });
       expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
       expect(sources).toEqual([[], ["https://example.invalid/fixture"]]);
     }
-  });
+  }
+});
 
-  test(`gathered search results stay in the history of the re-ask (live=${live})`, async () => {
+test("gathered search results stay in the history of the re-ask", async () => {
+  for (const live of [false, true]) {
+    bodies = [];
+    searches = 0;
     const { final, messages } = await run([{ search: "price" }, { text: marker }, { text: answer }], { live });
     expect(final.status).toBe("completed");
     expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
@@ -213,30 +230,38 @@ for (const live of [false, true]) {
     // The third request only extends the second one.
     expect(JSON.stringify(bodies[2]!.messages.slice(0, 4).map(message => message.role)))
       .toBe(JSON.stringify(bodies[1]!.messages.slice(0, 4).map(message => message.role)));
-  });
+  }
+});
 
-  test(`a search after the re-ask does not earn a second one (live=${live})`, async () => {
+test("a search after the re-ask does not earn a second one", async () => {
+  for (const live of [false, true]) {
+    bodies = [];
+    searches = 0;
     const { final } = await run([{ text: marker }, { search: "price" }, { text: marker }], { live });
     expect(final.status).toBe("failed");
     expect(final.error.code).toBe("terminal_continuation_failed");
     expect(searches).toBe(1);
     expect(bodies).toHaveLength(3);
-  });
+  }
+});
 
-  test(`the re-ask still works once the search allowance is used up (live=${live})`, async () => {
+test("the re-ask still works once the search allowance is used up", async () => {
+  for (const live of [false, true]) {
+    bodies = [];
+    searches = 0;
     const { final, messages } = await run([{ search: "price" }, { text: marker }, { text: answer }], { live, maxSearches: 1 });
     expect(final.status).toBe("completed");
     expect(messages).toEqual([["commentary", marker], ["final_answer", answer]]);
     const text = JSON.stringify(bodies[2]!.messages);
     expect(text.split("using the web search results already gathered above").length - 1).toBe(1);
     expect(text.indexOf("using the web search results already gathered above")).toBeLessThan(text.indexOf("browser completion marker"));
-  });
-}
+  }
+});
 
 // Only Anthropic's own endpoint sends progress updates. Elsewhere the same blocks are ordinary thinking.
 for (const [kind, baseUrl] of [["a progress update", "https://api.anthropic.com"], ["thinking", "https://example.test"]] as const) {
-  for (const live of [false, true]) for (const stream of [true, false]) {
-    test(`${kind} before or inside the marker leaves the sources to the answer (live=${live} stream=${stream})`, async () => {
+  test(`${kind} before or inside the marker leaves the sources to the answer`, async () => {
+    for (const { live, stream } of variants) {
       for (const [lead, thinkingAt] of [["\n\n", 2], ["", 9]] as const) {
         bodies = [];
         const { messages, sources } = await run([{ search: "price" }, { text: `${lead}${marker}\n\n${answer}`, thinkingAt }], { live, stream, baseUrl });
@@ -258,8 +283,8 @@ for (const [kind, baseUrl] of [["a progress update", "https://api.anthropic.com"
         const { final } = await run(replies, { live, stream, baseUrl });
         expect(JSON.stringify(final.output)).toContain(kind === "a progress update" ? progress : '"type":"reasoning"');
       }
-    });
-  }
+    }
+  });
 }
 
 test("a buffered JSON response keeps the sources for the message after the marker only", () => {
