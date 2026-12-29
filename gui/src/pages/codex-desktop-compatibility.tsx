@@ -153,7 +153,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   return <section className="panel acc-desktop relative flex flex-col gap-4">
     {/* Header: what this is, in plain words; the refresh sits in the corner (and stays a direct
         child of the panel, which is how the session-change tests reach it). */}
-    <div className="acc-desktop__intro flex flex-col gap-1 pr-36">
+    <div className="acc-desktop__intro flex flex-col gap-1 sm:pr-36">
       <h2>{t("desktopCompat.title")}</h2>
       <p className="muted text-body">{t("desktopCompat.description")}</p>
       <p className="muted text-control">{t("desktopCompat.localOnly")}</p>
@@ -207,7 +207,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       })}</p>}
     </>}
     {actions.length > 0 && <div className="acc-desktop__actions flex flex-wrap gap-2">
-      {actions.map(action => <button key={action.action} type="button" className={`btn btn-sm ${action.action === "setup" ? "btn-primary" : "btn-ghost"}`} disabled={busy || !fresh || !authorized}
+      {actions.map(action => <button key={action.action} type="button" className={`btn btn-sm ${action.action === "setup" ? "btn-primary" : action.action === "remove-trust" || action.action === "stop" ? "btn-danger" : "btn-ghost"}`} disabled={busy || !fresh || !authorized}
         onClick={() => {
           if (confirmed.includes(action.action)) { setChoice(action); setAcknowledged(false); setDone(false); }
           else void execute(action);
@@ -221,9 +221,9 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       {choice.action === "apply" && <p className="muted text-control">{t("desktopCompat.cacheRefreshHint")}</p>}
       {choice.target !== "runtime" && choice.fingerprint && <code style={{ overflowWrap: "anywhere" }}>{choice.fingerprint}</code>}
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
-      <div className="row" style={{ gap: "var(--space-2)" }}>
-        <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || !fresh || !authorized} onClick={() => void execute(choice)}>{t("desktopCompat.confirm")}</button>
+      <div className="row" style={{ gap: "var(--space-2)", width: "100%", justifyContent: "flex-end", flexWrap: "wrap" }}>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setChoice(null); setAcknowledged(false); }}>{t("common.cancel")}</button>
+        <button type="button" className={`btn ${choice.action === "remove-trust" || choice.action === "stop" ? "btn-danger" : "btn-primary"} btn-sm`} disabled={!acknowledged || !fresh || !authorized} onClick={() => void execute(choice)}>{t("desktopCompat.confirm")}</button>
       </div>
     </fieldset>}
   </section>;
