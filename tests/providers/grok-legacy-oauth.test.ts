@@ -269,7 +269,7 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
       tokenCalls++;
       return jsonResponse({}, 429, { "Retry-After": "50" });
     }) as typeof globalThis.fetch;
-    const sleep = () => { setTimeout(() => limit.abort(new DOMException("timed out", "TimeoutError")), 1); return new Promise<void>(() => {}); };
+    const sleep = () => { queueMicrotask(() => limit.abort(new DOMException("timed out", "TimeoutError"))); return new Promise<void>(() => {}); };
     await expect(refreshGrokLegacyOAuthToken("throttled", { fetch: throttled, signal: limit.signal, sleep })).rejects.toMatchObject({ status: 429 });
     expect(tokenCalls).toBe(1);
   });

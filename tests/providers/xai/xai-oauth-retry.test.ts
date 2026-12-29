@@ -43,7 +43,7 @@ describe("xAI refresh time limit",()=>{
  test("a limit that ends the wait after a 429 reports the refusal, because nothing else was sent",async()=>{
   const c=new AbortController();let calls=0;
   globalThis.fetch=(async()=>{calls++;return new Response("",{status:429,headers:{"retry-after":"50"}});}) as typeof fetch;
-  const sent=postXaiToken("https://auth.x.ai/token",body,c.signal,{retryAmbiguous:false,sleep:()=>{setTimeout(()=>c.abort(new DOMException("timed out","TimeoutError")),1);return new Promise<void>(()=>{});}});
+  const sent=postXaiToken("https://auth.x.ai/token",body,c.signal,{retryAmbiguous:false,sleep:()=>{queueMicrotask(()=>c.abort(new DOMException("timed out","TimeoutError")));return new Promise<void>(()=>{});}});
   await expect(sent).rejects.toMatchObject({status:429});expect(calls).toBe(1);
  });
  test("a limit that ends the request after the wait stays an unknown outcome",async()=>{

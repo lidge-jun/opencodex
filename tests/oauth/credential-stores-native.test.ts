@@ -14,6 +14,7 @@ import { createCredentialRecord, readCredentialRecord } from "../../src/oauth/cr
 import { CredentialStoreUnreadableError, credentialStores, recoverStoredCredentials, withCredentialStores, withNativeStores } from "../../src/oauth/credential-stores";
 import { getAccountSet, getAuthStorePath, saveCredential } from "../../src/oauth/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { waitUntil } from "../helpers/team-token-lifecycle";
 
 const ENV = ["HOME", "USERPROFILE", "OPENCODEX_HOME", "CODEX_HOME"] as const;
 const saved = new Map<string, string | undefined>();
@@ -203,7 +204,7 @@ describe("a file that is damaged for a while", () => {
     expect(await recoverCredentialRecords(credentialStores())).toMatchObject({ held: 1, settled: 0 });
     expect(readCredentialRecord(row.grant)).toMatchObject({ kind: "record", record: { state: "rotated", next: { refresh: "rt-b", unverified: true } } });
   });
-  test("locks taken while the list of used tokens cannot be read are given back once it can", async () => {
+  test("locks taken while the list of used tokens cannot be read do not stay, nor does the pause that replaces them", async () => {
     await seed("kimi");
     const issuer = credentialProviderPolicy("kimi").issuer, rows = credentialStores().rows(issuer), list = credentialRetiredListPath();
     const lock = () => credentialStores().lockLegacy!(issuer, rows, rows[0]!.grant, { waitMs: 0 });
@@ -213,9 +214,9 @@ describe("a file that is damaged for a while", () => {
       writeFileSync(list, "not a database, ".repeat(64));
       await expect(lock()).rejects.toThrow("used refresh tokens");
       rmSync(list);
-      for (const deadline = Date.now() + 5_000; locks().length > 0 && Date.now() < deadline;) await Bun.sleep(25);
-      expect(locks()).toEqual([]);
+      await waitUntil(() => locks().length === 0);
       await (await lock()).release();
+      expect(credentialStores().rows(issuer)[0]!.pausedForOlder).toBeFalsy();
     } finally { setCredentialWaitsForTests(null); }
   });
 });
