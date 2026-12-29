@@ -1,33 +1,28 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Home from "../src/pages/Home";
 
-const names = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let saved: Record<string, PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 
 beforeEach(() => {
-  saved = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  win = new Window({ url: "http://localhost/" });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const name of names.filter(value => value !== "fetch")) {
-    Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(win, name) });
-  }
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"] });
   clearClientResourceStoresForTests();
 });
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const name of names) {
-    if (saved[name]) Object.defineProperty(globalThis, name, saved[name]!);
-    else Reflect.deleteProperty(globalThis, name);
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -11,9 +12,7 @@ import Startup from "../src/pages/Startup";
 
 const DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) OpenCodexDesktop/2.100.6";
 const BROWSER_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0 Safari/537.36";
-const GLOBALS = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-
-let saved: Record<(typeof GLOBALS)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness | null = null;
 let win: Window;
 let root: Root | undefined;
 
@@ -84,18 +83,20 @@ const PROFILE_RANK = {
 };
 
 function installWindow(userAgent = BROWSER_UA) {
-  win = new Window({ url: "http://localhost/#home", settings: { navigator: { userAgent } } });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const name of GLOBALS.filter(key => key !== "fetch")) {
-    Object.defineProperty(globalThis, name, {
-      configurable: true,
-      value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(win, name),
-    });
-  }
+  const prevFetch = dom ? globalThis.fetch : undefined;
+  dom?.restore();
+  dom = installDom({
+    url: "http://localhost/#home",
+    windowOptions: { settings: { navigator: { userAgent } } },
+    lang: "en",
+    windowGlobals: ["sessionStorage"],
+    saveGlobals: ["fetch"],
+    ...(prevFetch ? { fetch: prevFetch } : {}),
+  });
+  win = dom.window;
 }
 
 beforeEach(() => {
-  saved = Object.fromEntries(GLOBALS.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
   installWindow(BROWSER_UA);
   clearClientResourceStoresForTests();
 });
@@ -103,11 +104,8 @@ beforeEach(() => {
 afterEach(async () => {
   await unmount();
   clearClientResourceStoresForTests();
-  win.close();
-  for (const name of GLOBALS) {
-    if (saved[name]) Object.defineProperty(globalThis, name, saved[name]!);
-    else Reflect.deleteProperty(globalThis, name);
-  }
+  await dom?.teardown();
+  dom = null;
 });
 
 async function unmount() {

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { formatAccountPriority } from "../src/account-priority";
@@ -13,13 +14,10 @@ import { acceptActionDialog, actionDialogOpen } from "./helpers/action-dialog";
  * Stale toastError must not paint a successful redeem as notice-err (PR #475).
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement",
-  "IS_REACT_ACT_ENVIRONMENT", "confirm", "alert", "prompt"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 /** Platform dialogs reached, which must stay empty: the app's webview draws none of them. */
 let touched: string[];
 
@@ -120,77 +118,56 @@ beforeEach(() => {
   availableResetTitle = "Full reset (Weekly + 5 hr)";
   consumedResetTitle = undefined;
   resetConsumeBody = undefined;
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  originalFetch = globalThis.fetch;
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   touched = [];
   for (const name of ["confirm", "alert", "prompt"] as const) {
     const trap = () => { touched.push(name); throw new Error(`${name}() must not be reached`); };
-    Object.defineProperty(globalThis, name, { configurable: true, value: trap });
+    dom.setGlobal(name, trap);
     Object.defineProperty(win, name, { configurable: true, value: trap });
   }
-
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/codex-auth/reset-credits" && url.searchParams.get("confirmAccount") === "1") {
-        return Response.json({ accountReceipt: account.upstreamAccountKey, available_count: 2, credits: [
-          { granted_at: "2026-01-01T00:00:00Z", expires_at: null, title: "Redeemed reset fixture", status: "redeemed" },
-          { granted_at: "2026-01-02T00:00:00Z", expires_at: "2030-01-02T02:00:00Z", title: availableResetTitle, status: "available" },
-        ] });
-      }
-      if (url.pathname === "/api/codex-auth/reset-credits/consume-confirmed" && (init?.method ?? "GET") === "POST") {
-        resetConsumeCalls++;
-        consumedResetTitle = availableResetTitle;
-        resetConsumeBody = JSON.parse(String(init?.body));
-        return Response.json({ code: "reset", remaining: 1 });
-      }
-      if (url.pathname === "/api/codex-auth/accounts" && legacyApiPayload !== null) {
-        return Response.json(legacyApiPayload);
-      }
-      if (url.pathname === "/api/codex-auth/active") {
-        return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
-      }
-      if (url.pathname === "/api/codex-auth/accounts/priority") {
-        const body = JSON.parse(String(init?.body ?? "{}")) as { id?: string; priority?: number | null };
-        priorityWrites.push({ id: body.id ?? "", priority: body.priority ?? null });
-        return Response.json({ priority: 2 });
-      }
-      if (url.pathname.startsWith("/api/codex-auth/")) {
-        return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
-      }
-      if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
-      return Response.json({});
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/codex-auth/reset-credits" && url.searchParams.get("confirmAccount") === "1") {
+          return Response.json({ accountReceipt: account.upstreamAccountKey, available_count: 2, credits: [
+            { granted_at: "2026-01-01T00:00:00Z", expires_at: null, title: "Redeemed reset fixture", status: "redeemed" },
+            { granted_at: "2026-01-02T00:00:00Z", expires_at: "2030-01-02T02:00:00Z", title: availableResetTitle, status: "available" },
+          ] });
+        }
+        if (url.pathname === "/api/codex-auth/reset-credits/consume-confirmed" && (init?.method ?? "GET") === "POST") {
+          resetConsumeCalls++;
+          consumedResetTitle = availableResetTitle;
+          resetConsumeBody = JSON.parse(String(init?.body));
+          return Response.json({ code: "reset", remaining: 1 });
+        }
+        if (url.pathname === "/api/codex-auth/accounts" && legacyApiPayload !== null) {
+          return Response.json(legacyApiPayload);
+        }
+        if (url.pathname === "/api/codex-auth/active") {
+          return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
+        }
+        if (url.pathname === "/api/codex-auth/accounts/priority") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { id?: string; priority?: number | null };
+          priorityWrites.push({ id: body.id ?? "", priority: body.priority ?? null });
+          return Response.json({ priority: 2 });
+        }
+        if (url.pathname.startsWith("/api/codex-auth/")) {
+          return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
+        }
+        if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    await dom.teardown();
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 async function mountPool(controller?: CodexAccountPoolController, apiBase = "") {

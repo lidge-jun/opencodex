@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { ColumnsMenu } from "../src/components/v2-logs/columns-menu";
@@ -7,17 +8,12 @@ import { ColumnsMenu } from "../src/components/v2-logs/columns-menu";
 type Key = "effort" | "cost";
 
 async function withMenu(exercise: (ui: { container: HTMLElement; win: Window; visible: () => Record<Key, boolean> }) => Promise<void>) {
-  const win = new Window({ url: "http://localhost/#logs" });
-  const values = { document: win.document, window: win, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true };
-  const previous = Object.fromEntries(Object.keys(values).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const dom = installDom({ url: "http://localhost/#logs", omit: ["localStorage"], createHost: true });
+  const win = dom.window;
   let root: Root | undefined;
   let current: Record<Key, boolean> = { effort: true, cost: true };
   try {
-    for (const [key, value] of Object.entries(values)) {
-      Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-    }
-    const container = document.createElement("div");
-    document.body.append(container);
+    const container = dom.host;
     function Harness() {
       const [visible, setVisible] = useState(current);
       useEffect(() => { current = visible; }, [visible]);
@@ -36,15 +32,7 @@ async function withMenu(exercise: (ui: { container: HTMLElement; win: Window; vi
     await act(async () => { root!.render(<Harness />); });
     await exercise({ container, win, visible: () => current });
   } finally {
-    try {
-      if (root) await act(async () => { root!.unmount(); });
-    } finally {
-      win.close();
-      for (const [key, descriptor] of Object.entries(previous)) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
-    }
+    await dom.teardown(root);
   }
 }
 

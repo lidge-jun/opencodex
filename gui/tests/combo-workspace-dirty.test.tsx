@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import { flushSync } from "react-dom";
 import type { Root } from "react-dom/client";
@@ -11,8 +12,7 @@ import { applySavedTargetOrder, mergeComboDraft } from "../src/components/combo-
 import { LanguageProvider } from "../src/i18n/provider";
 import { chooseOption, selectTrigger } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 const combos: ComboItem[] = [
@@ -41,25 +41,11 @@ const combos: ComboItem[] = [
 ];
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean })
-    .IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
-});
+afterEach(async () => { await dom.teardown(); });
 
 async function flushTimers() {
   await act(async () => {
@@ -84,7 +70,7 @@ test("target speed rules can be created, reloaded, edited, and cleared", async (
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const primary = { provider: "openai", model: "gpt-5", clientKey: "ct-primary" };
   const fallback = { provider: "api", model: "backup", clientKey: "ct-backup" };
   const initialDraft = { ...combos[0]!, targets: [primary, fallback] };
@@ -159,7 +145,7 @@ test("Strict Mode: edit, revert, and unsaved navigation keep dirty state coheren
   let root!: Root;
 
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <StrictMode>
         <LanguageProvider>
@@ -253,7 +239,7 @@ test("dirty Save disables for exhausted targets and re-enables on quota recovery
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
 
   const now = Date.now();
   const display = { provider: "openai", updatedAt: now,
@@ -332,7 +318,7 @@ test.each(["before reset", "after reset"] as const)("cleared paid-call settings 
       />
     </LanguageProvider>,
   );
-  await act(async () => { root = createRoot(container); render([loaded]); });
+  await act(async () => { root = dom.trackRoot(createRoot(container)); render([loaded]); });
   await flushTimers();
   await act(async () => { railButton(container, "combo/window").click(); });
   await flushTimers();
@@ -365,7 +351,7 @@ test("a switch turned on right after a combo opens survives the editor's first r
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <ComboWorkspace
@@ -419,7 +405,7 @@ test("the route preview asks again when a provider's configuration changes", asy
   const settle = () => act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 20)); });
   let root!: Root;
   try {
-    await act(async () => { root = createRoot(container); render(true); });
+    await act(async () => { root = dom.trackRoot(createRoot(container)); render(true); });
     await settle();
     expect(container.querySelector(".cwi-preview")?.textContent).toContain("Provider unavailable");
     enabled = true;
@@ -446,7 +432,7 @@ test("the route preview refreshes when the redirect configuration changes", asyn
     return Response.json({ routes: { "backup/m": { provider: "backup", model: destination, requiresConsent: false } } });
   }) as typeof fetch;
   const draft: ComboItem = { ...combos[0]!, targets: [{ provider: "backup", model: "m", clientKey: "ct-backup" }] };
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const render = (routingRevision: string) => root.render(<LanguageProvider>
     <ComboRoutingEditor apiBase="http://api.test" draft={draft} providers={[{ name: "backup" }]}
       models={[]} capabilityModels={[]} providerQuotaStates={{}} disabled={false} onChange={() => {}} routingRevision={routingRevision} />
@@ -490,7 +476,7 @@ test("the route preview says when it shows configured targets because routes are
   const note = () => container.querySelector(".cwi-preview-note")?.textContent;
   let root!: Root;
   try {
-    await act(async () => { root = createRoot(container); render("http://offline.test"); });
+    await act(async () => { root = dom.trackRoot(createRoot(container)); render("http://offline.test"); });
     await settle();
     expect(note()).toContain("Routes have not been checked");
     await act(async () => { failPending(new TypeError("offline")); });
@@ -542,7 +528,7 @@ test("a refreshed editor never restores paid-call settings the CLI cleared", asy
   );
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     render([loaded]);
   });
   await flushTimers();
@@ -569,7 +555,7 @@ test("remote changes merge untouched fields and retain conflicting draft edits",
   const container = document.createElement("div");
   document.body.append(container);
   const loaded = { ...combos[0]!, displayName: "original", allowMeteredTargets: true };
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const render = (item: ComboItem) => root.render(<LanguageProvider><ComboWorkspace
     combos={[item, combos[1]!]} providerQuotaStates={{ openai: "available" }}
     providers={[{ name: "openai" }]} models={[{ provider: "openai", id: "gpt-5" }]}
@@ -664,7 +650,7 @@ test("order conflict blocks save and saved values resolve the target order", asy
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const [a, b, c] = ["a", "b", "c"].map(model => ({ provider: "openai", model, clientKey: model }));
   const loaded = { ...combos[0]!, targets: [a!, b!, c!] };
   const render = (item: ComboItem) => root.render(<LanguageProvider><ComboWorkspace
@@ -720,7 +706,7 @@ test("using the saved order after a conflict keeps a local target edit", async (
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const [a, b, c] = ["a", "b", "c"].map(model => ({ provider: "openai", model, clientKey: model }));
   const loaded = { ...combos[0]!, targets: [a!, b!, c!] };
   const render = (item: ComboItem) => root.render(<LanguageProvider><ComboWorkspace
@@ -755,7 +741,7 @@ test("save adopts the server combo when refresh does not arrive", async () => {
   const container = document.createElement("div");
   document.body.append(container);
   const loaded = { ...combos[0]!, allowMeteredTargets: true };
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   try {
     await act(async () => { root.render(<LanguageProvider><ComboWorkspace
       combos={[loaded]} providerQuotaStates={{ openai: "available" }} providers={[{ name: "openai" }]}
@@ -782,7 +768,7 @@ test("advanced combo controls validate the draft, save all policies and clear st
   const { createRoot } = await import("react-dom/client");
   const container = document.createElement("div");
   document.body.append(container);
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   const providers = [{ name: "openai" }];
   const models = [{ provider: "openai", id: "gpt-5" }];
   const writes: ReturnType<typeof toPutBody>[] = [];

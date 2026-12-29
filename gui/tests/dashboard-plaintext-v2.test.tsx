@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -11,11 +11,11 @@ import { DashboardMultiAgentControl } from "../src/pages/dashboard-overview-head
 const signal = () => new AbortController().signal;
 
 test("the redesigned dashboard switch offers plaintext only with capability and preserves saving state", async () => {
-  const { win, restore } = setupDashboardDom(globalThis.fetch);
+  const { dom, win, restore } = setupDashboardDom(globalThis.fetch);
   const { createRoot } = await import("react-dom/client");
   const host = win.document.createElement("div");
   win.document.body.append(host);
-  const root = createRoot(host);
+  const root = dom.trackRoot(createRoot(host));
   const selections: string[] = [];
   const render = async (supported: boolean, busy = false, mode: "default" | "v2-plaintext" = "default") => {
     await act(async () => root.render(<LanguageProvider>
@@ -42,8 +42,7 @@ test("the redesigned dashboard switch offers plaintext only with capability and 
     await render(false);
     expect(host.querySelectorAll('[role="radio"]').length).toBe(3);
   } finally {
-    await act(async () => root.unmount());
-    restore();
+    await restore();
   }
 });
 
@@ -93,30 +92,21 @@ test("a stored 'v2-plaintext' keeps the fourth option offered on a supporting ru
 
 type Json = Record<string, unknown>;
 
-const DASH_GLOBAL_KEYS = ["window", "document", "navigator", "sessionStorage", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-
 /** Happy-dom dashboard harness; same shape as dashboard-resource-deadline.test.tsx. */
 function setupDashboardDom(fetchImpl: typeof fetch) {
-  const previous = new Map(DASH_GLOBAL_KEYS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  const win = new Window({ url: "http://localhost/" });
-  for (const [key, value] of Object.entries({
-    window: win, document: win.document, navigator: win.navigator,
-    sessionStorage: win.sessionStorage, localStorage: win.localStorage,
-    fetch: fetchImpl, IS_REACT_ACT_ENVIRONMENT: true,
-  })) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  const dom = installDom({ windowGlobals: ["sessionStorage"], fetch: fetchImpl });
   clearClientResourceStoresForTests();
-  const restore = () => {
-    clearClientResourceStoresForTests();
-    win.close();
-    for (const key of DASH_GLOBAL_KEYS) {
-      const descriptor = previous.get(key);
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+  return {
+    dom,
+    win: dom.window,
+    restore: async () => {
+      try {
+        await dom.teardown();
+      } finally {
+        clearClientResourceStoresForTests();
+      }
+    },
   };
-  return { win, restore };
 }
 
 async function waitFor(predicate: () => boolean) {
@@ -127,16 +117,16 @@ async function waitFor(predicate: () => boolean) {
   }
 }
 
-async function mountDashboard(win: Window, apiBase: string) {
+async function mountDashboard(dom: DomHarness, apiBase: string) {
   let data: ReturnType<typeof useDashboardData> | undefined;
   function Probe() {
     data = useDashboardData(apiBase);
     return null;
   }
   const { createRoot } = await import("react-dom/client");
-  const host = win.document.createElement("div");
-  win.document.body.append(host);
-  const root = createRoot(host);
+  const host = dom.window.document.createElement("div");
+  dom.window.document.body.append(host);
+  const root = dom.trackRoot(createRoot(host));
   await act(async () => { root.render(<LanguageProvider><Probe /></LanguageProvider>); });
   const unmount = async () => {
     await act(async () => { root.unmount(); });
@@ -176,9 +166,9 @@ const VALID_RECEIPT = {
 
 test("selecting 'v2-plaintext' stages the consent and dismissing writes nothing", async () => {
   const { fetchImpl, puts } = dashboardFetch({ v2Get: async () => Response.json(SUPPORTING_V2) });
-  const { win, restore } = setupDashboardDom(fetchImpl);
+  const { dom, restore } = setupDashboardDom(fetchImpl);
   try {
-    const dash = await mountDashboard(win, "/d");
+    const dash = await mountDashboard(dom, "/d");
     await waitFor(() => dash.data().maMode === "default");
     await act(async () => { await dash.data().switchMaMode("v2-plaintext"); });
     expect(dash.data().pendingMaMode).toBe("v2-plaintext");
@@ -190,7 +180,7 @@ test("selecting 'v2-plaintext' stages the consent and dismissing writes nothing"
     expect(dash.data().maMode).toBe("default");
     await dash.unmount();
   } finally {
-    restore();
+    await restore();
   }
 });
 
@@ -199,9 +189,9 @@ test("confirming 'v2-plaintext' sends one PUT with the acknowledgement and appli
     v2Get: async () => Response.json(SUPPORTING_V2),
     onPut: () => Response.json(VALID_RECEIPT),
   });
-  const { win, restore } = setupDashboardDom(fetchImpl);
+  const { dom, win, restore } = setupDashboardDom(fetchImpl);
   try {
-    const dash = await mountDashboard(win, "/d");
+    const dash = await mountDashboard(dom, "/d");
     await waitFor(() => dash.data().maMode === "default");
     await act(async () => { await dash.data().switchMaMode("v2-plaintext"); });
     await act(async () => { await dash.data().keepMaMode(); });
@@ -213,7 +203,7 @@ test("confirming 'v2-plaintext' sends one PUT with the acknowledgement and appli
     expect(win.sessionStorage.getItem("ocx.dash.maMode.v1:/d")).toBe('"v2-plaintext"');
     await dash.unmount();
   } finally {
-    restore();
+    await restore();
   }
 });
 
@@ -229,9 +219,9 @@ test("a 200 receipt that does not confirm the mode keeps the old selection and s
     v2Get: async () => Response.json(SUPPORTING_V2),
     onPut: () => Response.json(receipts[Math.min(receiptIndex++, receipts.length - 1)]),
   });
-  const { win, restore } = setupDashboardDom(fetchImpl);
+  const { dom, win, restore } = setupDashboardDom(fetchImpl);
   try {
-    const dash = await mountDashboard(win, "/d");
+    const dash = await mountDashboard(dom, "/d");
     await waitFor(() => dash.data().maMode === "default");
     for (let attempt = 0; attempt < receipts.length; attempt++) {
       await act(async () => { await dash.data().switchMaMode("v2-plaintext"); });
@@ -244,16 +234,16 @@ test("a 200 receipt that does not confirm the mode keeps the old selection and s
     expect(puts).toHaveLength(2);
     await dash.unmount();
   } finally {
-    restore();
+    await restore();
   }
 });
 
 test("a cached 'v2-plaintext' cannot offer the write on a runtime that stopped supporting it", async () => {
   let v2Fixture: Json = { multiAgentMode: "v2-plaintext", supportsPlaintextV2Mode: true, plaintextAgentMessagesEnabled: true };
   const { fetchImpl } = dashboardFetch({ v2Get: async () => Response.json(v2Fixture) });
-  const { win, restore } = setupDashboardDom(fetchImpl);
+  const { dom, restore } = setupDashboardDom(fetchImpl);
   try {
-    const first = await mountDashboard(win, "/d");
+    const first = await mountDashboard(dom, "/d");
     await waitFor(() => first.data().maMode === "v2-plaintext" && first.data().maSupportsPlaintextV2);
     await first.unmount();
     // The session cache now holds 'v2-plaintext'; the endpoint answers like an older
@@ -265,7 +255,7 @@ test("a cached 'v2-plaintext' cannot offer the write on a runtime that stopped s
     const gated = dashboardFetch({ v2Get: () => held.then(() => Response.json(v2Fixture)) });
     Object.defineProperty(globalThis, "fetch", { configurable: true, value: gated.fetchImpl });
     clearClientResourceStoresForTests();
-    const second = await mountDashboard(win, "/d");
+    const second = await mountDashboard(dom, "/d");
     // Cached mode still renders, but it is not a support proof for this apiBase.
     expect(second.data().maMode).toBe("v2-plaintext");
     expect(second.data().maSupportsPlaintextV2).toBe(false);
@@ -275,6 +265,6 @@ test("a cached 'v2-plaintext' cannot offer the write on a runtime that stopped s
     expect(second.data().maSupportsPlaintextV2).toBe(false);
     await second.unmount();
   } finally {
-    restore();
+    await restore();
   }
 });

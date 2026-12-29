@@ -1,12 +1,12 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import WorkflowBudgetPanel from "../src/components/WorkflowBudgetPanel";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const defaults = { maxConcurrentChildren: 8, maxPhysicalSends: 256, maxDistinctChildren: 64 };
 const bounds = {
   maxConcurrentChildren: { min: 2, max: 64 },
@@ -15,7 +15,7 @@ const bounds = {
 };
 const PARALLEL = "Parallel turns";
 const SENDS = "Model requests per window";
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -28,34 +28,28 @@ let urls: string[];
 const payload = () => ({ ...setting, interactiveReserve: 1, windowMs: 600_000, defaults, bounds });
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  win.localStorage.setItem("ocx-lang", "en");
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"] });
+  win = dom.window;
   setting = { ...defaults };
-  failLoad = false; failSave = false; writes = []; urls = [];
-  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (input: unknown, init?: RequestInit) => {
-    urls.push(String(input));
-    if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body)) as Record<string, number> | null;
-      writes.push(body);
-      if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
-      setting = body === null ? { ...defaults } : { ...setting, ...body };
-    } else if (failLoad) return Response.json({ error: "unavailable" }, { status: 503 });
-    return Response.json(payload());
-  } });
+  failLoad = false;
+  failSave = false;
+  writes = [];
+  urls = [];
+  dom.setFetch((async (input: unknown, init?: RequestInit) => {
+      urls.push(String(input));
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as Record<string, number> | null;
+        writes.push(body);
+        if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
+        setting = body === null ? { ...defaults } : { ...setting, ...body };
+      } else if (failLoad) return Response.json({ error: "unavailable" }, { status: 503 });
+      return Response.json(payload());
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined; win.close();
-  for (const key of globals) {
-    if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
+  await dom.teardown(root);
+  root = undefined;
 });
 
 async function flush() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import QuotaSummaryBar, { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
@@ -8,27 +9,17 @@ import { I18nContext, type TFn, type TKey } from "../src/i18n/shared";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary } from "../src/quota-summary";
 
-const globals = ["document", "window", "navigator", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#dashboard" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    requestAnimationFrame: { configurable: true, value: (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0) },
-    cancelAnimationFrame: { configurable: true, value: (id: number) => clearTimeout(id) },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#dashboard", omit: ["localStorage"], saveGlobals: ["requestAnimationFrame", "cancelAnimationFrame"] });
+  testWindow = dom.window;
+  dom.setGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(0), 0));
+  dom.setGlobal("cancelAnimationFrame", (id: number) => clearTimeout(id));
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-});
+afterEach(async () => { await dom.teardown(); });
 
 const now = Date.now();
 const t = ((key: string) => key) as unknown as TFn;
@@ -44,7 +35,7 @@ async function mount(renderRows = rows, renderT: TFn = t, renderNow?: number) {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<QuotaSummaryChips rows={renderRows} t={renderT} locale="en" now={renderNow} />);
   });
   const list = container.querySelector("ul")!;
@@ -95,7 +86,7 @@ test("Mistral quota chip shows budget amounts and plan in its actual popover", a
   const container = document.createElement("div");
   document.body.append(container);
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   await act(async () => { root.render(<QuotaSummaryChips rows={buildQuotaSummary(reports, name => name)} t={t} locale="en" />); });
   const chip = container.querySelector("a.quota-summary-chip")!;
   await act(async () => { chip.dispatchEvent(new testWindow.PointerEvent("pointerover", { bubbles: true, pointerType: "mouse" }) as never); });
@@ -451,7 +442,7 @@ test("mounted QuotaSummaryBar recomputes headline and severity back to weekly 45
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
           <QuotaSummaryBar apiBase="http://localhost:19382-reset" />
@@ -595,7 +586,7 @@ test("mounted QuotaSummaryBar recomputes a 95% multi-family Antigravity window b
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <I18nContext.Provider value={{ locale: "en", setLocale: () => {}, t: enT }}>
           <QuotaSummaryBar apiBase="http://localhost:19383-agy-reset" />

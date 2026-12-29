@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -7,10 +8,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import Debug from "../src/pages/Debug";
 import type { DebugSettings } from "../src/pages/debug-shared";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
-/** Survives afterEach restore so a late React 19 dispatchSetState can read window.event. */
-const WINDOW_EVENT_STUB: { event: undefined } = { event: undefined };
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -66,53 +64,23 @@ function installLayoutStubs(win: Window): void {
 }
 
 beforeEach(() => {
-  // Prior Debug tests share `debug-settings:http://localhost`; a warm module cache skips
-  // the cold-start GET and leaves pollCount at 0 (seen on Windows CI after mutation-busy).
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#debug" });
-  // React 19 resolveUpdatePriority reads window.event; happy-dom omits the IE legacy field.
+  dom = installDom({ url: "http://localhost/#debug", saveGlobals: ["ResizeObserver"] });
+  testWindow = dom.window;
   Object.defineProperty(testWindow, "event", { configurable: true, writable: true, value: undefined });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   installLayoutStubs(testWindow);
 });
 
 afterEach(async () => {
   globalThis.fetch = originalFetch;
-  // Drain deferred React 19 work before restoring globals (same pattern as rail-hover).
   await act(async () => {
     for (let i = 0; i < 5; i++) {
       await new Promise<void>(resolve => setTimeout(resolve, 0));
       await Promise.resolve();
     }
   });
-  testWindow.close();
   clearClientResourceStoresForTests();
-  for (const key of globals) {
-    let value = previousGlobals[key];
-    if (key === "window") {
-      if (value == null || typeof value !== "object") {
-        value = WINDOW_EVENT_STUB;
-      } else if (!Object.prototype.hasOwnProperty.call(value, "event")) {
-        try {
-          Object.defineProperty(value, "event", {
-            configurable: true,
-            writable: true,
-            value: undefined,
-          });
-        } catch {
-          value = WINDOW_EVENT_STUB;
-        }
-      }
-    }
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  await dom.teardown();
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs = 1500): Promise<void> {
@@ -162,7 +130,7 @@ test("the PUT response is installed before controls re-enable", async () => {
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <Debug apiBase="http://localhost" />

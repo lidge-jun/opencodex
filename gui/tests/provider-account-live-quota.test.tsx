@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useProviderAccountPools, type Config } from "../src/hooks/useProviderAccountPools";
 import { writeQuotaLiveRefreshPref } from "../src/quota-live-refresh-pref";
 
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null;
 let pools: ReturnType<typeof useProviderAccountPools>;
@@ -67,33 +67,23 @@ function setVisibility(state: "visible" | "hidden") {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  win = dom.window;
   intervals = new Map();
   let nextId = 0;
   win.setInterval = ((run: () => void, delay: number) => { intervals.set(++nextId, { run, delay }); return nextId; }) as typeof win.setInterval;
   win.clearInterval = ((id: number) => { intervals.delete(id); }) as typeof win.clearInterval;
   requests = [];
   respond = async url => roster(url.includes("quota=1") ? before : undefined);
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: (input: RequestInfo | URL) => {
-    requests.push(String(input));
-    return respond(String(input));
-  } });
+  dom.setFetch(((input: RequestInfo | URL) => {
+      requests.push(String(input));
+      return respond(String(input));
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
 });
 
 test("a live tick re-reads the selected provider's account quota without forcing it or showing a load", async () => {

@@ -1,16 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { SectionTabs } from "../src/components/section-tabs";
 import { sectionAnchorId } from "../src/section-anchors";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let testWindow: Window;
+let dom: DomHarness;
 
 const observers: Array<{ callback: IntersectionObserverCallback; nodes: Element[]; rootMargin?: string }> = [];
-const OriginalIntersectionObserver = globalThis.IntersectionObserver;
 
 function emitIntersecting(id: string) {
   for (const record of observers) {
@@ -25,16 +22,8 @@ function emitIntersecting(id: string) {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
   observers.length = 0;
-
   class MockIntersectionObserver implements IntersectionObserver {
     readonly root = null;
     readonly rootMargin = "";
@@ -63,11 +52,7 @@ beforeEach(() => {
       return [];
     }
   }
-
-  Object.defineProperty(globalThis, "IntersectionObserver", {
-    configurable: true,
-    value: MockIntersectionObserver,
-  });
+  dom.setGlobal("IntersectionObserver", MockIntersectionObserver);
 });
 
 test("a mobile shell offset updates the observer without changing default section behavior", async () => {
@@ -77,7 +62,7 @@ test("a mobile shell offset updates the observer without changing default sectio
   window.matchMedia = (() => query) as unknown as typeof window.matchMedia;
   const container = document.createElement("div"); document.body.append(container);
   const { createRoot } = await import("react-dom/client");
-  const root = createRoot(container);
+  const root = dom.trackRoot(createRoot(container));
   try {
     await act(async () => root.render(<><SectionTabs scope="audio" items={[{ id: "dictation", label: "Dictation" }]} ariaLabel="Audio" mobileReadingLine={108} /><div id={sectionAnchorId("audio", "dictation")} /></>));
     expect(observers.at(-1)?.rootMargin).toBe("-108px 0px -60% 0px");
@@ -90,15 +75,8 @@ test("a mobile shell offset updates the observer without changing default sectio
   }
 });
 
-afterEach(() => {
-  Object.defineProperty(globalThis, "IntersectionObserver", {
-    configurable: true,
-    value: OriginalIntersectionObserver,
-  });
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
+afterEach(async () => {
+  await dom.teardown();
 });
 
 function tabButton(container: HTMLElement, label: string): HTMLButtonElement {
@@ -122,7 +100,7 @@ test("clicking Coverage ignores intermediate scroll-spy updates until Coverage i
 
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <>
         <SectionTabs scope="usage" items={items} ariaLabel="Usage sections" />

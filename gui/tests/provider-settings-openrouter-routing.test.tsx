@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { MotionGlobalConfig } from "motion/react";
@@ -81,9 +82,7 @@ describe("OpenRouter routing view model", () => {
 
 // motion's animation loop reads these as bare globals (as in a browser); without them an animation
 // started by one test throws on a later tick and fails whichever test is running then.
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "Element", "SVGElement",
-  "getComputedStyle", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -91,42 +90,41 @@ let requests: string[];
 const originalFetch = globalThis.fetch;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator,
-    localStorage: win.localStorage, HTMLElement: win.HTMLElement, Element: win.Element, SVGElement: win.SVGElement,
-    getComputedStyle: win.getComputedStyle.bind(win), matchMedia: win.matchMedia.bind(win),
-    requestAnimationFrame: win.requestAnimationFrame.bind(win), cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
-    IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
-  // Springs settle instantly here: these tests are about what each interaction commits, and
-  // happy-dom's Web Animations reject a cancelled animation where browsers stay quiet.
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["HTMLElement", "Element", "SVGElement"], saveGlobals: ["getComputedStyle", "matchMedia", "requestAnimationFrame", "cancelAnimationFrame", "fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  dom.setGlobal("getComputedStyle", win.getComputedStyle.bind(win));
+  dom.setGlobal("matchMedia", win.matchMedia.bind(win));
+  dom.setGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
+  dom.setGlobal("cancelAnimationFrame", win.cancelAnimationFrame.bind(win));
   MotionGlobalConfig.skipAnimations = true;
-  // The packaged dashboard talks to its own proxy same-origin (apiBase ""); pin that target so a
-  // target configured by another test file in the same process cannot refuse these requests.
   configureApiTargets(standaloneApiTargets(""));
   requests = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = String(input);
-    requests.push(url);
-    if (url.startsWith("/api/providers/openrouter-endpoints")) return Response.json({ model: MODEL, endpoints: ENDPOINTS });
-    if (url.startsWith("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
-    if (url === "/api/provider-presets") return Response.json({ providers: [] });
-    return Response.json({});
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requests.push(url);
+      if (url.startsWith("/api/providers/openrouter-endpoints")) return Response.json({ model: MODEL, endpoints: ENDPOINTS });
+      if (url.startsWith("/api/provider-request-pacing")) return Response.json({ enabled: false, queued: 0, nextSlotInMs: 0 });
+      if (url === "/api/provider-presets") return Response.json({ providers: [] });
+      return Response.json({});
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  MotionGlobalConfig.skipAnimations = false;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    root = undefined;
+    try {
+      MotionGlobalConfig.skipAnimations = false;
+    } finally {
+      try {
+        globalThis.fetch = originalFetch;
+      } finally {
+        await dom.teardown();
+      }
+    }
+  }
 });
 
 function openrouter(overrides: Partial<WorkspaceItem> = {}): WorkspaceItem {
@@ -282,7 +280,6 @@ test("editing preloads the rule in place; Escape closes it and returns focus", a
   expect(patches).toEqual([{ modelOpenRouterRouting: { [MODEL]: { only: ["sail-research/fp4"] } } }]);
 });
 
-
 test("a rule the panel cannot show without changing it is listed read-only and stays removable", async () => {
   const patches: ProviderUpdatePatch[] = [];
   // Valid config: try Sail first, never leave the allowlist. The panel's modes cannot hold both.
@@ -385,7 +382,6 @@ test("the saved mark on the provider-wide rule expires like a model rule's", asy
   expect(row()?.hasAttribute("data-just-saved")).toBe(false);
 });
 
-
 test("a new rule cannot take the place of a stored one, for a model or for the default", async () => {
   const patches: ProviderUpdatePatch[] = [];
   // The stored model rule is one the panel shows read-only; replacing it would drop its allowlist.
@@ -429,5 +425,4 @@ test("a replaced editor does not receive the endpoint list its predecessor was l
   expect(card.querySelector(".pwi-openrouter-editor h4")?.textContent).toBe("New rule");
   expect(card.querySelector(".pwi-openrouter-table")).toBeNull();
 });
-
 

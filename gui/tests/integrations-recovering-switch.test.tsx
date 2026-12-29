@@ -1,15 +1,15 @@
 /** Codex and Claude Code finish an interrupted or foreign state in the request that switches them, so their switch must work in it. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { loadLocaleCatalog } from "../src/i18n/loader";
 import { LanguageProvider } from "../src/i18n/provider";
 import IntegrationsOverview from "../src/pages/integrations/IntegrationsOverview";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const REASON = "Restoring Codex was interrupted. Run ocx restore to finish it, or connect Codex again.";
-let previous: [string, PropertyDescriptor | undefined][];
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -38,9 +38,9 @@ const status = (clientId: string, unifiedState: string, desiredEnabled: boolean,
 });
 
 beforeEach(() => {
-  previous = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
-  testWindow = new Window({ url: "http://localhost/#integrations" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ url: "http://localhost/#integrations", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   puts = [];
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -57,22 +57,12 @@ beforeEach(() => {
     if (url.includes("/api/client-integrations")) return json({ clients: [] });
     return json({});
   };
-  for (const [key, value] of Object.entries({
-    document: testWindow.document, window: testWindow, navigator: testWindow.navigator, localStorage: testWindow.localStorage,
-    sessionStorage: testWindow.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true, fetch: fetchMock,
-  })) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom.setFetch(fetchMock as typeof fetch);
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  await testWindow.happyDOM.close();
-  for (const [key, descriptor] of previous) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
 });
 
 test("a recovering Codex card says why and its switch connects Codex again", async () => {

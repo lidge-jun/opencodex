@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -7,8 +8,7 @@ import QuotaSummaryBar from "../src/components/quota-summary-bar/QuotaSummaryBar
 import { LanguageProvider } from "../src/i18n/provider";
 import { PassiveKeyLimitCache } from "../../src/providers/quota/passive-key-limits";
 
-const globals = ["document", "window", "navigator", "fetch", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let now: number;
@@ -19,17 +19,10 @@ let restorePolling: () => void;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    requestAnimationFrame: { configurable: true, value: () => 0 },
-    cancelAnimationFrame: { configurable: true, value: () => {} },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch", "requestAnimationFrame", "cancelAnimationFrame"] });
+  testWindow = dom.window;
+  dom.setGlobal("requestAnimationFrame", () => 0);
+  dom.setGlobal("cancelAnimationFrame", () => {});
   now = Date.parse("2026-10-28T00:00:00Z");
   nextTimer = 0;
   timers.clear();
@@ -44,21 +37,31 @@ beforeEach(() => {
   testWindow.clearTimeout = (id: number) => { timers.delete(id); };
   testWindow.setInterval = ((run: () => void, delay: number) => schedule(run, delay, delay)) as typeof testWindow.setInterval;
   testWindow.clearInterval = (id: number) => { timers.delete(id); };
-  // The resource store polls through global timers; the countdown uses window timers.
   const polling = spyOn(globalThis, "setInterval").mockImplementation(testWindow.setInterval as never);
   const clearPolling = spyOn(globalThis, "clearInterval").mockImplementation(testWindow.clearInterval as never);
   restorePolling = () => { polling.mockRestore(); clearPolling.mockRestore(); };
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests();
-  restorePolling();
-  restoreClock();
-  timers.clear();
-  await testWindow.happyDOM.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    root = undefined;
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      try {
+        restorePolling();
+      } finally {
+        try {
+          restoreClock();
+        } finally {
+          timers.clear();
+          await dom.teardown();
+        }
+      }
+    }
+  }
 });
 
 /** Advance scheduled callbacks in order, with React commits between timer turns. */

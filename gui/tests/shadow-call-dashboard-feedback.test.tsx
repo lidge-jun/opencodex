@@ -1,51 +1,35 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { en } from "../src/i18n/en";
 import { LanguageProvider } from "../src/i18n/provider";
 import { useDashboardData } from "../src/pages/use-dashboard-data";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
-let testWindow: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof fetch;
 
 type Dash = ReturnType<typeof useDashboardData>;
 
 beforeEach(() => {
-  originalFetch = globalThis.fetch;
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  host = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(host as never);
+  dom = installDom({ windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-  }
-  root = null;
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    if (root) {
+      const current = root;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

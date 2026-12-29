@@ -1,47 +1,24 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import ApiKeys from "../src/pages/ApiKeys";
 
-const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
-let previousLanguageDescriptor: PropertyDescriptor | undefined;
+let dom: DomHarness;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousLanguageDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  const previous = {
-    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
-    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
-    localStorage: Object.getOwnPropertyDescriptor(globalThis, "localStorage"),
-    actEnv: Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
-  };
-  restoreGlobals = () => {
-    for (const [key, descriptor] of [
-      ["document", previous.document],
-      ["window", previous.window],
-      ["localStorage", previous.localStorage],
-      ["IS_REACT_ACT_ENVIRONMENT", previous.actEnv],
-    ] as const) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-    if (previousLanguageDescriptor) {
-      Object.defineProperty(globalThis.navigator, "language", previousLanguageDescriptor);
-    } else {
-      delete (globalThis.navigator as { language?: string }).language;
-    }
-  };
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  restoreGlobals?.();
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    clearClientResourceStoresForTests();
+  }
 });
 
 const AUTH_MATRIX = [
@@ -73,15 +50,8 @@ const KEYS_OK = {
 };
 
 test("successful key create keeps last-good keys visible when follow-up refresh fails", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   let keysGets = 0;
   globalThis.fetch = (async (input, init) => {
@@ -105,7 +75,7 @@ test("successful key create keeps last-good keys visible when follow-up refresh 
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -148,15 +118,8 @@ test("successful key create keeps last-good keys visible when follow-up refresh 
 });
 
 test("successful key delete keeps last-good keys visible when follow-up refresh fails", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   let keysGets = 0;
   globalThis.fetch = (async (input, init) => {
@@ -180,7 +143,7 @@ test("successful key delete keeps last-good keys visible when follow-up refresh 
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -238,15 +201,8 @@ test("successful key delete keeps last-good keys visible when follow-up refresh 
 });
 
 test("a budget edit starts from the list the server confirmed, not from a refresh still in flight", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   const budget = (id: string, limit: number) => ({
     id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
@@ -289,7 +245,7 @@ test("a budget edit starts from the list the server confirmed, not from a refres
   });
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -324,15 +280,8 @@ test("a budget edit starts from the list the server confirmed, not from a refres
 
 
 test("an older PATCH answer arriving last does not undo a field another section saved since", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   const budget = (id: string, limit: number) => ({
     id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
@@ -381,7 +330,7 @@ test("an older PATCH answer arriving last does not undo a field another section 
   });
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -418,15 +367,8 @@ test("an older PATCH answer arriving last does not undo a field another section 
 
 
 test("a late lifecycle answer leaves the status the merged lifecycle fields give", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
   let answerExpiry: (() => void) | undefined;
   let keysGets = 0;
   globalThis.fetch = (async (input, init) => {
@@ -464,7 +406,7 @@ test("a late lifecycle answer leaves the status the merged lifecycle fields give
   const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -495,15 +437,8 @@ test("a late lifecycle answer leaves the status the merged lifecycle fields give
 });
 
 test("a save whose answer cannot be read resolves only once the committed list is read", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
   const budget = (id: string, limit: number) => ({
     id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
     periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
@@ -544,7 +479,7 @@ test("a save whose answer cannot be read resolves only once the committed list i
   });
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -576,15 +511,8 @@ test("a save whose answer cannot be read resolves only once the committed list i
 
 
 test("a read standing in for an unreadable answer does not undo a save another section made since", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
   const budget = (id: string, limit: number) => ({
     id, metric: "usd", limit, period: "month", used: 0, unpricedRequests: 0,
     periodStart: "2026-12-01T00:00:00.000Z", resetsAt: "2027-01-01T00:00:00.000Z", exhausted: false,
@@ -631,7 +559,7 @@ test("a read standing in for an unreadable answer does not undo a save another s
   const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -669,15 +597,8 @@ test("a read standing in for an unreadable answer does not undo a save another s
 
 
 test("a read standing in for an answer never ends the history import's polling on its own", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
   let patched = false;
   let readsAfterPatch = 0;
   globalThis.fetch = (async (input, init) => {
@@ -708,7 +629,7 @@ test("a read standing in for an answer never ends the history import's polling o
   const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label)!;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -737,15 +658,8 @@ test("a read standing in for an answer never ends the history import's polling o
 
 
 test("while budget history is importing the page reads the key list again until it completes", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   const budget = {
     id: "b1", metric: "usd", limit: 10, period: "month", used: 0, unpricedRequests: 0,
@@ -776,7 +690,7 @@ test("while budget history is importing the page reads the key list again until 
   });
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -805,15 +719,8 @@ test("while budget history is importing the page reads the key list again until 
 }, 15_000);
 
 test("a PATCH the server refuses shows its reason, and any other failure offers a retry", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   const patchAnswers = [
     Response.json({ error: "budgets: Too big: expected number to be <=1000000000000" }, { status: 400 }),
@@ -840,7 +747,7 @@ test("a PATCH the server refuses shows its reason, and any other failure offers 
   const disable = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === "Disable")!;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />
@@ -868,15 +775,8 @@ test("a PATCH the server refuses shows its reason, and any other failure offers 
 });
 
 test("after an access save the section shows the saved access with nothing left to save", async () => {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom.window;
+  const container = dom.host!;
 
   const patches: Array<Record<string, unknown>> = [];
   let keysGets = 0;
@@ -914,7 +814,7 @@ test("after an access save the section shows the saved access with nothing left 
   const button = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find(candidate => candidate.textContent === label);
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(
         <LanguageProvider>
           <ApiKeys apiBase="http://localhost" />

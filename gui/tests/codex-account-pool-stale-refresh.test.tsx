@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
@@ -22,12 +22,9 @@ import { LanguageProvider } from "../src/i18n/provider";
  * appears.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let accountsOk = true;
 let serverAccounts: unknown[] = [];
 let baseCounter = 0;
@@ -91,62 +88,45 @@ function makeController(overrides: Partial<CodexAccountPoolController> = {}): Co
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  originalFetch = globalThis.fetch;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   accountsOk = true;
   activeResponseGate = null;
   serverAccounts = [row("a1", "account-one", true)];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (url: string) => {
-      const path = String(url).split("/api/")[1] ?? String(url);
-      if (path.startsWith("usage?")) {
-        return { ok: true, json: async () => ({ accounts: [] }) } as unknown as Response;
-      }
-      if (path.startsWith("codex-auth/accounts")) {
-        if (!accountsOk) return { ok: false, status: 503 } as unknown as Response;
-        return { ok: true, json: async () => ({ accounts: serverAccounts }) } as unknown as Response;
-      }
-      if (path.startsWith("codex-auth/active")) {
-        const gate = activeResponseGate;
-        activeResponseGate = null;
-        if (gate) await gate;
-        return {
-          ok: true,
-          json: async () => ({ activeCodexAccountId: null, autoSwitchThreshold: 80 }),
-        } as unknown as Response;
-      }
-      return { ok: true, json: async () => ({}) } as unknown as Response;
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (url: string) => {
+        const path = String(url).split("/api/")[1] ?? String(url);
+        if (path.startsWith("usage?")) {
+          return { ok: true, json: async () => ({ accounts: [] }) } as unknown as Response;
+        }
+        if (path.startsWith("codex-auth/accounts")) {
+          if (!accountsOk) return { ok: false, status: 503 } as unknown as Response;
+          return { ok: true, json: async () => ({ accounts: serverAccounts }) } as unknown as Response;
+        }
+        if (path.startsWith("codex-auth/active")) {
+          const gate = activeResponseGate;
+          activeResponseGate = null;
+          if (gate) await gate;
+          return {
+            ok: true,
+            json: async () => ({ activeCodexAccountId: null, autoSwitchThreshold: 80 }),
+          } as unknown as Response;
+        }
+        return { ok: true, json: async () => ({}) } as unknown as Response;
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    try {
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  clearClientResourceStoresForTests();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 /** A fresh apiBase each time: the controller's last-good snapshot is keyed by it. */

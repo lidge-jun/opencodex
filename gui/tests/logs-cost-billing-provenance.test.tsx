@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -26,8 +27,7 @@ import {
  * against the shape the proxy actually serves rather than a hand-written estimate.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -67,30 +67,22 @@ function installLayoutStubs(win: Window): void {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#logs" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#logs", windowGlobals: ["sessionStorage"], saveGlobals: ["ResizeObserver"] });
+  testWindow = dom.window;
   installLayoutStubs(testWindow);
   jest.useFakeTimers({ now: 1_700_000_000_000 });
   clearClientResourceStoresForTests();
   installBillingFixturesPricing();
 });
 
-afterEach(() => {
+afterEach(async () => {
   jest.useRealTimers();
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  clearBillingFixturesPricing();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
+    clearBillingFixturesPricing();
   }
 });
 
@@ -107,7 +99,7 @@ async function mountAndOpen(requestId: string) {
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(<LanguageProvider><Logs apiBase="http://localhost" /></LanguageProvider>);
   });
   await act(async () => { jest.advanceTimersByTime(0); await Promise.resolve(); });
@@ -250,7 +242,6 @@ test("an older row without a billing field is still read as token-priced", async
   } finally { await act(async () => { root.unmount(); }); }
 });
 
-
 test.each([
   ["reported", "observed", true],
   ["reported", "synthesized", false],
@@ -293,7 +284,6 @@ test("a tiny credit estimate stays positive in the table and detail", async () =
       .toContain("0.0000001 credits × $0.04 per credit");
   } finally { await act(async () => root.unmount()); }
 });
-
 
 test("rendered conversation keeps a floor alongside exact credits", async () => {
   const exact = creditRow("summary-exact") as unknown as { conversationId: string; displayMetrics: { cost: { estimate: { cost: { total: number } } } } };

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ModelsSettingsPanel } from "../src/pages/models-settings-panel";
@@ -12,8 +13,7 @@ import type { TFn } from "../src/i18n/shared";
  * remembered — a warning that forces the panel open must not become a stored preference.
  */
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -27,27 +27,21 @@ class MemoryStorage {
 const t = ((key: string) => key) as unknown as TFn;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as unknown as Node);
+  dom = installDom({ omit: ["localStorage"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
 });
 
-afterEach(() => {
-  act(() => root?.unmount());
-  root = null;
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previousGlobals[key] });
-  testWindow.close();
+afterEach(async () => {
+  try {
+    await dom.teardown(root);
+  } finally {
+    root = null;
+  }
 });
 
 function render(props: { warn: boolean; storage: MemoryStorage }) {
-  root ??= createRoot(container);
+  root ??= dom.trackRoot(createRoot(container));
   act(() => root!.render(
     <ModelsSettingsPanel title="Model settings" attentionLabel="Needs attention" warn={props.warn} storage={props.storage}
       summary={[{ id: "subagent", label: "Sub-agent", value: "v1" }, { id: "shadow", label: "Shadow", value: "off" }]}>

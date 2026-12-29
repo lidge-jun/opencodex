@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -24,40 +25,21 @@ import type { UltraModePatch, UltraModeState } from "../src/pages/use-subagent-d
 import { COMBO_STRATEGIES, type ComboStrategy } from "../src/combo-workspace-data";
 
 const GUI_ROOT = join(import.meta.dir, "..");
-const GLOBALS = ["document", "window", "navigator", "HTMLElement", "localStorage", "requestAnimationFrame", "cancelAnimationFrame", "IS_REACT_ACT_ENVIRONMENT"] as const;
 
-let saved: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLDivElement;
 let root: Root | null = null;
 
 beforeEach(() => {
-  saved = Object.fromEntries(GLOBALS.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)]));
-  win = new Window({ url: "http://localhost/" });
-  win.localStorage.setItem("ocx-lang", "en");
-  for (const key of GLOBALS) {
-    const value = key === "IS_REACT_ACT_ENVIRONMENT"
-      ? true
-      : key === "requestAnimationFrame" || key === "cancelAnimationFrame"
-        ? win[key].bind(win)
-        : Reflect.get(win, key);
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ lang: "en", windowGlobals: ["HTMLElement", "requestAnimationFrame", "cancelAnimationFrame"], createHost: true });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  win.close();
-  for (const key of GLOBALS) {
-    if (saved[key]) Object.defineProperty(globalThis, key, saved[key]!);
-    else Reflect.deleteProperty(globalThis, key);
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 async function renderNode(node: React.ReactNode) {

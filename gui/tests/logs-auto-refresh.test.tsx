@@ -1,6 +1,7 @@
 import { useWindowFakeTimers } from "./helpers/window-fake-timers";
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -8,8 +9,7 @@ import { clearClientResourceStoresForTests } from "../src/client-resource";
 import Logs from "../src/pages/Logs";
 import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./helpers/custom-select";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT", "ResizeObserver"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -139,31 +139,21 @@ function installLayoutStubs(win: Window): void {
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/#logs" });
+  dom = installDom({ url: "http://localhost/#logs", windowGlobals: ["sessionStorage"], saveGlobals: ["ResizeObserver"] });
+  testWindow = dom.window;
   useWindowFakeTimers(testWindow);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   installLayoutStubs(testWindow);
   jest.useFakeTimers({ now: 1_700_000_000_000 });
-  // Logs reads through the shared resource layer now, and that cache is module-level: without
-  // this, one test's rows leak into the next one's cold mount and suppress its request.
   clearClientResourceStoresForTests();
 });
 
-afterEach(() => {
+afterEach(async () => {
   jest.useRealTimers();
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -173,7 +163,7 @@ async function mountLogs(apiBase = "http://localhost"): Promise<{ root: Root; co
   document.body.append(container);
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <Logs apiBase={apiBase} />
@@ -636,7 +626,6 @@ test("Logs: a Codex configuration_update of disabled reads as Persistent and kee
 
   await act(async () => { root.unmount(); });
 });
-
 
 test("Logs: inside-card clicks keep the detail dialog open; backdrop dismiss closes it", async () => {
   globalThis.fetch = (async (input) => {
@@ -1598,7 +1587,6 @@ test("Logs: a pending refresh reconciles the user's latest selection rather than
     await act(async () => { root.unmount(); });
   }
 });
-
 
 test.each([
   ["codex_cli", "Codex", "openai.svg", false], ["codex_desktop", "Codex", "openai.svg", false], ["codex_ide", "Codex", "openai.svg", false],

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderSettings from "../src/components/provider-workspace/ProviderSettings";
@@ -19,38 +20,24 @@ function mockDaybreakRoster(reply: (signal?: AbortSignal | null) => Response | P
   return requests;
 }
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT",
-  "confirm", "alert", "prompt", "fetch"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 /** Platform dialogs reached, which must stay empty: the app's webview draws none of them. */
 let touched: string[];
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   touched = [];
-  testWindow = new Window({ url: "http://localhost/#providers/workspace" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    HTMLElement: { configurable: true, value: testWindow.HTMLElement },
-  });
+  dom = installDom({ url: "http://localhost/#providers/workspace", navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
   for (const name of ["confirm", "alert", "prompt"] as const) {
     const trap = () => { touched.push(name); throw new Error(`${name}() must not be reached`); };
-    Object.defineProperty(globalThis, name, { configurable: true, value: trap });
+    dom.setGlobal(name, trap);
     Object.defineProperty(testWindow, name, { configurable: true, value: trap });
   }
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 });
 
-afterEach(() => {
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
+afterEach(async () => {
+  await dom.teardown();
   expect(touched).toEqual([]);
 });
 
@@ -94,7 +81,7 @@ async function mountSettings(
     </LanguageProvider>
   );
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(renderItem(item));
   });
   return {

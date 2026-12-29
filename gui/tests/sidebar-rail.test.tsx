@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SidebarNav } from "../src/components/sidebar-nav";
@@ -9,48 +10,20 @@ import { LanguageProvider } from "../src/i18n/provider";
 import type { Page } from "../src/app-routing";
 import type { TFn } from "../src/i18n/shared";
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "HTMLElement",
-  "Element",
-  "localStorage",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLDivElement;
 let root: Root | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of globals) {
-    const value = key === "IS_REACT_ACT_ENVIRONMENT"
-      ? true
-      : key === "requestAnimationFrame" || key === "cancelAnimationFrame"
-        ? win[key].bind(win)
-        : Reflect.get(win, key);
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ windowGlobals: ["HTMLElement", "Element", "requestAnimationFrame", "cancelAnimationFrame"], createHost: true });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => current.unmount());
-    root = null;
-  }
-  win.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 const frame = () => new Promise<void>(resolve => setTimeout(resolve, 25));

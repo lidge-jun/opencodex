@@ -1,7 +1,8 @@
 /** @jsxImportSource react */
 // CI path-filter retrigger for RI-10 bot gates.
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -9,8 +10,7 @@ import RoutingProfiles from "../src/pages/RoutingProfiles";
 import { selectValue } from "./helpers/custom-select";
 
 const originalFetch = globalThis.fetch;
-let restoreGlobals: (() => void) | undefined;
-let previousLanguageDescriptor: PropertyDescriptor | undefined;
+let dom: DomHarness;
 let testWindow: Window;
 
 const PROFILE = {
@@ -78,37 +78,16 @@ const DRY_RUN_OK = {
 };
 
 beforeEach(() => {
-  testWindow = new Window({ url: "http://localhost/" });
-  previousLanguageDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  const keys = ["document", "window", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-  const previous = Object.fromEntries(
-    keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as Record<(typeof keys)[number], PropertyDescriptor | undefined>;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  restoreGlobals = () => {
-    for (const key of keys) {
-      const descriptor = previous[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-    if (previousLanguageDescriptor) {
-      Object.defineProperty(globalThis.navigator, "language", previousLanguageDescriptor);
-    } else {
-      delete (globalThis.navigator as { language?: string }).language;
-    }
-  };
+  dom = installDom({ navigatorLanguage: "en-US" });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  restoreGlobals?.();
-  testWindow.close();
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 async function tick(times = 2): Promise<void> {
@@ -132,7 +111,7 @@ async function mountPage(): Promise<{ container: HTMLDivElement; root: Root }> {
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <RoutingProfiles apiBase="http://localhost" />
@@ -359,7 +338,6 @@ test("routing refreshes the selected profile after reload", async () => {
     await act(async () => { root.unmount(); });
   }
 });
-
 
 test("routing ignores a stale load body that finishes after a newer retry", async () => {
   let profilesWave = 0;

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -14,11 +15,7 @@ import Models from "../src/pages/Models";
  * back. Previously the control rendered only while v2.enabled was true.
  */
 
-const globals = [
-  "document", "window", "navigator", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "setInterval", "clearInterval", "fetch",
-] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -29,30 +26,19 @@ let deferV2Gets: boolean;
 let pendingV2Gets: Array<{ resolve: (r: Response) => void; reject: (e: unknown) => void }>;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
   root = null;
   v2Puts = [];
   pollTicks = [];
   deferV2Gets = false;
   pendingV2Gets = [];
   v2Body = { enabled: false, multiAgentMode: "v1", maxConcurrentThreadsPerSession: 16 };
-  testWindow = new Window({ url: "http://localhost/" });
-  // The v2 status poll runs on window.setInterval (visibility-poll.ts); capturing the
-  // tick lets a test hold a GET in flight across a write instead of waiting 10s.
+  dom = installDom({ windowGlobals: ["sessionStorage"], saveGlobals: ["setInterval", "clearInterval", "fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   testWindow.setInterval = ((fn: () => void) => { pollTicks.push(fn); return pollTicks.length; }) as typeof setInterval;
   testWindow.clearInterval = (() => {}) as typeof clearInterval;
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    setInterval: { configurable: true, value: () => 1 },
-    clearInterval: { configurable: true, value: () => {} },
-  });
+  dom.setGlobal("setInterval", () => 1);
+  dom.setGlobal("clearInterval", () => {});
   testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
   testWindow.sessionStorage.setItem("ocx.models.catalog.v1:http://localhost", JSON.stringify({
     models: [
@@ -64,55 +50,51 @@ beforeEach(() => {
     contextCaps: {},
     contextCapValue: 350_000,
   }));
-  globalThis.fetch = (async (input, init) => {
-    const url = String(input);
-    if (url.endsWith("/api/v2")) {
-      if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
-        v2Puts.push(body);
-        v2Body = { ...v2Body, ...body };
-        // Selecting v1 unconditionally drops the native flag (agent-settings-routes modeFlag).
-        if (body.multiAgentMode === "v1") v2Body = { ...v2Body, enabled: false };
+  dom.setFetch((async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/api/v2")) {
+        if (init?.method === "PUT") {
+          const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+          v2Puts.push(body);
+          v2Body = { ...v2Body, ...body };
+          // Selecting v1 unconditionally drops the native flag (agent-settings-routes modeFlag).
+          if (body.multiAgentMode === "v1") v2Body = { ...v2Body, enabled: false };
+          return Response.json(v2Body);
+        }
+        if (deferV2Gets) {
+          return new Promise<Response>((resolve, reject) => pendingV2Gets.push({ resolve, reject }));
+        }
         return Response.json(v2Body);
       }
-      if (deferV2Gets) {
-        return new Promise<Response>((resolve, reject) => pendingV2Gets.push({ resolve, reject }));
+      if (url.endsWith("/api/subagent-models") && init?.method !== "PUT") {
+        return Response.json({ pickerAvailable: ["anthropic/claude-sonnet-5"], pickerOrder: [], pickerOrderMode: null });
       }
-      return Response.json(v2Body);
-    }
-    if (url.endsWith("/api/subagent-models") && init?.method !== "PUT") {
-      return Response.json({ pickerAvailable: ["anthropic/claude-sonnet-5"], pickerOrder: [], pickerOrderMode: null });
-    }
-    if (url.endsWith("/api/models")) {
-      return Response.json([
-        { provider: "anthropic", id: "claude-sonnet-5", namespaced: "anthropic/claude-sonnet-5", disabled: false },
-      ]);
-    }
-    if (url.endsWith("/api/providers")) return Response.json([{ name: "anthropic", liveModels: true, models: ["claude-sonnet-5"] }]);
-    if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
-    if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
-    if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
-    if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
-    return new Response(null, { status: 404 });
-  }) as typeof fetch;
-  container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container as never);
+      if (url.endsWith("/api/models")) {
+        return Response.json([
+          { provider: "anthropic", id: "claude-sonnet-5", namespaced: "anthropic/claude-sonnet-5", disabled: false },
+        ]);
+      }
+      if (url.endsWith("/api/providers")) return Response.json([{ name: "anthropic", liveModels: true, models: ["claude-sonnet-5"] }]);
+      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {} });
+      if (url.endsWith("/api/provider-context-caps")) return Response.json({ caps: {} });
+      if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
+      if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  clearClientResourceStoresForTests();
   try {
+    clearClientResourceStoresForTests();
     if (root) {
       const current = root;
       await act(async () => { current.unmount(); });
     }
   } finally {
-    root = null;
-    testWindow.close();
-    for (const key of globals) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = null;
+    } finally {
+      await dom.teardown();
     }
   }
 });

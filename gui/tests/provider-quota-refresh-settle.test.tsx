@@ -5,17 +5,14 @@
  * `undefined` rather than rejecting — a path that would otherwise leave a button spinning.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import ProviderWorkspaceShell from "../src/components/provider-workspace/ProviderWorkspaceShell";
 import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceProvider } from "../src/provider-workspace/catalog";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let originalFetch: typeof globalThis.fetch;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
 let quotaMode: "ok" | "not-ok" | "reject" = "ok";
@@ -40,48 +37,28 @@ function payload() {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   quotaMode = "ok";
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: string) => {
-      const url = String(input);
-      if (url.endsWith("/api/models")) return Response.json([]);
-      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
-      if (!url.includes("/api/provider-quotas")) {
-        return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" } as unknown as Response;
-      }
-      if (quotaMode === "reject") throw new Error("quota unavailable");
-      if (quotaMode === "not-ok") {
-        return { ok: false, status: 503, json: async () => ({}), text: async () => "" } as unknown as Response;
-      }
-      const body = payload();
-      return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as unknown as Response;
-    },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: string) => {
+        const url = String(input);
+        if (url.endsWith("/api/models")) return Response.json([]);
+        if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
+        if (!url.includes("/api/provider-quotas")) {
+          return { ok: true, status: 200, json: async () => ({}), text: async () => "{}" } as unknown as Response;
+        }
+        if (quotaMode === "reject") throw new Error("quota unavailable");
+        if (quotaMode === "not-ok") {
+          return { ok: false, status: 503, json: async () => ({}), text: async () => "" } as unknown as Response;
+        }
+        const body = payload();
+        return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) } as unknown as Response;
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mount(epoch: number, force: boolean, settled: Array<boolean>) {

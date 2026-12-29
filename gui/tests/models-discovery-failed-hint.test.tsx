@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -39,11 +39,6 @@ afterEach(() => {
   Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: previousLanguage });
 });
 
-const DOM_GLOBALS = [
-  "document", "window", "localStorage", "sessionStorage",
-  "IS_REACT_ACT_ENVIRONMENT", "setInterval", "clearInterval",
-] as const;
-
 const PROVIDER = "gemini-key-provider";
 const MODEL_ID = "gemini-3.8-pro";
 
@@ -52,30 +47,23 @@ const MODEL_ID = "gemini-3.8-pro";
  * test, and return the group's rendered text.
  */
 async function renderModelsPage(discovery: Record<string, unknown> | undefined): Promise<string> {
-  const previousDescriptors = Object.fromEntries(
-    DOM_GLOBALS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as Record<(typeof DOM_GLOBALS)[number], PropertyDescriptor | undefined>;
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.append(container);
-  let root: Root | undefined;
   // The page's poll registration must not fire during the assertion, and it reads whichever
   // setInterval is reachable, so both the window and the global are stubbed like the
   // neighbouring models-empty-provider harness does.
-  Object.defineProperty(testWindow, "setInterval", { configurable: true, value: () => 1 });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    setInterval: { configurable: true, value: () => 1 },
-    clearInterval: { configurable: true, value: () => {} },
+  const dom = installDom({
+    omit: ["navigator"],
+    windowGlobals: ["sessionStorage"],
+    globals: { setInterval: () => 1, clearInterval: () => {} },
+    createHost: true,
   });
+  const testWindow = dom.window;
+  const container = dom.host;
+  let root: Root | undefined;
+  Object.defineProperty(testWindow, "setInterval", { configurable: true, value: () => 1 });
   // Expanded, or the group body that carries the hint is never rendered.
   testWindow.localStorage.setItem("ocx-models-collapsed:v2", JSON.stringify([]));
   const rows = [{ provider: PROVIDER, id: MODEL_ID, namespaced: `${PROVIDER}/${MODEL_ID}`, disabled: false }];
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  dom.setFetch((async (input: string | URL | Request) => {
     const url = String(input);
     if (url.endsWith("/api/models")) return Response.json(rows);
     if (url.endsWith("/api/providers")) {
@@ -93,7 +81,7 @@ async function renderModelsPage(discovery: Record<string, unknown> | undefined):
     if (url.endsWith("/api/combos")) return Response.json({ combos: [] });
     if (url.endsWith("/api/shadow-call-settings")) return Response.json({ enabled: false, model: "" });
     return new Response(null, { status: 404 });
-  }) as typeof fetch;
+  }) as typeof fetch);
 
   try {
     const { createRoot } = await import("react-dom/client");
@@ -111,14 +99,7 @@ async function renderModelsPage(discovery: Record<string, unknown> | undefined):
     });
     return container.textContent ?? "";
   } finally {
-    if (root) await act(async () => root?.unmount());
-    container.remove();
-    testWindow.close();
-    for (const key of DOM_GLOBALS) {
-      const descriptor = previousDescriptors[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
+    await dom.teardown(root);
   }
 }
 

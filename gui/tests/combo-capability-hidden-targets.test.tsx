@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import Combos from "../src/pages/Combos";
@@ -11,8 +12,7 @@ import { chooseOption, selectOptionValues, selectTrigger, selectValue } from "./
 
 const API_BASE = "http://localhost";
 const CACHE_KEY = `ocx.combos.workspace.v4:${API_BASE}`;
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let container: HTMLElement;
@@ -44,29 +44,24 @@ const combo = (targets: Target[], extra: Record<string, unknown> = {}) => ({
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: `${API_BASE}/#models/combos` });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow.window },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  container = document.createElement("div");
-  document.body.append(container);
+  dom = installDom({ url: `${API_BASE}/#models/combos`, navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  container.remove();
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+    root = undefined;
+    container.remove();
+  } finally {
+    try {
+      globalThis.fetch = originalFetch;
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 
 function mockCatalog(rows: CatalogRow[], targets: Target[], extra: Record<string, unknown> = {}, defaults: Record<string, string> = {}) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderOverview from "../src/components/provider-workspace/ProviderOverview";
@@ -8,9 +8,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 import { acceptActionDialog, actionDialogOpen, actionDialogText, dismissActionDialog } from "./helpers/action-dialog";
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 let host: HTMLElement;
 let requests: Array<{ url: string; init: RequestInit }>;
@@ -26,14 +24,8 @@ let answers: Record<string, () => Response | Promise<Response>>;
 let visibilityAnswer: () => Response | Promise<Response>;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator,
-    localStorage: win.localStorage, HTMLElement: win.HTMLElement, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = document.createElement("div"); document.body.append(host);
+  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   requests = [];
   visibilityAnswer = () => Response.json({ ok: true });
   answers = {
@@ -42,17 +34,23 @@ beforeEach(() => {
       error: { code: "http_status", status: 404, message: "model not found" } }),
     busy: () => Response.json({ error: "completion test already running for this provider" }, { status: 409 }),
   };
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    requests.push({ url: String(input), init: init! });
-    if (String(input).includes("/api/model-visibility")) return visibilityAnswer();
-    return answers[JSON.parse(String(init!.body)).model as string]!();
-  }) as typeof fetch;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), init: init! });
+      if (String(input).includes("/api/model-visibility")) return visibilityAnswer();
+      return answers[JSON.parse(String(init!.body)).model as string]!();
+    }) as typeof fetch);
 });
 afterEach(async () => {
-  await act(async () => { root?.unmount(); }); root = undefined;
-  globalThis.fetch = originalFetch;
-  win.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 async function render(connectionIdentity = "credential") {
   const { createRoot } = await import("react-dom/client"); root ??= createRoot(host);

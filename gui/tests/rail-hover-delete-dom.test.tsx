@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderWorkspaceShell from "../src/components/provider-workspace/ProviderWorkspaceShell";
@@ -12,14 +13,10 @@ import { LanguageProvider } from "../src/i18n/provider";
  * and clicking trash asks for confirmation instead of deleting.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-/** Survives afterEach restore so a late React 19 dispatchSetState can read window.event. */
-const WINDOW_EVENT_STUB: { event: undefined } = { event: undefined };
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let requests: string[] = [];
 let removed: string[] = [];
 let selected: (string | null)[] = [];
@@ -30,71 +27,34 @@ const providers = {
 } as unknown as Parameters<typeof ProviderWorkspaceShell>[0]["providers"];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  // React 19 resolveUpdatePriority reads window.event; happy-dom omits the IE legacy field.
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   Object.defineProperty(win, "event", { configurable: true, writable: true, value: undefined });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  requests = []; removed = []; selected = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (url: string, init?: RequestInit) => {
-      requests.push(`${init?.method ?? "GET"} ${String(url)}`);
-      if (String(url).endsWith("/api/models")) return Response.json([]);
-      if (String(url).endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
-      return Response.json({});
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  requests = [];
+  removed = [];
+  selected = [];
+  dom.setFetch((async (url: string, init?: RequestInit) => {
+        requests.push(`${init?.method ?? "GET"} ${String(url)}`);
+        if (String(url).endsWith("/api/models")) return Response.json([]);
+        if (String(url).endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
-  }
-  // Drain React 19 scheduler work (setImmediate/MessageChannel) while happy-dom is
-  // still installed. ProviderWorkspaceShell defers setState via window.setTimeout(0)
-  // + fetch; on slow macOS CI one tick is not enough and a late dispatchSetState
-  // then evaluates window.event after globals were restored to undefined.
-  await act(async () => {
-    for (let i = 0; i < 5; i++) {
-      await new Promise<void>((r) => setTimeout(r, 0));
-      await Promise.resolve();
-    }
-  });
-  for (const key of globals) {
-    let value = previous[key];
-    if (key === "window") {
-      if (value == null || typeof value !== "object") {
-        value = WINDOW_EVENT_STUB;
-      } else if (!Object.prototype.hasOwnProperty.call(value, "event")) {
-        try {
-          Object.defineProperty(value, "event", {
-            configurable: true,
-            writable: true,
-            value: undefined,
-          });
-        } catch {
-          value = WINDOW_EVENT_STUB;
-        }
+    await act(async () => {
+      for (let i = 0; i < 5; i++) {
+        await new Promise<void>((r) => setTimeout(r, 0));
+        await Promise.resolve();
       }
-    }
-    Object.defineProperty(globalThis, key, { configurable: true, value });
+    });
+  } finally {
+    await dom.teardown();
   }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
 });
 
 async function mountShell() {

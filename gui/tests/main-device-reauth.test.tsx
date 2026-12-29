@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -16,12 +16,9 @@ import type { CodexAccountEntry } from "../src/components/codex-account-pool-typ
 const DEVICE_URL = "https://auth.openai.com/codex/device";
 const DEVICE_CODE = "ABCD-1234";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let requests: Array<{ method: string; url: string }>;
 
 const t = ((key: string) => key) as never;
@@ -55,27 +52,18 @@ function cardProps(state: MainDeviceReauthState, calls: { starts: number; cancel
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  originalFetch = globalThis.fetch;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   requests = [];
-  host = win.document.createElement("div");
-  win.document.body.appendChild(host);
 });
 
 afterEach(async () => {
-  if (root) { const r = root; root = null; await act(async () => r.unmount()); }
-  host.remove();
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const k of globals) Object.defineProperty(globalThis, k, { configurable: true, value: previous[k] });
+  try {
+    if (root) { const r = root; root = null; await act(async () => r.unmount()); }
+    host.remove();
+  } finally {
+    await dom.teardown();
+  }
 });
 
 async function mount(ui: Parameters<typeof cardProps>[1], state: MainDeviceReauthState): Promise<void> {

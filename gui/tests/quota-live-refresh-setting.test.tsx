@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import QuotaLiveRefreshSetting from "../src/components/QuotaLiveRefreshSetting";
@@ -7,23 +8,15 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { readQuotaLiveRefreshPref } from "../src/quota-live-refresh-pref";
 
 const KEY = "ocx.quota.liveRefresh";
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null;
 
 beforeEach(async () => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document }, window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"] });
+  win = dom.window;
   const host = win.document.createElement("div");
   win.document.body.appendChild(host);
-  // Loaded after the DOM globals exist: react-dom decides at import time whether it can use the
-  // DOM, and without that its keyboard handlers never see a dispatched keydown.
   const { createRoot } = await import("react-dom/client");
   await act(async () => {
     root = createRoot(host as unknown as HTMLElement);
@@ -32,14 +25,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
 });
 
 const toggle = () => win.document.querySelector("button.toggle") as unknown as HTMLButtonElement;

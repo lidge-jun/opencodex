@@ -1,47 +1,26 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import ClaudeCode from "../src/pages/ClaudeCode";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const originalFetch = globalThis.fetch;
-let previousLanguageDescriptor: PropertyDescriptor | undefined;
-let restoreGlobals: (() => void) | undefined;
+let dom: DomHarness | null = null;
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousLanguageDescriptor = Object.getOwnPropertyDescriptor(globalThis.navigator, "language");
-  Object.defineProperty(globalThis.navigator, "language", { configurable: true, value: "en-US" });
-  const previous = {
-    document: Object.getOwnPropertyDescriptor(globalThis, "document"),
-    window: Object.getOwnPropertyDescriptor(globalThis, "window"),
-    localStorage: Object.getOwnPropertyDescriptor(globalThis, "localStorage"),
-    actEnv: Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT"),
-  };
-  restoreGlobals = () => {
-    for (const [key, descriptor] of [
-      ["document", previous.document],
-      ["window", previous.window],
-      ["localStorage", previous.localStorage],
-      ["IS_REACT_ACT_ENVIRONMENT", previous.actEnv],
-    ] as const) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else delete (globalThis as Record<string, unknown>)[key];
-    }
-    if (previousLanguageDescriptor) {
-      Object.defineProperty(globalThis.navigator, "language", previousLanguageDescriptor);
-    } else {
-      delete (globalThis.navigator as { language?: string }).language;
-    }
-  };
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
 });
 
-afterEach(() => {
-  clearClientResourceStoresForTests();
-  globalThis.fetch = originalFetch;
-  restoreGlobals?.();
+afterEach(async () => {
+  try {
+    await dom?.teardown();
+  } finally {
+    dom = null;
+    clearClientResourceStoresForTests();
+  }
 });
 
 const CLAUDE_OK = {
@@ -69,20 +48,13 @@ const CLAUDE_OK = {
 };
 
 async function mountClaudeCode(): Promise<{ container: HTMLElement; root: Root; testWindow: Window }> {
-  const testWindow = new Window({ url: "http://localhost/" });
-  const container = testWindow.document.createElement("div");
-  testWindow.document.body.appendChild(container);
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  const testWindow = dom!.window;
+  const container = dom!.host!;
 
   const { createRoot } = await import("react-dom/client");
   let root!: Root;
   await act(async () => {
-    root = createRoot(container);
+    root = dom!.trackRoot(createRoot(container));
     root.render(
       <LanguageProvider>
         <ClaudeCode apiBase="http://localhost" />
