@@ -309,11 +309,6 @@ export function inspectHistoryFileWithBoundary(
   }
 }
 
-/** The state of the file at `path`, or null when it cannot be read as a history index. */
-export function inspectHistoryFile(path: string): HistoryFileState | null {
-  return inspectHistoryFileWithBoundary(path)?.state ?? null;
-}
-
 /** Whether the ledger still holds every row the index was built from. */
 export function ledgerCoversIndex(
   state: HistoryFileState,
@@ -429,7 +424,7 @@ export async function flushHistoryFileDeletionsForTests(): Promise<void> {
   await Promise.all(deletions);
 }
 
-export type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-use" } | { kind: "aborted" };
+type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-use" } | { kind: "aborted" };
 
 /** Remove the file unless something has it open or `canRemove` rejects at the removal boundary. */
 export function removeHistoryFile(

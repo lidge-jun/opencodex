@@ -3,7 +3,7 @@ import { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
 
 export { CODEX_CAPACITY_MAX_QUOTA_AGE_MS } from "../codex/quota-types";
 
-export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
+const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
   plus: 1,
   team: 1,
   business: 1,
@@ -16,7 +16,7 @@ export const CODEX_CONFIGURED_CAPACITY_WEIGHTS = {
 } as const;
 
 /** Weight for a plan the map above has not calibrated. */
-export const CODEX_DEFAULT_CAPACITY_WEIGHT = 1;
+const CODEX_DEFAULT_CAPACITY_WEIGHT = 1;
 
 export type CodexCapacityQuota = {
   fiveHourPercent?: number;
@@ -83,7 +83,7 @@ export interface CodexCapacityAggregation {
   };
 }
 
-export interface CodexCapacityResult {
+interface CodexCapacityResult {
   quota: CodexCapacityQuota | null;
   aggregation: CodexCapacityAggregation | null;
   currentAccount?: CodexCapacityAggregation["currentAccount"];

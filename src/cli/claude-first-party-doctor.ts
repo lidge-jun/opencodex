@@ -30,14 +30,14 @@ import { observeClaudeRemoteTunnel } from "../claude/remote-tunnel";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
 
-export type DoctorCheckLevel = "ok" | "warn" | "fail" | "info";
+type DoctorCheckLevel = "ok" | "warn" | "fail" | "info";
 
-export interface InterceptProbeResult {
+interface InterceptProbeResult {
   connectListening: boolean;
   tlsListenerAlive: boolean | null;
 }
 
-export interface ClaudeFirstPartyInterceptCheck {
+interface ClaudeFirstPartyInterceptCheck {
   eligible: boolean;
   proxyPort: number | null;
   connectListening: boolean;
@@ -49,7 +49,7 @@ export interface ClaudeFirstPartyInterceptCheck {
   hint?: string;
 }
 
-export interface ClaudeFirstPartySettingsCheck {
+interface ClaudeFirstPartySettingsCheck {
   kind: ClaudeInterceptSettingsState["kind"];
   tokenMatch: boolean;
   portMatch: boolean;
@@ -59,7 +59,7 @@ export interface ClaudeFirstPartySettingsCheck {
   hint?: string;
 }
 
-export interface ClaudeDesktopLibraryCheck {
+interface ClaudeDesktopLibraryCheck {
   resolvedMode: ClaudeDesktopMode;
   libraryKind: Desktop3pLibraryInspection["kind"];
   pickerProfileKind: DesktopPickerProfileInspection["kind"];
@@ -69,7 +69,7 @@ export interface ClaudeDesktopLibraryCheck {
   hint?: string;
 }
 
-export interface ClaudeRemoteHostDoctorCheck {
+interface ClaudeRemoteHostDoctorCheck {
   host: string;
   remotePort: number;
   enabled: boolean;
@@ -83,7 +83,7 @@ export interface ClaudeRemoteHostDoctorCheck {
   hint?: string;
 }
 
-export interface ClaudeFirstPartyDoctorReport {
+interface ClaudeFirstPartyDoctorReport {
   intercept: ClaudeFirstPartyInterceptCheck;
   settings: ClaudeFirstPartySettingsCheck;
   desktop: ClaudeDesktopLibraryCheck;
@@ -91,7 +91,7 @@ export interface ClaudeFirstPartyDoctorReport {
   hints: string[];
 }
 
-export interface ClaudeFirstPartyDoctorDeps {
+interface ClaudeFirstPartyDoctorDeps {
   configDir?: string;
   claudeConfigDir?: string;
   platform?: NodeJS.Platform;
@@ -133,7 +133,7 @@ function unverifiedTunnelHint(host: string, legacy: boolean): string {
  * Connects to loopback, sends an authenticated CONNECT api.anthropic.com:443 when the local
  * proxy token is present, and verifies the TLS handshake against the local intercept CA.
  */
-export async function probeLocalClaudeIntercept(
+async function probeLocalClaudeIntercept(
   port: number,
   configDir: string,
   timeoutMs = 800,

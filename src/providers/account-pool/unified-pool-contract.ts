@@ -23,13 +23,12 @@ import {
 } from "../quota-unified/muse-observation";
 import { getVibeProfileCooldownUntil, listEligibleVibePoolProfiles } from "../../adapters/vibe-acp/pool";
 
-export { isPoolKernelActive, codexAccountCircuitState, deriveAccountCircuitState };
+export { isPoolKernelActive, deriveAccountCircuitState };
 export type { PoolCircuitState };
 
-export const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
-export type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
+const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
+type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
 
-export const API_KEY_CACHE_AFFINITY_MODES = ["auto", "session", "turn", "off"] as const;
 export type ApiKeyCacheAffinityMode = CacheAffinityMode;
 
 export type UnifiedPoolKind = "codex" | "anthropic" | "generic" | "api-key" | "vibe-acp";

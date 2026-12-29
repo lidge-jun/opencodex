@@ -447,5 +447,3 @@ export async function handleProviderRuntimeCommand(sub: string, argv: string[], 
   const exit = await runCliAction(async () => { outcome = await handler(argv, deps); });
   return exit || outcome || 0;
 }
-
-export const PROVIDER_RUNTIME_USAGE = USAGE;

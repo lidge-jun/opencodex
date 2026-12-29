@@ -14,7 +14,7 @@ import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { ASIDE_ROOT_MISSING_MESSAGE, RouteIntentClientError, retireOrphanAsideOwners, type AsideOrphanOwner } from "./aside-orphan-ownership";
 import type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } from "./route-intent-contract";
 import { effectiveRouteIntent, readRouteIntentReceipt, routeIntentStatePath, writeRouteIntentReceipt } from "./route-intent-state";
-export { clearRouteIntentReceipt, effectiveRouteIntent, readLocalRouteIntentOff, readRouteIntentReceipt, readRouteIntentReceiptStrict, routeIntentStatePath, setLocalRouteIntentOff } from "./route-intent-state";
+export { effectiveRouteIntent, readLocalRouteIntentOff, readRouteIntentReceipt, setLocalRouteIntentOff } from "./route-intent-state";
 export type { RouteClientOutcome, RouteIntentApplyInput, RouteIntentReceipt } from "./route-intent-contract";
 
 const flights = new Set<string>();

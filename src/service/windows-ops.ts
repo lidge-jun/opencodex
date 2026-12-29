@@ -210,14 +210,14 @@ function cleanupWindowsSchedulerStage(
 }
 
 /** A staged payload set for one elevated registration, plus the way to remove it. */
-export interface StagedElevatedSchedulerRegistration {
+interface StagedElevatedSchedulerRegistration {
   readonly xml: StagedWindowsTaskXml;
   readonly expectedExisting?: StagedWindowsTaskXml;
   /** Remove every staged artifact. Idempotent, so a second call after success is a no-op. */
   cleanup(): void;
 }
 
-export interface ElevatedSchedulerStagingDeps {
+interface ElevatedSchedulerStagingDeps {
   createStageDir?: () => string;
   hardenDir?: (path: string) => void;
   writePayload?: (path: string, bytes: Buffer) => void;
@@ -695,21 +695,21 @@ export function installWindows(selected?: DurableBunRuntime, deps: WindowsServic
 }
 
 /** What an install over the fixed-name task keeps, decided before anything is stopped. */
-export interface WindowsSchedulerReinstallPlan {
+interface WindowsSchedulerReinstallPlan {
   mode: WindowsTaskLaunchMode;
   /** The definition read before the stop; empty only when the task is proven absent. */
   registeredXml: string;
 }
 
-export interface WindowsSchedulerReinstallPlanDeps {
+interface WindowsSchedulerReinstallPlanDeps {
   readSchedulerXml?: () => string;
   probeScheduler?: () => WindowsSchedulerTaskProbe;
 }
 
-export const WINDOWS_SCHEDULER_UNREADABLE_REINSTALL = "The registered opencodex-proxy task exists, but its definition could not be read from this terminal, so its launch mode (interactive, or headless at startup) cannot be preserved. "
+const WINDOWS_SCHEDULER_UNREADABLE_REINSTALL = "The registered opencodex-proxy task exists, but its definition could not be read from this terminal, so its launch mode (interactive, or headless at startup) cannot be preserved. "
   + "Nothing was stopped or changed. Run 'ocx service install' from an elevated terminal, where the definition is readable.";
 
-export const WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL = "The registered opencodex-proxy task runs headless (S4U at startup) and has start triggers besides its boot trigger; re-registering it would drop them. "
+const WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL = "The registered opencodex-proxy task runs headless (S4U at startup) and has start triggers besides its boot trigger; re-registering it would drop them. "
   + "It was preserved for manual review, and nothing was stopped or changed.";
 
 export function planWindowsSchedulerReinstall(deps: WindowsSchedulerReinstallPlanDeps = {}): WindowsSchedulerReinstallPlan {

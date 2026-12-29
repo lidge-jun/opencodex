@@ -60,7 +60,7 @@ const DEFAULT_BACKEND_MODELS = {
   exa: "gpt-5.6-luna",
 } as const;
 
-export type AlphaSearchSidecarBackend = keyof typeof DEFAULT_BACKEND_MODELS;
+type AlphaSearchSidecarBackend = keyof typeof DEFAULT_BACKEND_MODELS;
 
 type ResolvedAlphaSearchSidecar =
   | { backend: "anthropic"; providerName: string; provider: OcxProviderConfig; config: OcxConfig }
@@ -77,7 +77,7 @@ type ResolvedAlphaSearchSidecar =
  * behaviour the feature request called out — it tells an operator who already chose Exa to go
  * set up ChatGPT OAuth, which is the one thing they were trying to avoid.
  */
-export type AlphaSearchSidecarResolution =
+type AlphaSearchSidecarResolution =
   | { status: "ready"; sidecar: ResolvedAlphaSearchSidecar }
   | { status: "unconfigured" }
   | { status: "missing-credential"; backend: AlphaSearchSidecarBackend };
@@ -147,7 +147,7 @@ function pushQuery(queries: string[], value: unknown): void {
  * produced nothing usable, so a present-but-empty `search_query` array cannot hide a
  * top-level query the operator actually sent.
  */
-export function extractAlphaSearchQueries(body: unknown): string[] {
+function extractAlphaSearchQueries(body: unknown): string[] {
   const queries: string[] = [];
   if (!isRecord(body)) return queries;
   const searchQuery = isRecord(body.commands) ? body.commands.search_query : undefined;

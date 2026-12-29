@@ -28,7 +28,7 @@ import {
 } from "./jev-quota-pacing-history";
 
 export type JevPacedTier = "standard" | OcxComboSpeedTier;
-export const JEV_PACING_TIER_RANK: Readonly<Record<JevPacedTier, JevPacingTierRank>> = { standard: 0, fast: 1, ultrafast: 2 };
+const JEV_PACING_TIER_RANK: Readonly<Record<JevPacedTier, JevPacingTierRank>> = { standard: 0, fast: 1, ultrafast: 2 };
 
 /**
  * Planning factors: how much more quota the same demand is assumed to consume at an accelerated
@@ -37,21 +37,21 @@ export const JEV_PACING_TIER_RANK: Readonly<Record<JevPacedTier, JevPacingTierRa
  * 3 and 8 are conservative default planning parameters. They are not measured subscription burn
  * rates and not a billing statement. Same-model measurements replace them as they accumulate.
  */
-export const JEV_PACING_PLANNING_FACTOR: Readonly<Record<OcxComboSpeedTier, number>> = { fast: 3, ultrafast: 8 };
+const JEV_PACING_PLANNING_FACTOR: Readonly<Record<OcxComboSpeedTier, number>> = { fast: 3, ultrafast: 8 };
 /** A tier is sustainable only if every window is forecast at or under this used percentage at reset. */
 export const JEV_PACING_CEILING_PERCENT = 95;
-export const JEV_PACING_MAX_READING_AGE_MS = 30 * 60_000;
-export const JEV_PACING_MAX_LOOKBACK_MS = 7 * 86_400_000;
-export const JEV_PACING_MIN_POINTS = 3;
+const JEV_PACING_MAX_READING_AGE_MS = 30 * 60_000;
+const JEV_PACING_MAX_LOOKBACK_MS = 7 * 86_400_000;
+const JEV_PACING_MIN_POINTS = 3;
 const WINDOW_LENGTH_MS: Readonly<Record<JevPacingWindowName, number>> = { "5h": 5 * 3_600_000, weekly: 7 * 86_400_000, monthly: 30 * 86_400_000 };
 /** History must span at least this long before a window's rate is trusted. */
-export const JEV_PACING_MIN_SPAN_MS: Readonly<Record<JevPacingWindowName, number>> = { "5h": 30 * 60_000, weekly: 6 * 3_600_000, monthly: 6 * 3_600_000 };
+const JEV_PACING_MIN_SPAN_MS: Readonly<Record<JevPacingWindowName, number>> = { "5h": 30 * 60_000, weekly: 6 * 3_600_000, monthly: 6 * 3_600_000 };
 
 export type JevPacingReason =
   | "sustainable" | "no_sustainable_accelerated_tier" | "no_permitted_tier" | "unknown_account"
   | "account_unusable" | "no_current_window" | "stale_window" | "missing_window" | "window_without_reset" | "insufficient_history";
 
-export interface JevPacingWindowForecast {
+interface JevPacingWindowForecast {
   window: JevPacingWindowName;
   usedPercent: number;
   resetsInMs: number;
@@ -60,7 +60,7 @@ export interface JevPacingWindowForecast {
   /** Forecast used percentage at reset per tier. */
   projected: Record<JevPacedTier, number>;
 }
-export interface JevPacingChoice {
+interface JevPacingChoice {
   tier: JevPacedTier;
   reason: JevPacingReason;
   forecasts: JevPacingWindowForecast[];

@@ -8,33 +8,28 @@ import {
   type CleanupResult,
 } from "./storage-cleanup-types";
 
-export function ArchivedCleanupPanel({
-  apiBase,
-  locale,
-  t,
-  onDone,
-}: {
-  apiBase: string;
-  locale: Locale;
-  t: TFn;
-  onDone: () => void;
-}) {
-  const [percent, setPercent] = useState(25);
-  const [preview, setPreview] = useState<CleanupPreview | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [permanent, setPermanent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+function mapCleanupError(t: TFn, code: string | undefined, fallback?: string, trashDir?: string) {
+  switch (code) {
+    case "codex_busy": return t("storage.cleanup.err.codex_busy");
+    case "stale_preview": return t("storage.cleanup.err.stale_preview");
+    case "restore_pending_overlap": return t("storage.cleanup.err.restore_pending_overlap");
+    case "referenced_history": return t("storage.cleanup.err.referenced_history");
+    case "invalid_digest": return t("storage.cleanup.err.invalid_digest");
+    case "invalid_mode": return t("storage.cleanup.err.invalid_mode");
+    case "fs_failed":
+      return trashDir
+        ? t("storage.cleanup.err.fs_failed_trash", { trashDir })
+        : t("storage.cleanup.err.fs_failed");
+    case "db_reconcile_failed": return t("storage.cleanup.err.db_reconcile_failed");
+    case "cleanup_failed": return t("storage.cleanup.err.cleanup_failed");
+    default: return fallback ?? t("storage.cleanup.cleanupFailed");
+  }
+}
+
+function useCleanupDialogFocus(confirmOpen: boolean, busy: boolean, closeConfirm: () => void) {
   const cancelRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const busyRef = useRef(false);
-
-  const closeConfirm = useCallback((clearPreview = false) => {
-    setConfirmOpen(false);
-    setPermanent(false);
-    if (clearPreview) setPreview(null);
-  }, []);
 
   useEffect(() => {
     busyRef.current = busy;
@@ -54,23 +49,34 @@ export function ArchivedCleanupPanel({
     };
   }, [confirmOpen, closeConfirm]);
 
-  const mapCleanupError = (code: string | undefined, fallback?: string, trashDir?: string) => {
-    switch (code) {
-      case "codex_busy": return t("storage.cleanup.err.codex_busy");
-      case "stale_preview": return t("storage.cleanup.err.stale_preview");
-      case "restore_pending_overlap": return t("storage.cleanup.err.restore_pending_overlap");
-      case "referenced_history": return t("storage.cleanup.err.referenced_history");
-      case "invalid_digest": return t("storage.cleanup.err.invalid_digest");
-      case "invalid_mode": return t("storage.cleanup.err.invalid_mode");
-      case "fs_failed":
-        return trashDir
-          ? t("storage.cleanup.err.fs_failed_trash", { trashDir })
-          : t("storage.cleanup.err.fs_failed");
-      case "db_reconcile_failed": return t("storage.cleanup.err.db_reconcile_failed");
-      case "cleanup_failed": return t("storage.cleanup.err.cleanup_failed");
-      default: return fallback ?? t("storage.cleanup.cleanupFailed");
-    }
-  };
+  return cancelRef;
+}
+
+export function ArchivedCleanupPanel({
+  apiBase,
+  locale,
+  t,
+  onDone,
+}: {
+  apiBase: string;
+  locale: Locale;
+  t: TFn;
+  onDone: () => void;
+}) {
+  const [percent, setPercent] = useState(25);
+  const [preview, setPreview] = useState<CleanupPreview | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [permanent, setPermanent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const closeConfirm = useCallback((clearPreview = false) => {
+    setConfirmOpen(false);
+    setPermanent(false);
+    if (clearPreview) setPreview(null);
+  }, []);
+
+  const cancelRef = useCleanupDialogFocus(confirmOpen, busy, closeConfirm);
 
   const formatPreset = (value: number) =>
     t("storage.cleanup.preset", {
@@ -89,7 +95,7 @@ export function ArchivedCleanupPanel({
       });
       if (!res.ok) {
         const json = await res.json().catch(() => ({})) as { error?: string };
-        throw new Error(mapCleanupError(json.error, t("storage.cleanup.previewFailed")));
+        throw new Error(mapCleanupError(t, json.error, t("storage.cleanup.previewFailed")));
       }
       const json = await res.json() as CleanupPreview;
       setPreview(json);
@@ -118,12 +124,12 @@ export function ArchivedCleanupPanel({
       if (!res.ok) {
         const json = await res.json().catch(() => ({})) as CleanupResult;
         if (json.error === "stale_preview") closeConfirm(true);
-        throw new Error(mapCleanupError(json.error, json.message, json.trashDir));
+        throw new Error(mapCleanupError(t, json.error, json.message, json.trashDir));
       }
       const json = await res.json() as CleanupResult;
       if (!json.ok) {
         if (json.error === "stale_preview") closeConfirm(true);
-        throw new Error(mapCleanupError(json.error, json.message, json.trashDir));
+        throw new Error(mapCleanupError(t, json.error, json.message, json.trashDir));
       }
       closeConfirm(true);
       const complete = permanent

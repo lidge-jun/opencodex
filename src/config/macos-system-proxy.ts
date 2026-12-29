@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { isIP } from "node:net";
 
 export type MacOSProxyReader = () => string | null;
-export type UnrepresentableCounts = { cidr: number; hostname: number; wildcard: number; other: number };
+type UnrepresentableCounts = { cidr: number; hostname: number; wildcard: number; other: number };
 export type MacOSSystemProxyResult =
   | { kind: "proxy"; httpUrl?: string; httpsUrl?: string; exceptions: string[]; droppedLinkLocal: boolean }
   | { kind: "unsafe-exceptions"; unrepresentable?: UnrepresentableCounts; setting?: string }

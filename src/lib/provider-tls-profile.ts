@@ -10,13 +10,13 @@ import {
   type ProxyEnvMap,
 } from "./proxy-env";
 
-export type ProviderTlsProfile = "antigravity-browser";
+type ProviderTlsProfile = "antigravity-browser";
 /**
  * `pending` means the profile is configured and valid but no request has used it yet; the
  * dashboard must not report a configured profile as `disabled` before its first send.
  */
-export type ProviderTlsProfileStatus = "disabled" | "pending" | "active" | "failed";
-export const ANTIGRAVITY_TLS_HOSTS = new Set([
+type ProviderTlsProfileStatus = "disabled" | "pending" | "active" | "failed";
+const ANTIGRAVITY_TLS_HOSTS = new Set([
   "daily-cloudcode-pa.googleapis.com",
   "cloudcode-pa.googleapis.com",
 ]);

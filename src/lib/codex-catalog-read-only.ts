@@ -33,9 +33,9 @@ export class CodexCatalogReadOnlyError extends Error {
 }
 
 /** The artifact name OpenCodex writes and owns. Nothing else inherits this repair. */
-export const CODEX_CATALOG_FILE_NAME = "opencodex-catalog.json";
+const CODEX_CATALOG_FILE_NAME = "opencodex-catalog.json";
 
-export function isOwnedCodexCatalogPath(path: string): boolean {
+function isOwnedCodexCatalogPath(path: string): boolean {
   return basename(path) === CODEX_CATALOG_FILE_NAME;
 }
 

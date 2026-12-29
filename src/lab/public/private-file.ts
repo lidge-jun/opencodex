@@ -14,13 +14,13 @@ import type { Stats } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { sameFileIdentity } from "../../lib/file-identity";
 
-export type PrivateFileCommitFault = "before_publish" | "parent_directory_sync" | null;
+type PrivateFileCommitFault = "before_publish" | "parent_directory_sync" | null;
 let privateFileCommitFaultForTests: PrivateFileCommitFault = null;
 let privateFileCleanupSyncFaultForTests = false;
 const PRIVATE_STAGE_RE = /^\..+\.(\d+)\.[0-9a-f-]{36}\.tmp$/;
 export const PRIVATE_FILE_STAGE_RETENTION_MS = 24 * 60 * 60 * 1000;
 
-export interface PrivateFilePublishOptions {
+interface PrivateFilePublishOptions {
   /** Validate or harden the empty stage before caller-controlled bytes are written. */
   prepareStage?: (stagePath: string) => void;
 }

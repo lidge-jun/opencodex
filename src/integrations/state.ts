@@ -68,7 +68,7 @@ export type StateReason =
   /** A path selector we cannot resolve, e.g. a relative OPENCLAW_CONFIG_PATH. */
   | "unresolvable-path";
 
-export interface PendingIntegrationOperation {
+interface PendingIntegrationOperation {
   kind: OperationKind;
   opId: string;
   /** An undo only: the operation it was undoing, when it recorded one. */
@@ -141,7 +141,7 @@ function assertNever(segment: never): never {
 export { readPath };
 
 /** Does the document carry any fragment we would write? */
-export function hasOurFragments(doc: unknown, contribution: ManagedContribution): boolean {
+function hasOurFragments(doc: unknown, contribution: ManagedContribution): boolean {
   return contribution.fragments.some(fragment => readPath(doc, fragment.path) !== undefined);
 }
 
@@ -517,7 +517,7 @@ export function classifyIntegration(input: {
     : { state: "stale" };
 }
 
-export interface IntegrationStateInput {
+interface IntegrationStateInput {
   modelNames?: ExportModelNames;
   clientId: IntegrationClientId;
   models: readonly ExportModel[];
@@ -607,7 +607,7 @@ let retriedThisProcess = false;
  * an explicitly supplied one so tests stay order-independent. Never throws: a
  * retry failure is a logged no-op, not a failed read.
  */
-export function retryPendingPrunesOnce(store: IntegrationStateStore): void {
+function retryPendingPrunesOnce(store: IntegrationStateStore): void {
   if (store.root === createIntegrationStateStore().root) {
     if (retriedThisProcess) return;
     retriedThisProcess = true;

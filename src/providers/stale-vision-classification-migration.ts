@@ -2,7 +2,7 @@
 import { PROVIDER_REGISTRY, providerMatchesRegistryTransport } from "./registry";
 import type { OcxConfig } from "../types";
 
-export interface StaleVisionClassification {
+interface StaleVisionClassification {
   /** Registry provider id whose saved rows may carry the wrong classification. */
   provider: string;
   model: string;
@@ -11,7 +11,7 @@ export interface StaleVisionClassification {
   toModalities: string[];
 }
 
-export interface StaleVisionClassificationProjection {
+interface StaleVisionClassificationProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

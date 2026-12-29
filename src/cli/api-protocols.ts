@@ -59,7 +59,7 @@ function list(value: unknown): string {
 }
 
 /** Human view of the `GET /api/protocols` body (also the PATCH answer). */
-export function protocolInfoLines(payload: unknown): string[] {
+function protocolInfoLines(payload: unknown): string[] {
   if (!isRec(payload)) return [text(payload)];
   const lines = [
     `Contract: ${text(payload.contractVersion)}  policy revision: ${text(payload.policyRevision)}`,
@@ -101,7 +101,7 @@ export function protocolInfoLines(payload: unknown): string[] {
 }
 
 /** Human view of a `ProtocolPlanV1`. */
-export function protocolPlanLines(plan: unknown): string[] {
+function protocolPlanLines(plan: unknown): string[] {
   if (!isRec(plan)) return [text(plan)];
   const lines = [
     `${text(plan.inbound)} ${text(plan.requestedModel)}: ${text(plan.mode)} (${text(plan.routeKind)} route, ${text(plan.basis)})`,
@@ -154,7 +154,7 @@ async function explain(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 }
 
 /** The `PATCH /api/protocols/settings` body the flags describe, or `undefined` for a read. */
-export function protocolPolicyPatch(args: string[]): Rec | undefined {
+function protocolPolicyPatch(args: string[]): Rec | undefined {
   const messages = takeOption(args, "--messages");
   const gemini = takeOption(args, "--gemini");
   const unrepresentable = takeOption(args, "--unrepresentable");
@@ -216,5 +216,3 @@ export async function handleApiCommand(argv: string[], deps: RuntimeApiDeps = {}
     else throw new CliUsageError(sub ? `unknown api command ${sub}` : "an api command is required", USAGE);
   });
 }
-
-export const API_USAGE = USAGE;

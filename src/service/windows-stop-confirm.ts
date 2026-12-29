@@ -45,7 +45,7 @@ export interface WindowsStopConfirmDeps {
   enumerate(timeoutMs: number): MaybePromise<readonly WindowsStopProcessEntry[] | null>;
 }
 
-export type WindowsStopConfirmOutcome = "freed" | "survived" | "port-held-by-foreign" | "unconfirmed" | "unknown";
+type WindowsStopConfirmOutcome = "freed" | "survived" | "port-held-by-foreign" | "unconfirmed" | "unknown";
 
 export interface WindowsStopConfirmResult {
   outcome: WindowsStopConfirmOutcome;

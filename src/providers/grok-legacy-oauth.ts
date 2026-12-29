@@ -11,10 +11,10 @@ export const GROK_LEGACY_OAUTH_PROVIDER_ID = "grok-legacy-oauth" as const;
 export const GROK_LEGACY_OAUTH_DISPLAY_NAME = "xAI Grok (Legacy OAuth)" as const;
 export const GROK_LEGACY_OAUTH_ACCOUNT_TYPE = "xai-legacy-oauth" as const;
 
-export const GROK_LEGACY_OAUTH_ISSUER = "https://auth.x.ai";
+const GROK_LEGACY_OAUTH_ISSUER = "https://auth.x.ai";
 export const GROK_LEGACY_OAUTH_DISCOVERY_URL = `${GROK_LEGACY_OAUTH_ISSUER}/.well-known/openid-configuration`;
-export const GROK_LEGACY_OAUTH_CLIENT_ID = XAI_OAUTH_CLIENT_ID;
-export const GROK_LEGACY_OAUTH_SCOPE = XAI_OAUTH_SCOPE;
+const GROK_LEGACY_OAUTH_CLIENT_ID = XAI_OAUTH_CLIENT_ID;
+const GROK_LEGACY_OAUTH_SCOPE = XAI_OAUTH_SCOPE;
 
 export const GROK_LEGACY_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing";
 export const GROK_LEGACY_BILLING_CREDITS_URL = `${GROK_LEGACY_BILLING_URL}?format=credits`;
@@ -54,7 +54,7 @@ const TERMINAL_REFRESH_OAUTH_ERRORS = new Set([
   "revoked_token",
 ]);
 
-export type GrokLegacyOAuthErrorReason =
+type GrokLegacyOAuthErrorReason =
   | "redirect_refused"
   | "needs_login"
   | "access_denied"
@@ -120,14 +120,14 @@ export function validateGrokLegacyAuthUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
-export interface GrokLegacyOAuthEndpoints {
+interface GrokLegacyOAuthEndpoints {
   issuer: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
   deviceAuthorizationEndpoint: string;
 }
 
-export interface GrokLegacyFetchDeps {
+interface GrokLegacyFetchDeps {
   fetch?: typeof globalThis.fetch;
   signal?: AbortSignal;
   sleep?: (ms: number) => Promise<void>;
@@ -321,7 +321,7 @@ function clampDeviceIntervalMs(raw: unknown, ttlMs: number): number {
   return Math.min(ttlMs, Math.max(DEVICE_MIN_INTERVAL_MS, Math.round(seconds * 1000)));
 }
 
-export interface GrokLegacyDeviceGrant {
+interface GrokLegacyDeviceGrant {
   deviceCode: string;
   userCode: string;
   verificationUri: string;
@@ -712,7 +712,7 @@ export function parseGrokLegacyCreditsBody(value: unknown): { percent: number; r
   };
 }
 
-export type GrokLegacyQuotaStatus = "ok" | "needs_login" | "not_eligible" | "error";
+type GrokLegacyQuotaStatus = "ok" | "needs_login" | "not_eligible" | "error";
 
 export interface GrokLegacyQuotaProbeResult {
   provider: typeof GROK_LEGACY_OAUTH_PROVIDER_ID;
@@ -726,7 +726,7 @@ export interface GrokLegacyQuotaProbeResult {
   checkedAtMs: number;
 }
 
-export interface GrokLegacyQuotaProbeInput {
+interface GrokLegacyQuotaProbeInput {
   accessToken: string;
   upstreamAccountId?: string;
   /** Allow fallback to monthly `/v1/billing` when weekly credits are absent (default: true). */

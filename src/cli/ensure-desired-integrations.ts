@@ -234,7 +234,7 @@ export async function ensureClaudeDesktopMatchesDesired(
   }
 }
 
-export type EnsureDesiredIntegrationsBranch =
+type EnsureDesiredIntegrationsBranch =
   | { kind: "live"; hostname?: string; probeHostname?: string }
   | { kind: "spawned" };
 

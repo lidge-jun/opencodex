@@ -47,15 +47,15 @@ function snapshotOnce(path: string): "absent" | "created" | "reused" {
   }
 }
 
-export function backupConfigBeforeDevinProviderMerge(configPath = getConfigPath()): "absent" | "created" | "reused" {
+function backupConfigBeforeDevinProviderMerge(configPath = getConfigPath()): "absent" | "created" | "reused" {
   return snapshotOnce(configPath);
 }
 
-export function backupAuthBeforeDevinProviderMerge(authPath = getAuthStorePath()): "absent" | "created" | "reused" {
+function backupAuthBeforeDevinProviderMerge(authPath = getAuthStorePath()): "absent" | "created" | "reused" {
   return snapshotOnce(authPath);
 }
 
-export interface DevinProviderMergeProjection {
+interface DevinProviderMergeProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
@@ -125,7 +125,7 @@ export function projectDevinProviderMerge(config: OcxConfig): DevinProviderMerge
   };
 }
 
-export interface DevinProviderMergeStartupDeps {
+interface DevinProviderMergeStartupDeps {
   project: typeof projectDevinProviderMerge;
   /** config.json snapshot; runs only when the projection changed something. */
   backupConfig: () => void;

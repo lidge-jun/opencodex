@@ -60,7 +60,7 @@ const MATRIX_JOBS = ["keyring-smoke", "npm-global-smoke"] as const;
 test("release history checks run with complete git history in gates", () => {
   const steps = jobs.gates?.steps ?? [];
   const checkout = steps.find(step => step.uses?.startsWith("actions/checkout@"));
-  const releaseTests = steps.find(step => step.run?.includes("release-history.test.cjs"));
+  const releaseTests = steps.find(step => step.run?.includes("release-history.test.cjs") || step.run?.includes(".github/scripts/*.test.cjs"));
   expect(releaseTests).toBeDefined();
   expect(checkout?.with?.["fetch-depth"]).toBe(0);
 });

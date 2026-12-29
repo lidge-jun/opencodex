@@ -52,7 +52,7 @@ export function runTurnWebSearchIterationLimit(maxSearches: number): number {
   return maxSearches + 3;
 }
 
-export interface RunTurnWebSearchDeps {
+interface RunTurnWebSearchDeps {
   parsed: OcxParsedRequest;
   plan: SidecarPlan;
   /** Required for the openai backend (ChatGPT forward path). */

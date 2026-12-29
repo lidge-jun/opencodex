@@ -22,10 +22,10 @@ export interface TransientProbeLease {
   readonly expiresAt: number;
 }
 
-export type TransientProbeOutcome = "recovered" | "failed";
+type TransientProbeOutcome = "recovered" | "failed";
 
 /** What a settle did to the lease. */
-export type TransientProbeSettle = "applied" | "stale" | "expired";
+type TransientProbeSettle = "applied" | "stale" | "expired";
 
 interface AccountProbeState {
   /** Bumped on every lease grant and every external invalidation. */
@@ -165,7 +165,7 @@ export function invalidateTransientProbe(accountId: string): void {
   state.leaseExpiresAt = undefined;
 }
 
-export interface TransientProbeDiagnostics {
+interface TransientProbeDiagnostics {
   readonly held: boolean;
   readonly generation: number;
   readonly leaseId?: string;
@@ -198,7 +198,7 @@ export function transientProbeStateCount(): number {
 }
 
 /** What a request may do while its bound account is held. */
-export type HeldAccountDispatch =
+type HeldAccountDispatch =
   | { kind: "probe"; lease: TransientProbeLease }
   | { kind: "detour"; accountId: string }
   | { kind: "withheld"; boundAccountId: string; detourAccountId?: string; retryAt: number };
@@ -256,7 +256,7 @@ function nextProbeAt(accountId: string, now: number, minIntervalMs?: number): nu
 
 /* Pool-wide recovery backpressure                                     */
 
-export interface PoolBackpressurePolicy {
+interface PoolBackpressurePolicy {
   /** Sliding window the ratio is measured over. */
   readonly windowMs: number;
   /** Recovery dispatches (retries + probes) admitted per observed initial send. */
@@ -268,13 +268,13 @@ export interface PoolBackpressurePolicy {
   readonly minRecoveryAllowance: number;
 }
 
-export const DEFAULT_POOL_BACKPRESSURE_POLICY: PoolBackpressurePolicy = {
+const DEFAULT_POOL_BACKPRESSURE_POLICY: PoolBackpressurePolicy = {
   windowMs: 10_000,
   maxRetryRatio: 0.2,
   minRecoveryAllowance: 3,
 };
 
-export interface PoolBackpressureState {
+interface PoolBackpressureState {
   readonly windowMs: number;
   readonly initialSends: number;
   readonly recoveryDispatches: number;
@@ -285,7 +285,7 @@ export interface PoolBackpressureState {
   readonly ratioLimit: number;
 }
 
-export interface PoolBackpressureLimiter {
+interface PoolBackpressureLimiter {
   /** A new request's FIRST send. Always recorded, never refused. */
   recordInitialSend(now?: number): void;
   /** Admit one retry dispatch, or refuse when the window's ratio is spent. */
@@ -408,9 +408,9 @@ export function clearPoolRecoveryState(): void {
 }
 
 /** What one physical send IS, as far as the recovery window is concerned. */
-export type PoolRecoveryDispatchClass = "initial" | "retry" | "probe";
+type PoolRecoveryDispatchClass = "initial" | "retry" | "probe";
 
-export interface PoolRecoveryDispatchDecision {
+interface PoolRecoveryDispatchDecision {
   readonly admitted: boolean;
   /** Earliest moment another recovery dispatch could be admitted. */
   readonly retryAt: number;
@@ -439,7 +439,7 @@ export const CODEX_BURST_MOVE_MAX_UNANSWERED = 3;
 
 const CODEX_BURST_MOVE_FAILURE_COOLDOWN_MS = DEFAULT_POOL_BACKPRESSURE_POLICY.windowMs;
 
-export type BurstMoveOutcome = "healthy" | "failed" | "neutral";
+type BurstMoveOutcome = "healthy" | "failed" | "neutral";
 
 export interface BurstMoveLease {
   readonly destinationAccountId: string;
@@ -447,7 +447,7 @@ export interface BurstMoveLease {
   settle(outcome: BurstMoveOutcome): void;
 }
 
-export type BurstMoveAdmission =
+type BurstMoveAdmission =
   | { readonly admitted: true; readonly lease: BurstMoveLease }
   | { readonly admitted: false; readonly reason: "destination-failed" | "aborted" | "deadline" | "backpressure" };
 
