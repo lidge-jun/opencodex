@@ -302,6 +302,8 @@
 .awi-overview .api-panel {
   padding: 18px;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .awi-overview .api-auth-list {
@@ -423,6 +425,8 @@
 .api-auth-matrix-scroll {
   overflow-x: auto;
   overscroll-behavior-x: contain;
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
 }
 

@@ -197,13 +197,13 @@ function SuggestionCard({
         </span>
         <span className="rb-suggest-actions">
           {suggestion.kind === "create" ? (
-            <button type="button" className="btn btn-primary btn-sm" aria-expanded={drafting} disabled={busy} onClick={() => onDraft(!drafting)}>
+            <button type="button" className="btn btn-sm" aria-expanded={drafting} disabled={busy} onClick={() => onDraft(!drafting)}>
               {t("comboSuggest.generate")}
             </button>
           ) : (
             <button
               type="button"
-              className="btn btn-primary btn-sm"
+              className="btn btn-sm"
               disabled={busy || target?.allowMeteredTargets !== true || locked}
               title={locked ? t("cws.unsavedTitle") : undefined}
               onClick={() => target && void save(extendedCombo(target, suggestion.members, tierOf), false)}

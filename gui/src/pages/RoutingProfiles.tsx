@@ -562,16 +562,16 @@ export default function RoutingProfiles({
         every static gate. The actions stay; a heading cannot carry buttons, so they sit
         in a plain toolbar row.
       */}
-      <div className="row" style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginBottom: 12 }}>
+      <div className="row" style={{ display: "flex", gap: 8, justifyContent: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>{t("common.retry")}</button>
         <button type="button" className="btn btn-primary btn-sm" onClick={startCreate}>
           <span aria-hidden="true">+</span> {t("routing.createProfile")}
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()}>{t("common.retry")}</button>
       </div>
 
       {loadError ? <Notice tone="err">{t("routing.loadFailed")}: {loadError}</Notice> : null}
       {status ? <Notice tone={status.ok ? "ok" : "err"}>{status.message}</Notice> : null}
-      {loaded && !loadError && profiles.length === 0 && !draft ? <p className="muted">{t("routing.empty")}</p> : null}
+      {loaded && !loadError && profiles.length === 0 && !draft ? <div className="empty"><p className="muted" style={{ margin: 0 }}>{t("routing.empty")}</p></div> : null}
 
       {profiles.length > 0 ? (
         <div className="panel" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -677,7 +677,7 @@ export default function RoutingProfiles({
                   </div>
                 );
               })}
-              <button type="button" className="btn btn-ghost btn-sm" onClick={addCandidate}>
+              <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: "flex-start" }} onClick={addCandidate}>
                 <span aria-hidden="true">+</span> {t("routing.candidate")}
               </button>
             </div>
@@ -765,35 +765,37 @@ export default function RoutingProfiles({
 
           <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
             <legend className="field-label">{t("routing.limits")}</legend>
-            <label className="field-label">
-              <code>maxEstimatedCostUsd</code>
-              <input
-                className="input"
-                type="number"
-                min={0}
-                step="any"
-                value={draft.limits.maxEstimatedCostUsd}
-                onChange={event => setDraft(current => current ? {
-                  ...current,
-                  limits: { ...current.limits, maxEstimatedCostUsd: event.target.value },
-                } : current)}
-              />
-            </label>
-            <label className="field-label">
-              <code>onUnknownCost</code>
-              <Select
-                fullWidth
-                value={draft.limits.onUnknownCost}
-                onChange={value => setDraft(current => current ? {
-                  ...current,
-                  limits: {
-                    ...current.limits,
-                    onUnknownCost: value as UnknownCostCapMode,
-                  },
-                } : current)}
-                options={UNKNOWN_COST_CAP_OPTIONS.map(mode => ({ value: mode, label: t(`routing.unknownEvidence.${mode}` as const) }))}
-              />
-            </label>
+            <div className="model-grid">
+              <label className="field-label">
+                <code>maxEstimatedCostUsd</code>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={draft.limits.maxEstimatedCostUsd}
+                  onChange={event => setDraft(current => current ? {
+                    ...current,
+                    limits: { ...current.limits, maxEstimatedCostUsd: event.target.value },
+                  } : current)}
+                />
+              </label>
+              <label className="field-label">
+                <code>onUnknownCost</code>
+                <Select
+                  fullWidth
+                  value={draft.limits.onUnknownCost}
+                  onChange={value => setDraft(current => current ? {
+                    ...current,
+                    limits: {
+                      ...current.limits,
+                      onUnknownCost: value as UnknownCostCapMode,
+                    },
+                  } : current)}
+                  options={UNKNOWN_COST_CAP_OPTIONS.map(mode => ({ value: mode, label: t(`routing.unknownEvidence.${mode}` as const) }))}
+                />
+              </label>
+            </div>
           </fieldset>
 
           <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
@@ -939,18 +941,18 @@ export default function RoutingProfiles({
             ) : null}
           </fieldset>
 
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? t("common.saving") : t("common.save")}
-            </button>
-            <button type="button" className="btn btn-ghost" disabled={saving} onClick={cancelEdit}>
-              {t("common.cancel")}
-            </button>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
             {selected ? (
-              <button type="button" className="btn btn-ghost" disabled={saving} onClick={() => void removeProfile()}>
+              <button type="button" className="btn btn-danger" style={{ marginRight: "auto" }} disabled={saving} onClick={() => void removeProfile()}>
                 {t("common.remove")}
               </button>
             ) : null}
+            <button type="button" className="btn btn-ghost" disabled={saving} onClick={cancelEdit}>
+              {t("common.cancel")}
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? t("common.saving") : t("common.save")}
+            </button>
           </div>
         </form>
       ) : null}
@@ -974,68 +976,49 @@ export default function RoutingProfiles({
           />
         </label>
         <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={tools}
-            onChange={event => {
-              setTools(event.target.checked);
-              clearDryRun();
-            }}
-          />
+          <input type="checkbox" checked={tools} onChange={event => { setTools(event.target.checked); clearDryRun(); }} />
           {t("routing.dryRunTools")}
         </label>
         <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={image}
-            onChange={event => {
-              setImage(event.target.checked);
-              clearDryRun();
-            }}
-          />
+          <input type="checkbox" checked={image} onChange={event => { setImage(event.target.checked); clearDryRun(); }} />
           {t("routing.dryRunImage")}
         </label>
         <label className="checkbox">
-          <input
-            type="checkbox"
-            checked={structured}
-            onChange={event => {
-              setStructured(event.target.checked);
-              clearDryRun();
-            }}
-          />
+          <input type="checkbox" checked={structured} onChange={event => { setStructured(event.target.checked); clearDryRun(); }} />
           {t("routing.dryRunStructured")}
         </label>
-        <button type="button" className="btn btn-primary" disabled={!selected || running} onClick={() => void runDryRun()}>
+        <button type="button" className="btn btn-primary" style={{ alignSelf: "flex-start" }} disabled={!selected || running} onClick={() => void runDryRun()}>
           {t("routing.dryRunRun")}
         </button>
         {dryRunError ? <Notice tone="err">{dryRunError}</Notice> : null}
         {dryRunResult ? (
-          <table className="tbl">
-            <thead>
-              <tr>
-                <th>{t("routing.candidate")}</th>
-                <th>{t("routing.eligible")}</th>
-                <th>{t("routing.exclusions")}</th>
-                <th>{t("routing.costCap")}</th>
-                <th>{t("routing.score")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dryRunResult.candidates.map((candidate, index) => (
-                <tr key={`${candidate.provider}/${candidate.model}`}>
-                  <td>
-                    {candidate.provider}/{candidate.model}
-                    {index === dryRunResult.selectedIndex ? ` ✓ (${t("routing.selected")})` : ""}
-                  </td>
-                  <td>{candidate.eligible ? t("routing.yes") : t("routing.no")}</td>
-                  <td>{candidate.exclusions.map(exclusion => fmtExclusion(exclusion.code, t)).join(", ") || t("routing.none")}</td>
-                  <td>{fmtCapOutcome(candidate.cost?.capOutcome, t, unavailable)}</td>
-                  <td>{candidate.score ? candidate.score.total.toFixed(3) : unavailable}</td>
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>{t("routing.candidate")}</th>
+                  <th>{t("routing.eligible")}</th>
+                  <th>{t("routing.exclusions")}</th>
+                  <th>{t("routing.costCap")}</th>
+                  <th>{t("routing.score")}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {dryRunResult.candidates.map((candidate, index) => (
+                  <tr key={`${candidate.provider}/${candidate.model}`}>
+                    <td>
+                      {candidate.provider}/{candidate.model}
+                      {index === dryRunResult.selectedIndex ? ` ✓ (${t("routing.selected")})` : ""}
+                    </td>
+                    <td>{candidate.eligible ? t("routing.yes") : t("routing.no")}</td>
+                    <td>{candidate.exclusions.map(exclusion => fmtExclusion(exclusion.code, t)).join(", ") || t("routing.none")}</td>
+                    <td>{fmtCapOutcome(candidate.cost?.capOutcome, t, unavailable)}</td>
+                    <td>{candidate.score ? candidate.score.total.toFixed(3) : unavailable}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : null}
       </div>
 

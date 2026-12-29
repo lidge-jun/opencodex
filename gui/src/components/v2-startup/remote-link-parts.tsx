@@ -65,10 +65,10 @@ export function LinkIntro({ onTurnOn }: { onTurnOn: () => void }) {
           </div>
           {machine(childIcon, t("link.role.child"), t("link.role.childHint"))}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-4 text-[13px] leading-5 text-fg-muted">
-          <span className="min-w-0 flex-1">{t("link.setup.requirements")}</span>
+        <div className="flex flex-col items-start gap-2 border-t border-line pt-4 text-[13px] leading-5 text-fg-muted sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:gap-y-1">
+          <span className="min-w-0 sm:flex-1">{t("link.setup.requirements")}</span>
           <a href="https://opencodex.me/guides/remote-link/" target="_blank" rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-highlight hover:underline [&_svg]:size-3.5">
+            className="inline-flex shrink-0 items-center gap-1 font-medium text-highlight hover:underline [&_svg]:size-3.5">
             {t("link.setup.guide")}<IconExternal aria-hidden="true" />
           </a>
         </div>

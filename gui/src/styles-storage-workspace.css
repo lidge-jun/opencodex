@@ -520,6 +520,10 @@
   line-height: var(--leading-body);
 }
 
+.storage-page-head-feedback:empty {
+  display: none;
+}
+
 .storage-page-meta {
   display: flex;
   flex-wrap: wrap;
@@ -617,6 +621,10 @@
   align-items: stretch;
 }
 
+.storage-cleanup-manual .storage-manual-panel__controls > .btn {
+  align-self: flex-start;
+}
+
 .storage-cleanup-manual .storage-manual-panel__slider {
   flex: 1 1 auto;
 }
@@ -663,6 +671,12 @@
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.storage-manual-panel__presets .btn.active {
+  background: var(--ocx-accent, var(--accent));
+  color: var(--ocx-on-accent, var(--accent-ink));
+  border-color: var(--ocx-accent, var(--accent));
 }
 
 .storage-manual-panel__status {
@@ -753,6 +767,20 @@
 
   .storage-policy-enable {
     align-items: flex-start;
+  }
+
+  .storage-ledger-card__kv .stw-kv-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .storage-ledger-card__kv .stw-kv-row dt {
+    width: auto;
+  }
+
+  .storage-ledger-card__kv .stw-kv-row dd {
+    word-break: normal;
+    overflow-wrap: break-word;
   }
 }
 
