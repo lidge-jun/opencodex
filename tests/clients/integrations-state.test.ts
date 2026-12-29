@@ -263,6 +263,19 @@ describe("ordering guards", () => {
     expect(status.reason).toBe("foreign-edit");
   });
 
+  test("a file that is not UTF-8 is never read as a text it does not hold", () => {
+    const path = join(home, "encoded.json");
+    const load = (...bytes: (string | number[])[]) => {
+      writeFileSync(path, Buffer.concat(bytes.map(part => Buffer.from(part as string))));
+      return loadTarget({ ...fileIO(), appendJournal: () => {}, putRecord: () => {}, dropRecord: () => {} }, path);
+    };
+    for (const text of ["", "{}", "\uFEFF{}", '{ "name": "\uC6D0\uBCF8 \u{1F600} \uFFFD" }']) expect(load(text)).toEqual({ ok: true, before: text });
+    // Korean in CP949, one Latin-1 letter, a character cut off at the end, and UTF-16.
+    for (const bytes of [[0xbf, 0xf8, 0xba, 0xbb], [0xe9], [0xec, 0x9b], [0xff, 0xfe, 0x7b, 0x00, 0x7d, 0x00]]) {
+      expect(load("// ", bytes)).toEqual({ ok: false, why: "read-failed", notUtf8: path });
+    }
+  });
+
   test("a stat failure is not absence either", () => {
     const io = {
       ...fileIO(),

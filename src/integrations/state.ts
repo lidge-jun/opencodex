@@ -33,6 +33,7 @@ import {
   droidNormalizedContributionMatchesRecord,
   droidNormalizedFileMatchesRecord,
   isHermesAffinityUpgrade,
+  ownedRemainder,
   protectedContributionFingerprint,
   refreshablePathsOf,
   semanticProtectedContributionFingerprint,
@@ -581,7 +582,10 @@ export function buildIntegrationContribution(
   const mode = resolveModelNames(input.clientId, input.modelNames,
     record?.configPath === effective.configPath ? record.modelNames : undefined);
   context.models = namedExportContext(input.clientId, { ...context, modelNames: mode }).models;
-  if (record?.configPath === effective.configPath) context.ownedPaths = record.fragmentPaths;
+  if (record?.configPath === effective.configPath) {
+    // A single setting the user changed is theirs, and what they chose can serve as well as ours.
+    context.ownedPaths = record.fragmentFingerprints ? ownedRemainder(record, parsed)?.fragmentPaths ?? [] : record.fragmentPaths;
+  }
   if (input.clientId === "droid" && input.droidReasoningDefaults === undefined && record?.configPath === effective.configPath) {
     const inherited = recordedDroidContributionMatches(parsed, record)
       ? droidDefaultsFromOwnedRows(context, parsed, record.fragmentPaths)

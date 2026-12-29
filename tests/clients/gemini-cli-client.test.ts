@@ -123,6 +123,20 @@ describe("gemini-cli", () => {
     expect(both()).toEqual({ env: null, settings: "{ broken" });
   });
 
+  test.each([".env", "settings.json"] as const)("leaves a %s in another encoding alone and names it", async name => {
+    await connect();
+    // "원본" as a Korean Windows editor saves it. Decoded as UTF-8, it could not be written back.
+    const comment = Buffer.concat([Buffer.from(name === ".env" ? "# " : "// "), Buffer.from([0xbf, 0xf8, 0xba, 0xbb]), Buffer.from("\n")]);
+    const bytes = Buffer.concat([comment, readFileSync(join(geminiDir, name))]);
+    writeFileSync(join(geminiDir, name), bytes);
+    const message = expect.stringContaining(`${join(geminiDir, name)} is not UTF-8 text`);
+    expect(status()).toMatchObject({ state: "unsafe", unifiedState: "unavailable" });
+    for (const change of [applyIntegrationCoordinated, overwriteIntegrationCoordinated, disableIntegrationCoordinated]) {
+      expect(await change({ ...input(), port: 10200 })).toMatchObject({ ok: false, reason: "unsafe", message });
+    }
+    expect(readFileSync(join(geminiDir, name)).equals(bytes)).toBe(true);
+  });
+
   test("needs loopback and never writes a real key", async () => {
     const remote = { ...config, hostname: "0.0.0.0", apiKeys: [{ id: "k", key: "sk-real", name: "n" }] } as unknown as OcxConfig;
     expect(await applyIntegrationCoordinated({ ...input(), config: remote })).toMatchObject({ ok: false, reason: "non_loopback" });
@@ -169,6 +183,28 @@ describe("gemini-cli settings the person changes while connected", () => {
     expect(status().unifiedState).toBe("on");
     expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
     expect(both()).toEqual({ env: null, settings: API_KEY_MODE });
+  });
+
+  test("an overwrite leaves a key the person entered, and so does the disconnect after it", async () => {
+    await connect();
+    googleSignIn();
+    write(".env", "GOOGLE_GEMINI_BASE_URL=https://mine\nGEMINI_API_KEY=their-key\n");
+    expect(previewIntegration(input(), { operation: "overwrite" }).changes.filter(({ kind }) => kind === "replace").map(({ path }) => path))
+      .toEqual(["env.GOOGLE_GEMINI_BASE_URL", "settings.security.auth.selectedType"]);
+    expect(await overwriteIntegrationCoordinated(input())).toMatchObject({ ok: true });
+    expect(both()).toEqual({ env: "GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:10100\nGEMINI_API_KEY=their-key\n", settings: API_KEY_MODE });
+    expect(status().unifiedState).toBe("on");
+    expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+    expect(read(".env")).toBe("GEMINI_API_KEY=their-key\n");
+  });
+
+  test("an overwrite takes back its own key, and the disconnect after it leaves no empty file", async () => {
+    await connect();
+    write(".env", LINES.replace("http://127.0.0.1:10100", "https://mine"));
+    expect(await overwriteIntegrationCoordinated(input())).toMatchObject({ ok: true });
+    expect(both()).toEqual({ env: LINES, settings: API_KEY_MODE });
+    expect((await disableIntegrationCoordinated(input())).ok).toBe(true);
+    expect(both()).toEqual({ env: null, settings: null });
   });
 
   test("a value the person deleted does not block disconnect", async () => {

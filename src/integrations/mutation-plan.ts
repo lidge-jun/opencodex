@@ -30,7 +30,7 @@ import {
 import { createClineIO, ClineTransactionError } from "./cline-io";
 import { clientFileIO } from "./client-file-io";
 import { parseClineDocument } from "./cline-document";
-import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
+import { PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO, type IntegrationWriteRefusal } from "./config-io";
 import {
   INTEGRATION_CLIENTS,
   boundIntegrationConfigPath,
@@ -1060,10 +1060,7 @@ export function observeIntegration(
   const loaded = loadTarget(io, configPath);
   if (!loaded.ok) {
     return {
-      failed: observationFailure("unsafe", "unsafe",
-        loaded.why === "read-failed"
-          ? `${configPath} exists but could not be read`
-          : `${configPath} is not a regular file`),
+      failed: observationFailure("unsafe", "unsafe", targetFailureMessage(configPath, loaded)),
     } as const;
   }
   const before = loaded.before;

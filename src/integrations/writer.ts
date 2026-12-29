@@ -20,7 +20,7 @@ import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
 import { copyPlainData } from "../lib/plain-data";
 import type { OcxConfig } from "../types";
-import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
+import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO } from "./config-io";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import {
   fingerprint,
@@ -32,6 +32,7 @@ import {
 import {
   protectedContributionFingerprint,
   fragmentFingerprintsOf,
+  overwrittenPaths,
   refreshablePathsOf,
   semanticProtectedContributionFingerprint,
 } from "./ownership-policy";
@@ -491,8 +492,9 @@ function applyOrRefreshIntegration(
       const retainedRow = sourceRoot && parseSegment(sourceRoot).kind === "select" ? sourceRoot : null;
       const priorCreated = record?.createdContainers ?? [];
       const prunable = new Set(priorCreated.filter(path => path !== retainedRow));
+      const taken = !record ? [] : classified.state === "conflict" ? overwrittenPaths(record, parsed, contribution) : record.fragmentPaths;
       const base = classified.state === "stale" && record
-        ? removeFragments(parsed, record.fragmentPaths, prunable).doc
+        ? removeFragments(parsed, taken, prunable).doc
         : classified.state === "conflict" && record
           /*
            * A forced overwrite of a `foreign-edit` conflict drops what the previous
@@ -507,7 +509,7 @@ function applyOrRefreshIntegration(
            * them, so a later disable removes our leaves and leaves their structure
            * standing.
            */
-          ? removeFragments(parsed, record.fragmentPaths, prunable).doc
+          ? removeFragments(parsed, taken, prunable).doc
           : parsed;
       // Computed against the document as it stands BEFORE the merge: afterwards
       // every container exists and "did we create this?" is unanswerable.
@@ -533,7 +535,7 @@ function applyOrRefreshIntegration(
       } else if (target.sourcePreserving) {
         const patched = patchSource({
           format: target.format, jsonc: exportSpec.jsonc ?? false, before,
-          remove: base === parsed ? [] : record!.fragmentPaths, upsert: contribution.fragments, expected: nextDocument,
+          remove: base === parsed ? [] : taken, upsert: contribution.fragments, expected: nextDocument,
         });
         // Our entries are in it, so the text is never the one of a file that can go.
         if (!patched || patched.text === null) return refuse(clientId, "unsafe", "unsafe", sourceRefusalReason(target.format, configPath, "it was left alone"));
@@ -842,10 +844,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   const target = loadTarget(io, configPath);
   if (!target.ok) {
     return refuse(clientId, "unsafe", "unsafe",
-      target.why === "read-failed"
-        ? `${configPath} exists but could not be read; the backup is at ${backupHint ?? "(none)"}`
-        : `${configPath} is not a regular file; the backup is at ${backupHint ?? "(none)"}`,
-      backupHint);
+      `${targetFailureMessage(configPath, target)}; the backup is at ${backupHint ?? "(none)"}`, backupHint);
   }
   const current = target.before;
 
