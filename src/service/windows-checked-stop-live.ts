@@ -41,21 +41,33 @@ import { windowsProcessNative, type WindowsProcessNativeApi, type WindowsTermina
 import type { WindowsListenerIdentity, WindowsPortSample, WindowsStopConfirmDeps } from "./windows-stop-confirm";
 import { windowsSchedulerCsvIncludesTask } from "./windows-scheduler";
 import { windowsTaskInstanceStopScript, verifyWindowsTaskEngineProof, verifyWindowsTaskStopProof } from "./windows-task-instance-stop";
+import { classifyWindowsTaskXmlOwnership } from "./windows-taskxml";
+import { windowsWscript } from "./windows-wscript";
 
-// Only a missing task after connecting to the local root folder establishes absence.
+// Only a missing task from GetTask after connecting to the local root folder establishes absence.
+// When a task exists, emit its Unicode XML as base64 UTF-8 so ownership is verified losslessly.
 const TASK_REGISTRATION_SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$PSModuleAutoLoadingPreference = 'None'
 try {
   $service = [Activator]::CreateInstance([type]::GetTypeFromProgID('Schedule.Service', $true))
   $service.Connect()
   $folder = $service.GetFolder('\')
-} catch { 'unknown'; return }
+} catch { [Console]::WriteLine('unknown'); return }
 try {
   $task = $folder.GetTask('${TASK}')
-  if ($null -ne $task) { 'present' } else { 'unknown' }
 } catch {
-  if ($_.Exception.GetBaseException().HResult -eq -2147024894) { 'absent' } else { 'unknown' }
-}`;
+  if ($_.Exception.GetBaseException().HResult -eq -2147024894) { [Console]::WriteLine('absent') } else { [Console]::WriteLine('unknown') }
+  return
+}
+try {
+  if ($null -eq $task) { [Console]::WriteLine('unknown'); return }
+  $xml = [string]$task.Xml
+  if ([string]::IsNullOrWhiteSpace($xml)) { [Console]::WriteLine('unknown'); return }
+  $utf8 = [Text.UTF8Encoding]::new($false, $true)
+  [Console]::WriteLine('present ' + [Convert]::ToBase64String($utf8.GetBytes($xml)))
+} catch { [Console]::WriteLine('unknown') }`;
 
 export interface WindowsStopCommandResult {
   status: number | null;
@@ -331,21 +343,53 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
     async probeScheduler(timeoutMs) {
       const deadline = performance.now() + timeoutMs;
       const unknown = { status: "unknown", detail: "the Task Scheduler query did not answer" } as const;
-      const direct = await run("schtasks", ["/query", "/tn", `\\${TASK}`, "/fo", "CSV", "/nh", "/hresult"], timeoutMs);
-      if (direct.timedOut || performance.now() >= deadline) return unknown;
+      const control = options.remainingMs || options.signal
+        ? { remainingMs: options.remainingMs, signal: options.signal }
+        : undefined;
+      const budget = () => options.signal?.aborted
+        ? null
+        : wholeTimeoutMs(Math.min(deadline - performance.now(), options.remainingMs?.() ?? Infinity));
+      const initial = budget();
+      if (initial === null) return unknown;
+      const direct = await run("schtasks", ["/query", "/tn", `\\${TASK}`, "/fo", "CSV", "/nh", "/hresult"], initial, undefined, control);
+      if (direct.timedOut || performance.now() >= deadline || options.signal?.aborted) return unknown;
+      const classify = (xml: string, allowLossyPaths: boolean) => {
+        const ownership = classifyWindowsTaskXmlOwnership(xml, windowsLauncherPaths(), windowsWscript(), { allowLossyPaths });
+        if (ownership === "ours") return { status: "present" } as const;
+        if (ownership === "foreign") return { status: "absent" } as const;
+        return ownership === "lossy-other" ? null : unknown;
+      };
       if (direct.status === 0 && (direct.windowsExitCode ?? 0) === 0
-        && direct.stdout.trimStart().toLowerCase().startsWith(`"\\${TASK}",`)) return { status: "present" };
-      if (direct.windowsExitCode !== undefined) {
+        && direct.stdout.trimStart().toLowerCase().startsWith(`"\\${TASK}",`)) {
+        const xmlTimeout = budget();
+        if (xmlTimeout === null) return unknown;
+        const xmlResult = await run("schtasks", ["/query", "/tn", `\\${TASK}`, "/xml"], xmlTimeout, undefined, control);
+        if (xmlResult.timedOut || xmlResult.status !== 0 || performance.now() >= deadline || options.signal?.aborted) return unknown;
+        const classified = classify(xmlResult.stdout, true);
+        if (classified !== null) return classified;
+        // Lossy console code page (#3064) mangled a non-matching path: fall through to bounded COM XML read.
+      } else if (direct.windowsExitCode !== undefined) {
         const missing = 0x80070002; // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
         const statusAgrees = direct.status === 2 || (direct.status !== null && (direct.status >>> 0) === missing);
         return direct.windowsExitCode === missing && statusAgrees ? { status: "absent" } : unknown;
       }
-      const remaining = wholeTimeoutMs(deadline - performance.now());
+      const remaining = budget();
       if (remaining === null) return unknown;
-      const probe = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", TASK_REGISTRATION_SCRIPT], remaining);
-      if (probe.timedOut || probe.status !== 0 || performance.now() >= deadline) return unknown;
+      const probe = await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", TASK_REGISTRATION_SCRIPT], remaining, undefined, control);
+      if (probe.timedOut || probe.status !== 0 || performance.now() >= deadline || options.signal?.aborted) return unknown;
       const status = probe.stdout.trim();
-      return status === "present" || status === "absent" ? { status } : unknown;
+      if (status === "absent") return { status: "absent" };
+      if (status.startsWith("present ")) {
+        const encoded = status.slice("present ".length);
+        const bytes = Buffer.from(encoded, "base64");
+        if (!encoded || bytes.toString("base64") !== encoded) return unknown;
+        try {
+          return classify(new TextDecoder("utf-8", { fatal: true }).decode(bytes), false) ?? unknown;
+        } catch {
+          return unknown;
+        }
+      }
+      return unknown;
     },
     async probeWinsw(timeoutMs) {
       // One cap covers both reads: the ownership query gets only what the state query left.

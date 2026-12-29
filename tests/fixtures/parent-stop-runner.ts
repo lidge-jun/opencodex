@@ -73,6 +73,8 @@ const options = JSON.parse(readFileSync(0, "utf8")) as {
   windowsPartAUnderOwnWrapper?: boolean;
   windowsWinswStopped?: boolean;
   windowsPartAReject?: boolean;
+  /** Live Windows 11 bug regression: a foreign home owns \opencodex-proxy in Task Scheduler. */
+  windowsForeignSchedulerTask?: boolean;
 };
 if (options.legacyWindowsEvidence) {
   // Fake Windows process evidence at the OS boundary. The production argv/listener
@@ -458,6 +460,43 @@ if (options.windowsPartAUnderOwnWrapper) {
     }),
   });
 }
+if (options.windowsForeignSchedulerTask) {
+  // Home A owns \opencodex-proxy while Home B runs plain `ocx stop`. Run the REAL Part A and
+  // REAL probeScheduler against injected schtasks answers; endTask/PowerShell must never run.
+  (await import("../../src/cli/stop-windows-checked")).resetOcxWindowsStopForTests("win32");
+  const { windowsCheckedStopLiveDeps } = await import("../../src/service/windows-checked-stop-live");
+  const { buildWindowsTaskXml } = await import("../../src/service/windows-taskxml");
+  const sid = "S-1-5-21-100-200-300-1001";
+  const foreignLauncher = "C:\\Users\\home-a\\.opencodex\\opencodex-service-launcher.vbs";
+  const foreignXml = buildWindowsTaskXml("C:\\Users\\home-a\\.opencodex\\opencodex-service.cmd", foreignLauncher, undefined, sid)
+    .replace('<Principal id="Author">', `<Principal id="Author"><UserId>${sid}</UserId>`);
+  (await import("../../src/service/windows-service-stop")).setWindowsServiceStopHooksForTests({
+    liveDeps: liveOptions => {
+      const live = windowsCheckedStopLiveDeps({
+        ...liveOptions,
+        run: async (program, args) => {
+          if (program === "schtasks" && args.includes("/fo")) {
+            return { status: 0, windowsExitCode: 0, stdout: '"\\opencodex-proxy","N/A","Running"\r\n', stderr: "", timedOut: false };
+          }
+          if (program === "schtasks" && args.includes("/xml")) {
+            return { status: 0, stdout: foreignXml, stderr: "", timedOut: false };
+          }
+          return unexpected(`windowsForeignSchedulerTask runner: ${program} ${args.join(" ")}`);
+        },
+        snapshot: async () => [],
+      });
+      return {
+        ...live,
+        probeScheduler: async timeoutMs => { calls.service++; return live.probeScheduler(timeoutMs); },
+        probeWinsw: () => "nonexistent",
+        scheduleServicePid: () => null,
+        endTask: () => unexpected("endTask on foreign task"),
+        openWatch: () => ({ status: "gone" }),
+        terminate: () => unexpected("terminate on foreign task"),
+      };
+    },
+  });
+}
 if (options.handover) process.env.OCX_UPDATE_TEARDOWN_HANDOVER = "1";
 // The Windows stop wiring (on a Windows host, or windowsStopWiring) stops the manager through the checked
 // stop's Part A, not the Detailed form faked above; its real Part A probes Task Scheduler and WinSW and reads the
@@ -465,7 +504,7 @@ if (options.handover) process.env.OCX_UPDATE_TEARDOWN_HANDOVER = "1";
 // execFileSync calls. A case without a Part A scenario of its own gets the same answer the Detailed fake gives:
 // no registered manager, or one that took the proxy down with it.
 const windowsWiring = process.platform === "win32" || options.windowsStopWiring === true;
-if (windowsWiring && !options.windowsPartA && !options.windowsPartAReject && !options.windowsPartAUnderOwnWrapper) {
+if (windowsWiring && !options.windowsPartA && !options.windowsPartAReject && !options.windowsPartAUnderOwnWrapper && !options.windowsForeignSchedulerTask) {
   const { partAResult, partBResult } = await import("../helpers/windows-stop-caller-fixtures");
   (await import("../../src/service/windows-service-stop")).setWindowsServiceStopHooksForTests({
     partA: async () => {

@@ -708,12 +708,17 @@ async function runPackageManagerSelfUpdate(manager, child) {
   let admittedToken = initialOwnership.subjectToken;
   let npmFailure = null;
   const closeActivation = () => {
-    const open = activationJournal;
-    activationJournal = undefined;
-    if (!open) return;
+    const open = activationJournal, openManaged = managed;
+    activationJournal = managed = undefined;
     let failed;
-    try { failed = open.abort(); } finally { open.release(); }
+    if (open) { try { failed = open.abort(); } finally { open.release(); } }
+    if (openManaged) { try { openManaged.release(); } catch (error) { failed ??= error; } }
     if (failed) throw failed;
+  };
+  const closeActivationBestEffort = () => {
+    try { closeActivation(); } catch (error) {
+      console.warn(`opencodex: could not settle update journal (${error?.message ?? error}).`);
+    }
   };
   function recoverStoppedRuntimeAfterFailure(reason) {
     authorityLauncher = postUpdateLauncher;
@@ -887,10 +892,11 @@ async function runPackageManagerSelfUpdate(manager, child) {
     // semantics: graceful drain, service stop, native Codex restore). Gate on the service
     // and the runtime-port record too: a service-managed or orphaned proxy can be live
     // while ocx.pid is stale/missing.
+    try {
     if (!homePolicy.packageOnly && trayBeforeUpdate.stopBeforeReplacement) {
       console.log("⏹  Handing off the Windows tray before updating...");
       try {
-        if (!homePolicy.authorizeMutation("tray")) { releaseUpdateLease(); process.exit(1); }
+        if (!homePolicy.authorizeMutation("tray")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
         let stopAttempted = false;
         handoffWindowsTrayForUpdate(trayBeforeUpdate, {
           stop: () => {
@@ -902,6 +908,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
           start: () => { if (stopAttempted && homePolicy.authorizeMutation("own-tray")) return runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation); },
         });
       } catch {
+        closeActivationBestEffort();
         releaseUpdateLease();
         console.error("opencodex: could not stop the Windows tray; aborting before package replacement.");
         process.exit(1);
@@ -917,36 +924,40 @@ async function runPackageManagerSelfUpdate(manager, child) {
     // whether the obligation is safe to finish.
     const hasPendingTeardown = hasPendingTeardownIn(readdirSync, configDir());
     if (homePolicy.packageOnly && hasPendingTeardown) {
+      closeActivationBestEffort();
       releaseUpdateLease();
       console.error("opencodex: pending teardown requires manual recovery before package replacement; run 'ocx stop' from the owning installation.");
       process.exit(1);
     }
     const stopNeeded = !homePolicy.packageOnly && (serviceWasInstalled || hasRuntimeState || hasPendingTeardown);
     if (stopNeeded && !runtimePlan.mayStopRuntime) {
+      closeActivationBestEffort();
       releaseUpdateLease();
       console.error(runtimePlan.notice
         ?? "opencodex: update stopped because this installation may not stop the current runtime.");
       process.exit(1);
     }
     if (stopNeeded) {
-      if (!homePolicy.authorizeMutation("runtime")) { releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
       const preStopPlan = planUpdateRuntimeHandling({
         ...readOwnership(), serviceInstalled: serviceWasInstalled, supervision: observeSupervision(),
       });
       if (!preStopPlan.mayStopRuntime) {
         console.error(preStopPlan.notice);
+        closeActivationBestEffort();
         releaseUpdateLease();
         process.exit(1);
       }
-      if (!homePolicy.authorizeMutation("runtime")) { releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation("runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
       if (serviceWasInstalled && !homePolicy.serviceAllowed) {
         console.warn("Service authority changed before proxy stop; check 'ocx service status' before retrying the update.");
+        closeActivationBestEffort();
         releaseUpdateLease();
         process.exit(1);
       }
       stopAttempted = true;
       console.log("⏹  Stopping the running proxy before updating...");
-      if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { releaseUpdateLease(); process.exit(1); }
+      if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { closeActivationBestEffort(); releaseUpdateLease(); process.exit(1); }
       const stopArgs = [launcher, "stop"];
       stopArgs.push("--json");
       const stopEnv = mutationChildEnvironment();
@@ -981,6 +992,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
       const settlement = readStopSettlement(stopRes.stdout, stopRes.status);
       const historyOnlyStop = decision.reason === "history-only";
       if (!decision.proceed) {
+        // Settle the open pre_snapshot journal before recovery/exit; an unwritable journal must not keep the proxy or tray down.
+        closeActivationBestEffort();
         if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
         if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled, teardownOutstanding)) {
           const restored = restoreCertifiedStoppedService();
@@ -1037,12 +1050,17 @@ async function runPackageManagerSelfUpdate(manager, child) {
       || !replacementPlan.mayReplacePackage || replacementLiveness !== "dead" || !canRecoverDowngrade();
     const undrained = !refused && mayLowerVersion(String(current), latest) ? drainCredentials() : null;
     if (refused || undrained) {
+      closeActivationBestEffort();
       recoverStoppedRuntimeAfterFailure("replacement was refused");
       releaseUpdateLease();
       if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
       console.error((undrained && `opencodex: ${undrained}`) ?? replacementPlan.notice
         ?? "opencodex: update stopped because runtime ownership or liveness changed after the stop decision; rerun from the beginning.");
       process.exit(1);
+    }
+    } catch (error) {
+      closeActivationBestEffort();
+      throw error;
     }
   };
   const restoreOwedTray = () => {
@@ -1087,40 +1105,47 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const packageDir = resolve(here, "..");
         const swapPrepared = async handoff => {
           announce();
-          if (!homePolicy.authorizeMutation("package")) throw new Error("Automatic package update refused.");
-          console.log(selectorRepairHint({ home: configDir() }));
-          const adapter = transactionAdapter(handoff);
-          const tx = await transactionalNpmUpdateAsync({
-            runNpm: adapter.runNpm,
-            deps: adapter.deps,
-            packageDir,
-            pkgName: PKG,
-            targetVersion: latest || undefined,
-            tag,
-            cachePath: npmCachePath,
-            stateHome: configDir(),
-            activation: activationJournal,
-            beforeSwap: () => (latestStateSnapshot = createNpmStateSnapshotIfAllowed({
-              homePolicy, home: configDir(), packageDir, readerVersion: current, attemptId: activationJournal.record.attempt,
-            })),
-            beforeActivate: markStateSnapshotSwapped,
-            mayReplacePackage: () => {
-              // After the swap this launcher's own files are the previous package. Keep probing those.
-              const parked = join(activationJournal.record.from.root, "bin", "ocx.mjs");
-              authorityLauncher = existsSync(parked) ? parked : launcher;
-              const ownership = readOwnership();
-              const plan = planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
-              const liveness = currentPackageRuntimeLiveness();
-              return homePolicy.authorizeMutation("package") && ownership.subjectToken === admittedToken
-                && plan.mayReplacePackage && liveness === "dead" && adapter.mayReplacePackage();
-            },
-            log: (line) => console.log(line),
-          });
-          authorityLauncher = launcher;
-          if (!tx.ok && tx.processTreeExited !== false) activationJournal.abort();
-          // The next attempt can end this process at once, so what happened here is recorded now.
-          if (tx.rolledBack === true) { childOutcome = { phase: "failed", rollbackPerformed: true }; session.noteRollback(); }
-          return tx;
+          let enteredTransaction = false;
+          try {
+            if (!homePolicy.authorizeMutation("package")) throw new Error("Automatic package update refused.");
+            console.log(selectorRepairHint({ home: configDir() }));
+            const adapter = transactionAdapter(handoff);
+            enteredTransaction = true;
+            const tx = await transactionalNpmUpdateAsync({
+              runNpm: adapter.runNpm,
+              deps: adapter.deps,
+              packageDir,
+              pkgName: PKG,
+              targetVersion: latest || undefined,
+              tag,
+              cachePath: npmCachePath,
+              stateHome: configDir(),
+              activation: activationJournal,
+              beforeSwap: () => (latestStateSnapshot = createNpmStateSnapshotIfAllowed({
+                homePolicy, home: configDir(), packageDir, readerVersion: current, attemptId: activationJournal.record.attempt,
+              })),
+              beforeActivate: markStateSnapshotSwapped,
+              mayReplacePackage: () => {
+                // After the swap this launcher's own files are the previous package. Keep probing those.
+                const parked = join(activationJournal.record.from.root, "bin", "ocx.mjs");
+                authorityLauncher = existsSync(parked) ? parked : launcher;
+                const ownership = readOwnership();
+                const plan = planUpdateRuntimeHandling({ ...ownership, serviceInstalled: serviceWasInstalled, supervision: observeSupervision() });
+                const liveness = currentPackageRuntimeLiveness();
+                return homePolicy.authorizeMutation("package") && ownership.subjectToken === admittedToken
+                  && plan.mayReplacePackage && liveness === "dead" && adapter.mayReplacePackage();
+              },
+              log: (line) => console.log(line),
+            });
+            authorityLauncher = launcher;
+            if (!tx.ok && tx.processTreeExited !== false) activationJournal.abort();
+            // The next attempt can end this process at once, so what happened here is recorded now.
+            if (tx.rolledBack === true) { childOutcome = { phase: "failed", rollbackPerformed: true }; session.noteRollback(); }
+            return tx;
+          } catch (error) {
+            if (!enteredTransaction) closeActivationBestEffort();
+            throw error;
+          }
         };
         const activated = await activatePreparedNpmUpdate({
           prepared: preparedNpm,
@@ -1159,8 +1184,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
       } else {
         await stopForReplacement();
         announce();
-        if (!homePolicy.authorizeMutation("package")) throw new Error("Automatic package update refused.");
-        managed.beforeSpawn();
+        try {
+          if (!homePolicy.authorizeMutation("package")) throw new Error("Automatic package update refused.");
+          managed.beforeSpawn();
+        } catch (error) {
+          closeActivationBestEffort();
+          throw error;
+        }
         const update = runPnpmGlobalUpdate({
           packageName: PKG,
           currentVersion: current,
