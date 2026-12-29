@@ -4,5 +4,5 @@ disallowed-methods = [
     { path = "std::process::exit", reason = "Return ExitCode from main so cleanup runs" },
     { path = "std::env::var", reason = "Read the environment at the configuration boundary" },
     { path = "std::process::Command::new", reason = "Construct commands in a designated process module" },
-    { path = "std::os::unix::process::CommandExt::pre_exec", reason = "Avoid callbacks between fork and exec" },
+    { path = "std::os::unix::process::CommandExt::pre_exec", reason = "Avoid callbacks between fork and exec", allow-invalid = true },
 ]
