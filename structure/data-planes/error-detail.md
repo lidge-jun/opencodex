@@ -232,7 +232,7 @@ Explicit client contracts take precedence over diagnostic-sentence matching. See
 An upstream incomplete event cannot select structural diagnostic wording by copying a sentence; only
 producer provenance selects the legacy message path. Fixed contracts cover context overflow, cyber policy, terminal refusals, replay refusal, translation
 buffer limits, inconsistent refusal representations, undeclared tools, unsatisfied required tools, structured-output schema refusal and non-conformance,
-transport failure and incomplete streams. Context overflow uses the fixed context-window sentence; cyber policy uses `CYBER_POLICY_FALLBACK_MESSAGE`. No contract interpolates upstream fields.
+transport failure and incomplete streams. Context overflow uses the fixed context-window sentence; cyber policy uses `CYBER_POLICY_FALLBACK_MESSAGE`. No contract interpolates upstream fields. A generic, unvetoed translated failure inside a 200 stream (`brokeMidStream`) says that the provider returned an error before the response was complete, because the lost 502 can no longer tell a client that the step may be repeated.
 
 `src/lib/error-destination.ts` bounds any destination named by a local send-budget error. The
 constructor accepts an opaque branded label and revalidates it while building the message. URL

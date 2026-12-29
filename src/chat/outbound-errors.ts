@@ -1,5 +1,5 @@
 import { applyReplayRefusalClientHeaders, applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, REPLAY_REFUSED_STATUS, REPLAY_REFUSAL_MESSAGE, withheldReplayDiagnostic, terminalReplayVetoStatus } from "../lib/upstream-retry";
-import { ownedChatErrorPayload, CLIENT_ERROR_CONTRACTS, proxyMessagePresentation, type ClientErrorContract } from "../lib/client-error-body";
+import { ownedChatErrorPayload, isRepeatableStreamFailure, CLIENT_ERROR_CONTRACTS, proxyMessagePresentation, type ClientErrorContract } from "../lib/client-error-body";
 import { isDefiniteContextOverflow } from "../lib/context-overflow-verdict";
 import { isThroughputLimitText } from "../claude/outbound";
 import { legacyFailureVerdict, legacyStreamErrorStatus as streamErrorStatus, type ChatReplayVeto, type FailureVerdictSink } from "./failure-verdict";
@@ -170,7 +170,7 @@ export function chatCompletionsStreamErrorPayload(message: string, details?: Cha
   if (details?.replayVeto === "preserve_error" && details.status !== undefined) verdict.status = details.status;
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
   const payload: Rec = details?.proxyAuthored ? legacy.payload : ownedChatErrorPayload({
-    status: verdict.status, type: error.type, code: error.code, contract: details?.contract,
+    status: verdict.status, type: error.type, code: error.code, contract: details?.contract, brokeMidStream: streamed && isRepeatableStreamFailure(details),
     evidence: { status: verdict.status, type: error.type, code: error.code ?? undefined, message },
   });
   if (streamed && details?.replayVeto === "preserve_error") payload.retryable = false;

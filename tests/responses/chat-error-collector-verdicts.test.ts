@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { chatCompletionsErrorBody, chatCompletionsFailedResponse, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
+import { chatCompletionsErrorBody, chatCompletionsFailedResponse, chatCompletionsStreamErrorPayload, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
 import { nativeChatSse } from "../../src/server/chat-native-sse";
 import { collectChatCompletionResponse, encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
 import { CLIENT_ERROR_CONTRACTS, rememberProxyErrorMessage } from "../../src/lib/client-error-body";
@@ -159,4 +159,21 @@ for (const producer of ["direct", "translated"] as const) test(`Chat ${producer}
     expect(body.error).toEqual(event.error);
     expect(body.error).toMatchObject({ code: example.code, message: example.text });
   }
+});
+
+test("a provider failure inside a 200 stream says so in its text, and every other text stays", async () => {
+  const detail = "upstream detail that stays private";
+  const midStream = "The provider returned an error before the response was complete.";
+  const cutOff = "upstream stream ended without a terminal signal — possible truncation";
+  const streamed = (message: string, details?: Parameters<typeof chatCompletionsStreamErrorPayload>[1]) =>
+    chatCompletionsStreamErrorPayload(message, details).payload as { error: { message: string; type: string }; retryable?: boolean };
+  expect(streamed(detail, { status: 502 }).error).toMatchObject({ message: midStream, type: "server_error" });
+  expect(streamed(cutOff, { status: 502 }).error.message).toBe(cutOff);
+  expect(streamed(detail, { status: 429 }).error.message).toBe("The provider rate limit was reached; retry later.");
+  // A specific refusal comes back on every repeat, and a vetoed failure must not be repeated: both keep the neutral text.
+  expect(streamed(detail, { status: 502, code: "missing_tool_result" }).error.message).toBe("The provider failed to complete the request.");
+  expect(streamed(detail, { status: 502, replayVeto: "preserve_error" })).toMatchObject({ error: { message: "The provider failed to complete the request." }, retryable: false });
+  // An HTTP error still carries its status, so its text is unchanged.
+  const http = await ownedChatErrorResponse(502, detail).json() as { error: { message: string } };
+  expect(http.error.message).toBe("The provider failed to complete the request.");
 });

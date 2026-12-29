@@ -110,6 +110,18 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
 interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
+  /** A repeatable provider failure after the 200 was sent, see STREAM_BROKEN_MESSAGE. */
+  brokeMidStream?: boolean;
+}
+/**
+ * Inside an HTTP 200 stream the 502 is gone, so only the text tells a client that the provider
+ * failed midway and the step may be repeated. Clients match on "provider returned an error".
+ */
+const STREAM_BROKEN_MESSAGE = "The provider returned an error before the response was complete.";
+const REPEATABLE_STREAM_CODES: ReadonlySet<string> = new Set(["", "server_error", "upstream_error", "upstream_server_error"]);
+/** Only a generic provider failure: a specific code, such as `missing_tool_result`, comes back on every repeat. */
+export function isRepeatableStreamFailure(details?: { code?: string | null; replayVeto?: unknown }): boolean {
+  return !details?.replayVeto && REPEATABLE_STREAM_CODES.has(details?.code ?? "");
 }
 export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const { status, evidence } = options;
@@ -117,10 +129,11 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
   const code = OPENAI_ERROR_CODES.get(options.code ?? "") ?? (status === 401 ? "invalid_api_key" : status === 404 ? "model_not_found" : status === 429 ? "rate_limit_exceeded" : null);
   const fixedMessage = options.contract === undefined
     && code !== "cyber_policy" && code !== "context_length_exceeded" ? fixedProxyErrorMessage(evidence.message) : undefined;
+  const condition = classifyUpstreamCondition(evidence) ?? "upstream_failed";
   const message = actionableRefusalMessage(evidence, code, options.contract)
     ?? (options.contract ? CLIENT_ERROR_CONTRACTS[options.contract] : undefined) ?? fixedMessage
     ?? LOCAL_CHAT_ERROR_MESSAGES.get(options.localReason ?? "") ?? CODE_MESSAGES.get(code ?? "")
-    ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
+    ?? (options.brokeMidStream && condition === "upstream_failed" ? STREAM_BROKEN_MESSAGE : upstreamConditionMessage(condition, options.providerId));
   return { error: { message, type, param: null, code } };
 }
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
