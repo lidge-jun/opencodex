@@ -192,6 +192,10 @@ removed, and `oldestReadable` rises only when an update from the older format ma
 `tests/update/update-contract-gate.test.ts` holds the table to that fixed record. It does not cover
 stores added later.
 
+`homeCompatibilityRefusal` in the same file is the comparison without a package. The container image calls it
+with the ranges of its own table before it starts, see
+[container state](ops/container-state.md).
+
 The check covers npm installations. pnpm and Bun replace the active package themselves, without a
 stage to inspect, so `ocx update` does not check the contract there. The desktop app and standalone
 builds carry no contract. After a failed npm start, the launcher restores the state first, then

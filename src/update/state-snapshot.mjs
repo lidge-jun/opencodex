@@ -361,6 +361,7 @@ export function createStateSnapshot(options) {
     readerContract,
     readerContractPath,
     readerVersion,
+    prune = true, // false for a caller without the update lease; its attempts are cleaned up when one is settled
     now = () => new Date().toISOString(),
   } = options ?? {};
   if (typeof attemptId !== "string" || !SAFE_ID.test(attemptId)) fail("invalid update attempt id");
@@ -387,7 +388,7 @@ export function createStateSnapshot(options) {
     // Before the first copy, so that an attempt killed halfway is recognized and removed later.
     writeExclusiveDurable(join(attemptDir, SNAPSHOT_FENCE_FILENAME), canonicalJson({ schema: 1, attemptId, state: "creating" }), 0o600);
     const sequence = nextSequence(backupsDir);
-    pruneSnapshots(backupsDir, attemptId, "creating");
+    if (prune) pruneSnapshots(backupsDir, attemptId, "creating");
     const reader = readReaderEvidence({ readerContract, readerContractPath, readerVersion });
     for (const candidate of candidates.values()) {
       const sourceRoot = rootPaths[candidate.root];
@@ -576,4 +577,13 @@ export function settleRecordedSnapshot({ home, record }) {
   const outcome = FINAL_OUTCOME[record.phase];
   if (!outcome || !record.snapshot || !existsSync(record.snapshot)) return;
   settleActivationSnapshot({ home, attempt: record.attempt, outcome, packagesUnmoved: record.phase === "cancelled" && record.step === UNMOVED });
+}
+
+/**
+ * Retire a snapshot that belongs to no activation journal, as a container image takes them. Only earlier retired
+ * attempts go with it. The copy of a rolled back update stays until a journal supersedes it.
+ */
+export function retireStateSnapshot(snapshot) {
+  recordInMarker(snapshot, { retired: true });
+  pruneSnapshots(dirname(snapshot.path));
 }

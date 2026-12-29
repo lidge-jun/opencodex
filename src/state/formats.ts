@@ -99,6 +99,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("update-snapshot-complete", "update-snapshot-complete.json", "src/update/state-snapshot.mjs"),
   coordination("update-snapshot-fence", "update-snapshot-fence.json", "src/update/state-restore.mjs"),
   coordination("update-snapshot-receipt", "update-snapshot-receipt.json", "src/update/state-restore.mjs"),
+  coordination("container-image", "container-image.json", "docker/state.ts"),
   authoritative("companion-settings", "companion.json", "src/companion/settings.ts"),
   // Kept on a rollback: an older copy could turn a feature back on that someone switched off.
   authoritative("feature-safety", "feature-safety.json", "src/features/feature-safety-store.ts"),

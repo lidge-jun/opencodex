@@ -30,6 +30,7 @@ const dependencies = {
   process: { argv: [process.execPath, launcher, "update", ...argv], env: process.env, execPath: process.execPath, platform: process.platform, once: process.once.bind(process), exit: code => process.exit(code) },
   createLegacyUpdateSession,
   openLauncherActivation: () => ({ record: {attempt: "fixture"}, release() {}, commit: () => ({to:{root: dirname(launcher)}}) }),
+  selectorRepairHint: () => "fixture repair hint",
   markStateSnapshotSwapped: () => { throw Error("mock transaction has no snapshot"); },
   console, PKG: "@bitkyc08/opencodex", here: dirname(launcher), dirname, join, resolve, fileURLToPath,
   currentPackageVersion: () => "1.0.0", updateTag: () => "latest",

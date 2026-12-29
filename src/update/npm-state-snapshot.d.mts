@@ -22,7 +22,7 @@ export declare function previousPackageMayReturn(snapshotDir: string): boolean;
 /** Whether the CLI only prints its help for these arguments. */
 export declare function asksForHelp(args: readonly string[]): boolean;
 /** Why this command may not run while a state restore is unfinished, or null. */
-export declare function interruptedRestoreRefusal(args: readonly string[], home: string): string | null;
+export declare function interruptedRestoreRefusal(args: readonly string[], home: string, resumed?: string): string | null;
 /** An updater's authority for everything that starts a proxy: the given one, and no unfinished state restore. */
 export declare function startAuthorizer(authorizeMutation: import("./mutation-guard.mjs").UpdateMutationAuthorizer, home: () => string): import("./mutation-guard.mjs").UpdateMutationAuthorizer;
 export declare function npmRollbackFailure(rollback: { ok?: boolean; phase: string; error?: string }, snapshotDir?: string): {

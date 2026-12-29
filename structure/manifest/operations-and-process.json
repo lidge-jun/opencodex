@@ -121,6 +121,25 @@
     ]
   },
   {
+    "path": "ops/container-state.md",
+    "tier": 6,
+    "title": "Container State",
+    "scope": "State check, snapshot and restore around an image change of the source-built container.",
+    "documents": [
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/update-startup-selector.md",
+    "tier": 6,
+    "title": "Update Startup Selector",
+    "scope": "What runs before the launch line of launchd, systemd and the Windows wrapper to finish an interrupted npm update.",
+    "documents": [
+      "src/service/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/plugins.md",
     "tier": 6,
     "title": "Local Plugins",

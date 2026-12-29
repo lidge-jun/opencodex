@@ -2,11 +2,11 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import { join } from "node:path";
-import type { MessageFacts, RunView } from "../compare/allowlist";
+import { isRandomUuid, type MessageFacts, type RunView } from "../compare/allowlist";
 import { viewBytes, viewHeaderMap } from "../compare/body-view";
 import { escapePointerPart } from "../compare/json-view";
 import type { JsonValue } from "../schema";
-import type { DashboardProbe, DashboardRead } from "./types";
+import type { DashboardProbe, DashboardRead, EngineKind } from "./types";
 
 import { cases, type M1Case } from "../sim/cases";
 
@@ -270,7 +270,7 @@ export function dashboardSecretLeaks(probe: DashboardProbe): string[] {
 }
 
 /** Contract checks for the management reads specified by the case. */
-export function validateDashboard(probe: DashboardProbe | null | undefined, spec: M1Case): string[] {
+export function validateDashboard(probe: DashboardProbe | null | undefined, spec: M1Case, engine: EngineKind): string[] {
   const errors: string[] = [];
   if (!probe) return [spec.value.covers.scenario + ": dashboard probe missing"];
   const get = (method: string, path: string, auth: boolean) =>
@@ -325,6 +325,13 @@ export function validateDashboard(probe: DashboardProbe | null | undefined, spec
   const config = get("GET", "/api/config", true)?.json;
   const provider = isRecord(config) && isRecord(config.providers) ? config.providers[redactedProvider] : null;
   if (!isRecord(provider) || provider.hasApiKey !== true || "apiKey" in provider) errors.push(spec.value.covers.scenario + " /api/config: " + redactedProvider + " must report hasApiKey=true without its key");
+  // The rule for the fence hides its value, so two TypeScript runs without one would be equal. The comparison itself
+  // reports a fence that only Rust leaves out, and known-differences.json has to list that.
+  const combos = get("GET", "/api/combos", true)?.json;
+  const fence = isRecord(combos) ? combos.writeFence : undefined;
+  if (fence === undefined ? engine === "ts" : !isRandomUuid(fence)) {
+    errors.push(spec.value.covers.scenario + " /api/combos: writeFence must be a random UUID, got " + JSON.stringify(fence));
+  }
   for (const leak of dashboardSecretLeaks(probe)) errors.push(spec.value.covers.scenario + " secret leak: " + leak);
   return errors;
 }

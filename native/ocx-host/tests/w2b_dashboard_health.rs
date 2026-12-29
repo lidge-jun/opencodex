@@ -237,6 +237,57 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     server.shutdown().await;
 }
 
+/// `GET /api/combos` as sent, and its `writeFence`.
+async fn read_combos(port: u16) -> (String, String) {
+    let (st, _, body) = request(
+        port,
+        Method::GET,
+        "/api/combos",
+        &[(AUTHORIZATION.as_str(), "Bearer test-admin-token")],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let fence = json["writeFence"]
+        .as_str()
+        .expect("a writeFence")
+        .to_owned();
+    (String::from_utf8(body.to_vec()).unwrap(), fence)
+}
+
+#[tokio::test]
+async fn combos_report_one_random_write_fence_per_host() {
+    let (home_a, home_b) = (TestHome::new("w2b_fence_a"), TestHome::new("w2b_fence_b"));
+    let host_a = spawn_host(&home_a, make_host_config(9, 10)).await;
+    let host_b = spawn_host(&home_b, make_host_config(9, 10)).await;
+
+    let (body, fence) = read_combos(host_a.port()).await;
+    // A version 4 UUID in lowercase, as `crypto.randomUUID()` writes it.
+    assert_eq!(fence.len(), 36, "{fence}");
+    for (i, c) in fence.char_indices() {
+        let ok = match i {
+            8 | 13 | 18 | 23 => c == '-',
+            14 => c == '4',
+            19 => matches!(c, '8' | '9' | 'a' | 'b'),
+            _ => matches!(c, '0'..='9' | 'a'..='f'),
+        };
+        assert!(ok, "character {i} of {fence}");
+    }
+    // TypeScript writes the fence before the combos.
+    let start = format!("{{\"writeFence\":\"{fence}\",\"combos\":[");
+    assert!(body.starts_with(&start), "{body}");
+
+    assert_eq!(read_combos(host_a.port()).await.1, fence);
+    assert_ne!(read_combos(host_b.port()).await.1, fence);
+    host_a.shutdown().await;
+    host_b.shutdown().await;
+
+    // A restart on the same home makes a new one.
+    let restarted = spawn_host(&home_a, make_host_config(9, 10)).await;
+    assert_ne!(read_combos(restarted.port()).await.1, fence);
+    restarted.shutdown().await;
+}
+
 fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
     let ms = at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
     let (secs, millis) = (ms.div_euclid(1000), ms.rem_euclid(1000));

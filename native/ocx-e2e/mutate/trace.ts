@@ -257,6 +257,7 @@ const DISGUISES: { [check: string]: Disguise } = {
   engine_port: { place: "header", values: ({ assigned }) => ["http://127.0.0.1:" + assigned?.enginePort, "http://127.0.0.1:" + assigned?.enginePort] },
   upstream_port: { place: "header", values: ({ assigned }) => ["http://127.0.0.1:" + assigned?.upstreamPort, "http://127.0.0.1:" + assigned?.upstreamPort] },
   generated_id: { place: "header", values: () => ["generated-1", "generated-2"] },
+  random_uuid: { place: "header", values: () => ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"] },
   http_date: { place: "header", values: (trace) => [new Date(earlier(trace, 1_000, 0)).toUTCString(), new Date(earlier(trace, 1_000, 1)).toUTCString()] },
   connection: { place: "header", values: () => ["keep-alive", "close"] },
   transfer_encoding: { place: "header", values: () => ["chunked", null] },
