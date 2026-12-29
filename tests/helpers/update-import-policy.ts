@@ -67,7 +67,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from \"../src/update/tray-update-plan.mjs\";",
     "import { launcherUsableAfterNpmUpdate, transactionalNpmUpdateAsync } from \"../src/update/transactional-install.mjs\";",
     // Writes only into a stage of its own, and gets no hook that could stop or replace anything.
-    'import { prepareNpmUpdate, releaseOpenStages } from "../src/update/npm-prepare.mjs";',
+    'import { npmPrepareEnvironment, prepareNpmUpdate, releaseOpenStages } from "../src/update/npm-prepare.mjs";',
     // The launcher's hooks authorize the stop, the restart and every rename.
     'import { activatePreparedNpmUpdate, transactionAdapter } from "../src/update/npm-activate.mjs";',
     'import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";',

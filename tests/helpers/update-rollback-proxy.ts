@@ -9,7 +9,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { repoPath } from "./repo-root";
-import { npmStubCases } from "./npm-registry-stub";
+import { npmStubCases, npmStubInstallCase } from "./npm-registry-stub";
 import { copyRuntimeDependencies, copyUpdateRuntime } from "./update-runtime-tree";
 
 export const PKG = "@bitkyc08/opencodex";
@@ -95,7 +95,7 @@ export function useRollbackProxy(provide: (current: ProxyFixture) => void) {
 case "$1" in
 ${npmStubCases("2.0.0")}
   config) echo '${join(root, "cache")}' ;;
-  install) mkdir -p "$4/lib/node_modules/@bitkyc08" && cp -R '${staged}' "$4/lib/node_modules/${PKG}" ;;
+${npmStubInstallCase(staged)}
   *) exit 1 ;;
 esac
 `);

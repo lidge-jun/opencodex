@@ -76,7 +76,7 @@ import {
 } from "../src/update/npm-cache-preflight.mjs";
 import { handoffWindowsTrayForUpdate, planWindowsTrayUpdate, windowsTrayStopConfirmed } from "../src/update/tray-update-plan.mjs";
 import { launcherUsableAfterNpmUpdate, transactionalNpmUpdateAsync } from "../src/update/transactional-install.mjs";
-import { prepareNpmUpdate, releaseOpenStages } from "../src/update/npm-prepare.mjs";
+import { npmPrepareEnvironment, prepareNpmUpdate, releaseOpenStages } from "../src/update/npm-prepare.mjs";
 import { activatePreparedNpmUpdate, transactionAdapter } from "../src/update/npm-activate.mjs";
 import { openManagedActivation, settleManagedActivation } from "../src/update/managed-activation.mjs";
 import { openLauncherActivation, restorePending, runLauncherUpdateStartup, updateContention } from "../src/update/launcher-update-flow.mjs";
@@ -356,7 +356,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         cwd: PNPM_READ_CWD,
         env: pnpmReadEnvironment(unprivilegedOwnershipMutationEnvironment(invocation.env ?? process.env)),
       }
-      : invocation.env ? { env: invocation.env } : {}),
+      : { env: npmPrepareEnvironment(invocation.env ?? process.env) }),
     ...invocation.options,
   });
   const selector = child?.version ?? tag;
@@ -411,7 +411,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
   // the stage installs with exactly the root this pre-flight inspected (#6288).
   let npmCachePath;
   if (manager === "npm") {
-    const npmCache = resolveNpmCachePath({ env: unprivilegedOwnershipMutationEnvironment(process.env) });
+    const npmCache = resolveNpmCachePath({ env: npmPrepareEnvironment(unprivilegedOwnershipMutationEnvironment(process.env)) });
     // Windows skipped this gate before #6288: an unresolvable npm cache path keeps that behavior
     // there (no check, no pin) and only a confirmed broken root aborts the update.
     const cachePreflight = npmCache.ok
@@ -498,15 +498,15 @@ async function runPackageManagerSelfUpdate(manager, child) {
   };
   // npm downloads and verifies the new version here, while the proxy keeps serving and without the lease, so
   // that a service manager can still restart that proxy. The tray, the port and the owner are read afterwards.
-  const installWithNpm = (args, timeoutMs) => {
+  const installWithNpm = (args, timeoutMs, cwd) => {
     const invocation = npmInvocation(args);
     if (!homePolicy.authorizeMutation("package")) return { status: 1, processTreeExited: true };
     if (process.platform === "win32") {
       session.noteUntrackedInstaller();
       return runNpmInstall(invocation, {
-        authorizeMutation: homePolicy.authorizeMutation, timeoutMs,
+        authorizeMutation: homePolicy.authorizeMutation, timeoutMs, cwd,
         markerPath: join(configDir(), "update-orchestrated.json"),
-        env: unprivilegedOwnershipMutationEnvironment(invocation?.options?.env ?? process.env),
+        env: npmPrepareEnvironment(unprivilegedOwnershipMutationEnvironment(invocation?.options?.env ?? process.env)),
       }).then(result => {
         if (result.processTreeExited === true && Number.isInteger(result.status)) session.confirmInstallerExit();
         else { session.retainInstallerFence(); return { ...result, processTreeExited: false }; }
@@ -516,9 +516,9 @@ async function runPackageManagerSelfUpdate(manager, child) {
     // Nothing was started, so nothing can still be writing.
     if (!invocation) return { status: 1, processTreeExited: true };
     try {
-      const result = runPosixInstallerSync({ file: invocation.file, args: invocation.args, timeoutMs,
+      const result = runPosixInstallerSync({ file: invocation.file, args: invocation.args, timeoutMs, cwd,
         markerPath: join(configDir(), "update-orchestrated.json"), authorizeMutation: homePolicy.authorizeMutation,
-        env: unprivilegedOwnershipMutationEnvironment(invocation.options?.env ?? process.env) });
+        env: npmPrepareEnvironment(unprivilegedOwnershipMutationEnvironment(invocation.options?.env ?? process.env)) });
       if (!Number.isInteger(result.status) || result.signal || !result.groupExited || result.groupKilled !== false || result.processTreeExited === false) {
         session.retainInstallerFence();
         return { ...result, processTreeExited: false };
@@ -553,7 +553,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const answers = readNodeUpdateHome(stagedLauncher).kind !== "unknown" || readNodeUpdateHome(stagedLauncher).kind !== "unknown";
         return answers ? undefined : "the staged version could not run its own service check";
       },
-      runNpm: (args, { capture, timeoutMs }) => capture ? queryRegistry(args) : installWithNpm(args, timeoutMs),
+      runNpm: (args, { capture, timeoutMs, cwd }) => capture ? queryRegistry(args) : installWithNpm(args, timeoutMs, cwd),
       log: line => console.log(line),
     });
     if (!preparation.ok) {
