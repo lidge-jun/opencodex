@@ -67,7 +67,8 @@ the message is fixed by code and upstream-authored text is never forwarded. Inne
 `suppressProtocolTrace`, so no Chat protocol identity is persisted for these rows.
 
 The shared bridge checks the source HTTP headers and parsed body for ACP unattended-turn labels.
-It passes the result through Chat to Responses preflight as an internal boolean. The native
+It passes unattended and automatic-compaction flags separately through Chat to Responses preflight.
+Automatic compaction remains excluded from ACP even when delegation is enabled. The native
 projection and request header allowlist keep those labels out of outbound requests. An ACP policy
 refusal returns the native 403 before any `agy` version probe or ACP process start.
 

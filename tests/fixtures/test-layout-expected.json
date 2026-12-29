@@ -1356,6 +1356,7 @@
   "windows-checked-stop-live.test.ts": "windows",
   "windows-checked-stop.test.ts": "windows",
   "windows-cli-config-root-startup.test.ts": "windows",
+  "windows-cli-child-output.test.ts": "windows",
   "windows-codex-cli-job-store.test.ts": "windows",
   "windows-config-read-acl-memo.test.ts": "windows",
   "windows-config-root-async-writers.test.ts": "windows",

@@ -17,8 +17,10 @@ import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "../codex/ac
 import { CODEX_EXHAUSTED_USAGE_PERCENT, isTerminalShortWindow, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import type { ProviderQuota } from "../providers/quota-types";
 import type { QuotaPool, QuotaPoolWindow } from "../quota-pool/contract";
+import { quotaPoolAccountRef, readQuotaPoolIdentity } from "../quota-pool/identity";
 import { comboDestinationQuotaExhausted } from "../router";
 import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
+import { providerCodexAccountMode } from "../providers/registry";
 import { DEFAULT_GPT_QUOTA_EXHAUSTED_PERCENT } from "./config";
 import type { OcxTaskDelegationComboConfig, OcxTaskDelegationGptTarget } from "./types";
 
@@ -26,6 +28,7 @@ const PROXY_QUOTA_TIMEOUT_MS = 800;
 const DISK_QUOTA_MAX_AGE_MS = 6 * 60 * 60_000;
 const CODEX_QUOTA_CACHE_FILE = "codex-quota-cache.json";
 const PROVIDER_QUOTA_CACHE_FILE = "provider-account-quota-cache.json";
+const AUTH_STORE_FILE = "auth.json";
 
 export interface ExternalGptQuotaEntry {
   usedPercent?: number;
@@ -90,13 +93,30 @@ function parseWindowWorst(
   return { ...(worstPercent !== undefined ? { usedPercent: worstPercent } : {}), exhausted };
 }
 
-function snapshotFromQuotaPool(pool: QuotaPool, now: number): ExternalGptQuotaSnapshot {
+function snapshotFromQuotaPool(
+  pool: QuotaPool,
+  now: number,
+  config: OcxConfig,
+  identity: ReturnType<typeof readQuotaPoolIdentity>,
+): ExternalGptQuotaSnapshot {
   const out: ExternalGptQuotaSnapshot = {};
   if (!pool || !Array.isArray(pool.providers)) return out;
+  const configuredAccountRefs = new Map<string, string>();
+  let mainAccountRef: string | undefined;
+  if (identity && pool.producer?.homeId === identity.homeId) {
+    mainAccountRef = quotaPoolAccountRef(identity, "openai", MAIN_CODEX_ACCOUNT_ID);
+    configuredAccountRefs.set(mainAccountRef, MAIN_CODEX_ACCOUNT_ID);
+    for (const configuredId of Object.values(config.codexAccountNamespaces ?? {})) {
+      const accountId = configuredId === "@main" ? MAIN_CODEX_ACCOUNT_ID : configuredId;
+      configuredAccountRefs.set(quotaPoolAccountRef(identity, "openai", accountId), accountId);
+    }
+  }
   for (const prov of pool.providers) {
     if (!prov || typeof prov.provider !== "string") continue;
+    const poolOnlyOpenai = prov.provider === "openai" && config.codexPool?.poolOnly === true;
+    if (poolOnlyOpenai && !mainAccountRef) continue;
     const activeAccounts = Array.isArray(prov.accounts)
-      ? prov.accounts.filter(acc => acc && acc.state !== "paused")
+      ? prov.accounts.filter(acc => acc && acc.state !== "paused" && acc.state !== "reauth")
       : [];
     if (activeAccounts.length > 0) {
       let bestPercent: number | undefined;
@@ -105,19 +125,31 @@ function snapshotFromQuotaPool(pool: QuotaPool, now: number): ExternalGptQuotaSn
       for (const acc of activeAccounts) {
         const w = parseWindowWorst(acc.windows, now);
         const accExhausted = acc.state === "exhausted" || w.exhausted;
+        const accountId = acc.provider === "openai" ? configuredAccountRefs.get(acc.accountRef) : undefined;
+        if (accountId && (accExhausted || w.usedPercent !== undefined)) {
+          out[`codexAccount:${accountId}`] = {
+            ...(w.usedPercent !== undefined ? { usedPercent: w.usedPercent } : {}),
+            exhausted: accExhausted,
+            source: "proxy_api",
+          };
+        }
+        if (poolOnlyOpenai && acc.provider === "openai" && acc.accountRef === mainAccountRef) continue;
         if (!accExhausted) allExhausted = false;
         if (!accExhausted && w.usedPercent === undefined) allKnown = false;
         if (!accExhausted && w.usedPercent !== undefined) {
           if (bestPercent === undefined || w.usedPercent < bestPercent) bestPercent = w.usedPercent;
         }
       }
-      out[prov.provider] = {
-        ...(allKnown && bestPercent !== undefined ? { usedPercent: bestPercent } : {}),
-        exhausted: allKnown && allExhausted,
-        source: "proxy_api",
-      };
+      if (allKnown) {
+        out[prov.provider] = {
+          ...(bestPercent !== undefined ? { usedPercent: bestPercent } : {}),
+          exhausted: allExhausted,
+          source: "proxy_api",
+        };
+      }
       continue;
     }
+    if (poolOnlyOpenai) continue;
     const pooled = parseWindowWorst(prov.pooled?.windows, now);
     if (pooled.exhausted || pooled.usedPercent !== undefined) {
       out[prov.provider] = {
@@ -175,15 +207,20 @@ function readCodexDiskQuotaSnapshot(
   if (!parsed || parsed.version !== 1) return out;
   const paused = new Set(config.pausedCodexAccountIds ?? []);
   const selectableIds = new Set((config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(a => a.id));
+  const includeMainInAggregate = config.codexPool?.poolOnly !== true;
   const samples: number[] = [];
+  let mainSampleIndex: number | undefined;
 
   if (parsed.quotas && typeof parsed.quotas === "object") {
     for (const [id, quota] of Object.entries(parsed.quotas)) {
       if (paused.has(id)) continue;
-      if (id !== MAIN_CODEX_ACCOUNT_ID && selectableIds.size > 0 && !selectableIds.has(id)) continue;
+      if (id !== MAIN_CODEX_ACCOUNT_ID && !selectableIds.has(id)) continue;
       const pct = activeCodexQuotaPercent(quota, now);
       if (pct !== undefined) {
-        samples.push(pct);
+        if (id !== MAIN_CODEX_ACCOUNT_ID || includeMainInAggregate) {
+          samples.push(pct);
+          if (id === MAIN_CODEX_ACCOUNT_ID) mainSampleIndex = samples.length - 1;
+        }
         out[`codexAccount:${id}`] = {
           usedPercent: pct,
           exhausted: pct >= CODEX_EXHAUSTED_USAGE_PERCENT,
@@ -192,18 +229,28 @@ function readCodexDiskQuotaSnapshot(
       }
     }
   }
-  if (!paused.has(MAIN_CODEX_ACCOUNT_ID) && parsed.mainPolicyQuota?.quota && samples.length === 0) {
-    const pct = activeCodexQuotaPercent(parsed.mainPolicyQuota.quota, now);
-    if (pct !== undefined) {
-      samples.push(pct);
+  if (!paused.has(MAIN_CODEX_ACCOUNT_ID) && parsed.mainPolicyQuota?.quota) {
+    const policyQuota = parsed.mainPolicyQuota.quota;
+    const accountQuota = parsed.quotas?.[MAIN_CODEX_ACCOUNT_ID];
+    const pct = activeCodexQuotaPercent(policyQuota, now);
+    const accountIsNewer = typeof accountQuota?.updatedAt === "number"
+      && Number.isFinite(accountQuota.updatedAt)
+      && accountQuota.updatedAt > policyQuota.updatedAt;
+    if (pct !== undefined && !accountIsNewer) {
       out[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`] = {
         usedPercent: pct,
         exhausted: pct >= CODEX_EXHAUSTED_USAGE_PERCENT,
         source: "disk_cache",
       };
+      if (includeMainInAggregate) {
+        if (mainSampleIndex === undefined) samples.push(pct);
+        else samples[mainSampleIndex] = pct;
+      }
     }
   }
-  if (samples.length === 0 || [...selectableIds].some(id => !paused.has(id) && !out[`codexAccount:${id}`])) return out;
+  if (samples.length === 0
+    || (includeMainInAggregate && !paused.has(MAIN_CODEX_ACCOUNT_ID) && !out[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`])
+    || [...selectableIds].some(id => !paused.has(id) && !out[`codexAccount:${id}`])) return out;
   const best = Math.min(...samples);
   out.openai = {
     usedPercent: best,
@@ -219,6 +266,15 @@ function readProviderDiskQuotaSnapshot(
   readDiskFile: (path: string) => string | null,
 ): ExternalGptQuotaSnapshot {
   const out: ExternalGptQuotaSnapshot = {};
+  const authRaw = readDiskFile(join(configDir, AUTH_STORE_FILE));
+  if (!authRaw) return out;
+  let auth: Record<string, { accounts?: Array<{ id?: unknown; paused?: unknown; needsReauth?: unknown }> }>;
+  try {
+    auth = JSON.parse(authRaw) as typeof auth;
+  } catch {
+    return out;
+  }
+  if (!auth || typeof auth !== "object" || Array.isArray(auth)) return out;
   const raw = readDiskFile(join(configDir, PROVIDER_QUOTA_CACHE_FILE));
   if (!raw) return out;
   let parsed: { version?: unknown; rows?: Record<string, ProviderQuota> };
@@ -229,11 +285,23 @@ function readProviderDiskQuotaSnapshot(
   }
   if (!parsed || parsed.version !== 1 || !parsed.rows || typeof parsed.rows !== "object") return out;
 
-  const perProvider = new Map<string, number[]>();
+  const eligibleCounts = new Map<string, number>();
+  for (const [provider, set] of Object.entries(auth)) {
+    const eligible = Array.isArray(set?.accounts)
+      ? set.accounts.filter(account => account && typeof account.id === "string"
+        && account.paused !== true && account.needsReauth !== true)
+      : [];
+    if (eligible.length > 0) eligibleCounts.set(provider, eligible.length);
+  }
+  const perProvider = new Map<string, { samples: number[]; sampledAccountIds: Set<string> }>();
   for (const [key, quota] of Object.entries(parsed.rows)) {
     const sep = key.indexOf("\0");
     if (sep <= 0) continue;
     const provider = key.slice(0, sep);
+    const accountId = key.slice(sep + 1);
+    const accounts = auth[provider]?.accounts;
+    if (!Array.isArray(accounts) || !accounts.some(account => account?.id === accountId
+      && account.paused !== true && account.needsReauth !== true)) continue;
     if (!quota || typeof quota.updatedAt !== "number" || !Number.isFinite(quota.updatedAt)) continue;
     if (quota.updatedAt > now || now - quota.updatedAt > DISK_QUOTA_MAX_AGE_MS) continue;
     let worst: number | undefined;
@@ -248,12 +316,15 @@ function readProviderDiskQuotaSnapshot(
       if (worst === undefined || pct > worst) worst = pct;
     }
     if (worst !== undefined) {
-      const list = perProvider.get(provider) ?? [];
-      list.push(worst);
-      perProvider.set(provider, list);
+      const aggregate = perProvider.get(provider) ?? { samples: [], sampledAccountIds: new Set<string>() };
+      aggregate.samples.push(worst);
+      aggregate.sampledAccountIds.add(accountId);
+      perProvider.set(provider, aggregate);
     }
   }
-  for (const [provider, samples] of perProvider) {
+  for (const [provider, aggregate] of perProvider) {
+    if (aggregate.sampledAccountIds.size < (eligibleCounts.get(provider) ?? Number.POSITIVE_INFINITY)) continue;
+    const { samples } = aggregate;
     out[provider] = {
       usedPercent: Math.min(...samples),
       exhausted: samples.every(p => p >= CODEX_EXHAUSTED_USAGE_PERCENT),
@@ -306,7 +377,7 @@ export async function loadExternalGptQuotaSnapshot(
         ? await deps.fetchProxyQuotaPool()
         : await defaultFetchProxyQuotaPool(options.signal);
       if (pool) {
-        Object.assign(merged, snapshotFromQuotaPool(pool, now));
+        Object.assign(merged, snapshotFromQuotaPool(pool, now, config, readQuotaPoolIdentity(configDir)));
       }
     } catch { /* passive read; fall back to disk caches */ }
   }
@@ -371,11 +442,13 @@ export function evaluateGptTargetQuota(
 
   if (signal.tier === "unknown" && deps.externalSnapshot) {
     const providerExt = deps.externalSnapshot[target.provider] ?? deps.externalSnapshot[resolved.providerName];
+    const directCodex = resolved.providerName === "openai"
+      && providerCodexAccountMode(resolved.providerName, resolved.provider) === "direct";
     const ext = resolved.codexAccountId
-      ? (deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
-        // Disk aggregates can omit accounts without a fresh sample.
-        ?? (providerExt?.source === "proxy_api" && providerExt.exhausted ? providerExt : undefined))
-      : providerExt;
+      ? deps.externalSnapshot[`codexAccount:${resolved.codexAccountId}`]
+      : directCodex
+        ? deps.externalSnapshot[`codexAccount:${MAIN_CODEX_ACCOUNT_ID}`]
+        : providerExt;
     if (ext) {
       if (ext.exhausted) {
         return {

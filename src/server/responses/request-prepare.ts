@@ -89,6 +89,7 @@ import {
 } from "../../responses/state";
 import { assertModelNotDenied, modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../../lib/denied-models";
 import { formatErrorResponse } from "../../bridge";
+import { retainReplayRefusal } from "../../lib/upstream-retry";
 import { assertMandatoryToolChoice, refuseForcedChoiceBeforeRecovery, refuseMandatoryToolChoice } from "./mandatory-tool-choice";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
@@ -261,9 +262,9 @@ export async function prepareResponsesRequest(
     options.compactionRoutingOverride = applyCompactionRoutingOverride(body, req.headers, config, {
       endpoint: "responses",
       transport: options.inboundTransport,
-      ownerPrincipal: options.replayPrincipal?.clientPrincipalId
-        ?? resolveContextPrincipal(req, config, options.admission)
-        ?? "anonymous",
+      ownerPrincipal: options.replayPrincipal
+        ? options.replayPrincipal.clientPrincipalId ?? "anonymous"
+        : resolveContextPrincipal(req, config, options.admission) ?? "anonymous",
     });
     if (options.compactionRoutingOverride?.autoCompactionAbort) return autoCompactionAbortResponse(options.compactionRoutingOverride)!;
   }
@@ -313,7 +314,7 @@ export async function prepareResponsesRequest(
     };
   }
   const isCompactionTrigger = hasRemoteCompactionTrigger(body);
-  if (hardLockProvenance && !memoryModelApplies) {
+  if (hardLockProvenance && !memoryModelApplies && !options.compactionRoutingOverride?.autoGptFallback) {
     const refusal = await hardLockSideRerouteForResponses(req, config, options, body, hardLockProvenance);
     if (refusal) return refusal;
   }
@@ -473,11 +474,11 @@ export async function prepareResponsesRequest(
           }
         } catch { /* Unavailable attribution does not change the replay refusal. */ }
       }
-      return markProxyError(formatErrorResponse(
+      return retainReplayRefusal(markProxyError(formatErrorResponse(
         400,
         code,
         "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id.",
-      ));
+      )));
     }
   }
   const previousResponseInputExpanded = options.comboReplaySnapshot?.previousResponseInputExpanded
@@ -1629,11 +1630,9 @@ export async function prepareResponsesRequest(
     if (recoveryAttempts) (logCtx.attempts ??= []).push(...recoveryAttempts);
     if (logCtx.attempts?.some(attempt => attempt.sendCount > 0)) logCtx.terminalSource = "synthetic";
     else markLocalRequestLogRefusal(logCtx, code);
-    return markProxyError(formatErrorResponse(
-      400,
-      code,
+    return retainReplayRefusal(markProxyError(formatErrorResponse(400, code,
       "Continuation state is unavailable or corrupt; resend the full conversation without previous_response_id.",
-    ));
+    )));
   }
 
   if (hasUnexpandedPreviousResponse) {

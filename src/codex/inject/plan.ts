@@ -21,6 +21,7 @@ import {
   journaledInjectedRootValues,
   journaledInjectedRootWebSearch,
   journaledInjectedSubagentDefaults,
+  journaledAgyTaskMcp,
   journaledOwnedCatalogBinding,
   journaledReplacedRootWebSearch,
 } from "../journal";
@@ -99,6 +100,7 @@ export interface CodexInjectionPlanOk {
   replacedRootWebSearch: string | null;
   /** The marker-owned `[agents]` defaults this plan writes, for the journal to carry; null when none. */
   injectedSubagentDefaults: WrittenSubagentDefaults | null;
+  injectedAgyTaskMcp: boolean;
   nativeSubagentDefaultsWarning: string | undefined;
   managedDefaultsMessage: string;
   /**
@@ -163,7 +165,7 @@ export function deriveCodexInjectionPlan(
         `No files were changed; inspect ${CODEX_CONFIG_PATH}.`,
     };
   }
-  const baselineContent = nativeDefaultsBaseline.content;
+  const baselineContent = transformManagedAgyTaskMcpServer(nativeDefaultsBaseline.content, false, journaledAgyTaskMcp(ctx.journalReadOnly));
 
   /*
    * The journal write happens inside the write lock, after this plan is
@@ -204,7 +206,6 @@ export function deriveCodexInjectionPlan(
   }
   // Whether this home already published the provider id that its thread rows may reference.
   // Design B strips the table below; it may only stay stripped if those rows can be relabeled.
-  content = transformManagedAgyTaskMcpServer(content, false);
   const hadOcxProviderTableOnDisk = hasOcxProviderTable(content);
   if (hadOcxProviderTableOnDisk) {
     content = removeOcxSection(content);
@@ -342,7 +343,9 @@ export function deriveCodexInjectionPlan(
     managedDefaultsMessage = `  ⚠️ ${nativeSubagentDefaultsWarning}\n`;
   }
 
+  const beforeAgy = content;
   if (config?.agyDelegation?.enabled === true) content = transformManagedAgyTaskMcpServer(content, true);
+  const injectedAgyTaskMcp = beforeAgy !== content;
 
   const profileSource = readCodexProfileSource();
   const profileContent = preserveUnmanagedProfileKeys(
@@ -441,6 +444,7 @@ export function deriveCodexInjectionPlan(
     injectedRootWebSearch: webSearch.wroteValue,
     replacedRootWebSearch: webSearch.replacedUserLine,
     injectedSubagentDefaults,
+    injectedAgyTaskMcp,
     nativeSubagentDefaultsWarning,
     managedDefaultsMessage,
     historyRelabelRefusal: observedHistoryRefusal,

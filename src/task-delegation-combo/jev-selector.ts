@@ -7,6 +7,7 @@
  */
 import type { OcxComboDefaultEffort, OcxConfig } from "../types";
 import type { JevCandidate, JevDecision } from "../combos/jev";
+import { JEV_DECISION_TIMEOUT_DEFAULT_MS } from "../combos/jev-decision-contract";
 import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import type { JevModelInvoke } from "../combos/jev-model-backend";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
@@ -104,13 +105,18 @@ export async function selectAgyTargetWithJev(
     throw new NoEligibleAgyModelsError();
   }
   const minimalKeys = new Set<string>();
-  const candidates: JevCandidate[] = eligibleTargets.flatMap(target => {
+  const modelCounts = new Map<string, number>();
+  for (const target of eligibleTargets) {
+    const normalizedModel = target.model.trim().toLowerCase();
+    modelCounts.set(normalizedModel, (modelCounts.get(normalizedModel) ?? 0) + 1);
+  }
+  const candidates: JevCandidate[] = eligibleTargets.flatMap((target, targetIndex) => {
     const reasoningEfforts = candidateEffortsFor(target);
     const quota = includeQuota
       ? jevQuotaSignalForTarget(config, AGY_ACP_PROVIDER_ID, target.model, now())
       : undefined;
     const candidate: JevCandidate = {
-      key: `${AGY_ACP_PROVIDER_ID}/${target.model}`,
+      key: `${AGY_ACP_PROVIDER_ID}/${target.model}${modelCounts.get(target.model.trim().toLowerCase())! > 1 ? `:target-${targetIndex + 1}` : ""}`,
       provider: AGY_ACP_PROVIDER_ID,
       model: target.model,
       reasoningEfforts,
@@ -152,9 +158,10 @@ export async function selectAgyTargetWithJev(
       handleResponses,
     });
   }
-  const effectiveTimeoutMs = options.timeoutMs !== undefined
-    ? (combo.decisionTimeoutMs !== undefined ? Math.min(combo.decisionTimeoutMs, Math.max(1, Math.floor(options.timeoutMs))) : Math.max(1, Math.floor(options.timeoutMs)))
-    : combo.decisionTimeoutMs;
+  const decisionBudget = combo.decisionTimeoutMs ?? JEV_DECISION_TIMEOUT_DEFAULT_MS;
+  const effectiveTimeoutMs = options.timeoutMs === undefined
+    ? decisionBudget
+    : Math.min(decisionBudget, Math.max(1, Math.floor(options.timeoutMs)));
 
   const decision = await resolveComboJevDecisionSafe({
     combo: { decisionProvider: combo.decisionProvider, decisionModel },
@@ -166,21 +173,25 @@ export async function selectAgyTargetWithJev(
     ...(combo.decisionProvider ? { decisionProvider: combo.decisionProvider } : {}),
     ...(decisionModel ? { decisionModel } : {}),
     ...(decisionModel && invokeModel ? { invokeModel } : {}),
-    ...(effectiveTimeoutMs !== undefined ? { timeoutMs: effectiveTimeoutMs } : {}),
+    timeoutMs: effectiveTimeoutMs,
     ...(combo.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: combo.decisionQuotaSignals } : {}),
     ...(combo.decisionTrustModelProfiles !== undefined ? { decisionTrustModelProfiles: combo.decisionTrustModelProfiles } : {}),
     signal,
     now,
   });
 
-  const chosen = candidates.find(candidate => candidate.key === decision.targetKey) ?? first;
+  const match = candidates.find(candidate => candidate.key === decision.targetKey);
+  const chosen = match ?? first;
+  const effort = match && decision.effort && match.reasoningEfforts.includes(decision.effort)
+    ? decision.effort
+    : chosen === first ? fallbackEffort : chosen.reasoningEfforts[0];
   const chosenEffort = isAgyOrchestratorModel(chosen.model)
     ? undefined
     : minimalKeys.has(chosen.key) ? "minimal"
-    : (toAgyEffort(decision.effort) ?? toAgyEffort(chosen.reasoningEfforts[0]) ?? "medium");
+    : (toAgyEffort(effort) ?? "medium");
   return {
     model: chosen.model,
     ...(chosenEffort ? { reasoningEffort: chosenEffort } : {}),
-    decision,
+    decision: { ...decision, targetKey: chosen.key, effort: effort ?? null },
   };
 }

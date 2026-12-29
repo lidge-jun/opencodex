@@ -15,7 +15,7 @@ interface CodexExit {
 
 const uncertain: CodexExit = { exitCode: null, stdout: "", stderr: "", cleanupConfirmed: false, failed: true };
 
-async function runWindows(command: string, args: string[], cwd: string, signal: AbortSignal): Promise<CodexExit> {
+async function runWindows(command: string, args: string[], cwd: string, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<CodexExit> {
   const { startWindowsCliChild, cleanupUnstartedWindowsChild } = await import("../codex/windows-cli-child");
   let executable = resolveWindowsCommand(command);
   if (/\.cmd$/i.test(executable)) {
@@ -28,7 +28,7 @@ async function runWindows(command: string, args: string[], cwd: string, signal: 
     args = [entry, ...args];
   }
   signal.throwIfAborted();
-  const child = startWindowsCliChild({ executable, args, cwd, env: process.env, policy: "delegation", killOnJobClose: true });
+  const child = startWindowsCliChild({ executable, args, cwd, env, policy: "delegation", killOnJobClose: true });
   if (!child.process) {
     await cleanupUnstartedWindowsChild(child);
     throw new Error(child.setupFailure ?? "Could not start Codex.");
@@ -36,22 +36,26 @@ async function runWindows(command: string, args: string[], cwd: string, signal: 
   const result = await child.wait(signal).catch(() => null);
   if (!result?.terminal) {
     // Close our kill-on-close Job even when accounting failed. This is not proof of exit.
-    child.native.close(child.job);
-    await child.pipe.dispose();
-    await child.errorPipe?.dispose();
-    child.native.close(child.process);
-    child.native.dispose();
+    try {
+      child.native.close(child.job);
+      await Promise.allSettled([child.pipe.dispose(), child.errorPipe?.dispose()]);
+      child.native.close(child.process);
+      child.native.dispose();
+    } catch {
+      // A post-launch cleanup exception must never be classified as a spawn failure.
+      return uncertain;
+    }
     return uncertain;
   }
-  return { ...result, stderr: result.stderr ?? "", cleanupConfirmed: true };
+  return { ...result, stderr: result.stderr ?? "", cleanupConfirmed: result.cleanupComplete };
 }
 
 export async function runCodexProcess(
-  [command, ...args]: [string, ...string[]], cwd: string, signal: AbortSignal,
+  [command, ...args]: [string, ...string[]], cwd: string, signal: AbortSignal, env: NodeJS.ProcessEnv = process.env,
 ): Promise<CodexExit> {
-  if (process.platform === "win32") return runWindows(command, args, cwd, signal);
+  if (process.platform === "win32") return runWindows(command, args, cwd, signal, env);
   signal.throwIfAborted();
-  const child = spawn(command, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(command, args, { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   const untrack = trackAgyChild(child);
   const out: Buffer[] = [], err: Buffer[] = [];
   let failed = false;
@@ -62,7 +66,9 @@ export async function runCodexProcess(
       .then(() => { untrack(); return true; }, () => false);
     return cleanup;
   };
-  const onError = () => { failed = true; void stop(); };
+  let finish: (() => void) | undefined;
+  const onAbort = () => finish?.();
+  const onError = () => { failed = true; finish?.(); };
   const capture = (chunks: Buffer[]) => (chunk: Buffer) => {
     bytes += chunk.length;
     if (bytes > 8 * 1024 * 1024) onError();
@@ -73,21 +79,25 @@ export async function runCodexProcess(
   const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
   try {
     const confirmed = await new Promise<boolean>((resolve, reject) => {
-      const finish = () => resolve(stop());
+      finish = () => resolve(stop());
       child.once("error", error => {
         if (!child.pid) return reject(error);
-        failed = true;
-        finish();
+        onError();
       });
       child.once("exit", finish);
-      signal.addEventListener("abort", finish, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
       if (signal.aborted) finish();
     });
     if (!confirmed) return uncertain;
-    await closed;
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
+    const closeTimeout = new Promise<false>(resolve => { closeTimer = setTimeout(() => resolve(false), 1_000); });
+    const didClose = await Promise.race([closed.then(() => true as const), closeTimeout]);
+    if (closeTimer !== undefined) clearTimeout(closeTimer);
+    if (!didClose) return uncertain;
     return { exitCode: child.exitCode, stdout: Buffer.concat(out).toString(), stderr: Buffer.concat(err).toString(),
       cleanupConfirmed: true, failed: failed || child.signalCode !== null };
   } finally {
+    signal.removeEventListener("abort", onAbort);
     child.stdout.destroy();
     child.stderr.destroy();
   }

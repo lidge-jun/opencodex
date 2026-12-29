@@ -25,6 +25,7 @@ export interface AgyAcpPolicySignals {
   inboundTransport?: "websocket";
   /** HTTP ingress already saw an unattended turn label before translating the request. */
   unattendedHttpTurn?: boolean;
+  autoCompactionHttpTurn?: boolean;
   comboAttempt?: boolean;
   subagentFallback?: boolean;
   /** A combo's internal decision call (JEV): combo machinery, refused like a combo member. */
@@ -60,7 +61,8 @@ function isAutoCompactionMetadata(value: unknown): boolean {
 }
 
 /** Codex labelled this turn as its own automatic compaction, in the frame's copy or (HTTP) the header. */
-export function isAutoCompactionTurn({ headers, body, inboundTransport }: AgyAcpPolicySignals): boolean {
+export function isAutoCompactionTurn({ headers, body, inboundTransport, autoCompactionHttpTurn }: AgyAcpPolicySignals): boolean {
+  if (autoCompactionHttpTurn && inboundTransport !== "websocket") return true;
   const client = body && typeof body === "object" && "client_metadata" in body ? body.client_metadata : undefined;
   const turn = client && typeof client === "object" && "x-codex-turn-metadata" in client
     ? client["x-codex-turn-metadata"] : undefined;
@@ -122,7 +124,7 @@ export function agyAcpPolicyRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyR
 /** Shared turn classification. Each provider owns any exception to these restrictions. */
 export function localInteractiveAcpRefusal(signals: AgyAcpPolicySignals): AgyAcpPolicyRefusal | undefined {
   if (signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true || signals.internalDecisionCall === true
-    || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isUnattendedCodexTurn(signals)) {
+    || signals.subagentFallback === true || signals.unattendedHttpTurn === true || isAutoCompactionTurn(signals) || isUnattendedCodexTurn(signals)) {
     const delegated = signals.headers.has("x-codex-parent-thread-id") || signals.comboAttempt === true
       || signals.internalDecisionCall === true || signals.subagentFallback === true;
     const message = !delegated && isAutoCompactionTurn(signals) ? AUTO_COMPACTION_MESSAGE : INTERACTIVE_MESSAGE;

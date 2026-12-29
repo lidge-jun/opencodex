@@ -108,13 +108,10 @@ afterEach(() => {
 });
 
 describe("agy-delegation streaming events and session/cancel hardening", () => {
-  test("redacts complete text deltas before truncating progress previews", () => {
-    const secret = "sk-" + "x".repeat(22);
-    const message = formatStreamEventProgressMessage({ type: "text_delta", text: `${"x".repeat(85)} ${secret} trailing text` });
-
-    expect(message).not.toContain(secret);
-    expect(message).toContain("[REDACTED]");
-    expect(message.length).toBeLessThan(160);
+  test("MCP progress never includes complete or fragmented credentials", () => {
+    for (const text of ["sk-" + "x".repeat(22), "ghp_ab", "cdefghij"]) {
+      expect(formatStreamEventProgressMessage({ type: "text_delta", text })).toBe("Antigravity output streaming");
+    }
   });
 
   test("streams phase, redacted thought/text deltas, tool calls, and usage without hijacking built-in tools", async () => {
@@ -146,7 +143,17 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
           child.emitFrame({
             jsonrpc: "2.0",
             method: "session/update",
-            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_thought_chunk", content: { text: `Checking ${fakeSecret}` } } },
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_thought_chunk", content: { text: "Checking thought before s" } } },
+          });
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_thought_chunk", content: { text: "k" } } },
+          });
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_thought_chunk", content: { text: `-secret1234567890abcdef thought after` } } },
           });
           child.emitFrame({
             jsonrpc: "2.0",
@@ -166,7 +173,17 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
           child.emitFrame({
             jsonrpc: "2.0",
             method: "session/update",
-            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_message_chunk", content: { text: `Done! Token ${fakeSecret} omitted.` } } },
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_message_chunk", content: { text: "Done! Token s" } } },
+          });
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_message_chunk", content: { text: "k-" } } },
+          });
+          child.emitFrame({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "sess-stream", update: { sessionUpdate: "agent_message_chunk", content: { text: "secret1234567890abcdef omitted." } } },
           });
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn", usage: { inputTokens: 100, outputTokens: 20 } } });
         }
@@ -196,15 +213,26 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
     expect(events.map(e => e.type)).toContain("tool_call");
     expect(events.map(e => e.type)).toContain("tool_call_update");
     expect(events.map(e => e.type)).toContain("text_delta");
+    const finalTextIndex = events.reduce((last, event, index) => event.type === "text_delta" ? index : last, -1);
+    const completedIndex = events.findIndex(event => event.type === "phase" && event.phase === "completed");
+    expect(completedIndex).toBeGreaterThan(finalTextIndex);
+    expect(events.find(e => e.type === "usage_update")).toEqual({
+      type: "usage_update",
+      usage: { inputTokens: 1200, outputTokens: 0, contextTotalTokens: 1200 },
+    });
 
     const thoughtText = events.filter(e => e.type === "thought_delta").map(e => e.text).join("");
     const outputText = events.filter(e => e.type === "text_delta").map(e => e.text).join("");
     expect(thoughtText).not.toContain(fakeSecret);
     expect(outputText).not.toContain(fakeSecret);
+    expect(thoughtText).toContain("Checking thought before");
+    expect(thoughtText).toContain("thought after");
+    expect(outputText).toContain("Done! Token");
+    expect(outputText).toContain("omitted.");
     expect(result.summary).not.toContain(fakeSecret);
   });
 
-  test("propagates session/cancel with exact sessionId on abort mid-prompt", async () => {
+  test.each([false, true])("abort mid-prompt preserves partial output (closed stdin: %s)", async closed => {
     const root = makeTempDir("ocx-agy-cancel-");
     const workspace = join(root, "repo");
     const configDir = join(root, "ocx-home");
@@ -229,6 +257,9 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
         } else if (msg.method === "session/new") {
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess-cancel-1", configOptions: DEFAULT_OPTIONS } });
         } else if (msg.method === "session/prompt") {
+          child.emitFrame({ jsonrpc: "2.0", method: "session/update",
+            params: { sessionId: "sess-cancel-1", update: { sessionUpdate: "agent_message_chunk", content: { text: "INVALID_ARG" } } } });
+          if (closed) child.stdin.end();
           setTimeout(() => controller.abort(), 10);
         } else if (msg.method === "session/cancel") {
           cancelFrames.push(msg);
@@ -250,6 +281,11 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
     );
 
     expect(result.status).toBe("cancelled");
+    expect(events.filter(e => e.type === "text_delta").map(e => e.text).join("")).toContain("INVALID_ARG");
+    if (closed) {
+      expect(cancelFrames).toHaveLength(0);
+      return;
+    }
     expect(cancelFrames).toHaveLength(1);
     expect(cancelFrames[0]).toMatchObject({ method: "session/cancel", params: { sessionId: "sess-cancel-1" } });
     expect(events.some(e => e.type === "phase" && e.phase === "cancelling")).toBe(true);
@@ -372,7 +408,8 @@ describe("agy-delegation streaming events and session/cancel hardening", () => {
       expect(callResult.isError).toBe(false);
       expect(progressMessages.some(m => m.includes("running"))).toBe(true);
       expect(progressMessages.some(m => m.includes("Edit file"))).toBe(true);
-      expect(progressMessages.some(m => m.includes("Applied fix"))).toBe(true);
+      expect(progressMessages).toContain("Antigravity output streaming");
+      expect(progressMessages.some(m => m.includes("Applied fix"))).toBe(false);
     } finally {
       host.stop();
       await host.waitForPending();

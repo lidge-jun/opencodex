@@ -72,6 +72,8 @@ export function compactionRerouteOverride(
     sourceModel: prior ? prior.sourceModel : sourceModel,
     ...(sourceCombo ? { sourceCombo } : {}),
     ...(targetCombo ? { targetCombo } : {}),
+    ...(prior?.excludeAgyTargets ? { excludeAgyTargets: true } : {}),
+    ...(prior?.autoGptFallback ? { autoGptFallback: true } : {}),
   };
 }
 

@@ -85,13 +85,20 @@ export function jevDecisionModelForbidden(
 export function jevDecisionModelOptions(
   models: readonly { provider: string; id: string; namespaced?: string; disabled?: boolean }[],
   providers: readonly (JevDecisionRow & { name: string })[],
-  combos: readonly { id: string; alias?: string | null; model: string; strategy: string }[],
+  combos: readonly {
+    id: string;
+    alias?: string | null;
+    model: string;
+    strategy: string;
+    targets?: readonly { provider: string }[];
+  }[],
   current?: { id: string; alias?: string | null; model?: string },
 ): string[] {
   const enabled = new Set(providers.filter(row => !row.disabled && row.adapter !== "jev-decision" && row.adapter !== "agy-acp" && row.adapter !== "vibe-acp").map(row => row.name));
+  const acpProviders = new Set(providers.filter(row => row.adapter === "agy-acp" || row.adapter === "vibe-acp").map(row => row.name));
   const routes = models.filter(row => !row.disabled && row.provider !== "combo" && enabled.has(row.provider))
     .map(row => row.namespaced?.trim() || `${row.provider}/${row.id}`);
-  routes.push(...combos.filter(combo => combo.strategy !== "jev").map(combo => combo.model));
+  routes.push(...combos.filter(combo => combo.strategy !== "jev" && combo.targets != null && !combo.targets.some(target => acpProviders.has(target.provider))).map(combo => combo.model));
   return [...new Set(routes)].filter(route => !jevDecisionModelForbidden(route, combos, current))
     .sort((a, b) => a.localeCompare(b));
 }

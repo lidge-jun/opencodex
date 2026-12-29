@@ -516,6 +516,7 @@ async function injectCodexConfigImpl(
       injectedRootWebSearch: plan.injectedRootWebSearch,
       replacedRootWebSearch: plan.replacedRootWebSearch,
       injectedSubagentDefaults: plan.injectedSubagentDefaults,
+      injectedAgyTaskMcp: plan.injectedAgyTaskMcp,
       // This is the catalog artifact selected for this injection, even when config.toml
       // already points at that path and therefore needs no textual rewrite.
       injectedCatalogPath: plan.catalogPath,

@@ -321,10 +321,25 @@ describe("JEV decision model in the combo workspace", () => {
     ];
     const rows = [...providers, { name: "off", adapter: "openai-chat", disabled: true }];
     const combos = [
-      { id: "tev-auto", alias: null, model: "combo/tev-auto", strategy: "jev" },
-      { id: "router-combo", alias: "router", model: "router", strategy: "jev" },
-      { id: "coding", alias: null, model: "combo/coding", strategy: "failover" },
+      { id: "tev-auto", alias: null, model: "combo/tev-auto", strategy: "jev", targets: [{ provider: "a" }] },
+      { id: "router-combo", alias: "router", model: "router", strategy: "jev", targets: [{ provider: "a" }] },
+      { id: "coding", alias: null, model: "combo/coding", strategy: "failover", targets: [{ provider: "a" }] },
     ];
+    const withAcp = [
+      ...rows,
+      { name: "antigravity-acp", adapter: "agy-acp" },
+      { name: "vibe-acp", adapter: "vibe-acp" },
+    ];
+    const acpCombos = [
+      { id: "agy-coding", alias: null, model: "combo/agy-coding", strategy: "failover", targets: [{ provider: "antigravity-acp" }] },
+      { id: "vibe-coding", alias: null, model: "combo/vibe-coding", strategy: "failover", targets: [{ provider: "vibe-acp" }] },
+    ];
+    const savedCombos = parseComboList({ combos: [{ id: "saved-gpt", strategy: "failover", targets: [{ provider: "a", model: "m1" }] }] });
+    expect(jevDecisionModelOptions(models, withAcp, savedCombos, { id: "tev-auto", model: "combo/tev-auto" }))
+      .toContain("combo/saved-gpt");
+    const missingTargets = { id: "unknown-coding", alias: null, model: "combo/unknown-coding", strategy: "failover" };
+    expect(jevDecisionModelOptions(models, withAcp, [...combos, ...acpCombos, missingTargets], { id: "tev-auto", alias: null, model: "combo/tev-auto" }))
+      .toEqual(["a/m0-ns", "a/m1", "combo/coding"]);
     expect(jevDecisionModelOptions(models, rows, combos, { id: "tev-auto", alias: null, model: "combo/tev-auto" }))
       .toEqual(["a/m0-ns", "a/m1", "combo/coding"]);
     // A non-JEV combo never lists itself.

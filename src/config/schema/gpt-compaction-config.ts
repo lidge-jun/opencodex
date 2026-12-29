@@ -4,7 +4,7 @@
  * contract and upstream diff stay untouched.
  */
 import { isAgyAcpProvider } from "./agy-acp-references";
-import { effectiveProviderAlias } from "../../providers/default-aliases";
+import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";
 import { resolveComboId } from "../../combos/identifiers";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
@@ -37,6 +37,39 @@ function isAgyProvider(providers: Record<string, unknown>, providerName: string)
   return false;
 }
 
+function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers: Record<string, unknown>, target: Record<string, unknown>): string | undefined {
+  const targetProvider = target.provider;
+  const selector = typeof targetProvider === "string" ? targetProvider.trim().toLowerCase() : "";
+  const providerEntry = Object.entries(providers).find(([name, row]) => name.toLowerCase() === selector
+    || (isRecord(row) && typeof row.alias === "string" && row.alias.trim().toLowerCase() === selector));
+  const resolvedProviderName = providerEntry?.[0];
+  const provider = providerEntry?.[1];
+  if (!isRecord(provider) || typeof target.model !== "string") return undefined;
+  const model = target.model.trim();
+  const models = Array.isArray(provider.models) ? provider.models.filter((id): id is string => typeof id === "string") : [];
+  const customModels = Array.isArray(rawConfig.customModels)
+    ? rawConfig.customModels.flatMap(row => isRecord(row) && row.provider === resolvedProviderName && typeof row.modelId === "string" ? [row.modelId] : [])
+    : [];
+  const known = [...new Set([...models, ...customModels, ...Object.keys(isRecord(provider.modelAliases) ? provider.modelAliases : {})])];
+  const aliases = effectiveModelAliases(
+    { defaultModelAliases: rawConfig.defaultModelAliases === true },
+    provider as never,
+    known,
+    resolvedProviderName,
+  );
+  const native = [...aliases].find(([, alias]) => alias.alias.trim().toLowerCase() === model.toLowerCase())?.[0];
+  return native ?? model;
+}
+
+function hasExactBareProviderModel(rawConfig: Record<string, unknown>, selector: string): boolean {
+  if (!selector || selector.includes("/")) return false;
+  const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
+  if (Object.values(providers).some(row => isRecord(row)
+    && (row.defaultModel === selector || (Array.isArray(row.models) && row.models.includes(selector))))) return true;
+  return Array.isArray(rawConfig.customModels) && rawConfig.customModels.some(row =>
+    isRecord(row) && row.modelId === selector && typeof row.provider === "string" && Object.hasOwn(providers, row.provider));
+}
+
 /**
  * Validate `compactionRouting.model` when it names a Combo ID (`combo/<id>`, alias, or bare ID).
  * - Automatic compaction combos (`triggers` includes `"auto"`) cannot contain `agy-acp` targets.
@@ -55,7 +88,7 @@ export function gptCompactionRoutingConfigError(rawConfig: unknown): string | nu
   const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
 
   const standardId = resolveComboId({ combos: combos as Record<string, never> }, selector);
-  const isBareId = !standardId && !selector.includes("/") && Object.hasOwn(combos, selector);
+  const isBareId = !standardId && !hasExactBareProviderModel(rawConfig, selector) && Object.hasOwn(combos, selector);
   const comboId = standardId ?? (isBareId ? selector : null);
   if (!comboId || !Object.hasOwn(combos, comboId)) return null;
 
@@ -75,7 +108,7 @@ export function gptCompactionRoutingConfigError(rawConfig: unknown): string | nu
       || typeof target.provider !== "string"
       || typeof target.model !== "string"
       || isAgyProvider(providers, target.provider)
-      || !isGptModel(target.model));
+      || !isGptModel(resolvedComboTargetModel(rawConfig, providers, target) ?? target.model));
     if (combo.targets.length === 0 || hasNonGpt) {
       return "compactionRouting.model: bare combo ID target must contain only GPT-family targets";
     }

@@ -100,6 +100,31 @@ describe("JEV decision model config", () => {
     expect(decisionModelRouteError(cfg, "auto", "b/m2")).not.toBeNull();
   });
 
+  test("account-qualified OpenAI decision models ignore the unrelated ACP default provider", () => {
+    const cfg = config({ auto: { strategy: "jev", targets } });
+    cfg.defaultProvider = "agy";
+    cfg.providers.agy = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
+    cfg.providers.openai = {
+      adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-5"], authMode: "forward",
+    };
+    cfg.codexAccountNamespaces = { work: "account-a" };
+    expect(decisionModelRouteError(cfg, "auto", "work/gpt-5")).toBeNull();
+  });
+
+  test("rejects a combo decision selector whose selectable targets include ACP providers", () => {
+    const cfg = config({
+      ordinary: { strategy: "round-robin", alias: "ordinary-judge", targets: [
+        { provider: "a", model: "m1" },
+        { provider: "agy", model: "gemini-3.8-flash" },
+      ] },
+      auto: { strategy: "jev", targets },
+    });
+    cfg.providers.agy = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
+    for (const selector of ["combo/ordinary", "ordinary", "ordinary-judge"]) {
+      expect(decisionModelRouteError(cfg, "auto", selector)).toContain("agy-acp");
+    }
+  });
+
   test("load validation sees aliases and synthetic selectors across the entire map", async () => {
     await withHome(async () => {
       for (const decisionModel of ["judge", "judge--fast", "judge--high"]) {
@@ -145,8 +170,33 @@ describe("JEV decision model config", () => {
     const candidate = { ...cfg.providers.b!, adapter: "jev-decision" as const };
     expect(decisionModelProviderPatchError(cfg, "b", candidate)).not.toBeNull();
     cfg.providers.b!.disabled = true;
+    expect(decisionModelProviderPatchError(cfg, "b", cfg.providers.b!)).toBeNull();
+    expect(decisionModelProviderPatchError(cfg, "b", { ...cfg.providers.b!, alias: "bee-updated" })).toBeNull();
     expect(decisionModelProviderPatchError(cfg, "b", candidate)).not.toBeNull();
     expect(decisionModelProviderPatchError(cfg, "decision", cfg.providers.decision!)).toBeNull();
+  });
+
+  test("provider PATCH cannot redirect an existing decisionModel to ACP", () => {
+    const cfg = config({ auto: { strategy: "jev", targets, decisionModel: "b/m2" } });
+    const candidate = { ...cfg.providers.b!, adapter: "agy-acp" as const, baseUrl: "https://antigravity.example/acp" };
+    expect(decisionModelProviderPatchError(cfg, "b", candidate)).toContain("must not route to an agy-acp provider");
+  });
+
+  test("provider PATCH validates a newly added bare decision-model candidate", () => {
+    const cfg = config({ auto: { strategy: "jev", targets, decisionModel: "judge" } });
+    cfg.providers.a!.models = ["m1", "judge"];
+    const candidate = { ...cfg.providers.b!, adapter: "agy-acp" as const,
+      baseUrl: "https://antigravity.example/acp", models: ["m2", "judge"] };
+    expect(decisionModelProviderPatchError(cfg, "b", candidate)).toContain("must not route to an agy-acp provider");
+  });
+
+  test("provider PATCH validates every target of a referenced combo decisionModel", () => {
+    const cfg = config({
+      base: { strategy: "failover", targets: [{ provider: "a", model: "m1" }, { provider: "b", model: "m2" }] },
+      auto: { strategy: "jev", targets, decisionModel: "combo/base" },
+    });
+    const candidate = { ...cfg.providers.b!, adapter: "agy-acp" as const, baseUrl: "https://antigravity.example/acp" };
+    expect(decisionModelProviderPatchError(cfg, "b", candidate)).toContain("must not route to an agy-acp provider");
   });
 
   test("malformed neighboring identity rows produce schema issues without crashing selector normalization", () => {

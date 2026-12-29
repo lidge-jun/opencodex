@@ -6,7 +6,7 @@
  * protocol-specific parts (frame shapes, error bodies) stay in each ingress.
  */
 import { markInternalRequestBody } from "./request-decompress";
-import { isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { isAutoCompactionTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import { parseRetryAfterMs } from "../combos";
 import type { AdmissionLease } from "../lib/admission";
 import { WORKFLOW_LOCAL_REFUSAL_HEADER } from "../lib/workflow-budget";
@@ -41,6 +41,7 @@ export function handleNativeChat(
   linkRequestSessionLane(req, markInternalRequestBody(internal));
   return handleChatCompletions(internal, config, logCtx, {
     ...ids, suppressProtocolTrace: true, agyAcpUnattendedHttpTurn,
+    agyAcpAutoCompactionHttpTurn: isAutoCompactionTurn({ headers: req.headers, body: originalBody }),
   });
 }
 

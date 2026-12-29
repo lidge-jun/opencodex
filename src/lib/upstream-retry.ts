@@ -38,9 +38,26 @@ import { sealTurnReplay, turnReplayRefusal } from "./turn-replay-gate";
  */
 const nonReplayableResponses = new WeakSet<Response>();
 
+// Some HTTP 200 responses reveal a terminal failure only as the body is read.
+// Share that verdict with delivery wrappers without retaining the source body.
+const deferredRefusals = new WeakMap<Response, { refused: boolean }>();
+
+export function trackDeferredReplayRefusal(response: Response): Response {
+  if (!deferredRefusals.has(response)) deferredRefusals.set(response, { refused: isNonReplayableResponse(response) });
+  return response;
+}
+
+export function carryDeferredReplayRefusal(source: Response, wrapped: Response): Response {
+  const verdict = deferredRefusals.get(source);
+  if (verdict) deferredRefusals.set(wrapped, verdict);
+  return wrapped;
+}
+
 /** Settling one response as non-replayable also seals its turn (src/lib/turn-replay-gate.ts). */
 export function markResponseNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
+  const verdict = deferredRefusals.get(response);
+  if (verdict) verdict.refused = true;
   sealTurnReplay("non-replayable");
 }
 
@@ -77,7 +94,7 @@ export function isSameTargetRetryHold(response: Response): boolean {
 }
 
 export function isNonReplayableResponse(response: Response): boolean {
-  return nonReplayableResponses.has(response);
+  return nonReplayableResponses.has(response) || deferredRefusals.get(response)?.refused === true;
 }
 
 // A local replay veto can require a client directive without rewriting the quota evidence.
@@ -383,6 +400,7 @@ export function carryObservedReplayRefusal(source: Response, rewrapped: Response
 
 /** Carry the verdict from a response onto the one that replaces it. */
 export function carryReplayRefusal<T extends Response>(source: Response, rewrapped: T): T {
+  carryDeferredReplayRefusal(source, rewrapped);
   if (isTerminalResetReplacement(source)) markTerminalResetReplacement(rewrapped);
   if (sameTargetRetryHolds.has(source)) sameTargetRetryHolds.add(rewrapped);
   if (hasClientReplayVeto(source)) clientReplayVetoes.add(rewrapped);

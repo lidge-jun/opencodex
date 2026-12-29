@@ -49,7 +49,6 @@ export type AgyDelegationStreamEvent =
   };
 
 const MAX_META_TEXT = 160;
-const MAX_PROGRESS_PREVIEW = 120;
 
 function sanitizeMetaText(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -121,10 +120,9 @@ export function formatStreamEventProgressMessage(event: AgyDelegationStreamEvent
       const status = event.status ? ` [${event.status}]` : "";
       return `Antigravity tool_update: ${label}${status} (${event.toolCallsObserved} tool calls observed)`;
     }
-    case "text_delta": {
-      const preview = redactSecretString(event.text).replace(/\s+/g, " ").trim().slice(0, MAX_PROGRESS_PREVIEW);
-      return preview ? `Antigravity output: ${preview}` : "Antigravity output streaming";
-    }
+    case "text_delta":
+      // A credential can span arbitrarily many deltas. Progress only needs the phase.
+      return "Antigravity output streaming";
     case "thought_delta":
       return "Antigravity reasoning streaming";
     case "usage_update":

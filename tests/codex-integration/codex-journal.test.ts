@@ -72,6 +72,30 @@ describe("codex-journal", () => {
     ]);
   });
 
+  test("disconnect preview and removal use journal ownership after Codex drops MCP comments", () => {
+    const r = runScript(testDir, `
+      const { writeJournal, markJournalInjectedState } = require("./src/codex/journal");
+      const { previewRemovedCodexConfig, removeCodexConfig } = require("./src/codex/inject/remove");
+      const { transformManagedAgyTaskMcpServer } = require("./src/agy-delegation/subagent-bridge");
+      const fs = require("fs");
+      const file = require("path").join(process.env.CODEX_HOME, "config.toml");
+      writeJournal();
+      const injected = transformManagedAgyTaskMcpServer(fs.readFileSync(file, "utf8"), true);
+      markJournalInjectedState(injected, null, { injectedAgyTaskMcp: true });
+      const current = injected.replace(/^#.*$/gm, "") + '\\n[mcp_servers.other]\\ncommand = "keep"\\n';
+      fs.writeFileSync(file, current);
+      const preview = previewRemovedCodexConfig(current, "stand-down-remove").content;
+      const result = removeCodexConfig({ historyDisposition: "stand-down-remove" });
+      console.log(JSON.stringify({ preview, ok: result.success, saved: fs.readFileSync(file, "utf8") }));
+    `);
+    expect(r.status).toBe(0);
+    const { preview, ok, saved } = JSON.parse(r.stdout);
+    expect(ok).toBe(true);
+    expect(preview).not.toContain("opencodex_agy_task");
+    expect(preview).toContain('[mcp_servers.other]');
+    expect(saved).toBe(preview);
+  });
+
   test("writeJournal creates journal file", () => {
     const r = runScript(testDir, `
       const { writeJournal } = require("./src/codex/journal");

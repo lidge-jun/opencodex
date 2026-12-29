@@ -61,7 +61,7 @@ export function ComboJevDecisionSection({
   apiBase?: string;
   /** The combo being edited; excluded from the model list together with every JEV combo. */
   combo: { id: string; alias?: string | null; model?: string };
-  combos: readonly { id: string; alias?: string | null; model: string; strategy: string }[];
+  combos: readonly { id: string; alias?: string | null; model: string; strategy: string; targets: readonly { provider: string }[] }[];
   providers: ProviderOption[];
   models: ModelOption[];
   decisionProvider: string | null;

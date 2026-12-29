@@ -7,6 +7,8 @@
 import { clientToolOutputType, isClientExecutedCallType, LOCAL_SHELL_CONTINUATION_OUTPUT } from "../responses/client-tool-items";
 import { isCodexMetadataUserText } from "../adapters/agy-acp/acp";
 import { hasMandatoryToolChoice } from "../server/responses/combo-required-tool-contract";
+import { carriesCompactionTrigger } from "../protocols/forced-tool-choice";
+import type { AgyDelegationExecutionMode } from "../agy-delegation/types";
 
 const MAX_SNIPPET_CHARS = 600;
 const MAX_TOOL_SUMMARY_CHARS = 1_200;
@@ -29,6 +31,7 @@ export type ComboAgySwitchBoundaryResult =
   | { allowed: false; reason: "compaction_turn" | "mid_stream_output" | "uncertain_tool_outcome" | "unsupported_input_image" | "unsupported_client_tool_choice"; message: string };
 
 export interface ComboAgyActiveSessionHint {
+  executionMode?: AgyDelegationExecutionMode;
   delegationSessionId: string;
   workspacePath: string;
   ownerPrincipal: string;
@@ -60,29 +63,24 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function containsUnsupportedImagePart(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(containsUnsupportedImagePart);
+function containsUnsupportedAgyPart(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(containsUnsupportedAgyPart);
   const rec = asRecord(value);
   if (!rec) return false;
-  if (rec.type === "input_image" || rec.type === "image_url") return true;
-  return Object.values(rec).some(containsUnsupportedImagePart);
+  if (rec.type === "input_image" || rec.type === "image_url" || rec.type === "input_file") return true;
+  return Object.values(rec).some(containsUnsupportedAgyPart);
 }
 
 /** ACP cannot receive Responses image payloads. Call only on an AGY delegation path. */
 export function hasUnsupportedAgyInputImage(body: unknown): boolean {
   const input = asRecord(body)?.input;
   if (!Array.isArray(input)) return false;
-  let latestAssistantIndex = -1;
-  for (let i = input.length - 1; i >= 0; i -= 1) {
-    if (asRecord(input[i])?.role === "assistant") {
-      latestAssistantIndex = i;
-      break;
-    }
+  for (let i = currentTaskStart(input, hasToolTail(input)); i < input.length; i++) {
+    const item = asRecord(input[i]);
+    if (item?.role !== "user") continue;
+    if (containsUnsupportedAgyPart(item.content)) return true;
   }
-  return input.slice(latestAssistantIndex + 1).some(item => {
-    const rec = asRecord(item);
-    return rec?.role === "user" && containsUnsupportedImagePart(rec.content);
-  });
+  return false;
 }
 
 function clipText(value: string, maxChars: number): string {
@@ -125,6 +123,7 @@ function isBatchContext(item: Record<string, unknown>): boolean {
   if (item.type === "reasoning") return true;
   if (item.type && item.type !== "message") return false;
   return item.role === "developer"
+    || item.role === "system"
     || (item.role === "assistant" && item.phase === "commentary" && !item.tool_calls && !item.function_call);
 }
 
@@ -158,7 +157,7 @@ function hasFailure(item: Record<string, unknown>): boolean {
     || [item.exit_code, item.exitCode].some(code => code !== undefined && code !== 0 && code !== "0");
 }
 
-function uncertainText(text: string): boolean {
+function uncertainText(text: string, zeroExit = false): boolean {
   // Code Mode can finish successfully while the helper it printed failed.
   const payload = text.replace(/^Script completed\r?\n(?:Wall time[^\n]*\n)?Output:\r?\n/i, "").trim();
   if (!payload && text.trim()) return true;
@@ -171,6 +170,7 @@ function uncertainText(text: string): boolean {
       }
     } catch { /* ordinary command output */ }
   }
+  if (zeroExit) return false;
   // Only an explicit zero exit lets us disregard failure words in command stdout.
   const header = payload.split(/\r?\nOutput:\r?\n/, 1)[0];
   let exited = false;
@@ -215,7 +215,7 @@ function confirmedOutput(item: Record<string, unknown>): string | undefined {
     if (!rec || failedResult(rec)) return;
     if (rec.type === "input_image" || rec.type === "computer_screenshot" || rec.type === "input_file") return;
     const text = [rec.text, rec.output, rec.content, rec.message, rec.stdout].find(value => typeof value === "string");
-    if (typeof text === "string" && !hasZeroExit(rec) && uncertainText(text)) return;
+    if (typeof text === "string" && uncertainText(text, hasZeroExit(rec))) return;
     if (text) texts.push(text);
     else if (rec.success === true || rec.ok === true || hasZeroExit(rec)) texts.push("(completed)");
     else return;
@@ -224,8 +224,8 @@ function confirmedOutput(item: Record<string, unknown>): string | undefined {
   return summary && summary.length <= MAX_TOOL_SUMMARY_CHARS ? summary : undefined;
 }
 
-/** Match only the latest parallel batch. Older turns cannot supply a missing call or result. */
-function inspectTrailingToolBatch(body: unknown): {
+/** Keep the current task's batches separate so a later result cannot repair a missing one. */
+function inspectTaskToolHistory(body: unknown): {
   confirmed: boolean;
   reason?: string;
   entries: Array<{ name: string; summary: string }>;
@@ -237,6 +237,37 @@ function inspectTrailingToolBatch(body: unknown): {
     return reject("Chat tool continuations cannot be confirmed safely for an automatic switch to Antigravity.");
   }
 
+  const entries: Array<{ name: string; summary: string }> = [];
+  let start = -1;
+  let sawOutput = false;
+  for (let i = currentTaskStart(input, true); i <= input.length; i++) {
+    const item = asRecord(input[i]);
+    if (item && isBatchContext(item)) continue;
+    const call = item && isToolCallItem(item);
+    const output = item && isToolOutputItem(item);
+    if (start !== -1 && ((!call && !output) || (call && sawOutput))) {
+      const batch = inspectToolBatch(input.slice(start, i));
+      if (!batch.confirmed) return batch;
+      entries.push(...batch.entries);
+      start = -1;
+      sawOutput = false;
+    }
+    if (call || output) {
+      if (start === -1) start = i;
+      if (output) sawOutput = true;
+    } else if (item && hasToolTail([item])) {
+      return reject("Chat tool continuations cannot be confirmed safely for an automatic switch to Antigravity.");
+    }
+  }
+  if (!entries.length) return reject("No confirmed tool actions are available for handoff.");
+  if (entries.map(entry => `- ${entry.name}: ${entry.summary}`).join("\n").length > MAX_TOOL_SUMMARY_CHARS) {
+    return reject("The complete tool history exceeds the safe handoff size limit.");
+  }
+  return { confirmed: true, entries };
+}
+
+function inspectToolBatch(input: unknown[]) {
+  const reject = (reason: string) => ({ confirmed: false, reason, entries: [] });
   const outputs: Record<string, unknown>[] = [];
   const callById = new Map<string, Record<string, unknown>>();
   for (let i = input.length - 1; i >= 0; i--) {
@@ -295,46 +326,52 @@ function inspectTrailingToolBatch(body: unknown): {
     }
     entries.push({ name, summary: argumentSummary ? `(${argumentSummary}) ${summary}` : summary });
   }
-  const completeSummary = entries.map(entry => `- ${entry.name}: ${entry.summary}`).join("\n");
-  if (completeSummary.length > MAX_TOOL_SUMMARY_CHARS) {
-    return reject("The complete tool batch exceeds the safe handoff size limit.");
-  }
   return { confirmed: true, entries };
 }
 
 function hasToolContinuation(body: unknown): boolean {
   const raw = asRecord(body);
-  return hasToolTail(raw?.input) || hasToolTail(raw?.messages);
-}
-
-function getLatestUserText(body: unknown): string {
-  const raw = asRecord(body);
-  if (!raw) return "";
-  if (typeof raw.input === "string") return stripEnvelopes(raw.input);
-  if (Array.isArray(raw.input)) {
-    for (let i = raw.input.length - 1; i >= 0; i -= 1) {
-      const rec = asRecord(raw.input[i]);
-      if (!rec || rec.role !== "user") continue;
-      const text = stripEnvelopes(extractTextFromContent(rec.content));
-      if (text) return text;
+  if (hasToolTail(raw?.input) || hasToolTail(raw?.messages)) return true;
+  // A user can add an instruction before the assistant finishes the current task.
+  for (const items of [raw?.input, raw?.messages]) {
+    if (!Array.isArray(items)) continue;
+    let instructed = false;
+    for (let i = currentTaskStart(items, false); i < items.length; i++) {
+      if (userInstruction(asRecord(items[i]))) instructed = true;
+      else if (instructed && hasToolTail([items[i]])) return true;
     }
   }
-  return "";
+  return false;
 }
 
-function getCurrentUserText(body: unknown): string {
+function userInstruction(item: Record<string, unknown> | undefined): string {
+  if (item?.role !== "user") return "";
+  const text = stripEnvelopes(extractTextFromContent(item.content));
+  return text && !isCodexMetadataUserText(text) ? text : "";
+}
+
+function currentTaskStart(input: unknown[], afterTools: boolean): number {
+  let lookingForTask = afterTools;
+  let beforeCall = false;
+  for (let i = input.length - 1; i >= 0; i--) {
+    const item = asRecord(input[i]);
+    if (!item || isBatchContext(item)) continue;
+    // An unphased progress message immediately before a call is not a terminal answer.
+    if (!lookingForTask && item.role === "assistant" && item.status !== "incomplete"
+      && !(beforeCall && item.phase == null)) return i + 1;
+    beforeCall = isToolCallItem(item);
+    if (userInstruction(item)) lookingForTask = false;
+  }
+  return 0;
+}
+
+function getCurrentUserText(body: unknown, afterTools = false): string {
   const raw = asRecord(body);
   if (!raw) return "";
-  if (typeof raw.input === "string") return stripEnvelopes(raw.input);
+  if (typeof raw.input === "string") return userInstruction({ role: "user", content: raw.input });
   if (!Array.isArray(raw.input)) return "";
-  for (let i = raw.input.length - 1; i >= 0; i -= 1) {
-    const rec = asRecord(raw.input[i]);
-    if (rec?.role === "assistant") return "";
-    if (rec?.role !== "user") continue;
-    const text = stripEnvelopes(extractTextFromContent(rec.content));
-    if (text && !isCodexMetadataUserText(text)) return text;
-  }
-  return "";
+  return raw.input.slice(currentTaskStart(raw.input, afterTools))
+    .map(item => userInstruction(asRecord(item))).filter(Boolean).join("\n");
 }
 
 function getLastCompletedAssistantText(body: unknown): string {
@@ -342,7 +379,7 @@ function getLastCompletedAssistantText(body: unknown): string {
   if (!raw || !Array.isArray(raw.input)) return "";
   for (let i = raw.input.length - 1; i >= 0; i -= 1) {
     const rec = asRecord(raw.input[i]);
-    if (!rec || rec.role !== "assistant") continue;
+    if (!rec || rec.role !== "assistant" || rec.status === "incomplete") continue;
     const text = stripEnvelopes(extractTextFromContent(rec.content));
     if (text) return clipText(text, MAX_SNIPPET_CHARS);
   }
@@ -398,7 +435,7 @@ export function evaluateComboAgySwitchBoundary(params: {
   isCompactionTurn?: boolean;
   activeSession?: ComboAgyActiveSessionHint;
 }): ComboAgySwitchBoundaryResult {
-  if (params.isCompactionTurn) {
+  if (params.isCompactionTurn || carriesCompactionTrigger(params.body)) {
     return {
       allowed: false,
       reason: "compaction_turn",
@@ -416,7 +453,7 @@ export function evaluateComboAgySwitchBoundary(params: {
     return {
       allowed: false,
       reason: "unsupported_input_image",
-      message: "Antigravity ACP cannot receive input images. Continue with a GPT target or remove the image before delegating.",
+      message: "Antigravity ACP cannot receive input images or files. Continue with a GPT target or remove them before delegating.",
     };
   }
   if (hasMandatoryToolChoice(params.body)) {
@@ -429,16 +466,17 @@ export function evaluateComboAgySwitchBoundary(params: {
   const body = asRecord(params.body);
   if ([body?.input, body?.messages].some(items => Array.isArray(items) && items.some(value => {
     const item = asRecord(value);
-    return item?.type === "tool_search_output" && Array.isArray(item.tools) && item.tools.length > 0;
+    return (item?.type === "tool_search_output" || item?.type === "additional_tools")
+      && Array.isArray(item.tools) && item.tools.length > 0;
   }))) {
     return {
       allowed: false,
       reason: "uncertain_tool_outcome",
-      message: "Antigravity ACP cannot use client tools discovered by an earlier search.",
+      message: "Antigravity ACP cannot use client tools supplied by additional_tools or an earlier search.",
     };
   }
   if (hasToolContinuation(params.body)) {
-    const batch = inspectTrailingToolBatch(params.body);
+    const batch = inspectTaskToolHistory(params.body);
     if (!batch.confirmed) {
       return {
         allowed: false,
@@ -462,24 +500,49 @@ export function buildStructuredAgyHandoffPrompt(
   body: unknown,
   kind: ComboAgySwitchBoundaryKind,
 ): StructuredAgyHandoffPrompt {
+  const raw = asRecord(body);
+  const constraints: string[] = [];
+  const instructions = stripEnvelopes(extractTextFromContent(raw?.instructions));
+  if (instructions) constraints.push(instructions);
+  if (Array.isArray(raw?.input)) {
+    for (const item of raw.input) {
+      const message = asRecord(item);
+      if (message?.role !== "developer" && message?.role !== "system") continue;
+      const text = stripEnvelopes(extractTextFromContent(message.content));
+      if (text) constraints.push(`${message.role}: ${text}`);
+    }
+  }
+  const guidanceParts = constraints.length ? [`Task constraints:\n${constraints.join("\n")}`] : [];
+  if (kind !== "active_agy_followup" && Array.isArray(raw?.input)) {
+    for (const value of raw.input.slice(currentTaskStart(raw.input, kind === "post_tool_boundary"))) {
+      const item = asRecord(value);
+      if (item?.role !== "assistant" || item.status !== "incomplete") continue;
+      const text = stripEnvelopes(extractTextFromContent(item.content));
+      if (text) guidanceParts.push(`Partial assistant output (verify progress before continuing, do not repeat completed actions):\n${text}`);
+    }
+  }
+  const guidance = guidanceParts.join("\n\n");
   if (kind === "active_agy_followup") {
     const currentUser = getCurrentUserText(body);
     return {
       task: currentUser || "Continue the current task.",
+      ...(guidance && { contextSummary: guidance }),
     };
   }
 
   if (kind === "post_tool_boundary") {
-    const latestUser = getLatestUserText(body);
+    const latestUser = getCurrentUserText(body, true);
     const lastCompletedWork = getLastCompletedAssistantText(body) || "No prior assistant summary recorded.";
-    const batch = inspectTrailingToolBatch(body);
-    if (!batch.confirmed) return { task: latestUser };
+    const batch = inspectTaskToolHistory(body);
+    if (!batch.confirmed) return { task: latestUser, ...(guidance && { contextSummary: guidance }) };
     const toolLines = batch.entries.map(entry => `- ${entry.name}: ${entry.summary}`);
     const confirmedToolResults = toolLines.join("\n");
     const remainingGoal = latestUser || "Finish the pending task using the confirmed tool results.";
     const contextSummary = [
+      ...(guidance ? [guidance] : []),
       `1. Last completed work: ${lastCompletedWork}`,
       `2. Current task state (confirmed tool results):\n${confirmedToolResults}`,
+      "Do not repeat completed actions. Apply the goal below only to unfinished work.",
       `3. Remaining goal:`,
     ].join("\n\n");
     return {
@@ -493,9 +556,10 @@ export function buildStructuredAgyHandoffPrompt(
     };
   }
 
-  const latestUser = getLatestUserText(body);
+  const latestUser = getCurrentUserText(body);
   return {
     task: latestUser || "Complete the requested task.",
+    ...(guidance && { contextSummary: guidance }),
   };
 }
 

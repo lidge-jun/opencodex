@@ -233,7 +233,7 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const allowManagedSubagentDefault = isRecord(config.agyDelegation) && config.agyDelegation.enabled === true;
   return localAcpUnattendedTargetIssues(config, isAgyAcpProvider, AGY_LABEL, {
-    allowSubagentTargets: true,
+    allowSubagentTargets: allowManagedSubagentDefault,
     allowManagedSubagentDefault,
   });
 }

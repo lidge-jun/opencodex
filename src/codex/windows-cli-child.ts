@@ -164,7 +164,10 @@ export class WindowsCliChild {
           if (signal?.aborted) this.stop("cancelled");
           this.errorPipe.pump(bytes => {
             this.errorBytes += bytes.length;
-            if (this.errorBytes > this.policy.captureBytes) this.stop("output_limit");
+            if (this.errorBytes > this.policy.captureBytes) {
+              this.overflow = true;
+              this.stop("output_limit");
+            }
             else this.errors.push(Buffer.from(bytes));
           });
           if (this.errorPipe.error) this.stop("stderr_read_failed");

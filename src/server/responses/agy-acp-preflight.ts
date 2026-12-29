@@ -16,6 +16,7 @@ export function agyAcpPreflightResponse(input: {
   body: unknown;
   inboundTransport?: "websocket";
   unattendedHttpTurn?: boolean;
+  autoCompactionHttpTurn?: boolean;
   comboAttempt: boolean;
   internalDecisionCall: boolean;
   subagentFallback: boolean;
@@ -29,6 +30,7 @@ export function agyAcpPreflightResponse(input: {
   const signals = {
     headers, body: input.body, comboAttempt: input.comboAttempt, internalDecisionCall: input.internalDecisionCall,
     subagentFallback: input.subagentFallback, inboundTransport: input.inboundTransport, unattendedHttpTurn: input.unattendedHttpTurn,
+    autoCompactionHttpTurn: input.autoCompactionHttpTurn,
   };
   // Automatic compaction is unconditionally forbidden on agy-acp, even under OCX_AGY_ACP_DELEGATION=1.
   const refusal = isAutoCompactionTurn(signals)

@@ -9,6 +9,7 @@
  * 4. Only after all GPT targets exhaust/fail -> check `agy-acp` guard admission, invoke JEV ONCE at task entry
  *    (excluding temporarily unavailable models), and delegate the whole task to unmodified `agy acp --sandbox`.
  */
+import { resolve } from "node:path";
 import type { OcxConfig } from "../types";
 import type { JevDecision } from "../combos/jev";
 import type { ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
@@ -32,8 +33,11 @@ import {
 import { extractAgentReport } from "../agy-delegation/prompt";
 import type { AgyDelegationTaskResult } from "../agy-delegation/types";
 import { qualifyProviderModel } from "../server/responses/gpt-compaction-routing";
-import { isRecursiveAgyDelegation } from "./agy-guards";
+import { applyRecursiveDelegationMarkerEnv, isRecursiveAgyDelegation } from "./agy-guards";
 import { runCodexProcess } from "./codex-process";
+import { standaloneCodexRoutingTarget, usesProviderTable, validateCodexRoutingTarget } from "../codex/inject/routing-target";
+import { readPid, readRuntimePort } from "../config/process-state";
+import { startupDataPlaneToken } from "../lib/service-secrets";
 import { createAgyDelegationSessionPool, type AgyDelegationSessionPool } from "./agy-session-pool";
 import { resolveTaskDelegationCombosConfig } from "./config";
 import {
@@ -75,6 +79,7 @@ const LOCAL_GPT_STDERR_MARKERS = [
   "unexpected argument",
   "invalid argument",
   "not a git repository",
+  "not inside a trusted directory",
   "failed to spawn",
   "permission denied",
 ] as const;
@@ -137,6 +142,7 @@ function emptyResultBase(
     doNotRetry?: boolean;
     retryAfterMs?: number;
     cleanupUnconfirmed?: boolean;
+    partialExecution?: boolean;
   },
 ): AgyDelegationTaskResult {
   const changedFiles = extra?.changedFiles ?? [];
@@ -160,7 +166,7 @@ function emptyResultBase(
       protocolCompleted: status === "completed",
       agentReportedOutcome: status === "completed" ? "claimed_complete" : "unknown",
       permissionRefused: false,
-      partialExecution: false,
+      partialExecution: extra?.partialExecution ?? false,
       independentlyVerified: false,
     },
     agentReported: extractAgentReport(summary),
@@ -197,6 +203,8 @@ export function buildCodexTaskPrompt(request: TaskDelegationComboRequest): strin
 export function buildCodexExecArgs(
   target: OcxTaskDelegationGptTarget,
   request: TaskDelegationComboRequest,
+  config?: OcxConfig,
+  routingEndpoint?: ReturnType<typeof standaloneCodexRoutingTarget>,
 ): { ok: true; args: string[] } | { ok: false; message: string } {
   let sandboxMode: "read-only" | "workspace-write";
   if (request.mode === undefined || request.mode === "default" || request.mode === "plan") {
@@ -210,6 +218,19 @@ export function buildCodexExecArgs(
     };
   }
   const qualifiedModel = qualifyProviderModel(target.provider, target.model);
+  // A qualified selector only has meaning at the proxy that admitted this task.
+  const routing: string[] = [];
+  if (config) {
+    const endpoint = validateCodexRoutingTarget(routingEndpoint ?? standaloneCodexRoutingTarget(config.port, config));
+    const url = JSON.stringify(endpoint.baseUrl);
+    if (usesProviderTable(endpoint)) {
+      const auth = endpoint.requiresAdmissionToken ? `, env_key = "${endpoint.tokenEnv}"` : "";
+      routing.push("-c", 'model_provider="opencodex"', "-c",
+        `model_providers.opencodex={ name = "OpenCodex", base_url = ${url}, wire_api = "responses", requires_openai_auth = ${!endpoint.desktopAuthless}${auth} }`);
+    } else {
+      routing.push("-c", 'model_provider="openai"', "-c", `openai_base_url=${url}`);
+    }
+  }
   return {
     ok: true,
     args: [
@@ -219,6 +240,7 @@ export function buildCodexExecArgs(
       sandboxMode,
       "--model",
       qualifiedModel,
+      ...routing,
       ...(target.reasoningEffort ? ["-c", `model_reasoning_effort=${target.reasoningEffort}`] : []),
       "--",
       buildCodexTaskPrompt(request),
@@ -233,6 +255,8 @@ export function buildCodexExecArgs(
 export const runLocalCodexGptTask = async (
   { target, request, timeoutBudgetMs, signal, onEvent }: Parameters<GptTaskExecutor>[0],
   command: readonly [string, ...string[]] = ["codex"],
+  config?: OcxConfig,
+  configDir?: string,
 ): Promise<TaskDelegationGptResult> => {
   const startedAt = Date.now();
   const emitEvent = createSafeEventDispatcher(onEvent);
@@ -249,7 +273,29 @@ export const runLocalCodexGptTask = async (
       executionStarted: false,
     };
   }
-  const built = buildCodexExecArgs(target, request);
+  let routingEndpoint: ReturnType<typeof standaloneCodexRoutingTarget> | undefined;
+  let built: ReturnType<typeof buildCodexExecArgs>;
+  try {
+    // Runtime port discovery and service credentials belong to the process config home.
+    if (configDir !== undefined && resolve(configDir) !== resolve(getConfigDir())) {
+      throw new Error("The local Codex executor requires the process config directory.");
+    }
+    const runtimePid = readPid();
+    const runtime = runtimePid === null ? null : readRuntimePort(runtimePid);
+    routingEndpoint = config
+      ? standaloneCodexRoutingTarget(runtime?.port ?? config.port, config)
+      : undefined;
+    built = buildCodexExecArgs(target, request, config, routingEndpoint);
+  } catch (error) {
+    return {
+      status: "failed",
+      code: "invalid_codex_routing_target",
+      localError: true,
+      message: error instanceof Error ? error.message : String(error),
+      durationMs: Date.now() - startedAt,
+      executionStarted: false,
+    };
+  }
   if (!built.ok) {
     return {
       status: "failed",
@@ -260,12 +306,30 @@ export const runLocalCodexGptTask = async (
       executionStarted: false,
     };
   }
+  const childEnv = { ...process.env };
+  applyRecursiveDelegationMarkerEnv(childEnv);
+  if (routingEndpoint) {
+    if (routingEndpoint.requiresAdmissionToken && !childEnv.OPENCODEX_API_AUTH_TOKEN?.trim()) {
+      const token = startupDataPlaneToken(process.env, { authRequired: true });
+      if (!token) {
+        return {
+          status: "failed",
+          code: "codex_admission_token_unavailable",
+          localError: true,
+          message: "The local proxy requires an admission token, but no service token is available to Codex.",
+          durationMs: Date.now() - startedAt,
+          executionStarted: false,
+        };
+      }
+      childEnv.OPENCODEX_API_AUTH_TOKEN = token;
+    }
+  }
   emitEvent({ type: "phase", phase: "running", toolCallsObserved: 0 });
   const deadline = effectiveTimeoutMs === undefined ? undefined : AbortSignal.timeout(effectiveTimeoutMs);
   const stop = AbortSignal.any([...(signal ? [signal] : []), ...(deadline ? [deadline] : [])]);
   let result: Awaited<ReturnType<typeof runCodexProcess>>;
   try {
-    result = await runCodexProcess([...command, ...built.args], request.workspace, stop);
+    result = await runCodexProcess([...command, ...built.args], request.workspace, stop, childEnv);
   } catch (error) {
     const beforeLaunch = { durationMs: Date.now() - startedAt, executionStarted: false };
     if (signal?.aborted) return { ...beforeLaunch, status: "cancelled", message: "GPT task cancelled." };
@@ -286,7 +350,7 @@ export const runLocalCodexGptTask = async (
     return { ...details, status: "failed", code: "local_execution_error", localError: true,
       message: "Could not confirm local Codex execution." };
   }
-  const { summary, refusal, quota } = readCodexEvents(stdout, stderr);
+  const { summary, refusal, noProgressFailure, quota } = readCodexEvents(stdout, stderr);
   if (exitCode === 0) {
     emitEvent({ type: "phase", phase: "completed", toolCallsObserved: 0 });
     return { ...details, status: "completed", summary: summary || "GPT task completed." };
@@ -296,7 +360,9 @@ export const runLocalCodexGptTask = async (
       message: "GPT quota exhausted.", executionStarted: !refusal };
   }
   const localError = LOCAL_GPT_STDERR_MARKERS.some(marker => stderr.toLowerCase().includes(marker));
+  const preExecutionRefusal = stderr.toLowerCase().includes("not inside a trusted directory");
   return { ...details, status: "failed", code: `codex_exec_exit_${exitCode}`, localError,
+    executionStarted: preExecutionRefusal ? false : localError || !noProgressFailure,
     message: stderr.trim().slice(0, 400) || `codex exec failed with exit code ${exitCode}.` };
 };
 
@@ -305,16 +371,18 @@ export const runLocalCodexGptTask = async (
 function readCodexEvents(stdout: string, stderr: string) {
   let summary = "";
   let quota = isRateLimitOrQuotaFailureMessage(stderr);
-  let initial = true, thread = false, turn = false, refused = false;
+  let initial = true, thread = false, turn = false, refused = false, failed = false, pendingError = false;
   for (const line of stdout.split("\n")) {
     if (!line.trim()) continue;
     let event;
     try { event = JSON.parse(line); }
     catch { initial = false; continue; }
+    if (pendingError && event?.type !== "turn.failed") initial = false;
+    pendingError = false;
     if (event?.type === "item.completed" && event.item?.type === "agent_message" && typeof event.item.text === "string") {
       summary = event.item.text.trim();
     }
-    if (refused) initial = false;
+    if (refused || failed) initial = false;
     if (event?.type === "thread.started" && !thread && !turn) thread = true;
     else if (event?.type === "turn.started" && !turn) turn = true;
     else if (event?.type === "error" || event?.type === "turn.failed") {
@@ -322,12 +390,14 @@ function readCodexEvents(stdout: string, stderr: string) {
       if (typeof message === "string" && isRateLimitOrQuotaFailureMessage(message)) {
         quota = true;
         if (event.type === "turn.failed") refused = true;
-      } else initial = false;
+      } else if (event.type === "turn.failed" && initial) failed = true;
+      else if (event.type === "error" && initial) pendingError = true;
+      else initial = false;
     } else initial = false;
   }
   const bare = /^(429|402)$/.test(stderr.trim());
-  const refusal = initial && ((!stdout.trim() && bare) || (refused && (!stderr.trim() || bare)));
-  return { summary, refusal, quota: quota || refusal };
+  const refusal = initial && ((!stdout.trim() && bare) || refused);
+  return { summary, refusal, noProgressFailure: initial && failed, quota: quota || refusal };
 }
 
 function wrapGptSuccess(
@@ -448,6 +518,10 @@ export async function runTaskDelegationCombo(
 
   const { combo } = resolvedEntry;
   const activeComboId = resolvedEntry.comboId;
+  // The operator's ceiling must not grant extra authority on fallback.
+  if (!request.sessionId && !request.mode) {
+    request = { ...request, mode: agyConfig.executionMode === "plan" ? "plan" : "default" };
+  }
   if (request.mode !== undefined && !isExecutionModeAllowed(request.mode, agyConfig.executionMode)) {
     return {
       ...emptyResultBase(
@@ -469,7 +543,8 @@ export async function runTaskDelegationCombo(
   const sessionPool = deps.sessionPool ?? createAgyDelegationSessionPool({
     defaultIdleTtlMs: combo.sessionIdleTtlMs,
   });
-  const deadlineMs = startedAt + (request.timeoutMs ?? agyConfig.defaultTimeoutMs);
+  const effectiveTimeoutMs = request.timeoutMs ?? agyConfig.defaultTimeoutMs;
+  const deadlineMs = startedAt + effectiveTimeoutMs;
   const remainingTimeoutMs = (): number | undefined =>
     deadlineMs !== undefined ? Math.max(0, deadlineMs - now()) : undefined;
 
@@ -523,7 +598,7 @@ export async function runTaskDelegationCombo(
         selectedModel: followupResult.diagnostics.model ?? "",
         selectedProvider: "antigravity-acp",
         jevInvoked: false,
-        sessionReused: true,
+        sessionReused: followupResult.sessionReused === true,
       };
     }
 
@@ -586,7 +661,7 @@ export async function runTaskDelegationCombo(
     if (quotaPick.candidates.length > 0) {
       const gptSlot = acquireCrossProcessSlot(
         options.configDir ?? getConfigDir(),
-        1,
+        agyConfig.maxConcurrentTasks,
         workspace.workspacePath,
         process.platform,
         deps.agyRunnerDeps?.lockHooks,
@@ -623,8 +698,8 @@ export async function runTaskDelegationCombo(
       }
       let executorSettled = true;
       try {
-      const runGpt: GptTaskExecutor = deps.runGptTask ?? (params => runLocalCodexGptTask(params, deps.codexCommand));
-      let sawError = false;
+      const runGpt: GptTaskExecutor = deps.runGptTask ?? (params => runLocalCodexGptTask(params, deps.codexCommand, options.config, options.configDir));
+      let lastFailure: TaskDelegationComboResult | undefined;
       for (const gptTarget of quotaPick.candidates) {
         if (options.signal?.aborted) {
           return {
@@ -645,7 +720,7 @@ export async function runTaskDelegationCombo(
               startedAt,
               "timed_out",
               "task_timeout",
-              `Task delegation exceeded the ${request.timeoutMs} ms timeout.`,
+              `Task delegation exceeded the ${effectiveTimeoutMs} ms timeout.`,
             ),
             backend: "gpt",
             comboId: activeComboId,
@@ -674,9 +749,12 @@ export async function runTaskDelegationCombo(
         if (gptResult.cleanupConfirmed === false) {
           gptSlot.markCleanupUnconfirmed?.();
           const status = gptResult.status === "cancelled" || gptResult.status === "timed_out" ? gptResult.status : "failed";
+          const partialExecution = (request.mode === "accept-edits" || request.mode === "auto")
+            && gptResult.executionStarted !== false;
           return {
             ...emptyResultBase(startedAt, status, "gpt_cleanup_unconfirmed", "Could not confirm Codex process tree cleanup.", {
               durationMs: gptResult.durationMs, cleanupUnconfirmed: true, doNotRetry: true, retryable: false,
+              partialExecution,
             }),
             backend: "gpt", comboId: activeComboId, selectedModel: gptTarget.model, selectedProvider: gptTarget.provider,
             jevInvoked: false, sessionReused: false,
@@ -687,10 +765,14 @@ export async function runTaskDelegationCombo(
         }
         if (gptResult.status === "cancelled" || options.signal?.aborted) {
           const cleanupUnconfirmed = !gptResult.cleanupConfirmed && gptResult.executionStarted !== false;
+          const partialExecution = (request.mode === "accept-edits" || request.mode === "auto")
+            && gptResult.executionStarted !== false;
           if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "cancelled", "task_cancelled", gptResult.message, {
               durationMs: gptResult.durationMs,
+              partialExecution,
+              ...(partialExecution ? { doNotRetry: true } : {}),
               ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true, doNotRetry: true } : {}),
             }),
             backend: "gpt",
@@ -704,10 +786,14 @@ export async function runTaskDelegationCombo(
         }
         if (gptResult.status === "timed_out") {
           const cleanupUnconfirmed = !gptResult.cleanupConfirmed && gptResult.executionStarted !== false;
+          const partialExecution = (request.mode === "accept-edits" || request.mode === "auto")
+            && gptResult.executionStarted !== false;
           if (cleanupUnconfirmed) gptSlot.markCleanupUnconfirmed?.();
           return {
             ...emptyResultBase(startedAt, "timed_out", gptResult.code ?? "codex_exec_timeout", gptResult.message, {
               durationMs: gptResult.durationMs,
+              partialExecution,
+              ...(partialExecution ? { doNotRetry: true } : {}),
               ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true, doNotRetry: true } : {}),
             }),
             backend: "gpt",
@@ -720,11 +806,13 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "quota_exhausted" && gptResult.executionStarted !== false) {
+          const partialExecution = request.mode === "accept-edits" || request.mode === "auto";
           return {
             ...emptyResultBase(startedAt, "unavailable", gptResult.code ?? "gpt_quota_exhausted", gptResult.message, {
               durationMs: gptResult.durationMs,
               retryable: false,
               doNotRetry: true,
+              partialExecution,
             }),
             backend: "gpt",
             comboId: activeComboId,
@@ -736,13 +824,15 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "failed" && isLocalGptExecutionError(gptResult)) {
-          const writeCapable = request.mode === "accept-edits" || request.mode === "auto";
+          const partialExecution = (request.mode === "accept-edits" || request.mode === "auto")
+            && gptResult.executionStarted !== false;
           return {
             ...emptyResultBase(startedAt, "failed", gptResult.code ?? "local_execution_error", gptResult.message, {
               durationMs: gptResult.durationMs,
               localError: true,
               retryable: false,
-              ...(writeCapable && gptResult.executionStarted !== false ? { doNotRetry: true } : {}),
+              ...(gptResult.executionStarted !== false ? { doNotRetry: true } : {}),
+              partialExecution,
             }),
             backend: "gpt",
             comboId: activeComboId,
@@ -756,27 +846,14 @@ export async function runTaskDelegationCombo(
         if (
           gptResult.status === "failed"
           && gptResult.executionStarted !== false
-          && (request.mode === "accept-edits" || request.mode === "auto")
         ) {
+          const partialExecution = request.mode === "accept-edits" || request.mode === "auto";
           return {
             ...emptyResultBase(startedAt, "failed", gptResult.code ?? "gpt_task_failed", gptResult.message, {
               durationMs: gptResult.durationMs,
               retryable: false,
               doNotRetry: true,
-            }),
-            backend: "gpt",
-            comboId: activeComboId,
-            selectedModel: gptTarget.model,
-            selectedProvider: gptTarget.provider,
-            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
-            jevInvoked: false,
-            sessionReused: false,
-          };
-        }
-        if (gptResult.status === "failed" && combo.fallbackOnGptError === false) {
-          return {
-            ...emptyResultBase(startedAt, "failed", gptResult.code ?? "gpt_task_failed", gptResult.message, {
-              durationMs: gptResult.durationMs,
+              partialExecution,
             }),
             backend: "gpt",
             comboId: activeComboId,
@@ -788,10 +865,22 @@ export async function runTaskDelegationCombo(
           };
         }
         if (gptResult.status === "failed") {
-          sawError = true;
+          lastFailure = {
+            ...emptyResultBase(startedAt, "failed", gptResult.code ?? "gpt_task_failed", gptResult.message, {
+              durationMs: gptResult.durationMs,
+            }),
+            backend: "gpt",
+            comboId: activeComboId,
+            selectedModel: gptTarget.model,
+            selectedProvider: gptTarget.provider,
+            ...(gptTarget.reasoningEffort ? { selectedEffort: gptTarget.reasoningEffort } : {}),
+            jevInvoked: false,
+            sessionReused: false,
+          };
         }
       }
-      fallbackReason = sawError ? "gpt_error" : "gpt_quota_exhausted";
+      if (lastFailure && combo.fallbackOnGptError === false) return lastFailure;
+      fallbackReason = lastFailure ? "gpt_error" : "gpt_quota_exhausted";
       } finally {
         if (!executorSettled) gptSlot.markCleanupUnconfirmed?.();
         gptSlot.release();
@@ -824,7 +913,7 @@ export async function runTaskDelegationCombo(
           startedAt,
           "timed_out",
           "task_timeout",
-          `Task delegation exceeded the ${request.timeoutMs} ms timeout before Antigravity fallback.`,
+          `Task delegation exceeded the ${effectiveTimeoutMs} ms timeout before Antigravity fallback.`,
         ),
         backend: "agy-acp",
         comboId: activeComboId,
@@ -886,7 +975,7 @@ export async function runTaskDelegationCombo(
             "unavailable",
             "agy_no_eligible_models",
             error.message,
-            { retryable: false },
+            { retryable: true },
           ),
           backend: "agy-acp",
           comboId: activeComboId,
@@ -915,7 +1004,7 @@ export async function runTaskDelegationCombo(
             startedAt,
             "timed_out",
             "task_timeout",
-            `Task delegation exceeded the ${request.timeoutMs} ms timeout during JEV selection.`,
+            `Task delegation exceeded the ${effectiveTimeoutMs} ms timeout during JEV selection.`,
           ),
           backend: "agy-acp",
           comboId: activeComboId,
@@ -939,7 +1028,7 @@ export async function runTaskDelegationCombo(
           startedAt,
           "timed_out",
           "task_timeout",
-          `Task delegation exceeded the ${request.timeoutMs} ms timeout during JEV selection.`,
+          `Task delegation exceeded the ${effectiveTimeoutMs} ms timeout during JEV selection.`,
         ),
         backend: "agy-acp",
         comboId: activeComboId,

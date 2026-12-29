@@ -8,7 +8,8 @@ export type AcquireSlotResult =
   | {
     ok: true;
     release: () => boolean;
-    markChildLaunched?: () => boolean;
+    markChildLaunched?: (currentLimit?: number) => boolean;
+    getLaunchFailureReason?: () => "concurrency_limit" | "unavailable" | undefined;
     markChildIdle?: () => boolean;
     markCleanupUnconfirmed?: () => boolean;
   }
@@ -388,9 +389,11 @@ export function acquireCrossProcessSlot(
       let released = false;
       let releaseSucceeded = false;
       let tainted = false;
+      let launchFailureReason: "concurrency_limit" | "unavailable" | undefined;
       return {
         ok: true,
-        markChildLaunched: () => {
+        markChildLaunched: (currentLimit = limit) => {
+          launchFailureReason = undefined;
           try {
             return withLockMutex(configDir, p => {
               const curState = readLockStateStrict(p);
@@ -402,12 +405,20 @@ export function acquireCrossProcessSlot(
                   writeLockStateAtomic(p, { resetEpoch: curState.resetEpoch, entries: curPlan.entries });
                 }
                 commitLockReconciliation(configDir, curPlan, curState.resetEpoch);
+                launchFailureReason = "unavailable";
                 return false;
               }
               const entry = curPlan.entries[idx]!;
-              if (entry.status === "unconfirmed_cleanup" || (entry.idle && curPlan.entries.filter(
+              if (entry.status === "unconfirmed_cleanup") {
+                launchFailureReason = "unavailable";
+                return false;
+              }
+              if (entry.idle && curPlan.entries.filter(
                 e => e.id !== id && e.status !== "unconfirmed_cleanup" && !e.idle && isEntryOwnerAlive(e),
-              ).length >= Math.max(1, limit))) return false;
+              ).length >= Math.max(1, currentLimit)) {
+                launchFailureReason = "concurrency_limit";
+                return false;
+              }
               delete entry.idle;
               curPlan.entries[idx] = { ...entry, status: "child_launched" };
               lockHooks?.beforeWrite?.("launch");
@@ -416,9 +427,11 @@ export function acquireCrossProcessSlot(
               return true;
             });
           } catch {
+            launchFailureReason = "unavailable";
             return false;
           }
         },
+        getLaunchFailureReason: () => launchFailureReason,
         markChildIdle: () => {
           try {
             return withLockMutex(configDir, p => {

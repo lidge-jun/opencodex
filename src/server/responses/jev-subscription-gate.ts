@@ -26,9 +26,9 @@ export function createComboKeyScope(config: OcxConfig, liveConfig: OcxConfig, op
   const admissionScope = options.admissionScope ?? resolveAdmissionModelScope(config, options.admission);
   const currentAdmissionScope = () => intersectAdmissionModelScopes(admissionScope, resolveAdmissionModelScope(liveConfig, options.admission));
   const admittedKeyId = options.admission?.kind === "configured" ? options.admission.keyId : undefined;
-  const admittedKeyListed = () => admittedKeyId !== undefined && (liveConfig.apiKeys ?? []).some(key => key.id === admittedKeyId);
-  const keyListedAtAdmission = admittedKeyListed();
-  return { admissionScope, currentAdmissionScope, keyRemoved: () => keyListedAtAdmission && !admittedKeyListed() };
+  const keyListed = (source: OcxConfig) => admittedKeyId !== undefined && (source.apiKeys ?? []).some(key => key.id === admittedKeyId);
+  const keyListedAtAdmission = keyListed(config);
+  return { admissionScope, currentAdmissionScope, keyRemoved: () => keyListedAtAdmission && !keyListed(liveConfig) };
 }
 
 /** Request-local JEV subscription-fallback admission state, kept out of the main combo loop. */

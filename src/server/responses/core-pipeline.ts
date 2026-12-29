@@ -97,6 +97,7 @@ export async function handleResponsesInner(
       forwardHeaders: requestState.selectedForwardHeaders, body: requestState.parsed._rawBody, comboAttempt: options.comboAttempt === true,
       internalDecisionCall: options.internalDecisionCall === true, subagentFallback: requestState.subagentFallbackSelected,
       inboundTransport: options.inboundTransport, unattendedHttpTurn: options.agyAcpUnattendedHttpTurn, logCtx,
+      autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn,
       policyRoute: requestState.route.routeKind === "policy" || options.policyFallbackCandidate !== undefined,
     });
     if (agyAcpRefusal) return agyAcpRefusal;
@@ -204,6 +205,7 @@ export async function handleResponsesInner(
     const safeResponse = options.compactionRoutingOverride?.autoCompactionAbort
       ? autoCompactionAbortResponse(options.compactionRoutingOverride)!
       : wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
+    if (safeResponse !== response && runTurnAdapterSseResponses.has(response)) runTurnAdapterSseResponses.add(safeResponse);
     if (response.ok) compactionProtection.accepted();
     const delivered = retention ? retention.deliver(safeResponse) : safeResponse;
     const wrapped = wrapSessionInspectorResponse(logCtx, delivered, "openai-responses");

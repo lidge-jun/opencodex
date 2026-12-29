@@ -4,9 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { ProgressNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { createAgyDelegationMcpServer } from "../../src/agy-delegation/mcp-server";
 import { resolveAgyDelegationConfig } from "../../src/agy-delegation/config";
 import { parseAgyTaskArgs, runAgyTaskCommand } from "../../src/cli/agy-task-command";
+import { getDefaultConfig } from "../../src/config/proxy-env";
+import { registerTaskDelegationComboMcpTool } from "../../src/task-delegation-combo/mcp-tool";
+import { selectAgyTargetWithJev } from "../../src/task-delegation-combo/jev-selector";
 
 const tempDirs: string[] = [];
 
@@ -23,11 +27,92 @@ afterEach(() => {
 });
 
 describe("ocx agy-task CLI and MCP server", () => {
+  test("MCP closeSession skips a busy turn and closes the requested retained session afterward", async () => {
+    const workspace = makeTempDir("ocx-busy-mcp-");
+    const config = {
+      ...getDefaultConfig(),
+      agyDelegation: { enabled: true, allowedWorkspaces: [workspace] },
+      taskDelegationCombos: { default: {
+        gptTargets: [{ provider: "openai", model: "gpt-6-luna" }],
+        agyTargets: [{ model: "gemini-3.8-flash" }],
+      } },
+    };
+    const closed: string[] = [];
+    let invoke!: (input: Record<string, unknown>, extra: { signal: AbortSignal }) => Promise<{ isError: boolean }>;
+    let status: "busy" | "completed" | "failed" = "busy";
+    registerTaskDelegationComboMcpTool({
+      server: { registerTool: (_name: string, _opts: unknown, call: typeof invoke) => { invoke = call; } } as never,
+      sessionPool: {
+        hasSession: () => true,
+        runTurn: async () => ({ ...(status === "busy" ? { sessionId: "same" } : { sessionReused: true }), status, diagnostics: {} }),
+        closeSession: async (id: string) => closed.push(id),
+      } as never,
+      controller: new AbortController(), pending: new Set(), readFullConfig: () => ({ ok: true, config }),
+    });
+    const input = { task: "Continue", workspace, sessionId: "same", closeSession: true };
+    const extra = { signal: new AbortController().signal };
+    expect((await invoke(input, extra)).isError).toBe(true);
+    expect(closed).toEqual([]);
+    status = "completed";
+    expect((await invoke(input, extra)).isError).toBe(false);
+    expect(closed).toEqual(["same"]);
+    status = "failed";
+    expect((await invoke(input, extra)).isError).toBe(true);
+    expect(closed).toEqual(["same", "same"]);
+  });
+
+  test.each(["unknown", "antigravity-acp/gemini-3.8-flash"])("JEV cannot escape the chosen effort ladder for %s", async targetKey => {
+    const selected = await selectAgyTargetWithJev({
+      config: getDefaultConfig(),
+      combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [{ model: "gemini-3.8-flash", reasoningEfforts: ["low"] }] },
+      request: { workspace: "workspace", task: "inspect" },
+      resolveDecision: async () => ({ targetKey, effort: "high", gate: "apply", latencyMs: 1, backend: "typesafe" }),
+    });
+    expect(selected.reasoningEffort).toBe("low");
+    expect(selected.decision).toMatchObject({ targetKey: "antigravity-acp/gemini-3.8-flash", effort: "low" });
+  });
+
+  test("JEV can distinguish two rows with the same model and different effort ladders", async () => {
+    let duplicateKeys: string[] = [];
+    const selected = await selectAgyTargetWithJev({
+      config: getDefaultConfig(),
+      combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [
+        { model: "claude-example", reasoningEfforts: ["low"] },
+        { model: "claude-example", reasoningEfforts: ["high"] },
+      ] },
+      request: { task: "Choose the high-effort row", workspace: "workspace" },
+      resolveDecision: async options => {
+        duplicateKeys = options.candidates.map(candidate => candidate.key);
+        return { ...options.fallback, targetKey: options.candidates[1]!.key, effort: "high", gate: "apply", latencyMs: 1, backend: "typesafe" };
+      },
+    });
+    expect(new Set(duplicateKeys).size).toBe(2);
+    expect(selected).toMatchObject({ model: "claude-example", reasoningEffort: "high" });
+  });
+
+  test("the one-shot JEV default is bounded by the remaining task budget", async () => {
+    const budgets: Array<number | undefined> = [];
+    for (const timeoutMs of [120_000, 900]) {
+      await selectAgyTargetWithJev({
+        config: getDefaultConfig(),
+        combo: { decisionQuotaSignals: false, gptTargets: [], agyTargets: [{ model: "gemini-3.8-flash" }] },
+        request: { workspace: "workspace", task: "inspect" },
+        timeoutMs,
+        resolveDecision: async options => {
+          budgets.push(options.timeoutMs);
+          return { ...options.fallback, gate: "apply", latencyMs: 1, backend: "typesafe" };
+        },
+      });
+    }
+    expect(budgets).toEqual([4_000, 900]);
+  });
+
   test("SIGHUP cancels the task and awaits cleanup before returning", async () => {
     const root = makeTempDir("ocx-hangup-");
     const previous = process.listeners("SIGHUP");
-    let cleaned = false;
-    const code = await runAgyTaskCommand(["run", "--json", "--workspace", root, "--task", "Check"], {
+    const cleanup = Promise.withResolvers<void>();
+    const interrupted = Promise.withResolvers<void>();
+    const command = runAgyTaskCommand(["run", "--json", "--workspace", root, "--task", "Check"], {
       configDir: root,
       readConfig: () => ({ config: { agyDelegation: { enabled: true, allowedWorkspaces: [root] } }, source: "file" }) as never,
       runTask: async (_req, opts) => {
@@ -35,14 +120,19 @@ describe("ocx agy-task CLI and MCP server", () => {
         expect(hangup).toBeDefined();
         hangup!.call(process, "SIGHUP");
         expect(opts.signal?.aborted).toBe(true);
-        await Bun.sleep(1);
-        cleaned = true;
+        interrupted.resolve();
+        await cleanup.promise;
         return { status: "cancelled" } as never;
       },
       stdout: () => {},
     });
-    expect(code).toBe(129);
-    expect(cleaned).toBe(true);
+    await interrupted.promise;
+    try {
+      expect(await Promise.race([command, Bun.sleep(0).then(() => "pending")])).toBe("pending");
+    } finally {
+      cleanup.resolve();
+    }
+    expect(await command).toBe(129);
     expect(process.listeners("SIGHUP")).toEqual(previous);
   });
 
@@ -159,6 +249,33 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect((storedConfig.agyDelegation as { enabled?: boolean }).enabled).toBe(false);
   });
 
+  test("refuses to disable AGY delegation while ACP subagent fallback selectors remain", async () => {
+    const ws = makeTempDir("ocx-agy-disable-fallback-");
+    let storedConfig: Record<string, unknown> = {
+      port: 10100,
+      defaultProvider: "openai",
+      providers: {
+        openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", models: ["gpt-6-luna"] },
+        "antigravity-acp": { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] },
+      },
+      agyDelegation: { enabled: true, allowedWorkspaces: [ws] },
+      subagentModelFallback: ["antigravity-acp/gemini-3.8-flash"],
+    };
+    let saves = 0;
+    const output: string[] = [];
+    const code = await runAgyTaskCommand(["disable", "--json"], {
+      env: {},
+      configDir: ws,
+      readConfig: () => ({ config: storedConfig as never, source: "file", error: null }),
+      saveConfig: next => { saves++; storedConfig = next as Record<string, unknown>; },
+      stdout: line => output.push(line),
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(output.join("\n"))).toMatchObject({ ok: false, error: "invalid_configuration" });
+    expect((storedConfig.agyDelegation as { enabled?: boolean }).enabled).toBe(true);
+    expect(saves).toBe(0);
+  });
+
   test("serves delegate_antigravity_task over MCP and returns structured results", async () => {
     const root = makeTempDir("ocx-agy-mcp-");
     const ws = join(root, "repo");
@@ -232,6 +349,52 @@ describe("ocx agy-task CLI and MCP server", () => {
     host.stop();
     await host.waitForPending();
     await host.server.close();
+  });
+
+  test("keeps injected MCP progress notifications when the runner only reports progress", async () => {
+    const root = makeTempDir("ocx-agy-mcp-progress-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+    const host = createAgyDelegationMcpServer(
+      { configDir: join(root, "home") },
+      {
+        readConfig: () => resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws] }),
+        runTask: async (_req, opts) => {
+          opts.onProgress?.({ phase: "running", toolCallsObserved: 2 });
+          return {
+            status: "completed",
+            summary: "done",
+            changedFiles: [],
+            observed: { gitRepo: true, changedFiles: [], changedFilesStatus: "observed", headChanged: false, snapshotTruncated: false, attribution: "workspace_delta_not_process_isolated", toolCallsObserved: 2, permissionRefusals: 0, verificationExecutedByOpenCodex: false },
+            completion: { protocolCompleted: true, agentReportedOutcome: "claimed_complete", permissionRefused: false, partialExecution: false, independentlyVerified: false },
+            agentReported: { summary: "done", changedFiles: [], verificationClaims: [] },
+            diagnostics: { code: "ok", message: "done", outputTruncated: false },
+            durationMs: 1,
+          };
+        },
+      },
+    );
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "progress-test-client", version: "1.0.0" });
+    const progress: Array<{ progress: number; message?: string }> = [];
+    client.setNotificationHandler(ProgressNotificationSchema, notification => {
+      progress.push(notification.params);
+    });
+    await Promise.all([host.server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      await client.callTool({
+        name: "delegate_antigravity_task",
+        arguments: { task: "Check", workspace: ws },
+        _meta: { progressToken: "injected-progress" },
+      });
+      expect(progress).toHaveLength(1);
+      expect(progress[0]?.message).toContain("running");
+    } finally {
+      host.stop();
+      await host.waitForPending();
+      await client.close();
+      await host.server.close();
+    }
   });
 
   test("rejects fallback config on run/status, handles ConfigWritePublishedError, rejects oversized stdin, and wires signal/warnings", async () => {
@@ -579,6 +742,24 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(served).toBe(0);
     expect(await runAgyTaskCommand(["mcp"], baseDeps)).toBe(0);
     expect(served).toBe(1);
+  });
+
+  test("an idle child must respect a reduced concurrency limit on resume", async () => {
+    const root = makeTempDir("agy-resume-limit-");
+    const { acquireCrossProcessSlot } = await import("../../src/agy-delegation/lock");
+    const idle = acquireCrossProcessSlot(root, 2, join(root, "a"), process.platform);
+    const active = acquireCrossProcessSlot(root, 2, join(root, "b"), process.platform);
+    if (!idle.ok || !active.ok) throw new Error("expected both slots");
+    try {
+      expect(idle.markChildLaunched?.()).toBe(true);
+      expect(idle.markChildIdle?.()).toBe(true);
+      expect(active.markChildLaunched?.()).toBe(true);
+      expect(idle.markChildLaunched?.(1)).toBe(false);
+      expect(idle.getLaunchFailureReason?.()).toBe("concurrency_limit");
+    } finally {
+      active.release();
+      idle.release();
+    }
   });
 
   test("preserves persisted taint across targeted expectedEntries reset on another workspace until unfiltered reset", async () => {

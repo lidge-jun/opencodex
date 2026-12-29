@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { lstat, open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { isAbsolute, posix, win32 } from "node:path";
 
@@ -157,7 +158,7 @@ export async function pinWorkspaceBeforeSpawn(
       return { ok: false, message: "Workspace target is no longer a real directory." };
     }
     if (platform !== "win32") {
-      handle = await open(workspacePath, "r");
+      handle = await open(workspacePath, constants.O_RDONLY | constants.O_DIRECTORY);
     }
     const identity = { dev: preStat.dev, ino: preStat.ino };
     return {

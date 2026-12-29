@@ -67,6 +67,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAgyProvider(providers: Record<string, unknown>, providerName: string): boolean {
   const direct = Object.hasOwn(providers, providerName) ? providers[providerName] : undefined;
   if (isAgyAcpProvider(providerName, direct)) return true;
+  if (direct !== undefined) return false;
   const lower = providerName.toLowerCase();
   for (const [name, row] of Object.entries(providers)) {
     if (!isRecord(row)) continue;

@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -71,15 +71,15 @@ const DEFAULT_CONFIG_OPTIONS = [
   },
 ];
 
-const tempRoots: string[] = [];
+const tempRoots: string[] = [], inheritedRecursionMarkers = { active: process.env.OCX_AGY_DELEGATION_ACTIVE, depth: process.env.OCX_AGY_DELEGATION_DEPTH };
+beforeEach(() => { delete process.env.OCX_AGY_DELEGATION_ACTIVE; delete process.env.OCX_AGY_DELEGATION_DEPTH; });
 
 function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   tempRoots.push(dir);
   return dir;
 }
-
-function makeConfig(workspace: string): OcxConfig {
+function makeConfig(workspace: string, executionMode: "default" | "accept-edits" = "default"): OcxConfig {
   return {
     ...getDefaultConfig(),
     defaultProvider: "openai",
@@ -99,7 +99,7 @@ function makeConfig(workspace: string): OcxConfig {
     agyDelegation: {
       enabled: true,
       allowedWorkspaces: [workspace],
-      executionMode: "default",
+      executionMode,
     },
     taskDelegationCombos: {
       default: {
@@ -166,6 +166,8 @@ function makeTempWorkspace(root: string, suffix: string): TurnWorkspace {
 }
 
 afterEach(() => {
+  if (inheritedRecursionMarkers.active === undefined) delete process.env.OCX_AGY_DELEGATION_ACTIVE; else process.env.OCX_AGY_DELEGATION_ACTIVE = inheritedRecursionMarkers.active;
+  if (inheritedRecursionMarkers.depth === undefined) delete process.env.OCX_AGY_DELEGATION_DEPTH; else process.env.OCX_AGY_DELEGATION_DEPTH = inheritedRecursionMarkers.depth;
   while (tempRoots.length > 0) {
     rmSync(tempRoots.pop()!, { recursive: true, force: true });
   }
@@ -322,7 +324,7 @@ describe("task-delegation combo", () => {
     try {
       const first = await runTaskDelegationCombo(
         { task: "Initial independent task", workspace: ws },
-        { config: makeConfig(ws), configDir },
+        { config: makeConfig(ws, "accept-edits"), configDir },
         {
           sessionPool: pool,
           quotaDeps: {
@@ -344,9 +346,9 @@ describe("task-delegation combo", () => {
         },
       );
 
-      expect(first.backend).toBe("agy-acp");
-      expect(first.status).toBe("completed");
+      expect(first).toMatchObject({ backend: "agy-acp", status: "completed" });
       expect(first.fallbackReason).toBe("gpt_quota_exhausted");
+      expect(first.diagnostics.executionMode).toBe("default");
       expect(first.jevInvoked).toBe(true);
       expect(first.selectedModel).toBe("gemini-4-neon");
       expect(first.selectedEffort).toBe("high");
@@ -386,7 +388,7 @@ describe("task-delegation combo", () => {
     }
   });
 
-  test("falls back on GPT runtime error, but never falls back on caller abort", async () => {
+  test("falls back on confirmed pre-launch errors, but not on caller abort", async () => {
     const root = makeTempDir("ocx-tdc-err-");
     const ws = join(root, "repo");
     const configDir = join(root, "ocx-home");
@@ -427,7 +429,7 @@ describe("task-delegation combo", () => {
         {
           sessionPool: pool,
           quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
-          runGptTask: async () => ({ status: "failed", message: "boom", durationMs: 5 }),
+          runGptTask: async () => ({ status: "failed", message: "before launch", executionStarted: false, durationMs: 5 }),
           resolveJevDecision: async () => {
             jevCalls++;
             return { backend: "typesafe", targetKey: "antigravity-acp/gemini-3.8-flash", effort: "low", gate: "apply", latencyMs: 3 };
@@ -518,16 +520,15 @@ describe("task-delegation combo", () => {
         },
       );
       expect(first.sessionId).toBeTruthy();
-
       const reclaimed = await pool.reclaimIdle(first.sessionId!);
       expect(reclaimed).toBe(true);
-
-      const second = await runTaskDelegationCombo(
+      const resume = () => runTaskDelegationCombo(
         { task: "Continue after idle", workspace: ws, sessionId: first.sessionId },
         { config: makeConfig(ws), configDir },
         { sessionPool: pool, agyRunnerDeps },
       );
-
+      const [second, concurrent] = await Promise.all([resume(), resume()]);
+      expect(concurrent.diagnostics.code).toBe("session_busy");
       expect(second.status).toBe("completed");
       expect(second.sessionReused).toBe(true);
       expect(second.jevInvoked).toBe(false);
@@ -544,7 +545,7 @@ describe("task-delegation combo", () => {
     }
   });
 
-  for (const cleanup of ["idle reclaim", "close", "unexpected exit", "eviction", "close completed session"]) {
+  for (const cleanup of ["idle reclaim", "close", "unexpected exit", "eviction", "overlapping new task"]) {
     test(`blocks overlapping workspaces during pending cleanup (${cleanup})`, async () => {
       const root = makeTempDir("ocx-tdc-cleanup-");
       const parent = join(root, "repo");
@@ -594,12 +595,9 @@ describe("task-delegation combo", () => {
         if (cleanup === "close") pending = pool.closeSession(id);
         if (cleanup === "unexpected exit") children[0]!.finishExit(1);
         if (cleanup === "eviction") pending = run(sibling, true);
-        if (cleanup === "close completed session") {
-          expect((await run(ws)).diagnostics.code).toBe("workspace_busy");
-          expect(children).toHaveLength(1);
-          pending = pool.closeSession(id);
-        }
+        if (cleanup === "overlapping new task") pending = run(ws);
         await started.promise;
+        if (cleanup === "overlapping new task") expect(children).toHaveLength(1);
         let gptCalls = 0;
         const blocked = await runTaskDelegationCombo(
           { task: "New task", workspace: ws },
@@ -627,7 +625,8 @@ describe("task-delegation combo", () => {
         expect(children).toHaveLength(2);
       } finally {
         finish.resolve();
-        await pending;
+        const settled = await pending;
+        if (cleanup === "overlapping new task") expect(settled).toMatchObject({ status: "completed" });
         await pool.closeAll();
       }
       if (cleanup === "unexpected exit") {
@@ -929,34 +928,35 @@ describe("task-delegation combo", () => {
 });
 
 describe("audit hardening guards", () => {
-  test("fallbackOnGptError=false stops upstream failures while preflight quota skips remain eligible", async () => {
+  test.each([
+    ["failed", "completed"], ["quota_exhausted", "completed"],
+    ["failed", "failed"], ["failed", "quota_exhausted"],
+  ] as const)("fallbackOnGptError=false tries remaining GPT but blocks JEV after an error (%s, %s)", async (first, last) => {
     const ws = makeTempDir("ocx-tdc-fallback-");
     const config = makeConfig(ws);
     const combo = config.taskDelegationCombos!.default!;
     combo.fallbackOnGptError = false;
-    combo.gptTargets = [
-      { provider: "openai", model: "gpt-6.1-sol" },
-      { provider: "openai", model: "gpt-6-luna" },
-    ];
-    for (const status of ["failed", "quota_exhausted"] as const) {
-      const attempts: string[] = [];
-      const result = await runTaskDelegationCombo(
-        { task: "Check fallback", workspace: ws },
-        { config, configDir: join(makeTempDir("ocx-tdc-fallback-config-"), "home") },
-        {
-          quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
-          runGptTask: async ({ target }) => {
-            attempts.push(target.model);
-            if (attempts.length === 1) return { status, message: "upstream", durationMs: 1, ...(status === "quota_exhausted" ? { executionStarted: false } : {}) };
-            return { status: "completed", summary: "done", durationMs: 1 };
-          },
-          resolveJevDecision: async () => { throw new Error("Unexpected JEV decision"); },
+    combo.gptTargets = [{ provider: "openai", model: "gpt-6.1-sol" }, { provider: "openai", model: "gpt-6-luna" }];
+    const attempts: string[] = [];
+    let jevCalls = 0;
+    const result = await runTaskDelegationCombo(
+      { task: "Check fallback", workspace: ws },
+      { config, configDir: join(makeTempDir("ocx-tdc-fallback-config-"), "home") },
+      {
+        quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
+        runGptTask: async ({ target }) => {
+          attempts.push(target.model);
+          const status = attempts.length === 1 ? first : last;
+          if (status === "completed") return { status, summary: "done", durationMs: 1 };
+          return { status, message: "upstream", durationMs: 1, executionStarted: false };
         },
-      );
-      expect(attempts).toEqual(status === "failed" ? ["gpt-6.1-sol"] : ["gpt-6.1-sol", "gpt-6-luna"]);
-      expect(result.status).toBe(status === "failed" ? "failed" : "completed");
-      expect(result.jevInvoked).toBe(false);
-    }
+        resolveJevDecision: async () => { jevCalls++; throw new Error("Unexpected JEV decision"); },
+      },
+    );
+    expect(attempts).toEqual(["gpt-6.1-sol", "gpt-6-luna"]);
+    expect(result.status).toBe(last === "completed" ? "completed" : "failed");
+    expect(result.jevInvoked).toBe(false);
+    expect(jevCalls).toBe(0);
   });
 
   test("launched quota and write-capable failures never replay through another target or AGY", async () => {
@@ -1143,8 +1143,8 @@ describe("audit hardening guards", () => {
 
     expect(triedModels).toEqual(["gpt-6.1-sol", "gpt-6-luna"]);
     expect(jevCalls).toBe(1);
-    expect(result.backend).toBe("agy-acp");
-    expect(result.status).toBe("completed");
+    expect(result).toMatchObject({ backend: "agy-acp", status: "completed" });
+    expect(child.exitCode).toBe(0);
   });
 
   test("does not fall back on local GPT execution error or timeout", async () => {
@@ -1218,7 +1218,7 @@ describe("audit hardening guards", () => {
     expect(timeoutRes.status).toBe("timed_out");
   });
 
-  test("loads standalone GPT quota snapshot from proxy API and disk cache fallback", async () => {
+  test("loads standalone GPT quota snapshot and ignores reauth accounts", async () => {
     const root = makeTempDir("ocx-combo-ext-quota-");
     const ws = join(root, "repo");
     const configDir = join(root, "ocx-home");
@@ -1258,7 +1258,7 @@ describe("audit hardening guards", () => {
     );
     expect(fromProxy?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
 
-    const withUnknownAccount = await loadExternalGptQuotaSnapshot(
+    const withReauthAccount = await loadExternalGptQuotaSnapshot(
       config,
       { configDir, now },
       {
@@ -1270,21 +1270,21 @@ describe("audit hardening guards", () => {
             provider: "openai",
             accounts: [
               { provider: "openai", accountRef: "full", state: "exhausted", windows: [] },
-              { provider: "openai", accountRef: "unknown", state: "active", windows: [] },
+              { provider: "openai", accountRef: "reauth", state: "reauth", windows: [{ id: "5h", kind: "burst_5h", label: "5h", usedPercent: 10, source: "measured", observedAt: new Date(now - 60_000).toISOString() }] },
             ],
             pooled: { windows: [] },
           }],
         }),
       },
     );
-    expect(withUnknownAccount?.openai).toMatchObject({ exhausted: false, source: "proxy_api" });
+    expect(withReauthAccount?.openai).toMatchObject({ exhausted: true, source: "proxy_api" });
 
     writeFileSync(
       join(configDir, "codex-quota-cache.json"),
       JSON.stringify({
         version: 1,
         quotas: {
-          "__native_main__": {
+          "__main__": {
             updatedAt: now - 60_000,
             shortPercent: 98,
             shortResetAt: now + 3_600_000,
@@ -1305,7 +1305,7 @@ describe("audit hardening guards", () => {
       JSON.stringify({
         version: 1,
         quotas: {
-          "__native_main__": {
+          "__main__": {
             updatedAt: now,
             shortPercent: 100,
             shortObservedAt: now - 6 * 60_000,
@@ -1432,7 +1432,6 @@ describe("audit hardening guards", () => {
     expect(permRes.status).toBe("permission_refused");
     expect(permRes.diagnostics.retryable).toBe(false);
     expect(permRes.diagnostics.doNotRetry).toBe(true);
-
     // 403 trips auth circuit breaker (0 spawns on follow-up)
     const errChild = new FakeAgyChild();
     let buf = "";
@@ -1465,7 +1464,6 @@ describe("audit hardening guards", () => {
     );
     expect(forbiddenRes.diagnostics.code).toBe("agy_access_forbidden");
     expect(forbiddenRes.diagnostics.doNotRetry).toBe(true);
-
     let spawnCount = 0;
     const blockedRes = await pool.runTurn(
       { task: "Should skip spawn", workspace: ws },
@@ -1477,20 +1475,23 @@ describe("audit hardening guards", () => {
     expect(spawnCount).toBe(0);
     expect(blockedRes.diagnostics.code).toBe("agy_auth_circuit_open");
     expect(blockedRes.diagnostics.doNotRetry).toBe(true);
-
+    clock += 60_001;
+    expect(guards.checkAdmission(clock).allowed).toBe(true);
     // 429 cooldown & 3-consecutive-failure cooldown
     guards.reset();
     guards.recordRateLimit(clock);
     expect(guards.checkAdmission(clock)).toMatchObject({ allowed: false, kind: "rate_limit_cooldown", code: "agy_cooldown_active" });
-    guards.reset();
+    clock += 30_001;
+    expect(guards.checkAdmission(clock).allowed).toBe(true);
     guards.recordFailure(clock);
     guards.recordFailure(clock);
     expect(guards.checkAdmission(clock).allowed).toBe(true);
     guards.recordFailure(clock);
     expect(guards.checkAdmission(clock)).toMatchObject({ allowed: false, kind: "failure_cooldown", code: "agy_cooldown_active" });
+    clock += 20_001;
+    expect(guards.checkAdmission(clock).allowed).toBe(true);
     await pool.closeAll();
   });
-
   test("rejects unknown explicit sessionId with session_not_found instead of starting a new task", async () => {
     const root = makeTempDir("ocx-tdc-missing-sess-");
     const ws = join(root, "repo");
@@ -1519,7 +1520,6 @@ describe("audit hardening guards", () => {
       await pool.closeAll();
     }
   });
-
   test("maps request.mode, constraints, acceptanceCriteria, and qualified provider in runLocalCodexGptTask", async () => {
     const builtPlan = buildCodexExecArgs(
       { provider: "acct-a", model: "gpt-6.1-sol", reasoningEffort: "high" },
@@ -1541,21 +1541,18 @@ describe("audit hardening guards", () => {
       expect(prompt).toContain("No new deps");
       expect(prompt).toContain("bun test passes");
     }
-
     const builtWrite = buildCodexExecArgs(
       { provider: "openai", model: "gpt-6-luna" },
       { task: "Edit file", workspace: "/tmp/ws", mode: "accept-edits" },
     );
     expect(builtWrite.ok).toBe(true);
     if (builtWrite.ok) expect(builtWrite.args).toContain("workspace-write");
-
     const badMode = await runLocalCodexGptTask({
       target: { provider: "openai", model: "gpt-6-luna" },
       request: { task: "Bad mode", workspace: "/tmp/ws", mode: "yolo" as never },
     });
     expect(badMode).toMatchObject({ status: "failed", code: "unsupported_execution_mode", localError: true });
   });
-
   test("rejects a GPT workspace outside the canonical authorization roots before execution", async () => {
     const root = makeTempDir("ocx-combo-gpt-workspace-");
     const allowed = join(root, "allowed");
@@ -1575,7 +1572,6 @@ describe("audit hardening guards", () => {
     expect(result.diagnostics.code).toBe("workspace_not_authorized");
     expect(gptCalls).toBe(0);
   });
-
   test("separates public timeoutMs validation from remaining internal budget and deducts JEV time", async () => {
     const root = makeTempDir("ocx-tdc-budget-");
     const ws = join(root, "repo");
@@ -1592,6 +1588,8 @@ describe("audit hardening guards", () => {
 
     // Advance clock during GPT & JEV so remaining budget shrinks below 5_000 without failing validation.
     let clock = 10_000;
+    let gptBudgetSeen: number | undefined;
+    let jevBudgetSeen: number | undefined;
     const child = new FakeAgyChild();
     attachFakeAgySession(child, "sess-budget-ok", (_text, msgId) => {
       child.emitFrame({ jsonrpc: "2.0", id: msgId, result: { stopReason: "end_turn" } });
@@ -1603,12 +1601,12 @@ describe("audit hardening guards", () => {
         now: () => clock,
         quotaDeps: { isDestinationQuotaExhausted: () => false, readQuotaSignal: () => ({ tier: "healthy", usedPercent: 10 }) },
         runGptTask: async ({ timeoutBudgetMs }) => {
-          expect(timeoutBudgetMs).toBe(6_000);
+          gptBudgetSeen = timeoutBudgetMs;
           clock += 2_000;
           return { status: "quota_exhausted", message: "exhausted", durationMs: 2_000, executionStarted: false };
         },
         resolveJevDecision: async ({ fallback, timeoutMs }) => {
-          expect(timeoutMs).toBe(4_000);
+          jevBudgetSeen = timeoutMs;
           clock += 1_500;
           return { ...fallback, gate: "apply", latencyMs: 1_500, backend: "typesafe" };
         },
@@ -1623,6 +1621,8 @@ describe("audit hardening guards", () => {
         },
       },
     );
+    expect(gptBudgetSeen).toBe(6_000);
+    expect(jevBudgetSeen).toBe(4_000);
     expect(okRes.status).toBe("completed");
 
     // If JEV consumes the entire remaining budget, do NOT spawn AGY.
@@ -1658,6 +1658,7 @@ describe("audit hardening guards", () => {
     const cfg = resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [ws], executionMode: "accept-edits" });
     const child = new FakeAgyChild();
     const setModeCalls: string[] = [];
+    const promptModes: string[] = [];
     let currentOptions = [
       { id: "model", category: "model", type: "select", currentValue: "gemini-3.8-flash", options: [{ value: "gemini-3.8-flash", name: "Flash" }] },
       {
@@ -1691,6 +1692,7 @@ describe("audit hardening guards", () => {
           currentOptions = currentOptions.map(o => o.id === msg.params?.configId ? { ...o, currentValue: String(msg.params?.value) } : o);
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { configOptions: currentOptions } });
         } else if (msg.method === "session/prompt") {
+          promptModes.push(String(currentOptions.find(o => o.id === "mode")?.currentValue));
           child.emitFrame({ jsonrpc: "2.0", id: msg.id, result: { stopReason: "end_turn" } });
         }
       }
@@ -1730,7 +1732,7 @@ describe("audit hardening guards", () => {
       { runGit: async () => null, limiter: createAgyDelegationLimiter() },
     );
     expect(follow.status).toBe("completed");
-    expect(setModeCalls).toContain("plan");
+    expect(setModeCalls).toContain("plan"); expect(promptModes).toEqual(["accept-edits", "plan"]);
 
     // closeSession with failing reap must taint workspace so subsequent runTurn is blocked.
     await pool.closeSession(first.sessionId!);
@@ -1852,7 +1854,6 @@ describe("audit hardening guards", () => {
     expect(resolveTaskDelegationCombosConfig({
       badAgy: { gptTargets: [{ provider: "openai", model: "gpt-6-luna" }], agyTargets: [{ model: "gpt-6-luna" }] },
     })).toEqual({});
-
     // decisionModel wires routed invokeModel instead of failing with missing_key.
     let invokerCalled = false;
     const comboWithModel = { ...cfg.taskDelegationCombos!.default!, decisionModel: "openai/gpt-6-luna" };
@@ -1870,7 +1871,6 @@ describe("audit hardening guards", () => {
     expect(invokerCalled).toBe(true);
     expect(selected.model).toBe("gemini-4-neon");
     expect(selected.reasoningEffort).toBe("high");
-
     let minimalCandidateKey: string | undefined;
     const minimalSelected = await selectAgyTargetWithJev({
       config: cfg,
@@ -1883,8 +1883,7 @@ describe("audit hardening guards", () => {
     });
     expect(minimalCandidateKey).toEndWith(":minimal");
     expect(minimalSelected.reasoningEffort).toBe("minimal");
-
-    // MCP closeSession closes input.sessionId even when result.sessionId is omitted.
+    // A rejected turn must not close a session it did not acquire.
     const fakePool = {
       hasSession: () => true,
       size: () => 1,
@@ -1892,7 +1891,7 @@ describe("audit hardening guards", () => {
       getExcludedModels: () => new Set<string>(),
       isModelExcluded: () => false,
       guards: createAgyDelegationGuards(),
-      runTurn: async () => ({
+      runTurn: async () => (runTurnCalls++, {
         status: "failed" as const,
         summary: "failed without sessionId",
         changedFiles: [],
@@ -1916,13 +1915,13 @@ describe("audit hardening guards", () => {
         },
         agentReported: { summary: "", changedFiles: [], verificationClaims: [] },
         diagnostics: { code: "failed", message: "boom", outputTruncated: false },
-        durationMs: 1,
+          durationMs: 1,
       }),
       reclaimIdle: async () => false,
       closeSession: async (id: string) => { closedIds.push(id); return true; },
       closeAll: async () => {},
     };
-    const closedIds: string[] = [];
+    const closedIds: string[] = []; let runTurnCalls = 0;
     const { McpServer } = await import("@modelcontextprotocol/sdk/server/mcp.js");
     const { registerTaskDelegationComboMcpTool } = await import("../../src/task-delegation-combo/mcp-tool");
     const server = new McpServer({ name: "test", version: "1.0.0" });
@@ -1940,11 +1939,12 @@ describe("audit hardening guards", () => {
     const client = new Client({ name: "test-client", version: "1.0.0" });
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
     try {
-      await client.callTool({
+      const response = await client.callTool({
         name: "delegate_task_combo",
         arguments: { comboId: "default", task: "Close me", workspace: ws, sessionId: "sess-close-me", closeSession: true },
       });
-      expect(closedIds).toEqual(["sess-close-me"]);
+      const result = JSON.parse((response.content as Array<{ text: string }>)[0]!.text); expect(runTurnCalls).toBe(1);
+      expect(result).toMatchObject({ status: "failed", diagnostics: { code: "failed", message: "boom" } }); expect(closedIds).toEqual([]);
     } finally {
       controller.abort();
       await client.close();

@@ -294,6 +294,8 @@ export interface HandleResponsesOptions {
   inboundTransport?: "websocket";
   /** ACP refusal signal captured from the original HTTP request, before any bridge translation. */
   agyAcpUnattendedHttpTurn?: boolean;
+  /** Kept separately because delegation can allow other unattended turns. */
+  agyAcpAutoCompactionHttpTurn?: boolean;
   /**
    * Set by the HTTP `/v1/responses` ingress only: a streaming combo turn whose target selection
    * outlasts `COMBO_SELECTION_KEEPALIVE_THRESHOLD_MS` commits a 200 SSE head and sends keepalive

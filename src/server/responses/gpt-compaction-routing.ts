@@ -5,8 +5,8 @@
  * - Automatic compaction (`triggers: ["auto"]`) never routes to Antigravity (`agy-acp`).
  * - `compactionRouting.model` accepts single GPT models, `combo/<id>`, combo aliases,
  *   and bare GPT-only Combo IDs.
- * - Combos containing `agy-acp` targets automatically exclude those targets during
- *   automatic compaction.
+ * - AGY-targeted automatic compaction requires the dedicated `openai/gpt-6-luna`
+ *   destination, including when a combo also has non-AGY targets.
  * - Configured non-AGY combo targets keep their normal routing behavior, including non-GPT targets.
  * - When an automatic compaction request would otherwise target `agy-acp` (directly or
  *   via a combo with no GPT target), it falls back only to the configured/default GPT compact target.
@@ -19,9 +19,12 @@ import { effectiveProviderAlias } from "../../providers/default-aliases";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers-destination";
 import { NATIVE_GPT6_LUNA_MODEL } from "../../codex/catalog/native-models";
 import { resolveComboId } from "../../combos/identifiers";
-import { comboDestinationQuotaExhausted, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
+import { comboDestinationQuotaExhausted, resolvedComboDestination, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { markProxyError } from "../../lib/client-error-body";
-import { markResponseNonReplayable } from "../../lib/upstream-retry";
+import { carryReplayRefusal, isReplayRefusalResponse, markResponseNonReplayable, trackDeferredReplayRefusal } from "../../lib/upstream-retry";
+import { createTranslatorBudget } from "../../lib/translator-budget";
+import { payloadRewriteAsBlockRewrite, relaySseWithBlockRewrite } from "../sse-payload-rewrite";
+import { isEagerRelaySseResponse, isNativePassthroughSseResponse, markEagerRelaySseResponse, markNativePassthroughSseResponse } from "../relay";
 import { parseSyntheticRowId } from "../fast-row";
 import { recallComboForLane } from "./combo-session-recall";
 import { sessionLaneIdFromRequest } from "../request-log-conversation";
@@ -63,8 +66,10 @@ export function comboAgyCompactionPolicy(
   signals: AgyAcpPolicySignals,
 ) {
   const autoCompactionExcludesAgy = Boolean(override?.excludeAgyTargets || isAutoCompactionTurn(signals));
-  const agyEligibleForTurn = (target: Pick<OcxComboTarget, "provider">): boolean =>
-    !(autoCompactionExcludesAgy && isAgyProviderTarget(config, target.provider));
+  const agyEligibleForTurn = (target: Pick<OcxComboTarget, "provider" | "model">): boolean => {
+    const destination = resolvedComboDestination(config, target);
+    return !(autoCompactionExcludesAgy && isAgyProviderTarget(config, destination.provider));
+  };
   return { autoCompactionExcludesAgy, agyEligibleForTurn };
 }
 
@@ -89,7 +94,7 @@ export function isAgyProviderTarget(config: Pick<OcxConfig, "providers">, provid
   if (!trimmed) return false;
   const providers = config.providers ?? {};
   const direct = Object.hasOwn(providers, trimmed) ? providers[trimmed] : undefined;
-  if (direct && isAgyAcpProvider(trimmed, direct)) return true;
+  if (direct) return isAgyAcpProvider(trimmed, direct);
   if (isAgyAcpProvider(trimmed, undefined)) return true;
 
   const lower = trimmed.toLowerCase();
@@ -148,7 +153,7 @@ export interface CompactionComboAnalysis {
 
 /** Partition a combo's targets into GPT (non-agy), agy-acp, and other non-GPT targets. */
 export function analyzeCompactionCombo(
-  config: Pick<OcxConfig, "providers" | "combos">,
+  config: OcxConfig,
   comboId: string,
 ): CompactionComboAnalysis {
   const combo = config.combos && Object.hasOwn(config.combos, comboId)
@@ -162,7 +167,7 @@ export function analyzeCompactionCombo(
   const nonGptTargets: OcxComboTarget[] = [];
   for (const target of combo.targets) {
     if (!target || typeof target.provider !== "string" || typeof target.model !== "string") continue;
-    if (isAgyProviderTarget(config, target.provider)) {
+    if (isAgyProviderTarget(config, resolvedComboDestination(config, target).provider)) {
       agyTargets.push(target);
     } else if (isGptFamilyModelId(target.model)) {
       gptTargets.push(target);
@@ -189,7 +194,10 @@ export function selectorTargetsAgy(config: OcxConfig, selector: string): boolean
     return analyzeCompactionCombo(config, comboId).hasAgy;
   }
   const exactRoute = resolveExactBareModelRoute(config, trimmed);
-  if (exactRoute) return exactRoute.provider.adapter === "agy-acp";
+  if (exactRoute) {
+    return isAgyProviderTarget(config, exactRoute.providerName)
+      || exactRoute.provider.adapter === "agy-acp";
+  }
   const candidates = selectorCandidateProviders(config, trimmed);
   for (const name of candidates) {
     if (isAgyProviderTarget(config, name)) return true;
@@ -228,7 +236,8 @@ export function isAutoCompactionGpt6LunaAvailable(
   // still resolves to the canonical OpenAI destination.
   try {
     const resolved = routeCompactionModel(config, AUTO_COMPACTION_GPT6_LUNA_MODEL);
-    if (!isAutoCompactionLunaRoute(resolved)) {
+    if (!isAutoCompactionLunaRoute(resolved)
+      || resolved.provider.modelAdapters?.[NATIVE_GPT6_LUNA_MODEL] === "agy-acp") {
       return {
         ok: false,
         reason: "unconfigured",
@@ -488,8 +497,112 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
   override: { autoGptFallback?: boolean; autoCompactionAbort?: AutoCompactionAbortInfo } | null | undefined,
   response: Response,
 ): Response {
-  if (!override?.autoGptFallback || override.autoCompactionAbort || response.ok || response.status === 499) {
+  if (!override?.autoGptFallback || override.autoCompactionAbort || response.status === 499 || isReplayRefusalResponse(response)) {
     return response;
+  }
+  if (response.ok) {
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.includes("text/event-stream")) {
+      if (!contentType.includes("json") || !response.body) return response;
+      const message = `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} failed and will not fall back to another model or Antigravity. Run /compact manually to compact this conversation.`;
+      const reader = response.body.getReader();
+      let wrapped: Response | undefined;
+      const body = new ReadableStream<Uint8Array>({
+        async pull(controller) {
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+              size += value.byteLength;
+            }
+            const original = new Uint8Array(size);
+            let offset = 0;
+            for (const chunk of chunks) {
+              original.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+            let output = original;
+            try {
+              const payload = JSON.parse(new TextDecoder().decode(original));
+              if (payload && typeof payload === "object") {
+                const failure = {
+                  type: "service_unavailable_error",
+                  code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+                  message,
+                };
+                let failed = payload.status === "failed" || (payload.error !== undefined && payload.error !== null);
+                if (failed) {
+                  payload.error = failure;
+                  payload.last_error = failure;
+                }
+                if (payload.response && typeof payload.response === "object") {
+                  const nested = payload.response;
+                  if (nested.status === "failed" || (nested.error !== undefined && nested.error !== null)) {
+                    failed = true;
+                    nested.error = failure;
+                    nested.last_error = failure;
+                  }
+                }
+                if (failed) {
+                  output = new TextEncoder().encode(JSON.stringify(payload));
+                  if (wrapped) {
+                    markProxyError(wrapped);
+                    markResponseNonReplayable(wrapped);
+                  }
+                }
+              }
+            } catch {
+              // Successful or non-JSON bodies retain their original bytes.
+            }
+            controller.enqueue(output);
+            controller.close();
+          } catch (error) {
+            controller.error(error);
+          }
+        },
+        cancel(reason) {
+          return reader.cancel(reason);
+        },
+      });
+      const headers = new Headers(response.headers);
+      headers.delete("content-length");
+      wrapped = new Response(body, { status: response.status, statusText: response.statusText, headers });
+      return carryReplayRefusal(response, trackDeferredReplayRefusal(wrapped));
+    }
+    if (!response.body) return response;
+    const message = `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} failed and will not fall back to another model or Antigravity. Run /compact manually to compact this conversation.`;
+    let wrapped: Response | undefined;
+    const rewrite = payloadRewriteAsBlockRewrite(data => {
+      let payload;
+      try {
+        payload = JSON.parse(data);
+      } catch {
+        return data;
+      }
+      if (payload?.type === "error") {
+        payload.code = AUTO_COMPACTION_MANUAL_REQUIRED_CODE;
+        payload.message = message;
+      } else if (payload?.type === "response.failed" && payload.response && typeof payload.response === "object") {
+        payload.response.error = { ...payload.response.error, type: "service_unavailable_error", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE, message };
+      } else return data;
+      if (wrapped) {
+        markProxyError(wrapped);
+        markResponseNonReplayable(wrapped);
+      }
+      return JSON.stringify(payload);
+    });
+    const budget = createTranslatorBudget();
+    rewrite.dispose = () => budget.dispose();
+    const body = relaySseWithBlockRewrite(response.body, rewrite, budget);
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    wrapped = new Response(body, { status: response.status, statusText: response.statusText, headers });
+    if (isNativePassthroughSseResponse(response)) markNativePassthroughSseResponse(wrapped);
+    if (isEagerRelaySseResponse(response)) markEagerRelaySseResponse(wrapped);
+    return carryReplayRefusal(response, trackDeferredReplayRefusal(wrapped));
   }
   try {
     void response.body?.cancel().catch(() => undefined);
@@ -509,5 +622,5 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
   });
   markProxyError(wrapped);
   markResponseNonReplayable(wrapped);
-  return wrapped;
+  return carryReplayRefusal(response, wrapped);
 }

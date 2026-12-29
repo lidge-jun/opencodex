@@ -1120,13 +1120,13 @@ async function driveDelegationSession(params: {
       || child.exitCode !== null
       || child.signalCode !== null
     ) {
-      finish(kind, code, message);
+      finish(kind, code, message, true);
       return;
     }
     cancelPending = { kind, code, message };
     emitEvent({ type: "phase", phase: "cancelling", sessionId, toolCallsObserved });
     send(sessionCancelFrame(sessionId));
-    cancelTimer = setTimeout(() => finish(kind, code, message), CANCEL_GRACE_MS);
+    cancelTimer = setTimeout(() => finish(kind, code, message, true), CANCEL_GRACE_MS);
   };
 
   const onCallerAbort = (): void => {
@@ -1392,8 +1392,11 @@ async function driveDelegationSession(params: {
       finish("failed", "agy_acp_harness_failed", "The Antigravity CLI harness failed during the task.");
       return;
     }
+    invalidEnvelope.flush();
+    quotaBanner.flush();
+    output.flush();
     emitEvent({ type: "phase", phase: "completed", sessionId, toolCallsObserved });
-    finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", true, stopReason);
+    finish("acp_terminal", "acp_end_turn", "Antigravity ACP turn ended.", false, stopReason);
   };
 
   const handleFrame = (raw: unknown): void => {

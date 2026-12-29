@@ -19,6 +19,8 @@ import {
 } from "../../src/codex/inject/config-toml";
 import { extractOcxProviderTableBlock, stripOpencodexConfig } from "../../src/codex/inject/remove";
 import { deriveCodexInjectionPlan } from "../../src/codex/inject/plan";
+import { captureJournalConfigFields, restoreJournalConfigFields } from "../../src/codex/journal-config-restore";
+import { transformManagedAgyTaskMcpServer } from "../../src/agy-delegation/subagent-bridge";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { rootSourceLines, sourceAssignment, sourceAssignmentSpan } from "../../src/codex/toml-source-lines";
 import {
@@ -40,6 +42,7 @@ describe("structural root ownership and multiline preservation", () => {
         catalogPathOption: null, journalReadOnly: true,
       });
       if (result.kind !== "ok") throw new Error(result.message);
+      expect(result.injectedAgyTaskMcp).toBe(enabled);
       return result.content;
     };
     const first = plan('model = "fixture-model"\n', true);
@@ -47,6 +50,91 @@ describe("structural root ownership and multiline preservation", () => {
     expect(second).toContain("# Managed by opencodex (agy-task MCP)");
     expect(second.match(/\[mcp_servers\.opencodex_agy_task\]/g)).toHaveLength(1);
     expect(plan(second, false)).not.toContain("[mcp_servers.opencodex_agy_task]");
+  });
+
+  test("removes an unchanged generated AGY MCP block after its marker is stripped", () => {
+    const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (managed.kind !== "ok") throw new Error(managed.message);
+    const rewritten = `${managed.content.replace("# Managed by opencodex (agy-task MCP)\n", "")}\n[mcp_servers.other]\ncommand = "keep-me"\n`;
+    const disabled = deriveCodexInjectionPlan(rewritten, {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: false } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (disabled.kind !== "ok") throw new Error(disabled.message);
+    expect(disabled.baselineContent).toContain("[mcp_servers.opencodex_agy_task]");
+    expect(managed.injectedAgyTaskMcp).toBe(true);
+    const restored = restoreJournalConfigFields(rewritten, managed.baselineContent, {
+      injectedAgyTaskMcp: managed.injectedAgyTaskMcp,
+      injectedConfigFields: captureJournalConfigFields(managed.content, { ...managed, injectedOpenaiBaseUrl: target.baseUrl }),
+    });
+    expect(restored).not.toBeNull();
+    expect(restored).not.toContain("[mcp_servers.opencodex_agy_task]");
+    expect(restored).toContain('[mcp_servers.other]\ncommand = "keep-me"');
+    const edited = restoreJournalConfigFields(rewritten.replace('command = "ocx"', 'command = "custom"'), managed.baselineContent, {
+      injectedAgyTaskMcp: true,
+      injectedConfigFields: captureJournalConfigFields(managed.content, { ...managed, injectedOpenaiBaseUrl: target.baseUrl }),
+    });
+    expect(edited).toContain('[mcp_servers.opencodex_agy_task]\ncommand = "custom"');
+  });
+
+  test("journal baseline excludes only the marker-owned AGY task MCP block", () => {
+    const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (managed.kind !== "ok") throw new Error(managed.message);
+    expect(managed.content).toContain("[mcp_servers.opencodex_agy_task]");
+    const reinjected = deriveCodexInjectionPlan(managed.content, {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: false } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (reinjected.kind !== "ok") throw new Error(reinjected.message);
+    expect(reinjected.baselineContent).not.toContain("[mcp_servers.opencodex_agy_task]");
+
+    const operatorOwned = '[mcp_servers.opencodex_agy_task]\ncommand = "operator-command"\n';
+    const userPlan = deriveCodexInjectionPlan(operatorOwned, {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (userPlan.kind !== "ok") throw new Error(userPlan.message);
+    expect(userPlan.baselineContent).toContain(operatorOwned);
+  });
+
+  test("re-injection preserves edited AGY MCP settings with or without the marker", () => {
+    const managed = deriveCodexInjectionPlan('model = "fixture-model"\n', {
+      config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
+      routingTarget: { ...target, requiresAdmissionToken: true },
+      catalogPathOption: null, journalReadOnly: true,
+    });
+    if (managed.kind !== "ok") throw new Error(managed.message);
+    const edits: Array<[source: string, retained: string]> = [
+      [managed.content.replace('command = "ocx"', 'command = "operator-command"'), 'command = "operator-command"'],
+      [managed.content.replace('args = ["agy-task", "mcp"]', 'args = ["operator-task", "mcp"]'), 'args = ["operator-task", "mcp"]'],
+      [managed.content.replace('args = ["agy-task", "mcp"]', 'args = ["agy-task", "mcp"]\nenv = { OPERATOR_SETTING = "keep" }'), 'env = { OPERATOR_SETTING = "keep" }'],
+    ];
+
+    for (const [edited, retained] of edits) {
+      for (const source of [edited, edited.replace("# Managed by opencodex (agy-task MCP)\n", "")]) {
+        expect(transformManagedAgyTaskMcpServer(source, false, true)).toBe(source);
+        const reinjected = deriveCodexInjectionPlan(source, {
+          config: { ...getDefaultConfig(), agyDelegation: { enabled: true } },
+          routingTarget: { ...target, requiresAdmissionToken: true },
+          catalogPathOption: null, journalReadOnly: true,
+        });
+        if (reinjected.kind !== "ok") throw new Error(reinjected.message);
+        expect(reinjected.baselineContent).toContain(retained);
+        expect(reinjected.content).toContain(retained);
+        expect(reinjected.injectedAgyTaskMcp).toBe(false);
+      }
+    }
   });
 
   test("rewrites and strips the legacy Windows sibling across case and separator differences", () => {

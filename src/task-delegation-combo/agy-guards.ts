@@ -53,11 +53,12 @@ export interface AgyDelegationGuardsOptions {
 
 export interface AgyDelegationGuards {
   checkAdmission(now?: number): AgyGuardAdmission;
-  recordAuthOrForbidden(kind: "auth_401" | "forbidden_403", now?: number): void;
-  recordRateLimit(now?: number, resetAtMs?: number): void;
-  recordFailure(now?: number): void;
-  recordSuccess(): void;
-  excludeModel(model: string, now?: number, ttlMs?: number): void;
+  beginAttempt(): number;
+  recordAuthOrForbidden(kind: "auth_401" | "forbidden_403", now?: number, attemptId?: number): void;
+  recordRateLimit(now?: number, resetAtMs?: number, attemptId?: number): void;
+  recordFailure(now?: number, attemptId?: number): void;
+  recordSuccess(attemptId?: number): void;
+  excludeModel(model: string, now?: number, ttlMs?: number, attemptId?: number): void;
   isModelExcluded(model: string, now?: number): boolean;
   getExcludedModels(now?: number): ReadonlySet<string>;
   reset(): void;
@@ -79,7 +80,7 @@ export function isRecursiveAgyDelegation(env: NodeJS.ProcessEnv = process.env): 
 
 /** Stamp recursive delegation marker env vars onto an outbound `agy` child environment. */
 export function applyRecursiveDelegationMarkerEnv(
-  childEnv: Record<string, string>,
+  childEnv: NodeJS.ProcessEnv,
   parentEnv: NodeJS.ProcessEnv = process.env,
 ): void {
   const nextDepth = parseDepth(parentEnv[AGY_DELEGATION_DEPTH_ENV]) + 1;
@@ -129,12 +130,19 @@ export function classifyAgyGuardError(
   const numCode = typeof rawError.code === "number" && Number.isSafeInteger(rawError.code)
     ? rawError.code
     : undefined;
+  const dataStatus = rawError.data && typeof rawError.data === "object"
+    ? (rawError.data as Record<string, unknown>).status
+    : undefined;
+  const statusCode = typeof dataStatus === "number" && Number.isSafeInteger(dataStatus)
+    ? dataStatus
+    : undefined;
   const lower = `${collectSafeLowerText(rawError)} ${(fallbackCode ?? "").toLowerCase()}`;
 
   if (
     rawError.signInRequired === true
     || numCode === -32000
     || numCode === 401
+    || statusCode === 401
     || lower.includes("unauthenticated")
     || lower.includes("unauthorized")
     || lower.includes("authentication required")
@@ -150,6 +158,7 @@ export function classifyAgyGuardError(
 
   if (
     numCode === 403
+    || statusCode === 403
     || lower.includes("permission_denied")
     || lower.includes("access_denied")
     || lower.includes("account_suspended")
@@ -164,6 +173,7 @@ export function classifyAgyGuardError(
 
   if (
     numCode === 429
+    || statusCode === 429
     || rawError.recovery?.kind === "quota_exhausted"
     || lower.includes("resource_exhausted")
     || lower.includes("quota_exhausted")
@@ -200,6 +210,9 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
   let rateLimitStreak = 0;
   let failureCooldownUntil = 0;
   let consecutiveFailures = 0;
+  let nextAttemptId = 0;
+  let latestCompletedAttemptId = 0;
+  let latestSuccessAttemptId = 0;
   const excludedModels = new Map<string, number>();
 
   const pruneExcluded = (now: number): void => {
@@ -221,8 +234,8 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
           doNotRetry: true,
           retryAfterMs,
           message: authCircuitKind === "forbidden_403"
-            ? "Antigravity delegation circuit breaker is open after a 403/forbidden refusal. Do not retry automatically; verify account access first."
-            : "Antigravity delegation circuit breaker is open after a 401/authentication failure. Do not retry automatically; run `agy acp --login` first.",
+            ? `Antigravity delegation is blocked after a 403/forbidden refusal. Verify account access and wait ${Math.ceil(retryAfterMs / 1000)} seconds before retrying manually.`
+            : `Antigravity delegation is blocked after a 401/authentication failure. Run \`agy acp --login\`. Login does not reset the circuit. Wait ${Math.ceil(retryAfterMs / 1000)} seconds before retrying manually.`,
         };
       }
       if (rateLimitCooldownUntil > now) {
@@ -252,12 +265,20 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
       return { allowed: true };
     },
 
-    recordAuthOrForbidden(kind: "auth_401" | "forbidden_403", now = Date.now()): void {
+    beginAttempt(): number {
+      return ++nextAttemptId;
+    },
+
+    recordAuthOrForbidden(kind: "auth_401" | "forbidden_403", now = Date.now(), attemptId?: number): void {
+      if (attemptId !== undefined && attemptId < latestSuccessAttemptId) return;
+      latestCompletedAttemptId = Math.max(latestCompletedAttemptId, attemptId ?? nextAttemptId + 1);
       authCircuitKind = kind;
       authCircuitUntil = Math.max(authCircuitUntil, now + authCircuitTtlMs);
     },
 
-    recordRateLimit(now = Date.now(), resetAtMs?: number): void {
+    recordRateLimit(now = Date.now(), resetAtMs?: number, attemptId?: number): void {
+      if (attemptId !== undefined && attemptId < latestSuccessAttemptId) return;
+      latestCompletedAttemptId = Math.max(latestCompletedAttemptId, attemptId ?? nextAttemptId + 1);
       rateLimitStreak++;
       let waitMs: number;
       if (resetAtMs !== undefined && Number.isFinite(resetAtMs) && resetAtMs > now) {
@@ -271,7 +292,9 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
       rateLimitCooldownUntil = Math.max(rateLimitCooldownUntil, now + waitMs);
     },
 
-    recordFailure(now = Date.now()): void {
+    recordFailure(now = Date.now(), attemptId?: number): void {
+      if (attemptId !== undefined && attemptId < latestSuccessAttemptId) return;
+      latestCompletedAttemptId = Math.max(latestCompletedAttemptId, attemptId ?? nextAttemptId + 1);
       consecutiveFailures++;
       if (consecutiveFailures >= failureThreshold) {
         const exponent = consecutiveFailures - failureThreshold;
@@ -280,7 +303,10 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
       }
     },
 
-    recordSuccess(): void {
+    recordSuccess(attemptId?: number): void {
+      if (attemptId !== undefined && attemptId < latestCompletedAttemptId) return;
+      latestCompletedAttemptId = Math.max(latestCompletedAttemptId, attemptId ?? nextAttemptId + 1);
+      latestSuccessAttemptId = attemptId ?? nextAttemptId + 1;
       consecutiveFailures = 0;
       rateLimitStreak = 0;
       failureCooldownUntil = 0;
@@ -289,7 +315,8 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
       authCircuitKind = undefined;
     },
 
-    excludeModel(model: string, now = Date.now(), ttlMs = modelExclusionTtlMs): void {
+    excludeModel(model: string, now = Date.now(), ttlMs = modelExclusionTtlMs, attemptId?: number): void {
+      if (attemptId !== undefined && attemptId < latestSuccessAttemptId) return;
       const key = normalizeModelKey(model);
       if (!key) return;
       excludedModels.set(key, now + Math.max(1, ttlMs));
@@ -309,6 +336,9 @@ export function createAgyDelegationGuards(options: AgyDelegationGuardsOptions = 
     },
 
     reset(): void {
+      // Invalidate in-flight attempts while keeping IDs unique across resets.
+      latestCompletedAttemptId = nextAttemptId + 1;
+      latestSuccessAttemptId = latestCompletedAttemptId;
       authCircuitUntil = 0;
       authCircuitKind = undefined;
       rateLimitCooldownUntil = 0;

@@ -8,7 +8,7 @@ import { runAgyDelegatedTask, type AgyDelegationDeps } from "./runner";
 import { formatStreamEventProgressMessage, type AgyDelegationStreamEvent } from "./stream-events";
 import type { AgyDelegationTaskRequest, AgyDelegationTaskResult } from "./types";
 import { createAgyDelegationSessionPool } from "../task-delegation-combo/agy-session-pool";
-import { registerTaskDelegationComboMcpTool } from "../task-delegation-combo/mcp-tool";
+import { registerTaskDelegationComboMcpTool, sessionToCloseAfterTurn } from "../task-delegation-combo/mcp-tool";
 import type { RunTaskDelegationComboDeps } from "../task-delegation-combo/runner";
 import type { OcxConfig } from "../types";
 
@@ -16,7 +16,7 @@ const DELEGATE_INPUT_SCHEMA = {
   task: z.string().min(1).describe("Complete engineering task description for Antigravity to execute independently."),
   workspace: z.string().min(1).describe("Absolute path to an authorized workspace or git worktree directory."),
   sessionId: z.string().min(1).optional().describe("Optional existing Antigravity delegation sessionId to continue without replaying history."),
-  closeSession: z.boolean().optional().describe("If true, closes the session after completing this call."),
+  closeSession: z.boolean().optional().describe("Close the returned or requested session after this call unless another turn is active."),
   constraints: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit constraints the delegated agent must follow."),
   acceptanceCriteria: z.array(z.string().min(1)).max(32).optional().describe("Optional explicit acceptance criteria to satisfy and verify."),
   model: z.string().min(1).optional().describe("Optional supported Antigravity model identifier."),
@@ -156,6 +156,7 @@ export function createAgyDelegationMcpServer(
         lastToolCalls = toolCallsObserved;
         sendProgressMessage(`Antigravity ${phase} (${toolCallsObserved} tool calls observed)`);
       };
+      const useSessionPool = !deps.runTask;
       if (progressToken !== undefined) {
         progressTimer = setInterval(() => sendProgress("running", lastToolCalls), 5_000);
         progressTimer.unref?.();
@@ -166,19 +167,22 @@ export function createAgyDelegationMcpServer(
         hostBinaryPath: options.binaryPath,
         extraAllowedWorkspaces: options.allowedWorkspaces,
         signal: combinedSignal,
-        onProgress: (info: { phase: string; toolCallsObserved: number }) => sendProgress(info.phase, info.toolCallsObserved),
+        onProgress: (info: { phase: string; toolCallsObserved: number }) => {
+          lastToolCalls = info.toolCallsObserved;
+          if (!useSessionPool) sendProgressMessage(`Antigravity ${info.phase} (${info.toolCallsObserved} tool calls observed)`);
+        },
         onEvent: (event: AgyDelegationStreamEvent) => {
           if ("toolCallsObserved" in event) lastToolCalls = event.toolCallsObserved;
           sendProgressMessage(formatStreamEventProgressMessage(event));
         },
       };
-      const useSessionPool = !deps.runTask;
       const taskPromise = (async () => {
         const result = useSessionPool
           ? await sessionPool.runTurn(input, runOptions, deps.runnerDeps)
           : await executeTask(input, runOptions);
-        if (input.closeSession && (result.sessionId ?? input.sessionId)) {
-          await sessionPool.closeSession(result.sessionId ?? input.sessionId!).catch(() => { /* best effort */ });
+        const sessionToClose = input.closeSession && sessionToCloseAfterTurn(result, input.sessionId);
+        if (sessionToClose) {
+          await sessionPool.closeSession(sessionToClose, true).catch(() => { /* best effort */ });
         }
         return result;
       })();

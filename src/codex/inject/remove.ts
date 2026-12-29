@@ -13,6 +13,7 @@ import {
 } from "../injected-marker";
 import { HISTORY_RELABEL_STANDS_DOWN, preflightCodexHistoryInjection } from "../history-provider";
 import {
+  journaledAgyTaskMcp,
   journaledInjectedRootValues,
   journaledInjectedRootWebSearch,
   journaledInjectedSubagentDefaults,
@@ -300,7 +301,7 @@ function planCodexConfigRemoval(
     return value !== null && owned.includes(value);
   };
   // Both removal and retention need the provider span without the next table's marker.
-  const withoutAgy = transformManagedAgyTaskMcpServer(content, false);
+  const withoutAgy = transformManagedAgyTaskMcpServer(content, false, journaledAgyTaskMcp(true));
   const had = withoutAgy !== content || hasOpencodexRouting(content)
     || ownedRoot("openai_base_url", journaledBaseUrls)
     || ownedRoot(REALTIME_WS_BASE_URL_KEY, journaledRealtimeWsBaseUrls);

@@ -30,7 +30,7 @@ import { chatConversationToIr, chatIrRouteEvidence, withDirectChatConversation, 
 import { antigravityDirectDeclineReason } from "./antigravity-direct-eligibility";
 import { normalizeChatImageParts } from "../chat/image-parts";
 import { chatHasInstructionImage } from "../adapters/claude-cli/instruction-images";
-import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
+import { AGY_ACP_INTERACTIVE_ONLY, AGY_ACP_LOCAL_ONLY, isAutoCompactionTurn, isUnattendedAgyAcpHttpTurn } from "../adapters/agy-acp/policy";
 import {
   chatCompletionsErrorResponse,
   collectChatCompletion,
@@ -190,6 +190,7 @@ interface ChatCompletionsRequestOptions {
   suppressProtocolTrace?: boolean;
   /** Turn classification from the original native HTTP request before Chat translation. */
   agyAcpUnattendedHttpTurn?: boolean;
+  agyAcpAutoCompactionHttpTurn?: boolean;
 }
 
 export async function handleChatCompletions(
@@ -656,6 +657,7 @@ async function handleChatCompletionsWithBudget(
   const upstream = await handleResponses(internalReq, config, logCtx, {
     clientModelLabel: clientFacingModelLabel(requestedModel),
     agyAcpUnattendedHttpTurn,
+    agyAcpAutoCompactionHttpTurn: logIds?.agyAcpAutoCompactionHttpTurn || isAutoCompactionTurn({ headers: req.headers, body: chatBody }),
     openAiSidecarAuth,
     allowStoredOpenAiSidecarAuth: !!(callerAuthorizationRoute && settledRoute
       && !isCanonicalOpenAiForwardProvider(settledRoute.provider)),
@@ -806,6 +808,8 @@ async function handleChatCompletionsWithBudget(
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
+    } else if (isProxyError(upstream) && upstreamCode === "auto_compaction_manual_required") {
+      classified.code = upstreamCode;
     } else if (upstreamCode === "claude_subscription_cooldown") {
       classified.code = "claude_subscription_cooldown";
       classified.type = "rate_limit_error";

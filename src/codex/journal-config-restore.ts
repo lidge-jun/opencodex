@@ -134,6 +134,7 @@ export function appendInjectedRootHistory(
 }
 
 interface Ownership {
+  injectedAgyTaskMcp?: boolean;
   injectedConfigFields?: JournalConfigFields;
   injectedOpenaiBaseUrl?: string | null;
   injectedRealtimeWsBaseUrl?: string | null;
@@ -195,7 +196,7 @@ function capturedOcxProvider(value: unknown): Record<string, unknown> | null {
 export function restoreJournalConfigFields(current: string, original: string, journal: Ownership, recoverOwnedEdits = false): string | null {
   try {
     // Consume the MCP marker before computing any neighboring table's source span.
-    current = transformManagedAgyTaskMcpServer(current, false);
+    current = transformManagedAgyTaskMcpServer(current, false, journal.injectedAgyTaskMcp === true);
     const defaults = transformManagedSubagentDefaults(current, null, journal.injectedSubagentDefaults);
     if (!defaults.ok) return null;
     current = defaults.content;

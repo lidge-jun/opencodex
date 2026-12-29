@@ -249,6 +249,8 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       expect(reloaded.syncCodexSubagentDefaults).toBe(true);
 
       // Unattended memoryModels, shadowCallIntercept, and auto compaction remain rejected
+      expect(validateConfigCandidate(makeConfig(ws, { memoryModels: { extract: { model: "openai/gpt-6-luna" } } })).ok).toBe(true);
+      expect(validateConfigCandidate(makeConfig(ws, { shadowCallIntercept: { enabled: true, model: "openai/gpt-6-luna" } })).ok).toBe(true);
       expect(validateConfigCandidate(makeConfig(ws, { memoryModels: { extract: { model: "antigravity-acp/gemini-3.8-flash" } } })).ok).toBe(false);
       expect(validateConfigCandidate(makeConfig(ws, { shadowCallIntercept: { enabled: true, model: "antigravity-acp/gemini-3.8-flash" } })).ok).toBe(false);
       expect(validateConfigCandidate(makeConfig(ws, { compactionRouting: { model: "antigravity-acp/gemini-3.8-flash", triggers: ["auto"] } })).ok).toBe(false);
@@ -296,6 +298,42 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;
     }
+  });
+
+  test.extend({})("direct ACP rejects a workspace symlink escaping the allowed root", async ({ skip }) => {
+    const root = makeTempDir("ocx-sub-escape-");
+    const allowed = join(root, "allowed");
+    const outside = join(root, "outside");
+    mkdirSync(allowed);
+    mkdirSync(outside);
+    const escapeLink = join(allowed, "escape-sub");
+    try {
+      symlinkSync(outside, escapeLink, process.platform === "win32" ? "junction" : "dir");
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES" || code === "ENOSYS") skip(`Symlink unavailable: ${code}`);
+      throw error;
+    }
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+    const cfg = makeConfig(allowed);
+    const escapeRes = await handleResponsesLocal(
+      new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: spawnHeaders("sub-lane-sym"),
+        body: JSON.stringify({
+          model: "antigravity-acp/gemini-3.8-flash",
+          stream: false,
+          metadata: { cwd: escapeLink },
+          input: [{ role: "user", content: "Inspect" }],
+        }),
+      }),
+      cfg,
+      { model: "", provider: "" },
+      { replayPrincipal: { clientPrincipalId: "u1" } },
+    );
+    expect(escapeRes.status).toBe(403);
+    expect(calls).toHaveLength(0);
   });
 
   test("isThreadSpawnRequest + direct antigravity-acp/<model> runs via ACP session pool, enforces workspace auth, and never invokes raw proxy", async () => {
@@ -405,32 +443,6 @@ describe("Phase 3-A: Direct subagent execution via official AGY ACP task delegat
         { replayPrincipal: { clientPrincipalId: "u1" } },
       );
       expect(outsideRes.status).toBe(403);
-
-      // Symlink escape -> 403
-      const escapeLink = join(allowed, "escape-sub");
-      let created = false;
-      try {
-        symlinkSync(outside, escapeLink, process.platform === "win32" ? "junction" : "dir");
-        created = true;
-      } catch { /* host may disallow symlinks */ }
-      if (created) {
-        const escapeRes = await handleResponsesLocal(
-          new Request("http://localhost/v1/responses", {
-            method: "POST",
-            headers: spawnHeaders("sub-lane-sym"),
-            body: JSON.stringify({
-              model: "antigravity-acp/gemini-3.8-flash",
-              stream: false,
-              metadata: { cwd: escapeLink },
-              input: [{ role: "user", content: "Inspect" }],
-            }),
-          }),
-          cfg,
-          { model: "", provider: "" },
-          { replayPrincipal: { clientPrincipalId: "u1" } },
-        );
-        expect(escapeRes.status).toBe(403);
-      }
 
       // Opt-out must stop before transport, even with the legacy adapter opt-in.
       const disabledCfg = makeConfig(allowed, { agyDelegation: { enabled: false, allowedWorkspaces: [allowed] } });

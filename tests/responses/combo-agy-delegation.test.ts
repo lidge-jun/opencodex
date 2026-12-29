@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { validateConfigCandidate } from "../../src/config/diagnostics";
 import { jevDecisionModelOptions } from "../../gui/src/jev-decision-service";
-import { getCombo, noteComboSuccess, pickComboTarget, clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { getCombo, clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { routeConcreteModel } from "../../src/router";
 import { executeComboResponses } from "../../src/server/responses/core-combo";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import { applyCompactionRoutingOverride } from "../../src/server/responses/compaction-routing";
@@ -17,32 +18,27 @@ import { sessionLaneIdFromRequest } from "../../src/server/request-log-conversat
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import {
-  authorizeComboAgyWorkspaceAndSession,
-  checkToolLoopQuotaSwitchToAgy,
-  executeComboAgyDelegation,
-  resolveComboJevDecisionSafe,
-  tryComboAgyActiveFollowup,
+  authorizeComboAgyWorkspaceAndSession, checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation,
+  isDecisionModelQuotaExhausted, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup,
 } from "../../src/task-delegation-combo/combo-agy-delegation";
 import {
-  buildStructuredAgyHandoffPrompt,
-  classifyAgyLaneContinuation,
-  evaluateComboAgySwitchBoundary,
-  extractRequestedWorkspaceCwd,
-  hasUnsupportedAgyInputImage,
+  buildStructuredAgyHandoffPrompt, classifyAgyLaneContinuation, evaluateComboAgySwitchBoundary,
+  extractRequestedWorkspaceCwd, hasUnsupportedAgyInputImage,
 } from "../../src/task-delegation-combo/combo-agy-handoff";
 import {
-  forgetComboAgyLane,
-  isLaneSwitchedToAgy,
-  lookupComboAgyLane,
-  rememberComboAgyLane,
-  resetComboAgySessionRegistryForTests,
-  setComboAgySessionPoolForTests,
+  forgetComboAgyLane, isLaneSwitchedToAgy, lookupComboAgyLane, rememberComboAgyLane,
+  resetComboAgySessionRegistryForTests, setComboAgySessionPoolForTests,
 } from "../../src/task-delegation-combo/combo-agy-session-registry";
 import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
 import type { OcxConfig } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
+import { handleChatCompletions } from "../../src/server/chat-completions";
+import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { acquireSpendLedgerOwner } from "../../src/lib/spend-ledger-owner";
+import { createComboKeyScope } from "../../src/server/responses/jev-subscription-gate";
+import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
 
 const locally = <T>(run: () => T): T => runWithRequestPeer({ local: true }, run);
 const executeComboAgyDelegationLocal = (...args: Parameters<typeof executeComboAgyDelegation>) => locally(() => executeComboAgyDelegation(...args));
@@ -69,41 +65,21 @@ afterEach(() => {
 
 function completedResult(summary: string, sessionId = "sess-agy-1", model = "gemini-3.8-flash"): AgyDelegationTaskResult {
   return {
-    status: "completed",
-    summary,
-    sessionId,
-    changedFiles: [],
+    status: "completed", summary, sessionId, changedFiles: [],
     observed: {
-      gitRepo: false,
-      changedFiles: [],
-      changedFilesStatus: "unavailable",
-      headChanged: false,
-      snapshotTruncated: false,
+      gitRepo: false, changedFiles: [], changedFilesStatus: "unavailable",
+      headChanged: false, snapshotTruncated: false,
       attribution: "workspace_delta_not_process_isolated",
-      toolCallsObserved: 1,
-      permissionRefusals: 0,
-      verificationExecutedByOpenCodex: false,
+      toolCallsObserved: 1, permissionRefusals: 0, verificationExecutedByOpenCodex: false,
     },
     completion: {
-      protocolCompleted: true,
-      stopReason: "end_turn",
-      agentReportedOutcome: "claimed_complete",
-      permissionRefused: false,
-      partialExecution: false,
-      independentlyVerified: false,
+      protocolCompleted: true, stopReason: "end_turn", agentReportedOutcome: "claimed_complete",
+      permissionRefused: false, partialExecution: false, independentlyVerified: false,
     },
-    agentReported: {
-      summary,
-      changedFiles: [],
-      verificationClaims: [],
-    },
+    agentReported: { summary, changedFiles: [], verificationClaims: [] },
     diagnostics: {
-      code: "ok",
-      message: "ok",
-      outputTruncated: false,
-      model,
-      executionMode: "default",
-      cliVersion: "1.5.30",
+      code: "ok", message: "ok", outputTruncated: false,
+      model, executionMode: "default", cliVersion: "1.5.30",
     },
     durationMs: 12,
     usage: { inputTokens: 10, outputTokens: 5 },
@@ -194,6 +170,16 @@ describe("ACP client-tool and trailing-batch boundaries", () => {
       .toMatchObject({ allowed: false, reason: "uncertain_tool_outcome" });
   });
 
+  test("blocks additional tools before a confirmed handoff batch", () => {
+    const input = [
+      { type: "additional_tools", tools: [{ type: "function", name: "read_file" }] },
+      { type: "function_call", call_id: "c2", name: "pwd", arguments: "{}" },
+      { type: "function_call_output", call_id: "c2", output: "repo" },
+    ];
+    expect(evaluateComboAgySwitchBoundary({ body: { input }, headers: new Headers() }))
+      .toMatchObject({ allowed: false, reason: "uncertain_tool_outcome" });
+  });
+
   test("allows historical completed ordinary tool calls before a new user task", () => {
     const input = [
       { type: "function_call", call_id: "c1", name: "read_file", arguments: "{}" },
@@ -227,6 +213,56 @@ describe("ACP client-tool and trailing-batch boundaries", () => {
     expect(outcome).toMatchObject({ ok: false, status: 409, errorCode: "agy_switch_unsupported_client_tool_choice" });
     expect(calls).toHaveLength(0);
   });
+
+  test("closes a completed ACP session when no Responses lane can retain it", async () => {
+    const ws = makeTempDir("ocx-cagy-unlaned-");
+    const { pool } = makeFakePool();
+    const closed: string[] = [];
+    pool.closeSession = async id => { closed.push(id); return true; };
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws }, input: "task" },
+      comboId: "mix",
+      config: makeConfig(ws),
+      pool,
+      ownerPrincipal: "owner",
+      lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix",
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    if (outcome.ok) expect(outcome.sessionId).toBeUndefined();
+    expect(closed).toEqual(["sess-agy-1"]);
+    expect(lookupComboAgyLane(undefined, "mix", "owner")).toBeUndefined();
+  });
+
+  test.each([true, false])("blocks replay after prompt dispatch with cleanupUnconfirmed=%s", async cleanupUnconfirmed => {
+    const ws = makeTempDir("ocx-cagy-cleanup-");
+    const code = cleanupUnconfirmed ? "agy_cleanup_unconfirmed" : "agy_acp_protocol";
+    const { pool } = makeFakePool({
+      onRunTurn: async () => ({
+        ...completedResult(""),
+        status: "failed",
+        observed: { ...completedResult("").observed, toolCallsObserved: 0 },
+        diagnostics: { ...completedResult("").diagnostics, code, cleanupUnconfirmed },
+      }),
+    });
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws }, input: "task" },
+      comboId: "mix",
+      config: makeConfig(ws),
+      pool,
+      ownerPrincipal: "owner",
+      lane: undefined,
+      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
+      responseModel: "combo/mix",
+    });
+    expect(outcome).toMatchObject({ ok: false, retryable: false, errorCode: code });
+    expect(isNonReplayableResponse(outcome.response)).toBe(true);
+  });
 });
 
 describe("AGY tool handoff confirmation", () => {
@@ -259,6 +295,15 @@ describe("AGY tool handoff confirmation", () => {
     expect(hasUnsupportedAgyInputImage(imageInput)).toBe(true);
     expect(evaluateComboAgySwitchBoundary({ body: imageInput, headers: new Headers() }))
       .toMatchObject({ allowed: false, reason: "unsupported_input_image" });
+    const fileOnly = { input: [
+      { role: "user", content: "Earlier task that must not be repeated" },
+      { role: "assistant", content: "Completed the earlier task" },
+      { role: "user", content: [{ type: "input_file", file_id: "file-1" }] },
+    ] };
+    expect(hasUnsupportedAgyInputImage(fileOnly)).toBe(true);
+    expect(evaluateComboAgySwitchBoundary({ body: fileOnly, headers: new Headers() }))
+      .toMatchObject({ allowed: false, reason: "unsupported_input_image", message: expect.stringContaining("files") });
+    expect(buildStructuredAgyHandoffPrompt(fileOnly, "new_task_entry").task).toBe("Complete the requested task.");
     expect(evaluateComboAgySwitchBoundary({
       body: { ...imageInput, previous_response_id: "resp_1" }, headers: new Headers(), activeSession,
     })).toMatchObject({ allowed: false, reason: "unsupported_input_image" });
@@ -270,6 +315,20 @@ describe("AGY tool handoff confirmation", () => {
       { role: "assistant", content: "Handled the earlier image" },
       { role: "user", content: "Continue with the text-only update" },
     ] })).toBe(false);
+    const postToolImageInput = { input: [
+      { role: "user", content: [{ type: "input_image", image_url: "data:image/png;base64,AA==" }] },
+      { role: "assistant", phase: "commentary", content: "Checking the image details" },
+      { type: "function_call", call_id: "c1", name: "read_file", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", output: "file contents" },
+    ] };
+    expect(hasUnsupportedAgyInputImage(postToolImageInput)).toBe(true);
+    expect(evaluateComboAgySwitchBoundary({ body: postToolImageInput, headers: new Headers() }))
+      .toMatchObject({ allowed: false, reason: "unsupported_input_image" });
+    const progress = { role: "assistant", content: "I will inspect the project." };
+    expect(boundary({ input: [...imageInput.input, progress, call, result] }))
+      .toMatchObject({ allowed: false, reason: "unsupported_input_image" });
+    expect(boundary({ input: [...imageInput.input, { role: "assistant", content: "Done" },
+      { role: "user", content: "Check the text" }, progress, call, result] })).toEqual(confirmed);
   });
 
   test("retained follow-ups do not revive an old instruction when the current user item is metadata", () => {
@@ -306,6 +365,7 @@ describe("AGY tool handoff confirmation", () => {
       previous_response_id: "resp_1",
       input: [
         { role: "user", content: "new task: do this" },
+        { role: "assistant", phase: "commentary", content: "Checking now" },
         { role: "user", content: "<user_instructions>metadata only</user_instructions>" },
         { role: "user", content: "  \n  " },
       ],
@@ -322,12 +382,24 @@ describe("AGY tool handoff confirmation", () => {
     };
     expect(classifyAgyLaneContinuation(priorTurnOnly, new Headers(), activeSession)).toBe("same_task_followup");
   });
+  test("keeps the task when Codex metadata follows it at handoff", () => {
+    const body = { input: [
+      { role: "user", content: "Finish the requested edit" },
+      { role: "assistant", phase: "commentary", content: "Working on it" },
+      { type: "function_call", call_id: "c1", name: "apply_patch", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", output: "completed" },
+      { role: "user", content: "<user_instructions>metadata only</user_instructions>" },
+    ] };
+    expect(buildStructuredAgyHandoffPrompt(body, "new_task_entry").task).toBe("Finish the requested edit");
+    expect(buildStructuredAgyHandoffPrompt(body, "post_tool_boundary").task).toBe("Finish the requested edit");
+  });
 
-  test("quota failover requires a confirmed computer action before switching to AGY", async () => {
+  test.each([false, true])("quota failover requires a confirmed computer action before switching to AGY (redirect=%s)", async redirect => {
     const config = makeConfig("repo", {
+      blockedModelRedirects: { "gpt-6-luna": "antigravity-acp/gemini-3.8-flash" },
       combos: { mix: { strategy: "failover", targets: [
         { provider: "openai", model: "gpt-6.1-sol" },
-        { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+        redirect ? { provider: "openai", model: "gpt-6-luna" } : { provider: "antigravity-acp", model: "gemini-3.8-flash" },
       ] } },
     });
     const combo = getCombo(config, "mix")!;
@@ -337,7 +409,7 @@ describe("AGY tool handoff confirmation", () => {
       config, combo, headers: new Headers(),
       body: { input: [computer, { type: "computer_call_output", call_id, output }] },
     });
-    for (const refusal of [check("failed"), check("permission denied"), check("ok", "other"),
+    for (const refusal of [check("failed"), check("permission denied"), check("ok", "other"), check(screenshot),
       check([{ type: "input_text", text: "click failed" }, screenshot])]) {
       expect(refusal).toBeInstanceOf(Response);
       if (refusal instanceof Response) {
@@ -346,12 +418,6 @@ describe("AGY tool handoff confirmation", () => {
       }
     }
     expect(check("ok")).toBe("allow");
-    const screenshotRefusal = check(screenshot);
-    expect(screenshotRefusal).toBeInstanceOf(Response);
-    if (screenshotRefusal instanceof Response) {
-      expect(screenshotRefusal.status).toBe(409);
-      expect(await screenshotRefusal.json()).toMatchObject({ error: { code: "agy_switch_uncertain_tool_outcome" } });
-    }
   });
 
   test("pairs statusless Codex results by call_id across parallel calls and commentary", () => {
@@ -423,22 +489,49 @@ describe("AGY tool handoff confirmation", () => {
     expect(buildStructuredAgyHandoffPrompt(fileBody, "post_tool_boundary").parts).toBeUndefined();
   });
 
-  test("requires every shell outcome to be successful and summarizes only the latest batch", () => {
+  test("keeps system and developer constraints without replaying metadata for every handoff", () => {
+    const input = [{ role: "system", content: "Do not edit" }, { role: "developer", content: [
+      { type: "input_text", text: "<environment_context>hidden</environment_context>Only inspect" },
+    ] }, { role: "user", content: "Fix this" }];
+    for (const kind of ["new_task_entry", "active_agy_followup", "post_tool_boundary"] as const) {
+      const body = { instructions: "Report first", input: kind === "post_tool_boundary" ? [...input, call, result] : input };
+      const prompt = buildStructuredAgyHandoffPrompt(body, kind);
+      expect(prompt.contextSummary).toContain("Report first\nsystem: Do not edit\ndeveloper: Only inspect");
+      expect(prompt.contextSummary).not.toContain("hidden");
+    }
+  });
+
+  test("preserves the full current instruction in new and retained tasks", () => {
+    const input = [{ role: "user", content: "Old task" }, { role: "assistant", content: "Done" },
+      { role: "user", content: "Fix the parser" }, { role: "user", content: "<user_instructions>metadata</user_instructions>" },
+      { role: "user", content: "Use existing tests" }];
+    for (const kind of ["new_task_entry", "active_agy_followup"] as const) {
+      expect(buildStructuredAgyHandoffPrompt({ input }, kind).task).toBe("Fix the parser\nUse existing tests");
+    }
+  });
+  test("requires every shell outcome to be successful and preserves earlier confirmed actions", () => {
     const shell = { type: "shell_call", call_id: "sh", action: { commands: ["pwd"] } };
     const ok = { stdout: "workspace", stderr: "", outcome: { type: "exit", exit_code: 0 } };
     const body = (output: unknown[]) => ({ input: [
       call, { ...result, output: "old output" }, shell, { type: "shell_call_output", call_id: "sh", output },
     ] });
     expect(boundary(body([ok]))).toEqual(confirmed);
+    expect(boundary(body([{ ...ok, stdout: '{"success":false,"timed_out":true}' }]))).toMatchObject(blocked);
+    expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toContain("write_file: ({}) old output");
+    const tail = body([ok]).input.slice(2);
+    const multi = [{ role: "user", content: "Append" }, call, result, { role: "user", content: "Also check" }, ...tail];
+    expect(buildStructuredAgyHandoffPrompt({ input: multi }, "post_tool_boundary").parts?.confirmedToolResults).toContain("write_file:");
+    const progress = { role: "assistant", content: "Checking results" };
+    expect(boundary({ input: [call, progress, ...tail] })).toMatchObject(blocked);
+    expect(boundary({ input: [call, { ...result, output: "x".repeat(1170) }, progress, ...tail] })).toMatchObject(blocked);
+    expect(boundary({ input: [call, progress, { role: "user", content: "New task" }, ...tail] })).toEqual(confirmed);
     expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toContain("- shell: ({\"commands\":[\"pwd\"]}) workspace");
     expect(boundary(body([ok, { ...ok, outcome: { type: "timeout" } }]))).toMatchObject(blocked);
     expect(boundary(body([ok, { ...ok, outcome: { type: "exit", exit_code: 2 } }]))).toMatchObject(blocked);
   });
-
   test("refuses a completed mutating call without its action payload", () => {
     expect(boundary({ input: [{ ...call, arguments: undefined }, result] })).toMatchObject(blocked);
   });
-
   test("refuses handoff when action arguments exceed the complete-payload limit", () => {
     const oversized = { ...call, arguments: { command: "x".repeat(1_300) } };
     expect(boundary({ input: [oversized, result] })).toMatchObject(blocked);
@@ -467,6 +560,9 @@ describe("AGY tool handoff confirmation", () => {
     ["wrong result type", [call, { ...result, type: "custom_tool_call_output" }]],
     ["unknown result type", [call, { ...result, type: "other_output" }]],
     ["dangling call", [call, developer]],
+    ["system after uncertain result", [call, { ...result, output: "execution status unknown" }, { role: "system", content: "context" }]],
+    ["pre-tool progress", [{ role: "user", content: "Edit" }, { role: "assistant", content: "Checking" }, call, { ...result, output: "Process running with session ID 123" }, { role: "user", content: "Continue" }]],
+    ["follow-up after uncertain result", [{ role: "user", content: "Append once" }, call, { ...result, output: "execution status unknown" }, { role: "user", content: "Continue" }]],
     ["missing parallel result", [call, { ...call, call_id: "c2" }, result]],
     ["missing output", [call, { type: result.type, call_id: "c1", status: "completed" }]],
     ["null output", [call, { ...result, output: null, status: "completed" }]],
@@ -566,6 +662,16 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     expect(calls).toHaveLength(1);
     expect(await dispatch()).toMatchObject({ ok: false, status: 429, retryable: false });
     expect(calls).toHaveLength(1);
+  });
+
+  test("removal between admission and gate creation blocks the send", () => {
+    const cfg = makeConfig(makeTempDir("ocx-admit-"), {
+      apiKeys: [{ id: "fixture", name: "fixture", key: "ocx_data_" + "a".repeat(40), createdAt: "2026-01-01T00:00:00.000Z" }],
+    });
+    const gate = createComboKeyScope(cfg, { ...cfg, apiKeys: [] }, {
+      admission: { kind: "configured", keyId: "fixture", source: "dedicated" },
+    });
+    expect(gate.keyRemoved()).toBe(true);
   });
 
   test.each([false, true])("live key removal refuses AGY before prompting (active follow-up: %s)", async reuse => {
@@ -694,6 +800,27 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     expect(decisionOptions).not.toContain("mistral-vibe-acp/devstral-small");
   });
 
+  test("an explicit Responses wire override does not launch an ACP task", async () => {
+    const ws = makeTempDir("ocx-wire-");
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+    const cfg = makeConfig(ws, { combos: { mix: { strategy: "failover", targets: [
+      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+    ] } } });
+    cfg.providers["antigravity-acp"]!.modelAdapters = { "gemini-3.8-flash": "openai-responses" };
+    let ordinary = 0;
+    const result = await executeComboResponsesLocal(
+      new Request("http://localhost/v1/responses", { method: "POST" }),
+      { model: "combo/mix", input: "inspect", metadata: { cwd: ws } },
+      "mix", cfg, { model: "combo/mix", provider: "combo" },
+      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" } },
+      { handleResponses: async () => { ordinary++; return Response.json({ id: "resp_wire" }); } } as never,
+    );
+    expect(result.status).toBe(200);
+    expect(ordinary).toBe(1);
+    expect(calls).toHaveLength(0);
+  });
+
   test("preserves all 6 Combo strategies with AGY first and never calls raw proxy handleResponses", async () => {
     const root = makeTempDir("ocx-cagy-strat-");
     const ws = join(root, "repo");
@@ -704,6 +831,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool();
     setComboAgySessionPoolForTests(pool);
     let rawProxyCalls = 0;
+    const completedModels: string[] = [];
 
     for (const strategy of ["failover", "round-robin", "random", "least-used", "reset-window", "jev"] as const) {
       const cfg = makeConfig(ws, {
@@ -719,15 +847,12 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
           },
         },
       });
-      if (strategy === "round-robin") {
-        const p1 = pickComboTarget(cfg, "mix");
-        noteComboSuccess("mix", getCombo(cfg, "mix")!, p1!.target, p1!.writerGeneration);
-        const p2 = pickComboTarget(cfg, "mix");
-        expect(p1?.target.model).not.toBe(p2?.target.model);
-      } else {
+      const rounds = strategy === "round-robin" ? 2 : 1;
+      const strategyModels: string[] = [];
+      for (let round = 0; round < rounds; round += 1) {
         const req = new Request("http://localhost/v1/responses", {
           method: "POST",
-          headers: { "content-type": "application/json", "session-id": `lane-${strategy}` },
+          headers: { "content-type": "application/json", "session-id": `lane-${strategy}-${round}` },
         });
         const body = {
           model: "combo/mix",
@@ -739,6 +864,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         const res = await executeComboResponsesLocal(req, body, "mix", cfg, logCtx, {
           translatorBudget: createTranslatorBudget(),
           replayPrincipal: { clientPrincipalId: "user-1" },
+          onResponseComplete: model => completedModels.push(model),
         }, {
           handleResponses: async () => {
             rawProxyCalls += 1;
@@ -747,13 +873,62 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         } as never);
         expect(res.status).toBe(200);
         expect(res.headers.get("content-type")).toContain("text/event-stream");
+        expect(logCtx).toMatchObject({ provider: "combo", comboTarget: { provider: "antigravity-acp" } });
+        expect(logCtx.resolvedModel).toBe(calls.at(-1)?.model);
         const sseText = await res.text();
         expect(sseText).toContain("event: response.output_text.delta");
         expect(sseText).toContain("event: response.completed");
+        strategyModels.push(calls.at(-1)!.model!);
       }
+      if (strategy === "round-robin") expect(strategyModels[0]).not.toBe(strategyModels[1]);
     }
     expect(rawProxyCalls).toBe(0);
-    expect(calls.length).toBe(5);
+    expect(calls.length).toBe(7);
+    expect(completedModels).toHaveLength(7);
+    expect(completedModels.every(model => model === "gemini-3.8-flash" || model === "gemini-4-neon")).toBe(true);
+  });
+
+  test("AGY receives the combo-normalized reasoning effort", async () => {
+    const root = makeTempDir("ocx-cagy-effort-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+    const { pool, calls } = makeFakePool();
+    setComboAgySessionPoolForTests(pool);
+
+    for (const [mode, expected] of [["fallback", "low"], ["force", "high"], [undefined, "high"]] as const) {
+      const cfg = makeConfig(ws, {
+        providers: {
+          ...makeConfig(ws).providers,
+          "antigravity-acp": {
+            ...makeConfig(ws).providers["antigravity-acp"],
+            reasoningEfforts: ["low", "high"],
+          },
+        },
+        combos: {
+          mix: {
+            strategy: "failover",
+            defaultEffort: mode ? "high" : undefined,
+            defaultEffortMode: mode,
+            targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }],
+          },
+        },
+      });
+      const res = await executeComboResponsesLocal(
+        new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: { "content-type": "application/json", "session-id": `lane-effort-${mode}` },
+        }),
+        { model: "combo/mix", metadata: { cwd: ws }, reasoning: { effort: mode ? "low" : "high" },
+          input: [{ role: "user", content: `Check ${mode} effort` }] },
+        "mix",
+        cfg,
+        { model: "combo/mix", provider: "combo" },
+        { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "user-1" } },
+        { handleResponses: async () => new Response("unexpected raw proxy", { status: 500 }) } as never,
+      );
+      expect(res.status).toBe(200);
+      expect(calls.at(-1)?.reasoningEffort).toBe(expected);
+    }
   });
 
   test("JEV decision skips exhausted GPT decisionModel with zero extra GPT calls", async () => {
@@ -825,6 +1000,41 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     expect(fallbackDecision.gate).toBe("http");
   });
 
+  test("JEV decision treats an exhausted target in a non-JEV decision combo as exhausted", async () => {
+    const root = makeTempDir("ocx-cagy-combo-decision-quota-");
+    const ws = join(root, "repo");
+    mkdirSync(ws, { recursive: true });
+    const cfg = makeConfig(ws, {
+      combos: {
+        decider: {
+          strategy: "failover",
+          targets: [{ provider: "openai", model: "gpt-6.1-sol" }],
+        },
+      },
+    });
+    let invokeModelCalls = 0;
+    const decision = await resolveComboJevDecisionSafe({
+      combo: { decisionModel: "combo/decider" },
+      config: cfg,
+      body: { input: "Select a target" },
+      candidates: [
+        { key: "antigravity-acp/gemini-3.8-flash", provider: "antigravity-acp", model: "gemini-3.8-flash", reasoningEfforts: ["medium"] },
+      ],
+      fallback: { targetKey: "antigravity-acp/gemini-3.8-flash", effort: "medium" },
+      isDecisionModelExhausted: (config, model, now) => isDecisionModelQuotaExhausted(config, model, now, {
+        isDestinationQuotaExhausted: (_config, target) => target.provider === "openai" && target.model === "gpt-6.1-sol",
+      }),
+      invokeModel: async () => {
+        invokeModelCalls += 1;
+        return { text: "{}" };
+      },
+    });
+
+    expect(invokeModelCalls).toBe(0);
+    expect(decision.targetKey).toBe("antigravity-acp/gemini-3.8-flash");
+    expect(decision.gate).toBe("http");
+  });
+
   test("same-task follow-up reuses bound AGY session while new task re-runs Combo strategy", async () => {
     const root = makeTempDir("ocx-cagy-reuse-");
     const ws = join(root, "repo");
@@ -846,7 +1056,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const laneHeaders = { "content-type": "application/json", "session-id": "lane-reuse" };
     const first = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
-      { model: "combo/mix", metadata: { cwd: ws }, input: [{ role: "user", content: "Initial task" }] },
+      { model: "combo/mix", metadata: { cwd: ws, executionMode: "default" }, input: [{ role: "user", content: "Initial task" }] },
       "mix",
       cfg,
       { model: "combo/mix", provider: "combo" },
@@ -857,6 +1067,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const firstJson = await first.json() as { id: string };
     expect(calls[0]?.sessionId).toBeUndefined();
 
+    const followLog: RequestLogContext = { model: "combo/mix", provider: "combo" };
     const followUp = await executeComboResponsesLocal(
       new Request("http://localhost/v1/responses", { method: "POST", headers: laneHeaders }),
       {
@@ -871,12 +1082,17 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       },
       "mix",
       cfg,
-      { model: "combo/mix", provider: "combo" },
+      followLog,
       { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner-1" } },
       { handleResponses: async () => new Response("never", { status: 500 }) } as never,
     );
     expect(followUp.status).toBe(200);
+    expect(followLog.attempts).toHaveLength(1);
+    expect(followLog.activeAttempt?.adapter).toBe("agy-acp");
+    expect(followLog.usage).toMatchObject({ inputTokens: 10, outputTokens: 5 });
     expect(calls[1]?.sessionId).toBe("sess-agy-1");
+    expect(calls[1]?.mode).toBe("default");
+    expect(calls[1]?.reasoningEffort).toBeUndefined();
     // Only the single new instruction is sent; no full history replay.
     expect(calls[1]?.task).toBe("Now add tests");
 
@@ -926,8 +1142,11 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     expect(calls[2]?.sessionId).toBeUndefined();
   });
 
-  test.each(["ineligible", "unresolved"])("retires the obsolete ACP binding on ordinary routing (%s)", async reason => {
-    const config = makeConfig("repo", { combos: { mix: { strategy: "failover", targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } });
+  test.each(["ineligible", "unresolved"])("refuses same-task follow-up after the ACP binding becomes unavailable (%s)", async reason => {
+    const config = makeConfig("repo", { combos: { mix: { strategy: "failover", targets: [
+      { provider: "antigravity-acp", model: "gemini-3.8-flash" },
+      { provider: "antigravity-acp", model: "gemini-4-neon" },
+    ] } } });
     const { pool, calls } = makeFakePool();
     const lane = "fallback-lane";
     rememberComboAgyLane({ lane, comboId: "mix", provider: "antigravity-acp", model: "gemini-3.8-flash",
@@ -935,9 +1154,14 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const request = {
       req: new Request("http://localhost/v1/responses"), body: { previous_response_id: "resp_agy_old" },
       comboId: "mix", combo: getCombo(config, "mix")!, config, responseModel: "combo/mix", lane, ownerPrincipal: "owner", pool,
-      ...(reason === "ineligible" ? { targetEligible: () => false } : { resolveTarget: () => null }),
+      targetEligible: target => reason === "unresolved" || target.model !== "gemini-3.8-flash",
+      resolveTarget: target => target.model === "gemini-3.8-flash" && reason === "unresolved"
+        ? null
+        : routeConcreteModel(config, `${target.provider}/${target.model}`),
     };
-    expect(await tryComboAgyActiveFollowup(request)).toBeNull();
+    const unavailable = await tryComboAgyActiveFollowup(request);
+    expect(unavailable?.status).toBe(409);
+    expect(await unavailable?.json()).toMatchObject({ error: { code: "session_not_found" } });
     expect(lookupComboAgyLane(lane, "mix", "owner")).toBeUndefined();
     expect(await tryComboAgyActiveFollowup({ ...request, body: { previous_response_id: "resp_gpt_new" } })).toBeNull();
     expect(calls).toHaveLength(0);
@@ -1135,9 +1359,8 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
 
     // 5. Auto-compact exhaustion -> abort with manual /compact guidance
     const compactAbort = evaluateComboAgySwitchBoundary({
-      body: { input: [{ type: "compaction_trigger" }] },
+      body: { input: [{ role: "user", content: "do not replay this task" }, { type: "compaction_trigger" }] },
       headers: new Headers(),
-      isCompactionTurn: true,
     });
     expect(compactAbort.allowed).toBe(false);
     if (!compactAbort.allowed) expect(compactAbort.reason).toBe("compaction_turn");
@@ -1189,7 +1412,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         diagnostics: { code: "agy_acp_cancelled", message: "cancelled", outputTruncated: false },
       }),
     });
-    const cancelled = await executeComboAgyDelegationLocal({
+    const dispatch = (pool: AgyDelegationSessionPool, lane: string) => executeComboAgyDelegationLocal({
       req: new Request("http://localhost/v1/responses", { method: "POST" }),
       body: { metadata: { cwd: ws }, input: "task" },
       comboId: "mix",
@@ -1197,13 +1420,26 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
       target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
       targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
       responseModel: "combo/mix",
-      lane: "lane-c",
+      lane,
       ownerPrincipal: "u1",
-      pool: cancelPool,
+      pool,
       configDir,
     });
+    const cancelled = await dispatch(cancelPool, "lane-c");
     expect(cancelled.ok).toBe(false);
     if (!cancelled.ok) expect(cancelled.status).toBe(499);
+
+    const partial = completedResult("Edited the first file");
+    const interrupted = await dispatch(makeFakePool({ onRunTurn: async () => ({
+      ...partial, status: "partial", sessionId: undefined, completion: { ...partial.completion, stopReason: "max_tokens" },
+    }) }).pool, "lane-partial");
+    const payload = await interrupted.response.json() as { output: unknown[] };
+    const resume = buildStructuredAgyHandoffPrompt({ input: [
+      { role: "user", content: "Old task" }, { role: "assistant", content: "Done" },
+      { role: "user", content: "Edit both files" }, ...payload.output, { role: "user", content: "Continue" },
+    ] }, "new_task_entry");
+    expect(resume.task).toBe("Edit both files\nContinue");
+    expect(resume.contextSummary).toContain("Edited the first file");
 
     const { pool: cooldownPool } = makeFakePool({
       checkAdmission: () => ({
@@ -1211,27 +1447,28 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         kind: "rate_limit_cooldown",
         code: "agy_cooldown_active",
         status: "quota_exhausted",
-        retryable: false,
-        doNotRetry: true,
+        retryable: true,
         retryAfterMs: 30_000,
         message: "rate limited",
       }),
     });
-    const rateLimited = await executeComboAgyDelegationLocal({
-      req: new Request("http://localhost/v1/responses", { method: "POST" }),
-      body: { metadata: { cwd: ws }, input: "task" },
-      comboId: "mix",
-      config: cfg,
-      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
-      responseModel: "combo/mix",
-      lane: "lane-r",
-      ownerPrincipal: "u1",
-      pool: cooldownPool,
-      configDir,
-    });
+    const rateLimited = await dispatch(cooldownPool, "lane-r");
     expect(rateLimited.ok).toBe(false);
-    if (!rateLimited.ok) expect(rateLimited.status).toBe(429);
+    expect(isNonReplayableResponse(rateLimited.response)).toBe(false);
+    if (!rateLimited.ok) expect(rateLimited).toMatchObject({ status: 429, retryable: true });
+
+    const { pool: forbiddenPool } = makeFakePool({
+      onRunTurn: async () => {
+        const result = completedResult("");
+        return { ...result, status: "unavailable", diagnostics: {
+          ...result.diagnostics, code: "agy_access_forbidden", doNotRetry: true,
+        } };
+      },
+    });
+    const forbidden = await dispatch(forbiddenPool, "lane-forbidden");
+    expect(forbidden).toMatchObject({ ok: false, status: 403, retryable: false });
+    expect(isNonReplayableResponse(forbidden.response)).toBe(true);
+    expect(await forbidden.response.json()).toMatchObject({ error: { type: "permission_error", code: "agy_access_forbidden" } });
 
     const { pool: authPool } = makeFakePool({
       checkAdmission: () => ({
@@ -1245,19 +1482,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         message: "401 circuit open",
       }),
     });
-    const authBlocked = await executeComboAgyDelegationLocal({
-      req: new Request("http://localhost/v1/responses", { method: "POST" }),
-      body: { metadata: { cwd: ws }, input: "task" },
-      comboId: "mix",
-      config: cfg,
-      target: { provider: "antigravity-acp", model: "gemini-3.8-flash" },
-      targetRoute: { providerName: "antigravity-acp", modelId: "gemini-3.8-flash" },
-      responseModel: "combo/mix",
-      lane: "lane-a",
-      ownerPrincipal: "u1",
-      pool: authPool,
-      configDir,
-    });
+    const authBlocked = await dispatch(authPool, "lane-a");
     expect(authBlocked.ok).toBe(false);
     if (!authBlocked.ok) expect(authBlocked.status).toBe(403);
   });
@@ -1425,6 +1650,48 @@ describe("new task admission with a retained ACP binding", () => {
     expect(forwarded).toEqual(content);
   });
 
+  test("Chat translation preserves automatic compaction refusal before ACP selection", async () => {
+    const { ws, calls, old } = setup();
+    const config = makeConfig(ws, { combos: { mix: { strategy: "failover", targets: [{ provider: old.provider, model: old.model }] } } });
+    const send = (auto: boolean, messages = false) => locally(() => (messages ? handleClaudeMessages : handleChatCompletions)(
+      new Request(messages ? "http://localhost/v1/messages" : "http://localhost/v1/chat/completions", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "combo/mix", max_tokens: 64, messages: [{ role: "user", content: `<environment_context><cwd>${ws}</cwd></environment_context>` }, { role: "user", content: "Fix this" }],
+        ...(auto && { client_metadata: { "x-codex-turn-metadata": JSON.stringify({ request_kind: "compaction", compaction: { trigger: "auto" } }) } }) }),
+    }), config, { model: "combo/mix", provider: "combo" }));
+    const owner = acquireSpendLedgerOwner();
+    try {
+      expect(await (await send(true)).json()).toMatchObject({ error: { code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE } });
+      expect(calls).toHaveLength(0);
+      expect(await (await send(false)).json()).toMatchObject({ object: "chat.completion" });
+      expect(await (await send(false, true)).json()).toMatchObject({ type: "message", role: "assistant" });
+      expect(calls).toHaveLength(2);
+    } finally { owner.release(); }
+  });
+
+  test("union image degradation cannot silently drop the image for a text-only ACP task", async () => {
+    const { ws, calls, old } = setup();
+    const config = makeConfig(ws, { combos: { mix: {
+      strategy: "failover", capabilityPolicy: "union", onUnservable: "degrade",
+      targets: [{ provider: old.provider, model: old.model }],
+    } } });
+    config.providers[old.provider]!.inputModalities = ["text"];
+    config.visionSidecar = { ...config.visionSidecar, enabled: false };
+    const response = await executeComboResponsesLocal(
+      new Request("http://localhost/v1/responses", { method: "POST" }),
+      { model: "combo/mix", metadata: { cwd: ws }, input: [{ role: "user", content: [
+        { type: "input_text", text: "Apply the pictured change" },
+        { type: "input_image", image_url: "data:image/png;base64,AA==" },
+      ] }] },
+      "mix", config, { model: "combo/mix", provider: "combo" },
+      { translatorBudget: createTranslatorBudget(), replayPrincipal: { clientPrincipalId: "owner" } },
+      { handleResponses: () => { throw new Error("unexpected provider"); } } as never,
+    );
+    expect(response.status).toBe(409);
+    expect((await response.json()).error.code).toBe("agy_switch_unsupported_input_image");
+    expect(calls).toHaveLength(0);
+  });
+
   test("unwritable compaction history refuses dispatch and releases the lane claim", async () => {
     const { ws, current, calls, send } = setup();
     const home = process.env.OPENCODEX_HOME;
@@ -1579,17 +1846,62 @@ describe("new task admission with a retained ACP binding", () => {
     expect(reclaimed).toEqual(["old"]);
   });
 
-  test("a replacement publishes its continuation after a same-session refresh during admission", async () => {
-    const { ws, old, current, send, pool } = setup();
+  test("a stale replacement cannot reclaim a same-session lane from a newer turn", async () => {
+    const { ws, old, current, pool, reclaimed, calls } = setup();
+    const prior = current()!;
+    rememberComboAgyLane({ ...prior, turn: undefined, lastResponseId: "resp_agy_updated" });
+    const outcome = await executeComboAgyDelegationLocal({
+      req: new Request("http://localhost/v1/responses", { method: "POST" }),
+      body: { metadata: { cwd: ws, task_boundary: "new" }, input: "New task: check" },
+      comboId: "mix", config: makeConfig(ws), pool, ownerPrincipal: "owner", lane: old.lane, replacing: prior,
+      target: old, targetRoute: { providerName: old.provider, modelId: old.model }, responseModel: "combo/mix",
+    });
+    expect(outcome).toMatchObject({ ok: false, status: 409 });
+    expect(current()?.delegationSessionId).toBe("old");
+    expect(current()?.lastResponseId).toBe("resp_agy_updated");
+    expect(reclaimed).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a stale replacement cannot claim a same-session refresh during ACP setup", async () => {
+    const { ws, old, current, send, pool, reclaimed, calls } = setup();
     const run = pool.runTurn;
     pool.runTurn = (req, options) => {
       rememberComboAgyLane({ ...old, lastResponseId: "resp_agy_updated" });
       return run(req, options);
     };
     const response = await send(ws);
-    expect(response.status).toBe(200);
-    expect(current()?.delegationSessionId).toBe("sess-agy-1");
-    expect(current()?.lastResponseId).toBe((await response.json()).id);
+    expect(response.status).toBe(409);
+    expect(current()?.delegationSessionId).toBe("old");
+    expect(current()?.lastResponseId).toBe("resp_agy_updated");
+    expect(reclaimed).toEqual(["old"]);
+    expect(calls).toHaveLength(0);
+  });
+
+  test("a refused follow-up restores its turn so a pending native replacement can retire it", async () => {
+    const { ws, old, current, send, calls } = setup();
+    const finish = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    const native = send(ws, async () => { started.resolve(); return finish.promise; });
+    await started.promise;
+
+    const home = process.env.OPENCODEX_HOME;
+    const blocked = join(makeTempDir("ocx-blocked-home-"), "file");
+    writeFileSync(blocked, "");
+    try {
+      process.env.OPENCODEX_HOME = blocked;
+      const refused = await send(ws, undefined, true);
+      expect(refused.status).toBe(503);
+      expect(current()?.delegationSessionId).toBe("old");
+      expect(calls).toHaveLength(0);
+    } finally {
+      if (home === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = home;
+    }
+
+    finish.resolve(Response.json({ id: "resp_native" }));
+    expect((await native).status).toBe(200);
+    expect(current()).toBeUndefined();
   });
 
   test("a different replacement before prompt admission blocks a stale new task", async () => {

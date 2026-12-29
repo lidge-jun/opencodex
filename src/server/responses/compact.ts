@@ -335,7 +335,9 @@ async function handleResponsesCompactInTurn(
   }
   const abortResponse = autoCompactionAbortResponse(options.compactionRoutingOverride);
   if (abortResponse) return abortResponse;
-  const sideReroute = await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
+  const sideReroute = options.compactionRoutingOverride?.autoGptFallback
+    ? undefined
+    : await hardLockSideRerouteForCompact(req, config, admission, body, options.compactionRoutingOverride);
   if (sideReroute && "response" in sideReroute) return sideReroute.response;
   if (sideReroute) options = { ...options, compactionRoutingOverride: sideReroute.override };
   const raw = body as { model?: unknown; input?: unknown; service_tier?: unknown };
@@ -410,7 +412,8 @@ async function handleResponsesCompactInTurn(
       // auditable, matching the other request handlers.
       logCtx.routeDecision = err.trace;
     }
-    return formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
+    const response = formatErrorResponse(404, "invalid_request_error", err instanceof Error ? err.message : String(err));
+    return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
   }
   const selectedModelId = route.modelId;
   const { nativeBlue, aliasBlue: daybreakCompact, restored } = prepareDaybreakSelection(req, route, config, logCtx, raw,
@@ -528,7 +531,8 @@ async function handleResponsesCompactInTurn(
         config.upstreamHostCircuitThreshold,
       );
       if (admission.kind === "blocked") {
-        return upstreamHostCircuitOpenResponse(admission.retryAfterSeconds);
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+          upstreamHostCircuitOpenResponse(admission.retryAfterSeconds));
       }
       compactHostAdmissionLease = admission.lease;
     }
@@ -590,7 +594,7 @@ async function handleResponsesCompactInTurn(
         accountSelector: route.codexAccountNamespace,
         now: Date.now(),
       });
-      if (response) return response;
+      if (response) return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response);
       throw err;
     }
     const base = isCanonicalOpenAiForwardProvider(compactProvider)
@@ -608,10 +612,10 @@ async function handleResponsesCompactInTurn(
       try { warmKeyProvider = selectProactiveApiKeyTransport(config, route.providerName, compactProvider, undefined, Date.now(), { lane: affinityLane, model: route.modelId, log: logCtx }); }
       catch (error) {
         const refusal = requestPacingOverloadResponse(error);
-        if (refusal) { logCtx.terminalSource = "synthetic"; return refusal; }
+        if (refusal) { logCtx.terminalSource = "synthetic"; return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, refusal); }
         if (error instanceof ProviderApiKeyPausedError) {
           logCtx.terminalSource = "synthetic";
-          return formatErrorResponse(403, "permission_error", error.message);
+          return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, formatErrorResponse(403, "permission_error", error.message));
         }
         throw error;
       }
@@ -623,7 +627,7 @@ async function handleResponsesCompactInTurn(
     }
     applyConfiguredCompactHeaders(headers, compactProvider, Boolean(compactAccountMode || customReserveForward));
     if (compactProvider.authMode !== "forward" && isProviderApiKeyPaused(compactProvider)) {
-      return formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message);
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, formatErrorResponse(403, "permission_error", new ProviderApiKeyPausedError().message));
     }
     const { reasoning: _reasoning, ...compactBodyRaw } = raw as typeof raw & { reasoning?: unknown };
     if (restored) Object.assign(compactBodyRaw, { access_programs: restored });
@@ -740,7 +744,8 @@ async function handleResponsesCompactInTurn(
       );
       if (admission.kind === "blocked") {
         releaseCodexAuthContextProbeLease(authCtx);
-        return upstreamHostCircuitOpenResponse(admission.retryAfterSeconds);
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+          upstreamHostCircuitOpenResponse(admission.retryAfterSeconds));
       }
       compactHostAdmissionLease = admission.lease;
     }
@@ -1049,7 +1054,9 @@ async function handleResponsesCompactInTurn(
         compactHostAdmissionLease = null;
         releaseCodexAuthContextProbeLease(outcomeCtx);
       }
-      return response;
+      return response
+        ? wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, response)
+        : undefined;
     };
     let upstream: Response;
     let storedPool401ReplayAttempted = false;
@@ -1081,7 +1088,8 @@ async function handleResponsesCompactInTurn(
       }
       compactHostAdmissionLease = null;
       recordCompactPoolOutcome(outcomeCtx, outcome);
-      return formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream");
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream"));
     }
 
     recordDistributedResponseFailure(upstream, config, route.providerName, req.signal);
@@ -1148,7 +1156,7 @@ async function handleResponsesCompactInTurn(
       } else if (!replay.ok) {
         if (preserveConfiguredRefusal) await upstream.body?.cancel().catch(() => undefined);
         if (!poolAuthCtx) recordCompactPoolOutcome(outcomeCtx, replay.response.status === 401 ? 401 : "connect_neutral");
-        return replay.response;
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, replay.response);
       } else {
         const rejectedAuthCtx = authCtx;
         const rejectedLabel = logCtx.accountLogLabel;
@@ -1178,7 +1186,8 @@ async function handleResponsesCompactInTurn(
             const localRefusal = localDispatchRefusal(err);
             if (localRefusal) return localRefusal;
             recordCompactPoolOutcome(outcomeCtx, classifyTransportFailureKind(err));
-            return formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream");
+            return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+              formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream"));
           }
         }
       }
@@ -1210,7 +1219,8 @@ async function handleResponsesCompactInTurn(
       }
       compactHostAdmissionLease = null;
       recordCompactPoolOutcome(outcomeCtx, outcome);
-      return formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream");
+      return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+        formatErrorResponse(502, "upstream_error", "Failed to connect to compact upstream"));
     };
     const scrubCompactStateForAlternate = (alternateAuthCtx: CodexAuthContext, alternateHeaders: Headers): void => {
       const affinityKey = compactAlternateAffinityKey(authCtx, () => codexPoolAffinityKey(req.headers))
@@ -1282,7 +1292,7 @@ async function handleResponsesCompactInTurn(
         await applyCompactPoolQuotaHeaders(authCtx, upstream);
         recordCompactPoolOutcome(authCtx, upstream.status, { retryAfter: firstRetryAfter, resetAt: firstResetAt });
         await upstream.body?.cancel().catch(() => undefined);
-        return alternate.failure;
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, alternate.failure);
       }
       // Resolution can await a credential refresh, so the client may have gone away
       // while we were choosing B. Re-check before spending anything: recording A,
@@ -1403,7 +1413,7 @@ async function handleResponsesCompactInTurn(
         await applyCompactPoolQuotaHeaders(authCtx, upstream);
         recordCompactPoolOutcome(authCtx, firstStatus, { retryAfter: firstRetryAfter, resetAt: firstResetAt });
         await upstream.body?.cancel().catch(() => undefined);
-        return alternate.failure;
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride, alternate.failure);
       }
       if (alternate && req.signal.aborted) {
         releaseCodexAuthContextProbeLease(alternate.authCtx);
@@ -1661,7 +1671,8 @@ async function handleResponsesCompactInTurn(
     let json: { output?: unknown[]; status?: unknown; error?: unknown };
     if (hasResponseMediaType(response.headers, "text/event-stream")) {
       if (!response.body) {
-        return formatErrorResponse(502, "server_error", "compaction turn returned an empty event stream");
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+          formatErrorResponse(502, "server_error", "compaction turn returned an empty event stream"));
       }
       const terminal = { status: "incomplete" as "completed" | "failed" | "incomplete" };
       let completed: { id?: unknown; output?: unknown; status?: unknown } | undefined;
@@ -1688,7 +1699,8 @@ async function handleResponsesCompactInTurn(
       try {
         json = await response.json() as { output?: unknown[]; status?: unknown; error?: unknown };
       } catch {
-        return formatErrorResponse(502, "server_error", "compaction turn returned a non-JSON response");
+        return wrapAutoCompactionGpt6LunaErrorResponse(options.compactionRoutingOverride,
+          formatErrorResponse(502, "server_error", "compaction turn returned a non-JSON response"));
       }
     }
     if (req.signal.aborted) {

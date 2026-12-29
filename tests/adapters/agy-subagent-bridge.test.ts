@@ -82,7 +82,13 @@ describe("agy-acp subagent bridge", () => {
         },
       },
     });
-    expect(comboHint).toContain("delegate_task_combo");
+    expect(comboHint).not.toContain("delegate_task_combo");
+    expect(comboHint).toContain("delegate_antigravity_task");
+    const comboOnly = await agySubagentDelegationGuidance({
+      ...mcpParsed, context: { ...mcpParsed.context, tools: [{ name: "delegate_task_combo", parameters: {} }] },
+    }, { agyDelegation: { enabled: true } });
+    expect(comboOnly).toContain("delegate_task_combo");
+    expect(comboOnly).not.toContain("delegate_antigravity_task");
     expect(comboHint).toContain("sessionId");
   });
 
@@ -95,6 +101,7 @@ describe("agy-acp subagent bridge", () => {
     expect(injected).toContain(AGY_TASK_MCP_TABLE_HEADER);
     expect(injected).toContain('command = "ocx"');
     expect(injected).toContain('args = ["agy-task", "mcp"]');
+    expect(injected).toContain("tool_timeout_sec = 1800");
 
     // Idempotent second pass
     expect(transformManagedAgyTaskMcpServer(injected, true)).toBe(injected);
@@ -106,6 +113,52 @@ describe("agy-acp subagent bridge", () => {
     const userOwned = `${baseToml}\n[mcp_servers.opencodex_agy_task]\ncommand = "custom-ocx"\nargs = ["agy-task", "mcp"]\n`;
     expect(transformManagedAgyTaskMcpServer(userOwned, true)).toBe(userOwned);
     expect(transformManagedAgyTaskMcpServer(userOwned, false)).toBe(userOwned);
+  });
+
+  test("upgrades the previous generated MCP block and still removes it", () => {
+    const base = 'model = "native"\n\n';
+    const legacy = `${base}${AGY_TASK_MCP_MARKER_LINE}\n${AGY_TASK_MCP_TABLE_HEADER}\ncommand = "ocx"\nargs = ["agy-task", "mcp"]\n`;
+    const upgraded = transformManagedAgyTaskMcpServer(legacy, true);
+    expect(upgraded).toContain("tool_timeout_sec = 1800");
+    expect(upgraded).not.toContain("tool_timeout_sec = 60");
+    expect(transformManagedAgyTaskMcpServer(legacy, false)).toBe(base);
+
+    const journalOwnedLegacy = legacy.replace(`${AGY_TASK_MCP_MARKER_LINE}\n`, "");
+    expect(transformManagedAgyTaskMcpServer(journalOwnedLegacy, true, true)).toContain("tool_timeout_sec = 1800");
+    expect(transformManagedAgyTaskMcpServer(journalOwnedLegacy, false, true)).toBe(base);
+  });
+
+  test("upgrades unterminated legacy assignments without concatenating lines or adding a final newline", () => {
+    const legacy = [
+      'model = "native"',
+      "",
+      AGY_TASK_MCP_MARKER_LINE,
+      AGY_TASK_MCP_TABLE_HEADER,
+      'command = "ocx"',
+      'args = ["agy-task", "mcp"]',
+    ].join("\n");
+    const upgraded = transformManagedAgyTaskMcpServer(legacy, true);
+    expect(upgraded).toBe(`${legacy.slice(0, legacy.lastIndexOf('args ='))}args = ["agy-task", "mcp"]\ntool_timeout_sec = 1800`);
+  });
+
+  test("preserves an extended legacy MCP table during upgrade and removal", () => {
+    const legacy = [
+      'model = "native"',
+      "",
+      AGY_TASK_MCP_MARKER_LINE,
+      AGY_TASK_MCP_TABLE_HEADER,
+      'command = "ocx"',
+      'args = ["agy-task", "mcp"]',
+      "[mcp_servers.opencodex_agy_task.env]",
+      'MODE = "custom"',
+      "",
+    ].join("\n");
+
+    expect(transformManagedAgyTaskMcpServer(legacy, true)).toBe(legacy);
+    expect(transformManagedAgyTaskMcpServer(legacy, false)).toBe(legacy);
+    const userEdited = legacy.replace('command = "ocx"', 'command = "custom-ocx"');
+    expect(transformManagedAgyTaskMcpServer(userEdited, true)).toBe(userEdited);
+    expect(transformManagedAgyTaskMcpServer(userEdited, false, true)).toBe(userEdited);
   });
 
   test("preserves edited or extended AGY tables even when the original marker remains", () => {

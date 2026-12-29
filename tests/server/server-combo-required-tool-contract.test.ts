@@ -165,6 +165,22 @@ function requiredRequest(extra: Record<string, unknown> = {}): Request {
 }
 
 describe("combo required-tool contract on buffered children (#7456)", () => {
+  test("checks mandatory tool support on the redirected wire for an ACP selector", async () => {
+    let sends = 0;
+    const upstream = serve(async request => {
+      sends++;
+      expect(await request.json()).toMatchObject({ model: "m2", tool_choice: "required" });
+      return Response.json(completedWithCall("m2", "shell"));
+    });
+    const config = comboConfig({ a: { adapter: "agy-acp", baseUrl: "https://fixture.invalid", models: ["m1"] } });
+    config.providers.b = provider("openai-responses", baseUrl(upstream), "key-b");
+    config.blockedModelRedirects = { m1: "b/m2" };
+    const response = await handleResponsesWith(config, requiredRequest({ tool_choice: "required" }));
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ output: [{ type: "function_call", name: "shell" }] });
+    expect(sends).toBe(1);
+  });
+
   test.each(["chat", "chat-fast", "chat-effort", "chat-only", "wire-chat", "virtual-chat", "other-provider", "unknown-virtual"])(
     "virtual Chat eligibility follows the actual wire policy: %s", async mode => {
       const virtual = mode === "unknown-virtual" ? "gpt-5.6-sol-pro-unknown" : "gpt-5.6-sol-pro";

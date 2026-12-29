@@ -120,13 +120,13 @@ export function adoptComboFailureLog(
 
 /** Publish late native terminal metadata without replacing fields already observed by WS. */
 export function publishComboChildTerminalLog(logCtx: RequestLogContext, childLog: RequestLogContext): void {
-  if (childLog.terminalHttpStatus !== undefined) logCtx.terminalHttpStatus = childLog.terminalHttpStatus;
-  if (childLog.terminalIncompleteReason !== undefined) logCtx.terminalIncompleteReason = childLog.terminalIncompleteReason;
-  if (childLog.committedIncompleteReason !== undefined) logCtx.committedIncompleteReason = childLog.committedIncompleteReason;
-  if (childLog.terminalErrorCode !== undefined) logCtx.terminalErrorCode = childLog.terminalErrorCode;
-  if (childLog.observedTerminalStatus !== undefined) logCtx.observedTerminalStatus = childLog.observedTerminalStatus;
-  if (childLog.upstreamError !== undefined) logCtx.upstreamError = childLog.upstreamError;
-  if (childLog.usage !== undefined) {
+  if (logCtx.terminalHttpStatus === undefined && childLog.terminalHttpStatus !== undefined) logCtx.terminalHttpStatus = childLog.terminalHttpStatus;
+  if (logCtx.terminalIncompleteReason === undefined && childLog.terminalIncompleteReason !== undefined) logCtx.terminalIncompleteReason = childLog.terminalIncompleteReason;
+  if (logCtx.committedIncompleteReason === undefined && childLog.committedIncompleteReason !== undefined) logCtx.committedIncompleteReason = childLog.committedIncompleteReason;
+  if (logCtx.terminalErrorCode === undefined && childLog.terminalErrorCode !== undefined) logCtx.terminalErrorCode = childLog.terminalErrorCode;
+  if (logCtx.observedTerminalStatus === undefined && childLog.observedTerminalStatus !== undefined) logCtx.observedTerminalStatus = childLog.observedTerminalStatus;
+  if (logCtx.upstreamError === undefined && childLog.upstreamError !== undefined) logCtx.upstreamError = childLog.upstreamError;
+  if (logCtx.usage === undefined && childLog.usage !== undefined) {
     logCtx.usage = childLog.usage;
     logCtx.usageWireParsed = childLog.usageWireParsed;
   }

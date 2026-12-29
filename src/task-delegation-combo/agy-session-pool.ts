@@ -9,40 +9,19 @@
  */
 import { randomUUID } from "node:crypto";
 import {
-  MAX_ACP_LINE_BYTES,
-  MAX_ACP_PROMPT_BYTES,
-  MAX_ACP_TOTAL_BYTES,
-  acpTerminal,
-  classifyFrame,
-  initializeFrame,
-  mapAcpUsage,
-  mapAcpUsageUpdate,
-  methodNotFoundFrame,
-  permissionCancelledFrame,
-  sessionCancelFrame,
-  sessionNewFrame,
-  sessionPromptFrame,
-  sessionResumeFrame,
-  setConfigOptionFrame,
-  type JsonRpcId,
+  MAX_ACP_LINE_BYTES, MAX_ACP_PROMPT_BYTES, MAX_ACP_TOTAL_BYTES,
+  acpTerminal, classifyFrame, initializeFrame, mapAcpUsage, mapAcpUsageUpdate,
+  methodNotFoundFrame, permissionCancelledFrame, sessionCancelFrame, sessionNewFrame,
+  sessionPromptFrame, sessionResumeFrame, setConfigOptionFrame, type JsonRpcId,
 } from "../adapters/agy-acp/acp";
 import {
-  AGY_ACP_MIN_VERSION,
-  AGY_INSTALL_HINT,
-  probeAgyVersion,
-  readAgyExecutable,
-  type AgyVersionProbe,
+  AGY_ACP_MIN_VERSION, AGY_INSTALL_HINT, probeAgyVersion, readAgyExecutable, type AgyVersionProbe,
 } from "../adapters/agy-acp/binary";
 import { agyAcpNetworkEnv, InvalidProviderEgressError } from "../adapters/agy-acp/env";
 import { AcpInvalidArgumentGate } from "../adapters/agy-acp/error-envelope";
 import { isFalseServerRestartNotice } from "../adapters/agy-acp/idle-resume";
 import {
-  currentSelection,
-  effortLabels,
-  findSelector,
-  matchValue,
-  parseConfigOptions,
-  type AcpConfigOption,
+  currentSelection, effortLabels, findSelector, matchValue, parseConfigOptions, type AcpConfigOption,
 } from "../adapters/agy-acp/options";
 import { AcpTurnOutput } from "../adapters/agy-acp/output-redaction";
 import {
@@ -124,6 +103,8 @@ const REAP_TIMEOUT_MS = 5_000;
 const SESSION_DELETE_GRACE_MS = 500;
 const DEFAULT_MAX_SESSIONS = 4;
 const POOL_MAX_CONCURRENT_PROMPTS = 1;
+const poolShutdownDrains = new Set<() => Promise<void>>();
+const drainAgySessionPools = async (): Promise<void> => { await Promise.all([...poolShutdownDrains].map(drain => drain())); };
 
 export interface AgySessionTurnRequest extends AgyDelegationTaskRequest {
   /** Existing delegation session id to continue. Omit to start a fresh session. */
@@ -153,7 +134,7 @@ interface LivePoolChild {
   tempWorkspace: TurnWorkspace;
   state: AcpConfigOption[];
   nextId: number;
-  detachIdle: () => void;
+  detachIdle: () => string;
   untrack?: () => void;
   retainTempOnClose: boolean;
   stdinWriteFailed: boolean;
@@ -167,6 +148,7 @@ interface PoolSessionEntry {
   workspaceName: string;
   executionMode: AgyDelegationExecutionMode;
   model?: string;
+  requestedModel?: string;
   reasoningEffort?: AgyDelegationEffort;
   cliVersion: string;
   clientVersion: string;
@@ -174,6 +156,8 @@ interface PoolSessionEntry {
   idleTimer?: ReturnType<typeof setTimeout>;
   live?: LivePoolChild;
   inFlight: boolean;
+  closeRequested?: boolean;
+  activeTurn?: { controller: AbortController; done: Promise<void> };
   reclaimedIdle: boolean;
   deps: AgyDelegationDeps;
   platform: NodeJS.Platform;
@@ -195,7 +179,7 @@ export interface AgyDelegationSessionPool {
   ): Promise<AgyDelegationTaskResult>;
   reclaimIdle(sessionId: string): Promise<boolean>;
   reclaimIdleOverlapping(workspacePath: string, platform?: NodeJS.Platform): Promise<boolean>;
-  closeSession(sessionId: string): Promise<boolean>;
+  closeSession(sessionId: string, idleOnly?: boolean): Promise<boolean>;
   closeAll(): Promise<void>;
 }
 
@@ -305,9 +289,11 @@ async function reapLiveChild(
   live.detachIdle();
   let cleanupConfirmed = true;
   try {
+    const reap = () => deps.reap ? deps.reap(live.child, immediate) : defaultReap(live.child, immediate, platform);
+    // On Windows taskkill needs the leader PID before stdin EOF can end it.
+    const pending = platform === "win32" ? reap() : undefined;
     try { live.child.stdin?.end(); } catch { /* ignore */ }
-    if (deps.reap) await deps.reap(live.child, immediate);
-    else await defaultReap(live.child, immediate, platform);
+    await (pending ?? reap());
     live.untrack?.();
     live.untrack = undefined;
   } catch {
@@ -347,6 +333,7 @@ interface PoolTurnOutcome {
   canKeepLive: boolean;
   guardError?: AgyGuardErrorKind;
   resetAtMs?: number;
+  stdoutHandoff: { buffer: string; detach: () => void };
 }
 
 async function drivePoolTurn(params: {
@@ -370,6 +357,7 @@ async function drivePoolTurn(params: {
   onEvent?: (event: AgyDelegationStreamEvent) => void;
   beforePrompt?: () => void;
   onSpawnNoProcess: () => void;
+  initialBuffer?: string;
 }): Promise<PoolTurnOutcome> {
   const {
     child,
@@ -410,8 +398,8 @@ async function drivePoolTurn(params: {
   let settled = false;
   let sawFrame = false;
   let totalBytes = 0;
-  let lineParts: string[] = [];
-  let lineBytes = 0;
+  let lineParts: string[] = params.initialBuffer ? [params.initialBuffer] : [];
+  let lineBytes = Buffer.byteLength(params.initialBuffer ?? "", "utf8");
   let outputText = "";
   let outputTruncated = false;
   let toolCallsObserved = 0;
@@ -448,6 +436,7 @@ async function drivePoolTurn(params: {
 
   let resolveTurn!: (outcome: PoolTurnOutcome) => void;
   const done = new Promise<PoolTurnOutcome>(resolve => { resolveTurn = resolve; });
+  const stdoutHandoff = { buffer: "", detach: (): void => {} };
 
   const scanStderr = createHarnessFailureScanner(() => {
     harnessFailed = true;
@@ -470,7 +459,6 @@ async function drivePoolTurn(params: {
     child.off("error", onChildError);
     child.off("close", onChildClose);
     stdin?.off("error", onStdinError);
-    stdout?.off("data", onStdoutData);
     stdout?.off("end", onStdoutEnd);
     stderr?.off("data", scanStderr);
     if (flushGates) {
@@ -487,6 +475,7 @@ async function drivePoolTurn(params: {
       && Boolean(stdout && !stdout.destroyed && !stdout.readableEnded)
       && child.exitCode === null
       && child.signalCode === null;
+    if (canKeepLive) stdoutHandoff.detach = () => stdout?.off("data", onStdoutData); else stdout?.off("data", onStdoutData);
     resolveTurn({
       kind,
       code,
@@ -496,6 +485,7 @@ async function drivePoolTurn(params: {
       outputTruncated,
       toolCallsObserved,
       permissionRefusals,
+      stdoutHandoff,
       selectedModel,
       usage: promptReplyUsage ?? provisionalUsage,
       acpSessionId: sessionId,
@@ -590,7 +580,7 @@ async function drivePoolTurn(params: {
       }
     } else if (modeSelector) {
       const matched = matchValue(modeSelector.values, ["default"]);
-      if (matched.ok && currentSelection(modeSelector)?.value !== matched.value.value) {
+      if (!matched.ok || currentSelection(modeSelector)?.value !== matched.value.value) {
         finish("failed", "agy_mode_unconfirmed", "Antigravity CLI changed from default execution mode before prompting.");
         return;
       }
@@ -691,7 +681,11 @@ async function drivePoolTurn(params: {
       }
     } else if (modeSelector) {
       const matched = matchValue(modeSelector.values, ["default"]);
-      if (matched.ok && currentSelection(modeSelector)?.value !== matched.value.value) {
+      if (!matched.ok) {
+        finish("invalid_request", "agy_mode_not_offered", "The Antigravity CLI did not offer the configured default execution mode.");
+        return;
+      }
+      if (currentSelection(modeSelector)?.value !== matched.value.value) {
         sendRequest("set_mode", id => setConfigOptionFrame(id, sessionId!, modeSelector.id, matched.value.value));
         return;
       }
@@ -794,6 +788,8 @@ async function drivePoolTurn(params: {
         return;
       }
       state = parsedState;
+      const modelSelector = findSelector(state, "model");
+      if (modelSelector.ok) selectedModel = currentSelection(modelSelector.selector)?.value;
       afterModelSelected();
       return;
     }
@@ -951,8 +947,9 @@ async function drivePoolTurn(params: {
   };
 
   const onChildError = (error: NodeJS.ErrnoException): void => {
-    if (agySpawnCreatedNoProcess(child, error)) params.onSpawnNoProcess();
-    finish("unavailable", "agy_spawn_failed", AGY_INSTALL_HINT);
+    const missingBinary = error.code === "ENOENT" && agySpawnCreatedNoProcess(child, error);
+    if (missingBinary) params.onSpawnNoProcess();
+    finish("unavailable", "agy_spawn_failed", missingBinary ? AGY_INSTALL_HINT : `Antigravity CLI failed to start (${error.code ?? "unknown error"}).`);
   };
 
   const onChildClose = (code: number | null): void => {
@@ -978,7 +975,14 @@ async function drivePoolTurn(params: {
   };
 
   const onStdoutData = (chunk: string): void => {
-    if (settled) return;
+    if (settled) {
+      if (!sessionId) return;
+      const lines = (stdoutHandoff.buffer + chunk).split("\n");
+      stdoutHandoff.buffer = lines.pop() ?? "";
+      for (const line of lines) { const parsed = idleConfigUpdate(line, sessionId); if (parsed) state.splice(0, state.length, ...parsed); }
+      if (stdoutHandoff.buffer.length > MAX_ACP_LINE_BYTES) stdoutHandoff.buffer = "";
+      return;
+    }
     totalBytes += Buffer.byteLength(chunk, "utf8");
     if (totalBytes > MAX_ACP_TOTAL_BYTES) {
       finish("failed", "agy_acp_output_limit", "Antigravity CLI stdout exceeded the per-task byte limit.");
@@ -993,8 +997,15 @@ async function drivePoolTurn(params: {
       lineParts = [];
       lineBytes = 0;
       start = nl + 1;
-      flushLine(line);
-      if (settled) return;
+      if (!settled) flushLine(line);
+      else if (sessionId) {
+        const parsed = idleConfigUpdate(line, sessionId);
+        if (parsed) state.splice(0, state.length, ...parsed);
+      }
+    }
+    if (settled) {
+      stdoutHandoff.buffer = chunk.slice(start);
+      return;
     }
     const rem = chunk.slice(start);
     if (rem.length > 0) {
@@ -1008,6 +1019,7 @@ async function drivePoolTurn(params: {
   };
 
   const onStdoutEnd = (): void => {
+    if (deletePending) { finish("invalid_request", "agy_model_not_offered", deletePending.message); return; }
     if (cancelPending) {
       finish(cancelPending.kind, cancelPending.code, cancelPending.message, true);
       return;
@@ -1047,33 +1059,38 @@ async function drivePoolTurn(params: {
   return done;
 }
 
+function idleConfigUpdate(line: string, sessionId: string) {
+  if (!line || Buffer.byteLength(line, "utf8") > MAX_ACP_LINE_BYTES) return;
+  try {
+    const frame = JSON.parse(line) as {
+      method?: unknown;
+      params?: { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } };
+    };
+    const params = frame.params;
+    if (frame.method === "session/update" && params?.sessionId === sessionId
+      && params.update?.sessionUpdate === "config_option_update") {
+      return parseConfigOptions(params.update.configOptions);
+    }
+  } catch { /* Ignore non-JSON lines outside an active turn. */ }
+}
+
 function attachIdleDrain(
   entry: PoolSessionEntry,
   live: LivePoolChild,
   onUnexpectedClose: (entry: PoolSessionEntry, live: LivePoolChild) => void,
+  initialBuffer = "",
+  detachActiveDrain?: () => void,
 ): void {
-  let buf = "";
+  detachActiveDrain?.();
+  let buf = initialBuffer;
   const onData = (chunk: string): void => {
     buf += chunk;
     let nl: number;
     while ((nl = buf.indexOf("\n")) >= 0) {
       const line = buf.slice(0, nl).trim();
       buf = buf.slice(nl + 1);
-      if (!line) continue;
-      try {
-        const frame = JSON.parse(line) as {
-          method?: unknown;
-          params?: { sessionId?: unknown; update?: { sessionUpdate?: unknown; configOptions?: unknown } };
-        };
-        if (
-          frame.method === "session/update"
-          && frame.params?.sessionId === entry.acpSessionId
-          && frame.params.update?.sessionUpdate === "config_option_update"
-        ) {
-          const parsed = parseConfigOptions(frame.params.update.configOptions);
-          if (parsed) live.state = parsed;
-        }
-      } catch { /* ignore non-JSON idle lines */ }
+      const parsed = idleConfigUpdate(line, entry.acpSessionId);
+      if (parsed) live.state = parsed;
     }
     if (buf.length > MAX_ACP_LINE_BYTES) buf = "";
   };
@@ -1095,6 +1112,7 @@ function attachIdleDrain(
     live.child.stdout?.off("data", onData);
     live.child.off("close", onClose);
     live.child.stdin?.off("error", onStdinError);
+    return buf;
   };
 }
 
@@ -1117,7 +1135,11 @@ export function createAgyDelegationSessionPool(poolOptions: {
   const now = poolOptions.now ?? Date.now;
   const sessions = new Map<string, PoolSessionEntry>();
   const unconfirmedWorkspaces: Array<{ workspacePath: string; platform: NodeJS.Platform }> = [];
+  const activeTurns = new Set<{ controller: AbortController; done: Promise<void>; finish: () => void }>();
   let activeTurnCount = 0;
+  let retentionReservations = 0;
+  let shuttingDown = false;
+  let shutdownDrain: Promise<void> | undefined;
 
   const overlapsWorkspace = (workspacePath: string, held: string, platform: NodeJS.Platform): boolean =>
     isPathWithinRoot(workspacePath, held, platform) || isPathWithinRoot(held, workspacePath, platform);
@@ -1175,18 +1197,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
     entry.idleTimer.unref?.();
   };
 
-  const evictIfFull = async (): Promise<void> => {
-    while (sessions.size >= maxSessions) {
-      let candidateId: string | undefined;
-      for (const [id, entry] of sessions) {
-        if (!entry.inFlight) {
-          candidateId = id;
-          break;
-        }
-      }
-      if (!candidateId) break;
+  const evictIfFull = async (): Promise<boolean> => {
+    retentionReservations++;
+    while (sessions.size + retentionReservations > maxSessions) {
+      const candidateId = [...sessions].find(([, entry]) => !entry.inFlight)?.[0];
+      if (!candidateId) { retentionReservations--; return false; }
       await closeSession(candidateId);
     }
+    return true;
   };
 
   const reclaimIdle = async (sessionId: string): Promise<boolean> => {
@@ -1212,9 +1230,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
     return !isWorkspaceUnconfirmed(workspacePath, platform);
   };
 
-  const closeSession = async (sessionId: string): Promise<boolean> => {
+  const closeSession = async (sessionId: string, idleOnly = false): Promise<boolean> => {
     const entry = sessions.get(sessionId);
-    if (!entry) return false;
+    if (!entry || (idleOnly && entry.inFlight)) return false;
+    if (entry.inFlight && entry.activeTurn) {
+      entry.closeRequested = true;
+      entry.activeTurn.controller.abort();
+      await entry.activeTurn.done;
+    }
     clearIdleTimer(entry);
     sessions.delete(sessionId);
     if (entry.live) {
@@ -1230,9 +1253,26 @@ export function createAgyDelegationSessionPool(poolOptions: {
   const closeAll = async (): Promise<void> => {
     const ids = [...sessions.keys()];
     await Promise.all(ids.map(id => closeSession(id)));
+    while (pendingIdleReaps.size > 0) {
+      await Promise.all([...pendingIdleReaps.values()]);
+    }
   };
 
-  registerAsyncOptionalShutdownHook("agy-delegation-session-pool", closeAll, killTrackedAgyProcesses);
+  const drainForShutdown = (): Promise<void> => {
+    if (!shutdownDrain) {
+      shutdownDrain = (async () => {
+        shuttingDown = true;
+        const active = [...activeTurns];
+        for (const turn of active) turn.controller.abort();
+        await Promise.all(active.map(turn => turn.done));
+        await closeAll();
+      })();
+    }
+    return shutdownDrain;
+  };
+
+  poolShutdownDrains.add(drainForShutdown);
+  registerAsyncOptionalShutdownHook("agy-delegation-session-pool", drainAgySessionPools, killTrackedAgyProcesses);
 
   const runTurn = async (
     rawRequest: AgySessionTurnRequest,
@@ -1243,6 +1283,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
     const platform = deps.platform ?? process.platform;
     const configDir = options.configDir ?? getConfigDir();
 
+    if (shuttingDown) {
+      return failResult(startedAt, "busy", "agy_pool_shutting_down", "Antigravity task delegation is shutting down.");
+    }
     if (!options.config.enabled) {
       return failResult(
         startedAt,
@@ -1274,7 +1317,8 @@ export function createAgyDelegationSessionPool(poolOptions: {
         "The delegated task exceeded its timeout budget before starting Antigravity.",
       );
     }
-    const effectiveMode = request.mode ?? options.config.executionMode;
+    const retainedMode = rawRequest.sessionId ? sessions.get(rawRequest.sessionId)?.executionMode : undefined;
+    const effectiveMode = request.mode ?? retainedMode ?? options.config.executionMode;
     if (!isExecutionModeAllowed(effectiveMode, options.config.executionMode)) {
       return failResult(
         startedAt,
@@ -1291,6 +1335,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
       platform,
       fs: deps.workspaceFs,
     });
+    if (shuttingDown) {
+      return failResult(startedAt, "busy", "agy_pool_shutting_down", "Antigravity task delegation is shutting down.");
+    }
     if (!ws.ok) {
       return failResult(startedAt, "invalid_request", ws.code, ws.message, { executionMode: effectiveMode });
     }
@@ -1313,10 +1360,10 @@ export function createAgyDelegationSessionPool(poolOptions: {
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
       }
-      if (request.model !== undefined && request.model !== existing.model) {
+      if (request.model !== undefined && request.model !== existing.requestedModel) {
         return failResult(startedAt, "invalid_request", "agy_session_model_mismatch", "The requested model does not match the retained Antigravity session.", { sessionId: existing.delegationSessionId, retryable: false, doNotRetry: true });
       }
-      if (request.reasoningEffort !== undefined && request.reasoningEffort !== existing.reasoningEffort) {
+      if (!isAgyOrchestratorModel(existing.model) && request.reasoningEffort !== undefined && request.reasoningEffort !== existing.reasoningEffort) {
         return failResult(startedAt, "invalid_request", "agy_session_effort_mismatch", "The requested reasoning effort does not match the retained Antigravity session.", { sessionId: existing.delegationSessionId, retryable: false, doNotRetry: true });
       }
       if (existing.inFlight) {
@@ -1328,6 +1375,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
       }
+    }
+
+    const idleReclaimBlocked = !existing?.live && !await reclaimIdleOverlapping(ws.workspacePath, platform);
+    if (existing && sessions.get(existing.delegationSessionId) !== existing) {
+      return failResult(startedAt, "invalid_request", "session_not_found", "The requested Antigravity delegation session is no longer available.", { retryable: false, doNotRetry: true });
+    }
+    if (existing?.inFlight) {
+      return failResult(startedAt, "busy", "session_busy", "Another turn is already running on this Antigravity delegation session.", { sessionId: existing.delegationSessionId, executionMode: effectiveMode });
     }
 
     // Cleanup can also start during async launch or follow-up validation.
@@ -1352,51 +1407,46 @@ export function createAgyDelegationSessionPool(poolOptions: {
           );
         }
       }
+      if (idleReclaimBlocked) return failResult(startedAt, "busy", "workspace_busy", "An overlapping Antigravity session is still active or being cleaned up.", { executionMode: effectiveMode });
     };
     const blocked = cleanupBlock();
     if (blocked) return blocked;
 
-    const admission = guards.checkAdmission(now());
-    if (!admission.allowed) {
-      return failResult(
-        startedAt,
-        admission.status,
-        admission.code,
-        admission.message,
-        {
-          executionMode: effectiveMode,
-          retryable: admission.retryable,
-          doNotRetry: admission.doNotRetry,
-          retryAfterMs: admission.retryAfterMs,
-        },
-      );
-    }
-
     const effectiveModel = existing?.model ?? request.model;
-    if (effectiveModel && guards.isModelExcluded(effectiveModel, now())) {
-      return failResult(
-        startedAt,
-        "invalid_request",
-        "agy_model_temporarily_excluded",
-        `Model "${effectiveModel}" is temporarily excluded after being reported unavailable by Antigravity CLI.`,
-        { executionMode: effectiveMode, model: effectiveModel, retryable: false },
-      );
-    }
+    const checkTurnGuards = () => {
+      const ts = now();
+      const admission = guards.checkAdmission(ts);
+      if (!admission.allowed) {
+        const { status, code, message, retryable, doNotRetry, retryAfterMs } = admission;
+        return { status, code, message, details: { retryable, doNotRetry, retryAfterMs } };
+      }
+      if (effectiveModel && guards.isModelExcluded(effectiveModel, ts)) {
+        return {
+          status: "invalid_request" as const, code: "agy_model_temporarily_excluded",
+          message: `Model "${effectiveModel}" is temporarily excluded after being reported unavailable by Antigravity CLI.`,
+          details: { model: effectiveModel, retryable: false },
+        };
+      }
+    };
+    const refusal = checkTurnGuards();
+    if (refusal) return failResult(startedAt, refusal.status, refusal.code, refusal.message,
+      { executionMode: effectiveMode, ...refusal.details });
 
-    if (activeTurnCount >= POOL_MAX_CONCURRENT_PROMPTS) {
+    const concurrencyLimit = options.config.maxConcurrentTasks ?? POOL_MAX_CONCURRENT_PROMPTS;
+    if (activeTurnCount >= concurrencyLimit) {
       return failResult(
         startedAt,
         "busy",
         "delegation_busy",
-        "Antigravity session pool allows at most 1 concurrent prompt at a time.",
+        `Antigravity session pool allows at most ${concurrencyLimit} concurrent prompts at a time.`,
         { executionMode: effectiveMode },
       );
     }
 
     const retained = existing?.live?.slot;
     const slot = retained ?? (deps.limiter
-      ? deps.limiter.tryAcquire(POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform)
-      : acquireCrossProcessSlot(configDir, POOL_MAX_CONCURRENT_PROMPTS, ws.workspacePath, platform, deps.lockHooks));
+      ? deps.limiter.tryAcquire(concurrencyLimit, ws.workspacePath, platform)
+      : acquireCrossProcessSlot(configDir, concurrencyLimit, ws.workspacePath, platform, deps.lockHooks));
     if (!slot.ok) {
       if (slot.reason === "lock_unavailable") {
         return failResult(
@@ -1411,28 +1461,49 @@ export function createAgyDelegationSessionPool(poolOptions: {
         startedAt,
         "busy",
         slot.reason === "workspace_busy" ? "workspace_busy" : "delegation_busy",
-        "Antigravity task delegation concurrency limit (1) or workspace lock reached.",
+        `Antigravity task delegation concurrency limit (${concurrencyLimit}) or workspace lock reached.`,
         { executionMode: effectiveMode, ...(slot.cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}) },
       );
     }
+    const childLaunchFailure = (sessionId?: string): AgyDelegationTaskResult => {
+      const concurrencyLimited = slot.getLaunchFailureReason?.() === "concurrency_limit";
+      return failResult(startedAt, concurrencyLimited ? "busy" : "unavailable", concurrencyLimited ? "delegation_busy" : "delegation_lock_unavailable", concurrencyLimited ? `Antigravity task delegation concurrency limit (${concurrencyLimit}) reached.` : "Could not persist child-launch state in the shared Antigravity delegation lock.", { executionMode: effectiveMode, ...(sessionId ? { sessionId, sessionReused: reusingSession } : {}) });
+    };
 
     activeTurnCount++;
+    const guardAttemptId = guards.beginAttempt();
+    let promptGuardRefusal: ReturnType<typeof checkTurnGuards>;
+    const turnController = new AbortController();
+    const turnSignal = options.signal
+      ? AbortSignal.any([options.signal, turnController.signal])
+      : turnController.signal;
+    let finishTurn!: () => void;
+    const activeTurn = {
+      controller: turnController,
+      done: new Promise<void>(resolve => { finishTurn = resolve; }),
+      finish: () => finishTurn(),
+    };
+    activeTurns.add(activeTurn);
     const delegationSessionId = existing?.delegationSessionId ?? (rawRequest.sessionId?.trim() || `agy-sess-${randomUUID()}`);
     if (existing) {
       existing.inFlight = true;
+      existing.activeTurn = activeTurn;
       clearIdleTimer(existing);
     }
 
     let spawnedChild: LivePoolChild | undefined;
+    let initialBuffer = "";
+    let activeLive: LivePoolChild | undefined = existing?.live;
     let spawnFailed = false;
     let detachEarlyChild: (() => void) | undefined;
     let earlyChildError: NodeJS.ErrnoException | undefined;
     let releaseSucceeded = true;
     let retainSlot = retained !== undefined;
+    let retentionReserved = false;
     let pinnedWorkspaceHandle: PinnedWorkspaceHandle | undefined;
     let taskResult: AgyDelegationTaskResult;
     try {
-      if (options.signal?.aborted) {
+      if (turnSignal.aborted) {
         return failResult(startedAt, "cancelled", "agy_delegation_cancelled", "The delegated task was cancelled before starting.", {
           sessionId: delegationSessionId,
           sessionReused: reusingSession,
@@ -1485,19 +1556,12 @@ export function createAgyDelegationSessionPool(poolOptions: {
         if (remainingBudget() <= 0) {
           return failResult(startedAt, "timed_out", "agy_delegation_timeout", "The delegated task exceeded its timeout budget before prompting Antigravity.", { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode });
         }
-        if (slot.markChildLaunched && !slot.markChildLaunched()) {
-          return failResult(
-            startedAt,
-            "unavailable",
-            "delegation_lock_unavailable",
-            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to send follow-up prompt.",
-            { sessionId: delegationSessionId, sessionReused: reusingSession, executionMode: effectiveMode },
-          );
-        }
+        if (slot.markChildLaunched && !slot.markChildLaunched(concurrencyLimit)) return childLaunchFailure(delegationSessionId);
         live = existing.live;
+        activeLive = live;
         retainSlot = false;
         existing.live = undefined;
-        live.detachIdle();
+        initialBuffer = live.detachIdle();
         mode = "live_followup";
         acpSessionId = existing.acpSessionId;
         initialState = live.state;
@@ -1524,26 +1588,24 @@ export function createAgyDelegationSessionPool(poolOptions: {
         if (!execInfo) {
           return failResult(startedAt, "unavailable", "agy_binary_unreadable", AGY_INSTALL_HINT, { executionMode: effectiveMode });
         }
-        if (!existing) {
-          const makeTempWorkspace = activeDeps.createTempWorkspace ?? (() => createTurnWorkspace(configDir));
-          const spawnChild: AgyAcpSpawn = (bin, args, spawnOpts) =>
-            (activeDeps.spawn ?? defaultAgyAcpSpawn)(bin, args, spawnOpts);
-          const reapChild = async (child: AgyAcpChild, immediate: boolean): Promise<void> => {
-            if (activeDeps.reap) await activeDeps.reap(child, immediate);
-            else await defaultReap(child, immediate, platform);
-          };
-          const probe = activeDeps.probeVersion
-            ? await activeDeps.probeVersion(execInfo.path, options.signal)
-            : await probeAgyVersion(execInfo.path, bin =>
-              runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, options.signal));
-          if (!probe.ok) {
-            const detail = probe.reason === "too_old"
-              ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or newer is required; found ${probe.version}.`
-              : "The Antigravity CLI version could not be verified.";
-            return failResult(startedAt, "unavailable", "agy_version_unsupported", detail, { executionMode: effectiveMode });
-          }
-          cliVersion = probe.version;
+        const makeTempWorkspace = activeDeps.createTempWorkspace ?? (() => createTurnWorkspace(configDir));
+        const spawnChild: AgyAcpSpawn = (bin, args, spawnOpts) =>
+          (activeDeps.spawn ?? defaultAgyAcpSpawn)(bin, args, spawnOpts);
+        const reapChild = async (child: AgyAcpChild, immediate: boolean): Promise<void> => {
+          if (activeDeps.reap) await activeDeps.reap(child, immediate);
+          else await defaultReap(child, immediate, platform);
+        };
+        const probe = activeDeps.probeVersion
+          ? await activeDeps.probeVersion(execInfo.path, turnSignal)
+          : await probeAgyVersion(execInfo.path, bin =>
+            runDelegationVersionProbe(bin, makeTempWorkspace, spawnChild, reapChild, platform, turnSignal));
+        if (!probe.ok) {
+          const detail = probe.reason === "too_old"
+            ? `Antigravity CLI ${AGY_ACP_MIN_VERSION.join(".")} or newer is required; found ${probe.version}.`
+            : "The Antigravity CLI version could not be verified.";
+          return failResult(startedAt, "unavailable", "agy_version_unsupported", detail, { executionMode: effectiveMode });
         }
+        cliVersion = probe.version;
         const tempWorkspace = await (activeDeps.createTempWorkspace ?? (() => createTurnWorkspace(configDir)))();
         let childEnv: Record<string, string>;
         try {
@@ -1593,13 +1655,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
           pinnedWorkspaceHandle = undefined;
           await tempWorkspace.remove().catch(() => { /* best effort */ });
           if (launchBlock) return launchBlock;
-          return failResult(
-            startedAt,
-            "unavailable",
-            "delegation_lock_unavailable",
-            "Could not persist child-launch state in the shared Antigravity delegation lock; refusing to spawn child process.",
-            { executionMode: effectiveMode },
-          );
+          return childLaunchFailure();
         }
         const child = (activeDeps.spawn ?? defaultAgyAcpSpawn)(execInfo.path, [...AGY_DELEGATION_ARGS], {
           cwd: ws.workspacePath,
@@ -1617,12 +1673,13 @@ export function createAgyDelegationSessionPool(poolOptions: {
           tempWorkspace,
           state: [],
           nextId: 1,
-          detachIdle: () => {},
+          detachIdle: () => "",
           untrack,
           retainTempOnClose: false,
           stdinWriteFailed: false,
         };
         spawnedChild = live;
+        activeLive = live;
         // A write callback may settle the turn before the stream emits its error.
         // Keep a listener across turn/idle transitions and through child cleanup.
         const owned = live;
@@ -1649,6 +1706,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
         acpSessionId = existing?.acpSessionId;
       }
       spawnedChild = live;
+      activeLive = live;
       if (earlyChildError) throw earlyChildError;
 
       // Follow-up turns send ONLY the concise new instruction — never host history or systemPrompt.append.
@@ -1672,18 +1730,23 @@ export function createAgyDelegationSessionPool(poolOptions: {
         clientVersion,
         timeoutMs: Math.max(1, remainingBudget()),
         suppressFalseRestartNotice: mode === "resume_followup" && Boolean(existing?.reclaimedIdle),
-        signal: options.signal,
+        signal: turnSignal,
         onProgress: options.onProgress,
         onEvent: options.onEvent,
-        beforePrompt: options.beforePrompt,
+        beforePrompt: () => {
+          promptGuardRefusal = checkTurnGuards();
+          if (promptGuardRefusal) throw new Error(promptGuardRefusal.message);
+          options.beforePrompt?.();
+        },
         onSpawnNoProcess: () => { spawnFailed = true; },
+        initialBuffer,
       });
 
       detachEarlyChild?.();
       detachEarlyChild = undefined;
       const outcome = await turn;
       // A refusal before session/prompt leaves the existing conversation untouched.
-      const preserveRejectedFollowup = Boolean(
+      const canPreserveRejectedFollowup = Boolean(
         existing
         && outcome.code === "agy_send_admission_refused"
         && outcome.acpSessionId
@@ -1695,16 +1758,21 @@ export function createAgyDelegationSessionPool(poolOptions: {
         && !live.stdinWriteFailed
         && live.child.stdout
         && !live.child.stdout.destroyed
-        && !live.child.stdout.readableEnded
-        && (!slot.markChildIdle || slot.markChildIdle()),
+        && !live.child.stdout.readableEnded,
       );
-      const keepSession = preserveRejectedFollowup ||
+      const wantsKeepSession = canPreserveRejectedFollowup ||
         (rawRequest.keepSession !== false && outcome.canKeepLive && !live.stdinWriteFailed && Boolean(outcome.acpSessionId));
+      const slotIdle = !wantsKeepSession || !slot.markChildIdle || slot.markChildIdle();
+      const preserveRejectedFollowup = canPreserveRejectedFollowup && slotIdle;
+      let keepSession = wantsKeepSession && slotIdle && !existing?.closeRequested;
       let cleanupUnconfirmed = false;
+      if (keepSession && !existing) {
+        retentionReserved = await evictIfFull();
+        keepSession = retentionReserved;
+      }
       if (keepSession && outcome.acpSessionId) {
         live.state = outcome.state;
         live.nextId = outcome.nextId;
-        if (!existing) await evictIfFull();
         const entry: PoolSessionEntry = existing ?? {
           delegationSessionId,
           acpSessionId: outcome.acpSessionId,
@@ -1713,6 +1781,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
           workspaceName: ws.workspaceName,
           executionMode: effectiveMode,
           model: outcome.selectedModel ?? request.model,
+          requestedModel: request.model,
           ...(isAgyOrchestratorModel(outcome.selectedModel ?? request.model) ? {} : { reasoningEffort: request.reasoningEffort }),
           cliVersion,
           clientVersion,
@@ -1725,21 +1794,29 @@ export function createAgyDelegationSessionPool(poolOptions: {
           hostBinaryPath: options.hostBinaryPath,
         };
         entry.acpSessionId = outcome.acpSessionId;
+        if (existing && !preserveRejectedFollowup) entry.executionMode = effectiveMode;
         entry.model = outcome.selectedModel ?? entry.model;
+        entry.inFlight = true;
+        entry.activeTurn = activeTurn;
         if (slot.markChildIdle) {
           live.slot = slot;
           retainSlot = true;
-          if (!preserveRejectedFollowup) slot.markChildIdle();
         }
         entry.live = live;
-        entry.inFlight = false;
         entry.reclaimedIdle = false;
-        attachIdleDrain(entry, live, (idle, child) => {
-          if (child.stdinWriteFailed) sessions.delete(idle.delegationSessionId);
-          void reapIdleChild(idle, child, true);
-        });
+        if (live.child.exitCode !== null || live.child.signalCode !== null) {
+          entry.live = undefined;
+          entry.reclaimedIdle = true;
+          await reapIdleChild(entry, live, true);
+        } else {
+          attachIdleDrain(entry, live, (idle, child) => {
+            if (child.stdinWriteFailed) sessions.delete(idle.delegationSessionId);
+            void reapIdleChild(idle, child, true);
+          }, outcome.stdoutHandoff.buffer, outcome.stdoutHandoff.detach);
+        }
+        if (existing) sessions.delete(delegationSessionId);
         sessions.set(delegationSessionId, entry);
-        scheduleIdleReclaim(entry);
+        if (retentionReserved) { retentionReservations--; retentionReserved = false; }
       } else {
         if (existing) sessions.delete(delegationSessionId);
         if (!spawnFailed) {
@@ -1780,33 +1857,34 @@ export function createAgyDelegationSessionPool(poolOptions: {
       }
 
       if (outcome.code === "agy_model_not_offered" && (existing?.model ?? request.model)) {
-        guards.excludeModel((existing?.model ?? request.model)!, now());
+        guards.excludeModel((existing?.model ?? request.model)!, now(), undefined, guardAttemptId);
       }
 
       if (outcome.guardError === "auth_401" || outcome.guardError === "forbidden_403") {
-        guards.recordAuthOrForbidden(outcome.guardError, now());
+        guards.recordAuthOrForbidden(outcome.guardError, now(), guardAttemptId);
         retryable = false;
         doNotRetry = true;
       } else if (outcome.kind === "quota_exhausted") {
-        guards.recordRateLimit(now(), outcome.resetAtMs);
-        retryable = true;
+        guards.recordRateLimit(now(), outcome.resetAtMs, guardAttemptId);
+        retryable = !permissionRefused;
+        if (permissionRefused) doNotRetry = true;
       } else if (permissionRefused) {
         retryable = false;
         doNotRetry = true;
         finalMessage = `${finalMessage} Do not automatically retry this task; human operator authorization (executionMode) is required.`;
       } else if (status === "completed" && outcome.code !== "agy_send_admission_refused") {
-        guards.recordSuccess();
+        guards.recordSuccess(guardAttemptId);
       } else if (
         (status === "failed" || status === "unavailable" || status === "timed_out")
         && outcome.code !== "agy_model_not_offered"
         && outcome.code !== "agy_send_admission_refused"
       ) {
-        guards.recordFailure(now());
+        guards.recordFailure(now(), guardAttemptId);
       }
 
       taskResult = {
-        status,
-        summary: outcome.outputText || finalMessage,
+        status: promptGuardRefusal?.status ?? status,
+        summary: outcome.outputText || promptGuardRefusal?.message || finalMessage,
         ...(keepSession ? { sessionId: delegationSessionId } : {}),
         sessionReused: reusingSession,
         changedFiles: gitDiff.changedFiles,
@@ -1831,12 +1909,14 @@ export function createAgyDelegationSessionPool(poolOptions: {
         },
         agentReported: extractAgentReport(outcome.outputText),
         diagnostics: {
-          code: resultCode,
-          message: finalMessage,
+          code: promptGuardRefusal?.code ?? resultCode,
+          message: promptGuardRefusal?.message ?? finalMessage,
           outputTruncated: outcome.outputTruncated,
           ...(cleanupUnconfirmed ? { cleanupUnconfirmed: true } : {}),
-          ...(retryable !== undefined ? { retryable } : {}),
-          ...(doNotRetry !== undefined ? { doNotRetry } : {}),
+          ...(promptGuardRefusal?.details ?? {
+            ...(retryable !== undefined ? { retryable } : {}),
+            ...(doNotRetry !== undefined ? { doNotRetry } : {}),
+          }),
           executionMode: effectiveMode,
           ...(outcome.selectedModel ? { model: outcome.selectedModel } : {}),
           cliVersion,
@@ -1847,19 +1927,21 @@ export function createAgyDelegationSessionPool(poolOptions: {
     } catch (error) {
       let cleanupUnconfirmed = false;
       if (spawnedChild && spawnFailed) await spawnedChild.tempWorkspace.remove().catch(() => {});
-      if (spawnedChild && !spawnFailed) {
-        const confirmed = await reapLiveChild(spawnedChild, existing?.deps ?? deps, platform, true).catch(() => false);
+      const childToReap = spawnedChild ?? activeLive;
+      if (childToReap && !spawnFailed) {
+        const confirmed = await reapLiveChild(childToReap, existing?.deps ?? deps, platform, true).catch(() => false);
         if (!confirmed) {
           cleanupUnconfirmed = true;
           slot.markCleanupUnconfirmed?.();
           if (deps.limiter) recordUnconfirmedWorkspace(ws.workspacePath, platform);
         }
+        retainSlot = false;
       }
       if (existing) {
         existing.inFlight = false;
         sessions.delete(delegationSessionId);
-      }
-      guards.recordFailure(now());
+      } else if (childToReap && sessions.get(delegationSessionId)?.live === childToReap) { clearIdleTimer(sessions.get(delegationSessionId)!); sessions.delete(delegationSessionId); }
+      guards.recordFailure(now(), guardAttemptId);
       taskResult = failResult(
         startedAt,
         "failed",
@@ -1875,13 +1957,16 @@ export function createAgyDelegationSessionPool(poolOptions: {
       detachEarlyChild?.();
       await pinnedWorkspaceHandle?.close().catch(() => { /* ignore */ });
       activeTurnCount = Math.max(0, activeTurnCount - 1);
-      if (existing && sessions.has(delegationSessionId)) {
-        existing.inFlight = false;
+      const completedEntry = sessions.get(delegationSessionId);
+      if (completedEntry?.activeTurn === activeTurn) {
+        completedEntry.inFlight = false;
+        completedEntry.activeTurn = undefined;
+        if (completedEntry.live) scheduleIdleReclaim(completedEntry);
       }
+      if (retentionReserved) retentionReservations--;
       if (!retainSlot) releaseSucceeded = slot.release();
-      if (existing && sessions.has(delegationSessionId) && existing.live && !existing.idleTimer) {
-        scheduleIdleReclaim(existing);
-      }
+      activeTurns.delete(activeTurn);
+      activeTurn.finish();
     }
     if (!releaseSucceeded && !taskResult.diagnostics.cleanupUnconfirmed) {
       return {

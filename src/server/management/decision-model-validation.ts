@@ -1,6 +1,7 @@
 import { resolveComboId } from "../../combos/identifiers";
 import { comboDependsOnProvider } from "../../combos/types";
 import { previewRouteModel } from "../../router";
+import { selectorCandidateProviders } from "../../config/schema/agy-acp-references";
 import type { OcxComboConfig, OcxConfig, OcxProviderConfig } from "../../types";
 import { parseSyntheticRowId } from "../fast-row";
 
@@ -51,6 +52,14 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
     if (route.provider.adapter === "agy-acp" || route.provider.adapter === "vibe-acp") {
       return `${subject} must not route to an ${route.provider.adapter} provider`;
     }
+    if (route.routeKind !== "explicit-account") {
+      for (const providerName of selectorCandidateProviders(config, selector)) {
+        const adapter = config.providers[providerName]?.adapter;
+        if (adapter === "agy-acp" || adapter === "vibe-acp") {
+          return `${subject} must not route to an ${adapter} provider`;
+        }
+      }
+    }
     if (route.combo && (route.combo.comboId === comboId || config.combos?.[route.combo.comboId]?.strategy === "jev")) {
       return `${subject} must not route to JEV combo "${route.combo.comboId}"`;
     }
@@ -62,7 +71,6 @@ export function decisionModelRouteError(config: OcxConfig, comboId: string | und
 
 /** Adapter edits cannot turn a referenced inference row into a decision-only service. */
 export function decisionModelProviderPatchError(config: OcxConfig, name: string, candidate: OcxProviderConfig): string | null {
-  if (candidate.adapter !== "jev-decision") return null;
   const prospective = { ...config, providers: { ...config.providers, [name]: candidate } };
   for (const [id, combo] of Object.entries(config.combos ?? {})) {
     if (typeof combo.decisionModel !== "string") continue;
@@ -72,10 +80,15 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     const explicit = !!prefix && (prefix === name.toLowerCase() || prefix === config.providers[name]?.alias?.toLowerCase());
     // Unrelated unusable routes remain runtime fail-open cases. A qualified dependency
     // still counts when the old row is disabled and preview cannot resolve it.
-    if (!explicit) {
+    if (!explicit && !selectorCandidateProviders(prospective, selector).has(name)) {
       try { if (previewRouteModel(config, selector).providerName !== name) continue; }
       catch { continue; }
     }
+    if (candidate.adapter === "jev-decision") return `combo "${id}" decisionModel must not route to a jev-decision provider`;
+    if (candidate.adapter === "agy-acp" || candidate.adapter === "vibe-acp") {
+      return `combo "${id}" decisionModel must not route to an ${candidate.adapter} provider`;
+    }
+    if (candidate.disabled) continue;
     const error = decisionModelRouteError(prospective, id, combo.decisionModel);
     if (error) return error;
   }

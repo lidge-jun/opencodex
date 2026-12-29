@@ -22,6 +22,7 @@ import { saveConfigPreservingClaudeCode } from "../config/live-reconcile";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 import { ConfigWritePublishedError } from "../config/persist-unlocked";
+import { agyAcpUnattendedTargetIssues } from "../config/schema/agy-acp-references";
 import type { OcxConfig } from "../types";
 import { isAgentDriven, agentDrivenMarkers } from "./agent-driven";
 
@@ -504,6 +505,10 @@ export async function runAgyTaskCommand(argv: readonly string[], deps: AgyTaskCo
             executionMode: current.executionMode,
             enabled: false,
           };
+          const disabledIssues = agyAcpUnattendedTargetIssues({ ...diag.config, agyDelegation: next });
+          if (disabledIssues.length > 0) {
+            throw new Error("Cannot disable AGY delegation while Antigravity ACP subagent selectors are configured. Remove those selectors first.");
+          }
         } else if (parsed.subcommand === "enable") {
           if (current.invalidBinaryPath && parsed.binaryPath === undefined) {
             throw new Error("Configured agyDelegation.binaryPath is invalid; provide a valid --agy-bin <abs> or clear it explicitly before enabling.");

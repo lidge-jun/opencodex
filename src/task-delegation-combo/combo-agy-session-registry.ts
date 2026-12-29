@@ -38,7 +38,7 @@ const creating = new Set<string>();
 // A fresh prompt reserves publication until its result can supply a session ID.
 export function claimComboAgyLane(
   lane: string, comboId: string, owner: string, followup?: ComboAgyLaneEntry, prior?: ComboAgyLaneEntry,
-): (() => void) | undefined {
+): ((keepTurn?: boolean) => void) | undefined {
   const key = laneMapKey(lane, comboId, owner);
   if (creating.has(key)) return;
   const current = lookupComboAgyLane(lane, comboId, owner);
@@ -46,15 +46,20 @@ export function claimComboAgyLane(
     if (current !== followup || inFlight.has(followup)) return;
     // Order the claim before asynchronous ACP setup. An older native response
     // must not reclaim this session while its next prompt is being admitted.
-    followup.turn = Symbol();
+    const previousTurn = followup.turn;
+    const claimedTurn = Symbol();
+    followup.turn = claimedTurn;
     inFlight.add(followup);
-    return () => {
+    return (keepTurn = false) => {
       inFlight.delete(followup);
       // Start the idle interval when the turn settles, including a pre-send refusal.
-      if (activeLanes.get(key) === followup) followup.updatedAt = Date.now();
+      if (activeLanes.get(key) === followup) {
+        if (!keepTurn && followup.turn === claimedTurn) followup.turn = previousTurn;
+        followup.updatedAt = Date.now();
+      }
     };
   }
-  if (current?.delegationSessionId !== prior?.delegationSessionId) return;
+  if (prior ? current?.delegationSessionId !== prior.delegationSessionId || current.turn !== prior.turn : current !== undefined) return;
   creating.add(key);
   return () => { creating.delete(key); };
 }

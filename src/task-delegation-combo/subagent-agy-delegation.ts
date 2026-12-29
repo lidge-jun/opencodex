@@ -67,6 +67,7 @@ export async function tryExecuteDirectSubagentAgyDelegation(
     || isAutoCompactionTurn({
       headers: req.headers,
       body: parsed._rawBody,
+      autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn,
       inboundTransport: options.inboundTransport,
     })
   ) {

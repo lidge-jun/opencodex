@@ -41,26 +41,11 @@ import type { RequestLogContext } from "../request-log";
 import type { HandleResponsesOptions, ResponsesDispatchers, ConsumedComboFailure } from "./core-options";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import {
-  getCombo,
-  comboRequestHasImageInput,
-  pickComboTargetWithWait,
-  targetKey,
-  concreteComboRequestBody,
-  isComboTargetInCooldown,
-  snapshotComboQuotaCooldowns,
-  comboExclusion,
-  comboUnavailableDiagnostics,
-  comboTargetUnavailableCause,
-  noteComboSuccess,
-  settleComboReprobeSuccess,
-  comboFailureDecision,
-  advanceComboAfterFailure,
-  comboFailureCooldownScope,
-  JEV_PROVIDER_ID,
-  jevDecisionBackendFor,
-  type ComboPick,
-  type JevCandidate,
-  type JevDecision,
+  getCombo, comboRequestHasImageInput, pickComboTargetWithWait, targetKey, concreteComboRequestBody,
+  isComboTargetInCooldown, snapshotComboQuotaCooldowns, comboExclusion, comboUnavailableDiagnostics,
+  comboTargetUnavailableCause, noteComboSuccess, settleComboReprobeSuccess, comboFailureDecision,
+  advanceComboAfterFailure, comboFailureCooldownScope, JEV_PROVIDER_ID, jevDecisionBackendFor,
+  type ComboPick, type JevCandidate, type JevDecision,
 } from "../../combos";
 import { formatErrorResponse } from "../../bridge";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
@@ -96,34 +81,18 @@ import { eligibleJevComboChoices, jevChoiceEfforts, type JevComboChoice } from "
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { isPlainObject } from "../../lib/plain-data";
 import {
-  clientCancelledResponse,
-  comboModelChangeRefused,
-  comboUnavailable,
-  comboUnavailableResponse,
-  comboMeteredConsentRefused,
-  toolLoopQuotaExhaustedResponse,
-  toolLoopTargetUnavailableResponse,
-  targetIncompatibleResponse,
-  unreadableEncryptedAgentTaskResponse,
+  clientCancelledResponse, comboModelChangeRefused, comboUnavailable, comboUnavailableResponse,
+  comboMeteredConsentRefused, toolLoopQuotaExhaustedResponse, toolLoopTargetUnavailableResponse,
+  targetIncompatibleResponse, unreadableEncryptedAgentTaskResponse,
 } from "./core-errors";
 import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
-  adoptComboFailureLog,
-  publishComboChildTerminalLog,
-  buildComboChildHeaders,
-  comboAccountExhaustionCanAdvance,
-  confirmedComboExhaustion,
-  cooledGenericOAuthAccountLabel,
-  cooledPoolAccountLabel,
-  creditRefusedAnthropicAccountLabel,
-  dispatchedComboQuotaBinding,
-  rememberPinnedComboExhaustion,
-  isAnthropicPoolLocalRefusal,
-  createChildPassthroughCallbackGate,
-  consumeComboFailure,
-  isLateAttributionRefusal,
+  adoptComboFailureLog, publishComboChildTerminalLog, buildComboChildHeaders, comboAccountExhaustionCanAdvance,
+  confirmedComboExhaustion, cooledGenericOAuthAccountLabel, cooledPoolAccountLabel, creditRefusedAnthropicAccountLabel,
+  dispatchedComboQuotaBinding, rememberPinnedComboExhaustion, isAnthropicPoolLocalRefusal,
+  createChildPassthroughCallbackGate, consumeComboFailure, isLateAttributionRefusal,
 } from "./core-combo-failure";
 import {
   linkRequestSessionLane,
@@ -167,7 +136,7 @@ import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { createComboKeyScope, createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
-import { comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
+import { AUTO_COMPACTION_MANUAL_REQUIRED_CODE, autoCompactionAbortResponse, comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
 import { retireComboAgyLane, type ComboAgyLaneEntry } from "../../task-delegation-combo/combo-agy-session-registry";
 import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
@@ -348,7 +317,6 @@ export async function executeComboResponses(
   const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
-    if (isAgyProviderTarget(selectionConfig, target.provider)) return false;
     try {
       const selector = `${target.provider}/${target.model}`, { fastRow, effortRow } = parseSyntheticRowId(selector, config);
       const route = fastRow || effortRow
@@ -359,6 +327,7 @@ export async function executeComboResponses(
       const policy = captureRouteStaticPolicy(route.providerName, modelId, route.provider,
         route.staticPolicy.effectiveAlias, inboundWire);
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
+      if (provider.adapter === "agy-acp") return false;
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
       // A compaction turn passes here; the member itself decides once the turn is parsed.
@@ -452,7 +421,11 @@ export async function executeComboResponses(
   const visionRejectedTargets = new Set<string>();
   let omittingImages = capability.unservable === "image";
   const { autoCompactionExcludesAgy, agyEligibleForTurn } = comboAgyCompactionPolicy(selectionConfig,
-    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport });
+    options.compactionRoutingOverride, { headers: req.headers, body, inboundTransport: options.inboundTransport, autoCompactionHttpTurn: options.agyAcpAutoCompactionHttpTurn });
+  if (options.agyAcpAutoCompactionHttpTurn && combo.targets.some(target => !agyEligibleForTurn(target))) {
+    return autoCompactionAbortResponse({ autoCompactionAbort: { status: 503, reason: "unconfigured", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
+      message: "Automatic compaction cannot delegate this translated request to Antigravity. Run /compact manually." } })!;
+  }
   const useImageDegradation = (target: (typeof combo.targets)[number]): boolean =>
     subscriptionAllowed(target) && agyEligibleForTurn(target) && payloadEligible(target) && capabilityCandidate(target) && capability.imageDegradationEligible(target);
   // Recovery can replace unreadable encrypted input, but cannot relax other admission checks.
@@ -466,7 +439,7 @@ export async function executeComboResponses(
   const comboMembers = comboBilledMembers(combo.targets);
   let agyToolHandoffOnly = false;
   const targetEligible = (target: (typeof combo.targets)[number]): boolean =>
-    (!agyToolHandoffOnly || isAgyProviderTarget(selectionConfig, target.provider)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
+    (!agyToolHandoffOnly || isAgyProviderTarget(selectionConfig, resolvedComboDestination(selectionConfig, target).provider)) && payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   const agySendRefusal = (target: (typeof combo.targets)[number], route: RouteResult) => jevFallback.agySendRefusal(target, route, {
     scope: currentAdmissionScope(), keyRemoved: keyRemoved(), clientModelLabel, requestedModel, logCtx,
   });
@@ -567,6 +540,8 @@ export async function executeComboResponses(
   // selectable (#7298). Override routes never record a lane target, so they never pin either.
   // The model that served the lane's last turn is read first, since an unusable pin can forget its lane.
   const overrideRoute = Boolean(options.compactionRoutingOverride || options.mainHardLockFallbackOverride);
+  const jevPin = overrideRoute ? undefined
+    : jevSessionPinScope({ combo, comboId, admission: options.admission, lane: sessionLaneIdFromRequest(req.headers) });
   let replacing: ComboAgyLaneEntry | undefined;
   if (!overrideRoute && !autoCompactionExcludesAgy && toolLoopLane) {
     const activeAgyResponse = await tryComboAgyActiveFollowup({
@@ -574,8 +549,21 @@ export async function executeComboResponses(
       ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, abortSignal: options.abortSignal,
       targetEligible, resolveTarget: target => denial.route(target.provider, target.model), sendRefusal: agySendRefusal,
       sendBudget: comboSendScope, onNewTask: active => { replacing = active; },
+      onPrompt: (target, route) => {
+        const attempts = logCtx.attempts ??= [];
+        const attempt = beginRequestAttempt(attempts.length + 1, route.providerName, route.modelId, "agy-acp");
+        noteAttemptSend(attempt, undefined);
+        attempts.push(attempt);
+        Object.assign(logCtx, { comboId, comboTarget: target, providerAdapter: "agy-acp", resolvedModel: route.modelId,
+          activeAttempt: attempt, activeAttemptStartedAt: Date.now() });
+      },
+      onSuccess: info => { logCtx.usage = info.usage; options.onResponseComplete?.(info.model); },
     });
-    if (activeAgyResponse) return activeAgyResponse;
+    if (activeAgyResponse) {
+      if (!activeAgyResponse.ok && logCtx.activeAttempt?.sendCount) jevPin?.forget();
+      if (options.protocolSource?.inbound === "messages" && activeAgyResponse.ok) options.protocolSource.onChildCommitted?.(logCtx, false);
+      return activeAgyResponse;
+    }
   }
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
@@ -622,10 +610,6 @@ export async function executeComboResponses(
     now: initialNow,
   });
   if (!pick && blockedByConsent && !options.abortSignal?.aborted) return comboMeteredConsentRefused();
-  // Opt-in JEV session pin (#7525); override routes neither read nor write it, like the lane recall.
-  const jevPin = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
-    ? undefined
-    : jevSessionPinScope({ combo, comboId, admission: options.admission, lane: sessionLaneIdFromRequest(req.headers) });
   // A tool-loop continuation never asks JEV again, so under `decide` it keeps the effort the
   // decision set for its turn while the target still offers it. Without this the rest of the
   // turn ran at the caller's effort and only the first request at the decided one.
@@ -1396,16 +1380,31 @@ export async function executeComboResponses(
     });
     let response: Response;
     let sendRefused = false;
-    if (targetRoute.provider.adapter === "agy-acp" || isAgyProviderTarget(selectionConfig, pick.target.provider)) {
+    if (spendProvider.adapter === "agy-acp") {
       const agyOutcome = await executeComboAgyDelegation({
-        req, body, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
+        req, body: childBody, comboId, config: selectionConfig, target: pick.target, targetRoute, responseModel, lane: toolLoopLane,
         ownerPrincipal: replayPrincipal.clientPrincipalId ?? "anonymous", admission: options.admission, effort: jevEffortApplies ? turnEffort?.effort : combo.defaultEffort,
         abortSignal: options.abortSignal, replacing,
         sendRefusal: () => agySendRefusal(pick!.target, targetRoute), dispatchPermit: initialSend?.permit, onPrompt: () => noteAttemptSend(attempt, undefined),
-        onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
+        onSuccess: info => { settleServingSuccess(); if (!overrideRoute) { rememberComboForLane(toolLoopLane, comboId, completedTarget, info.model, writerGeneration, jevEffortApplies ? turnEffort : undefined, combo.quotaOnlyFallback ? comboToolLoopRouteIdentity(targetRoute) : undefined, targetRoute.modelId); jevPin?.complete(targetKey(completedTarget), failedPinEffortDecision ? undefined : initialJevDecision, writerGeneration); } },
       });
-      if (agyOutcome.ok) { attemptRetained = true; finishRequestAttempt(attempt, 200, Date.now() - segmentStartedAt(), agyOutcome.usage); return agyOutcome.response; }
-      if (!agyOutcome.retryable) { attemptRetained = true; finishRequestAttempt(attempt, agyOutcome.status, Date.now() - segmentStartedAt(), childLog.usage); return agyOutcome.response; }
+      if (agyOutcome.ok) {
+        Object.assign(childLog, { provider: targetRoute.providerName, providerAdapter: "agy-acp",
+          model: targetRoute.modelId, resolvedModel: targetRoute.modelId, usage: agyOutcome.usage });
+        Object.assign(logCtx, childLog, { model: responseModel, provider: "combo", comboId, comboTarget: pick.target,
+          activeAttempt: attempt, activeAttemptStartedAt: segmentStartedAt() });
+        if (options.protocolSource?.inbound === "messages") options.protocolSource.onChildCommitted?.(childLog, false);
+        if (!agyOutcome.incomplete) options.onResponseComplete?.(targetRoute.modelId);
+        attemptRetained = true;
+        return agyOutcome.response;
+      }
+      if (!agyOutcome.retryable) {
+        if (attempt.sendCount) jevPin?.forget();
+        finishRequestAttempt(attempt, agyOutcome.status, Date.now() - segmentStartedAt(), childLog.usage);
+        adoptFailedChildLog(childLog);
+        attemptRetained = true;
+        return agyOutcome.response;
+      }
       response = agyOutcome.response;
     } else try {
       const currentTargetProvider = pick.target.provider;
@@ -1744,7 +1743,7 @@ export async function executeComboResponses(
     const toolLoopHopCheck = toolLoopPin && confirmedExhaustion && !failure.nonReplayable && !spentReplacement
       ? checkToolLoopQuotaSwitchToAgy({ config: selectionConfig, combo, body, headers: req.headers, eligible: targetEligible })
       : null;
-    if (toolLoopHopCheck instanceof Response) { adoptFailedChildLog(childLog); return toolLoopHopCheck; }
+    if (toolLoopHopCheck instanceof Response) { if (toolLoopPin && confirmedExhaustion && !failure.nonReplayable && !spentReplacement) rememberPinnedComboExhaustion(pick, targetRoute, failure); adoptFailedChildLog(childLog); return toolLoopHopCheck; }
     agyToolHandoffOnly ||= toolLoopHopCheck === "allow";
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || (toolLoopPin && toolLoopHopCheck !== "allow")))
       ? "stop"

@@ -11,11 +11,11 @@
  */
 import { randomUUID } from "node:crypto";
 import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../types";
-import type { NormalizedComboConfig, NormalizedComboTarget } from "../combos/types";
+import { getCombo, resolveComboId, type NormalizedComboConfig, type NormalizedComboTarget } from "../combos/types";
 import { JEV_PROVIDER_ID, jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
-import { comboDestinationQuotaExhausted, routeConcreteModel, type RouteResult } from "../router";
+import { comboDestinationQuotaExhausted, resolvedComboDestination, routeConcreteModel, type RouteResult } from "../router";
 import {
   isExecutionMode,
   isExecutionModeAllowed,
@@ -27,6 +27,7 @@ import { validateAuthorizedWorkspace } from "../agy-delegation/workspace";
 import { getConfigDir } from "../config/paths";
 import { markProxyError } from "../lib/client-error-body";
 import { markResponseNonReplayable } from "../lib/upstream-retry";
+import { isDeclaredReasoningEffort } from "../reasoning-effort";
 import { isAgyProviderTarget } from "../server/responses/gpt-compaction-routing";
 import { contextPrincipalIdOf, isContextPrincipalCurrent, type DataPlaneAdmission } from "../server/auth-cors";
 import { currentRequestIsLocal } from "../lib/request-peer-scope";
@@ -111,11 +112,17 @@ export function isDecisionModelQuotaExhausted(
   const readSignal = deps.readQuotaSignal
     ?? ((cfg, prov, model, ts, fixedCodexAccountId) => jevQuotaSignalForTarget(cfg, prov, model, ts, undefined, fixedCodexAccountId));
   try {
-    const route = routeConcreteModel(config, trimmed);
-    if (checkExhausted(config, { provider: route.providerName, model: route.modelId }, now)) return true;
-    const signal = readSignal(config, route.providerName, route.modelId, now, route.codexAccountId);
-    if (signal.tier === "nearly_exhausted") return true;
-    if (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
+    const comboId = resolveComboId(config, trimmed);
+    const combo = comboId ? getCombo(config, comboId) : undefined;
+    const routes = combo?.targets.length
+      ? combo.targets.map(target => routeConcreteModel(config, `${target.provider}/${target.model}`))
+      : [routeConcreteModel(config, trimmed)];
+    for (const route of routes) {
+      if (checkExhausted(config, { provider: route.providerName, model: route.modelId }, now)) return true;
+      const signal = readSignal(config, route.providerName, route.modelId, now, route.codexAccountId);
+      if (signal.tier === "nearly_exhausted") return true;
+      if (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
+    }
     return false;
   } catch {
     return false;
@@ -188,7 +195,7 @@ export function comboHasEligibleAgyTarget(
   eligible?: (target: NormalizedComboTarget) => boolean,
 ): boolean {
   return combo.targets.some(target => {
-    if (!isAgyProviderTarget(config, target.provider)) return false;
+    if (!isAgyProviderTarget(config, resolvedComboDestination(config, target).provider)) return false;
     return eligible ? eligible(target) : true;
   });
 }
@@ -263,33 +270,30 @@ export async function authorizeComboAgyWorkspaceAndSession(params: {
     };
   }
 
-  let executionMode: AgyDelegationExecutionMode = resolvedDelegationConfig.executionMode;
-  if (requested.executionMode !== undefined) {
-    if (!isExecutionMode(requested.executionMode)) {
-      return {
-        ok: false,
-        code: "agy_execution_mode_denied",
-        response: errorResponse(
-          403,
-          "permission_error",
-          "agy_execution_mode_denied",
-          `Invalid executionMode "${requested.executionMode}" for Antigravity task delegation.`,
-        ),
-      };
-    }
-    if (!isExecutionModeAllowed(requested.executionMode, resolvedDelegationConfig.executionMode)) {
-      return {
-        ok: false,
-        code: "agy_execution_mode_denied",
-        response: errorResponse(
-          403,
-          "permission_error",
-          "agy_execution_mode_denied",
-          `Requested executionMode "${requested.executionMode}" exceeds the configured ceiling "${resolvedDelegationConfig.executionMode}".`,
-        ),
-      };
-    }
-    executionMode = requested.executionMode;
+  const executionMode = requested.executionMode ?? params.activeSession?.executionMode ?? resolvedDelegationConfig.executionMode;
+  if (!isExecutionMode(executionMode)) {
+    return {
+      ok: false,
+      code: "agy_execution_mode_denied",
+      response: errorResponse(
+        403,
+        "permission_error",
+        "agy_execution_mode_denied",
+        `Invalid executionMode "${executionMode}" for Antigravity task delegation.`,
+      ),
+    };
+  }
+  if (!isExecutionModeAllowed(executionMode, resolvedDelegationConfig.executionMode)) {
+    return {
+      ok: false,
+      code: "agy_execution_mode_denied",
+      response: errorResponse(
+        403,
+        "permission_error",
+        "agy_execution_mode_denied",
+        `Requested executionMode "${executionMode}" exceeds the configured ceiling "${resolvedDelegationConfig.executionMode}".`,
+      ),
+    };
   }
 
   if (params.activeSession) {
@@ -334,23 +338,26 @@ function encodeResponsesPayload(params: {
   text: string;
   usage: OcxUsage | undefined;
   stream: boolean;
+  incomplete?: boolean;
   continuationUnavailable?: boolean;
 }): Response {
   const createdAt = Math.floor(Date.now() / 1000);
   const itemId = agyResponseMessageId(params.id);
   const usageJson = mapUsageToResponsesJson(params.usage);
+  const status = params.incomplete ? "incomplete" : "completed";
   const messageItem = {
     id: itemId,
     type: "message",
     role: "assistant",
-    status: "completed",
+    status,
     content: [{ type: "output_text", text: params.text, annotations: [] }],
   };
   const completedPayload = {
     id: params.id,
     object: "response",
     created_at: createdAt,
-    status: "completed",
+    status,
+    ...(params.incomplete ? { incomplete_details: { reason: "max_output_tokens" } } : {}),
     model: params.model,
     output: [messageItem],
     ...(params.continuationUnavailable ? { metadata: { agy_continuation: "unavailable" } } : {}),
@@ -371,7 +378,7 @@ function encodeResponsesPayload(params: {
     start(controller) {
       controller.enqueue(encoder.encode(sse("response.created", {
         type: "response.created",
-        response: { ...completedPayload, status: "in_progress", output: [] },
+        response: { ...completedPayload, status: "in_progress", incomplete_details: null, output: [] },
       })));
       controller.enqueue(encoder.encode(sse("response.output_item.added", {
         type: "response.output_item.added",
@@ -413,8 +420,8 @@ function encodeResponsesPayload(params: {
         output_index: 0,
         item: messageItem,
       })));
-      controller.enqueue(encoder.encode(sse("response.completed", {
-        type: "response.completed",
+      controller.enqueue(encoder.encode(sse(`response.${status}`, {
+        type: `response.${status}`,
         response: completedPayload,
       })));
       controller.close();
@@ -434,11 +441,14 @@ function encodeResponsesPayload(params: {
 function mapDelegationFailure(
   result: AgyDelegationTaskResult,
   aborted: boolean,
+  promptAdmitted: boolean,
 ): { status: number; retryable: boolean; response: Response; errorCode: string } {
   const code = result.diagnostics.code || "agy_delegation_failed";
   const message = result.diagnostics.message || result.summary || "Antigravity task delegation failed.";
-  const doNotRetry = result.diagnostics.doNotRetry === true || result.status === "partial"
-    || result.completion.partialExecution || result.observed.toolCallsObserved > 0 || result.changedFiles.length > 0;
+  // Built-in tools can have external effects before the first notification reaches the host.
+  const doNotRetry = promptAdmitted || result.diagnostics.doNotRetry === true || result.status === "partial"
+    || result.diagnostics.cleanupUnconfirmed === true || result.completion.partialExecution
+    || result.observed.toolCallsObserved > 0 || result.changedFiles.length > 0;
 
   if (aborted || result.status === "cancelled" || code === "agy_acp_cancelled" || code === "cancelled") {
     return {
@@ -453,10 +463,11 @@ function mapDelegationFailure(
     || result.status === "permission_refused"
     || code === "agy_auth_circuit_open"
     || code === "agy_acp_auth_required"
+    || code === "agy_access_forbidden"
     || code === "permission_refused"
     || code === "agy_permission_refused"
   ) {
-    const status = result.status === "permission_refused" || code.includes("permission") ? 403 : 401;
+    const status = result.status === "permission_refused" || code === "agy_access_forbidden" || code.includes("permission") ? 403 : 401;
     return {
       status,
       retryable: false,
@@ -480,6 +491,17 @@ function mapDelegationFailure(
   }
   if (code === "invalid_task_request") {
     return { status: 400, retryable: false, errorCode: code, response: errorResponse(400, "invalid_request_error", code, message) };
+  }
+  if (result.status === "busy") {
+    const retryable = !doNotRetry && result.diagnostics.retryable !== false;
+    return { status: 503, retryable, errorCode: code, response: errorResponse(503, "server_error", code, message, !retryable) };
+  }
+  if (result.status === "partial") {
+    const detail = [message, "Partial execution. Do not replay the task.", result.summary,
+      result.changedFiles.length ? `Workspace changes: ${result.changedFiles.join(", ")}` : ""].filter(Boolean).join("\n");
+    const denied = result.completion.permissionRefused;
+    const status = denied ? 403 : 502;
+    return { status, retryable: false, errorCode: code, response: errorResponse(status, denied ? "permission_error" : "upstream_error", code, detail) };
   }
   if (result.status === "timed_out" || code === "timeout" || code === "agy_acp_timeout") {
     return {
@@ -523,7 +545,7 @@ export interface ExecuteComboAgyDelegationParams {
 }
 
 export type ComboAgyDelegationOutcome =
-  | { ok: true; response: Response; responseId: string; sessionId?: string; usage?: OcxUsage; boundaryKind: ComboAgySwitchBoundaryKind }
+  | { ok: true; incomplete?: boolean; response: Response; responseId: string; sessionId?: string; usage?: OcxUsage; boundaryKind: ComboAgySwitchBoundaryKind }
   | { ok: false; retryable: boolean; status: number; errorCode: string; response: Response };
 
 /**
@@ -591,7 +613,7 @@ export async function executeComboAgyDelegation(
     const code = admission.code;
     return {
       ok: false,
-      retryable: false,
+      retryable: admission.retryable,
       status,
       errorCode: code,
       response: errorResponse(
@@ -601,6 +623,7 @@ export async function executeComboAgyDelegation(
         admission.message || (isAuth
           ? "Antigravity delegation circuit breaker is open after a 401/403 response."
           : "Antigravity delegation is cooling down after rate-limiting or repeated failures."),
+        !admission.retryable,
       ),
     };
   }
@@ -626,9 +649,13 @@ export async function executeComboAgyDelegation(
 
   const handoff = buildStructuredAgyHandoffPrompt(params.body, boundary.kind);
   const selectedModel = params.targetRoute.modelId;
+  const bodyEffort = asRecord(asRecord(params.body)?.reasoning)?.effort;
+  const normalizedEffort = typeof bodyEffort === "string" && isDeclaredReasoningEffort(bodyEffort)
+    ? bodyEffort as OcxComboDefaultEffort
+    : params.effort;
   const reasoningEffort = isAgyOrchestratorModel(selectedModel)
     ? undefined
-    : mapEffortToAgy(params.effort);
+    : mapEffortToAgy(normalizedEffort);
 
   const taskPrompt = handoff.contextSummary
     ? `${handoff.contextSummary}\n\n${handoff.task}`
@@ -643,10 +670,12 @@ export async function executeComboAgyDelegation(
   const permit = params.dispatchPermit ?? (reserved?.allowed ? reserved.permit : undefined);
   const conflict = () => errorResponse(409, "invalid_request_error", "agy_lane_conflict",
     "The Antigravity session has changed or another prompt is pending. No task was sent.");
-  let releaseLane: (() => void) | undefined;
+  let promptAdmitted = false;
+  let releaseLane: ((keepTurn?: boolean) => void) | undefined;
   const run = async () => {
     const prior = params.replacing;
-    if (prior && lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal)?.delegationSessionId === prior.delegationSessionId) {
+    const current = lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    if (prior && current?.delegationSessionId === prior.delegationSessionId && current.turn === prior.turn) {
       // Release the idle workspace slot, but keep the resumable session and binding
       // until the new prompt passes the final destination and budget checks.
       await pool.reclaimIdle(prior.delegationSessionId);
@@ -656,7 +685,7 @@ export async function executeComboAgyDelegation(
       workspace: auth.workspacePath,
       mode: auth.executionMode,
       model: selectedModel,
-      ...(reasoningEffort ? { reasoningEffort } : {}),
+      ...(!reusingSession && reasoningEffort ? { reasoningEffort } : {}),
       ...(reusingSession ? { sessionId: params.activeSession!.delegationSessionId } : {}),
       keepSession: true,
     }, {
@@ -681,6 +710,7 @@ export async function executeComboAgyDelegation(
             "Cannot persist Antigravity compaction history. No task was sent.");
         }
         if (promptRefusal) throw new Error("Antigravity prompt admission refused");
+        promptAdmitted = true;
         if (prior) {
           forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
         }
@@ -700,14 +730,27 @@ export async function executeComboAgyDelegation(
     result = permit?.execute ? await permit.execute(run) : await run();
     current = lookupComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
   } finally {
-    releaseLane?.();
+    releaseLane?.(promptAdmitted);
     permit?.release();
   }
   if (promptRefusal) return { ok: false, retryable: false, status: promptRefusal.status, errorCode: "agy_prompt_admission_refused", response: promptRefusal };
   if (result.diagnostics.code === "agy_send_admission_refused") return { ok: false, retryable: false, status: 403, errorCode: result.diagnostics.code, response: errorResponse(403, "permission_error", result.diagnostics.code, "Antigravity prompt admission was refused.") };
 
   if (result.status !== "completed") {
-    const mapped = mapDelegationFailure(result, params.abortSignal?.aborted === true);
+    if (reusingSession && promptAdmitted && current && current === params.activeSession && !pool.hasSession(current.delegationSessionId)) {
+      forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+    }
+    if (result.status === "partial" && result.completion.stopReason === "max_tokens"
+      && !result.completion.permissionRefused && !result.diagnostics.cleanupUnconfirmed && !params.abortSignal?.aborted) {
+      const responseId = `resp_agy_${randomUUID()}`;
+      const response = encodeResponsesPayload({
+        id: responseId, model: params.responseModel, text: result.summary, usage: result.usage,
+        stream: asRecord(params.body)?.stream === true, incomplete: true,
+      });
+      markResponseNonReplayable(response);
+      return { ok: true, incomplete: true, response, responseId, usage: result.usage, boundaryKind: boundary.kind };
+    }
+    const mapped = mapDelegationFailure(result, params.abortSignal?.aborted === true, promptAdmitted);
     return {
       ok: false,
       retryable: mapped.retryable,
@@ -721,7 +764,7 @@ export async function executeComboAgyDelegation(
   const stream = asRecord(params.body)?.stream === true;
   // A completed writer must never be retried just because its continuation was superseded.
   const canPublish = reusingSession ? current === params.activeSession : !current;
-  const sessionId = canPublish ? result.sessionId : undefined;
+  const sessionId = params.lane && canPublish ? result.sessionId : undefined;
   const continuationUnavailable = Boolean(params.lane && !sessionId);
   if (params.lane && sessionId) {
     rememberComboAgyLane({
@@ -736,8 +779,10 @@ export async function executeComboAgyDelegation(
       lastResponseId: responseId,
       turn: params.activeSession?.turn,
     });
+  } else if (result.sessionId) {
+    await pool.closeSession(result.sessionId);
   }
-  params.onSuccess?.({ model: selectedModel, usage: result.usage, responseId, sessionId });
+  params.onSuccess?.({ model: selectedModel, usage: result.usage, responseId, sessionId: params.lane ? sessionId : undefined });
   const notice = continuationUnavailable
     ? "\n\nThis task completed, but its Antigravity session cannot be continued. Do not repeat completed work."
     : "";
@@ -768,6 +813,7 @@ export async function tryComboAgyActiveFollowup(params: {
   abortSignal?: AbortSignal;
   targetEligible?: (target: NormalizedComboTarget) => boolean;
   onNewTask?: (active: ComboAgyLaneEntry) => void;
+  onPrompt?: (target: NormalizedComboTarget, route: Pick<RouteResult, "providerName" | "modelId">) => void;
   resolveTarget?: (target: NormalizedComboTarget) => RouteResult | null;
   sendRefusal?: (target: NormalizedComboTarget, route: RouteResult) => Response | undefined;
   sendBudget?: RequestExecutionBudget;
@@ -785,7 +831,7 @@ export async function tryComboAgyActiveFollowup(params: {
       409,
       "invalid_request_error",
       "stale_response_continuation",
-      "This Antigravity continuation does not reference the latest response. Start a new task to continue safely.",
+      "This Antigravity continuation does not reference the latest response. Send a new task without stale history or set metadata.task_boundary to new.",
     );
   }
   if (continuation !== "same_task_followup") {
@@ -795,21 +841,33 @@ export async function tryComboAgyActiveFollowup(params: {
   const member = params.combo.targets.find(
     target => target.provider === active.provider && target.model === active.model,
   );
-  if (!member) {
-    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
+  const unavailableSession = async (): Promise<Response | null> => {
+    const alternateAgyAvailable = params.combo.targets.some(target => {
+      if (target.provider === active.provider && target.model === active.model) return false;
+      if (!isAgyProviderTarget(params.config, resolvedComboDestination(params.config, target).provider) || params.targetEligible?.(target) === false) return false;
+      if (!params.resolveTarget) return true;
+      const alternateRoute = params.resolveTarget(target);
+      return Boolean(alternateRoute && (alternateRoute.staticPolicy?.model.adapter ?? alternateRoute.provider.adapter) === "agy-acp");
+    });
+    forgetComboAgyLane(params.lane!, params.comboId, params.ownerPrincipal);
     await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
-    return null;
+    if (!alternateAgyAvailable) return null;
+    return errorResponse(
+      409,
+      "invalid_request_error",
+      "session_not_found",
+      "The active Antigravity delegation session is no longer available; start a new task to re-select a target.",
+    );
+  };
+  if (!member) {
+    return unavailableSession();
   }
   if (params.targetEligible && !params.targetEligible(member)) {
-    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
-    await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
-    return null;
+    return unavailableSession();
   }
   const route = params.resolveTarget?.(member);
-  if (params.resolveTarget && (!route || route.provider.adapter !== "agy-acp")) {
-    forgetComboAgyLane(params.lane, params.comboId, params.ownerPrincipal);
-    await (params.pool ?? getComboAgySessionPool()).reclaimIdle(active.delegationSessionId);
-    return null;
+  if (params.resolveTarget && (!route || (route.staticPolicy?.model.adapter ?? route.provider.adapter) !== "agy-acp")) {
+    return unavailableSession();
   }
   const outcome = await executeComboAgyDelegation({
     req: params.req,
@@ -828,6 +886,7 @@ export async function tryComboAgyActiveFollowup(params: {
     configDir: params.configDir,
     platform: params.platform,
     onSuccess: params.onSuccess,
+    onPrompt: () => params.onPrompt?.(member, route ?? { providerName: active.provider, modelId: active.model }),
     sendRefusal: route ? () => params.sendRefusal?.(member, route) : undefined,
     sendBudget: params.sendBudget,
   });

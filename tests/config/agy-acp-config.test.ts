@@ -146,8 +146,11 @@ describe("antigravity-acp configuration", () => {
         expect(loaded.providers["antigravity-acp"]?.adapter).toBe("agy-acp");
         expect(loaded.memoryModels).toEqual({ consolidation: raw.memoryModels!.consolidation });
         expect(loaded.shadowCallIntercept?.enabled).toBe(false);
-        expect(loaded.subagentModelFallback).toEqual(["gemini-3.8-flash", "google/gemini-3.8-flash"]);
-        expect(loaded.subagentModelFallbackByModel).toEqual(raw.subagentModelFallbackByModel);
+        expect(loaded.subagentModelFallback).toEqual(["google/gemini-3.8-flash"]);
+        expect(loaded.subagentModelFallbackByModel).toEqual({
+          "model-one": ["google/gemini-3.8-flash"],
+          "model-two": ["google/gemini-4-argon"],
+        });
       }
       expect(diagnostics.source).toBe("file");
       expect(diagnostics.error).toBeNull();
@@ -172,7 +175,7 @@ describe("antigravity-acp configuration", () => {
     const providers = { "antigravity-acp": { ...acp, alias: "agy", aliasTemplate: "{providerAlias}-{modelBasename}" } };
     const model = "AGY-GEMINI-3.8-FLASH";
     expect(messages(validateConfigCandidate(config({ memoryModels: { extract: { model } } }, providers)))).toContain("cannot run Codex memory");
-    expect(validateConfigCandidate(config({ subagentModelFallback: [model] }, providers)).ok).toBe(true);
+    expect(validateConfigCandidate(config({ subagentModelFallback: [model], agyDelegation: { enabled: true } }, providers)).ok).toBe(true);
     expect(messages(validateConfigCandidate(config({ combos: { judge: {
       strategy: "jev", decisionModel: model, targets: [{ provider: "google", model: "gemini-3.8-flash" }],
     } } }, providers)))).toContain("cannot decide for a combo");
@@ -184,7 +187,7 @@ describe("antigravity-acp configuration", () => {
     const codexHome = installIsolatedCodexHome("ocx-agy-acp-openai-codex-");
     process.env.OPENCODEX_HOME = home;
     try {
-      const raw = config({ defaultProvider: "antigravity-acp", subagentModelFallback: ["gpt-6-sol"] }, {
+      const raw = config({ defaultProvider: "antigravity-acp", subagentModelFallback: ["gpt-6-sol"], agyDelegation: { enabled: true } }, {
         openai: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", disabled: false },
       });
       expect(validateConfigCandidate(raw).ok).toBe(true);
@@ -292,7 +295,8 @@ describe("antigravity-acp configuration", () => {
       [{ subagentModelFallback: ["combo/via-acp"], combos: { "via-acp": { targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }] } } }, {}],
     ];
     for (const [extra, providers] of cases) {
-      expect(validateConfigCandidate(config(extra, providers)).ok).toBe(true);
+      expect(messages(validateConfigCandidate(config(extra, providers)))).toContain("cannot be a subagent fallback");
+      expect(validateConfigCandidate(config({ ...extra, agyDelegation: { enabled: true } }, providers)).ok).toBe(true);
     }
     // Unattended memory stays refused for a bare id both providers list.
     expect(agyAcpConfigIssues(config({ memoryModels: { extract: { model: "gemini-3.8-flash" } } }) as never)).toHaveLength(1);
