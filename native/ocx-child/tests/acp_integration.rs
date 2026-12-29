@@ -8,9 +8,15 @@
 
 mod common;
 
-use std::io::{BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::{BufReader, Write};
+#[cfg(unix)]
+use std::net::TcpStream;
+use std::net::{SocketAddr, TcpListener};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -20,15 +26,19 @@ use ocx_acp::usage_types::{
     ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };
+#[cfg(unix)]
 use ocx_child::acp_fallback::{
-    ACP_FALLBACK_ACCOUNT_HEADER, ACP_FALLBACK_HEADER, AcpFallbackAccount, AcpFallbackConfig,
-    AcpFallbackRouter, EligibilityError, FallbackDecision, FallbackDeclineReason,
-    eligible_antigravity_model, parse_fallback_request, write_fallback_http_response,
+    ACP_FALLBACK_ACCOUNT_HEADER, ACP_FALLBACK_HEADER, write_fallback_http_response,
+};
+use ocx_child::acp_fallback::{
+    AcpFallbackAccount, AcpFallbackConfig, AcpFallbackRouter, EligibilityError, FallbackDecision,
+    FallbackDeclineReason, eligible_antigravity_model, parse_fallback_request,
 };
 use ocx_child::acp_quota::{
-    ACP_QUOTA_ADVERT_SCHEMA, AcpQuotaAdvertPayload, AcpQuotaCollector, AcpQuotaConfig,
-    clear_active_quota, publish_active_quota,
+    ACP_QUOTA_ADVERT_SCHEMA, AcpQuotaAdvertPayload, clear_active_quota, publish_active_quota,
 };
+#[cfg(unix)]
+use ocx_child::acp_quota::{AcpQuotaCollector, AcpQuotaConfig};
 use ocx_child::http_wire::{HttpRequestHead, read_request_head};
 use ocx_child::link_ws_advert::{
     LINK_RELAY_ACP_QUOTA_HEADER, LINK_RELAY_ACP_QUOTA_PROOF_HEADER, MAX_ACP_QUOTA_ADVERT_BYTES,
@@ -38,7 +48,9 @@ use ocx_child::link_ws_advert::{
 use ocx_child::platform::SecretBytes;
 use ocx_child::relay::{RelayCredentials, open_authenticated_upstream};
 use ocx_child::relay_auth::{compute_relay_proof, token_fingerprint_hex};
-use serde_json::{Value, json};
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 
 const TEST_TOKEN: &str = "ocx_data_0123456789abcdef0123456789abcdef01234567";
 const TEST_KEY_ID: &str = "key_test_acp";

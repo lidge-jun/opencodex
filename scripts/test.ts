@@ -463,9 +463,13 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Keep its real listener lifecycle in a fresh process on every platform.
   "codex-integration/active-registry-admission.test.ts",
   "update/update-stop-first.test.ts",
-  // The npm, pnpm and Bun downgrade matrix took 63 s alone on hosted Linux. With
-  // its neighbours it exceeded 120 s (run 52207131927). Keep the same deadline.
+  // On hosted Linux the combined matrix used 119.6 s of a 120 s batch (job 162248200982).
+  // Preserve each installer's full matrix, but isolate it from the other installers
+  // and the registered-service cases. Do not raise the hosted batch deadline.
   "update/update-plain-downgrade.test.ts",
+  "update/update-plain-downgrade-npm.test.ts",
+  "update/update-plain-downgrade-pnpm.test.ts",
+  "update/update-plain-downgrade-bun.test.ts",
   // Relays a 50 MiB WebSocket frame end to end against a 15s deadline, so its result is a
   // measurement of the whole process, not of the relay. On a healthy 3-CPU macOS runner the
   // echo leg alone spends 7.4s of that budget; whichever half of `--shard=N/2` it lands in
@@ -579,7 +583,8 @@ export function resolveBunTestPlan(
       args: resolveBunTestArgs(["--parallel=1", ...serialRequested, `./tests/${file}`]),
       // The downgrade cases allow four minutes each. Keep their former local suite budget
       // without extending the separate hosted batch deadline.
-      timeoutMs: file === "update/update-plain-downgrade.test.ts" ? DEFAULT_MAIN_TIMEOUT_MS : serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
+      timeoutMs: file.startsWith("update/update-plain-downgrade")
+        ? DEFAULT_MAIN_TIMEOUT_MS : serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
     })),
   ];
 }

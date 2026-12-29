@@ -95,17 +95,17 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [374, 578], fsyncSync: [72, 96, 107],
-      lstatSync: [41, 54, 58, 188, 371], mkdirSync: [375, 403], openSync: [71, 91, 106],
-      readFileSync: [172, 173, 248, 257, 487, 488, 489], readdirSync: [157, 256, 295],
-      renameSync: [100, 109], rmSync: [275, 277, 278, 380, 452], rmdirSync: [305], statSync: [216],
-      writeFileSync: [94, 107], spawnSync: [195, 202, 209],
+      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [384, 588], fsyncSync: [72, 96, 107],
+      lstatSync: [41, 54, 58, 189, 381], mkdirSync: [385, 413], openSync: [71, 91, 106],
+      readFileSync: [172, 173, 258, 267, 497, 498, 499], readdirSync: [157, 266, 305],
+      renameSync: [100, 109], rmSync: [285, 287, 288, 390, 462], rmdirSync: [315], statSync: [226],
+      writeFileSync: [94, 107], spawnSync: [205, 212, 219],
     },
     "src/update/state-restore.mjs": {
-      chmodSync: [164], closeSync: [102, 167], existsSync: [531], fsyncSync: [100, 166],
-      lstatSync: [80, 84, 121, 178, 1171], readdirSync: [1172, 1187], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
-      renameSync: [168], statSync: [149], unlinkSync: [1121], writeFileSync: [165],
-      spawnSync: [128, 135, 142],
+      chmodSync: [174], closeSync: [102, 177], existsSync: [541], fsyncSync: [100, 176],
+      lstatSync: [80, 84, 122, 188, 1181], readdirSync: [1182, 1197], mkdirSync: [168], openSync: [100, 171], readFileSync: [194],
+      renameSync: [178], statSync: [159], unlinkSync: [1131], writeFileSync: [175],
+      spawnSync: [138, 145, 152],
     },
   }[file]?.[name] ?? [];
   if (!allowedLines.includes(line)) return false;
@@ -121,8 +121,8 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
       renameSync: new Set(["renameSync(temp, path)"]),
       spawnSync: new Set([
         "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
       ]),
       writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
     },
@@ -135,8 +135,8 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
       writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
       spawnSync: new Set([
         "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
       ]),
     },
   }[file]?.[name];
