@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import {
-  applyClaudeInterceptSettings, buildClaudeInterceptEnv, captureClaudeInterceptSettingsRollback,
+  applyClaudeInterceptSettings, buildClaudeInterceptEnv, captureClaudeInterceptSettingsRollback, migrateClaudeInterceptSettings,
   removeClaudeInterceptSettings, setClaudeSettingsPersistForTests,
 } from "../../src/claude/intercept/settings";
 import { removeDesktopFirstPartySettled } from "../../src/claude/desktop-first-party";
@@ -176,6 +176,85 @@ test("a step that fails after settings.json was replaced does not lose or bring 
   expect(read()).toEqual({ model: "opus", env: { NO_PROXY: "corp.example" } });
   expectNoLeftovers();
   expect(existsSync(receipt())).toBe(false);
+});
+
+/** Claude Code saves settings.json after a change of ours was prepared, "times" times. */
+function whileClaudeSaves(times: number, run: () => void): void {
+  let saves = 0;
+  const restorePersist = setClaudeSettingsPersistForTests((path, content, hooks) => {
+    if (saves < times) writeFileSync(settings, JSON.stringify({ ...read(), permissions: { allow: [`Saved ${++saves}`] } }));
+    atomicWriteFile(path, content, undefined, hooks);
+  });
+  try { run(); } finally { restorePersist(); }
+  expect(saves).toBe(times);
+}
+
+test("what Claude Code saves while a change is prepared stays, and the change is made on top of it", () => {
+  const saved = { permissions: { allow: ["Saved 1"] } };
+  write({ NO_PROXY: "corp.example" });
+  whileClaudeSaves(1, () => expect(apply()).toMatchObject({ ok: true, changed: true }));
+  expect(read()).toEqual({ model: "opus", env: { ...target(), NO_PROXY: `corp.example,${LOOPBACK}` }, ...saved });
+  const rollback = captureClaudeInterceptSettingsRollback(target(10300), dir);
+  expect(apply(10300)).toMatchObject({ ok: true, changed: true });
+  writeFileSync(settings, JSON.stringify({ ...read(), permissions: undefined }));
+  whileClaudeSaves(1, () => expect(rollback()).toBe(true));
+  expect(read()).toEqual({ model: "opus", env: { ...target(), NO_PROXY: `corp.example,${LOOPBACK}` }, ...saved });
+  writeFileSync(settings, JSON.stringify({ ...read(), permissions: undefined }));
+  whileClaudeSaves(1, () => expect(remove()).toMatchObject({ ok: true, changed: true }));
+  expect(read()).toEqual({ model: "opus", env: { NO_PROXY: "corp.example" }, ...saved });
+  expectNoLeftovers();
+});
+
+/** The values of a change, during whose preparation "save" runs once: they are read after settings.json is. */
+function valuesDuringWhich(save: () => void, port?: number): ReturnType<typeof target> {
+  const values = target(port);
+  let saved = false;
+  return { ...values, get HTTPS_PROXY() { if (!saved) { saved = true; save(); } return values.HTTPS_PROXY; } };
+}
+
+test("a change starts over from what was saved right after it had read the file", () => {
+  const corporate = { HTTPS_PROXY: "http://corp.example:8080" };
+  const refused = { ok: false, reason: "foreign_env" };
+  write({ NO_PROXY: "corp.example" });
+  expect(applyClaudeInterceptSettings(valuesDuringWhich(() => write(corporate)), dir)).toMatchObject(refused);
+  expect(read().env).toEqual(corporate);
+  write({ ...target() });
+  expect(applyClaudeInterceptSettings(valuesDuringWhich(() => write(corporate), 10300), dir)).toMatchObject(refused);
+  expect(read().env).toEqual(corporate);
+  // The repair at the start of the proxy does not connect Claude Code again.
+  write({ ...target() });
+  expect(migrateClaudeInterceptSettings(valuesDuringWhich(() => write({}), 10300), dir)).toMatchObject({ ok: true, changed: false });
+  expect(read().env).toEqual({});
+  expectNoLeftovers();
+});
+
+test("a change that could not be settled is not replaced by the next try", () => {
+  const record = join(dir, "opencodex-settings-change.json"), newer = JSON.stringify({ version: 2 });
+  write({});
+  const restorePersist = setClaudeSettingsPersistForTests((path, content, hooks) => {
+    writeFileSync(settings, JSON.stringify({ model: "sonnet" }));
+    atomicWriteFile(path, content, undefined, { ...hooks, validateBeforeRename: destination => {
+      writeFileSync(record, newer);
+      hooks.validateBeforeRename!(destination);
+    } });
+  });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try { expect(apply()).toMatchObject({ ok: false, reason: "unreadable" }); } finally { restorePersist(); warn.mockRestore(); }
+  expect(readFileSync(record, "utf8")).toBe(newer);
+  expect(read()).toEqual({ model: "sonnet" });
+});
+
+test("a file that is saved again and again is left to whoever saves it", () => {
+  write({ NO_PROXY: "corp.example" });
+  whileClaudeSaves(3, () => expect(apply()).toMatchObject({ ok: false, reason: "busy" }));
+  expect(read()).toEqual({ model: "opus", env: { NO_PROXY: "corp.example" }, permissions: { allow: ["Saved 3"] } });
+  expect(apply()).toMatchObject({ ok: true, changed: true });
+  whileClaudeSaves(3, () => expect(remove()).toMatchObject({ ok: false, reason: "busy" }));
+  expect(read().env).toEqual({ ...target(), NO_PROXY: `corp.example,${LOOPBACK}` });
+  // The proof of what is ours in NO_PROXY is still there for the next one.
+  expect(remove()).toMatchObject({ ok: true, changed: true });
+  expect(read().env).toEqual({ NO_PROXY: "corp.example" });
+  expectNoLeftovers();
 });
 
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("settings.json in a read-only directory: removal without our values succeeds, and a write is refused", () => {

@@ -186,9 +186,14 @@ export async function ensureClaudeDesktopMatchesDesired(
       error("⚠️  Claude Desktop mode is first-party but a gateway profile is still applied; run `ocx claude desktop apply --first-party` (or `--gateway`) to reconcile.");
       return;
     }
-    const seen = (deps.inspectDesktopFirstParty ?? inspectDesktopFirstParty)(config);
-    if (!seen.stale) return;
-    const applied = await withFirstPartySecretsSettled(getConfigDir(), () => (deps.applyDesktopFirstParty ?? applyDesktopFirstParty)(readCurrent()));
+    const inspect = deps.inspectDesktopFirstParty ?? inspectDesktopFirstParty;
+    if (!inspect(config).stale) return;
+    const applied = await withFirstPartySecretsSettled(getConfigDir(), () => {
+      const current = readCurrent();
+      // A disconnect during the wait stays one.
+      return claudeDesktopIntegrationEnabled(current) && inspect(current).stale ? (deps.applyDesktopFirstParty ?? applyDesktopFirstParty)(current) : null;
+    });
+    if (applied === null) return;
     if (applied.ok && applied.changed) log(`   + Claude Desktop first-party env refreshed (${applied.path})`);
     else if (!applied.ok) error(`⚠️  Claude Desktop first-party env refresh skipped: ${applied.reason}.`);
     return;

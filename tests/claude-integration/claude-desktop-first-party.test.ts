@@ -621,6 +621,13 @@ test("ensure reconciles first-party env: refreshes when ON and stale, removes wh
   expect(settings().env?.HTTPS_PROXY).toBe(expectedProxyUrl(10200));
   expect(logs.some(line => line.includes("first-party env refreshed"))).toBe(true);
 
+  // Switched off while the refresh waits for its turn: nothing is connected again.
+  applyDesktopFirstParty(config({ port: 10300 }));
+  let loads = 0;
+  await ensureClaudeDesktopMatchesDesired({ ...deps, loadConfig: () => config(++loads === 1 ? {} : { clientIntegrations: { "claude-desktop": false } }) });
+  expect(loads).toBe(2);
+  expect(settings().env?.HTTPS_PROXY).toBe(expectedProxyUrl(10400));
+
   expect(setIntegrationEnabled("claude-desktop", false).ok).toBe(true);
   await ensureClaudeDesktopMatchesDesired({ ...deps, loadConfig: () => config({ clientIntegrations: { "claude-desktop": false } }) });
   expect(settings().env?.HTTPS_PROXY).toBeUndefined();
