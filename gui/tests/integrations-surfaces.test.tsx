@@ -81,10 +81,6 @@ function status(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function asideStatus(overrides: Record<string, unknown> = {}) {
-  return status({ clientId: "aside", configPath: "/tmp/aside/profiles.json", ...overrides });
-}
-
 function previewPlan(operation: "apply" | "overwrite" | "disable" | "restore", overrides: Record<string, unknown> = {}) {
   return {
     version: 1,
@@ -240,20 +236,8 @@ function buttons(): HTMLButtonElement[] {
   return Array.from(container.querySelectorAll("button")) as unknown as HTMLButtonElement[];
 }
 
-/**
- * The switch belonging to ONE card.
- *
- * `buttons()[0]` used to be the file client's switch because it was the only
- * card with one. The Codex card now renders too, so "the first switch" is
- * whichever card sorts first — a fact about layout, not about the client under
- * test.
- */
-function switchFor(clientId: string): HTMLButtonElement | undefined {
-  const card = container.querySelector(`[data-client="${clientId}"]`);
-  if (!card) return undefined;
-  return Array.from(card.querySelectorAll("button")).find(
-    button => (button as HTMLButtonElement).className.includes("switch"),
-  ) as HTMLButtonElement | undefined;
+function switchIn(view: HTMLElement) {
+  return view.querySelector<HTMLButtonElement>('[role="switch"]');
 }
 
 function buttonByText(text: string): HTMLButtonElement | undefined {
@@ -264,16 +248,6 @@ function toggleSwitch(): HTMLButtonElement {
   const found = buttons().find(button => button.className.includes("switch"));
   if (!found) throw new Error("integration switch not found");
   return found;
-}
-
-async function confirmDialog(label: string): Promise<void> {
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
-  const dialog = container.querySelector("dialog[open]")!;
-  const confirm = Array.from(dialog.querySelectorAll("button")).find(
-    button => (button.textContent ?? "").trim() === label,
-  ) as HTMLButtonElement;
-  await act(async () => { confirm.click(); });
-  await act(async () => { await new Promise<void>(resolve => testWindow.setTimeout(resolve, 0)); });
 }
 
 test("a hostile preview fails closed without leaking payload data into the page", async () => {
@@ -385,7 +359,7 @@ test("Orca waits for an older server's 404 before reporting shared Codex setting
   const card = await mountOrca();
   expect(card.textContent).toContain("Checking…");
   expect(card.textContent).not.toContain("Shares Codex settings");
-  expect(card.querySelector('[role="switch"]')).toBeNull();
+  expect(switchIn(card)).toBeNull();
   await act(async () => read.resolve(json({}, 404)));
   expect(card.textContent).toContain("Shares Codex settings");
   expect(card.querySelector('[role="alert"], [role="switch"]')).toBeNull();
@@ -395,14 +369,14 @@ test("Orca retries failed reads in both views without launching or writing cache
   orcaRoute = () => json({}, 503);
   async function retry(view: HTMLElement, enabled: boolean) {
     expect(view.querySelector('[role="alert"]')?.textContent).toContain("Couldn’t confirm the Orca settings");
-    expect(view.querySelector('[role="switch"]')).toBeNull();
+    expect(switchIn(view)).toBeNull();
     expect(view.textContent).not.toContain("Shares Codex settings");
     expect(view.textContent).not.toContain("Launch Orca");
     orcaRoute = () => json({ supported: true, enabled });
     const button = [...view.querySelectorAll("button")].find(b => b.textContent === "Retry")!;
     await act(async () => button.click());
     expect(view.querySelector('[role="alert"]')).toBeNull();
-    expect(view.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe(String(enabled));
+    expect(switchIn(view)?.getAttribute("aria-checked")).toBe(String(enabled));
   }
   const card = await mountOrca();
   await retry(card, false);
@@ -415,7 +389,7 @@ test("a late Orca overview reply cannot replace the newer preference saved in th
   const initialRead = Promise.withResolvers<Response>();
   orcaRoute = () => initialRead.promise;
   const card = await mountOrca();
-  expect(card.querySelector('[role="switch"]')).toBeNull();
+  expect(switchIn(card)).toBeNull();
   const first = Promise.withResolvers<Response>();
   let enabled = false;
   orcaRoute = request => {
@@ -426,9 +400,9 @@ test("a late Orca overview reply cannot replace the newer preference saved in th
     return json({ supported: true, enabled });
   };
   await act(async () => initialRead.resolve(json({ supported: true, enabled })));
-  await act(async () => card.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  await act(async () => switchIn(card)!.click());
   const panel = await openOrcaTab(card);
-  const toggle = panel.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const toggle = switchIn(panel)!;
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   await act(async () => toggle.click());
   expect(toggle.getAttribute("aria-checked")).toBe("false");
