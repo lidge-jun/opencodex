@@ -34,7 +34,8 @@ describe("redactSecretString", () => {
       fold.mockRestore();
     }
     const view = foldForMatching("ASCII offsets");
-    expect(view.map).toBe(view.map);
+    const firstMap = view.map;
+    expect(view.map).toBe(firstMap);
     expect(view.map).toEqual(Array.from({ length: 14 }, (_, i) => i));
   });
 
