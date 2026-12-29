@@ -1,5 +1,7 @@
 **
 
+# Only a bind mount reads it, for the image id. No COPY includes it.
+!Dockerfile
 !package.json
 !bun.lock
 !tsconfig.json

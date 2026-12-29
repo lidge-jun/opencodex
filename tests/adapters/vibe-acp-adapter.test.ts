@@ -17,14 +17,13 @@ import type { IncomingMeta } from "../../src/adapters/base";
 import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
+import { writeLauncher } from "../helpers/fake-cli";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) removeTreeWithRetry(root); });
-const posix = describe.skipIf(process.platform === "win32");
-const shellLiteral = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
 /** A wrapper that bakes the scenario and the record file in, as the scoped env strips test variables. */
 function fakeVibe(scenario: string) {
@@ -33,11 +32,9 @@ function fakeVibe(scenario: string) {
   const record = join(root, "record.jsonl");
   const scenarioFile = join(root, "scenario");
   writeFileSync(scenarioFile, scenario);
-  const wrapper = join(root, "vibe-acp");
-  writeFileSync(wrapper, `#!/bin/sh
-VIBE_FAKE_SCENARIO_FILE=${shellLiteral(scenarioFile)} VIBE_FAKE_RECORD_FILE=${shellLiteral(record)} exec ${shellLiteral(process.execPath)} ${shellLiteral(fixturePath("vibe-acp/fake-vibe-acp.ts"))} "$@"
-`);
-  chmodSync(wrapper, 0o755);
+  const wrapper = writeLauncher(join(root, "vibe-acp"), fixturePath("vibe-acp/fake-vibe-acp.ts"), {
+    VIBE_FAKE_SCENARIO_FILE: scenarioFile, VIBE_FAKE_RECORD_FILE: record,
+  });
   const workspaces: string[] = [];
   const records = () => existsSync(record) ? readFileSync(record, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
   return { root, wrapper, records, workspaces };
@@ -74,7 +71,7 @@ async function runTurn(fake: ReturnType<typeof fakeVibe>, extra: Partial<VibeAcp
 
 const errorOf = (events: AdapterEvent[]) => events.find((event): event is Extract<AdapterEvent, { type: "error" }> => event.type === "error");
 
-posix("Mistral Vibe ACP turn", () => {
+describe("Mistral Vibe ACP turn", () => {
   test("streams Vibe's answer from an empty private workspace with no API key in the child environment", async () => {
     const fake = fakeVibe("answer");
     const { events, meta } = await runTurn(fake);

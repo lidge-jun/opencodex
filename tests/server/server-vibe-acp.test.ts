@@ -8,7 +8,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
@@ -18,12 +18,12 @@ import { vibeAcpPreflightResponse } from "../../src/server/responses/vibe-acp-pr
 import type { RouteDecisionTraceV1 } from "../../src/routing/trace";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
+import { writeLauncher } from "../helpers/fake-cli";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { managementFetch } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
 
-const shellLiteral = (value: string): string => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 const saved: Record<string, string | undefined> = {};
 let testDir = "";
 let isolatedCodexHome: IsolatedCodexHome | null = null;
@@ -44,11 +44,9 @@ beforeEach(() => {
   recordFile = join(testDir, "record.jsonl");
   scenarioFile = join(testDir, "scenario");
   writeFileSync(scenarioFile, "answer");
-  wrapper = join(testDir, "vibe-acp");
-  writeFileSync(wrapper, `#!/bin/sh
-VIBE_FAKE_SCENARIO_FILE=${shellLiteral(scenarioFile)} VIBE_FAKE_RECORD_FILE=${shellLiteral(recordFile)} exec ${shellLiteral(process.execPath)} ${shellLiteral(fixturePath("vibe-acp/fake-vibe-acp.ts"))} "$@"
-`);
-  chmodSync(wrapper, 0o755);
+  wrapper = writeLauncher(join(testDir, "vibe-acp"), fixturePath("vibe-acp/fake-vibe-acp.ts"), {
+    VIBE_FAKE_SCENARIO_FILE: scenarioFile, VIBE_FAKE_RECORD_FILE: recordFile,
+  });
   process.env.OPENCODEX_VIBE_ACP_BIN = wrapper;
   apiRequests = [];
   api = Bun.serve({
@@ -89,7 +87,7 @@ const turn = (model: string, text = "Explain how this project runs its tests.") 
 
 const records = () => existsSync(recordFile) ? readFileSync(recordFile, "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
 
-describe.skipIf(process.platform === "win32")("mistral-vibe-acp beside the Mistral API provider", () => {
+describe("mistral-vibe-acp beside the Mistral API provider", () => {
   test("every Vibe failure and a cancelled turn stop with their reason and send nothing to the Mistral API", async () => {
     saveConfig(config());
     const server = startServer(0);

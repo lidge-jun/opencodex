@@ -30,6 +30,8 @@ if (delegatedHome) {
   process.argv.push("--update-worker-home", baseline, "--update-worker-result");
 }
 const direct = scenario.startsWith("direct-");
+const currentVersion = JSON.parse(readFileSync(repoPath("package.json"), "utf8")).version as string;
+const pnpm = scenario === "pnpm-unaccepted";
 const reserved = direct ? Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("fixture") }) : undefined;
 const port = reserved?.port ?? 23456;
 let directChild: ReturnType<typeof realSpawn> | undefined;
@@ -89,15 +91,38 @@ mock.module(repoPath("src/config/process-state.ts"), () => ({ ...state,
 }));
 // runUpdate reads ownership (installer plus any external owner) rather than the bare installer.
 mock.module(repoPath("src/update/install-detection.mjs"), () => ({
-  detectInstallFromPath: () => "bun",
-  detectInstallOwnershipFromPath: () => ({ installer: "bun" }),
+  detectInstallFromPath: () => pnpm ? "pnpm" : "bun",
+  detectInstallOwnershipFromPath: () => ({ installer: pnpm ? "pnpm" : "bun" }),
 }));
+if (pnpm) {
+  // pnpm switched to another package folder, but that folder could not be accepted afterwards.
+  const global = await import("../../src/update/pnpm-global-install.mjs");
+  const owner = { globalRoot: home, globalDir: home, globalBinDir: home, commandPath: join(home, "pnpm"), packagePath: repoPath(), version: "0.0.0" };
+  mock.module(repoPath("src/update/pnpm-global-install.mjs"), () => ({ ...global,
+    resolvePnpmGlobalOwner: () => ({ ok: true, owner }),
+    pnpmOwnerInvocation: (_owner: unknown, args: string[]) => ({ file: owner.commandPath, args, options: {} }),
+    runPnpmGlobalUpdate: () => ({ ok: true, phase: "done", version: "99.0.0", path: join(home, "next"), globalDir: home, globalBinDir: home }),
+  }));
+}
 mock.module(repoPath("src/update/registry-integrity.mjs"), () => ({ checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }) }));
 // The package root here is the checkout, so the real probe would write beside it and refuse the
 // update when that folder is read-only (for example a checkout directly under the drive root).
 const installDirAccess = await import("../../src/update/install-dir-access.mjs");
 mock.module(repoPath("src/update/install-dir-access.mjs"), () => ({ ...installDirAccess,
   probeInstallDirectoryWritable: (dir: string) => ({ ok: true, dir }),
+}));
+// The fake installer leaves the checkout as it is, so a real check of the new files cannot pass.
+const activation = await import("../../src/update/managed-activation.mjs");
+const actualActivation = activation.openManagedActivation;
+mock.module(repoPath("src/update/managed-activation.mjs"), () => ({ ...activation,
+  openManagedActivation: (options: Parameters<typeof actualActivation>[0]) => {
+    if (pnpm) return { beforeSpawn() {}, finishBun: () => undefined, finishPnpm() { throw new Error("the new package was not accepted"); }, release() {} };
+    const managed = actualActivation(options);
+    return { ...managed, finishBun: (status: number | null) => {
+      const verified = managed.finishBun(status);
+      return status === 0 && scenario !== "package-unverified" ? options.packageDir : verified;
+    } };
+  },
 }));
 const liveness = await import("../../src/server/proxy-liveness");
 const actualIdentity = liveness.proxyIdentityAt;
@@ -141,7 +166,7 @@ mock.module("node:child_process", () => ({ ...processTools,
     return directChild;
   },
   spawnSync: (_bin: string, args: string[], options: { env?: NodeJS.ProcessEnv; windowsVerbatimArguments?: boolean; input?: string } = {}) => {
-    if (spawnedNpmOperation(args, options) === "view") return { status: 0, stdout: "99.0.0\n", stderr: "" };
+    if (spawnedNpmOperation(args, options) === "view") return { status: 0, stdout: (scenario === "up-to-date" ? currentVersion : "99.0.0") + "\n", stderr: "" };
     const posixSupervisor = args[0] === repoPath("src/update/posix-install-supervisor-entry.mjs") && args[1] === "supervise";
     // Windows routes the same transaction through runWindowsInstallerSync: an inline module reading
     // { invocation, timeoutMs } from stdin (src/update/npm-install.mjs).

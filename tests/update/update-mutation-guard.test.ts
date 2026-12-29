@@ -1,11 +1,13 @@
 // Scanner/inventory cases are best-effort known-pattern lint, not a security
 // boundary or completeness proof. The runtime cases exercise the authority guard.
+import { repoPath } from "../helpers/repo-root";
 import { afterAll, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { openUpdateLintParser } from "../helpers/update-lint-parser";
 import { updateLintFindings, type UpdateLintFindings } from "../helpers/update-lint-findings";
 import { nodeForUpdateLint, updateLintFindingsFromNode } from "../helpers/update-lint-node";
 import { createUpdateServiceHomePolicy } from "../../src/update/service-home-policy.mjs";
-import { files } from "../helpers/update-mutation-scanner";
+import { files, rawMutationViolations, standaloneCoreReviewMatches } from "../helpers/update-mutation-scanner";
 import { helperControlContracts } from "../helpers/update-helper-control-contracts";
 
 const api = openUpdateLintParser();
@@ -44,6 +46,23 @@ test("confirmed service disappearance skips service control while retaining fore
   const restricted = createUpdateServiceHomePolicy(() => ({ kind: "unknown" }), () => {});
   expect(restricted.authorizeMutation("package")).toBe(true); expect(restricted.authorizeMutation("package-publish")).toBe(true);
   expect(restricted.authorizeMutation("runtime")).toBe(false); expect(restricted.authorizeMutation("package-publish")).toBe(false);
+});
+
+test("standalone core review digests reject any source edit", () => {
+  const file = "src/update/activation-journal.mjs";
+  const source = readFileSync(repoPath(file), "utf8");
+  expect(standaloneCoreReviewMatches(file, source)).toBe(true);
+  expect(standaloneCoreReviewMatches(file, `${source}\n// changed`)).toBe(false);
+});
+
+test("the scanner rejects edits to both standalone core review files", () => {
+  for (const file of ["src/update/activation-journal.mjs", "src/update/lkg.mjs"]) {
+    const exact = readFileSync(repoPath(file), "utf8");
+    const source = { text: exact };
+    expect(rawMutationViolations(source, file)).toEqual([]);
+    const changed = { text: `${exact}\n// changed` };
+    expect(rawMutationViolations(changed, file)).toContain(`standalone core review digest mismatch for ${file}`);
+  }
 });
 
 lint("known-pattern helper inventory has explicit control-site contracts", async () => {

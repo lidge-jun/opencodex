@@ -15,6 +15,7 @@ import { windowsTrayStopConfirmed } from "../../src/update/tray-update-plan.mjs"
 import { repoPath } from "../helpers/repo-root";
 import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { updateSourceFunction } from "../helpers/update-source-body";
+import { runLauncherUpdateStartup } from "../../src/update/launcher-update-flow.mjs";
 
 const PKG = "@bitkyc08/opencodex";
 
@@ -43,7 +44,7 @@ function writePackage(dir: string, version: string, homeKind: string): void {
   };
   // This host's real service registration must not decide the outcome.
   patch("bin/ocx.mjs", "function readNodeUpdateHome(launcherPath, requireLegacy = false) {", `function readNodeUpdateHome(launcherPath, requireLegacy = false) {\n  return { kind: ${homeKind} };`);
-  patch("bin/ocx.mjs", "const UPDATE_RECOVERY_READY_MS = 30_000;", "const UPDATE_RECOVERY_READY_MS = 12_000;");
+  patch("src/update/launcher-service-flow.mjs", "const UPDATE_RECOVERY_READY_MS = 30_000;", "const UPDATE_RECOVERY_READY_MS = 12_000;");
   patch("src/update/backup-confirmation.ts", "CONFIRMATION_INTERVAL_MS = 5_000", "CONFIRMATION_INTERVAL_MS = 500");
 }
 
@@ -109,6 +110,9 @@ esac
     return existsSync(dir) ? readdirSync(dir).filter(name => name.startsWith("update-")) : [];
   };
 
+  const journalPhase = () => JSON.parse(readFileSync(join(isolated.env.OPENCODEX_HOME!, "update", "journal.json"), "utf8")).phase;
+  const kept = () => readdirSync(scopeDir).filter(name => name.startsWith(".ocx-failed-") || name.startsWith(".ocx-lkg-"));
+
   test("a new version that crashes on startup is replaced by the previous one, which serves again", async () => {
     writePackage(live, "1.0.0", '"absent"');
     writePackage(staged, "2.0.0", '"absent"');
@@ -120,15 +124,19 @@ esac
     expect(versionOf(live)).toBe("1.0.0");
     expect(backups()).toEqual([]);
     expect((await health())?.version).toBe("1.0.0");
-    // The update failed, so its snapshot outlives a later update that succeeds.
+    // The latest rollback stays available until the next verified commit.
     const [failed] = snapshots();
     expect(snapshots()).toHaveLength(1);
     rmSync(staged, { recursive: true });
     writePackage(staged, "2.0.0", '"absent"');
     const retry = launch("update");
     expect(retry.status, retry.output).toBe(0);
-    expect(snapshots()).toHaveLength(2);
-    expect(snapshots()).toContain(failed);
+    // The updater's own check is not enough. The new proxy commits, and only then the rejected attempt goes.
+    expect(await until(() => journalPhase() === "committed"), retry.output).toBe(true);
+    expect(await until(() => kept().length === 1)).toBe(true);
+    expect(snapshots()).toHaveLength(1);
+    expect(snapshots()).not.toContain(failed);
+    expect(kept()).toEqual([".ocx-lkg-1.0.0"]);
   }, 120_000);
 
   test("a new version that serves keeps the backup until it proved healthy, then removes it", async () => {
@@ -138,7 +146,9 @@ esac
     expect(run.status, run.output).toBe(0);
     expect(versionOf(live)).toBe("2.0.0");
     expect((await health())?.version).toBe("2.0.0");
-    expect(await until(() => backups().length === 0), run.output).toBe(true);
+    expect(await until(() => journalPhase() === "committed"), run.output).toBe(true);
+    expect(backups()).toEqual([]);
+    expect(versionOf(join(scopeDir,".ocx-lkg-1.0.0"))).toBe("1.0.0");
     expect((await health())?.version).toBe("2.0.0");
   }, 120_000);
 
@@ -173,9 +183,13 @@ esac
     expect(run.output).toContain("They are saved in this folder: " + realpathSync.native(join(isolated.env.OPENCODEX_HOME!, "backups", snapshots()[0]!)));
     expect(run.output.slice(run.output.indexOf("v2.0.0 did not start"))).not.toContain("ocx start");
     expect(versionOf(live)).toBe("2.0.0");
-    expect(versionOf(join(scopeDir, backups()[0]!, "opencodex"))).toBe("1.0.0");
+    expect(versionOf(join(scopeDir, ".ocx-lkg-1.0.0"))).toBe("1.0.0");
     expect(readFileSync(config, "utf8")).toBe("damaged");
     expect(await health()).toBeNull();
+    const refused = launch("start", "--port", String(port));
+    expect(refused.status, refused.output).toBe(10);
+    expect(refused.output).toContain("They are saved in this folder: ");
+    expect(refused.output).not.toContain("Run 'ocx stop' and start again");
     writeFileSync(config, JSON.stringify({ port }));
   }, 120_000);
 
@@ -186,7 +200,7 @@ esac
     writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "in-progress" }));
     for (const args of [["start", "--port", String(port)], ["restart"], ["service", "start"]]) {
       const run = launch(...args);
-      expect(run.status, run.output).toBe(1);
+      expect(run.status, run.output).toBe(10);
       expect(run.output).toContain("Nothing was started");
       expect(run.output).toContain(realpathSync.native(attempt));
     }
@@ -195,7 +209,7 @@ esac
     // systemd and launchd may run this launcher, and they repeat a failed start within seconds.
     const service = spawnSync(node, [join(live, "bin", "ocx.mjs"), "start", "--port", String(port)], { cwd: isolated.root, encoding: "utf8", timeout: 40_000,
       env: { ...isolated.env, PATH: join(isolated.root, "fake-bin") + ":" + (isolated.env.PATH ?? ""), OCX_SERVICE: "1", OCX_NO_DESKTOP_HANDOFF: "1", OPENCODEX_BUN_PATH: process.execPath } });
-    expect(service.status, service.stdout + service.stderr).toBe(1);
+    expect(service.status, service.stdout + service.stderr).toBe(10);
     expect(service.stderr).toContain("waiting 5s before exiting");
   }, 60_000);
 
@@ -229,7 +243,7 @@ esac
       writeFileSync(npm, readFileSync(npm, "utf8").replace("view) ", () => "view) echo '" + failed + "' > '" + fence + "'; "));
     }
     const run = launch("update");
-    expect(run.status, run.output).toBe(1);
+    expect(run.status, run.output).toBe(when.startsWith("before") ? 10 : 1);
     expect(run.output).toContain("Nothing was started or updated");
     expect(versionOf(live)).toBe("1.0.0");
     expect(snapshots()).toEqual(["update-attempt-0001"]);
@@ -239,7 +253,8 @@ esac
   describe("commands other than start", () => {
     let container: string;
     beforeEach(() => {
-      container = join(scopeDir, ".ocx-backup-2026-12-27T00-00-00-000Z");
+      // An updater unpacks the new package before it makes this folder.
+      container = join(scopeDir, ".ocx-backup-" + new Date(Date.now() + 60_000).toISOString().replace(/[:.]/g, "-"));
       writePackage(live, "2.0.0", '"absent"');
       writePackage(join(container, "opencodex"), "1.0.0", '"absent"');
       writeFileSync(join(container, ".ocx-swap.json"), JSON.stringify({ schema: 1, installed: "2.0.0" }));
@@ -247,6 +262,9 @@ esac
     const backupVersion = () => versionOf(join(container, "opencodex"));
     // Without its dependencies the tree fails verification, as when Bun went missing.
     const breakLive = () => rmSync(join(live, "node_modules"));
+
+    // The installed launcher decides this for a start. Starting a real proxy or service is not needed for it.
+    const recover = () => runLauncherUpdateStartup({ home: isolated.env.OPENCODEX_HOME!, packageDir: live, argv: [node, "ocx", "start"], warn() {} });
 
     test("status never deletes the backup", () => {
       expect(launch("status", "--json").output).toContain('"proxy"');
@@ -257,7 +275,7 @@ esac
     test("a third version installed by hand cancels the swap and is left alone", () => {
       writeFileSync(join(live, "package.json"), readFileSync(join(live, "package.json"), "utf8").replace('"2.0.0"', '"2.0.1"'));
       breakLive();
-      launch("status");
+      expect(recover().action).toBe("retained");
       expect(versionOf(live)).toBe("2.0.1");
       expect(readFileSync(join(container, ".ocx-swap-closed"), "utf8")).toBe("cancelled");
       expect(backupVersion()).toBe("1.0.0");
@@ -268,21 +286,23 @@ esac
       mkdirSync(attempt, { recursive: true });
       writeFileSync(join(attempt, "update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "failed" }));
       breakLive();
-      expect(launch("status").output).not.toContain("restored the backup");
+      expect(recover()).toEqual({ action: "fenced", reason: "state-restore-unreadable" });
       expect(versionOf(live)).toBe("2.0.0");
       expect(backupVersion()).toBe("1.0.0");
       rmSync(attempt, { recursive: true });
-      expect(launch("status").output).toContain("restored the backup");
+      expect(recover().action).toBe("restored");
       expect(versionOf(live)).toBe("1.0.0");
     }, 60_000);
 
     test("missing dependencies bring the previous version back only while the swap is open", () => {
       breakLive();
       writeFileSync(join(container, ".ocx-swap-closed"), "committed");
-      launch("status");
+      expect(recover().action).toBe("retained");
       expect(versionOf(live)).toBe("2.0.0");
       rmSync(join(container, ".ocx-swap-closed"));
-      expect(launch("status").output).toContain("restored the backup");
+      launch("status");
+      expect(versionOf(live)).toBe("2.0.0");
+      expect(recover().action).toBe("restored");
       expect(versionOf(live)).toBe("1.0.0");
     }, 60_000);
   });
@@ -313,7 +333,7 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
     await rollBackFailedNpmStart(); return { childOutcome, failedStart, npmBackup }; })(); }`);
   let restored = false;
   const state = await run({
-    failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latestStateSnapshot: null, latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
+    authorityLauncher: "fixture", failedStart: {}, npmBackup: "/scope/.ocx-backup-1/opencodex", latestStateSnapshot: null, latest: "2.0.0", current: "1.0.0", here: "/scope/opencodex/bin",
     childOutcome: { phase: "installed", activeRoot: "/scope/opencodex" }, postUpdateLauncher: "/scope/opencodex/bin/ocx.mjs", postUpdateLauncherUsable: true,
     homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), say), serviceWasInstalled: true, bakePort: 10100, bakeHostname: "127.0.0.1",
     trayBeforeUpdate: { refreshAfterReplacement: false }, process: { platform: "linux", execPath: "node", env: {} }, console: { warn: say, error: say },
@@ -324,10 +344,14 @@ async function rollBackManaged(over: Record<string, unknown> = {}) {
     reacquireUpdateLease: () => events.push("lease"), releaseUpdateLease: () => events.push("release"),
     spawnSync: (_node: string, args: string[]) => { events.push(args.slice(0, 2).join(" ")); return { status: 0 }; },
     probeProxyLiveness: () => "dead", probeProxyEndpoint: () => "dead", currentPackageRuntimeLiveness: () => restored ? "live" : "dead",
-    rollbackUnhealthyUpdate: ({ mayReplacePackage }: { mayReplacePackage: () => boolean }) => {
+    activationJournal: { rollback: (mayReplacePackage: () => boolean) => {
+      if (typeof over.journalRollback === "function") return over.journalRollback({ mayReplacePackage });
       if (!mayReplacePackage()) return { ok: false, phase: "authorize", error: "not authorized" };
       events.push("swap"); restored = true; return { ok: true, phase: "done" };
-    },
+    }, allowStart: () => {
+      events.push("allow-start");
+      if (over.startRefused) throw new Error("the record could not be written");
+    } },
     windowsTrayStopConfirmed, trayInstallState: () => ({ running: false }),
     repairCodexShimIfNeeded: () => events.push("shim"), refreshBackgroundServiceOrStartDirect: () => events.push("service"),
     startProxyDirectly: () => events.push("direct"), ...over,
@@ -360,20 +384,6 @@ test.each([
   expect(output).toContain("/scope/.ocx-backup-1/opencodex");
 });
 
-test.each([
-  ["a home without a snapshot moves the package only", null, false],
-  ["a home with a snapshot restores its state", { path: "/home/backups/update-1" }, true],
-])("the rollback of %s", async (_name, latestStateSnapshot, restores) => {
-  const seen: unknown[] = [];
-  const { events, state } = await rollBackManaged({ latestStateSnapshot, rollbackUnhealthyUpdate: ({ deps }: { deps: { restoreState?: unknown } }) => {
-    seen.push(typeof deps.restoreState === "function");
-    return { ok: true, phase: "done" };
-  } });
-  expect(seen).toEqual([restores]);
-  expect(events).toContain("service");
-  expect(state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: true });
-});
-
 test("a start that answers after the deadline is not rolled back, and a restore that fails to serve says so", async () => {
   const late = await rollBackManaged({ settleFailedStart: async () => "live" });
   expect(late.events).toEqual([]);
@@ -401,12 +411,16 @@ test("a refusal after the service was stopped starts it again on the installed v
   // The endpoint is dead when the rollback begins, and taken when the swap is authorized.
   const endpoints = ["dead", "foreign"], refusedTray: string[] = [];
   const taken = await rollBackManaged({ probeProxyEndpoint: () => endpoints.shift() ?? "foreign" });
-  expect(taken.events).toEqual(["lease", stopThroughPrevious, "release", "service", "release"]);
+  expect(taken.events).toEqual(["lease", stopThroughPrevious, "allow-start", "release", "service", "release"]);
   expect(taken.output).toContain("not authorized");
-  const locked = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "swap", error: "locked" }) });
-  expect(locked.events).toContain("service");
+  const locked = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "swap", error: "locked" }) });
+  // The rollback is ended in the journal first, because the version that starts may write user state.
+  expect(locked.events.slice(locked.events.indexOf("allow-start"))).toEqual(["allow-start", "release", "service", "release"]);
   expect(locked.state.childOutcome.phase).toBe("installed");
-  const stateRefused = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "state-restore", error: "authority changed" }) });
+  const unrecorded = await rollBackManaged({ startRefused: true, journalRollback: () => ({ ok: false, phase: "swap", error: "locked" }) });
+  expect(unrecorded.events).not.toContain("service");
+  expect(unrecorded.output).toContain("the record could not be written");
+  const stateRefused = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "state-restore", error: "authority changed" }) });
   expect(stateRefused.events).not.toContain("service");
   expect(stateRefused.events).not.toContain("shim");
   expect(stateRefused.state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: false, stateRestoreFailed: true });
@@ -423,7 +437,7 @@ test("a refusal after the service was stopped starts it again on the installed v
   expect(refused.events).not.toContain("swap");
   expect(refusedTray).toEqual(["stop", "start"]);
   // Without a live package there is nothing to start.
-  const missing = await rollBackManaged({ rollbackUnhealthyUpdate: () => ({ ok: false, phase: "double-fault", error: "both renames failed" }) });
+  const missing = await rollBackManaged({ journalRollback: () => ({ ok: false, phase: "double-fault", error: "both renames failed" }) });
   expect(missing.events).not.toContain("service");
   expect(missing.state.childOutcome).toEqual({ phase: "failed", rollbackPerformed: false });
 });
