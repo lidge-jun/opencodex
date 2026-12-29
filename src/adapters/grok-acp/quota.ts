@@ -1,11 +1,5 @@
-/**
- * Billing/credits quota probe and clean error classification (`needs_login`, `not_eligible`,
- * `quota_exhausted`, `unavailable`, `error`) for `Grok Build (ACP)` (`grok-acp`).
- *
- * Aligns with OpenCodex's provider-neutral unified quota schema (`ok`, `needs_login`,
- * `not_eligible`, `unavailable`, `error`) and never surfaces raw CLI stdout/stderr or credentials
- * in user-facing error details.
- */
+// Billing/credits quota probe and clean error classification (`needs_login`, `not_eligible`,
+// `quota_exhausted`, `unavailable`, `error`) for `Grok Build (ACP)` (`grok-acp`).
 import { getConfigDir } from "../../config/paths";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
 import type { OcxProviderConfig } from "../../types";
@@ -159,18 +153,7 @@ function extractStructuredHttpStatus(data: unknown, depth = 0): number | undefin
   return undefined;
 }
 
-/**
- * Classify a Grok Build CLI or ACP JSON-RPC error into a clean error kind.
- *
- * Precedence:
- * 1. HTTP 407 / proxy authentication errors stay `protocol` (never misclassified as account auth,
- *    even when wrapped in ACP `-32000` or structured `data.status`).
- * 2. `not_eligible` is checked BEFORE `needs_login` (eligibility denials often mention signing into
- *    another account).
- * 3. `needs_login` matches ACP `-32000`, HTTP 401 (`code`, structured `data`, or HTTP text), or login markers.
- * 4. `quota_exhausted` matches HTTP 402/429 (`code`, structured `data`, or HTTP text) or quota markers.
- * 5. Everything else falls through to `protocol`.
- */
+/** Classify a Grok Build CLI or ACP JSON-RPC error into a clean error kind. */
 export function classifyGrokAcpError(
   input: { code?: unknown; message?: unknown; data?: unknown; stdout?: string; stderr?: string } | undefined,
 ): GrokAcpErrorKind {
@@ -225,7 +208,6 @@ function clampPercent(value: unknown): number | undefined {
 
 function parseResetAtMs(value: unknown): number | undefined {
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    // Handle both epoch seconds and epoch milliseconds.
     return value < 1e12 ? Math.round(value * 1000) : Math.round(value);
   }
   if (typeof value === "string" && value.trim().length > 0) {
@@ -251,14 +233,7 @@ export interface ParsedGrokUsage {
   quota: ProviderQuota;
 }
 
-/**
- * Parse `grok usage --json` or `cli-chat-proxy.grok.com/v1/billing?format=credits` JSON output.
- *
- * Rejects any response indicating a model turn (`num_turns > 0`). Supports:
- * 1. Weekly credits envelope (`{ config: { creditUsagePercent?, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end } } }`)
- * 2. Monthly dollar pool envelope (`{ config: { monthlyLimit, used, billingPeriodEnd } }`)
- * 3. Structured `groups[].buckets[]` usage output (with `remaining_fraction` or `remainingFraction`)
- */
+/** Parse `grok usage --json` or `cli-chat-proxy.grok.com/v1/billing?format=credits` JSON output. */
 export function parseGrokUsageOutput(rawInput: string | unknown, nowMs = Date.now()): ParsedGrokUsage | null {
   let rootValue: unknown = rawInput;
   if (typeof rawInput === "string") {
@@ -425,11 +400,7 @@ export interface GrokQuotaProbeDeps {
 
 const DEFAULT_QUOTA_BUDGET_MS = 20_000;
 
-/**
- * Run a bounded, profile-isolated `grok usage --json` quota probe.
- * Returns a structured `UnifiedGrokAcpQuota` with clean `ok` / `needs_login` / `not_eligible` /
- * `unavailable` / `error` status and never leaks raw CLI output into `detail`.
- */
+/** Run a bounded, profile-isolated `grok usage --json` quota probe. */
 /** True when JSON output proves the CLI executed a model turn (`num_turns > 0`). */
 export function isModelTurnUsageOutput(rawInput: string | unknown): boolean {
   let rootValue: unknown = rawInput;

@@ -54,16 +54,16 @@ function explicitlySelectedNames(choice: OcxToolChoice | undefined): Set<string>
 }
 
 function toolPriority(tool: OcxTool, selectedNames: ReadonlySet<string>): number {
-  // Execution path (bare or opencodex-responses `exec` / `exec_command` / `shell_command`)
-  // outranks filler so a crowded catalog cannot drop the Codex shell bridge (#399).
+  // Execution path (bare or opencodex-responses `exec` / `exec_command` / `shell_command`) outranks
+  // filler so a crowded catalog cannot drop the Codex shell bridge.
   if (isCursorExecutionPathTool(tool)) return 0;
   if (isBareCodexShellBridgeTool(tool)) return 0;
   // `wait` only resumes a yielded exec cell. Keep it with the execution path, but after
   // `exec` itself so a large wait schema cannot starve the tool that creates the cell.
   if (isCursorWaitTool(tool)) return 1;
   if (!tool.namespace && tool.name === "apply_patch") return 2;
-  // Structured edit tools convert to apply_patch on the return path, so they must survive the
-  // same byte/count truncation as the freeform tool they stand in for (#1017).
+  // Structured edit tools convert to apply_patch on the return path, so they must survive the same
+  // byte/count truncation as the freeform tool they stand in for.
   if (!tool.namespace && isCursorStructuredEditToolName(tool.name)) return 2;
   if (cursorToolChoiceAliases(tool).some(name => selectedNames.has(name))) return 3;
   if (tool.loadedFromToolSearch) return 4;
@@ -75,19 +75,15 @@ function isPinnedCursorTool(tool: OcxTool, selectedNames: ReadonlySet<string>): 
   return toolPriority(tool, selectedNames) <= 3;
 }
 
-/**
- * Select one catalog used by both Cursor protobuf registration and call recognition.
- * Actual McpTools serialization is measured after every candidate so descriptions,
- * names, provider identifiers, and schemas all count toward the byte ceiling.
- */
+/** Select one catalog used by both Cursor protobuf registration and call recognition. */
 export function applyCursorToolBudget(
   tools: readonly OcxTool[] | undefined,
   toolChoice: OcxToolChoice | undefined,
 ): CursorToolBudgetResult {
   const catalog = tools ?? [];
   const baseEligible = catalog.filter(tool => cursorToolAllowedByChoice(tool, toolChoice, catalog));
-  // Synthetic structured edit tools ride along with the freeform apply_patch tool (#1017). They are
-  // part of the advertised catalog, so their serialized size counts toward the byte ceiling here.
+  // Synthetic structured edit tools ride along with the freeform apply_patch tool. They are part of the
+  // advertised catalog, so their serialized size counts toward the byte ceiling here.
   const synthetic = cursorStructuredEditTools(catalog, toolChoice);
   const eligible = [...baseEligible, ...synthetic];
   if (
@@ -115,14 +111,12 @@ export function applyCursorToolBudget(
     return true;
   };
 
-  // Phase 1: selected tools + execution path + apply_patch (priority <= 3).
-  // Pins are admitted before filler so a crowded catalog cannot drop the Codex execution path (#399).
+  // Pins are admitted before filler so a crowded catalog cannot drop the Codex execution path.
   for (const candidate of candidates) {
     if (!isPinnedCursorTool(candidate.tool, selectedNames)) continue;
     tryKeep(candidate.tool);
   }
 
-  // Phase 2: remaining tools by priority.
   for (const candidate of candidates) {
     tryKeep(candidate.tool);
   }
@@ -167,8 +161,6 @@ export function applyCursorToolBudget(
 
   return {
     tools: eligible.filter(tool => keptSet.has(tool)),
-    // Synthetic tools are pinned in phase 1 and never reported as omitted; the note counts only
-    // tools the client itself requested.
     omitted: baseEligible.filter(tool => !keptSet.has(tool)),
   };
 }
@@ -184,26 +176,12 @@ function catalogLimitNote(kept: readonly OcxTool[], omitted: readonly OcxTool[])
     : `[opencodex] Cursor's transport limit allows ${kept.length} of ${kept.length + omitted.length} client tools this turn. Omitted and unavailable this turn: ${omittedSummary}.`;
 }
 
-/**
- * True when this turn should take Cursor's fast variant.
- *
- * Reads the tier DECISION rather than the raw caller field so one authority owns precedence:
- * `decideTier` has already applied config `fastMode`, the caller's `service_tier`, and the
- * route's eligibility, so `fastMode: false` correctly suppresses a caller's Fast request.
- * A `{kind:"set"}` decision on a Cursor route means canonical Fast survived that gate.
- */
+/** True when this turn should take Cursor's fast variant. */
 export function cursorFastRequested(parsed: OcxParsedRequest): boolean {
   return parsed.options.tierDecision?.kind === "set";
 }
 
-/**
- * Whether the wire this request will carry expresses the fast variant, for tier telemetry.
- *
- * Recomputed from the same pure inputs the builder uses rather than read off a built
- * request: `tierLogForRunTurn` runs BEFORE `runTurn` (server/responses/core.ts), and
- * `createCursorRequest` is not pure — it mints conversation ids — so rebuilding there would
- * report a request that was never sent.
- */
+/** Whether the wire this request will carry expresses the fast variant, for tier telemetry. */
 export function cursorRequestEmitsFastVariant(parsed: OcxParsedRequest): boolean {
   if (!cursorFastRequested(parsed)) return false;
   const model = normalizeCursorModelId(parsed.modelId, parsed.options.reasoning, true);
@@ -211,13 +189,7 @@ export function cursorRequestEmitsFastVariant(parsed: OcxParsedRequest): boolean
     || (model.requestedModelParameters ?? []).some(p => p.id === "fast" && p.value === "true");
 }
 
-/**
- * Resolve a `cursor/<model>` selection + Codex reasoning effort to Cursor's requested model shape.
- * Most models encode effort in a flat id (`claude-4.6-opus-high`). Grok 4.5/4.6 Fast is
- * parameterized: current Cursor clients send the matching base id plus `effort` and `fast` parameters;
- * Grok 4.7 (no wirePrefix) instead uses the flattened effort-fast id.
- * A fully-qualified id (one that is not a known effort base) passes through unchanged.
- */
+/** Resolve a `cursor/<model>` selection + Codex reasoning effort to Cursor's requested model shape. */
 function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: boolean, liveRosterScope?: string): {
   modelId: string;
   requestedModelParameters?: readonly CursorRequestedModelParameter[];
@@ -227,9 +199,8 @@ function normalizeCursorModelId(modelId: string, reasoning?: string, fast?: bool
   // Router ids (auto / auto-<level>) keep their dedicated wire selection.
   const selection = cursorWireModelSelection(modelId);
   if (selection.routingLevel !== undefined || selection.modelId === "default") return selection;
-  // Umbrella catalog resolution (devlog 260828_cursor_umbrella_catalog): one
-  // resolver owns effort composition, variant dimensions, the synthetic -1m
-  // marker (ultra -> Max Mode, evidence-gated), and the cursor- wire prefix.
+  // Umbrella catalog resolution: one resolver owns effort composition, variant dimensions, the synthetic
+  // -1m marker (ultra -> Max Mode, evidence-gated), and the cursor- wire prefix.
   const id = selection.modelId;
   // Grok 4.5/4.6 Fast stays parameterized: current Cursor clients send the base id
   // plus effort/fast parameters; 4.7 (no wirePrefix) uses the flattened effort-fast id.
@@ -266,9 +237,6 @@ function contentPartToText(part: OcxContentPart | OcxAssistantContentPart): stri
       return undefined;
     case "toolCall":
       // Cursor does not accept OpenAI Responses assistant tool-call parts as native history here.
-      // Rendering them as visible "[tool_call]" text leaks synthetic protocol markers back into
-      // model output and can halt multi-tool continuations. The paired tool result carries the
-      // call id/name/output Cursor needs for the next action.
       return undefined;
   }
 }
@@ -346,18 +314,7 @@ export function cursorConversationIdFromClientThread(threadId: string, identityS
   return `cursor_${digest}`;
 }
 
-/**
- * Resolve the Cursor conversation id for this turn.
- * Priority: force-fresh → isolate helper → thread remint override → stored conversation id
- * → client thread hash → random.
- *
- * The remint override must beat a stored `_cursorConversationId`. Only the remint path writes
- * the thread store (cursor.ts), so a stored id that disagrees with it is the pre-remint value,
- * and preferring it let a second Responses chain in the same Codex thread keep resuming the
- * conversation the previous turn just rotated away from.
- * Never use OpenAI Responses `previous_response_id` (resp_*) or shared `prompt_cache_key`
- * (cache-cohort fingerprint, not conversation ownership).
- */
+/** Resolve the Cursor conversation id for this turn. */
 export function resolveCursorConversationId(
   parsed: OcxParsedRequest,
   _wireModelId: string,
@@ -548,8 +505,8 @@ export function createCursorRequest(
     ...(parsed._compactionRequest === true || parsed._contextCompactionBoundary === true ? { contextUsageReset: true } : {}),
     ...(parsed._compactionRequest === true ? { contextUsageStoreCheckpoints: false } : {}),
     ...(budget.tools.length ? { tools: budget.tools } : {}),
-    // Bare API caller (no tools, no Codex thread identity): suppress Cursor's default
-    // native tool catalog instead of paying its ~10-15K token preamble (devlog 260826 040).
+    // Bare API caller (no tools, no Codex thread identity): suppress Cursor's default native tool catalog
+    // instead of paying its ~10-15K token preamble.
     ...(budget.tools.length === 0 && !cursorClientThreadOwner(parsed)
       ? { suppressDefaultCursorToolCatalog: true }
       : {}),

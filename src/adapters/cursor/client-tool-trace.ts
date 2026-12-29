@@ -1,12 +1,4 @@
-/**
- * Single-request metadata trace for Codex client tools on the Cursor adapter (#8866).
- *
- * Opt-in, process-local diagnostic trace armed for at most ONE turn (plus only that turn's
- * correlated tool-result continuations), then automatically disarmed. Captures stage
- * classifications only (ingress declaration, Cursor wire registration, upstream return
- * frames, and downstream Responses relay) without prompts, arguments, tool outputs,
- * schemas, raw wire frames, headers, credentials, or account/conversation identifiers.
- */
+/** Single-request metadata trace for Codex client tools on the Cursor adapter. */
 import { createHmac, randomBytes } from "node:crypto";
 import { dottedToolName, namespacedToolName, type OcxMessage, type OcxRequestOptions, type OcxTool } from "../../types";
 import {
@@ -263,9 +255,7 @@ function matchesTargetToolIdentity(
   return tool.wireName === targetTool || normalized === targetTool || semantic === targetTool;
 }
 
-/** Declared tools the target selects. A target spelled as an advertised wire name (for example
- * `ocx_client_read` for a bare `read`) applies only when no declared tool matches it by name.
- */
+/** Declared tools the target selects. */
 function declaredTargetTools(
   tools: readonly CursorDeclaredToolMeta[],
   targetTool: string,
@@ -275,9 +265,6 @@ function declaredTargetTools(
   return tools.filter(tool => matchesTargetToolIdentity({ ...tool, wireName: cursorToolWireName(tool, tools) }, targetTool));
 }
 
-/** Match the advertised wire name separately from the decoded client name.
- * A client tool can itself be called ocx_client_read. Its wire name then has two prefixes.
- */
 function resolveObservedToolAliases(
   ingress: CursorClientToolTraceIngress | undefined,
   targetTool: string | undefined,
@@ -453,13 +440,9 @@ function recordTraceEntry(entry: CursorClientToolTraceEntry): void {
 }
 
 /**
- * Claim the currently armed single-turn trace if this Cursor request belongs to it.
- * - Idempotent when `request._clientToolTraceTurn` is already attached for the active epoch.
- * - Initial armed turn (no bound conversation yet): binds this conversation HMAC tag and step 1.
- * - Correlated continuation: only claims when trailing contiguous messages are `toolResult` rows
- *   on the SAME conversation HMAC tag whose `toolCallId` matches a call relayed by the traced turn.
- * - Unrelated user turns on the same conversation disarm the prior capture immediately; unrelated
- *   concurrent conversations never hijack a bound turn.
+ * Claim the currently armed single-turn trace if this Cursor request belongs to it. Unrelated user
+ * turns on the same conversation disarm the prior capture immediately; unrelated concurrent
+ * conversations never hijack a bound turn.
  */
 export function claimCursorClientToolTraceTurn(request: {
   conversationId: string;

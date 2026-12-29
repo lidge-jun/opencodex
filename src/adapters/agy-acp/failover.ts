@@ -1,10 +1,4 @@
-/**
- * Same-turn failover across Antigravity accounts.
- *
- * A quota or sign-in refusal moves the turn to another account only while the client has seen no output,
- * so an answer is never repeated or mixed. Each account is tried once, and every further prompt spends
- * the request's own send budget, so the loop always ends.
- */
+/** Same-turn failover across Antigravity accounts. */
 import { SendBudgetExhaustedError, TRANSIENT_RETRY_MAX_ATTEMPTS } from "../../lib/upstream-retry";
 import type { PoolDecision } from "../../providers/account-pool/selector";
 import type { AdapterEvent } from "../../types";
@@ -82,8 +76,7 @@ export function retryablePromptError(event: ErrorEvent, kind: Transient): ErrorE
   return event;
 }
 
-/** Re-enter the normal physical send gate on the same login. Never retry setup,
- * a corrupt session, an ambiguous child exit or an already-visible response. */
+/** Re-enter the normal physical send gate on the same login. */
 export async function retryAgyPrompt(
   attempt: (emit: AccountTurn["emit"], recovery?: Transient) => Promise<void>,
   emit: AccountTurn["emit"],

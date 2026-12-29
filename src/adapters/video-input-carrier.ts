@@ -6,20 +6,7 @@ import { inlineVideoRefusal, parseInlineVideo, videoParts } from "../responses/v
 import { modelRecordValue } from "../reasoning-effort";
 import type { OcxParsedRequest, OcxProviderConfig } from "../types";
 
-/**
- * Whether the routed wire has a published carrier for every video the request holds.
- *
- * Video is the one input kind whose carrier depends on the MODEL, not only the wire. Gemini's
- * generateContent takes it on every model (inline_data, or file_data for YouTube and Files API
- * URIs). The Chat Completions `video_url` part is documented by OpenRouter, Qwen (DashScope
- * OpenAI-compatible) and Kimi, but a Chat wire in general — xAI's Grok chat models included,
- * which xAI documents as text and image input only — has none, so the translated Chat adapter
- * carries video only for a model that declares it. Every other wire refuses.
- *
- * Before this check the translated Chat, Anthropic and Cursor wires replaced the clip with a
- * text marker, and Gemini flattened an arbitrary remote URL to one, and the request still went
- * upstream and came back as an ordinary answer about a video the model never saw.
- */
+/** Whether the routed wire has a published carrier for every video the request holds. */
 export function unrepresentableVideo(
   parsed: OcxParsedRequest,
   wire: AdapterWire,

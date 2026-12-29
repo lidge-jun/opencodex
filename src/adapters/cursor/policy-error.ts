@@ -6,12 +6,8 @@ const POLICY_REVIEW_URL = "https://cursor.com/dashboard/restricted_models/claude
 const MAX_VALUE_CHARS = 16_384;
 const MAX_FIELDS = 128;
 
-/**
- * Minimal read-only projection of Cursor's aiserver.v1.ErrorDetails:
- * error=1 (MODEL_BLOCKED=58), details=2; CustomErrorDetails title=1, detail=2.
- * Verified against the native CLI schema and the #4508 Connect binary response.
- * Skip buttons, URLs, analytics and dashboardAction rather than interpreting them.
- */
+// Minimal read-only projection of Cursor's aiserver.v1.ErrorDetails: error=1 (MODEL_BLOCKED=58),
+// details=2; CustomErrorDetails title=1, detail=2.
 function isFablePolicyError(bytes: Uint8Array, custom = false): boolean {
   const reader = new BinaryReader(bytes);
   let error: number | undefined;

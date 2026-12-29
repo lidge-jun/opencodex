@@ -55,11 +55,8 @@ function textDecimal(text: string): Decimal | undefined {
   return match ? { digits: BigInt(`${match[1]}${match[2] ?? ""}`), scale: match[2]?.length ?? 0 } : undefined;
 }
 
-/**
- * Exact value of a validated capacity: quoted decimals keep their text, and numbers (already
- * rounded by JSON.parse) use their shortest decimal. Values outside the bounds, such as subnormal
- * numbers or long quoted fractions, have no exact form and leave only the numeric projection.
- */
+// Exact value of a validated capacity: quoted decimals keep their text, and numbers (already rounded by
+// JSON.parse) use their shortest decimal.
 function exactCapacity(value: unknown): Decimal | undefined {
   if (workBuddyCapacity(value) === undefined) return undefined;
   const decimal = typeof value === "string" ? textDecimal(value) : numberDecimal(value as number);

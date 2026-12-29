@@ -1,16 +1,4 @@
-/**
- * One streaming ledger pass shared by every concurrent fold of the same ledger range (L1).
- *
- * When the filter projection cannot answer, or answers only a prefix, each filtered aggregate folds
- * the rest of the ledger itself with `scanUsageLedgerCooperatively`. A Remote Link Home relays one
- * keyed read per Child, so a stale, empty or far-behind projection turned N Children into N
- * concurrent passes over the same multi-gigabyte range. Here a fold joins the queued pass for the
- * same range (start offset, ledger identity and boundary digest); the pass fans every row out to
- * each joined callback, and every joiner receives the same scan result. A caller that arrives after
- * a pass started joins the next pass for that range, which starts when the running one ends, so a
- * burst costs at most one pass in flight and one queued per range, however many keys it carries.
- * Different ranges do not wait for each other.
- */
+/** One streaming ledger pass shared by every concurrent fold of the same ledger range (L1). */
 import type { PersistedUsageEntry } from "./log";
 import { scanUsageLedgerCooperatively, type UsageLedgerScanResult } from "./ledger-scanner";
 

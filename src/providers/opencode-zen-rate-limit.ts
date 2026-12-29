@@ -1,12 +1,4 @@
-/**
- * OpenCode Zen short-window rate-limit guidance (#1145 / OCX-56).
- *
- * OpenCode's keyed Zen chat endpoint uses `https://opencode.ai/zen/v1`.
- * Free-model traffic can hit a short-window burst ceiling around 15–20 RPM
- * (community-measured). Zen often answers with opaque `429 Rate limit exceeded`
- * bodies and may omit `Retry-After` / `X-RateLimit-*`; when those headers are
- * present they still take precedence.
- */
+/** OpenCode Zen short-window rate-limit guidance. */
 import { validateClientRetryAfterHeader } from "../lib/retry-after";
 import { registryEntryForProviderDestination } from "./registry";
 
@@ -16,9 +8,8 @@ const OPENCODE_ZEN_PROVIDER_IDS = new Set(["opencode-zen"]);
 export const OPENCODE_ZEN_OBSERVED_RPM_HINT = "roughly 15-20 requests per minute";
 
 /**
- * Synthetic client backoff when Zen omits Retry-After after a rate-limit 429.
- * Longer than the generic 2s default so Codex-shaped clients do not immediately
- * re-hammer a ~15-20 RPM window.
+ * Synthetic client backoff when Zen omits Retry-After after a rate-limit 429. Longer than the generic
+ * 2s default so Codex-shaped clients do not immediately re-hammer a ~15-20 RPM window.
  */
 export const OPENCODE_ZEN_SYNTHETIC_RETRY_AFTER_SEC = 15;
 
@@ -105,9 +96,7 @@ export function enrichOpenCodeZenRateLimitMessage(
   );
 }
 
-/**
- * Zen upstream-error guidance on Responses and native Messages.
- */
+/** Zen upstream-error guidance on Responses and native Messages. */
 export function enrichOpenCodeZenUpstreamMessage(
   message: string,
   opts: Parameters<typeof enrichOpenCodeZenRateLimitMessage>[1] & { upstreamErrorType?: string | null },
@@ -129,27 +118,14 @@ export function isConsoleGoDestination(outboundUrl: string | undefined): boolean
   }
 }
 
-/**
- * The canonical refusal envelope, as served on both Console routes:
- *   {"error":{"param":null,"type":"invalid_request_error","message":"Error from provider
- *   (Console Go): Upstream request failed: [invalid_request_error] Invalid upload request."}}
- *
- * The gateway names itself Console on the Zen key route and Console Go on the Go route, so the
- * anchor is the shared product name plus the refusal sentence. The message is matched whole: a
- * bare string, a suffix, or any other envelope is a different refusal and must not be replayed.
- * Being stricter than necessary is the safe direction: a missed match leaves the turn failing
- * exactly as it does today, while a loose match spends an extra request on unrelated 400s.
- */
+// The canonical refusal envelope, as served on both Console routes. The message is matched whole: a bare
+// string, a suffix, or any other envelope is a different refusal and must not be replayed.
 const CONSOLE_UPLOAD_REFUSALS = new Set([
   "Error from provider (Console Go): Upstream request failed: [invalid_request_error] Invalid upload request.",
   "Error from provider (Console): Upstream request failed: [invalid_request_error] Invalid upload request.",
 ]);
 
-/**
- * True only for the canonical Console upload refusal on a canonical Console destination.
- * Route-gated on purpose: the message alone would let any other upstream that happens to answer
- * with this English sentence trigger a second send from an unrelated provider.
- */
+/** True only for the canonical Console upload refusal on a canonical Console destination. */
 export function isTransientConsoleGoUploadRejection(opts: {
   status: number;
   errorBody: string | undefined;

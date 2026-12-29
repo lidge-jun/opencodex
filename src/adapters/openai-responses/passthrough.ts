@@ -78,12 +78,8 @@ import { normalizeOpenGatewayResponsesInput } from "./opengateway-input";
 import { normalizeZaiResponsesInput } from "./zai-input";
 
 /**
- * Identifies DeepSeek's strict Responses replay contract: tool-bearing continuations need
- * plaintext reasoning and cannot consume opaque reasoning state. The two existing flags are
- * current evidence for that one provider contract, not equivalent capabilities: preservation
- * keeps plaintext reasoning on the wire, while adjacency marks its strict tool-history shape.
- * The moment a second provider needs this behavior, replace this derivation with an explicit
- * registry capability rather than extending the inference.
+ * Identifies DeepSeek's strict Responses replay contract: tool-bearing continuations need plaintext
+ * reasoning and cannot consume opaque reasoning state.
  */
 export function requiresPlaintextReasoningReplay(provider: OcxProviderConfig): boolean {
   return provider.preserveResponsesReasoningContent === true
@@ -112,16 +108,8 @@ function codexResponsesLiteSelected(headers: Record<string, string>, body: unkno
     && body.client_metadata[CODEX_RESPONSES_LITE_METADATA_KEY] === "true";
 }
 
-/**
- * Rewrite a compaction turn without native v2 capability, or a forced portable
- * handoff: drop the trigger and the whole tool surface, and ask for the handoff
- * summary in plain terms instead (#422). Native v1 capability is independent.
- *
- * The adapter builds from `parsed._rawBody`, so the summarizer prompt that
- * handleResponses() pushed onto `parsed.context` never reaches the wire — it has to
- * be applied here. Images go too: a summary needs no pixels, and a text-only
- * gateway would reject them.
- */
+// Rewrite a compaction turn without native v2 capability, or a forced portable handoff: drop the trigger
+// and the whole tool surface, and ask for the handoff summary in plain terms instead.
 function buildRoutedCompactionBody(body: unknown, responsesLite: boolean, prompt = COMPACT_PROMPT): unknown {
   if (!isPlainObject(body)) return body;
   // `text` goes with the tool fields: the summary must be prose, not schema-constrained JSON.
@@ -218,13 +206,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       if (!forward) outBody = normalizeRoutedAgentMessages(outBody, {
         allowStringContent: isXaiResponsesDestination(provider),
       });
-      // #5217: a sub-agent inherits the parent session's instruction block, so the identity
-      // sentence this proxy generated for the PARENT's model rides along to a worker running a
-      // different one. On a routed destination it is renamed to that destination — including the
-      // model-neutral catalog sentence, which this adapter never names itself; on a native/forward
-      // destination our sentence is dropped, because Codex's own identity wording (sent in the
-      // client's model_switch block) is the correct one there. Text the proxy did not generate —
-      // user turns, tool output, fenced code, provider-native blocks — is untouched.
+      // #5217: a sub-agent inherits the parent session's instruction block, so the identity sentence this
+      // proxy generated for the PARENT's model rides along to a worker running a different one.
       outBody = repairIdentityInResponsesBody(
         outBody,
         forward ? stripRoutedIdentity : (text: string) => nameRoutedIdentity(text, parsed.modelId),
@@ -238,22 +221,11 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       outBody = applyTierDecisionToResponsesBody(outBody, parsed.options?.tierDecision);
       preSend?.edit("up.edit.history", outBody);
       const adjacentToolResults = provider.requiresAdjacentResponsesToolResults === true;
-      // Adjacency reorders items the upstream would accept in some order. Pairing synthesizes an
-      // item the client never sent, which is a larger claim about the conversation, so it is its
-      // own capability: Kimi carries the adjacency flag but accepts a dangling call (#4726) and
-      // must not start receiving placeholders it never needed.
+      // Adjacency reorders items the upstream would accept in some order.
       const pairedToolResults = provider.requiresPairedResponsesToolResults === true;
       if (stateless) outBody = stripStatefulResponsesParams(outBody);
-      // A replay miss can leave a function_call_output whose paired function_call sat
-      // in the prefix that was never expanded. A stateless upstream cannot resolve the
-      // pair from its own storage either, so it needs the same repair the forward
-      // backend gets — dropping previous_response_id is not much use if the body that
-      // reaches the wire is unparseable.
-      // A parser can also 400 on a function_call with no matching output at all. DeepSeek gets
-      // that repair through statelessResponses. xAI cannot be marked stateless: its Responses API
-      // stores conversations for 30 days and documents previous_response_id. So it carries the
-      // pairing capability instead, which reuses the orphan-call placeholder without touching
-      // store or previous_response_id.
+      // A replay miss can leave a function_call_output whose paired function_call sat in the prefix that
+      // was never expanded.
       if (provider.annotateEmptyToolOutputs === true) {
         outBody = annotateEmptyResponsesToolOutputs(outBody, true);
       }
@@ -315,24 +287,18 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       }
       outBody = stripUnsupportedReasoningSummaryDelivery(outBody, parsed.modelId);
       outBody = stripNoneReasoningSummary(outBody);
-      // #4587: on a bridged provider, hand the destination back the search call and result the
-      // proxy executed on its behalf, in place of the hosted cell the caller replays. Scoped to
-      // its exact conversation and serving identity and recorded by the bridge itself, so a
-      // provider without the opt-in computes no identity and keeps the body reference it already
-      // had. This runs before query backfill because a restored cell is no longer one to repair.
+      // #4587: on a bridged provider, hand the destination back the search call and result the proxy
+      // executed on its behalf, in place of the hosted cell the caller replays.
       if (provider.webSearchBridge?.enabled === true) {
         outBody = restoreBridgedWebSearchCalls(outBody, bridgeSearchReplayScope(parsed._reasoningReplayScope));
       }
-      // Repair stored history from before the bridge emitted both keys, in either
-      // direction: a conversation that already recorded a web_search_call replays it
-      // every turn, and a strict parser rejects the whole request over the missing key —
-      // `queries` for DeepSeek (#930), `query` for Console Go (#3071).
+      // Repair stored history from before the bridge emitted both keys, in either direction: a
+      // conversation that already recorded a web_search_call replays it every turn, and a strict parser
+      // rejects the whole request over the missing key — `queries` for DeepSeek, `query` for Console Go.
       outBody = backfillWebSearchQueries(outBody);
-      // #5095: a conversation that already contains a `default.`-prefixed call name is refused by
-      // the upstream `^[a-zA-Z0-9_-]+$` name pattern on every later turn that replays it, so the
-      // task cannot be compacted or continued at all. Repair the replayed item here, before the
-      // canonical-destination split below, because the reported failure was a side chat on a plain
-      // OpenAI model inheriting history a routed provider had damaged.
+      // #5095: a conversation that already contains a `default.`-prefixed call name is refused by the
+      // upstream `^[a-zA-Z0-9_-]+$` name pattern on every later turn that replays it, so the task cannot
+      // be compacted or continued at all.
       outBody = repairLegacyDottedToolCallNames(outBody);
       // Shared HTTP/WS outbound projection, including concrete combo/fallback destinations.
       if (isOpenAiOperatedResponsesDestination(provider)) {
@@ -342,17 +308,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         if (provider.preserveResponsesMessageMetadata !== true) {
           outBody = stripInternalChatMessageMetadataPassthrough(outBody);
         }
-        // The same class of private field, one level up, but keyed on the DESTINATION rather than
-        // on the canonical surface alone. `src/server/responses/compact.ts` spreads the caller's
-        // raw body into native `/responses/compact` without this adapter, and applies the same
-        // destination boundary for opted-in custom gateways. Native endpoint capability does not
-        // grant OpenAI-private fields. Stripping on the canonical predicate here would make the
-        // two paths disagree for `openai-apikey`; stripping on the destination keeps every
-        // OpenAI-operated route byte-identical and removes the field exactly where it is known
-        // to break, which is a gateway this proxy does not operate.
-        //
-        // Placed before the routed compaction body is built and before serialization, so the HTTP,
-        // routed-compaction and WebSocket outbounds are all covered by this one call.
+        // The same class of private field, one level up, but keyed on the DESTINATION rather than on the
+        // canonical surface alone.
         if (!isOpenAiOperatedResponsesDestination(provider)) {
           if (parsed._compactionRequest !== true && isPlainObject(outBody)) outBody = frameCompactionHistory(outBody);
           outBody = stripCanonicalOnlyTopLevelFields(outBody);
@@ -403,11 +360,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         // OpenCode Go speaks the same dialect, which the final model id and URL identify.
         outBody = normalizeXaiResponsesWebSearch(outBody, provider, { modelId: parsed.modelId, responseUrl: url });
         outBody = injectXaiResponsesXSearch(outBody, provider, parsed._replayPrefixLen);
-        // xAI, Meta, Azure and Kimi Code (#8075) answer 400 for `output.encrypted_content`
-        // instead of ignoring it; Codex Desktop asks for it on every turn (#7878).
-        // Go multiplexes backends with different include support (#8702). Use its exact
-        // destination's common compatibility policy rather than a model-name allowlist.
-        // Azure also rejects this exact include entry, including on plain Responses routes.
+        // xAI, Meta, Azure and Kimi Code answer 400 for `output.encrypted_content` instead of ignoring
+        // it; Codex Desktop asks for it on every turn.
         const isAzureResponses = provider.adapter === "azure" || provider.adapter === "azure-openai"
           || new URL(url).hostname.toLowerCase().endsWith(".openai.azure.com");
         const arkKimi = !forward && provider.arkKimiResponsesModels?.includes(parsed.modelId);
@@ -443,11 +397,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       ) {
         outBody = promoteResponsesAdditionalTools(outBody);
       }
-      // Same native-v2/portable predicate as the routedCompaction gate in handleResponses():
-      // neither forward auth nor native v1 endpoint support implies trigger support. The
-      // compaction body build removes the tool surface and must
-      // therefore be the last routed transform that may depend on those declarations. Structural
-      // sanitizers below can still run after it.
+      // Same native-v2/portable predicate as the routedCompaction gate in handleResponses(): neither
+      // forward auth nor native v1 endpoint support implies trigger support.
       outBody = normalizeResponsesCodeMode(outBody, parsed, provider);
       preSend?.edit("up.edit.tools", outBody);
       // Replay/item-index consumers above use canonical input. Only the final outbound view is
@@ -468,10 +419,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       const threadServingIdentityChanged = parsed._stripReasoningEncryptedContent === true;
       const stripNativeCompaction = parsed._stripNativeCompactionEncryptedContent === true
         || threadServingIdentityChanged;
-      // Providers with the strict plaintext tool-continuation contract cannot consume any
-      // encrypted reasoning blob, including one whose provenance is unknown. Combo routing
-      // separately refuses a proven cross-route replay when no plaintext exists; this final
-      // serializer guard ensures the foreign opaque state is never forwarded regardless.
+      // Providers with the strict plaintext tool-continuation contract cannot consume any encrypted
+      // reasoning blob, including one whose provenance is unknown.
       const sanitizedBody = normalizeToolSchemas(
         stripItemIdsWhenUnstored(
           stripInvalidItemIds(
@@ -525,11 +474,8 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         const originalChoice = isPlainObject(parsed._rawBody) ? parsed._rawBody.tool_choice : undefined;
         finalBody = normalizeMuseToolChoice(finalBody, originalChoice);
       }
-      // The canonical ChatGPT Codex endpoint is SSE-only even though the public Responses surface
-      // permits an omitted/false `stream`. Keep the client's delivery preference on `parsed.stream`
-      // and coerce only this final upstream copy; passthrough delivery folds the terminal stream
-      // back into JSON for that client. `store` is intentionally untouched here because explicit
-      // caller storage semantics are independent of the transport required by the destination.
+      // The canonical ChatGPT Codex endpoint is SSE-only even though the public Responses surface permits
+      // an omitted/false `stream`.
       if (isCanonicalOpenAiForwardProvider(provider)
         && isPlainObject(finalBody)
         && finalBody.stream !== true) {
@@ -561,19 +507,10 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
         const hint = routingHeaders.get(CODEX_ROUTING_HINT_HEADER);
         if (hint !== null) headers[CODEX_ROUTING_HINT_HEADER] = hint;
       }
-      // The Responses adapter is passthrough: it forwards `parsed._rawBody` rather than
-      // rebuilding the body from `parsed.modelId`, and the router writes the routed id into
-      // that raw body. So a provider whose upstream rejects bracketed ids has to be honoured
-      // here, on the serialized body, not on the parsed selector. One place covers both the
-      // HTTP and the WebSocket outbound, because the WS path transports this same request
-      // instead of rebuilding it.
-      // Hosted-search history projection, after bridge restoration and tool validation. Two
-      // triggers share one bounded renderer, and tool declarations and other input stay intact:
-      // 1. The opt-in Codex Lite policy covers ordinary turns and native v2 compaction triggers
-      //    (#7268). Portable compaction was already projected by the summary builder above.
-      // 2. Any request whose final tool surface declares no hosted search. Native Sol answers a
-      //    replayed web_search_call without a matching declaration with a generic server_error
-      //    (#7250), so the cells become untrusted reference notes instead of a doomed request.
+      // The Responses adapter is passthrough: it forwards `parsed._rawBody` rather than rebuilding the
+      // body from `parsed.modelId`, and the router writes the routed id into that raw body. Native Sol
+      // answers a replayed web_search_call without a matching declaration with a generic server_error, so
+      // the cells become untrusted reference notes instead of a doomed request.
       if (isPlainObject(finalBody)
         && ((provider.projectResponsesLiteHostedSearchHistory === true && url === `${CODEX_FORWARD_BASE_URL}/responses`
           && !parsed._portableCompaction && codexResponsesLiteSelected(headers, finalBody))
@@ -597,10 +534,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
       if (modelCapabilities?.responsesWebSearchContentTypes === false) {
         wireBody = stripUnsupportedSearchContentTypes(wireBody);
       }
-      // xAI cannot take a continuation ID and instructions together. Check the
-      // final wire because a portable checkpoint can append instructions late.
-      // Do not guess that the remote history contains this turn's instructions,
-      // or drop the ID while the request still omits earlier turns.
+      // xAI cannot take a continuation ID and instructions together.
       if (!forward && !stateless && isXaiResponsesDestination(provider)
         && isPlainObject(wireBody) && typeof wireBody.previous_response_id === "string"
         && wireBody.instructions !== undefined) {
@@ -657,8 +591,6 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
     },
 
     // The passthrough normally relays the upstream stream verbatim and never parses.
-    // The exception is a routed compaction turn: the server drives this adapter like
-    // an ordinary one so the bridge can build the single compaction item (#422).
     async *parseStream(response: Response, budget: TranslatorBudget): AsyncGenerator<AdapterEvent> {
       if (!response.body) {
         yield { type: "error", message: "passthrough adapter received no response body" };

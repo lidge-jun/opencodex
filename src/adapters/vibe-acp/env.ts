@@ -1,20 +1,9 @@
 /**
- * Scoped child environment for `vibe-acp`.
- *
- * The child receives an allowlist only: the paths and locale a CLI needs, CA trust settings, proxy
- * settings for its own network calls, a private temp directory, and Mistral Vibe 3.2.9 built-in
- * tool, approval, connector, and MCP server lockdown variables (`VIBE_ENABLE_AUTO_APPROVE=false`,
- * `VIBE_DEFAULT_APPROVAL_POLICY=ask`, `VIBE_DISABLED_TOOLS=["*"]`, `VIBE_MCP_SERVERS=[]`,
- * `VIBE_ENABLE_MCP=false`, `VIBE_ENABLE_CONNECTORS=false`, `VIBE_INCLUDE_PROJECT_CONTEXT=false`).
- *
- * Mistral Vibe reads `MISTRAL_API_KEY` from its environment and prefers it in API-key mode, so a
- * key leaking in from the proxy's own environment could make a Vibe turn spend the Mistral API
- * allowance instead of the user's Vibe sign-in. No provider credential, OpenCodex variable, or
- * host `VIBE_*` lockdown override is ever inherited.
- *
- * For named profiles, `VIBE_HOME`, `VIBE_TOKEN_STORE=file`, `VIBE_TEST_DISABLE_KEYRING=1`
- * (preventing shared OS keyring OIDC and API-key bleed across accounts), and all XDG directories
- * are pinned LAST inside the isolated `0o700` profile directory.
+ * Scoped child environment for `vibe-acp`. No provider credential, OpenCodex variable, or host
+ * `VIBE_*` lockdown override is ever inherited. For named profiles, `VIBE_HOME`,
+ * `VIBE_TOKEN_STORE=file`, `VIBE_TEST_DISABLE_KEYRING=1` (preventing shared OS keyring OIDC and
+ * API-key bleed across accounts), and all XDG directories are pinned LAST inside the isolated `0o700`
+ * profile directory.
  */
 import { join } from "node:path";
 import type { OcxProviderConfig } from "../../types";

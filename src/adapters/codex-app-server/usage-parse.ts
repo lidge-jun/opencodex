@@ -1,7 +1,5 @@
-/**
- * Pure parser and `limitId`-aware sparse merger for `codex app-server` `account/rateLimits/read`
- * responses and `account/rateLimits/updated` notifications.
- */
+// Pure parser and `limitId`-aware sparse merger for `codex app-server` `account/rateLimits/read`
+// responses and `account/rateLimits/updated` notifications.
 import { validResetAtToMs } from "../../codex/quota-types";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
 import type { CodexAppServerProfileAuthKind } from "./profiles";

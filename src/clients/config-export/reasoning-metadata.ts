@@ -27,10 +27,7 @@ export function resolveExportReasoningAxes(effective: ReasoningMetadata | undefi
 /** Which of a model's levels a client can read, in the order it shows them. */
 type ReadableEfforts = (efforts: readonly string[]) => string[];
 
-/**
- * Effort-enum client compatibility only; never write these choices back into model facts.
- * A client gets known levels unless its caller says that it can read others.
- */
+/** Effort-enum client compatibility only; never write these choices back into model facts. */
 export function exportReasoningEfforts(model: ReasoningMetadata, readable: ReadableEfforts = canonicalizeReasoningEfforts): string[] | undefined {
   if (model.supportsReasoning === false) return [];
   const efforts = model.reasoningEfforts === undefined ? undefined : readable(model.reasoningEfforts);

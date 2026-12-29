@@ -1,27 +1,10 @@
-/**
- * Contract for the filtered-usage SQLite projection.
- *
- * `filter-index.ts` still ingests and reads the ledger. This file owns the
- * schema, the error types, and the snapshot a caller is allowed to see.
- */
+/** Contract for the filtered-usage SQLite projection. */
 import type { UsageLogRevision } from "./log";
 import type { UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
 import type { UsageLedgerScanResult } from "./ledger-scanner";
 
-/**
- * Bumped to 5 when the candidate indexes moved `byte_offset` ahead of every other ordered column.
- * The shape of `usage_rows` is unchanged, but a version 4 projection carries indexes that cannot
- * deliver the pager's order; the derived tables are recreated and rebuilt from the ledger rather
- * than migrated, so no stale index survives to re-introduce the per-page sort.
- *
- * Bumped to 6 when the client roster gained `t3code` and `goat`. Rows store the normalized client
- * label, and a binary that does not know a label stores `unknown`, so a projection written under a
- * different roster can hide rows from a client filter. Any version mismatch rebuilds, in both
- * directions, so a downgrade and a later upgrade each start from the ledger. Change the roster,
- * bump this.
- * Version 7 adds Orca to the roster.
- */
+/** Bumped to 5 when the candidate indexes moved `byte_offset` ahead of every other ordered column. */
 export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 7;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
 
@@ -49,18 +32,7 @@ export const BUSY_RETRY_DELAYS_MS = [10, 25, 50] as const;
 // the original short schedule instead of parking behind the long busy backoff.
 export const REBUILD_RETRY_DELAYS_MS = [10, 25, 50] as const;
 
-/**
- * The candidate tables and their indexes.
- *
- * Every candidate branch pages in ascending `byte_offset` with `byte_offset > cursor`, so the
- * ordered column must follow each equality prefix with nothing ordered-by-varying in between. A
- * `(generation, timestamp, byte_offset)` index cannot satisfy that order without sorting the whole
- * candidate range on every page, which made a deep page cost seconds instead of the streaming
- * scan's fraction of one. The window filter is therefore a residual predicate over
- * `idx_usage_rows_window`, whose monotonic cursor makes the scan one amortized pass. The same rule
- * is why `idx_usage_attr_provider_offset` and `idx_usage_attr_model_offset` exist: a lone provider
- * or model equality, like a lone client equality, still has to deliver `byte_offset` in order.
- */
+/** The candidate tables and their indexes. */
 export const SCHEMA_DDL = `
 CREATE TABLE IF NOT EXISTS ${META_TABLE} (
   key TEXT PRIMARY KEY,
@@ -154,10 +126,7 @@ export class UsageFilterIndexHomeChangedError extends Error {
   }
 }
 
-/**
- * A candidate page could not be read from the index after the reader was handed out. The
- * projection cannot serve this query, so the caller streams the ledger instead of failing.
- */
+/** A candidate page could not be read from the index after the reader was handed out. */
 export class UsageFilterIndexPageError extends Error {
   constructor(readonly pageError: unknown) {
     super("usage filter index candidate page could not be read");
@@ -165,11 +134,7 @@ export class UsageFilterIndexPageError extends Error {
   }
 }
 
-/**
- * A retained filtered projection read this generation. A full rebuild replaces every offset,
- * so a projection from an older generation must be discarded even when the file identity and
- * size are unchanged.
- */
+/** A retained filtered projection read this generation. */
 export interface UsageFilterIndexSnapshot {
   revision: UsageLogRevision | null;
   identityKey: string;
@@ -207,20 +172,11 @@ export interface UsageFilterCandidateRead {
   candidateRows: number;
   /** Returns the next bounded page of ascending row-start offsets. */
   nextPage(): number[];
-  /**
-   * Closes the database handle. Pages are not read from one long snapshot: each `nextPage()`
-   * re-checks schema and generation inside its own short transaction.
-   */
+  /** Closes the database handle. */
   close(): void;
 }
 
-/**
- * Counts a caller can assert on.
- *
- * `candidateRows` is the number of ledger rows this query selected and normalized -- not the
- * number of SQL index entries SQLite examined. For a selective filter it is far below
- * `totalRows`; for a nonselective one it is every row in scope, which is inherent.
- */
+/** Counts a caller can assert on. */
 export interface UsageFilterQueryStats {
   totalRows: number;
   /** Rows selected for this call; an append selects only the rows after its retained cursor. */
@@ -232,11 +188,7 @@ export interface UsageFilterQueryStats {
 }
 
 export interface UsageFilterIndexTestHooks {
-  /**
-   * Runs after a rebuild has staged its rows and before the publish transaction. Throwing
-   * simulates a crash at that boundary; the hook also lets a test publish from a second
-   * connection to exercise the generation fence.
-   */
+  /** Runs after a rebuild has staged its rows and before the publish transaction. */
   beforePublish?: (info: {
     dbPath: string;
     stagedGeneration: string;
@@ -258,11 +210,7 @@ export interface UsageFilterIndexTestHooks {
   afterDriftedBoundaryRead?: (info: { path: string }) => void;
   /** Runs when a read met another writer's lock, before its back-off and retry. */
   beforeBusyRetry?: (info: { dbPath: string; attempt: number }) => void;
-  /**
-   * Runs instead of the real back-off before a retry, with the delay the caller would use.
-   * Returning `true` means the hook supplied the wait; a test can then advance its own clock
-   * instead of racing a real timer. Returning nothing keeps the production delay.
-   */
+  /** Runs instead of the real back-off before a retry, with the delay the caller would use. */
   beforeRetryDelay?: (info: { dbPath: string; attempt: number; delayMs: number }) => boolean | void;
 }
 
@@ -277,10 +225,6 @@ export interface IndexMeta {
   oversizedRows: number;
   minTimestamp: number | null;
   maxTimestamp: number | null;
-  /**
-   * Which diagnostic, if any, counts the unterminated suffix after `indexedOffset`. An append
-   * re-reads that suffix, so it replaces this part of the counts instead of adding to it.
-   * `unknown` is a projection written before this was recorded.
-   */
+  /** Which diagnostic, if any, counts the unterminated suffix after `indexedOffset`. */
   tornSuffix: UsageLedgerScanResult["tornSuffix"] | "unknown";
 }

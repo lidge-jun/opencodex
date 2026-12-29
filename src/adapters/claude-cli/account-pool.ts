@@ -1,25 +1,4 @@
-/**
- * Multi-account pool selection & strict zero-output same-turn failover for `Claude Code (SDK)`.
- *
- * Strategies:
- * - `"sticky-cache"` (default): prefers the last healthy profile (or currently selected profile)
- *   to keep Anthropic's prompt cache warm; rotates only when unavailable/exhausted/cooled.
- * - `"round-robin"`: cycles fairly across healthy profiles across turns.
- * - `"least-used"`: picks the healthy profile with lowest max applicable quota utilization
- *   (ranking measured profiles ahead of unmeasured profiles).
- * - `"pinned"`: restricts strictly to the selected profile; never rotates or fails over.
- *
- * Strict Same-Turn Failover Invariants:
- * - Failover is ONLY eligible on quota refusal (429 / rate_limit_exceeded / claude_subscription_cooldown)
- *   or auth refusal (401 / claude_cli_not_logged_in) when ZERO output (`text_delta`, `thinking_delta`,
- *   `tool_call_start`, `tool_call_delta`, `tool_call_end`, or buffered structured text) has been emitted
- *   on the current HTTP request AND the request is not aborted AND `error.code !== SEND_BUDGET_EXHAUSTED_CODE`.
- * - NEVER switches mid-stream or while waiting for / returning tool results (pinned for both
- *   persistent sessions AND stateless tool-call turns via `tool-call-owners.ts`). When the owning
- *   profile is gone, the turn is refused instead of moving to another account.
- * - Model-scoped quota exhaustion cools only that model family on the account, never poisoning
- *   other model families (e.g. Opus full leaves Sonnet available).
- */
+/** Multi-account pool selection & strict zero-output same-turn failover for `Claude Code (SDK)`. */
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../../lib/errors";
 import {
@@ -87,10 +66,7 @@ export function isClaudeClientVisibleOutput(event: AdapterEvent): boolean {
     || event.type === "tool_call_end";
 }
 
-/**
- * Classify whether a terminal adapter error is eligible for zero-output same-turn failover.
- * Never classifies local `send_budget_exhausted` as a provider quota failure.
- */
+/** Classify whether a terminal adapter error is eligible for zero-output same-turn failover. */
 export function classifyClaudeFailoverError(
   event: Extract<AdapterEvent, { type: "error" }>,
 ): ClaudeFailoverErrorKind | null {
@@ -116,7 +92,6 @@ export function classifyClaudeFailoverError(
 /**
  * Detect whether the incoming request is returning tool results after the last assistant message,
  * including Messages requests that carry a trailing user text block after `tool_result` blocks.
- * Tool-result continuations MUST NOT switch accounts mid-tool-loop.
  */
 export function isClaudeToolResultContinuation(parsed: OcxParsedRequest): boolean {
   const messages = parsed.context.messages;
@@ -146,10 +121,7 @@ function finite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-/**
- * Max applicable quota utilization for `least-used` ordering.
- * Returns `undefined` when no applicable window has been measured (ranked AFTER known profiles).
- */
+/** Max applicable quota utilization for `least-used` ordering. */
 function maxApplicableQuotaUtilization(
   quota: ProviderQuota | undefined,
   modelId: string,
@@ -172,11 +144,7 @@ function maxApplicableQuotaUtilization(
   return values.length > 0 ? Math.max(...values) : undefined;
 }
 
-/**
- * Whether a cooldown cannot be shown to belong to the account signed in now. While the sign-in is
- * unreadable every cooldown holds. Once it is readable, one recorded without an account is dropped too:
- * at worst that costs a launch, and keeping it could block the wrong account for days.
- */
+/** Whether a cooldown cannot be shown to belong to the account signed in now. */
 function isOtherAccount(recordedKey: string | undefined, currentKey: string | undefined): boolean {
   return currentKey !== undefined && recordedKey !== currentKey;
 }
@@ -187,13 +155,8 @@ function currentObservation(profileName: string, statePath: string | undefined, 
   return obs && !isOtherAccount(obs.identity, accountKey) ? obs : undefined;
 }
 
-/**
- * Compute active persisted cooldown for a profile and optional model.
- * A limit the CLI reported holds until its reset. A measured full window (`>= 100%`) excludes the
- * profile only until the reading is due for renewal or the window resets, whichever is first: a top-up
- * can restore capacity early, and only a profile that is selected gets measured again. Model-scoped
- * windows apply only to their matching model family.
- */
+// Compute active persisted cooldown for a profile and optional model. Model-scoped windows apply only to
+// their matching model family.
 function persistedProfileCooldownUntil(
   profileName: string,
   now: number,
@@ -242,10 +205,7 @@ function persistedProfileCooldownUntil(
   return until;
 }
 
-/**
- * Read current runtime + persisted cooldown health for one profile. With `accountKey`, cooldowns
- * recorded for a different account that used to be signed in there are left out.
- */
+/** Read current runtime + persisted cooldown health for one profile. */
 export function getClaudeProfileRuntimeHealth(
   profileName: string,
   now = Date.now(),
@@ -298,9 +258,6 @@ export function isClaudeProfileCooledDown(
 /**
  * Synchronously mark a profile cooled down (for 429 quota) or auth-unavailable (for 401 login),
  * guaranteeing the next failover selection cannot loop back onto the same profile.
- *
- * When `modelFamily` is supplied (model-scoped exhaustion like Opus-only full), cools ONLY that
- * model family on the profile and does NOT poison other model families or account-wide `refusalUntil`.
  */
 export function recordClaudeProfileFailure(
   profileName: string,
@@ -372,11 +329,7 @@ export function recordClaudeProfileFailure(
   });
 }
 
-/**
- * Clear in-memory cooldowns, e.g. after an explicit quota refresh. Tool-call ownership is untouched:
- * a result that is still outstanding has to return to the same account. With `identityKey`, cooldowns
- * recorded for a different account are kept.
- */
+/** Clear in-memory cooldowns, e.g. after an explicit quota refresh. */
 export function clearClaudeProfileHealth(profileName: string, identityKey?: string): void {
   const recordedKey = runtimeState.health.get(profileName)?.identityKey;
   if (identityKey && recordedKey && recordedKey !== identityKey) return;
@@ -432,10 +385,7 @@ export interface ClaudeCandidateSelection {
   canFailover: boolean;
   /** True when every configured profile is currently on cooldown/auth-unavailable. */
   allCooledDown: boolean;
-  /**
-   * Set, with no candidates, when the turn may run on one profile only and that profile does not
-   * exist any more. The turn must be refused, because any other profile is another account.
-   */
+  /** Set, with no candidates, when the turn may run on one profile only and that profile does not exist any more. */
   unavailableProfile?: string;
 }
 

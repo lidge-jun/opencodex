@@ -113,11 +113,9 @@ function createAnthropicCooldownRecovery(instance: AnthropicInstanceId) {
     accountIncarnations = undefined;
   }
 
-  /**
-   * Bind a quota probe to both the credential and cooldown generations it observed before
-   * dispatch. A successful response may otherwise arrive after either credential replacement
-   * or a newer 429 and incorrectly make unrelated state eligible.
-   */
+  // Bind a quota probe to both the credential and cooldown generations it observed before dispatch. A
+  // successful response may otherwise arrive after either credential replacement or a newer 429 and
+  // incorrectly make unrelated state eligible.
   async function captureAnthropicCooldownRecoveryProbe(
     accountId: string,
     accessToken: string,

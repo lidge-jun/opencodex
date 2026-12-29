@@ -1,19 +1,4 @@
-/**
- * Unified quota backend projection (`GET /api/unified-quotas`, schema `ocx.unified-quotas/1`).
- *
- * Projects all existing quota stores without mutating or growing `src/providers/quota.ts`:
- * - Codex OAuth (`listCodexAuthAccountsSnapshot` / `codex-quota-cache.json`)
- * - Provider reports (`heldProviderQuotaReports` + `refreshHeldClaudeCliReports`, or active
- *   `fetchProviderQuotaReports` only when explicitly requested via `refresh: true`)
- * - Per-account OAuth caches (`accountQuotaCache`, Claude CLI usage admission state)
- * - Passive API-key limits (`listPassiveKeyLimits`)
- * - Server-side Meta Muse 429 limit observation (`deriveServerMuseLimitObservation`)
- * - OpenAI API prepaid balance state (`projectOpenAiPrepaidBalance`), for `openai-apikey` only
- *
- * Core product invariant: every configured provider stays a separate provider entry keyed by
- * its own configured `provider` id (e.g. `claude-cli` != `anthropic`, `codex-app-server` !=
- * `openai`, `agy-acp` != `google-antigravity`). Never merges separate providers.
- */
+/** Unified quota backend projection (`GET /api/unified-quotas`, schema `ocx.unified-quotas/1`). */
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type {
   AccountQuotaMode,
@@ -792,11 +777,7 @@ async function assembleUnifiedQuotas(
   };
 }
 
-/**
- * Project all quota stores into one `UnifiedQuotaSnapshot`.
- * Runs passively by default unless `options.refresh === true` (and caller is not already inside
- * a passive read boundary such as a Remote Link relay).
- */
+/** Project all quota stores into one `UnifiedQuotaSnapshot`. */
 export function projectUnifiedQuotas(
   config: OcxConfig,
   options: UnifiedQuotaProjectionOptions = {},

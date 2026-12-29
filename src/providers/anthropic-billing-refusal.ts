@@ -61,10 +61,7 @@ export async function readAnthropicBillingRefusal(response: Response, signal?: A
   }
 }
 
-/**
- * A 400 extra-usage refusal says this OAuth target cannot serve the turn; a later combo target
- * may. Same evidence bar as billing: an `invalid_request_error` envelope with the exact wording.
- */
+/** A 400 extra-usage refusal says this OAuth target cannot serve the turn; a later combo target may. */
 export function isAnthropicExtraUsageFailure(status: number, message: string, code?: string | null): boolean {
   if (status !== 400 || Buffer.byteLength(message, "utf8") > MAX_BILLING_REFUSAL_BYTES) return false;
   if (code != null && code !== "invalid_request_error") return false;

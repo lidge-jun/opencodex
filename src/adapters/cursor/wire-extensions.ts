@@ -2,24 +2,9 @@ import type { UnknownField } from "@bufbuild/protobuf";
 import { BinaryReader, WireType } from "@bufbuild/protobuf/wire";
 import type { AgentServerMessage, InteractionUpdate, TurnEndedUpdate } from "./gen/agent_pb";
 
-/**
- * Cursor Connect wire extensions for TurnEndedUpdate and InteractionUpdate: decoders for
- * newer `agent.v1` protobuf fields that are preserved in `@bufbuild/protobuf` `$unknown` entries
- * without modifying the generated `gen/agent_pb.ts` descriptor file.
- *
- * Field layout:
- *   - TurnEndedUpdate: 1=input_tokens (int64), 2=output_tokens (int64),
- *     3=cache_read_tokens (int64), 4=cache_write_tokens (int64), 5=reasoning_tokens (int64)
- *   - InteractionUpdate oneof `message` extensions:
- *     24=routed_model (RoutedModelUpdate { 1=display_name }),
- *     27=tool_requests_listed,
- *     28=thinking_note (ThinkingNoteUpdate { 1=text }),
- *     31=model_call_completed (ModelCallCompletedUpdate {
- *       1=model_call_id, 2=input_tokens, 3=output_tokens,
- *       4=cache_read_tokens, 5=cache_write_tokens, 6=reasoning_tokens
- *     })
- *   - AgentServerMessage: 8=ttft_breakdown
- */
+// Cursor Connect wire extensions for TurnEndedUpdate and InteractionUpdate: decoders for newer `agent.v1`
+// protobuf fields that are preserved in `@bufbuild/protobuf` `$unknown` entries without modifying the
+// generated `gen/agent_pb.ts` descriptor file.
 
 const MAX_UNKNOWN_FIELDS = 128;
 const MAX_EXTENSION_TEXT_BYTES = 256 * 1024;

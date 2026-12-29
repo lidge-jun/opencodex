@@ -168,10 +168,7 @@ export function buildCursorToolGuidanceSystemNote(
   const shellBridgeNames = wireNames.filter(isCodexShellBridgeToolName);
   const hasBareExec = shellBridgeNames.length > 0;
   const codeMode = cursorRequestUsesCodeMode(tools, toolChoice);
-  // Code mode describes how the freeform exec tool works; it does not suppress the rest of the
-  // catalog. A turn can advertise freeform `exec` AND ordinary top-level tools at once, and
-  // telling the model those are "not separate top-level tools" would make it refuse tools that
-  // are right there in its catalog. Name the ones that stay callable instead.
+  // Code mode describes how the freeform exec tool works; it does not suppress the rest of the catalog.
   const codeModeOtherTopLevelNames = codeMode
     ? wireNames.filter(name => name !== CODEX_UNIFIED_EXEC_TOOL && !isCodexShellBridgeToolName(name))
     : [];

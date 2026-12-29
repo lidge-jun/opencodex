@@ -31,10 +31,7 @@ export interface OmpGeneratedConfig {
   providers: Record<string, OmpProviderBlock>;
 }
 
-/**
- * omp validates model entries strictly. These are its documented effort
- * values; omit an unknown value rather than invalidating the whole provider.
- */
+/** omp validates model entries strictly. */
 const OMP_EFFORT_VOCABULARY = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
 
 function ompEfforts(model: ExportModel): string[] {
@@ -48,11 +45,7 @@ function ompEfforts(model: ExportModel): string[] {
   return efforts;
 }
 
-/**
- * omp's models.yml is Pi-like, but it supports effort metadata and a per-model
- * API dialect. Native OpenAI models use Responses; all routed models inherit
- * the provider's existing Chat Completions dialect.
- */
+/** omp's models.yml is Pi-like, but it supports effort metadata and a per-model API dialect. */
 export function buildOmpClientConfig(ctx: ExportContext): OmpGeneratedConfig {
   const models: OmpModelEntry[] = [];
   for (const model of normalizeExportModels(filterDirectModeBareNative(ctx.models, ctx.config))) {

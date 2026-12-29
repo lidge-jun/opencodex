@@ -3,18 +3,8 @@ import { isOpenAiOperatedResponsesDestination } from "../../providers/openai-tie
 import { normalizedProviderEndpoint, PROVIDER_REGISTRY } from "../../providers/registry";
 import type { OcxProviderConfig } from "../../types";
 
-/**
- * #6675: a custom Responses provider drops replayed plaintext reasoning unless it sets
- * `preserveResponsesReasoningContent`. That default is deliberate (the ChatGPT backend rejects
- * echoed raw reasoning, and forwarding it costs tokens), but it is silent, and the similarly named
- * Chat-wire `preserveReasoningContentModels` does not opt in. Say so once per destination.
- *
- * Only a hand-configured `openai-responses` row with key auth qualifies. Registry presets (matched
- * by endpoint on either OpenAI wire, since a preset may be routed to Responses per model), OAuth and
- * forward rows, Azure, and OpenAI-operated destinations are skipped: their replay contract is
- * curated, so blanking there is a decision rather than a missing setting. The notice carries only
- * the destination host and option names, never request content.
- */
+// #6675: a custom Responses provider drops replayed plaintext reasoning unless it sets
+// `preserveResponsesReasoningContent`.
 const MAX_NOTICED_DESTINATIONS = 64;
 const noticedDestinations = new Set<string>();
 

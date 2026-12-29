@@ -1,11 +1,4 @@
-/**
- * Multi-key pool for key-auth providers (the API-key twin of OAuth multiauth).
- *
- * `provider.apiKey` stays the single source of truth for routing — it always mirrors the
- * ACTIVE pool entry, so the router/adapters never learn about the pool. The pool itself
- * lives in `provider.apiKeyPool` in config.json (same file that already holds apiKey).
- * A legacy bare `apiKey` is projected as one row on reads and seeded on first mutation.
- */
+/** Multi-key pool for key-auth providers (the API-key twin of OAuth multiauth). */
 import { createHash } from "node:crypto";
 import { saveConfigPreservingClaudeCode } from "../config";
 import type { OcxConfig, OcxProviderConfig } from "../types";
@@ -42,16 +35,8 @@ export function maskApiKey(value: string): string {
 
 /**
  * Split a pasted key value into candidate credentials. A plain API key is one row; a pasted GCP
- * credential JSON (or several, comma/space-separated — the same convention as newline-separated
- * API keys) is one row per JSON object. File paths are rejected with guidance rather
- * than stored, because they are the most common paste mistake and silently break at runtime.
- *
- * Honors the parseGcpCredentialJson contract "a literal key that starts with `{` is never eaten":
- * a brace-leading value that is NOT recognizable credential JSON falls back to a plain literal
- * row (preserving the old single-line behavior), and only a multi-line or multi-object paste that
- * fails credential validation rejects with guidance. The brace scanner tracks JSON string and
- * escape state so a `}` inside a string field does not split the object early; any non-separator
- * text between objects is rejected rather than silently discarded.
+ * credential JSON (or several, comma/space-separated — the same convention as newline-separated API
+ * keys) is one row per JSON object.
  */
 export function splitCredentialPaste(value: string): Array<string | { credentialJson: string }> {
   const trimmed = (value ?? "").trim();
@@ -69,10 +54,7 @@ export function splitCredentialPaste(value: string): Array<string | { credential
     }
     return [trimmed];
   }
-  // Brace-leading scans: split adjacent JSON objects (comma/newline separated). The scanner
-  // tracks string/escape state so braces inside JSON string fields do not count, and records
-  // each object's [start, end] so the gap check below can reject non-separator junk between
-  // objects in one pass.
+  // Brace-leading scans: split adjacent JSON objects (comma/newline separated).
   const spans: Array<{ start: number; end: number }> = [];
   const objects: string[] = [];
   let depth = 0;
@@ -159,11 +141,7 @@ export function providerCredentialInputError(provider: { apiKey?: unknown; apiKe
   return undefined;
 }
 
-/**
- * Store a pasted GCP credential JSON in the OS keychain and return the `gcp-sa:` marker for it.
- * Verified write (read-back check) mirrors storeProviderKeyInKeychain; on any failure the caller
- * receives an error instead of half-stored state.
- */
+/** Store a pasted GCP credential JSON in the OS keychain and return the `gcp-sa:` marker for it. */
 function storeGcpCredentialJson(config: OcxConfig, name: string, credentialJson: string, existedBefore: boolean): string {
   const probe = probeProviderKeychain();
   if (!probe.available) throw new Error(`OS keychain unavailable: ${probe.reason}`);

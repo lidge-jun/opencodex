@@ -8,12 +8,9 @@ export interface OcxWebSearchSidecarConfig {
   /**
    * Which backend actually runs the server-side search. "openai" replays the hosted web_search via
    * the ChatGPT forward provider (gpt-mini sidecar); "anthropic" runs web_search_20250305 on a Claude
-   * model authenticated by the STORED anthropic OAuth credential. "xai" runs Grok hosted web_search
-   * and optional x_search through stored Grok OAuth. "gemini" (google_search grounding via the
-   * Antigravity CCA transport) and "exa" (non-LLM search JSON via an operator key) are explicit-only
-   * and stay inactive until their executors ship. Unset ALWAYS resolves to "openai"; no backend is ever
-   * auto-selected from credential availability (that once sent incompatible models to the
-   * Anthropic API — see resolveSidecarBackend).
+   * model authenticated by the STORED anthropic OAuth credential. Unset ALWAYS resolves to "openai";
+   * no backend is ever auto-selected from credential availability (that once sent incompatible models
+   * to the Anthropic API — see resolveSidecarBackend).
    */
   backend?: "openai" | "anthropic" | "xai" | "gemini" | "exa";
   /** Sidecar model that runs the real server-side web_search (must be a native ChatGPT model). */
@@ -23,11 +20,7 @@ export interface OcxWebSearchSidecarConfig {
    * and src/lib/redact.ts strips it from any logged structure or error string.
    */
   exaApiKey?: string;
-  /**
-   * Opt-in X (Twitter) search for the xai backend: adds the hosted x_search tool next to
-   * web_search. Limits are doc-validated at the management layer AND in the executor:
-   * handles <=20 per list, allow XOR exclude, ISO-8601 dates.
-   */
+  /** Opt-in X (Twitter) search for the xai backend: adds the hosted x_search tool next to web_search. */
   xSearch?: {
     enabled?: boolean;
     allowedXHandles?: string[];
@@ -49,9 +42,7 @@ export interface OcxWebSearchSidecarConfig {
   /**
    * Stream the routed model's leading output (text/thinking deltas) live instead of buffering the
    * whole iteration. Live delivery stops at the first tool-call boundary so web_search interception
-   * stays atomic. Tradeoff: text the model emits BEFORE deciding to search — which buffered mode
-   * silently drops — becomes visible to the client and may partially repeat in the post-search
-   * answer. Default: false (buffered, previous behavior).
-  */
+   * stays atomic.
+   */
   streamRoutedModelOutput?: boolean;
 }
