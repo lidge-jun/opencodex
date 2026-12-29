@@ -291,6 +291,8 @@ async function tick(): Promise<void> {
       });
       return;
     }
+    // A person decides about an unclear interruption first. Until then no tick writes a Codex file. What is above writes none.
+    if ((await import("./change-record")).automaticCodexWriteSkip()) return;
     // Config-surface healing precedes catalog work: a desktop app rewrite that stripped the
     // injected routing keys leaves the catalog file untouched, so the converge below would
     // report "no change" while Codex serves its native model picker. Re-injecting through the
@@ -318,14 +320,15 @@ async function tick(): Promise<void> {
     // A stop or restart landed while the funnel was loading: the result belongs to a
     // generation that no longer owns the timer, so it must not publish.
     if (entryGeneration !== generation) return;
+    const { automaticCodexWriteSkip } = await import("./change-record");
     const converge = createManagementConvergeCodex(config, {
-      beforeCommit: hubDiscovery
-        ? () => {
-          const current = loadConfig();
-          return entryGeneration === generation && current.catalogAutoRefresh?.enabled === true
-            && isCatalogAutoRefreshEnabled(current);
-        }
-        : undefined,
+      beforeCommit: () => {
+        if (automaticCodexWriteSkip()) return false;
+        if (!hubDiscovery) return true;
+        const current = loadConfig();
+        return entryGeneration === generation && current.catalogAutoRefresh?.enabled === true
+          && isCatalogAutoRefreshEnabled(current);
+      },
     });
     const outcome = await converge(createCatalogConvergeRequest({ deadlineMs: TICK_DEADLINE_MS }));
     if (entryGeneration !== generation) return;

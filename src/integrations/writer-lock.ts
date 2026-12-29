@@ -6,15 +6,16 @@
  * are a contract with it. The contents are ours.
  *
  * A lock names its holder by PID, OS creation identity and PID space (src/lib/process-holder.mjs), so a lock whose
- * holder is gone can be told apart from one that is held, even after the OS gave the PID to another process.
+ * holder is gone can be told apart from one that is held, even after the OS gave the PID to another process. It names the
+ * machine too (writer-lock-machine.ts), because a home can be shared.
  *
  * Contract and field list: structure/clients/integration-writer-lock.md.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync } from "node:fs";
-import { link, open, readFile, rm, writeFile } from "node:fs/promises";
+import { closeSync, existsSync, linkSync, lstatSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
+import { machineIdentity, writtenOnThisMachine } from "./writer-lock-machine";
 
 const LOCK_DEADLINE_MS = 2_000;
 const LOCK_DELAYS_MS = [20, 40, 80, 160, 200] as const;
@@ -45,6 +46,8 @@ export interface IntegrationWriterLockRecord {
   processStartTime: string | null;
   /** Where the PID was issued: selfHolderIdentity().ownerScope, as digests. */
   pidSpace: object;
+  /** machineIdentity(); null where it cannot be read. Missing up to 2.100.38. */
+  machine?: string | null;
   /** What the lock protects, for example "integration:opencode". */
   ownerScope: string;
   acquiredAt: string;
@@ -65,7 +68,11 @@ export interface IntegrationWriterLockSeams {
   pid: number;
   /** Process identity readers for a recorded holder. */
   holder?: ProcessHolderIo;
+  /** This machine, for its own record and for judging another one. */
+  machine?: () => string | null;
 }
+
+type HolderSeams = Pick<IntegrationWriterLockSeams, "pid" | "holder" | "machine">;
 
 export class IntegrationWriterLockBusyError extends Error {
   constructor(readonly lockPath: string) {
@@ -97,48 +104,53 @@ function isWindowsTransient(error: unknown): boolean {
  * Create the lock so that it is never visible half written: a finished private file is hard-linked into place, and
  * a link refuses an existing name just as "wx" does. A file system without hard links gets a direct "wx" create.
  */
-async function publishLockFile(path: string, payload: string, options: { flag: "wx"; mode: 0o600 }): Promise<void> {
+function publishLockFile(path: string, payload: string, options: { flag: "wx"; mode: 0o600 }): void {
   const staged = `${path}.${randomUUID()}.staged`;
   try {
-    await writeFile(staged, payload, options);
-    await link(staged, path);
+    writeFileSync(staged, payload, options);
+    linkSync(staged, path);
     return;
   } catch (error) {
     const code = errorCode(error);
     if (code === "ENOENT" || code === "EEXIST") throw error;
   } finally {
-    await rm(staged, { force: true }).catch(() => { /* a private leftover that no reader treats as a lock */ });
+    try { rmSync(staged, { force: true }); } catch { /* a private leftover that no reader treats as a lock */ }
   }
-  const file = await open(path, options.flag, options.mode);
+  const descriptor = openSync(path, options.flag, options.mode);
   try {
-    await file.writeFile(payload);
-    await file.close();
+    try { writeFileSync(descriptor, payload); } finally { closeSync(descriptor); }
   } catch (error) {
-    await file.close().catch(() => { /* the write failure is the one to report */ });
-    await rm(path, { force: true }).catch(() => { /* an unattributed lock is recovered once it is old */ });
+    try { rmSync(path, { force: true }); } catch { /* an unattributed lock is recovered once it is old */ }
     throw error;
   }
   // This create was briefly empty. A process suspended there long enough can lose the lock before it writes.
-  if (await readFile(path, "utf8") !== payload) {
+  if (readFileSync(path, "utf8") !== payload) {
     throw Object.assign(new Error("integration writer lock was replaced while it was created"), { code: "EEXIST" });
   }
 }
 
-async function removeLockFile(path: string): Promise<void> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      // An already-absent lock is a successful release, as it is for DSH.
-      await rm(path, { force: true });
-      return;
-    } catch (error) {
-      if (!isWindowsTransient(error) || attempt >= WINDOWS_TRANSIENT_RETRIES) throw error;
-      await Bun.sleep(LOCK_DELAYS_MS[0]);
-    }
+/** One attempt to remove a lock. False when Windows refused it for the moment and another attempt is worth it. */
+function removeLockFileOnce(path: string, attempt: number): boolean {
+  try {
+    // An already-absent lock is a successful release, as it is for DSH.
+    rmSync(path, { force: true });
+    return true;
+  } catch (error) {
+    if (!isWindowsTransient(error) || attempt >= WINDOWS_TRANSIENT_RETRIES) throw error;
+    return false;
   }
 }
 
+async function removeLockFile(path: string): Promise<void> {
+  for (let attempt = 0; !removeLockFileOnce(path, attempt); attempt += 1) await Bun.sleep(LOCK_DELAYS_MS[0]);
+}
+
+function removeLockFileSync(path: string): void {
+  for (let attempt = 0; !removeLockFileOnce(path, attempt); attempt += 1) Bun.sleepSync(LOCK_DELAYS_MS[0]);
+}
+
 export const defaultIntegrationWriterLockSeams: IntegrationWriterLockSeams = {
-  writeFile: publishLockFile,
+  writeFile: async (path, payload, options) => publishLockFile(path, payload, options),
   removeFile: removeLockFile,
   now: () => Date.now(),
   delay: milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds)),
@@ -196,12 +208,13 @@ function isRecord(value: Record<string, unknown>): boolean {
  * A version 1 record is judged on evidence alone. The other two forms carry too little to prove anything, so age
  * decides as well; a writer paused for longer than that age while creating its lock is the accepted risk.
  */
-function abandonedLock(lockPath: string, holderIo?: ProcessHolderIo): ObservedLock | null {
+function abandonedLock(lockPath: string, holderIo?: ProcessHolderIo, machine = machineIdentity): ObservedLock | null {
   const lock = readLock(lockPath);
   if (!lock || (typeof process.geteuid === "function" && lock.uid !== BigInt(process.geteuid()))) return null;
   const value = parseLock(lock.text);
   if (value && isRecord(value)) {
     if (unreleasedTokens.has(value.token as string)) return lock;
+    if (!writtenOnThisMachine(value, machine(), holderIo)) return null;
     const holder = { pid: value.pid, startTime: value.processStartTime, ownerScope: value.pidSpace };
     return observeRecordedHolder(holder, holderIo) === "gone" ? lock : null;
   }
@@ -211,7 +224,7 @@ function abandonedLock(lockPath: string, holderIo?: ProcessHolderIo): ObservedLo
   return Number.isSafeInteger(value?.pid) && holderPidMayBeAlive(value!.pid as number, holderIo) ? null : lock;
 }
 
-function newRecord(ownerScope: string, seams: IntegrationWriterLockSeams): { token: string; payload: string } {
+function newRecord(ownerScope: string, seams: HolderSeams): { token: string; payload: string } {
   const identity = selfHolderIdentity(seams.holder);
   const record: IntegrationWriterLockRecord = {
     version: LOCK_VERSION,
@@ -219,10 +232,45 @@ function newRecord(ownerScope: string, seams: IntegrationWriterLockSeams): { tok
     pid: seams.pid,
     processStartTime: identity.startTime ?? null,
     pidSpace: identity.ownerScope,
+    machine: (seams.machine ?? machineIdentity)(),
     ownerScope,
     acquiredAt: new Date().toISOString(),
   };
   return { token: record.token, payload: `${JSON.stringify(record)}\n` };
+}
+
+/** A change to a lock file. The decisions below only ask for them, so waiting and synchronous writers share one logic. */
+type LockFileStep = { create: string; payload: string } | { remove: string };
+type LockFileSteps<T> = Generator<LockFileStep, T, void>;
+
+async function runSteps<T>(steps: LockFileSteps<T>, seams: IntegrationWriterLockSeams): Promise<T> {
+  for (let next = steps.next(); ;) {
+    if (next.done) return next.value;
+    const step = next.value;
+    try {
+      if ("create" in step) await seams.writeFile(step.create, step.payload, { flag: "wx", mode: 0o600 });
+      else await seams.removeFile(step.remove);
+    } catch (error) {
+      next = steps.throw(error);
+      continue;
+    }
+    next = steps.next();
+  }
+}
+
+function runStepsSync<T>(steps: LockFileSteps<T>): T {
+  for (let next = steps.next(); ;) {
+    if (next.done) return next.value;
+    const step = next.value;
+    try {
+      if ("create" in step) publishLockFile(step.create, step.payload, { flag: "wx", mode: 0o600 });
+      else removeLockFileSync(step.remove);
+    } catch (error) {
+      next = steps.throw(error);
+      continue;
+    }
+    next = steps.next();
+  }
 }
 
 /**
@@ -231,28 +279,28 @@ function newRecord(ownerScope: string, seams: IntegrationWriterLockSeams): { tok
  * A create can report a failure after it made the lock: a network file system answers EEXIST for its own link, or a
  * scanner refuses the read-back. The lock then carries our token and nobody else can take it, so it is ours.
  */
-async function createLock(
-  lockPath: string,
-  record: { token: string; payload: string },
-  seams: IntegrationWriterLockSeams,
-): Promise<boolean> {
+function* createLock(lockPath: string, record: { token: string; payload: string }): LockFileSteps<boolean> {
   try {
-    await seams.writeFile(lockPath, record.payload, { flag: "wx", mode: 0o600 });
+    yield { create: lockPath, payload: record.payload };
     return true;
   } catch (error) {
-    const lock = readLock(lockPath);
-    if (lock && parseLock(lock.text)?.token === record.token) return true;
+    if (holdsToken(lockPath, record.token)) return true;
     if (errorCode(error) === "EEXIST") return false;
     throw error;
   }
 }
 
+function holdsToken(lockPath: string, token: string): boolean {
+  const lock = readLock(lockPath);
+  return lock !== null && parseLock(lock.text)?.token === token;
+}
+
 /** Remove a lock this process created, unless someone removed it by hand and another holder took its place. */
-async function releaseLock(lockPath: string, token: string, seams: IntegrationWriterLockSeams): Promise<void> {
+function* releaseLock(lockPath: string, token: string): LockFileSteps<void> {
   const current = readLock(lockPath);
   if (current && parseLock(current.text)?.token !== token) return;
   try {
-    await seams.removeFile(lockPath);
+    yield { remove: lockPath };
   } catch (error) {
     unreleasedTokens.add(token);
     throw error;
@@ -268,18 +316,18 @@ async function releaseLock(lockPath: string, token: string, seams: IntegrationWr
  *
  * A claim is a lock like any other: when its holder died, the same rule recovers it one level down.
  */
-async function removeAbandonedLock(
+function* removeAbandonedLock(
   lockPath: string,
   ownerScope: string,
-  seams: IntegrationWriterLockSeams,
-): Promise<boolean> {
-  const observed = abandonedLock(lockPath, seams.holder);
+  seams: HolderSeams,
+): LockFileSteps<boolean> {
+  const observed = abandonedLock(lockPath, seams.holder, seams.machine);
   if (!observed) return false;
   const claimPath = `${lockPath}.takeover`;
   const claim = newRecord(ownerScope, seams);
   let claimed = false;
   try {
-    claimed = await createLock(claimPath, claim, seams);
+    claimed = yield* createLock(claimPath, claim);
   } catch (error) {
     if (!isWindowsTransient(error)) throw error;
   } finally {
@@ -287,15 +335,15 @@ async function removeAbandonedLock(
   }
   if (!claimed) {
     // One abandoned file fewer is progress: the caller looks at the lock again before it waits or gives up.
-    return removeAbandonedLock(claimPath, ownerScope, seams);
+    return yield* removeAbandonedLock(claimPath, ownerScope, seams);
   }
   try {
-    const current = abandonedLock(lockPath, seams.holder);
+    const current = abandonedLock(lockPath, seams.holder, seams.machine);
     if (!current || !sameLock(observed, current)) return false;
-    await seams.removeFile(lockPath);
+    yield { remove: lockPath };
     return true;
   } finally {
-    await releaseLock(claimPath, claim.token, seams);
+    yield* releaseLock(claimPath, claim.token);
   }
 }
 
@@ -311,15 +359,15 @@ function describeLockFiles(lockPath: string): string {
 }
 
 async function acquireLock(lockPath: string, ownerScope: string, seams: IntegrationWriterLockSeams): Promise<string> {
-  const startedAt = seams.now();
-  const deadlineMs = Math.min(LOCK_DEADLINE_MS, seams.waitLeftMs?.() ?? LOCK_DEADLINE_MS);
   // One token for every attempt, so a lock an earlier attempt did make is recognized by the next one.
   const record = newRecord(ownerScope, seams);
+  const startedAt = seams.now();
+  const deadlineMs = Math.min(LOCK_DEADLINE_MS, seams.waitLeftMs?.() ?? LOCK_DEADLINE_MS);
   let delayIndex = 0;
   let transientFailures = 0;
   for (;;) {
     try {
-      if (await createLock(lockPath, record, seams)) return record.token;
+      if (await runSteps(createLock(lockPath, record), seams)) return record.token;
     } catch (error) {
       if (!isWindowsTransient(error) || transientFailures++ >= WINDOWS_TRANSIENT_RETRIES) {
         unreleasedTokens.add(record.token);
@@ -327,7 +375,7 @@ async function acquireLock(lockPath: string, ownerScope: string, seams: Integrat
       }
     }
     try {
-      if (await removeAbandonedLock(lockPath, ownerScope, seams)) continue;
+      if (await runSteps(removeAbandonedLock(lockPath, ownerScope, seams), seams)) continue;
     } catch (error) {
       unreleasedTokens.add(record.token);
       throw new IntegrationWriterLockIOError(lockPath, "acquire", error);
@@ -369,7 +417,7 @@ export async function withIntegrationWriterLock<T>(
     outcome = { ok: false, error };
   }
   try {
-    await releaseLock(lockPath, token, seams);
+    await runSteps(releaseLock(lockPath, token), seams);
   } catch (error) {
     // Cleanup cannot replace the protected operation's actual failure.
     if (!outcome.ok) throw outcome.error;
@@ -377,4 +425,66 @@ export async function withIntegrationWriterLock<T>(
   }
   if (!outcome.ok) throw outcome.error;
   return outcome.value;
+}
+
+/** The lock of one file, held by a writer that cannot await. */
+export interface HeldWriterLock {
+  readonly path: string;
+  readonly token: string;
+}
+
+export type WriterLockAttempt =
+  | { kind: "held"; lock: HeldWriterLock }
+  | { kind: "busy" }
+  /** Something that is not a lock file has its name. Nobody may remove it, so waiting does not help. */
+  | { kind: "unsafe" };
+
+/** One attempt without waiting, under the same rules as {@link withIntegrationWriterLock}. */
+export function tryHoldWriterLockSync(configPath: string, ownerScope: string): WriterLockAttempt {
+  const lockPath = `${configPath}.lock`;
+  const record = newRecord(ownerScope, defaultIntegrationWriterLockSeams);
+  for (;;) {
+    let created: boolean;
+    try { created = runStepsSync(createLock(lockPath, record)); } catch (error) {
+      // The lock can be there all the same. Nobody else ever has this token, so this process may take such a lock back.
+      unreleasedTokens.add(record.token);
+      if (!isWindowsTransient(error)) throw error;
+      return { kind: "busy" };
+    }
+    if (created) return { kind: "held", lock: { path: lockPath, token: record.token } };
+    try {
+      if (lstatSync(lockPath, { throwIfNoEntry: false })?.isFile() === false) return { kind: "unsafe" };
+      if (!runStepsSync(removeAbandonedLock(lockPath, ownerScope, defaultIntegrationWriterLockSeams))) return { kind: "busy" };
+    } catch (error) {
+      if (!isWindowsTransient(error)) throw error;
+      return { kind: "busy" };
+    }
+  }
+}
+
+/**
+ * Whether somebody is inside. Read-only. A writer removes its own notes before its lock, so a note that is still the same
+ * after this said false has nobody working on it, even when the process that wrote it is alive.
+ */
+export function writerLockInUse(lockPath: string): boolean {
+  return lstatSync(lockPath, { throwIfNoEntry: false }) !== undefined && abandonedLock(lockPath) === null;
+}
+
+export function writerLockHeld(lock: HeldWriterLock): boolean {
+  return holdsToken(lock.path, lock.token);
+}
+
+/** False when the lock was not this holder's any more, or could not be removed. This process then recovers it itself. */
+export function releaseWriterLockSync(lock: HeldWriterLock): boolean {
+  if (!writerLockHeld(lock)) {
+    // It can still be there and only unreadable for the moment. Nobody else ever has this token.
+    unreleasedTokens.add(lock.token);
+    return false;
+  }
+  try {
+    runStepsSync(releaseLock(lock.path, lock.token));
+    return true;
+  } catch {
+    return false;
+  }
 }

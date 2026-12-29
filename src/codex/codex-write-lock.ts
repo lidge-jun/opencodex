@@ -41,7 +41,8 @@ import type {
 } from "./convergence-types";
 import { getCodexHome } from "./paths";
 import { nativeMainOwnerFilesystemSupported } from "./native-main-owner";
-import { openCodexCoordinatorTransaction } from "./transition-state";
+import {
+  CodexCoordinatorLegacyAmbiguousError, openCodexCoordinatorTransaction } from "./transition-state";
 import {
   CodexUserIdentityRefusal,
   resolveCodexCoordinatorDatabasePath,
@@ -73,6 +74,8 @@ export type CodexWriteLockResult<T> =
       reason: CodexWriteLockRefusalReason;
       retryable: false;
       message: string;
+      /** See CodexCoordinatorLegacyAmbiguousError. */
+      routedWithoutRow?: boolean;
     };
 
 export interface CodexWriteLockOptions {
@@ -146,7 +149,7 @@ export interface CodexWriteCommitContext {
  * reporting that as "integration is OFF" sent operators hunting for a toggle they never set
  * (#4236). `sibling` is a second instance beside a live proxy that owns the routing.
  */
-export type CodexWriteLockSkipReason = "desired_disabled" | "desired_enabled" | "hub-gated" | "sibling" | "client-writers";
+export type CodexWriteLockSkipReason = "desired_disabled" | "desired_enabled" | "hub-gated" | "sibling" | "client-writers" | "recovery-pending";
 
 /** A synchronous under-lock policy re-read proved the requested apply stale. */
 export class CodexWriteLockSkipped extends Error {
@@ -334,8 +337,10 @@ export async function withCodexWriteLock<T>(
       // that is how a UI spins on a problem only the user can fix.
       if (!isBusyError(error)) {
         if (error instanceof CodexUserIdentityRefusal) return refuse("lock_path_unsafe", error.message);
-        return refuse("lock_unavailable",
-          error instanceof Error ? error.message : "The Codex write lock could not be opened.");
+        return {
+          ...refuse<T>("lock_unavailable", error instanceof Error ? error.message : "The Codex write lock could not be opened."),
+          ...(error instanceof CodexCoordinatorLegacyAmbiguousError && error.routedWithoutRow ? { routedWithoutRow: true } : {}),
+        };
       }
       if (performance.now() >= deadline) {
         return { status: "busy", reason: "deadline", retryable: true, waitedMs: waited(), lockId: target.lockId };

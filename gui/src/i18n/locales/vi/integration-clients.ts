@@ -98,6 +98,7 @@ export const integrationClients: Record<keyof typeof source, string> = {
   "integrations.native.error.notInstalled": "Grok Build chưa được cài đặt, nên không có gì để thay đổi.",
   "integrations.native.error.configBusy": "Cấu hình đang được lưu ở nơi khác và không thể thay đổi. Hãy thử lại sau ít phút.",
   "integrations.native.error.desktopUnsafeMetadata": "Metadata của Claude Desktop tại {path} không thể được đọc một cách an toàn, vì vậy thư viện của nó không được thay đổi.",
+  "integrations.native.error.claudeUnsafeMetadata": "Không thể hoàn tất một thay đổi cài đặt Claude Code bị gián đoạn, vì vậy các cài đặt được giữ nguyên.",
   "integrations.native.error.desktopCleanupIncomplete": "Claude Desktop đang trỏ tới chế độ tiêu chuẩn, nhưng các file credential opencodex cũ vẫn còn tại: {paths}.",
   "integrations.native.msg.desktopDisabled": "Tích hợp Claude Desktop đã bị vô hiệu hóa.",
   "integrations.native.msg.desktopEnabled": "Tích hợp Claude Desktop đã được kích hoạt.",

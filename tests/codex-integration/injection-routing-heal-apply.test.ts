@@ -119,15 +119,18 @@ async function waitForHeal(handle) {
   }
 
   if (mode === "raced") {
-    // injectCodexConfig reads config.toml before its first await. The Codex app rewrites the file
-    // right after that read, so the coordinated write lock finds the admitted state stale before the
-    // healer's guard ever runs. Routing still names the dead port.
+    // The Codex app rewrites config.toml right after injectCodexConfig read it to plan the write, so
+    // the coordinated write lock finds the admitted state stale before the healer's guard ever runs.
+    // Routing still names the dead port.
     const rewritten = before + "# rewritten by the Codex app\n";
     const results = [];
-    const handle = run("dead", async (port, cfg, options) => {
-      const pending = injectCodexConfig(port, cfg, options);
+    const plan = require("./src/codex/inject/plan"), prepare = plan.prepareCodexInjectionPlan;
+    require("bun:test").spyOn(plan, "prepareCodexInjectionPlan").mockImplementation((...args) => {
       if (results.length === 0) fs.writeFileSync(configPath, rewritten);
-      const result = await pending;
+      return prepare(...args);
+    });
+    const handle = run("dead", async (port, cfg, options) => {
+      const result = await injectCodexConfig(port, cfg, options);
       results.push(result);
       return result;
     });

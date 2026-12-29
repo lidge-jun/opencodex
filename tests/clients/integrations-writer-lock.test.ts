@@ -10,7 +10,8 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import "../../src/lib/process-holder-native";
-import { ownerScope, selfStartIdentity } from "../../src/lib/process-holder.mjs";
+import { ownerScope, selfStartIdentity, INIT_PID_NAMESPACE_SCOPE } from "../../src/lib/process-holder.mjs";
+import { machineIdentity, ownRecordedOwner, recordedOwnerGone } from "../../src/integrations/writer-lock-machine";
 import { ZCODE_STORE_SCHEMA_VERSION } from "../../src/clients/config-export/zcode-store";
 import { fileIO } from "../../src/integrations/config-io";
 import { INTEGRATION_CLIENTS, INTEGRATION_CLIENT_IDS, type IntegrationClientId } from "../../src/integrations/registry";
@@ -20,7 +21,7 @@ import {
 } from "../../src/integrations/writer";
 import {
   defaultIntegrationWriterLockSeams, IntegrationWriterLockBusyError, IntegrationWriterLockIOError,
-  withIntegrationWriterLock, type IntegrationWriterLockSeams,
+  releaseWriterLockSync, tryHoldWriterLockSync, withIntegrationWriterLock, writerLockHeld, writerLockInUse, type IntegrationWriterLockSeams,
 } from "../../src/integrations/writer-lock";
 import type { OcxConfig } from "../../src/types";
 import { findDeadPid } from "../helpers/dead-pid";
@@ -88,9 +89,11 @@ describe("the lock record", () => {
     expect(text.endsWith("}\n")).toBe(true);
     const value = JSON.parse(text) as Record<string, unknown>;
     expect(Object.keys(value)).toEqual([
-      "version", "token", "pid", "processStartTime", "pidSpace", "ownerScope", "acquiredAt",
+      "version", "token", "pid", "processStartTime", "pidSpace", "machine", "ownerScope", "acquiredAt",
     ]);
-    expect(value).toMatchObject({ version: 1, pid: process.pid, ownerScope: OWNER, pidSpace: ownerScope() });
+    expect(value).toMatchObject({ version: 1, pid: process.pid, ownerScope: OWNER, pidSpace: ownerScope(), machine: machineIdentity() });
+    // A small container has none. macOS and Windows always do.
+    if (process.platform !== "linux" || value.machine !== null) expect(value.machine).toMatch(/^[0-9a-f]{32}$/);
     expect(value.processStartTime).toBe(selfStartIdentity()!);
     expect(readdirSync(root)).toEqual([]);
   });
@@ -128,6 +131,55 @@ describe("a lock found in place", () => {
   test("is held when the PID was issued in another PID space", async () => {
     plant(record({ pidSpace: { ...ownerScope(), host: "0".repeat(32) } }), 60 * MINUTE);
     await expectHeld();
+  });
+
+  describe("on a home that several machines share", () => {
+    // The initial PID namespace has the same number on every machine, and the host name can be the same too.
+    const scope = { host: "h".repeat(32), network: "n".repeat(32), pidNamespace: INIT_PID_NAMESPACE_SCOPE };
+    const here = { ...scope, boot: "b".repeat(32) }, elsewhere = { ...scope, boot: "c".repeat(32) }, named = { host: scope.host };
+    const on = (machine: string | null, ownScope: object = here) => fastSeams({ machine: () => machine, holder: { ownScope: ownScope as typeof here } });
+
+    test.each([
+      ["another machine", { machine: "2", pidSpace: elsewhere }, "1", here],
+      ["a machine without an ID in another boot", { machine: null, pidSpace: elsewhere }, "1", here],
+      ["an unknown machine, and this one has no ID", { machine: null, pidSpace: elsewhere }, null, here],
+      ["another machine, on a system that records only the host name", { machine: "2", pidSpace: named }, "1", named],
+      ["a machine without an ID, on a system that records only the host name", { machine: null, pidSpace: named }, null, named],
+    ] as const)("the lock of %s stays, although its PID is unused here", async (_whose, fields, own, ownScope) => {
+      plant(record(fields), 60 * MINUTE);
+      await expectHeld(on(own, ownScope));
+    });
+
+    test.each([
+      ["this machine before a restart", { machine: "1", pidSpace: elsewhere }, "1", here],
+      ["this boot, without a machine ID", { machine: null, pidSpace: here }, null, here],
+      ["this machine, on a system that records only the host name", { machine: "1", pidSpace: named }, "1", named],
+      ["an older version, which names no machine", { pidSpace: elsewhere }, "1", here],
+    ] as const)("the lock of %s is recovered", async (_whose, fields, own, ownScope) => {
+      plant(record(fields));
+      expect(await enter(on(own, ownScope))).toBe("entered");
+    });
+  });
+
+  test("reading the machine ID starts no program, and its time does not count as waiting", async () => {
+    const spawn = spyOn(Bun, "spawnSync");
+    try { machineIdentity(); expect(spawn).not.toHaveBeenCalled(); } finally { spawn.mockRestore(); }
+    plant(record({ pid: process.pid, processStartTime: selfStartIdentity() }));
+    let now = 0, waits = 0, reads = 0;
+    const slow = { ...defaultIntegrationWriterLockSeams, now: () => now, delay: async (ms: number) => { now += ms; if (++waits === 2) rmSync(lockPath); },
+      machine: () => { if (++reads === 1) now += 5_000; return machineIdentity(); } };
+    expect(await enter(slow)).toBe("entered");
+    expect(waits).toBe(2);
+  });
+
+  test("a recovery record of another machine is not judged here, and one of an unknown machine is", () => {
+    const pid = findDeadPid(), owner = { pid, ownerScope: ownerScope() };
+    expect(ownRecordedOwner()).toMatchObject({ pid: process.pid, machine: machineIdentity() });
+    expect(recordedOwnerGone(ownRecordedOwner())).toBe(false);
+    expect(recordedOwnerGone({ ...owner, machine: "1" }, "2")).toBe(false);
+    expect(recordedOwnerGone({ ...owner, machine: "1" }, "1")).toBe(true);
+    for (const machine of [null, undefined]) expect(recordedOwnerGone({ ...owner, machine }, "1")).toBe(true);
+    expect(recordedOwnerGone({ ...owner, machine: "1" }, null)).toBe(true);
   });
 
   test("is held when a newer version wrote it", async () => {
@@ -605,5 +657,89 @@ describe("the files a mutation locks", () => {
     await expect(applyIntegrationCoordinated(input("opencode", { io }), { lockSeams: seams }))
       .rejects.toThrow("the account directory changed");
     expect(created).toEqual([`${path}.lock`]);
+  });
+});
+
+describe("a writer that cannot await", () => {
+  const attempt = () => tryHoldWriterLockSync(configPath, OWNER);
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a lock that cannot be read when it is released is recovered by this process", () => {
+    const held = attempt();
+    if (held.kind !== "held") throw new Error(held.kind);
+    chmodSync(lockPath, 0o000);
+    expect(releaseWriterLockSync(held.lock)).toBe(false);
+    expect(attempt().kind).toBe("busy");
+    chmodSync(lockPath, 0o600);
+    const next = attempt();
+    if (next.kind !== "held") throw new Error(next.kind);
+    expect(attempt().kind).toBe("busy");
+    expect(releaseWriterLockSync(next.lock)).toBe(true);
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  test("a lock taken over from a dead holder is held against this process too", () => {
+    plant(record());
+    const taken = attempt();
+    if (taken.kind !== "held") throw new Error(taken.kind);
+    expect(writerLockInUse(lockPath)).toBe(true);
+    expect(attempt().kind).toBe("busy");
+    expect(writerLockHeld(taken.lock)).toBe(true);
+    expect(releaseWriterLockSync(taken.lock)).toBe(true);
+    expect(writerLockInUse(lockPath)).toBe(false);
+  });
+
+  test("holds the same lock file as a waiting writer, in both directions", async () => {
+    const held = attempt();
+    if (held.kind !== "held") throw new Error("setup");
+    expect(held.lock.path).toBe(lockPath);
+    expect(JSON.parse(readFileSync(lockPath, "utf8"))).toMatchObject({ version: 1, pid: process.pid, ownerScope: OWNER });
+    expect(attempt()).toEqual({ kind: "busy" });
+    await expectHeld();
+    expect(releaseWriterLockSync(held.lock)).toBe(true);
+    expect(readdirSync(root)).toEqual([]);
+    await withIntegrationWriterLock(configPath, OWNER, async () => { expect(attempt()).toEqual({ kind: "busy" }); }, fastSeams());
+  });
+
+  test("recovers a lock whose holder is gone in its only attempt, and a claim beside it", () => {
+    plant(record());
+    plant(record(), 0, `${lockPath}.takeover`);
+    const held = attempt();
+    expect(held.kind).toBe("held");
+    expect(readdirSync(root)).toEqual(["config.json.lock"]);
+  });
+
+  test("leaves a lock that proves nothing alone until it is old", () => {
+    plant("");
+    expect(attempt()).toEqual({ kind: "busy" });
+    plant("", 11 * 60_000);
+    expect(attempt().kind).toBe("held");
+  });
+
+  test("reports a directory and a link under the lock name as unsafe and keeps them", () => {
+    mkdirSync(lockPath);
+    expect(attempt()).toEqual({ kind: "unsafe" });
+    rmSync(lockPath, { recursive: true });
+    if (process.platform === "win32") return;
+    symlinkSync(join(root, "nowhere"), lockPath);
+    expect(attempt()).toEqual({ kind: "unsafe" });
+    expect(lstatSync(lockPath).isSymbolicLink()).toBe(true);
+  });
+
+  test("does not release a lock another holder has by now", () => {
+    const held = attempt();
+    if (held.kind !== "held") throw new Error("setup");
+    plant(record({ pid: process.pid }));
+    expect(writerLockHeld(held.lock)).toBe(false);
+    expect(releaseWriterLockSync(held.lock)).toBe(false);
+    expect(existsSync(lockPath)).toBe(true);
+  });
+
+  test("remembers nothing for attempts that found somebody else inside", () => {
+    plant(record({ pid: process.pid }));
+    const remember = spyOn(Set.prototype, "add");
+    try {
+      for (let index = 0; index < 20; index++) expect(attempt()).toEqual({ kind: "busy" });
+      expect(remember.mock.calls.filter(([value]) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value))).toEqual([]);
+    } finally { remember.mockRestore(); }
   });
 });

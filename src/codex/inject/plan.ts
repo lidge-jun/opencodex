@@ -23,8 +23,9 @@ import {
   journaledInjectedSubagentDefaults,
   journaledOwnedCatalogBinding,
   journaledReplacedRootWebSearch,
+  type InjectedJournalOwnership,
 } from "../journal";
-import { preserveAdvisorTableEol, REALTIME_WS_BASE_URL_KEY, stripJournaledOpenaiBaseUrl } from "../injected-marker";
+import { preserveAdvisorTableEol, REALTIME_WS_BASE_URL_KEY, rootTomlString, stripJournaledOpenaiBaseUrl } from "../injected-marker";
 import { CODEX_CONFIG_PATH, CODEX_PROFILE_PATH, codexCatalogBindingForPath, resolveCodexStateDbPath } from "../paths";
 import { transformManagedSubagentDefaults, type WrittenSubagentDefaults } from "../subagent-defaults";
 import type { OcxConfig } from "../../types";
@@ -110,6 +111,37 @@ export interface CodexInjectionPlanOk {
   historyPreflight(): string | null;
   /** The witness candidate: the bytes this plan commits. */
   candidate: CodexWriteCandidate;
+}
+
+/** What the journal has to say is ours once this plan is written. */
+export function injectedOwnershipOf(plan: CodexInjectionPlanOk): InjectedJournalOwnership {
+  return {
+    // A root override is ours whenever we wrote one and no user-owned value won. That is
+    // loopback Design B, the client-compaction form, and a table form that retained the
+    // root line for paginated history. Journaling it matters because the marker comment
+    // is not durable: the Codex app can reserialize config.toml and drop comments, and
+    // restore then has only the journaled value to distinguish our line from a user's.
+    // Other table forms record null.
+    injectedOpenaiBaseUrl: (plan.providerTableMode && !plan.keepRootOverrideAlongsideTable) || plan.keptUserBaseUrl
+      ? null
+      : rootTomlString(plan.content, "openai_base_url"),
+    // The sideband override is ours only when we wrote it this pass (never in legacy mode,
+    // never when the user owns either key).
+    injectedRealtimeWsBaseUrl: plan.providerTableMode || plan.keptUserBaseUrl || plan.keptUserRealtimeWsBaseUrl
+      ? null
+      : rootTomlString(plan.content, REALTIME_WS_BASE_URL_KEY),
+    // The web-search pair follows the sidecar's master switch, and it is the one root value we
+    // REPLACE rather than only add: the operator's own mode has to leave the file while the
+    // switch is off. Both halves are recorded here — the value we wrote (the marker comment is
+    // not durable) and the line we removed (so re-enabling the sidecar can return it).
+    injectedRootWebSearch: plan.injectedRootWebSearch,
+    replacedRootWebSearch: plan.replacedRootWebSearch,
+    injectedSubagentDefaults: plan.injectedSubagentDefaults,
+    // This is the catalog artifact selected for this injection, even when config.toml
+    // already points at that path and therefore needs no textual rewrite.
+    injectedCatalogPath: plan.catalogPath,
+    injectedCatalogBinding: plan.injectedCatalogBinding,
+  };
 }
 
 export type CodexInjectionPlan =

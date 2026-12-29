@@ -3,7 +3,7 @@ import { canDisconnectClient, fileClientState } from "../../../../src/integratio
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { navigateHash } from "../../hash-routing";
-import { useT } from "../../i18n/shared";
+import { useI18n, useT } from "../../i18n/shared";
 import { Notice, Switch, type NoticeTone } from "../../ui";
 import ClientMark from "../../components/ClientMark";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
@@ -17,6 +17,7 @@ import { RollbackHistory } from "./RollbackHistory";
 import ConnectionsPanel from "./ConnectionsPanel";
 import GatewayClientsOverview from "./GatewayClientsOverview";
 import { describeRefusal } from "./refusal-copy";
+import { recoveryText } from "./recovery-copy";
 import { previewRecoveryFor, type PreviewRecovery } from "./preview-recovery";
 import { loadCursorIntegrationStatus } from "./cursor-api";
 import {
@@ -175,8 +176,9 @@ function OverviewCard({
   /** Present only for an applied client whose file drifted: the "Update needed" pill re-applies it. */
   onReapply: ((fallbackFocus: () => HTMLElement | null) => void) | null;
 }) {
-  const t = useT();
-  const detail = row.detail ?? (row.detailKey ? t(row.detailKey, row.detailVars ?? undefined) : null);
+  const { t, locale } = useI18n();
+  const recovery = recoveryText(row, t, locale);
+  const detail = recovery ?? row.detail ?? (row.detailKey ? t(row.detailKey, row.detailVars ?? undefined) : null);
   const toggleBlocked = row.toggleBlocked !== null
     && (row.applied || row.toggleBlocked.reason === "orphaned_marker");
   const blockedText = toggleBlocked && row.toggleBlocked && (row.toggle === "claude" || row.toggle === "grok" || row.toggle === "codex")
@@ -242,7 +244,7 @@ function OverviewCard({
         pretend to be a path.
       */}
       {detail && (
-        <p className={row.detail ? "integration-path" : "integration-meta"}>{detail}</p>
+        <p className={row.detail && recovery === null ? "integration-path" : "integration-meta"}>{detail}</p>
       )}
       {row.status?.reason === "candidate-conflict" && row.status.conflictPaths?.map(path => (
         <Notice key={path} tone="err">{t("integrations.status.candidateConflict", { path })}</Notice>
@@ -258,8 +260,8 @@ function OverviewCard({
               // advisory refusal must all be resolved before mutation.
               disabled={row.state === "unknown"
                 || !row.installed
-                || row.state === "recovering"
-                || ((row.state === "conflict" || row.state === "unavailable") && !canDisconnect)
+                || (row.state === "recovering" && !row.settlesOnToggle)
+                || ((row.state === "conflict" || row.state === "unavailable") && !canDisconnect && !row.settlesOnToggle)
                 || toggleBlocked
                 || pending}
               label={`${t(row.labelKey)} — ${toggleOn

@@ -1,4 +1,5 @@
 import { configWriteLockFailureMessage, withConfigWriteLockHeld, publishConfigWrite, watchConfigWriteTargets, publishConfigWriteTarget, type LockHandle } from "./config-write-lock";
+import { settleCodexChangeBeforeEdit } from "./change-record";
 import { codexHomeIsAbsent } from "./codex-home-owner";
 /**
  * prompt-journal.ts — the write transaction behind the prompt-layer surface.
@@ -258,9 +259,11 @@ export function recoverIfNeeded(
 ): RecoveryOutcome {
   if (codexHomeIsAbsent(dirname(expectedTargets.configPath)) && !existsSync(journalPath)) return { ok: true, action: "none" };
   const locked = withConfigWriteLockHeld(expectedTargets.configPath, heldConfigWriteLock, held => {
+  const unsettled = settleCodexChangeBeforeEdit(held);
   watchConfigWriteTargets(held, [journalPath, expectedTargets.storePath]);
   const raw = readOrNull(journalPath);
   if (raw === null) return { ok: true, action: "none" };
+  if (unsettled) return { ok: false, error: "recovery_required", detail: unsettled };
 
   const record = decodeJournal(raw);
   if (record === null) {

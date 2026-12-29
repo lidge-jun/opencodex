@@ -105,9 +105,10 @@ export const HUB_GATED_SKIP_MESSAGE =
 /**
  * Why a local-client write was skipped. The gate outranks the toggle: it is the surprising one.
  * `sibling` outranks both: this process is a second instance beside a live owner. `client-writers` is the
- * kill switch (src/features/kill-switches.ts).
+ * kill switch (src/features/kill-switches.ts). `recovery-pending`: an interrupted write may have changed config.toml and
+ * nobody can tell how, so only a person's own action writes Codex files.
  */
-export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling" | "client-writers";
+export type LocalClientSkipReason = "desired_disabled" | "hub-gated" | "sibling" | "client-writers" | "recovery-pending";
 
 /**
  * "hub-gated" is claimed only when the toggle is ON and the gate is what stopped the write.
@@ -304,13 +305,13 @@ export async function syncCodexOnStartIfEnabled(
   // #7423: "published" means this proxy now owns what Codex reads: the sync succeeded and
   // wrote config and catalog (or the catalog, when an external provider owns config.toml).
   // A skipped sync (sibling, hub gate, desired OFF) published nothing of its own.
-  // Neither did one that client-writers stopped after the catalog: the config is not this proxy's.
+  // Neither did one that stopped after the catalog, for client-writers or an interrupted change: the config is not this proxy's.
   const { status, skippedReason } = (outcome ?? {}) as { status?: unknown; skippedReason?: unknown };
   return {
     ran: true,
     catalogWritten: outcome?.catalogWritten === true,
     cacheSynced: outcome?.cacheSynced === true,
-    published: outcome?.ok === true && (status === "applied" || (status === "catalog-only" && skippedReason !== "client-writers")),
+    published: outcome?.ok === true && (status === "applied" || (status === "catalog-only" && skippedReason !== "client-writers" && skippedReason !== "recovery-pending")),
   };
 }
 

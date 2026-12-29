@@ -838,7 +838,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
               reason: applied.reason,
               path: applied.path,
               ...(applied.diagnostic ? { diagnostic: applied.diagnostic } : {}),
-            }, applied.reason === "foreign_env" || applied.reason === "intercept_disabled" || applied.reason === "client_writers_disabled" ? 409 : 500);
+            }, applied.reason === "foreign_env" || applied.reason === "intercept_disabled" || applied.reason === "client_writers_disabled" || applied.reason === "busy" ? 409 : 500);
           }
           appliedMode = "first-party"; appliedPath = applied.path;
           let gatewayRemoved = false;
@@ -994,7 +994,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
             code: "claude_desktop_first_party_refused", reason: firstPartyRemoved.reason,
             applied: true, saved: committed.ok, mode: "gateway", path: result.path,
             ...(modeWarning ? { warning: modeWarning } : {}),
-          }, 500) };
+          }, firstPartyRemoved.reason === "busy" ? 409 : 500) };
         }
         return { result, committed, modeWarning, pickerOff, firstPartyRemoved };
       });
@@ -1373,8 +1373,10 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
     if (body.cliFirstParty !== undefined && Object.keys(body).length !== 1)
       return jsonResponse({ error: "cliFirstParty must be sent alone", code: "cli_first_party_not_alone" }, 400);
     if (body.cliFirstParty !== undefined) {
+      const { afterClaudeModeChange } = await import("../../claude/mode-change-queue");
+      const response = await afterClaudeModeChange(async () => {
       const { claudeInterceptEnabled, claudeInterceptProxyPort, getClaudeInterceptState } = await import("../../claude/intercept/runtime");
-      const { captureDesktopFirstPartyRollback, inspectDesktopFirstParty, observeClaudeDesktopMode, withFirstPartySecretsSettled } = await import("../../claude/desktop-first-party");
+      const { captureDesktopFirstPartyRollback, inspectDesktopFirstParty, observeClaudeDesktopMode, rollbackDesktopFirstPartySettled, withFirstPartySecretsSettled } = await import("../../claude/desktop-first-party");
       const { claudeFirstPartyTransition } = await import("../../claude/first-party-transition");
       const { firstPartyDesired, readFirstPartyProxyStatus, reconcileClaudeFirstPartySettings } = await import("../../claude/first-party-settings");
       const { commitClaudeCodeBlock } = await import("../../claude/claude-code-block");
@@ -1437,7 +1439,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       const committed = outcome.value;
       if ("refusal" in committed) return jsonResponse(committed.refusal, 409);
       let result: ReturnType<typeof reconcileClaudeFirstPartySettings> | undefined;
-      const { getConfigDir, withConfigDirHardeningSettled } = await import("../../config/paths");
+      const { getConfigDir } = await import("../../config/paths");
       try { result = await withFirstPartySecretsSettled(getConfigDir(), () => {
         if (body.cliFirstParty) restoreSettings = captureDesktopFirstPartyRollback(config);
         return (deps.reconcileClaudeFirstPartySettings ?? reconcileClaudeFirstPartySettings)(config,
@@ -1446,7 +1448,7 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
       if (!result?.ok) {
         let settingsRestored = true;
         if (body.cliFirstParty) {
-          try { settingsRestored = result?.reason === "ca_unavailable" || await withConfigDirHardeningSettled(getConfigDir(), () => restoreSettings?.() ?? false); } catch { settingsRestored = false; }
+          try { settingsRestored = result?.reason === "ca_unavailable" || result?.reason === "busy" || await rollbackDesktopFirstPartySettled(getConfigDir(), () => restoreSettings?.() ?? false); } catch { settingsRestored = false; }
           let rollback: ReturnType<typeof mutatePersistedConfig<OcxConfig["claudeCode"]>>;
           try {
             rollback = await settleConfigRoot(configRoot(), () => mutatePersistedConfig(persisted => {
@@ -1469,16 +1471,15 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
         const code = result?.reason ?? "write_failed";
         return jsonResponse({ error: "Claude first-party reconciliation failed", code,
           ...(result?.diagnostic ? { diagnostic: result.diagnostic } : {}),
-          ...(!body.cliFirstParty && code === "unreadable"
+          ...(!body.cliFirstParty && (code === "unreadable" || code === "busy")
             ? { cliFirstParty: false, warnings: ["settings_residual"] } : {}),
           ...(body.cliFirstParty && !settingsRestored
             ? { warnings: ["settings_rollback_incomplete"] } : {}) },
-          code === "intercept_disabled" || code === "foreign_env" || code === "client_writers_disabled" ? 409 : 500);
+          code === "intercept_disabled" || code === "foreign_env" || code === "client_writers_disabled" || code === "busy" ? 409 : 500);
       }
       const finalDesired = firstPartyDesired(config, observeClaudeDesktopMode(config));
       const residual = !finalDesired.desktop && !finalDesired.cli
         && readFirstPartyProxyStatus(config, bound?.proxyPort ?? null) !== "none";
-      await syncClaudeAgentDefsBestEffort();
       return jsonResponse({ ok: true, enabled: config.claudeCode?.enabled !== false,
         nativePassthrough: config.claudeCode?.nativePassthrough !== false,
         cliFirstParty: body.cliFirstParty,
@@ -1486,6 +1487,10 @@ async function handleAgentSettingsRoutesImpl(ctx: ManagementContext): Promise<Re
           ...(committed.retainedAmbiguous ? ["shared_proxy_retained"] : []),
           ...(residual ? ["settings_residual"] : []),
         ] });
+      });
+      // It can ask providers for their models, so nobody waits in line for it.
+      if (response.ok) await syncClaudeAgentDefsBestEffort();
+      return response;
     }
     const checked = prepareClaudeCodePatch(config, body);
     if (checked instanceof Response) return checked;

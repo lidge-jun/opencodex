@@ -185,7 +185,8 @@ test("Repair preserves a hostless unsafe config lock and returns the upstream no
   });
   writeFileSync(journalPath, journalBytes);
   const rev = await revision(fx);
-  const lockPath = configWriteLockPath(fx.configPath);
+  // An older OpenCodex wrote this lock without saying on which host.
+  const lockPath = configWriteLockPath(fx.configPath).replace(/\.lock$/, ".ocx-write.lock");
   const lockBytes = JSON.stringify({ token: "legacy-owner", pid: process.pid, acquiredAt: Date.now() });
   writeFileSync(lockPath, lockBytes);
   const refused = await call("POST", "/api/codex-prompt/repair", fx, { confirm: true, revision: rev });
@@ -627,7 +628,7 @@ describe("POST /api/codex-prompt/base/import", () => {
     let rewritten = false;
     const spy = spyOn(fs, "writeFileSync").mockImplementation(((path: fs.PathOrFileDescriptor, data: string | NodeJS.ArrayBufferView, options?: fs.WriteFileOptions) => {
       write(path, data, options);
-      if (!rewritten && String(path) === lockPath) {
+      if (!rewritten && String(path).startsWith(lockPath)) {
         rewritten = true;
         write(externalPath, "edited while the confirm held the locks", "utf8");
       }
@@ -664,7 +665,7 @@ describe("POST /api/codex-prompt/base/import", () => {
     let peerConfig: string | null = null;
     const spy = spyOn(fs, "writeFileSync").mockImplementation(((path: fs.PathOrFileDescriptor, data: string | NodeJS.ArrayBufferView, options?: fs.WriteFileOptions) => {
       write(path, data, options);
-      if (peerConfig === null && String(path) === lockPath) {
+      if (peerConfig === null && String(path).startsWith(lockPath)) {
         const copy = join(fx.baseVariantDir, readdirSync(fx.baseVariantDir)[0]!);
         peerConfig = `model_instructions_file = ${JSON.stringify(copy)}\n# peer selected the managed copy\n`;
         write(fx.configPath, peerConfig, "utf8");
@@ -698,7 +699,7 @@ describe("POST /api/codex-prompt/base/import", () => {
     let peerConfig: string | null = null;
     const spy = spyOn(fs, "writeFileSync").mockImplementation(((path: fs.PathOrFileDescriptor, data: string | NodeJS.ArrayBufferView, options?: fs.WriteFileOptions) => {
       write(path, data, options);
-      if (peerConfig === null && String(path) === lockPath) {
+      if (peerConfig === null && String(path).startsWith(lockPath)) {
         symlinkSync(join(fx.baseVariantDir, readdirSync(fx.baseVariantDir)[0]!), alias);
         peerConfig = `model_instructions_file = ${JSON.stringify(alias)}\n`;
         write(fx.configPath, peerConfig, "utf8");

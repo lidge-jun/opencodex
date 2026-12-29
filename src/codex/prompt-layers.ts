@@ -46,6 +46,7 @@ import {
 import { readBaseImportSource } from "./prompt-layers/import-source";
 import { release, stillHeld, tryAcquire } from "./prompt-lock";
 import { configWriteLockFailureMessage, withConfigWriteLockHeld, publishConfigWrite, publishConfigWriteTarget, watchConfigWriteTargets, type LockHandle } from "./config-write-lock";
+import { settleCodexChangeBeforeEdit } from "./change-record";
 
 // ---------------------------------------------------------------------------
 // Inventory — ONE definition, consumed by the route and the GUI alike.
@@ -720,6 +721,8 @@ function commitPrepared(
   try {
     // Store -> config; cleanup protection starts before config acquisition.
     const configLocked = withConfigWriteLockHeld(configPath, undefined, configHandle => {
+    const unsettled = settleCodexChangeBeforeEdit(configHandle);
+    if (unsettled) return { ok: false, error: "recovery_required", detail: unsettled };
     watchConfigWriteTargets(configHandle, [storePath, journalPath]);
     // 1. recovery first: a journal on disk means an earlier attempt never
     //    committed, and we must not stack a second transaction on top of it.

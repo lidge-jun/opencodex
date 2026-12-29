@@ -1054,7 +1054,7 @@ async function handleConfigRoutesImpl(ctx: ManagementContext): Promise<Response 
     // decision. A toggle may have persisted while this process was gathering.
     const runtime = readRuntimePort(process.pid);
     const config = loadConfig();
-    const result = await syncModelsToCodex(runtime?.port, config, null);
+    const result = await syncModelsToCodex(runtime?.port, config, null, undefined, { explicitConnect: true });
     // A sync used to stop here, so a Grok fence or a Desktop profile kept whatever
     // context windows it was written with while the Codex catalog moved on. The
     // startup path already fans out to every enabled client; this is the same fan-out

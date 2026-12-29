@@ -89,6 +89,14 @@ export interface OverviewRow {
   toggle: OverviewClientId | NativeIntegrationClientId | null;
   /** A read-time refusal that disables the switch before a doomed mutation. */
   toggleBlocked: NativeStatus["disableBlocked"];
+  /**
+   * Codex and Claude Code settle an interrupted or foreign state in the same request that switches them, so their
+   * switch stays usable in it. Every other client is locked until the state is resolved.
+   */
+  settlesOnToggle?: true;
+  /** Why a client is recovering. It replaces the detail line. Render it with recoveryText. */
+  recovery?: NativeStatus["recovery"];
+  recoveryReason?: string;
   /** Live native path used by the consequence dialog and localized refusals. */
   togglePath: string | null;
   /** Set only for a file client whose live status is still needed by the card. */
@@ -212,6 +220,9 @@ function codexRow(
     hash: "integrations/codex",
     labelKey: "integrations.tab.codex" as TKey,
     toggle: "codex" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
@@ -304,6 +315,9 @@ function claudeRow(
     hash: "claude/code",
     labelKey: "integrations.tab.claude" as TKey,
     toggle: "claude" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
