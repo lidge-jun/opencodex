@@ -1,10 +1,3 @@
-/**
- * Process-local cooldown health store for generic OAuth multi-account failover.
- *
- * Kept as a leaf module so `src/oauth/health.ts` and `src/providers/account-pool/unified-pool-contract.ts`
- * can read live generic OAuth cooldowns without importing `src/oauth/generic-account-failover.ts`
- * (which imports `./index`, creating a cycle back through `./health`).
- */
 import { createHash } from "node:crypto";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
 import type { QuotaModelFamily } from "./account-quota-rank";
@@ -30,7 +23,6 @@ export function museCooldownClearedAt(accountId: string): number | undefined {
   return museClearedAt.get(accountId);
 }
 
-/** Pure credential identity hash used to fence persisted/in-memory Kiro account evidence. */
 export function kiroEvidenceIdentity(account: ProviderAccount): string {
   const cred = account.credential;
   return createHash("sha256").update(JSON.stringify([
@@ -113,11 +105,6 @@ export function genericAccountCooldownSnapshot(
   return entry ? { cooldownUntil: entry.cooldownUntil, cooldownSource: entry.cooldownSource } : null;
 }
 
-/**
- * Effective cooldown snapshot including family-scoped holds (e.g. Antigravity `gem`/`cla`).
- * Returns `scope: "account"` for an account-wide hold, or `scope: "family"` when only
- * one or more quota families are cooled, or `null` when no live cooldown exists.
- */
 export function genericAccountEffectiveCooldownSnapshot(
   provider: string,
   accountId: string,
@@ -173,7 +160,6 @@ export function earliestGenericCooldownUntil(providerName: string, now = Date.no
   return earliest;
 }
 
-/** Clear all health entries globally or for one provider slot. */
 export function clearGenericAccountHealthEntries(providerName?: string): void {
   if (!providerName || providerName === "meta-muse") museClearedAt.clear();
   if (!providerName) {

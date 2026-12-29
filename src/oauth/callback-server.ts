@@ -118,7 +118,6 @@ export abstract class OAuthCallbackFlow {
     }
   }
 
-  /** Build provider-specific authorization URL. */
   abstract generateAuthUrl(state: string, redirectUri: string): Promise<{ url: string; instructions?: string }>;
 
   /** Exchange authorization code for OAuth tokens. */
@@ -297,35 +296,14 @@ export abstract class OAuthCallbackFlow {
   }
 }
 
-/**
- * Parse a redirect URL or code string to extract code and state.
- * `kind` records the syntactic shape so callers can enforce state on authorization
- * responses (url/query) while exempting raw in-session codes.
- */
 export function parseCallbackInput(input: string): { kind: "url" | "query" | "raw"; code?: string; state?: string } {
   const value = input.trim();
   if (!value) return { kind: "raw" };
 
   try {
     const url = new URL(value);
-    // Also read the fragment. No provider configured here returns one — every
-    // OAuthCallbackFlow asks for response_type=code without response_mode, so
-    // the parameters land in the query — but a full URL whose parameters sit in
-    // the hash parses as a valid URL with no code, and reading only the query
-    // rejects it as "no authorization code found in input". This is the one
-    // place a fragment-returning provider would land, and the raw branch below
-    // already understands `code#state`.
-    //
-    // The query wins as a WHOLE when it carries the response, and the two
-    // fields are never mixed across collections. Reading `code` and `state`
-    // independently would accept `?state=<expected>#code=<other>` — one
-    // response assembled from two sources — which is exactly the confusion a
-    // state check exists to prevent. An authorization response arrives in one
-    // place; treat it that way.
-    //
-    // Only `code` and `state` are read — never a token. This repo does not
-    // implement the implicit grant and a paste field must not become the place
-    // it appears.
+    // The query wins as a WHOLE when it carries the response, and the two fields are never mixed
+    // across collections.
     const fragment = new URLSearchParams(url.hash.replace(/^#/, ""));
     const source = url.searchParams.has("code") ? url.searchParams : fragment;
     return {

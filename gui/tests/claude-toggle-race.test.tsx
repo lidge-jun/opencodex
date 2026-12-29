@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -15,17 +16,7 @@ import { answerVersionCheck } from "./helpers/runtime-server";
  * serialization it depended on has to move with it.
  */
 
-const globals = [
-  "document",
-  "window",
-  "navigator",
-  "localStorage",
-  "sessionStorage",
-  "fetch",
-  "IS_REACT_ACT_ENVIRONMENT",
-] as const;
-
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -72,23 +63,10 @@ const CLAUDE_CODE_STATE = {
 };
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previousGlobals;
-  // The switch now lives on the Claude Code surface, so the route has to be
-  // the one that mounts it.
-  testWindow = new Window({ url: "http://localhost/#claude/code" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ url: "http://localhost/#claude/code", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   (globalThis as Record<string, unknown>).__APP_VERSION__ = "0.0.0-test";
-
-  // The resource store is module-level: without this, the previous test's Claude Code state
-  // seeds the next mount and its cold-start GET is skipped (staleAfterMs).
   clearClientResourceStoresForTests();
   putBodies = [];
   claudeEnabled = false;
@@ -101,7 +79,6 @@ beforeEach(() => {
   putGate = new Promise<void>((resolve) => {
     releasePut = resolve;
   });
-
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -161,36 +138,24 @@ beforeEach(() => {
     }
     return jsonResponse({});
   }) as typeof fetch;
-
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
+  dom.setFetch(mockFetch as typeof fetch);
   Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => {
-      current.unmount();
-    });
-    root = null;
-  }
-  releasePut?.();
-  releasePut = null;
-  putGate = null;
-  testWindow.close();
-  // Clear the auth-fetch install latch along with the window it was installed against.
-  //
-  // `installApiAuthFetch` installs once per module instance. Leaving the latch set after
-  // this window closes makes a LATER test's own install a silent no-op, so its requests go
-  // out unwrapped and it fails only when run after this file. Restoring the globals is not
-  // enough; the latch lives in the module.
-  const { resetApiAuthFetchForTests } = await import("../src/api");
-  resetApiAuthFetchForTests();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      releasePut?.();
+      releasePut = null;
+      putGate = null;
+      const { resetApiAuthFetchForTests } = await import("../src/api");
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 
@@ -227,7 +192,6 @@ function firstPartySwitch(): HTMLButtonElement {
   if (!button) throw new Error("Claude CLI first-party switch not found");
   return button as HTMLButtonElement;
 }
-
 
 function previewButton(label: "Turn on" | "Cancel"): HTMLButtonElement | null {
   return (Array.from(container.querySelectorAll("button")).find(button => button.textContent === label) as HTMLButtonElement | undefined) ?? null;

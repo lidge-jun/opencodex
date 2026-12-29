@@ -3,12 +3,7 @@ import { didRunDrainStartHooks, didRunOptionalShutdownHooks, registerAsyncOption
 import type { AdapterEvent, OcxUsage } from "../../types";
 import { buildStepCliArgs } from "./profiles";
 
-/**
- * How long a conversation's process survives without traffic.
- *
- * Long enough that a Codex thread's pauses between turns do not tear the conversation down, short
- * enough that an abandoned thread does not leave a StepCode process running.
- */
+/** How long a conversation's process survives without traffic. */
 export const STEP_CLI_IDLE_TIMEOUT_MS = 10 * 60_000;
 import {
   resolveStepCliBinaryPath,
@@ -24,23 +19,9 @@ import {
   type StepConversationSession,
 } from "./session-pool";
 
-/**
- * Process- and turn-lifetime state that outlives a request.
- *
- * `createStepCliAdapter` runs once per request, so anything that must survive a request boundary
- * cannot live in its closure: a reverse request arriving during request N+1 would be routed to an
- * instance that no longer exists and the conversation would silently restart. `devin/trajectory.ts`
- * keeps its conversation map at module scope for the same reason.
- */
+/** Process- and turn-lifetime state that outlives a request. */
 
-/**
- * Per-request turn state, keyed by the process that owns it.
- *
- * `createStepCliAdapter` runs once per request, so nothing that has to survive a request boundary can
- * live in its closure: a reverse request arriving during request N+1 would be routed to an instance
- * that no longer exists, and the conversation would silently restart. `devin/trajectory.ts` keeps its
- * conversation map at module scope for the same reason.
- */
+/** Per-request turn state, keyed by the process that owns it. */
 export interface StepTurnRuntime {
   ref: StepConversationRef;
   pool: StepConversationHost;
@@ -57,14 +38,6 @@ export const lastAssistantUsage = new WeakMap<StepConversationSession, OcxUsage>
 
 /** Query currently owned by each session, so an abandoned turn can interrupt exactly that one. */
 export const lastQueryId = new WeakMap<StepConversationSession, string>();
-
-/* ------------------------------------------------------------------------- *
- * Turn runtime accessors.
- *
- * `events` and `adapter` go through these instead of touching the maps, so the storage shape can
- * change without every caller changing with it — and so "who owns this session's turn" is answered in
- * one place rather than by whoever happens to remember the variable name.
- * ------------------------------------------------------------------------- */
 
 /** Attach a turn to the session that owns it, replacing any turn left behind. */
 export function beginTurn(session: StepConversationSession, turn: StepTurnRuntime): void {
@@ -167,15 +140,6 @@ export function poolFor(
   return pool;
 }
 
-/**
- * A reverse request the CLI is waiting on this peer to answer.
- *
- * `permission.request` is allowed immediately because the approval already happened upstream of this
- * adapter. A `sdk_tool.invoke` is deliberately NOT answered here: its result only exists once the
- * client has executed the tool and sent its next request, and answering it is how that result reaches
- * the model inside the query the model is already running.
- */
-/**
- * Exported for its regression tests: every reverse request must be ANSWERED, and the tests drive this
- * exact function rather than a mirror of it.
- */
+/** A reverse request the CLI is waiting on this peer to answer. */
+// Exported for its regression tests: every reverse request must be ANSWERED, and the tests drive this
+// exact function rather than a mirror of it.

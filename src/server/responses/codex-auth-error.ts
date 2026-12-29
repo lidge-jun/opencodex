@@ -62,21 +62,7 @@ export function nativeMainRefreshFailureResponse(error: unknown): Response {
     || error instanceof MainAuthJsonChangedDuringRefreshError
     || (error instanceof NativeProfileError && error.retryable)) {
     // A bare "retry this request" reads as a transient server fault, which is how #4212's reporter
-    // concluded the proxy had broken while one account was the thing that needed them. The refusal
-    // stays a retryable 503 because the refresh genuinely may succeed, but it now names what is
-    // failing and what to do when retrying stops helping.
-    //
-    // It says "sign in to the main Codex account again" and deliberately does NOT say
-    // "reauthentication", for the same reason the pool counterpart does not — see
-    // `poolCredentialRefreshIncompleteResponse` in ./core.ts. `classifyError` runs
-    // `isAuthenticationMessage` before it reaches the `status === 503` arm, and that check is
-    // status-blind on the bare substring "authentication", which "reauthentication" contains.
-    // A body carrying that word is reclassified to `authentication_error` / `invalid_api_key`
-    // even though the HTTP status stays 503, and Codex keys its retry-after backoff on
-    // `server_is_overloaded` — so the word alone turns a transient refresh into what reads as a
-    // bad API key and the client stops retrying. The pool path documented this trap and this one
-    // walked into it anyway, which is why the test below now asserts the classification and not
-    // just the sentence.
+    // concluded the proxy had broken while one account was the thing that needed them.
     const response = markProxyError(formatErrorResponse(
       503,
       "server_busy",

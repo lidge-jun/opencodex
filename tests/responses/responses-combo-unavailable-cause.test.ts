@@ -8,8 +8,6 @@ import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 
-// #7965: combo_unavailable keeps its public code and carries a machine-readable cause class and
-// target counts, never a new error code, combo id, provider name or upstream text.
 const originalFetch = globalThis.fetch;
 let releaseSpendHome: (() => void) | undefined;
 const reset = (): void => {
@@ -76,7 +74,6 @@ test("different exclusions report mixed with per-class counts", async () => {
   expect(error.code).toBe("combo_unavailable");
   expect(error.combo).toEqual({ cause: "mixed", targets: 4, attempted: 0,
     causes: { quota: 1, transient: 1, unavailable: 1, unsupported: 1 } });
-  // The readable message is unchanged; the fields carry no provider, model or combo name.
   expect(String(error.message)).toContain("target 1 (spent): quota exhausted");
   expect(JSON.stringify(error.combo)).not.toMatch(/spent|busy|model-|pair/);
 });

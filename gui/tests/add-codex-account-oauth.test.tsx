@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode, useEffect, useReducer } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -15,12 +15,9 @@ import type { CodexAccountMutationCompletion } from "../src/codex-account-mutati
  * useAddCodexAccountOAuth (PR #475 blockers).
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 
 type FetchCall = {
   path: string;
@@ -33,67 +30,46 @@ let statusHolders: Array<{ resolve: (value: Response) => void }> = [];
 let loginCount = 0;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
-  originalFetch = globalThis.fetch;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
   calls = [];
   statusHolders = [];
   loginCount = 0;
-
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      const method = init?.method ?? "GET";
-      calls.push({ path: `${url.pathname}${url.search}`, method, signal: init?.signal ?? null });
-
-      if (url.pathname === "/api/codex-auth/login" && method === "POST") {
-        loginCount += 1;
-        return Response.json({
-          url: "https://auth.example/login",
-          flowId: `flow-${loginCount}`,
-        });
-      }
-      if (url.pathname === "/api/codex-auth/login/cancel") {
-        return Response.json({ ok: true });
-      }
-      if (url.pathname === "/api/codex-auth/login-status") {
-        return await new Promise<Response>((resolve) => {
-          statusHolders.push({ resolve });
-        });
-      }
-      return Response.json({});
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        const method = init?.method ?? "GET";
+        calls.push({ path: `${url.pathname}${url.search}`, method, signal: init?.signal ?? null });
+  
+        if (url.pathname === "/api/codex-auth/login" && method === "POST") {
+          loginCount += 1;
+          return Response.json({
+            url: "https://auth.example/login",
+            flowId: `flow-${loginCount}`,
+          });
+        }
+        if (url.pathname === "/api/codex-auth/login/cancel") {
+          return Response.json({ ok: true });
+        }
+        if (url.pathname === "/api/codex-auth/login-status") {
+          return await new Promise<Response>((resolve) => {
+            statusHolders.push({ resolve });
+          });
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  for (const holder of statusHolders.splice(0)) {
-    holder.resolve(Response.json({ status: "pending" }));
-  }
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    for (const holder of statusHolders.splice(0)) {
+      holder.resolve(Response.json({ status: "pending" }));
+    }
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    await dom.teardown();
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 function Probe({

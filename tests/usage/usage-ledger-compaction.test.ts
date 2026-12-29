@@ -670,7 +670,6 @@ describe("a crash at any step", () => {
       killed = false;
     }
     if (count === 1) expect(killed).toBe(true);
-    // Readers in between never see a row twice.
     expect(new Set(ids()).size).toBe(ids().length);
     appendFileSync(ledger, row(810));
     if (mode === "restore") await restore({ now: later });

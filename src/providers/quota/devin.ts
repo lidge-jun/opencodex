@@ -1,23 +1,7 @@
 /**
- * Devin (Cognition) account quota from `SeatManagementService/GetUserStatus`.
- *
- * Cognition has no REST usage endpoint; plan, credit balances and the dated quota windows
- * all come back from this one unary Connect RPC. The request carries the long-lived api_key
- * inside the protobuf Metadata, so the host passes the same allowlist every other Devin RPC
- * uses, redirects are refused, and no response body is ever echoed.
- *
- * Field map, confirmed against a live account:
- *
- *   GetUserStatusResponse { #1 UserStatus, #2 PlanInfo }
- *   UserStatus            { #10 teams_tier, #13 PlanStatus }
- *   PlanStatus            { #1 PlanInfo, #3 plan_end (Timestamp),
- *                           #4 available_flex, #5 used_flow, #6 used_prompt, #7 used_flex,
- *                           #8 available_prompt, #9 available_flow (int32; -1 = unlimited),
- *                           #14 daily_remaining_percent, #15 weekly_remaining_percent,
- *                           #16 overage_balance_micros (int64, may be negative),
- *                           #17 daily_reset_unix, #18 weekly_reset_unix }
- *   PlanInfo              { #1 teams_tier, #2 plan_name, #13 monthly_flow, #35 billing_strategy,
- *                           #36 hide_daily_quota, #37 hide_weekly_quota }
+ * Devin (Cognition) account quota from `SeatManagementService/GetUserStatus`. Cognition has no REST
+ * usage endpoint; plan, credit balances and the dated quota windows all come back from this one unary
+ * Connect RPC.
  */
 import { buildMetadata } from "../../adapters/devin/cloud-direct/metadata";
 import { encodeMessage } from "../../adapters/devin/cloud-direct/wire";
@@ -63,10 +47,8 @@ export interface DevinUserStatus {
 
 type Fields = Map<number, bigint | Buffer>;
 
-/**
- * Last occurrence wins. Parse locally so an overlong varint, truncated field, or wrong wire
- * type for a known status field cannot turn a malformed credential-bearing RPC into quota.
- */
+// Last occurrence wins. Parse locally so an overlong varint, truncated field, or wrong wire type for a
+// known status field cannot turn a malformed credential-bearing RPC into quota.
 function fieldsOf(buf: Buffer | undefined, known: Map<number, number>): Fields | null {
   const out: Fields = new Map();
   if (!buf) return out;
@@ -188,23 +170,8 @@ function remainingToUsed(remaining: number): number {
 }
 
 /**
- * Only DATED percent windows whose reset is still ahead are published. A credit-billed plan
- * leaves the percent fields at their zero default, and a reset already in the past describes
- * a window that has rolled over; either would read as a fully spent window and mark the
- * account exhausted for routing.
- *
- * The credit pool is published only for a credit-billed plan, or for an unknown strategy
- * with both reset fields absent. Expired dated windows still identify a quota plan.
- * A quota-billed plan still reports credit balances, and a zero balance there does not
- * gate anything.
- *
- * Flow credits are decoded but not published. They meter agent tool actions, not chat
- * turns, and account ranking reads the fullest custom window as the account's limit, so an
- * empty flow balance would retire an account that can still serve chat.
- *
- * Credits are measured against the server's own balance rather than the plan grant, so
- * top-ups count. Flex credits back prompt credits once those run out, so both share one
- * pool: an account with prompt credits spent and flex remaining can still serve.
+ * Only DATED percent windows whose reset is still ahead are published. Expired dated windows still
+ * identify a quota plan.
  */
 export function devinQuotaFromStatus(status: DevinUserStatus, now = Date.now()): ProviderQuota {
   const quota: ProviderQuota = { updatedAt: now };

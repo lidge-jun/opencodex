@@ -106,7 +106,6 @@ test("the state lock records its holder's identity in a v2 owner file older read
   }, { hooks: { holder: io(() => true) } });
   expect(seen).toHaveLength(1);
   expect(seen[0]).toMatch(/^v2-/);
-  // The owner-file pattern every older reader uses to find a holder it may reclaim.
   expect(/^v1-([1-9][0-9]*)-[0-9a-f-]+-[0-9a-f-]+[.]json$/i.test(seen[0]!)).toBe(false);
   expect(record).toMatchObject({ version: 2, pid: process.pid, startTime: `linux:${BOOT}:300`, ownerScope: HERE });
   expect(existsSync(`${path}.lock`)).toBe(false);
@@ -195,7 +194,6 @@ test("Windows: a lock that appears while the rename is retried is never replaced
   expect(readdirSync(path)).toEqual(["v2-9-x-y.json"]);
 });
 
-/** #9840: a home where Windows keeps refusing every directory rename, while files still move. */
 function directoryRenameRefused(code: string, renames: string[]) {
   return (from: string, to: string) => {
     renames.push(to);
@@ -217,7 +215,6 @@ test("Windows: a home that keeps refusing directory renames gets the lock in pla
     // The owner file arrived by one file rename into the new directory, never written there piecemeal.
     expect(renames.at(-1)).toBe(join(path, "v2-2-c-d.json"));
     expect(readdirSync(join(path, "..")).filter(name => name.endsWith(".staging"))).toEqual([]);
-    // A second writer still finds the lock held.
     expect(publishOwnerDirectory(path, "v2-3-e-f.json", "{}\n", Date.now(), {
       platform: "win32", rename: directoryRenameRefused(code, []), sleep: () => {},
     })).toBe(false);

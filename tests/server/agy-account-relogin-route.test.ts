@@ -25,9 +25,7 @@ let home = "", profiles = "";
 let identities: Record<string, string> = {};
 let opened: Array<{ name: string; ticket: string }> = [];
 let terminalFails = false;
-/** A Terminal that has not answered yet. */
 let opening: Promise<void> | undefined;
-/** The CLI answers no usage command before this settles. */
 let cliReady: Promise<void> = Promise.resolve();
 
 const tokenFile = (dir: string) => join(dir, "antigravity-cli", "antigravity-oauth-token");
@@ -76,7 +74,6 @@ async function call({ method, body, query = "", principal = "gui-session", provi
 }
 const relogin = (name: unknown, more: Request_ = {}) => call({ body: { action: "relogin", name }, ...more });
 const row = (answer: Answer, name: string) => answer.body.accounts.find(account => account.name === name)!;
-/** What the Terminal does with its reservation. */
 const finish = (at = opened.length - 1, token = "new") => reloginProfile(opened[at]!.name, async dir => { if (dir) signIn(dir, token); }, { config: home, root: profiles, reserved: opened[at]!.ticket });
 
 describe.skipIf(process.platform === "win32")("one-click re-login", () => {

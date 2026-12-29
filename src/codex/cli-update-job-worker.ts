@@ -1,31 +1,3 @@
-/**
- * Parent-side dispatch for Codex CLI update plan/apply workers.
- *
- * The HTTP route and CLI keep their existing contracts: admission and the
- * generation-fenced durable ledger stay in this realm, the spawned Worker
- * realm owns the heavy inspection, hashing and installer lifetime. A job is
- * one fresh Worker plus one unique requestId plus the ledger generation; no
- * wire generation is needed because the Worker runs once, ignores later
- * messages and closes.
- *
- * Cancellation uses BOTH channels: the per-job shared fence's
- * PREPARING -> CANCELLED compare-exchange (the only word a synchronous
- * worker section can observe) and a "cancel" message that aborts the real
- * AbortSignal handed to apply's fetchArtifact path. The message is posted
- * only when the fence CAS won, so a cancel arriving after COMMITTED defers
- * to the live installer's close exactly like the in-process contract.
- *
- * Settlement requires BOTH a valid reply AND the Worker's close. A reply
- * alone is never terminal evidence: a legitimate result can still report
- * installer_state_unknown or version_process_state_unknown with a retained
- * lease and a live verification child, so done-without-close means the Worker's
- * own exit could not be observed and the job resolves ambiguous with its lease
- * state unknown. This host never calls terminate(): an unresponsive Worker may
- * legitimately own a running npm child, and killing the thread would orphan
- * the very lifetime the ledger must keep reporting as unknown. Workers that
- * settle ambiguous while still alive are tracked in the unjoined set so their
- * count is observable evidence rather than a silent leak.
- */
 import { randomUUID } from "node:crypto";
 import type { CodexCliApplyResult } from "./cli-update-apply";
 import type { CodexCliUpdateChannel, CodexCliUpdatePlan } from "./cli-update-plan";
@@ -81,19 +53,10 @@ export function codexCliUpdateUnjoinedWorkerCount(): number {
   return unjoinedWorkers.size;
 }
 
-/**
- * Cumulative count of workers that settled without close evidence and were
- * later observed closed — removed from the live set but retained as evidence.
- */
 export function codexCliUpdateUnjoinedWorkerClosedTotal(): number {
   return unjoinedWorkerClosedTotal;
 }
 
-/**
- * Operator-facing snapshot for diagnosing admission. Worker holder words
- * carry generations; recovery observers can outlive the dispatch receipt.
- * The liveJobs list remains dispatch evidence, not a list of OS children.
- */
 export interface CodexCliUpdateWorkerDiagnostics {
   readonly gate: "free" | "parent_write" | "worker_commit" | "unrecognized";
   readonly liveJobs: readonly {
@@ -134,11 +97,6 @@ type DispatchSettlement =
 
 const APPLY_OUTCOMES: ReadonlySet<string> = new Set(["refused", "applied", "not_applied", "ambiguous"]);
 
-/**
- * Reject a reply that names our ids but lacks its payload. Accepting a
- * shapeless "done" would read success out of work that may not have happened;
- * the ledger's downstream normalizer is a second clamp, not the only check.
- */
 function isPlausibleWorkerReply(
   data: unknown,
   requestId: string,
@@ -176,10 +134,6 @@ function trackUnjoined(worker: Worker, alreadyClosed: boolean): void {
   }, { once: true });
 }
 
-/**
- * A closed worker can still have a live installer group. Owner-scoped
- * recovery releases admission only after matching terminal proof.
- */
 function warnIfCommitGateHeld(): void {
   if (codexCliSelectionGateState() !== "worker_commit") return;
   console.warn(
@@ -249,9 +203,6 @@ function dispatchWorker(
       recoverClosedCodexCliUpdateWorker(message.gate, message.fence, message.owner!, message.requestId,
         message.env?.OPENCODEX_HOME);
       if (grace) clearTimeout(grace);
-      // One close handler decides everything: a stored valid reply wins, any
-      // other close — before a reply, or after only implausible traffic — is
-      // unknown work, not a clean refusal.
       if (reply !== undefined) finish({ kind: "reply", reply });
       else unsettled();
     }, { once: true });
@@ -369,11 +320,6 @@ export async function runCodexCliUpdateApplyInWorker(
   return applyFallback(planId, settled);
 }
 
-/**
- * Run one read-only plan in a fresh Worker. There is no ledger for a plan, so
- * a dispatch failure surfaces exactly like today's thrown inspection error:
- * the route translates it into plan_unavailable.
- */
 export async function runCodexCliUpdatePlanInWorker(
   options: CodexCliUpdateWorkerSpawnOptions & { readonly channel?: CodexCliUpdateChannel } = {},
 ): Promise<CodexCliUpdatePlan> {

@@ -1,11 +1,3 @@
-/**
- * A Gemini thought signature survives a Chat Completions tool loop against a Google route.
- *
- * Gemini 3 rejects a replayed functionCall that lost its thoughtSignature. On the Chat wire the
- * signature rides on \`tool_calls[].extra_content.google.thought_signature\` (the same carrier the
- * Responses wire uses): the proxy must surface it on the answer and read it back on the next turn,
- * on both the direct-encoder lane and the bridge lane.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

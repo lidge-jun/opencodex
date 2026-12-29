@@ -29,10 +29,6 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
 
-/*
- * #7702: a per-client Claude Desktop model selection. It narrows only the written Desktop
- * list; the alias registry, the tier profile and every other client stay as they were.
- */
 
 setDefaultTimeout(30_000);
 
@@ -66,7 +62,6 @@ test("the written list drops hidden rows while the registry still decodes them",
   expect(models).toHaveLength(2);
   // A running Desktop session that still sends the hidden alias keeps routing.
   expect(resolveDesktop3pAlias(hiddenAlias)).toBe("google/gemini-3-pro");
-  // The hidden row was the family default; exactly one remaining row takes the role.
   expect(models.filter(model => model.isFamilyDefault)).toHaveLength(1);
   expect(models[0]!.isFamilyDefault).toBe(true);
 });
@@ -84,7 +79,6 @@ test("a hidden profile default hands the family role to a remaining member", () 
   for (const family of ["opus", "sonnet"] as const) {
     expect(hidden.filter(model => model.anthropicFamilyTier === family && model.isFamilyDefault)).toHaveLength(1);
   }
-  // Defaults still lead the list, as renderDesktopProfile writes it.
   expect(hidden.slice(0, 2).every(model => model.isFamilyDefault)).toBe(true);
 });
 
@@ -186,11 +180,9 @@ test("dashboard save persists the selection, apply writes only selected rows, an
     expect(savedBody.visibility).toEqual({ mode: "include", routes: ["mock/keep-model"] });
     expect(savedBody.models.find((model: { route: string }) => model.route === "mock/hide-model").visible).toBe(false);
     expect(savedBody.listed.map((row: { route: string }) => row.route)).toEqual(["mock/keep-model"]);
-    // Tier mapping is untouched: the hidden model keeps its assignment.
     expect(loadConfig().claudeCode?.desktopProfile?.assignments["mock/hide-model"]).toBeDefined();
     expect(loadConfig().claudeCode?.desktopModelVisibility).toEqual({ mode: "include", routes: ["mock/keep-model"] });
 
-    // A later profile-only save keeps the selection.
     expect((await put({ profile: savedBody.profile })).status).toBe(200);
     expect(loadConfig().claudeCode?.desktopModelVisibility?.mode).toBe("include");
 
@@ -204,7 +196,6 @@ test("dashboard save persists the selection, apply writes only selected rows, an
     const status = await api("/api/claude-desktop/status").then(r => r.json()) as { appliedModels: Array<{ name: string; label: string }> | null };
     expect(status.appliedModels?.map(model => model.name)).toEqual([keepName]);
 
-    // null clears the selection: every model is listed again.
     expect((await put({ profile: savedBody.profile, visibility: null })).status).toBe(200);
     expect(loadConfig().claudeCode?.desktopModelVisibility).toBeUndefined();
   } finally {

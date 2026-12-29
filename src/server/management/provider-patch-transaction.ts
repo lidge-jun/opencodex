@@ -74,7 +74,6 @@ function withProviderPatchRollback(config: OcxConfig, commit: () => void): void 
       }
     });
   } catch (error) {
-    // The lock commits after the file was replaced. That failure takes neither the file nor the live edit back.
     if (published && !(error instanceof ConfigWritePublishedError)) throw new ConfigWritePublishedError(error);
     throw error;
   }

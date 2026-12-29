@@ -24,14 +24,8 @@ export async function handleSubagentModelRoutes(ctx: ManagementContext, autoAppl
     // Native gpt (passthrough) are also valid subagent picks — they're picker-visible models in the
     // catalog, just buried by priority. List them first so the user can feature them over routed.
     const chosen = config.subagentModels ?? [];
-    // A saved roster slot must stay representable even after its model is disabled
-    // elsewhere (Models page, provider allowlist, a provider row going away). The
-    // dashboard treats `available` as the set of rows it can render, so a chosen id
-    // missing from it disappears from the roster UI and the next Save — which PUTs
-    // exactly what the UI holds — silently truncates the persisted list. Losing a
-    // deliberate roster to an unrelated visibility toggle is data loss, not a
-    // filter. Same reasoning as `fetchGrokCandidateModels`, which deliberately lists a
-    // model the user already excluded so its switch remains reachable.
+    // A saved roster slot must stay representable even after its model is disabled elsewhere (Models
+    // page, provider allowlist, a provider row going away).
     const available = subagentSelectableModels(config, models, listCatalogNativeSlugs());
     // #857: let CLI/GUI show when a running Codex app-server keeps an older
     // in-memory catalog than the one on disk. Bounded request-path read: the synchronous

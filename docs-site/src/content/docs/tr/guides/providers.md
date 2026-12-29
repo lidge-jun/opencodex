@@ -30,11 +30,9 @@ kurallı olmayan `openai` satırlarına bu kurtarma yolu sunulmaz.
 
 ### Sağlayıcılar genel bakış havuz kapasitesi
 
-Pool modundaki Codex girişi için Sağlayıcılar genel bakışı, sağlayıcı toplamı
-olarak rastgele bir hesabı sunmak yerine havuzun kullanılan kapasitesinin
-yapılandırılmış ağırlıklı bir tahminini gösterir. Aynı satır ayrıca geçerli
-etkin hesabın ham kota yüzdesini de gösterir; böylece havuz tahminini yeni bir
-isteğin kullanacağı hesaptan ayırt edebilirsiniz.
+Codex girişinde Pool modunu kullanıyorsanız Sağlayıcılar genel bakışı, yapılandırılan
+hesap ağırlıklarına göre havuzda kalan kapasiteyi yüzde olarak tahmin eder. Aynı satırda
+bir sonraki isteği işleyecek hesabın kalan kotası da görünür.
 
 Sıfırlama bilgisi mevcut olduğunda genel bakış, bir sonraki sıfırlama zamanını
 ve bu sıfırlamanın kurtarması beklenen kapasiteyi `+%N havuz kapasitesi` olarak
@@ -629,8 +627,8 @@ yöneticisinde](https://novita.ai/settings/key-management) bir anahtar oluşturu
 sağlayıcısı, kontrol panelinde ve `ocx account refresh <saglayici>` komutundan
 bir A6API kredi sayacı alır. Sağlayıcı adı rastgeledir; algılama kurallı HTTPS
 uç noktasını kullanır. Sayaç, hesabın kesin kredi sınırını kullanarak A6API
-belirteç birimlerini USD'ye dönüştürür ve tüketilen yüzdeyi artı kalan krediyi
-görüntüler. Belirteç sona ermesi bir kota sıfırlaması olarak gösterilmez çünkü
+belirteç birimlerini USD'ye dönüştürür. Kontrol panelinde kalan kredi tutarı
+ve yüzdesi gösterilir. Belirteç sona ermesi bir kota sıfırlaması olarak gösterilmez çünkü
 sona erme kredinin yenilendiği anlamına gelmez.
 
 ```json
@@ -799,11 +797,11 @@ referansı](/tr/reference/configuration/) bölümüne bakın.
 
 ## Sağlayıcılar genel bakışında hız sınırları
 
-Sağlayıcılar genel bakışının **Hız sınırları (Rate limits)** bölümü, mevcut
-olduğunda her sağlayıcının kendi kullanım/faturalandırma uç noktasından
-yenilenen canlı kullanım çubuklarını gösterir. Çubuklar bir pencerenin (5
-saatlik, haftalık, aylık veya sağlayıcıya özgü) ne kadarının tüketildiğini
-gösterir.
+Sağlayıcılar genel bakışındaki **Oran limitleri** bölümünde her 5 saatlik, haftalık,
+aylık veya sağlayıcıya özgü dönem için kalan kota gösterilir. Çubuk `%100 kaldı`
+yazarken tam doludur. Kullanım arttıkça çubuk kısalır. Kota tükendiğinde
+çubuk boşalır ve `%0 kaldı` yazar. Veriler, varsa sağlayıcının kullanım veya faturalandırma
+uç noktasından güncellenir.
 
 Canlı araştırmaya sahip sağlayıcılar: OpenAI/Codex, Anthropic, xAI, Cursor,
 Kimi, Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax,

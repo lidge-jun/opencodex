@@ -275,22 +275,9 @@ export interface HandleResponsesCompactOptions {
   nativeMainRefreshDependencies?: NativeMainRefreshDependencies;
   /** Release the listener's idle guard only after the complete request body is accepted. */
   onRequestBodyRead?: () => void;
-  /**
-   * The logical request's send budget (#4546). Compact used to hold its own: the normal send
-   * took a fresh transient allowance of three, the 401 replay and the 429 alternate each added
-   * one -- and the guard that was supposed to make those two mutually exclusive keys on
-   * `kind === "pool"`, so a main-pool credential could spend all five. The recursive handoff
-   * child then started over, so one compact could reach ten.
-   */
   sendBudget?: RequestExecutionBudget;
 }
 
-
-/**
- * Route one `/v1/responses/compact` request: validate the body (rejecting malformed
- * proxy-owned retained envelopes before routing or credential resolution), select the
- * compact target, and dispatch through the adapter pipeline.
- */
 export function handleResponsesCompact(
   req: Request,
   config: OcxConfig,
@@ -299,7 +286,6 @@ export function handleResponsesCompact(
   admission?: DataPlaneAdmission,
   options: HandleResponsesCompactOptions = {},
 ): Promise<Response> {
-  // One replay seal for every send of this logical compact (src/lib/turn-replay-gate.ts).
   return runInTurnReplayIngress(() => withSyntheticReplayRefusalLog(logCtx, () => handleResponsesCompactInTurn(req, config, logCtx, turnAdmissionLease, admission, options)));
 }
 
@@ -349,9 +335,6 @@ async function handleResponsesCompactInTurn(
   const compactFastRow = parseFastOnlyRowId(config, () => raw.model as string);
   let compactModel = compactFastRow ? compactFastRow.baseId : raw.model;
   if (compactFastRow) (raw as Record<string, unknown>).model = compactModel;
-  // The client's own selector, kept for the request log: `raw.model` is rewritten to the
-  // base id above, and logCtx.requestedModel is assigned from it further down, so without
-  // this the log would lose which id the client actually asked for.
   const compactRequestedModel = options.compactionRoutingOverride?.sourceModel
     ?? (compactFastRow ? compactFastRow.baseId + "--fast" : raw.model);
 
@@ -362,11 +345,6 @@ async function handleResponsesCompactInTurn(
     const recalledComboId = recallComboForLane(config, sessionLaneIdFromRequest(req.headers), compactModel);
     if (recalledComboId) {
       (raw as Record<string, unknown>).model = `combo/${recalledComboId}`;
-      // Keep the routed identity in sync: the bare model can 404 outright (no
-      // canonical openai provider) or resolve straight onto a native-compact
-      // provider, both bypassing combo failover. The combo selector resolves
-      // through tryPickComboModel, whose route.combo skips the native compact
-      // endpoint.
       compactModel = `combo/${recalledComboId}`;
     }
   }
@@ -416,16 +394,7 @@ async function handleResponsesCompactInTurn(
     : route.providerName;
   logCtx.spendPoolId = route.providerName;
   logCtx.providerAdapter = route.provider.adapter;
-  // #4940, and the same refusal the ordinary Responses path makes in request-prepare.ts. Compact has
-  // to repeat it rather than inherit it: the native branch below dispatches straight to
-  // `/responses/compact` and only the routed fallback replays through handleResponses, so relying on
-  // that one seam would leave the native compact turn forwarding a Reserve model the opt-in has made
-  // unservable. Composed from the same three facts, in the same order, as `customReserveForward`
-  // further down, and placed before the virtual-model rewrite so it reads the model the caller
-  // actually selected -- and before auth, host-circuit admission, or any upstream byte.
-  //
-  // No terminal-helper or inbound-wire qualifier is needed here the way it is on the ordinary path:
-  // this endpoint is the native Codex compaction wire, and a vision/search helper never reaches it.
+  // #4940, and the same refusal the ordinary Responses path makes in request-prepare.ts.
   if (isCodexReserveOptInMissing(config, selectedModelId, admission)
     && isCanonicalOpenAiForwardProvider(route.provider)) {
     return formatErrorResponse(400, "invalid_request_error", CODEX_RESERVE_OPT_IN_REQUIRED_MESSAGE);
@@ -472,18 +441,8 @@ async function handleResponsesCompactInTurn(
     }
   }
 
-  // Native /responses/compact exists on the canonical ChatGPT backend and on the
-  // official OpenAI API, or a gateway explicitly declaring the native endpoint. Other
-  // Responses-shaped gateways still take the routed summarizer path (#422).
-  // Combo-resolved targets skip native compact so failover can advance through the
-  // combo target list when the picked model returns 429/5xx — the routed path below
-  // dispatches through handleResponses → handleComboResponses with full failover.
-  //
-  // One holder for the WHOLE logical compact, declared above the native branch because the
-  // routed fallback below is not a different request: a native attempt that 404s, or a quota
-  // failure that hands off, continues here. The routed turn used to call handleResponses with
-  // no budget at all, so `handleResponsesInner` minted a fresh four after the native attempt
-  // had already spent some of the first one.
+  // Native /responses/compact exists on the canonical ChatGPT backend and on the official OpenAI
+  // API, or a gateway explicitly declaring the native endpoint.
   let sendBudget: RequestExecutionBudget = options.sendBudget ?? createInferenceSendBudget(req, logCtx);
   const enteredWithConfiguredSend = sendBudget.explicitSendCeiling !== undefined && sendBudget.used > 0;
   let nativeNotFound: Response | undefined;
@@ -525,10 +484,6 @@ async function handleResponsesCompactInTurn(
       compactHostAdmissionLease = admission.lease;
     }
     try {
-    // Native-capable destination: forward the compact request to its configured backend.
-    // Resolve the SAME pool/thread auth context as /v1/responses — forwarding the caller's raw
-    // headers would run compaction on the wrong account (or 401) whenever a pool account is
-    // active for this thread while normal turns succeed.
     let compactProvider = route.provider;
     let headers = new Headers({ "content-type": "application/json" });
     try {
@@ -790,17 +745,8 @@ async function handleResponsesCompactInTurn(
           : undefined,
       });
     };
-    // Two recovery modes, mirroring retryCodexPoolOnAlternateAccount() on the regular
-    // path (core.ts:396). The first account keeps the full ladder — transient-5xx retry
-    // wrapping reset retry — because those retries happen before any alternate is even
-    // considered. The alternate is one bounded send: a second ladder would multiply the
-    // work an already-rejecting pool is doing.
-    //
-    // Both modes now draw one shared budget. The comment below used to say the 401 replay
-    // spends the account budget so the 429 alternate is skipped, but that guard is keyed on
-    // `kind === "pool"` and a main-pool credential left it false -- so 401 then 429 really did
-    // reach five. The single sends spend the base allowance first and then the one shared
-    // final-recovery reserve, which is the same rule the Responses path follows.
+    // Two recovery modes, mirroring retryCodexPoolOnAlternateAccount() on the regular path
+    // (core.ts:396).
     const spendTarget = () => ({ poolId: logCtx.spendPoolId ?? route.providerName, identityId: logCtx.accountLogLabel });
     const readCompactRetryBody = (upstream: Response, signal?: AbortSignal) =>
       readCompactResponseBytes(upstream, signal, config.stallTimeoutSec);
@@ -985,15 +931,11 @@ async function handleResponsesCompactInTurn(
               "serviceTier" in event ? event.serviceTier : compactTier(event.body));
           },
         }),
-        // Every credential-bearing forward send gets manual redirects, not only
-        // pool sends: direct mode carries the caller's credential too (#914).
         sendProvider.authMode === "forward",
       ).then(async res => {
         if (!gatewayTransport && usesCodexForwardPoolAuth(sendAuthCtx, sendProvider)) await readPool401(sendAuthCtx, res, req.signal);
         if (attemptForSend) nativeCompactAttempts.set(res, attemptForSend);
         attemptForSend = undefined;
-        // Every real attempt response — including an intermediate 5xx the retry
-        // wrapper replaces — proves the host was reached (#914 review).
         settleObservedCompactHostResponse();
         return res;
       });
@@ -1016,8 +958,6 @@ async function handleResponsesCompactInTurn(
         });
     };
 
-    // The account each outcome belongs to. Reassigned only when the alternate send below
-    // actually happens, so every recorder call names the context that produced it.
     let outcomeCtx = authCtx;
     const localDispatchRefusal = (error: unknown): Response | undefined => {
       const cause = unwrapUpstreamRetryEvidenceError(error);
@@ -1230,10 +1170,6 @@ async function handleResponsesCompactInTurn(
       }
     };
 
-    // Bounded same-request alternate: the regular /v1/responses path already does this
-    // (core.ts:319-423) and recognizes exactly 429/402. Without it a pool rejection
-    // surfaces to the client, which retries the compact task OUTSIDE the logical request
-    // — reporting exhausted retries while another pool account sat idle (#913).
     if (
       (upstream.status === 429 || upstream.status === 402 || wasAccountAutoPaused(upstream))
       && !configuredSendBudgetExhausted()
@@ -1279,21 +1215,12 @@ async function handleResponsesCompactInTurn(
         await upstream.body?.cancel().catch(() => undefined);
         return alternate.failure;
       }
-      // Resolution can await a credential refresh, so the client may have gone away
-      // while we were choosing B. Re-check before spending anything: recording A,
-      // cancelling its body, and sending B are all observable side effects, and B's
-      // quota is not ours to spend on a request nobody is waiting for.
       if (alternate && req.signal.aborted) {
         releaseCodexAuthContextProbeLease(alternate.authCtx);
         recordCompactPoolOutcome(outcomeCtx, 499);
         void upstream.body?.cancel(req.signal.reason).catch(() => undefined);
         return formatErrorResponse(499, "client_cancelled", "Client cancelled compact request");
       }
-      // The same scope binding the regular path applies: an organization-scoped
-      // exhaustion refuses every credential in that workspace, so a proven
-      // same-workspace alternate pays a cold prompt prefix for no new capacity.
-      // Suppression is not silence — the buffered recorder below still attributes
-      // the 429/402 to the account that produced it.
       const sharedWorkspaceScope = alternate != null
         && !await shouldRetryCodexScopedQuotaOnAlternate(
           upstream,
@@ -1316,10 +1243,6 @@ async function handleResponsesCompactInTurn(
         releaseCodexAuthContextProbeLease(alternate.authCtx);
       }
       if (alternate && !sharedWorkspaceScope) {
-        // Same order the regular path uses (core.ts:349-357): a 429/402 carries the
-        // quota snapshot that produced it, so refresh A's cache before recording its
-        // rejection. Skipping this leaves quota-strategy routing and the dashboard
-        // reading numbers from before the account ran out.
         if (preserveConfiguredRefusal) upstream = await retainCompactRetryResponse(upstream);
         const rejected = upstream;
         const rejectedLabel = logCtx.accountLogLabel;
@@ -1358,10 +1281,6 @@ async function handleResponsesCompactInTurn(
         }
       }
     }
-    // A transient 5xx that survived the same-account ladder above (#6969). The regular path moves
-    // it to another Pool account; compact used to move only on 429/402, so the client retried the
-    // compact task outside this request while another account sat idle. One bounded alternate send,
-    // the same guards as the quota move, and a 5xx whose body confirms quota keeps today's path.
     if (
       shouldRetryCodexPoolAccountTransient(upstream)
       && !configuredSendBudgetExhausted()
@@ -1419,8 +1338,6 @@ async function handleResponsesCompactInTurn(
           outcomeCtx = alternate.authCtx;
         };
         let alternateResponse: Response | undefined;
-        // Whether B's send actually left this process. Every local refusal before that point -- a
-        // spent budget, a dispatch guard such as disabled credits, a pacing refusal -- keeps A.
         let alternateDispatched = false;
         try {
           alternateResponse = await sendCompactAttempt(alternate.provider, alternate.headers, "single", alternate.authCtx,
@@ -1471,9 +1388,6 @@ async function handleResponsesCompactInTurn(
           ? new TextDecoder().decode(bufferedResult.bytes)
           : await buffered.clone().text().catch(() => "");
       if (!buffered.ok) bufferedResult.bytes = undefined;
-    // The client-facing 429 of a synthesized replay refusal says nothing about this
-    // account's quota. Pool accounting keeps reading it as the transport failure it is,
-    // which is also what it recorded before the status was corrected for the client.
     const replayRefused = isReplayRefusalResponse(upstream);
     const observedRefusal = observedReplayRefusalCode(upstream);
     const bodyRefusal = observedRefusal || !bufferedErrorText ? undefined : replayRefusalBodyVerdict(bufferedErrorText);
@@ -1621,10 +1535,6 @@ async function handleResponsesCompactInTurn(
       body: JSON.stringify(internalBody),
     });
     linkRequestSessionLane(req, markInternalRequestBody(internalReq));
-    // The routed compaction turn is a handoff inside the same logical request, so it draws the
-    // REMAINDER. Minting here is what let a native attempt spend three sends and the routed
-    // fallback spend four more.
-    // internalReq keeps only FORWARD_HEADERS, so the caller principal is resolved from req.
     const replayPrincipal = { clientPrincipalId: resolveContextPrincipal(req, config, admission) };
     const sendsBeforeHandoff = sendBudget.used;
     const priorTerminalSource = logCtx.terminalSource;

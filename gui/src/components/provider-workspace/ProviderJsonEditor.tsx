@@ -1,7 +1,3 @@
-/**
- * ProviderJsonEditor — raw JSON config editor pane for the workspace (WP091).
- * Dirty/leave/save guards are managed via the parent's jsonEditor prop contract.
- */
 import { useRef, useEffect } from "react";
 import { useT } from "../../i18n/shared";
 

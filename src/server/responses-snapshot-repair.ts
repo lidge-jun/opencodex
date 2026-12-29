@@ -175,14 +175,9 @@ type OpenItem = {
   item: Record<string, unknown>;
 };
 
-/** Open-item retention bounds (#893 review): aggregate, not just per-item. */
 const MAX_OPEN_ITEMS = MAX_COMPLETED_OUTPUT_ITEMS;
 const MAX_OPEN_ITEM_AGGREGATE_TEXT_BYTES = MAX_COMPLETED_OUTPUT_ITEM_SOURCE_BYTES;
 
-/**
- * Stateful block rewrite: field backfills + lifecycle completion injection.
- * `budget` bounds retained completed items (reconstruction only).
- */
 export function createResponsesSnapshotBlockRewrite(
   requestBody?: unknown,
   budget?: TranslatorBudget,
@@ -557,11 +552,6 @@ export function createResponsesSnapshotBlockRewrite(
       }
     }
 
-    // Terminal output reconstruction/canonical backfill: an explicit
-    // `output: []` is authoritative; absent or malformed output on a
-    // completed terminal becomes the retained items or the canonical empty
-    // list (#893 review). Leftover non-injectable open items block
-    // reconstruction only, not the message closing above.
     if (isCompletedTerminal && !tainted && isPlainObject(nextEvent.response)) {
       const response = nextEvent.response;
       const outputValue = (response as Record<string, unknown>).output;

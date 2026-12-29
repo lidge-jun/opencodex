@@ -116,7 +116,6 @@ const completed = (text: string) => sse({ type: "response.completed", response: 
   usage: { input_tokens: 2, output_tokens: 1, total_tokens: 3 },
 } });
 
-/** Target a answers only after the test releases it; target b answers at once. */
 function slowCombo(second: () => Response) {
   const arrived = gate();
   const release = gate();

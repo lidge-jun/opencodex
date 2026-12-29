@@ -1,13 +1,3 @@
-/**
- * Management API routes for `Grok Build (ACP)` (`grok-acp`).
- *
- * - `GET  /api/grok-acp/accounts` — disk-only listing of `"default"` and isolated named
- *   `GROK_HOME` profiles with D18 optional user labels and `CURSOR_ACP_MIGRATION_METADATA`.
- * - `POST /api/grok-acp/accounts` — create (`add`), select (`use`), label (D18), or remove
- *   isolated named profiles. `add` also answers `created` with the sign-in command.
- * - `GET  /api/grok-acp/quota`    — 0-turn `grok usage --json` quota probe for `"default"`
- *   or an explicit named profile.
- */
 import { join } from "node:path";
 import {
   CURSOR_ACP_MIGRATION_METADATA,
@@ -123,7 +113,6 @@ export async function handleGrokAcpAccounts(
     let grokHome: string;
     try {
       if ("label" in rec && rec.label !== undefined) {
-        // Validate D18 label before creating the profile directory so invalid input leaves no orphan.
         normalizeOptionalProfileLabel(rec.label);
       }
       if (grokProfileStore.listProfiles(root).includes(name)) {

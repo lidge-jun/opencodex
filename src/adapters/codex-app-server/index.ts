@@ -1,6 +1,4 @@
-/**
- * Barrel exports for the separate `Codex (App Server)` (`codex-app-server`) provider adapter.
- */
+/** Barrel exports for the separate `Codex (App Server)` (`codex-app-server`) provider adapter. */
 export {
   CODEX_APP_SERVER_BIN_ENV,
   CODEX_APP_SERVER_COMMAND,

@@ -49,7 +49,6 @@ describe("reasoning envelopes from a newer build", () => {
       type: "reasoning", summary: [{ type: "summary_text", text: "visible" }], encrypted_content: signature,
     });
     const parsed = parseRequest({ ...body, model: "m" });
-    // Wrapped as a v1 `sig`, this value reached Devin as a signature some provider had issued.
     expect(devinAssistantReasoning(parsed.context.messages[0] as OcxAssistantMessage)).toEqual({ thinking: "visible" });
   });
 

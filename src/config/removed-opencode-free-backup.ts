@@ -8,7 +8,6 @@ import { verifySecretPathAcl, windowsSecretAclApplies } from "../lib/windows-sec
 
 let warned = false;
 
-/** Inspect occupants without following links or modifying their permissions. */
 function holdsOriginal(path: string, original: Uint8Array, retries = 3): boolean {
   let descriptor: number | undefined;
   try {
@@ -96,7 +95,6 @@ export function preserveRemovedOpenCodeFree(configPath: string, rawBytes: Uint8A
   console.warn(`opencode-free support was removed because every free model now returns 403 permission_denied under OpenCode's upstream free-tier gate (#7255); the entry and dependent references are disabled. The next configuration save removes them from config.json; ${recovery} Use opencode-go, or another provider such as opencode-zen or openrouter.`);
 }
 
-/** One snapshot boundary for the loader, diagnostics and authoritative live-save read. */
 export function projectRemovedOpenCodeFreeSnapshot(parsed: unknown, file?: { path: string; bytes: Uint8Array }): void {
   if (sanitizeRemovedOpenCodeFreeForLoad(parsed) && file) preserveRemovedOpenCodeFree(file.path, file.bytes);
 }

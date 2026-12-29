@@ -282,7 +282,6 @@ test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and
   socket.addEventListener("message", event => frames.push(JSON.parse(String(event.data))));
   await until(() => socket!.readyState === WebSocket.OPEN);
 
-  // Turn 1: Lite model on canonical ChatGPT forward.
   socket.send(JSON.stringify({
     type: "response.create",
     ...chatgptAppBody({
@@ -299,8 +298,6 @@ test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and
   await until(() => frames.some(f => f.type === "response.completed" || f.type === "error") && getActiveTurnCount() === 0);
   expect(frames.some(f => f.type === "response.completed")).toBe(true);
 
-  // Turn 2: Switch model on the SAME WebSocket to a non-Lite canonical model with lite: "false"
-  // and no turn-state/turn-metadata.
   frames.length = 0;
   socket.send(JSON.stringify({
     type: "response.create",
@@ -316,7 +313,6 @@ test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and
   await until(() => frames.some(f => f.type === "response.completed" || f.type === "error") && getActiveTurnCount() === 0);
   expect(frames.some(f => f.type === "response.completed")).toBe(true);
 
-  // Turn 3: Switch model on the SAME WebSocket without client_metadata at all.
   frames.length = 0;
   socket.send(JSON.stringify({
     type: "response.create",
@@ -326,7 +322,6 @@ test("WebSocket model switch clears stale Turn-1 handshake lite/turn headers and
   await until(() => frames.some(f => f.type === "response.completed" || f.type === "error") && getActiveTurnCount() === 0);
   expect(frames.some(f => f.type === "response.completed")).toBe(true);
 
-  // Turn 4: Switch model on the SAME WebSocket to a strict third-party Responses provider.
   frames.length = 0;
   socket.send(JSON.stringify({
     type: "response.create",
@@ -377,7 +372,6 @@ test("buildWsTurnForwardHeaders honors frame metadata on Turn 1 and strips stale
     "x-client-request-id": "req-1",
   });
 
-  // Turn 1 with explicit client_metadata overrides handshake lite immediately.
   const turn1 = buildWsTurnForwardHeaders(handshake, {
     model: "gpt-5.4",
     client_metadata: {
@@ -389,7 +383,6 @@ test("buildWsTurnForwardHeaders honors frame metadata on Turn 1 and strips stale
   expect(turn1.get("x-codex-turn-state")).toBe("ts-frame-1");
   expect(turn1.get("x-codex-turn-metadata")).toBe("{\"turn_id\":\"t1\"}");
 
-  // Turn 2 on the same model clears stale per-turn headers when omitted, keeps handshake lite when unchanged.
   const turn2SameModel = buildWsTurnForwardHeaders(handshake, {
     model: "gpt-6.2-sol",
   }, { isSubsequentTurn: true, previousModel: "gpt-6.2-sol" });
@@ -398,7 +391,6 @@ test("buildWsTurnForwardHeaders honors frame metadata on Turn 1 and strips stale
   expect(turn2SameModel.get("x-codex-turn-metadata")).toBeNull();
   expect(turn2SameModel.get("x-client-request-id")).toBeNull();
 
-  // Turn 2 switching models without frame lite clears stale handshake lite as well.
   const turn2Switched = buildWsTurnForwardHeaders(handshake, {
     model: "gpt-5.4",
   }, { isSubsequentTurn: true, previousModel: "gpt-6.2-sol" });

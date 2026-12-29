@@ -7,12 +7,7 @@ import { decisionQuotaSinkActive, publishDecisionAccountQuota } from "../lib/dec
 const rawWindows = new WeakMap<ProviderQuota, readonly DecisionQuotaWindow[]>();
 /** Producer retains raw advisory projection separately from unchanged display/hard policy. */
 export function bindRawDecisionWindows(quota: ProviderQuota, windows: readonly DecisionQuotaWindow[]): void { if (decisionQuotaSinkActive()) rawWindows.set(quota, windows); }
-/**
- * Raw windows a binding producer attached to this observation, or undefined. Binding producers
- * (Anthropic usage/header parsers) bind only while advisory evidence is active, so an observation
- * parsed while inactive has none and must stay unknown rather than fall back to display fields,
- * which drop invalid resets and clamp percentages.
- */
+/** Raw windows a binding producer attached to this observation, or undefined. */
 export function boundDecisionWindows(quota: ProviderQuota): DecisionQuotaWindow[] | undefined {
   const raw = rawWindows.get(quota);
   return raw ? raw.map(row => ({ ...row })) : undefined;

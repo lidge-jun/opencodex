@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { CliRun } from "../../native/ocx-e2e/cases/acp/engine";
+import { removeTemporaryFolder } from "../../native/ocx-e2e/drive/guards";
 import { runParityScript } from "../helpers/parity-cases";
 import { namespaceGate } from "../helpers/netns";
 
@@ -15,7 +17,7 @@ const cases: Record<string, string[]> = {
   "claude-session": ["cancel", "quota", "exit", "pipe", "stop", "kept", "idle"],
   "muse-probe": ["success", "cancel", "quota", "exit", "stop"],
   "muse-http": ["success", "cancel", "quota"],
-  control: ["escaped-helper", "extra-dispatch"],
+  control: ["escaped-helper", "extra-dispatch", "truncated-ledger"],
 };
 const ids = Object.entries(cases).flatMap(([cli, situations]) => situations.map(situation => cli + "-" + situation));
 
@@ -27,4 +29,23 @@ describe.skipIf(reason !== null)("PH-13 real CLI processes", () => {
   test.each(ids)("%s", async id => {
     expect(await run(id)).toBe("PASS " + id);
   }, 90_000);
+});
+
+/** The proxy and its tree are stand-ins. The temporary homes contain a link to Bun, which an ordinary Windows user may not create. */
+test.skipIf(process.platform === "win32")("PH-13 ACP stops the proxy also when its process tree cannot be recorded", async () => {
+  const cli = new CliRun("vibe", []);
+  try {
+    const done: string[] = [];
+    Object.assign(cli, {
+      engine: { stop: async () => { done.push("stop"); return {}; } },
+      tree: { capture() { throw new Error("no process table"); }, assertGone() { done.push("assertGone"); } },
+    });
+    await expect(cli.stop()).rejects.toThrow(/^no process table$/);
+    expect(done).toEqual(["stop", "assertGone"]);
+    // It counts as stopped, so nothing is stopped twice.
+    await cli.stop();
+    expect(done).toHaveLength(2);
+  } finally {
+    removeTemporaryFolder(cli.homes.root);
+  }
 });

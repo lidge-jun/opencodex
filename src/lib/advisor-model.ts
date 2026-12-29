@@ -25,11 +25,6 @@ export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRout
   return advisor.slice(0, slash) === provider && advisor.slice(slash + 1) === modelId;
 }
 
-/**
- * Select the primary, or a different fallback when the primary names the worker. Null means
- * neither can supply an independent consultation. Routing-aware callers supply their matcher;
- * settings-only callers retain the literal fallback without loading the router or Advisor runtime.
- */
 export function resolveEffectiveAdvisorModel(
   settings: Pick<OcxAdvisorConfig, "model" | "fallbackModel">,
   worker: AdvisorWorkerRoute,

@@ -371,7 +371,6 @@ describe("hosted web search Anthropic thinking-signature recovery", () => {
     expect(bodies[3]).toContain(SIGNATURE);
     const credential = config(); credential.providers["anthropic-test"]!.apiKey = "separate-synthetic-key";
     await send({}, credential);
-    // A serving-route transition independently strips once; the next stable turn proves no rejection memo crossed identities.
     await send({}, credential); expect(bodies[5]).toContain(SIGNATURE);
     const destination = config(); destination.providers["anthropic-test"]!.baseUrl = "https://other-anthropic.example.test";
     await send({}, destination);

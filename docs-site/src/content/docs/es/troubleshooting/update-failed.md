@@ -16,7 +16,9 @@ y, después, una carpeta junto al paquete que no se puede eliminar porque `bunx.
 
 ## En qué estado estás
 
-El actualizador detiene el proxy, instala y verifica la nueva versión en una carpeta de preparación separada y solo entonces la sustituye. Si falla la instalación, no hay sustitución: la versión anterior sigue instalada y ejecutable. Antes de salir, el actualizador reinicia el servicio o proxy anterior cuando las comprobaciones de propiedad y del directorio del servicio autorizan la recuperación.
+En una instalación con npm, el actualizador descarga y verifica la nueva versión en una carpeta de preparación separada mientras el proxy sigue funcionando. Si algo falla en ese paso, el proxy no se detiene. Solo una versión verificada sustituye a la anterior, después de detener el proxy. Si entretanto cambia la versión del registro o el paquete instalado, el actualizador prepara la descarga de nuevo, como máximo dos veces.
+
+Las instalaciones con Bun y pnpm detienen el proxy antes de instalar. Si falla un paso después de detenerlo, la versión anterior sigue instalada o se restaura cuando es posible. Antes de salir, el actualizador reinicia el servicio o proxy anterior cuando las comprobaciones de propiedad y del directorio del servicio autorizan la recuperación.
 
 Si la terminal indica que no se restauró tu configuración anterior a la actualización, no vuelvas a intentarlo ni reinstales todavía. Sigue primero los pasos de [Si una actualización no pudo restaurar tu configuración](#if-an-update-could-not-put-your-settings-back).
 
@@ -47,8 +49,9 @@ Para finalizar la tarea programada se inicia PowerShell, que puede tardar en un 
 
 ### Si la instalación npm de preparación agota el plazo
 
-En Windows, la instalación npm de preparación de `ocx update` tiene un plazo de tres minutos.
-Si lo supera, informa `ETIMEDOUT` con ese presupuesto. El actualizador termina todo el árbol de
+En Windows, la instalación npm de preparación de `ocx update` tiene un plazo de seis minutos (la
+reconstrucción posterior de `bun` tiene dos minutos y la descarga alternativa del archivo mantiene
+tres minutos). Si lo supera, informa `ETIMEDOUT`. El actualizador termina todo el árbol de
 procesos del instalador y confirma su salida antes de retirar el directorio de preparación y
 recuperar el servicio anterior. No sigue extrayendo archivos a un directorio eliminado después
 de que comience la recuperación.
@@ -80,6 +83,77 @@ Omite estos pasos mientras OpenCodex informe de una restauración sin terminar d
    ```
 
    Reinicie a través del servicio propietario o la aplicación de escritorio después de que se complete la instalación; use `ocx start` cuando no se administre. Reemplace `latest` con `preview` si sigue el canal de vista previa.
+
+<a id="if-ocx-is-missing-after-an-interrupted-update"></a>
+
+## Si falta ocx tras una actualización interrumpida
+
+Una actualización npm aparta la versión instalada y después coloca la nueva en su lugar. Si el equipo se apaga
+entre esos dos pasos, el comando `ocx` desaparece.
+
+Si es seguro, el servicio en segundo plano lo repara la próxima vez que arranca. Un servicio de una versión anterior lo aprende con
+el siguiente `ocx service install` u `ocx service repair`. El servicio nativo opcional de Windows
+(`ocx service install --native`) no lo repara.
+
+En los demás casos, ejecuta el comando que la actualización mostró antes de reemplazar el paquete. Con la carpeta
+predeterminada de OpenCodex es:
+
+```bash
+node ~/.opencodex/update/selector.mjs repair
+```
+
+En PowerShell en Windows:
+
+```powershell
+node "$HOME\.opencodex\update\selector.mjs" repair
+```
+
+Si es seguro, el comando vuelve a poner la versión anterior. Si se niega antes de mover nada, deja los paquetes sin
+cambios e indica el motivo —por ejemplo, que OpenCodex podría seguir en ejecución— y el servicio en segundo plano sigue
+detenido por el mismo motivo. Una reparación también puede fallar a mitad del proceso (por ejemplo, durante la
+sincronización de directorios, la verificación o la actualización del registro de actualización), dejando una reparación
+completada solo en parte en la que no se cambió nada *más*; inspecciona el estado indicado antes de volver a intentarlo.
+Si el mensaje menciona una restauración sin terminar, continúa con
+[Si una actualización no pudo restaurar tu configuración](#if-an-update-could-not-put-your-settings-back).
+
+Si Node indica que no encuentra `selector.mjs`, el actualizador era demasiado antiguo para instalarlo o no pudo
+escribirlo. Si el comando responde `There is no interrupted update to repair` aunque falte `ocx`, no tiene constancia de
+ninguna actualización que pueda deshacer. En ambos casos sigue estos pasos, que no necesitan ese archivo ni `ocx`:
+
+1. Asegúrate de que ya nada ejecute OpenCodex y de que no siga activo ningún proceso de actualización ni instalador de
+   paquetes. Comprueba si hay un proceso independiente `__gui-update-worker` (que puede seguir ejecutándose después de
+   cerrar el panel), `ocx update` o un instalador activo de `npm`, `pnpm` o `bun` (en Windows, también `powershell.exe`
+   ejecutando `npm-install-job.ps1`), y espera a que termine cualquier actualizador o instalador activo antes de
+   reinstalar. El paso 1 de [la sección siguiente](#if-an-update-could-not-put-your-settings-back) explica cómo detener
+   el servicio y listar los procesos.
+2. Revisa la carpeta `backups` en tu directorio de OpenCodex. Si puedes confirmar que `backups` no existe en absoluto
+   (tu directorio de OpenCodex es legible y no contiene ninguna entrada `backups`, ni siquiera un enlace roto), no hay
+   ninguna restauración sin terminar y puedes pasar al paso 3. Si `backups` no se puede abrir o leer, es un enlace roto o
+   no puedes comprobar si existe, no instales nada todavía y sigue
+   [la sección siguiente](#if-an-update-could-not-put-your-settings-back). En caso contrario, abre `backups` y mira
+   `update-snapshot-fence.json` en cada carpeta `update-<id>`. Continúa solo si todas las carpetas están resueltas (o no
+   hay carpetas `update-<id>`), es decir, si el archivo dice `"schema":1`, su `attemptId` es el `<id>` de la carpeta y
+   `state` es `complete`, `creating` o `incomplete`. También está resuelta una carpeta que no contiene ni este archivo ni
+   `update-snapshot-manifest.json`. En cualquier otro caso —también si no puedes leer un archivo—, no instales nada
+   todavía y sigue [la sección siguiente](#if-an-update-could-not-put-your-settings-back) para inspeccionar todas las
+   carpetas `update-<id>` antes de instalar o iniciar. No copies a mano archivos de estas carpetas.
+3. Instala el paquete de nuevo con el mismo npm con el que se instaló antes. Si usas un gestor de versiones como nvm,
+   cambia primero a esa versión de Node. `npm prefix -g` muestra la carpeta en la que instala npm. En otra carpeta, el
+   servicio en segundo plano puede no encontrar el paquete.
+
+   ```bash
+   npm install -g --allow-scripts=bun @bitkyc08/opencodex@latest
+   ```
+
+   Si usas el canal preview, sustituye `latest` por `preview`. De lo contrario, obtendrás una versión anterior.
+
+4. Si en el paso 1 desactivaste la tarea programada en Windows, actívala primero:
+
+   ```bat
+   schtasks /change /tn opencodex-proxy /enable
+   ```
+
+   Después inicia OpenCodex mediante su servicio, la aplicación de escritorio u `ocx start`.
 
 <a id="if-an-update-could-not-put-your-settings-back"></a>
 
@@ -119,18 +193,20 @@ Estos pasos no necesitan un comando `ocx` que funcione:
    **Muestra la lista de procesos.** No te guíes por el puerto, porque un proxy bloqueado tampoco responde. En macOS y Linux:
 
    ```bash
-   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts' | grep -wE 'start|opencodex-desktop'
+   ps axww -o pid,user,command | grep -Ei 'ocx|opencodex|src/cli(/index)?\.ts|__gui-update-worker' | grep -wE 'start|opencodex-desktop|__gui-update-worker|update|npm|pnpm|bun'
    ```
 
    En Windows, usa PowerShell abierto como administrador, porque otras terminales pueden no mostrar todas las líneas de comandos:
 
    ```powershell
-   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts' |
+   Get-CimInstance Win32_Process | Where-Object CommandLine -match 'ocx|opencodex|src[\\/]cli([\\/]index)?\.ts|__gui-update-worker|npm-install-job\.ps1' |
      Select-Object ProcessId, @{n='User';e={$o = Invoke-CimMethod -InputObject $_ -MethodName GetOwner; $o.Domain + '\' + $o.User}}, CommandLine |
      Format-List
    ```
 
    La lista muestra también el usuario de cada proceso. En lo que sigue, finaliza solo los procesos de la cuenta con la que usas OpenCodex, y uno que hayas iniciado para este directorio como otro usuario, por ejemplo con `sudo`. No toques nada más, tampoco un proceso sin nombre de usuario. Para finalizar un proceso, usa `kill -9 <pid>`, o `sudo kill -9 <pid>` si lo iniciaste con `sudo`. En Windows, usa `taskkill /f /pid <pid>` en el mismo PowerShell.
+
+   **Espera a que terminen los procesos de actualización y los instaladores activos.** Si la lista muestra un proceso de actualización activo —como un `__gui-update-worker` independiente iniciado por el panel o un proceso `ocx update`— o un instalador de paquetes (`npm`, `pnpm`, `bun` o, en Windows, `powershell.exe` ejecutando `npm-install-job.ps1`), no lo finalices. Espera a que termine y vuelve a listar los procesos antes de continuar o reinstalar.
 
    **Finaliza la aplicación de escritorio**, si la lista contiene `opencodex-desktop`. De lo contrario, volvería a iniciar su proxy. Después, cierra la bandeja con `Exit Tray` y cierra los clientes que inicias mediante `ocx`, como `ocx codex` o Codex con el shim de OpenCodex.
 
@@ -144,19 +220,24 @@ Estos pasos no necesitan un comando `ocx` que funcione:
 
    **Muestra otra vez la lista y finaliza lo que quede.** En Windows, empieza por todos los procesos `wscript.exe` o `cmd.exe` cuya línea de comandos contenga `opencodex-service`, porque vuelven a iniciar el proxy. Después, finaliza todos los proxies. Un proxy es un proceso cuya línea de comandos ejecuta `ocx`, `opencodex`, `src/cli/index.ts` o `src/cli.ts` con el argumento `start`.
 
-   Muestra la lista una vez más. Si un proxy vuelve a aparecer con otro `pid`, algo todavía lo inicia. En ese caso, empieza de nuevo el paso 1. **No continúes con el paso 2 mientras aparezca en la lista un proxy que debas finalizar.**
-2. Copia todo el directorio de OpenCodex, que contiene la carpeta de la instantánea, a un lugar seguro. Conserva esta copia hasta que OpenCodex vuelva a funcionar bien.
-3. Mira en la carpeta de la instantánea. **No copies ni muevas a mano ninguno de sus archivos a su lugar.** La restauración combina tus claves actuales, compara los formatos de los archivos y comprueba a qué directorio pertenece cada uno. Una copia a mano no hace nada de eso.
+   Muestra la lista una vez más. Si un proxy vuelve a aparecer con otro `pid`, algo todavía lo inicia. En ese caso, empieza de nuevo el paso 1. **No continúes con el paso 2 mientras aparezca en la lista un proceso de actualización activo, un instalador o un proxy que debas finalizar.**
+2. Copia todo el directorio de OpenCodex, que contiene la carpeta `backups`, a un lugar seguro. Conserva esta copia hasta que OpenCodex vuelva a funcionar bien.
+3. Abre `backups` en tu directorio de OpenCodex e inspecciona **todas** las carpetas `update-<id>`, no solo la que aparece en un mensaje de error. **No copies ni muevas a mano ningún archivo de las instantáneas a su lugar.** La restauración combina tus claves actuales, compara los formatos de los archivos y comprueba a qué directorio pertenece cada uno. Una copia a mano no hace nada de eso.
 
-   - **No contiene ni `update-snapshot-receipt.json` ni una carpeta `live/`.** La restauración se rechazó o se detuvo antes de cambiar nada. Tus archivos siguen siendo los de la versión nueva. Déjalos como están y continúa con el paso 4.
-   - **En cualquier otro caso**, también si no puedes ver el contenido de la carpeta, no continúes. Mantén todo detenido, deja todas las carpetas como están y [pide ayuda](https://github.com/lidge-jun/opencodex/issues/new/choose). Indica qué archivos hay en la carpeta de la instantánea y qué dice `error` en `update-snapshot-fence.json`. No adjuntes ninguno de los archivos.
-4. Instala de nuevo con npm la versión nueva, porque el paquete instalado puede estar incompleto. Para encontrar su número, abre `update/journal.json` en tu directorio de OpenCodex. Si `snapshot` nombra ahí tu carpeta de instantánea `update-<id>`, el número es `version` dentro de `to`. Los actualizadores anteriores no escribían ese archivo. En ese caso, mira las carpetas `.ocx-backup-<timestamp>` ([dónde están](#leftover-folders)). Usa solo aquella cuyo `.ocx-swap.json` nombre tu carpeta de instantánea `update-<id>` en `snapshot`, porque otro directorio de OpenCodex también puede tener una. El número es `installed` en ese archivo. Si nada nombra tu instantánea, pide ayuda en lugar de adivinar:
+   Comprueba cada carpeta `update-<id>` según estas reglas:
+
+   - **Ya resuelta.** `update-snapshot-fence.json` dice `"schema":1`, su `attemptId` es el `<id>` de la carpeta y `state` es `complete`, `creating` o `incomplete`, o la carpeta no contiene ni `update-snapshot-fence.json` ni `update-snapshot-manifest.json`. Deja las carpetas resueltas como están.
+   - **Sin resolver y detenida antes de cambiar ningún archivo.** `update-snapshot-fence.json` dice `"schema":1`, su `attemptId` es el `<id>` de la carpeta y `state` es `failed` o `in-progress`, **y** la carpeta no contiene ni `update-snapshot-receipt.json` ni una carpeta `live/`. La restauración se rechazó o se detuvo antes de cambiar nada, así que tus archivos siguen siendo los de la versión nueva. Déjalos como están.
+   - **En cualquier otro caso** —si `backups` no se puede abrir o leer (o es un enlace roto), si no puedes abrir una carpeta `update-<id>` o leer su `update-snapshot-fence.json`, si una carpeta sin resolver contiene `update-snapshot-receipt.json` o una carpeta `live/`, o si `update-snapshot-fence.json` falta, es ilegible o no es válido—, no continúes. Mantén todo detenido, deja todas las carpetas como están y [pide ayuda](https://github.com/lidge-jun/opencodex/issues/new/choose). Indica qué carpetas `update-<id>` hay en `backups`, qué archivos contiene cada carpeta sin resolver y qué dice `error` en `update-snapshot-fence.json` (si se puede leer). No adjuntes ninguno de los archivos.
+
+   Continúa con el paso 4 **solo cuando todas las carpetas `update-<id>` de `backups` entren en uno de los dos primeros casos** (ya resueltas, o sin resolver sin `update-snapshot-receipt.json` ni `live/`). Si todas las carpetas ya están resueltas y no queda ninguna sin resolver, puedes volver a reinstalar o iniciar OpenCodex con normalidad.
+4. Instala de nuevo con npm la versión nueva, porque el paquete instalado puede estar incompleto. Para encontrar su número, abre `update/journal.json` en tu directorio de OpenCodex. Si `snapshot` nombra ahí tu carpeta de instantánea sin resolver `update-<id>`, el número es `version` dentro de `to`. Los actualizadores anteriores no escribían ese archivo. En ese caso, mira las carpetas `.ocx-backup-<timestamp>` ([dónde están](#leftover-folders)). Usa solo aquella cuyo `.ocx-swap.json` nombre tu carpeta de instantánea sin resolver `update-<id>` en `snapshot`, porque otro directorio de OpenCodex también puede tener una. El número es `installed` en ese archivo. Si nada nombra tu instantánea sin resolver —o si hay varias carpetas sin resolver y no queda claro qué versión instalar—, pide ayuda en lugar de adivinar:
 
    ```bash
    npm install -g --allow-scripts=bun @bitkyc08/opencodex@<version>
    ```
 
-5. Solo ahora mueve la carpeta de la instantánea fuera de `backups`. Así OpenCodex sabe que los archivos están resueltos. Si la mueves antes de instalar, un comando `ocx` puede sustituir una versión nueva incompleta por la anterior, que quizá no pueda leer tus archivos.
+5. Solo ahora mueve fuera de `backups` todas las carpetas `update-<id>` sin resolver que revisaste en el paso 3. Así OpenCodex sabe que los archivos están resueltos (si queda alguna carpeta `update-<id>` sin resolver en `backups`, OpenCodex seguirá negándose a iniciarse). Si mueves una antes de instalar, un comando `ocx` puede sustituir una versión nueva incompleta por la anterior, que quizá no pueda leer tus archivos.
 6. Inicia OpenCodex mediante su servicio, la aplicación de escritorio o `ocx start`, y también los proxies de tus otros directorios. Si desactivaste la tarea programada en Windows, actívala primero:
 
    ```bat

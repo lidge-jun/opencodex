@@ -4,13 +4,14 @@
 import { orchestratedChildReview } from "./update-review-orchestrated-child";
 import { orchestratedEntryReview } from "./update-review-orchestrated-entry";
 import { rollbackReview } from "./update-review-rollback";
+import { selectorReview } from "./update-review-selector";
 import { signedSupplyReview } from "./update-review-signed-supply";
 
 const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["src/update/transactional-install.mjs:verifyPnpmInstallTree:process.execArgv","read-only: detect --preserve-symlinks so the lookup roots Node would then consult are confined to the store",1],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.on(signal, () => {})","pre-mutation: keep the update session owner alive during installer supervision",1],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.once(\"exit\", () => { try { activationJournal?.release(); managed?.release(); if (enteredMutation) session.finish(childOutcome); else session.finishPreflight(); } catch (error) { console.error(`Orchestrated outcome write failed: ${error?.message ?? error}`); process.exitCode = 1; } })","pre-mutation: register session outcome cleanup at exit",1],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.once(\"exit\", () => { try { activationJournal?.release(); managed?.release(); if (enteredMutation) session.finish(childOutcome); else session.finishPreflight(); } catch (error) { console.error(`Update outcome write failed: ${error?.message ?? error}`); process.exitCode = 1; } })","pre-mutation: register legacy session outcome cleanup at exit",1],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.once(\"exit\", () => { try { releaseOpenStages(); activationJournal?.release(); managed?.release(); if (enteredMutation) session.finish(childOutcome); else session.finishPreflight(); } catch (error) { console.error(`Orchestrated outcome write failed: ${error?.message ?? error}`); process.exitCode = 1; } })","pre-mutation: register session outcome cleanup at exit",1],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.once(\"exit\", () => { try { releaseOpenStages(); activationJournal?.release(); managed?.release(); if (enteredMutation) session.finish(childOutcome); else session.finishPreflight(); } catch (error) { console.error(`Update outcome write failed: ${error?.message ?? error}`); process.exitCode = 1; } })","pre-mutation: register legacy session outcome cleanup at exit",1],
   ["bin/ocx.mjs:<module>:process.exit(result.status ?? 1)","read-only: return identity probe status",1],
   ["bin/ocx.mjs:<module>:process.exit(64)","pre-mutation: reject invalid orchestrated arguments, or refuse ocx update --desktop from a package installation (#8795) before any Desktop handoff",2],
   ["bin/ocx.mjs:<module>:process.exit(result.exitCode)","read-only: return independently admitted orchestrated result status",1],
@@ -23,7 +24,7 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["bin/ocx.mjs:<module>:child.kill()","pre-mutation: terminate own sync child after delegate publication failure",1],
   ["src/update/posix-install-supervisor.mjs:supervise:process.kill(-pid, \"SIGKILL\")","supervisor child: terminates only the installer group this supervisor spawned",2],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(10)","pre-mutation session start refusal or mutation entry refusal; scanner checks the latter exact branch",2],
-  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(1)","terminal failure only; cannot publish successful update",37],
+  ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(1)","terminal failure only; cannot publish successful update",38],
   ["bin/ocx.mjs:runPackageManagerSelfUpdate:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["bin/ocx.mjs:fail:process.exit(1)","terminal failure only; cannot publish successful update",1],
   ["bin/ocx.mjs:<module>:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",3],
@@ -40,4 +41,4 @@ const baseProcessAllowlist: readonly (readonly [string, string, number])[] = [
   ["src/update/notify.ts:maybeShowUpdatePrompt:process.exit(0)","ordinary launcher/help/probe or terminal prompt outcome; update success remains guarded",1],
   ["src/update/service-home-probe-entry.ts:<module>:process.exit(1)","terminal failure only; cannot publish successful update",1],
 ];
-export const updateProcessAllowlist: readonly (readonly [string, string, number])[] = [...baseProcessAllowlist, ...orchestratedEntryReview.process, ...orchestratedChildReview.process, ...signedSupplyReview.process, ...rollbackReview.process];
+export const updateProcessAllowlist: readonly (readonly [string, string, number])[] = [...baseProcessAllowlist, ...orchestratedEntryReview.process, ...orchestratedChildReview.process, ...signedSupplyReview.process, ...rollbackReview.process, ...selectorReview.process];

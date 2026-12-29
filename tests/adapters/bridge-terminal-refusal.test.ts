@@ -3,12 +3,6 @@ import { bridgeToResponsesSSE } from "../../src/bridge";
 import { isTerminalRefusalCode } from "../../src/lib/errors";
 import type { AdapterEvent, OcxUsage } from "../../src/types";
 
-/**
- * #4312: codex-rs maps every `response.incomplete` to a retryable stream error and never reads
- * `incomplete_details.retryable`, so an upstream refusal delivered that way is re-sent through the
- * whole stream retry budget. Only `response.failed` with a terminal-refusal `error.code` ends the
- * turn, and only the Responses inbound wire opts into that delivery.
- */
 type BridgeOptions = NonNullable<Parameters<typeof bridgeToResponsesSSE>[7]>;
 type Frame = { name: string; data: Record<string, any> };
 
@@ -67,7 +61,6 @@ describe("Responses bridge: terminal upstream refusal", () => {
     expect(response.error.message).toContain("start a new conversation");
     expect(response.retryable).toBe(false);
     expect(response.incomplete_details).toBeUndefined();
-    // A refused turn still consumed tokens.
     expect(response.usage.input_tokens).toBe(120);
     expect(response.usage.output_tokens).toBe(7);
     expect(usages).toEqual([USAGE]);

@@ -180,7 +180,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
   });
 
   test("seeded snapshot, spill record, and temp file stay unread and untouched across pressure, sweeps, shutdown, and restart", async () => {
-    // Seed disk artifacts while in normal disk mode.
     const spillRef = writeResponseSpillDurably("resp_seeded_spill", {
       createdAt: Date.now(),
       clientThreadId: "thread-seeded",
@@ -276,7 +275,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
     await flushResponseState();
     clearResponseStateMemoryForTests();
 
-    // Seeded snapshot, spill file, and temp file remain completely untouched (bytes + timestamps).
     expect(readFileSync(snapshotFile)).toEqual(beforeSnapshotBytes);
     expect(statSync(snapshotFile).mtimeMs).toBe(beforeSnapshotMtime);
     expect(readFileSync(spillFile)).toEqual(beforeSpillBytes);
@@ -295,14 +293,12 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
       const beforeEntries = new Set(readdirSync(home));
       setResponseStateByteCapForTests(2_048);
 
-      // Normal turn + oversized turn (> byteCap) + eviction pressure + app-owned budget pressure.
       rememberTurn(
         "resp_fresh_1",
         "hello",
         [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: '{"q":"1"}' }],
         { clientThreadId: "thread-1", replayOwnerKey: OWNER_A },
       );
-      // Verify live replay of tool call + tool result works in RAM.
       const turn2 = expandPreviousResponseInput(
         {
           previous_response_id: "resp_fresh_1",
@@ -402,7 +398,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
     expect(previousResponseReplayFailure(ok)).toBeUndefined();
     expect(ok.input).toHaveLength(3);
 
-    // TTL expiry drops entry and yields a clean continuation miss.
     expect(sweepExpiredResponseStates(Date.now() + RESPONSE_TTL_MS + 1_000)).toBe(1);
     const expired = expandPreviousResponseInput(
       { previous_response_id: "resp_iso_1", input: "too late" },
@@ -524,7 +519,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
         "thread-id": "thread-http-1",
       };
 
-      // /api/system/memory reports the active persistence policy as a scalar sibling field.
       const adminToken = readFileSync(join(home, "admin-api-token"), "utf8").trim();
       const memRes = await fetch(`${baseUrl}/api/system/memory`, {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -533,7 +527,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
       const memBody = await memRes.json() as { responseStatePersistence?: string };
       expect(memBody.responseStatePersistence).toBe("memory-only");
 
-      // Turn 1 over HTTP: triggers a client tool call.
       const res1 = await fetch(`${baseUrl}/v1/responses`, {
         method: "POST",
         headers: authHeaders,
@@ -549,7 +542,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
       expect(body1.id).toBeTruthy();
       expect(body1.output.some(item => item.type === "function_call" && item.call_id === "call_tool_1")).toBe(true);
 
-      // Turn 2 over HTTP: send only tool output with previous_response_id.
       const res2 = await fetch(`${baseUrl}/v1/responses`, {
         method: "POST",
         headers: authHeaders,
@@ -569,7 +561,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
       expect(secondMessages.some(m => m.role === "user" && String(m.content).includes("Seoul"))).toBe(true);
       expect(secondMessages.some(m => m.role === "tool" && m.tool_call_id === "call_tool_1")).toBe(true);
 
-      // Turn 3 over authenticated WebSocket using previous_response_id from HTTP turn 2.
       const wsEvents = await new Promise<Array<{ type: string; response?: { id?: string } }>>((resolve, reject) => {
         const ws = new WebSocket(`ws://127.0.0.1:${server1.port}/v1/responses`, {
           headers: {
@@ -607,7 +598,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
       expect(existsSync(join(home, "responses-state.json"))).toBe(false);
       expect(existsSync(responseSpillDirectory())).toBe(false);
 
-      // Simulate restart: clear RAM and start a second server in memory-only mode.
       await server1.stop(true);
       resetLifecycleDrainStateForTests();
       clearResponseStateMemoryForTests();
@@ -629,7 +619,6 @@ describe("responses continuation cache memory-only mode (#10241)", () => {
         const staleErr = await staleRes.json() as { error?: { code?: string } };
         expect(staleErr.error?.code).toBe("previous_response_not_found");
 
-        // Resending full history without previous_response_id succeeds.
         const resendRes = await fetch(`http://127.0.0.1:${server2.port}/v1/responses`, {
           method: "POST",
           headers: authHeaders,

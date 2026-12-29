@@ -3,20 +3,7 @@ import { providerCapabilityRefusal } from "./provider-capability-refusal";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
-/**
- * /v1/images/{generations,edits} relay (issue #83).
- *
- * codex-rs's standalone image_gen extension executes CLIENT-SIDE: it POSTs
- * `{base_url}/images/generations` (edits when reference images are attached) with the same
- * ChatGPT bearer auth it uses for chat. Under Design B injection base_url IS this proxy, so
- * without a route the tool died on the /v1/* JSON-404 guard. Only an OpenAI-family upstream
- * can serve these endpoints — routed providers (Cursor, Kiro, Gemini, …) have no image
- * generation surface — so the handler relays the body verbatim to the ChatGPT forward
- * provider, an OpenAI API-key provider, or an explicitly selected compatible custom provider and
- * passes the response through untouched:
- * codex's images client parses `{created, data:[{b64_json}]}` strictly and Debug-prints
- * error bodies into the model-visible failure, so upstream errors must stay legible.
- */
+/** /v1/images/{generations,edits} relay. */
 import { formatErrorResponse } from "../bridge";
 import {
   CodexAccountCooldownError,
@@ -93,10 +80,6 @@ const IMAGES_UPSTREAM_TIMEOUT_MS = 300_000;
  */
 export const IMAGES_RESPONSE_MAX_BYTES = 100 * 1024 * 1024;
 
-/**
- * xAI edit requests are rebuilt as JSON after ingress parsing. Keep that second request-sized
- * allocation below the shared 256 MiB default even when an operator raises the general cap.
- */
 export const XAI_EDIT_MAX_REQUEST_BYTES = 100 * 1024 * 1024;
 
 interface ImageResponseBytesOptions {
@@ -115,12 +98,6 @@ function cancelUnlockedResponseBody(response: Response | undefined, reason?: unk
   }
 }
 
-/**
- * Read one image relay response as exact raw bytes under the same cap used by
- * the public handler. A trustworthy Content-Length can reject obvious excess
- * before attaching a reader; the streaming reader remains authoritative when
- * the header is absent or understated.
- */
 export async function readImageResponseBytes(
   response: Response,
   options: ImageResponseBytesOptions = {},
@@ -221,7 +198,6 @@ function isXaiEditSourceUrl(value: string, start: number): boolean {
   }
 }
 
-/** Collect every caller-supplied source before authentication or outbound serialization. */
 export function collectXaiEditSources(
   obj: Record<string, unknown>,
   limits: { maxDecodedBytesPerImage: number; maxAggregateEncodedBytes: number } = {
@@ -350,12 +326,6 @@ export function setXaiResultPinnedDownloadForTests(fn: PinnedDownloadFn | undefi
   xaiResultPinnedDownload = fn;
 }
 
-/**
- * Race a promise against an abort signal. If the signal aborts first, reject
- * immediately — our code stops awaiting the underlying operation even though
- * the HTTP request behind it may still complete. Used to make the non-cancellable
- * OAuth refresh chain responsive to client cancellation and deadline expiry.
- */
 function abortableRace<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(signal.reason ?? new DOMException("The operation was aborted.", "AbortError"));
@@ -422,7 +392,7 @@ async function tryCcaImageGeneration(
   try {
     // Race the OAuth refresh against the deadline signal. getValidAccessToken
     // chains through 4 layers (resolveAccessSnapshotForAccount →
-    // refreshAndPersistAccessToken → refreshGenericAccountWithLock →
+    // refreshStoredAccount → exchangeCredential →
     // def.refresh()) that do HTTP calls without accepting a signal. Rather than
     // threading signal through the entire chain, race the whole call against
     // linkedSignal: when the signal aborts we stop awaiting and surface the
@@ -430,10 +400,6 @@ async function tryCcaImageGeneration(
     token = await abortableRace(getValidAccessToken("google-antigravity"), linkedSignal.signal);
   } catch (err) {
     linkedSignal.cleanup();
-    // abortableRace rejects immediately when the signal fires, so client
-    // cancellation and deadline expiry surface here. Parent abort propagates
-    // into the linked signal, so check parent first (499) before the linked
-    // signal (504).
     if (signal.aborted) {
       return formatErrorResponse(499, "client_closed_request", "CCA image request canceled by client");
     }
@@ -949,9 +915,6 @@ export async function handleImages(
   };
   let url: string;
   let recordKeyFailure = (_status: 401 | 429, _retryAfter: string | null) => {};
-  // Each branch is re-checked as it is entered: the forward check is defence in
-  // depth for the pre-filter above, and the keyed check runs before a key
-  // rotation is committed.
   if (forward) {
     const denial = admissionScopeDenial(config, admission, relaySelector, {
       providerName: forward.providerName,
@@ -994,15 +957,6 @@ export async function handleImages(
     if (denial) return denial;
     // The keyed image path builds its own URL and Authorization header and never enters
     // handleResponses, so the pre-dispatch key pick happens here.
-    //
-    // Two things about the placement. It stays INSIDE this branch because higher up it would
-    // also run for requests ChatGPT forward goes on to serve, spending a rotation on a path
-    // that never used the key. And the header is rebuilt from the returned route rather than
-    // from candidates.keyed.apiKey, which is a snapshot resolved earlier: reusing it would
-    // send the OLD key while the picker had already persisted the new one.
-    //
-    // Transport variant: this branch reads `provider.baseUrl` and `provider.headers` to build
-    // the URL and the request, and it comes back with the credential already resolved.
     let warmKeyProvider;
     let currentKeyProvider;
     try {

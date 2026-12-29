@@ -299,7 +299,6 @@ describe("selection helpers", () => {
       }),
       dir,
     );
-    // Need to free 200 → exactly two oldest (not percent-rounded to more)
     expect(preview.count).toBe(2);
     expect(preview.bytes).toBe(200);
     expect(preview.candidateRelPaths).toEqual([
@@ -675,7 +674,6 @@ describe("runStorageCleanupPolicy", () => {
       loadPolicy: () => stored[0]!,
       savePolicy: p => { stored[0] = p; },
       execute: (): CleanupResult => {
-        // Simulate a concurrent PUT while the job holds the start-of-run snapshot.
         stored[0] = policy({
           enabled: false,
           trigger: { archivedBytesOver: 999 },

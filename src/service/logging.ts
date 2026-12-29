@@ -115,7 +115,6 @@ export function rotateServiceLog(requestedPath: string, maxBytes = SERVICE_LOG_M
   }
 }
 
-/** One sink wrapper covers startup, provider diagnostics and multiline errors. */
 export function startServiceLogging(
   path: string,
   env: NodeJS.ProcessEnv = process.env,

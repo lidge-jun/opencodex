@@ -38,7 +38,6 @@ export type DesktopSystemProxyAssessment =
   | { kind: "not-applicable" }
   | {
     kind: DesktopSystemProxyVerdict;
-    /** settings.json carries an owned first-party env that no longer matches the port or token. */
     settingsStale: boolean;
     /** WPAD detection is on (or unknown) next to a static proxy; a WPAD script would win. */
     autoDetectAlsoOn: boolean;

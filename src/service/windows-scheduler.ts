@@ -213,12 +213,6 @@ export function windowsSchedulerCsvIncludesTask(csv: string, taskName: string): 
   for (const line of csv.split(/\r?\n/)) {
     const lower = line.toLowerCase();
     if (!lower.includes(needle)) continue;
-    // Prefer exact CSV field matches ("\TaskName" / "TaskName") before a looser
-    // boundary hit. A bare backslash is NOT a boundary: `folder\name` is a path
-    // separator, not the root task — every /tn operation here resolves a bare
-    // name in the root folder only, so `,\Tools\opencodex-proxy,` is a different
-    // registration this probe can neither read nor stop. The optional `\\?`
-    // covers the unquoted root form `,\opencodex-proxy,` only.
     if (
       lower.includes(`"\\${needle}"`)
       || lower.includes(`"${needle}"`)
@@ -259,7 +253,6 @@ export function probeWindowsSchedulerTask(taskName = TASK): WindowsSchedulerTask
   }
 }
 
-/** Explain a missing registration at the CLI boundary while preserving other start failures. */
 export function windowsSchedulerStartRecovery(
   error: unknown,
   probe = probeWindowsSchedulerTask,
@@ -271,10 +264,6 @@ export function windowsSchedulerStartRecovery(
   return "Service is not installed (Task Scheduler). Run 'ocx service install' first.";
 }
 
-/**
- * `ocx service start` on the Scheduler backend: run the start and return install advice only for a
- * confirmed missing registration. Every other failure propagates unchanged; success returns null.
- */
 export function startWindowsSchedulerService(
   start: () => void,
   recovery: (error: unknown) => string | null = windowsSchedulerStartRecovery,

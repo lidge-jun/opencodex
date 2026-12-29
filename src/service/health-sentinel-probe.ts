@@ -1,12 +1,3 @@
-/**
- * The service health sentinel's one question to the proxy it watches: does `GET /healthz`
- * produce a complete answer before the deadline (#6671)?
- *
- * The request goes through {@link directLocalHttpFetch}: raw `node:net`, so neither proxy
- * environment variables nor the bundled runtime's fetch stack (#6684) are involved, with capped
- * response framing and an absolute deadline. Only the timing decides liveness; the body's `pid`
- * lets the policy tell the target from another process that took the port.
- */
 import { isIP } from "node:net";
 
 import { isWildcardHostname } from "../codex/loopback-target";

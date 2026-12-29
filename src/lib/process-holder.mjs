@@ -27,11 +27,6 @@ function scopeDigest(...parts) {
  */
 export const INIT_PID_NAMESPACE_SCOPE = scopeDigest("pid", "pid:[4026531836]");
 
-/**
- * The `upperdir` of the overlay mounted at `/` when it names a randomly identified writable layer (a
- * `/<64 hex>/` path segment): a container's own layer, unique across machines. The last root mount wins,
- * as it is the one visible. Any other root filesystem yields nothing.
- */
 export function rootOverlayUpperdirFromMountinfo(mountinfo) {
   let upperdir;
   for (const line of mountinfo.split("\n")) {
@@ -109,7 +104,6 @@ function readProcFileDefault(path) {
  */
 let nativeReaders = {};
 
-/** Register native readers; returns a function restoring the previous ones. */
 export function registerNativeIdentityReaders(readers) {
   const previous = nativeReaders;
   nativeReaders = { ...nativeReaders, ...readers };
@@ -206,10 +200,6 @@ export function selfHolderIdentity(io = {}) {
   return { ...(startTime ? { startTime } : {}), ownerScope: scope };
 }
 
-/**
- * True only on positive evidence that `pid` names a process other than the one whose creation identity is
- * `recordedStart`. Equal, malformed, foreign-platform or unreadable values are false.
- */
 export function startIdentityDiffers(pid, recordedStart, io = {}) {
   if (typeof recordedStart !== "string" || recordedStart.length > 80) return false;
   const platform = io.platform ?? process.platform;

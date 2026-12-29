@@ -245,7 +245,6 @@ describe("a live enrollment with an operation id", () => {
       error: { code: "child_relay_failed", status: 502 },
     })]);
     expect(JSON.stringify(list.body)).not.toMatch(/fixture-child-key|private-remote-output/);
-    // After the Child is disconnected, the receipt neither blocks the next plain attempt nor gains a sibling entry.
     delete h.overrides.catalog;
     h.disconnectChild();
     const retried = await h.enroll({ operationId: undefined });
@@ -285,7 +284,6 @@ describe("a live enrollment with an operation id", () => {
     expect(failed.status).toBe(500);
     expect(code(failed)).toBe("compensation_failed");
     expect(failed.body.error).toMatchObject({ hint: expect.stringContaining("child_relay_failed") });
-    // The live answer still carries the link-bound Child recovery.
     expect(failed.body).toMatchObject({ linkId: expect.any(String), recovery: expect.stringContaining("ocx disconnect --expect-link " + String(failed.body.linkId)) });
     expect(h.journal().operations).toEqual([expect.objectContaining({
       state: "unknown", childResidual: true, error: { code: "child_relay_failed", status: 502 },
@@ -298,7 +296,6 @@ describe("a live enrollment with an operation id", () => {
     const applied = await h.enroll();
     expect({ status: applied.status, code: code(applied), outcome: applied.body.outcome, residual: applied.body.residual }).toEqual({ status: 502, code: "child_restart_failed", outcome: "residual", residual: true });
     expect(h.journal().operations[0]!.state).toBe("residual");
-    // A journalled attempt keeps its own entry; the plain-apply receipt is not written beside it.
     expect(h.journal().operations).toHaveLength(1);
     expect(h.config.apiKeys).toEqual([]);
     expect(h.store.links).toEqual([]);
@@ -482,7 +479,6 @@ describe("review round 1", () => {
     expect(h.journal().operations[0]!.state).toBe("unknown");
   });
 
-  /** The file turns newer while the Child is prepared, so only saving the key is refused. */
   const newerRefusal = (): Error => {
     writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
     try { assertPersistedConfigNotNewer(); } catch (error) { removeTreeWithRetry(getConfigPath()); return error as Error; }
@@ -614,7 +610,6 @@ describe("review round 3", () => {
     expect({ outcome: applied.body.outcome, residual: applied.body.residual }).toEqual({ outcome: "unknown", residual: true });
     const replay = await h.call("apply", { alias: ALIAS, fingerprint, plant: true, operationId: OP });
     expect({ code: code(replay), outcome: replay.body.outcome, residual: replay.body.residual }).toEqual({ code: "key_issue_uncertain", outcome: "unknown", residual: true });
-    // A plant is removed only by the managed binary's purge; a disconnect would leave it.
     expect(replay.body.residualKind).toBe("plant");
     // Bound to the reserved link id the journal recorded before anything changed (#8691 final review).
     const linkId = replay.body.linkId as string;
@@ -644,7 +639,6 @@ describe("review round 3", () => {
 });
 
 describe("journal size limit", () => {
-  // Distinct, increasing finish times past the prune floor (early pruning never takes a younger entry), so "oldest first" is well defined.
   const filled = (count: number, shape: Partial<LinkOperation> = {}): LinkOperation[] => Array.from({ length: count }, (_, i) => entry({
     operationId: "old-" + i, alias: "pen-old-" + i, state: "committed", finishedAt: new Date(NOW - OPERATION_PRUNE_FLOOR_MS - (count - i) * 1000).toISOString(), digest: "d".repeat(64), ...shape }));
 
@@ -669,7 +663,6 @@ describe("journal size limit", () => {
     const refused = await h.call("apply", { alias: ALIAS, fingerprint, operationId: OP });
     expect({ status: refused.status, code: code(refused) }).toEqual({ status: 409, code: "operation_journal_full" });
     expect((refused.body.error as { message: string }).message).toContain("ocx link operations resolve");
-    // A closed field naming the bound; an older CLI drops it and still refuses.
     expect(refused.body.bound).toBe("unsettled");
     expect(h.ssh.length).toBe(before);
     expect(h.config.apiKeys).toEqual([]);
@@ -760,7 +753,6 @@ describe("a repeat after the replay window (the documented limit of the guarante
     expect((await h.del(firstLink, { force: true })).status).toBe(200);
     h.disconnectChild();
     expect(h.store.links).toEqual([]);
-    // 256 operations settle after it; once it is past the prune floor, the next journal write prunes it.
     const settled = h.journal().operations;
     const later = Array.from({ length: OPERATION_JOURNAL_MAX_SETTLED }, (_, i) => entry({ operationId: "later-" + i, alias: "pen-later-" + i, state: "committed",
       finishedAt: new Date(NOW + 1000 + i).toISOString(), digest: "e".repeat(64) }));
@@ -769,7 +761,6 @@ describe("a repeat after the replay window (the documented limit of the guarante
     updateOperationsJournal(h.journalPath, NOW + OPERATION_PRUNE_FLOOR_MS + 1000, () => {});
     expect(h.journal().operations.map(op => op.operationId)).not.toContain(OP);
     const again = await h.enroll();
-    // Not a refusal: callers must not repeat an operation id after the window and expect its old answer.
     expect({ status: again.status, body: again.body }).toMatchObject({ status: 202 });
     expect(again.body.linkId).not.toBe(firstLink);
     expect(h.store.links.map(link => link.id)).toEqual([again.body.linkId]);

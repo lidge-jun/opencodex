@@ -305,7 +305,7 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     if (check.done) assertTerminalFollowedByDone(errors, label, sse);
   }
   if (spec.checks.totals && !subset(trace.management.usageTotals, spec.checks.totals)) errors.push(sc + ": /api/usage settlement mismatch");
-  if (spec.checks.dashboard) errors.push(...validateDashboard(trace.dashboard, spec));
+  if (spec.checks.dashboard) errors.push(...validateDashboard(trace.dashboard, spec, trace.engine));
   return errors;
 }
 

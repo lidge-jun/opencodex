@@ -241,7 +241,6 @@ export async function prepareResponsesTransport(
     || route.providerName === "google-antigravity"
     || route.providerName === "cursor"
     || route.providerName === "orcarouter-oauth"
-    // runTurn transport: the replay runs on the first-event preflight in run-turn-execution.
     || route.providerName === "devin"
     || route.providerName === "workbuddy-ai"
     || route.providerName === "dsh-account"
@@ -302,7 +301,6 @@ export async function prepareResponsesTransport(
   }>();
   const adapterBindings = new WeakMap<ProviderAdapter, DispatchBinding>();
   const rawRunTurns = new WeakMap<ProviderAdapter, NonNullable<ProviderAdapter["runTurn"]>>();
-  /** Choose a pooled account and take its rotation turn in one synchronous step. */
   const placeOnAnthropicAccount = (): AnthropicAccountSelection => anthropicRouting!.takeAnthropicRotationTurn(
     anthropicRouting!.resolveAnthropicAccountForSession(anthropicSessionKey, config, Date.now(), anthropicRouteDecision, route.modelId),
     { config, sessionKey: anthropicSessionKey, routeDecision: anthropicRouteDecision, model: route.modelId });
@@ -539,28 +537,7 @@ export async function prepareResponsesTransport(
       replayOAuthCredentialSnapshot = { accountId: servingOAuthSnapshot.accountId, generation: servingOAuthSnapshot.generation };
     }
   };
-  /**
-   * Apply a rotated account's FULL credential snapshot to the live route (#2568d).
-   *
-   * One helper for all three rotation sites on purpose. Each site used to inline the same four
-   * lines, and the divergence that produced was the bug: `apiKey` was swapped while the routing
-   * metadata paired with it stayed behind.
-   *
-   * Returns the admitted snapshot, which can differ when a newer manual selection wins the
-   * proposal race. Returns null when the snapshot cannot be used safely, and the caller must then
-   * abandon the rotation rather than send a half-applied identity:
-   *
-   * - Copilot pins its bearer to an account-scoped regional origin, so transport is re-resolved
-   *   with the new account's `apiBaseUrl` instead of inheriting the previous account's host. The
-   *   snapshot value is RESOLVED first: `rotatedProvider` is a clone of the FAILED account's
-   *   provider, so passing a bare `undefined` origin let the transport resolver fall through its
-   *   own `?? validateCopilotApiBaseUrl(provider.baseUrl)` step to the previous account's host —
-   *   pairing B's bearer with A's accepted origin. Login and refresh always persist a resolved
-   *   origin, so this fallback protects malformed or manually seeded credentials.
-   * - A Cloud Code Assist provider needs an account-matched project. Antigravity's refresh path
-   *   tolerates project discovery failing, so a stored account can legitimately have no project;
-   *   sending that account's bearer with the FAILED account's project is worse than not rotating.
-   */
+  /** Apply a rotated account's FULL credential snapshot to the live route. */
   const applyFailoverSnapshot = async (
     snapshot: OAuthAccessSnapshot,
     retryParsed: OcxParsedRequest = parsed,
@@ -1077,8 +1054,6 @@ export async function prepareResponsesTransport(
       : !isProviderApiKeyPaused(config.providers[route.providerName]) && !!config.providers[route.providerName]?.apiKey;
     if (!available) return false;
     await refreshDispatchAdapter(requestParsed);
-    // Bind before the recovery caller rebuilds. A terminal retry can be a clone;
-    // the outer request also owns continuation persistence and replay publication.
     for (const replayParsed of new Set([parsed, requestParsed])) {
       bindRouteReasoningReplayScope({
         parsed: replayParsed, providerName: route.providerName, provider: route.provider,
@@ -1168,8 +1143,6 @@ export async function prepareResponsesTransport(
         releaseProviderRequestSlot(attemptSlot);
       }
       if (!refused) return;
-      // The adapter may map the guard's exception to an error event. Neither that
-      // event nor a refused send may escape before retrying the newly selected account.
       if (attempt < 2) selectedAdapter = await refreshRunTurnAdapter(requestParsed);
     }
     throw new Error("Account selection changed repeatedly before turn dispatch");
@@ -1283,7 +1256,6 @@ export async function prepareResponsesTransport(
               input,
               { ...physicalInit, redirect: "manual",
                 ...physicalSendObserverInit(observeAutoPause, target, (!explicitAttemptCommit && deferAttemptNote) || pinned ? () => {
-                  // An explicit caller commit has already published this attempt at dispatch.
                   if (!explicitAttemptCommit) commitKeyAttemptSend();
                   // A pinned receipt keeps its estimate until this send reports usage.
                   if (pinned) recordCurrentPhysicalSendUsage(null);
@@ -1368,7 +1340,6 @@ export async function prepareResponsesTransport(
         }
         let rebuilt: AdapterRequest;
         if (rebuildHostedAdvisor) {
-          // The guard fired before the receipt. Keep this send's lease and exact serializer inputs.
           rebuilt = await rebuildHostedAdvisor();
           advisorRebuilt = true;
         } else {
@@ -1479,10 +1450,6 @@ export async function prepareResponsesTransport(
         route.provider = { ...route.provider, apiKey: admitted.accessToken };
         logCtx.provider = formatAnthropicProviderForLog(anthropicInstance!, admitted.accountId, config);
       } else {
-        // Prefer the account with known headroom BEFORE the first attempt. Rotation alone
-        // only reacts to a 429, so a turn could open on an account a previous probe already
-        // measured as spent. A null answer means "use the active account", so every provider
-        // without quota evidence keeps the resolution it has today.
         const refusalAwareId = route.providerName === "kiro" && oauthSelection?.accountId
           ? refusalAwareInitialKiroAccount(config, oauthSelection.accountId, Date.now(), route.modelId) : null;
         const affinityAccountId = genericSessionAccount(config, route.providerName, genericSessionKey, route.modelId);
@@ -1575,8 +1542,6 @@ export async function prepareResponsesTransport(
           });
           if (!lease) return transportSignal.aborted
             ? clientCancelledResponse() : capacityResponse();
-          // The lease may be granted between the holder's cleanup and this install;
-          // re-check cancellation before the holder can no longer reach it.
           if (options.accountLoad?.cancelled || transportSignal.aborted) {
             lease.release();
             return clientCancelledResponse();
@@ -1655,19 +1620,9 @@ export async function prepareResponsesTransport(
       return markProxyError(formatErrorResponse(401, "authentication_error", publicOAuthAuthenticationErrorMessage(err)), publicOAuthErrorPresentation(err));
     }
   }
-  // Key-auth twin of the OAuth preference above: pick a warm key BEFORE the first attempt when
-  // the committed one is already cooling, instead of spending the request earning a 429 the
-  // runtime could already predict. The picker refuses to override a healthy committed key and
-  // returns null without a configured strategy, so an ordinary install evaluates one predicate.
-  //
-  // It RETURNS a rebuilt route rather than mutating one, and the assignment has to land here --
-  // ahead of the transport pin below, the adapterProvider copy that follows it, and the request
-  // the HTTP path bakes later. The image bridge and web search read route.provider directly and
-  // have no stale-selection re-read to save them, so ordering is the whole correctness argument.
-  //
-  // The Transport variant, not the bare picker: the picker answers with the PERSISTED row, and
-  // a built-in provider stored in its valid minimal form would lose the adapter id, base URL
-  // and static headers registry backfill supplies, throwing `Unknown adapter: undefined`.
+  // Key-auth twin of the OAuth preference above: pick a warm key BEFORE the first attempt when the
+  // committed one is already cooling, instead of spending the request earning a 429 the runtime
+  // could already predict.
   const affinityLane = affinityLaneFromRequest(req, logCtx, config, options.admission, options.replayPrincipal);
   if (affinityLane) logCtx.affinityLane = affinityLane;
   let proactiveKeyProvider: OcxProviderConfig | null;
@@ -1759,10 +1714,6 @@ export async function prepareResponsesTransport(
   if (adapter.runTurn) {
     recordAdapterTierMetadata(logCtx, adapter.tierLogForRunTurn?.(parsed));
   }
-  // Optional route-identity linkage for attempt correlation (CL-09 consumes it). The slot
-  // resolves to null unless an opt-in subsystem registered a linker, so an install without
-  // routing profiles does no work here and loads no additional module. The non-throwing
-  // guarantee lives in the slot helper.
   if (logCtx.activeAttempt && !logCtx.activeAttempt.labRouteSubjectId) {
     const passiveSubjectId = resolvePassiveRouteSubjectId(
       config,

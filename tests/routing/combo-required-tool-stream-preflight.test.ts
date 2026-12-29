@@ -39,7 +39,6 @@ describe("mandatory-tool reasoning hold deadline", () => {
       expect(result).toBeUndefined();
       jest.advanceTimersByTime(1);
       await flush();
-      // One second from the first held reasoning frame, never reset by trickling frames.
       expect(result?.kind).toBe("accepted");
       const reader = result!.response.body!.getReader();
       for (let i = 0; i < copies; i++) expect((await reader.read()).value).toEqual(reasoning);

@@ -850,7 +850,6 @@ describe("xAI compact reasoning ciphertext veto memo (#9893)", () => {
 
   test("routed compact re-checks readable history after key rotation strips refused reasoning", async () => {
     const onlyReasoning = [{ type: "reasoning", id: FOREIGN_ID, summary: [], encrypted_content: FOREIGN_BLOB }];
-    // Key B refuses the ciphertext once, which records its memo.
     answers.push(vetoed());
     expect((await sendCompact(compactRequest(onlyReasoning), config({ native: false, apiKey: "key-b" }))).status).toBe(400);
     const pool = config({ native: false, apiKey: "key-a" });

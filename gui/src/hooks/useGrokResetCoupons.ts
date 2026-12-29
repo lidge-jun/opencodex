@@ -1,22 +1,3 @@
-/**
- * useGrokResetCoupons — reads and redeems Grok billing reset coupons for xAI
- * OAuth accounts through the management API (`GET /api/grok/reset-coupons`,
- * `POST /api/grok/reset-coupons/consume`).
- *
- * Codex reset credits ride the quota payload, so its badge costs nothing. Grok
- * coupons come from a separate billing RPC with no server cache, so this hook
- * owns the reads and keeps at most three in flight.
- *
- * Two things here are load-bearing rather than stylistic:
- *
- * - The roster epoch and the per-account request token are separate. A single
- *   counter would let one row's retry discard every sibling read still in
- *   flight, stranding those badges on the placeholder with no way back.
- * - Redemption reports the settled `code`, not HTTP 200. The route replays a
- *   settled *failure* as 200 with `replayed: true` and the original code, so a
- *   client that reads only `replayed` tells the user a failed redemption
- *   succeeded.
- */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
@@ -34,7 +15,7 @@ export type GrokCouponEntry =
   | { status: "ready"; coupons: GrokResetCoupon[]; sessionCanSpend: boolean; sessionPairing?: ResetSessionPairing }
   | { status: "error"; reason: "auth" | "upstream" };
 
-export interface GrokRedeemOutcome {
+interface GrokRedeemOutcome {
   ok: boolean;
   /** Settled ledger code, or `aborted` when delivery may have succeeded. */
   code: string;
@@ -43,7 +24,7 @@ export interface GrokRedeemOutcome {
   uncertain?: boolean;
 }
 
-export interface GrokCouponAttempt { tokenId: string; operationId: string }
+interface GrokCouponAttempt { tokenId: string; operationId: string }
 
 export interface GrokResetCouponController {
   /** Absent id means "not read yet"; consumers render that as loading. */

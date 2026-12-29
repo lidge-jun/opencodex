@@ -65,7 +65,6 @@ describe("client link connection contracts", () => {
     });
     // The loopback opt-ins follow the standalone target, so a join changes no Codex routing bytes.
     expect(routingTarget("http://127.0.0.1:34567", 10100, { codexClientCompaction: true }).clientCompaction).toBe(true);
-    // A hub client still points Codex at the hub with the admission token in env_key.
     expect(routingTarget("https://hub.example.test")).toEqual({
       baseUrl: "https://hub.example.test/v1", requiresAdmissionToken: true, tokenEnv: "OPENCODEX_API_AUTH_TOKEN",
     });

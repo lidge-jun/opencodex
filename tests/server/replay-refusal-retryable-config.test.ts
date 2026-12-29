@@ -262,8 +262,6 @@ test.each(["unrelated", "explicit"])("an unpublished %s write preserves the acti
   }
 });
 
-// The save completed before bookkeeping failed. A temporarily unavailable snapshot
-// cannot roll back that committed decision or record a deletion for the next save.
 test.each([false, true])("published retryable=%s remains live when the config snapshot disappears", async next => {
   const old = process.env.OPENCODEX_HOME;
   const home = mkdtempSync(join(tmpdir(), "ocx-replay-refusal-published-"));

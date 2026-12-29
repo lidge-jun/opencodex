@@ -11,7 +11,7 @@ import {
 } from "./markdown-parser";
 import { highlightCode } from "./syntax-highlight";
 
-export interface MarkdownBlockBodyProps {
+interface MarkdownBlockBodyProps {
   text: string;
   headings?: PromptSectionHeading[];
   formatting?: SessionFormattingOptions;
@@ -23,10 +23,6 @@ function isSafeLinkUrl(url: string): boolean {
   return /^https?:\/\/[^\s<>]+$/i.test(url) || /^mailto:[^\s<>]+$/i.test(url);
 }
 
-/**
- * Render inline Markdown (code, links, bold, italic, strikethrough) and inline paired XML tags
- * cleanly as React nodes without dangerouslySetInnerHTML.
- */
 function renderInline(text: string, options: SessionFormattingOptions, decodeEntities = false): ReactNode {
   const source = decodeEntities ? decodeXmlEntities(text) : text;
   if (!options.markdown && !options.xmlTags) return source;
@@ -341,11 +337,6 @@ function BlockquoteView({
   );
 }
 
-/**
- * Content-derived keys for parsed segments: the kind and its identifying text, plus an occurrence
- * count for identical segments. The list is rebuilt from the text, so these stay stable without
- * relying on array positions.
- */
 function keyedSegments(segments: readonly MarkdownSegment[]): Array<{ seg: MarkdownSegment; key: string }> {
   const seen = new Map<string, number>();
   return segments.map(seg => {

@@ -12,8 +12,6 @@ const document = () => JSON.parse(read("registry.v1.json"));
 const digest = (value: unknown) => Bun.SHA256.hash(JSON.stringify(value, (_, v) =>
   v === isCanonicalOpenRouterTarget ? "openrouter-canonical" : v), "hex");
 
-// Ordered pre-cutover observations at 0b5dda618e. Review any intentional catalog changes
-// alongside the digest updates. No second snapshot of the provider data ships in the tree.
 test("registry, dashboard and config seeds retain every ordered field and canonical guard", () => {
   expect(digest(registry.PROVIDER_REGISTRY)).toBe("b1fe0b3d87fc2fcdc06f20a9d5ed47672832e58e7a2ee400e733a6d4f93e1a84");
   expect(digest(deriveProviderPresets())).toBe("1820a65b60772f11e93b4ccdcc81b384b0f46e490e78900fc0328404019a693b");

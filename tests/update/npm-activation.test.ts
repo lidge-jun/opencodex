@@ -405,8 +405,8 @@ test.skipIf(process.platform === "win32").each([
 }, 30_000);
 
 describe.skipIf(process.platform === "win32")("a rollback of an attempt that has a state snapshot", () => {
-  const swapped = () => {
-    const active = openLauncherActivation({ home, packageDir, currentVersion: "1.0.0", targetVersion: "2.0.0", snapshotRequired: true });
+  const swapped = (options: { beforePrevious?: (folder: string, version: string, installed: string) => string | null } = {}) => {
+    const active = openLauncherActivation({ home, packageDir, currentVersion: "1.0.0", targetVersion: "2.0.0", snapshotRequired: true, ...options });
     active.beforeSpawn();
     const stagedPackage = fixture.path("staged");
     tree(stagedPackage, "2.0.0");
@@ -433,6 +433,26 @@ describe.skipIf(process.platform === "win32")("a rollback of an attempt that has
     expect(runLauncherUpdateStartup({ home, packageDir, roots: { "codex-home": undefined, "user-home": undefined }, argv: ["node", "ocx", "start"], warn() {} }).action).toBe("startup");
     expect(version()).toBe("1.0.0");
     expect(read().phase).toBe("closed");
+  });
+
+  test("logins that the previous version cannot read keep it out before anything changes, and it returns once they are finished", () => {
+    writeFileSync(join(home, "config.json"), '{"from":"old"}');
+    const asked: string[][] = [];
+    let kept: string | null = "recovery_required";
+    const { active } = swapped({ beforePrevious: (...args) => { asked.push(args); return kept; } }), previous = active.record.from.root;
+    try {
+      active.probation();
+      writeFileSync(join(home, "config.json"), '{"from":"new"}');
+      expect(active.rollback(() => true)).toEqual({ ok: false, phase: "credentials", error: "recovery_required" });
+      expect([version(), read().phase, readFileSync(join(home, "config.json"), "utf8")]).toEqual(["2.0.0", "probation", '{"from":"new"}']);
+      // The updater starts the version that stays.
+      active.allowStart();
+      expect([read().phase, childStart()]).toEqual(["probation", { action: "startup" }]);
+      kept = null;
+      expect(active.rollback(() => true).ok).toBe(true);
+    } finally { active.release(); }
+    expect(asked).toEqual([[previous, "1.0.0", "2.0.0"], [previous, "1.0.0", "2.0.0"]]);
+    expect([version(), read().phase]).toEqual(["1.0.0", "closed"]);
   });
 
   test("the previous version never returns to state that the new one wrote after a failed rollback", async () => {
@@ -755,7 +775,7 @@ describe("a swap that cannot finish", () => {
       const result = transactionalNpmUpdate({ packageDir, stateHome: home, pkgName, targetVersion: "2.0.0", tag: "latest", activation: active,
         runNpm: () => { throw new Error("npm must not run"); } });
       expect(result).toMatchObject({ ok: false, phase: "stage", code: "ENOSPC" });
-      expect(() => active.abort()).not.toThrow();
+      expect(active.abort()).toMatchObject({ code: "ENOSPC" });
       expect(version()).toBe("1.0.0");
     } finally { active.release(); }
     expect(start().action).toBe("startup");

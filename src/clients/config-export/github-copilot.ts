@@ -8,12 +8,8 @@ import { LOOPBACK_API_KEY_PLACEHOLDER, OPENCODE_PROVIDER_ID } from "./constants"
 import { authoritativeContextWindow, normalizeExportModels } from "./model-metadata";
 
 /**
- * GitHub Copilot CLI reads custom providers from `providers.json` under
- * `COPILOT_HOME` (default `~/.copilot`), and `COPILOT_PROVIDERS_CONFIG` names the
- * file outright when set. Both overrides are documented in the CLI configuration
- * directory reference; export and detection resolve them here so they agree.
- * A relative override is refused because opencodex and the CLI would anchor it
- * to different working directories.
+ * GitHub Copilot CLI reads custom providers from `providers.json` under `COPILOT_HOME` (default
+ * `~/.copilot`), and `COPILOT_PROVIDERS_CONFIG` names the file outright when set.
  */
 export function githubCopilotHomeDir(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
   const override = env.COPILOT_HOME?.trim();
@@ -50,20 +46,10 @@ export interface GithubCopilotGeneratedConfig {
 }
 
 /**
- * One provider named `opencodex` plus one model row per normalized export model.
- *
- * Copilot's `type: "openai"` covers any OpenAI-compatible endpoint and defaults
- * to Chat Completions, which is the proxy's `/v1/chat/completions`. The CLI
- * shows `id` in its picker and sends `wireModel` (falling back to `id`) as the
- * model name. Both carry the provider-qualified proxy selector: it is the one value
- * unique per routed model, so two providers with the same slug and a model with its
- * Fast row each keep their own `[id=…]` row. `maxPromptTokens` is set only from an
- * authoritative context window: an unknown model otherwise makes the CLI assume
- * 128,000, and inventing a larger number would not enlarge the window.
- *
- * `apiKey` is the non-secret loopback placeholder. Copilot stores the value as
- * plain text and never expands `$ENV` references, so there is no safe place for
- * a real credential and the export refuses any listener that needs one.
+ * One provider named `opencodex` plus one model row per normalized export model. `apiKey` is the
+ * non-secret loopback placeholder. Copilot stores the value as plain text and never expands `$ENV`
+ * references, so there is no safe place for a real credential and the export refuses any listener
+ * that needs one.
  */
 function githubCopilotDocument(ctx: ExportContext): GithubCopilotGeneratedConfig {
   const provider: GithubCopilotProvider = {
@@ -113,12 +99,7 @@ export function summarizeGithubCopilot(document: unknown): { modelCount: number;
   return { modelCount: owned.length, modelsWithoutLimits: owned.filter(model => !model.maxPromptTokens).length };
 }
 
-/**
- * Refuse apply and refresh while a model id cannot be named by exactly one selector.
- * Copilot's `models` is an array keyed by `id`; an id the selector parser does not
- * read back unchanged, or two rows with one id, would leave a row disable could
- * not find again. Status and disable stay available.
- */
+/** Refuse apply and refresh while a model id cannot be named by exactly one selector. */
 export function githubCopilotApplyRefusal(ctx: ExportContext): string | null {
   const models = normalizeExportModels(ctx.models);
   if (models.length === 0) return "GitHub Copilot has no models in the selected OpenCodex catalog.";

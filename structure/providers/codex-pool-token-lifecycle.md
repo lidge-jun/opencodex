@@ -21,8 +21,8 @@ at publication, so even a failed lock acquisition leaves the aliases covered.
 If an eligible alias becomes unreadable during the exchange, the owner can still commit.
 This process keeps the rotation pending for that alias at its original generation, grant
 and workspace. A further rotation of that grant updates the pending credential. A mismatched
-workspace leaves only the grant and the reauthentication verdict. As with other unsaved
-changes, a process exit before the alias becomes readable can require a new login.
+workspace leaves only the grant and the reauthentication verdict. The
+[recovery record](credential-refresh.md#recovery) stays as well, so a process exit does not lose the rotation.
 A settlement keeps its lease until all affected holders have been accounted for or the
 writer loses its authority. `tests/codex-integration/codex-team-token-recovery.test.ts`
 covers failed writes and lease lifetime.
@@ -41,28 +41,25 @@ ahead. Using it would refresh again on every request. If such a token really is 
 and the limits below apply.
 If the refresh fails while the old token still works, the account keeps serving with it until one minute
 before its expiry (the earlier of the stored one and `exp`), and at most 24 hours after the failure. A rejected token, a terminal verdict and a
-deactivated account or workspace get no such time. A token endpoint that is down is tried every 30 seconds
-during that period, not on every request.
+deactivated account or workspace get no such time. After an answer that proves the grant unused, such as 429, the
+endpoint is tried every 30 seconds during that period. After a 5xx or a lost connection the grant may be used
+already, so it is not sent again ([after a failure](credential-refresh.md#after-a-failure)).
 
 ## Refused grant
 
 When the token endpoint refuses a grant for good, every account holding it is stamped
 with `refreshGrantFailedFingerprint` and the endpoint's code, apart from any verdict about the account. Each refresh checks the stamp before it starts and
-again under the grant's file lock, right before the request, so no process sends that grant again. An
-explicit refresh does not either. The owner of the lock renews it while it works, so a save that waits for
-a busy config lock does not let a peer take the lock over.
+again under the [lease of the grant](credential-refresh.md#order-of-one-exchange), right before the request, so no
+process sends that grant again. An explicit refresh does not either.
 
 A new login or a completed validation lifts the stamp, on every account that holds the grant, and the grant
 may then be sent once more. If it is refused again, all of them are stamped again. A stamp that is still
 waiting to be saved then is dropped. A login or validation that could not be saved lifts nothing, neither on
 disk nor in the current process. What the refusal said about another account itself stays there, and a
 stamp never replaces a verdict that names a reason.
-Two limits are accepted:
-
-- The stamp needs a writable home. If the write fails, the error is logged and only the current process
-  stops resending the grant. A restarted process sends it once more.
-- A process that dies after the refusal arrives and before the stamp is saved leaves nothing on disk, so
-  the next process sends the grant again. Closing this needs a record written before the request.
+If the stamp cannot be written, or the process dies before that, the recovery record of the exchange stays. A
+restarted process finds it and does not send the grant again, also not after a validation.
+`refresh_token_reused` ends the grant for good, and so does a refusal of a grant that another store holds too.
 
 ## Rejected token
 
@@ -123,7 +120,7 @@ memory, the stamp of a refused grant and the result of a usage read. A refused g
   registration stays pending, and an account that was given a terminal verdict during its warmup keeps it.
 - A 2xx refutes earlier rejections of its token without a named reason. For a failure that is still waiting,
   only a 2xx in the same process does.
-- A rejection starts no refresh once it is refuted. That is checked again under the grant's lock, right before
+- A rejection starts no refresh once it is refuted. That is checked again under the grant's lease, right before
   the request, unless the token is due anyway or another caller waits for the same refresh. Such a recovery is
   no failure: it delays nothing, and a caller with a newer 401 starts its own.
 - A 401 ends the token's grace in this process when it arrives. One that meets a newer grant for the same token
@@ -137,13 +134,12 @@ A refused grant has its own memory for this, described above.
 
 ## Other workspace
 
-If a refresh returns a token that names another workspace, the new grant is saved and
+If a refresh, also one by the native login or the ChatGPT slot, returns a token that names another workspace, the new grant is saved and
 the token is not. The account and its aliases in the same workspace keep their account id, lose their
 access token and need a new login. Accounts of other workspaces that hold the same grant are not affected.
-A writer fence refusal after rotation ends the caller's wait, including when the old bearer
-has time left. The flight retains the grant lock and retries publication after repair. A changed
-home or writer epoch ends that attempt without queuing the grant in a replacement home.
-Other save failures leave the mismatch pending in this process for the next write.
+The new grant is in the recovery record before the workspace is compared. If the store refuses the save, callers learn
+of the mismatch at once, and the save is repeated. A changed home or writer epoch ends that without queuing the grant
+in a replacement home. Its record stays in the first one.
 
 An older version reads such an account as one with an expired token. Its background work skips the account because
 of the terminal verdict, but an explicit quota refresh there sends the held grant. Do not share a home between this
@@ -151,7 +147,7 @@ version and an older one.
 
 ## Quarantine
 
-A refresh failure carries the credential generation read under the grant lock, and the
+A refresh failure carries the credential generation read under the lease of the grant, and the
 quarantine names that generation. This holds for requests, 401 recovery, the usage probe and the token
 guardian (`quarantineGeneration` in `src/codex/refresh-grant-state.ts`). An error without one is logged as `reauth_mark_skipped` and quarantines
 nothing, so a late failure cannot disable a newer login.

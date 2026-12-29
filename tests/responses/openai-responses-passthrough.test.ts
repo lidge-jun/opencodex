@@ -110,7 +110,6 @@ describe("Responses request and compaction byte accounting", () => {
       expect(events.at(-2)).toEqual({ type: "text_delta", text: fragment.repeat(count) });
       expect(events.at(-1)).toEqual({ type: "done" });
       expect(budget.snapshot()).toMatchObject({ currentBytes: 0, overflows: 0 });
-      // Replacing encode with byteLength alone still recounts all preceding deltas.
       expect(countedCodeUnits).toBeLessThanOrEqual(count * fragment.length + 1024);
       expect(encode).not.toHaveBeenCalled();
     } finally { byteLength.mockRestore(); encode.mockRestore(); budget.dispose(); }
@@ -352,7 +351,6 @@ describe("native routed code-mode result visibility", () => {
 });
 
 describe("external image wire matrix", () => {
-  // Same decodable 1x1 PNG as anthropic-image-normalize.test.ts; no fetch is needed.
   const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
   const dataUrl = `data:image/png;base64,${png}`;
   const httpsUrl = "https://images.example/second.png";
@@ -731,12 +729,6 @@ describe("OpenAI Responses key-auth URL construction", () => {
   });
 });
 
-/**
- * DeepSeek documents `POST /responses` with no `/v1` segment
- * (https://api-docs.deepseek.com/api/create-response/). Commit e743660fc defaulted
- * deepseek-v4-flash onto the Responses wire but left the path unset, so the adapter
- * fell back to the legacy `/v1/responses` construction and the wire could never route.
- */
 describe("DeepSeek Responses endpoint contract", () => {
   test("the seeded deepseek provider targets the documented /responses route", () => {
     const seed = providerConfigSeed(getProviderRegistryEntry("deepseek")!);
@@ -746,7 +738,6 @@ describe("DeepSeek Responses endpoint contract", () => {
   });
 
   test("a provider that declares no responsesPath still gets the legacy construction", () => {
-    // Negative control: the fix must not become a global change of the default branch.
     const seed = providerConfigSeed(getProviderRegistryEntry("cerebras")!);
     expect(seed.responsesPath).toBeUndefined();
     expect(buildKeyAuthUrl("https://api.cerebras.ai/v1", seed.responsesPath))
@@ -1649,7 +1640,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
     }).body) as { tool_choice: { tools: Array<{ name: string }> } };
     expect(narrowed.tool_choice.tools).toEqual([{ type: "function", name: "mcp__codex_app__plain" }]);
 
-    // Nothing left to point at is the forced case again.
     expect(() => build({
       type: "allowed_tools",
       mode: "auto",
@@ -1997,10 +1987,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
   });
 
   test("backfills web_search_call actions in either missing direction (#930, #3071)", () => {
-    // The bridge fix only helps items created after it. A conversation that already
-    // recorded a legacy web_search_call replays that stored item every turn. DeepSeek's
-    // parser rejects an action without `queries` (#930) and Console Go rejects one
-    // without `query` (#3071) — so upgrading alone would leave those threads broken.
     const adapter = createResponsesPassthroughAdapter({ ...provider, authMode: "key", apiKey: "fixture-key", baseUrl: "https://api.openai.com/v1" });
     const request = adapter.buildRequest({
       modelId: "provider-model",
@@ -2022,7 +2008,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(input[0].action).toEqual({ type: "search", query: "legacy", queries: ["legacy"] });
     // Repaired: multi-query batch gains the singular `query` Console Go requires.
     expect(input[1].action).toEqual({ type: "search", query: "a", queries: ["a", "b"] });
-    // Untouched: not a search action.
     expect(input[2].action).toEqual({ type: "open_page", url: "https://example.test" });
   });
 
@@ -2048,7 +2033,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
     }, meta);
     const input = (JSON.parse(request.body) as { input: Array<{ action: Record<string, unknown> }> }).input;
 
-    // Left alone: a non-string first member is not a query.
     expect(input[0].action).toEqual({ type: "search", queries: [42] });
     expect(input[1].action).toEqual({ type: "search", queries: [{ q: "x" }] });
     // Canonicalized: an empty array satisfies neither validator, so it becomes the same
@@ -2073,10 +2057,7 @@ describe("OpenAI Responses passthrough sanitization", () => {
     }, meta);
     const input = (JSON.parse(request.body) as { input: Array<{ action: Record<string, unknown> }> }).input;
 
-    // Left alone: deriving `query: "a"` would satisfy Console Go and leave DeepSeek to
-    // reject the same replay over the non-string second member.
     expect(input[0].action).toEqual({ type: "search", queries: ["a", 42] });
-    // Canonicalized without discarding the query the item already carried.
     expect(input[1].action).toEqual({ type: "search", query: "legacy", queries: ["legacy"] });
   });
 
@@ -2345,7 +2326,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
   });
 
   test("preserves native Responses Lite namespaces, deferred tools, and reasoning", () => {
-    // Native Lite forwards both client and MCP namespaces with the caller's capabilities.
     const adapter = createResponsesPassthroughAdapter(provider);
     const functionsGroup = {
       type: "namespace",
@@ -2694,11 +2674,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
     expect(body.prompt_cache_retention).toBe("24h");
   });
 
-  /**
-   * Issue #2092: the ChatGPT backend 400s a gpt-5.6 request that still carries the retired
-   * `prompt_cache_retention`. The strip is deliberately narrow, and these cases pin the
-   * narrowness itself — a wider strip passes the first block and fails the second.
-   */
   test.each(["gpt-5.6", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"])(
     "drops the retired prompt_cache_retention for %s without inventing replacement options",
     modelId => {
@@ -2716,8 +2691,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
       };
 
       expect(body.prompt_cache_retention).toBeUndefined();
-      // Translating "24h" into the replacement field would invent a caching decision the
-      // caller never made, so absence must stay absence.
       expect(body.prompt_cache_options).toBeUndefined();
     },
   );
@@ -2786,7 +2759,6 @@ describe("OpenAI Responses passthrough sanitization", () => {
     }, { headers: new Headers({ authorization: "Bearer token" }) });
     const body = JSON.parse(request.body) as { prompt_cache_retention?: string };
 
-    // A bare startsWith("gpt-5.6") would strip here and silently change an unrelated model.
     expect(body.prompt_cache_retention).toBe("24h");
   });
 
@@ -3244,7 +3216,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
     }, meta);
     const body = JSON.parse(request.body) as { tools: { type: string; name?: string }[] };
 
-    // Hosted image_generation dropped; the declared client tool wins and unrelated hosted tools stay.
     expect(body.tools).toHaveLength(2);
     expect(body.tools.some(t => t.type === "image_generation")).toBe(false);
     expect(body.tools.some(t => t.type === "function" && t.name === "image_gen__imagegen")).toBe(true);
@@ -3383,7 +3354,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
     };
     const additionalTools = body.input.find(item => item.type === "additional_tools");
 
-    // Preserve the input entry and unrelated tools while lowering the private namespace.
     expect(additionalTools).toBeDefined();
     expect(additionalTools?.role).toBe("developer");
     expect(additionalTools?.tools?.some(t => t.type === "namespace")).toBe(false);
@@ -3542,8 +3512,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
       tool_choice: { type: string; name: string };
     };
 
-    // The empty `image_gen` group declares nothing, and relaying `type: "namespace"` is the shape a
-    // strict gateway rejects for the whole request.
     expect(body.tools).toEqual([
       {
         type: "function",
@@ -3611,7 +3579,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
         },
       }, meta);
       const body = JSON.parse(request.body) as { tool_choice: unknown };
-      // Unconfigured model: ordinary normalization applies, the hosted preference does not.
       expect(body.tool_choice).toEqual({ type: "function", name: "image_gen.imagegen" });
     }
   });
@@ -3922,7 +3889,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
     }, meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
-    // The empty namespace group is lowered away; only the hosted tool reaches the wire.
     expect(body.tools).toEqual([{ type: "image_generation" }]);
   });
 
@@ -3947,7 +3913,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
     }, meta);
     const body = JSON.parse(request.body) as { tools: Array<Record<string, unknown>> };
 
-    // The empty namespace group is lowered away; only the hosted tool reaches the wire.
     expect(body.tools).toEqual([{ type: "image_generation" }]);
   });
 
@@ -4056,7 +4021,6 @@ describe("OpenAI Responses hosted-tool name conflicts", () => {
   });
 
   test("forward backend preserves the private image_gen namespace and hosted tool", () => {
-    // The ChatGPT backend understands the private namespace; lowering it would change native behavior.
     const adapter = createResponsesPassthroughAdapter(provider);
     const request = adapter.buildRequest({
       modelId: "gpt-5.5",
@@ -4550,7 +4514,6 @@ describe("replayed compaction blobs", () => {
     ]);
   });
 
-  // The proxy's own envelope is transparent base64, so no upstream can read it anywhere.
   test("lowers proxy-minted ocx1 envelopes on every destination", () => {
     const item = { type: "compaction", encrypted_content: encodeCompactionSummary("prior work") };
     for (const target of [provider, openaiKeyedProvider, routedProvider]) {
@@ -4564,7 +4527,6 @@ describe("replayed compaction blobs", () => {
     }
   });
 
-  // A bare marker carries no blob, so there is nothing to mis-route.
   test("leaves compaction items without encrypted_content alone", () => {
     for (const target of [provider, routedProvider]) {
       for (const type of ["compaction", "context_compaction"]) {

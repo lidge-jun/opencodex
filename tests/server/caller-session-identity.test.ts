@@ -252,7 +252,6 @@ describe("promotePromptCacheKeySession", () => {
 });
 
 test("the public routes hand their handlers the caller-promoted request", () => {
-  // Pins the three-route wiring; the cases above call the helper directly.
   const source = readFileSync(repoPath("src", "server", "index", "serve-options.ts"), "utf8");
   expect(source).toContain("const sessionReq = withCallerSessionIdentity(withGrokSessionIdentity(req), admission);");
   expect(source).toContain("await handleResponses(sessionReq, config, logCtx, {");

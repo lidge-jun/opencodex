@@ -198,7 +198,6 @@ describe("quota reset claim store", () => {
     const expected = { ...seeded, nearer: { at: now, resetAt: future - 1 } };
     expect(JSON.parse(readFileSync(path, "utf8")).claims).toEqual(expected);
 
-    // An overflowing newcomer can itself be evicted: never report it durable.
     expect(claimQuotaReset("furthest", now, future + 2_000)).toBe(false);
     expect(hasSeenQuotaReset("furthest")).toBe(false);
     expect(claimCountForTests()).toBe(1_024);

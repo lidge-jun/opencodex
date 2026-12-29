@@ -339,7 +339,6 @@ describe("default trust command runner bounds", () => {
         "deadline lookup",
       );
       const elapsed = Date.now() - startedAt;
-      // The 5s dscl deadline fired and supplied no admin-group evidence.
       expect(deps.adminGroupId).toBeUndefined();
       expect(h.state.spawns).toBe(1);
       expect(h.state.observedExit).toBe(true);
@@ -367,7 +366,6 @@ describe("default trust command runner bounds", () => {
       child.stdout?.emit("data", Buffer.alloc(1_048_577));
       expect(h.state.kills).toContain("SIGTERM");
       const deps = await run;
-      // Overflow is not trust evidence: the lookup ends killed and reaped.
       expect(deps.adminGroupId).toBeUndefined();
       expect(h.state.observedExit).toBe(true);
     } finally {
@@ -397,8 +395,6 @@ describe("default trust command runner bounds", () => {
     }
   }, 20_000);
 
-  // Covers the synchronous throw path of a refused spawn; an asynchronous
-  // "error"-event spawn failure is a different runner contract.
   test("a spawn failure rejects the lookup without leaving a child", async () => {
     const h = trustChildHarness(null);
     const error = await bounded(

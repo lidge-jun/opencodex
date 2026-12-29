@@ -65,10 +65,6 @@ function discoveredAccessPrograms(slug: string): RawEntry["available_access_prog
       : Array.isArray(value) && value.every(item => typeof item === "string")));
 }
 
-/**
- * The installed-client roster can omit a model that the high-version discovery already
- * confirmed. That discovery row is the grant the Desktop picker needs.
- */
 function keepDiscoveredAccessPrograms(entry: RawEntry, slug: string): boolean {
   const programs = discoveredAccessPrograms(slug);
   if (programs === undefined) return false;

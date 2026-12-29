@@ -20,7 +20,13 @@ export function classifyOrchestratedOutcome(input) {
   const done = (exitCode, error) => ({ exitCode, result: error ? { ...result, error } : result });
   if (!input.childExited || input.childExitCode === null || !validOutcome(input.outcome) || input.outcome.phase === "overrun") return done(12, "outcome-unverified");
   if (input.outcome.terminationConfirmed === false) return done(12, input.outcome.error || "installer-termination-unconfirmed");
-  if (input.outcome.phase === "refused" && input.childExitCode !== 0) return done(10, input.outcome.error || "runtime-ownership-refused");
+  // A refusal can follow a restart: the update had stopped the proxy, started it again and then asked once more.
+  if (input.outcome.phase === "refused" && input.childExitCode !== 0) {
+    result.restarted = input.restarted;
+    result.healthy = input.runtimeHealthy && input.previousVerified;
+    result.rolledBack = input.outcome.rollbackPerformed === true && input.previousVerified;
+    return done(10, input.outcome.error || "runtime-ownership-refused");
+  }
   if (input.outcome.phase === "failed" && input.outcome.error === "installer-termination-unconfirmed") return done(12, input.outcome.error);
   // Whatever serves now may run on partly restored state: neither a finished rollback nor a healthy runtime.
   if (input.outcome.stateRestoreFailed === true) return done(12, "state-restore-failed");

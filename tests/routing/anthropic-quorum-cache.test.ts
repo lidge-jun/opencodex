@@ -1,18 +1,4 @@
 import { rotateAnthropicAccountOn429 } from "../helpers/anthropic-shared-quota";
-/**
- * The quorum predicate must not read the auth store on every request.
- *
- * `hasAnthropicFailoverQuorum` decides whether an Anthropic request records the account that
- * served it, so it runs on the INITIAL resolution of ordinary traffic -- not only after a 429.
- * `getAccountSet` goes through `loadAuthStore`, which has no cache: it chmods the config dir,
- * chmods the secret, reads the whole file and normalizes it on every call. An uncached predicate
- * therefore puts a synchronous file read in front of every Anthropic turn.
- *
- * The generic module already solved this with a TTL-bounded count cache. These tests pin the same
- * three properties for the Anthropic twin: the read is shared inside the window, a fresh login is
- * still visible once it expires, and a rotation invalidates immediately rather than answering the
- * next question from a pre-failure count.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { mkdtempSync } from "node:fs";
@@ -110,7 +96,6 @@ describe("Anthropic failover quorum cache", () => {
     await seed(1);
     expect(hasAnthropicFailoverQuorum(start)).toBe(false);
     await seed(1, 1);
-    // Same instant: still the memoized answer.
     expect(hasAnthropicFailoverQuorum(start)).toBe(false);
     // Past the window: seen without any explicit invalidation call.
     expect(hasAnthropicFailoverQuorum(start + 2_001)).toBe(true);
@@ -151,7 +136,6 @@ describe("Anthropic failover quorum cache", () => {
     // Deliberately NOT invalidating: this is the stale-cache state under test.
     expect(hasAnthropicFailoverQuorum(start + 1)).toBe(true);
 
-    // The rotator admits the request, then finds nothing usable and refuses.
     expect(
       rotateAnthropicAccountOn429({ providers: {} } as never, ids[0]!, null, null, start + 1),
     ).toBeNull();

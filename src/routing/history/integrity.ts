@@ -1,11 +1,4 @@
-/**
- * Lifecycle integrity checks for the derived history index (#7966).
- *
- * SQLite's quick_check is synchronous even behind a timer. A disposable
- * worker performs it at first use and, while the index is in use, periodically.
- * A verified handle remains readable during later checks. No idle timer or
- * serving-thread scan is needed, and operational failures only delay retry.
- */
+/** Lifecycle integrity checks for the derived history index. */
 
 import { statSync } from "node:fs";
 import { RebuildWorkerJob } from "./rebuild-job";
@@ -14,11 +7,7 @@ export const REQUEST_HISTORY_INTEGRITY_INTERVAL_MS = 5 * 60_000;
 export const REQUEST_HISTORY_INTEGRITY_FAILURE_COOLDOWN_MS = 30_000;
 export const REQUEST_HISTORY_INTEGRITY_CHECK_TIMEOUT_MS = 30_000;
 export const REQUEST_HISTORY_INTEGRITY_CHECK_MAX_TIMEOUT_MS = 15 * 60_000;
-/**
- * quick_check reads every index page, so its cost scales with file size. Assume
- * a conservative sustained scan rate well below observed throughput; the 30 s
- * constant stays the floor for the small indexes it was chosen for.
- */
+/** quick_check reads every index page, so its cost scales with file size. */
 const REQUEST_HISTORY_INTEGRITY_CHECK_MIN_SCAN_BYTES_PER_SECOND = 32 * 1024 * 1024;
 
 function indexFileSizeBytes(path: string): number | undefined {
@@ -137,11 +126,7 @@ export class RequestHistoryIntegrityMonitor {
     if (this.current?.handle === handle) this.current.corrupt = true;
   }
 
-  /**
-   * Accept a newly reconstructed projection after successful inline ingest or
-   * validation of a private worker build. Existing persisted databases must
-   * use inspect instead. The caller drains scans before rebuilding/swapping.
-   */
+  /** Accept a newly reconstructed projection after successful inline ingest or validation of a private worker build. */
   acceptRebuilt(handle: object, path: string): void {
     if (this.draining.size) throw new Error("history integrity worker must exit before accepting a rebuilt index");
     this.current = {
@@ -155,12 +140,8 @@ export class RequestHistoryIntegrityMonitor {
     return this.checkTimeoutMs ?? requestHistoryIntegrityCheckTimeoutMs(indexFileSizeBytes(path));
   }
 
-  /**
-   * Invalidate and stop the current check. Null means the index can be replaced
-   * now; otherwise await the returned barrier before deleting or renaming it.
-   * The barrier survives reset/reopen and resolves only after actual worker
-   * exit, including Windows' OS-thread settling, not the bounded disposal wait.
-   */
+  // Invalidate and stop the current check. The barrier survives reset/reopen and resolves only after
+  // actual worker exit, including Windows' OS-thread settling, not the bounded disposal wait.
   quiesce(): Promise<void> | null {
     this.current = null;
     this.active?.cancel();

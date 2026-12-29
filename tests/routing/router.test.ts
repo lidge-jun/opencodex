@@ -188,12 +188,10 @@ describe("routeModel registry effort defaults", () => {
       },
     };
 
-    // The advertised native id must reach the upstream intact — a bare `auto` has no channel.
     expect(routeModel(config, "orcarouter/auto")).toMatchObject({
       providerName: "orcarouter",
       modelId: "orcarouter/auto",
     });
-    // The Codex-facing encoded slug still decodes back to the same native id.
     expect(routeModel(config, "orcarouter/orcarouter-auto")).toMatchObject({
       providerName: "orcarouter",
       modelId: "orcarouter/auto",

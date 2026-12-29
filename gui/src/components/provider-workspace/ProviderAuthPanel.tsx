@@ -3,11 +3,6 @@ import { confirmAction } from "../../action-dialogs";
 import { anthropicSubscriptionLabel } from "../../../../src/providers/anthropic-subscription";
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { normalizeCloudCodeAppealText, normalizeCloudCodeAppealUrl } from "../../../../src/lib/cloud-code-appeal-link";
-/**
- * ProviderAuthPanel — OAuth accounts, API-key pool, and forward-auth
- * embedding for the workspace Settings tab (WP091). Consumes WP040+WP060
- * handlers via props-down; no internal auth machinery.
- */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useT, useI18n } from "../../i18n/shared";
 import { formatAccountPauseTooltip } from "../../account-pause-display";
@@ -51,7 +46,6 @@ import { useRenderTargetCapture } from "../../use-render-target-capture";
 import KiroDeviceLoginDialog from "../KiroDeviceLoginDialog";
 import OAuthTosWarningModal from "../OAuthTosWarningModal";
 import { oauthRiskAcknowledgementBody } from "../../oauth-tos-risk";
-import { quotaDisplayModeForProvider } from "../../quota/unified-model";
 import type {
   AccountLoadState,
   OAuthAccountRow,
@@ -69,11 +63,6 @@ function accountShowsReauth(account: OAuthAccountRow): boolean {
   return Boolean(account.needsReauth) || oauthHealthShowsReauth(account.health?.status);
 }
 
-/**
- * One predicate for "this row can read/spend a reset grant or coupon right now".
- * The read set and the badge must agree: paused and reauth-required accounts are
- * rejected by the server before upstream dispatch, so querying them always returns 401.
- */
 function accountCanReadResets(account: OAuthAccountRow): boolean {
   return !accountShowsReauth(account) && account.paused !== true;
 }
@@ -224,7 +213,6 @@ export default function ProviderAuthPanel({
   authHandlers?: ProviderAuthHandlers;
   onCodexActiveNeedsReauthChange?: (needs: boolean) => void;
   onUpdateProvider?: ProviderUpdateCallback;
-  /** Shared Codex account state owned by Providers (WP3). */
   codexController?: CodexAccountPoolController;
 }) {
   const t = useT();
@@ -271,11 +259,8 @@ export default function ProviderAuthPanel({
   const [importStatus, setImportStatus] = useState<"idle" | "invalid" | "failed" | "complete">("idle");
   const [importResult, setImportResult] = useState<CockpitImportResult | null>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
-  // An imported Antigravity credential carries the same Google account-ban risk as a login, so
-  // the import goes through the same warning dialog. The acknowledgement is never armed ahead of
-  // a pick: every chosen file, whether through the button or the input reached directly, is held
-  // here and imported only from that file's own Continue. Nothing can carry an earlier acceptance
-  // over to a later selection, whatever the engine does with the picker's cancel and focus events.
+  // An imported Antigravity credential carries the same Google account-ban risk as a login, so the import goes
+  // through the same warning dialog.
   const [importWarning, setImportWarning] = useState<{ file: File } | null>(null);
   const [manualCode, setManualCode] = useState("");
   const [manualCodeBusy, setManualCodeBusy] = useState(false);
@@ -298,10 +283,6 @@ export default function ProviderAuthPanel({
   const surface = providerAuthSurface({ ...item, hasApiKey: item.hasApiKey || keys.length > 0 });
   const isOauth = surface === "oauth-accounts";
   const isKeyAuth = surface === "api-keys";
-  // Grok reset coupons live behind a billing RPC rather than the quota payload,
-  // so the xAI rows read them once per roster instead of riding the quota probe.
-  // The gate names the OAuth surface here rather than relying on the roster
-  // loader three files away to leave `accounts` empty for key-auth xAI.
   const grokCouponsEnabled = isOauth && item.name === "xai" && accounts.length > 0;
   const grokAccountIds = useMemo(
     () => (grokCouponsEnabled
@@ -709,7 +690,6 @@ export default function ProviderAuthPanel({
               const controlsLocked = Boolean(switchingAccountId) || Boolean(pausingAccountId);
               return (
               <AccountQuotaTable
-                displayMode={quotaDisplayModeForProvider(item.name)}
                 accounts={accounts.map(account => {
                   const probe = accountProbe.entries[account.id];
                   return {

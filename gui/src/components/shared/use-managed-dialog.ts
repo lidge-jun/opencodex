@@ -9,14 +9,6 @@ function isBodyOrRoot(element: Element | null): boolean {
   return element === null || element === document.body || element === document.documentElement;
 }
 
-/**
- * Manages native `<dialog>` modal opening, initial focus placement (moving past any
- * `.modal-backdrop-dismiss` control), unmount closing, and safe focus restoration.
- *
- * Focus is restored on unmount ONLY if focus is still inside the closing dialog or fell
- * back to `document.body`/`document.documentElement`, so intentional post-confirm focus
- * transitions (such as moving focus to a newly opened detail heading) are never stolen.
- */
 export function useManagedDialog(
   dialogRef: RefObject<HTMLDialogElement | null>,
   initialFocusRef: RefObject<HTMLElement | null>,

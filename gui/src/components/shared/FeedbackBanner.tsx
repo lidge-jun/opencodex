@@ -3,11 +3,6 @@ import { useT } from "../../i18n/shared";
 import { Notice } from "../../ui";
 import { cn } from "@/lib/utils";
 
-/**
- * Shared inline failure notice with a retry action. Uses `Notice` + `.btn-ghost.btn-sm`
- * so every surface (Home, Route, Subagents) renders consistent
- * error recovery without duplicating notice+retry wrappers.
- */
 export function RetryNotice({
   message,
   onRetry,
@@ -25,10 +20,6 @@ export function RetryNotice({
   retryDisabled?: boolean;
   /** When false, renders the retry button directly below the notice (matching cold-fail screens). */
   inline?: boolean;
-  /**
-   * `"notice"` renders inside `Notice` (`role="status"`). `"inline-alert"` renders a single
-   * `role="alert"` container without nesting `.notice-err` (for cards like `.rb-suggest`).
-   */
   surface?: "notice" | "inline-alert";
   className?: string;
 }) {
@@ -71,9 +62,6 @@ export function RetryNotice({
   return className ? <div className={className}>{notice}</div> : notice;
 }
 
-/**
- * Quiet inline empty-state message for lists, cards, and sections.
- */
 export function InlineEmptyState({
   children,
   variant = "v2",

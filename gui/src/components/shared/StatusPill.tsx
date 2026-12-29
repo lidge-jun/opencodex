@@ -24,10 +24,6 @@ const LEGACY_TONE_CLASS: Record<StatusPillTone, string> = {
 interface StatusPillProps {
   tone: StatusPillTone;
   children: ReactNode;
-  /**
-   * `"v2"` uses Tailwind v2 pill tokens; `"legacy"` emits `.badge` classes so surfaces
-   * shared with older integration surfaces and selectors stay compatible.
-   */
   surface?: "v2" | "legacy";
   id?: string;
   className?: string;

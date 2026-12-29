@@ -1,10 +1,3 @@
-/**
- * Condensed collapsed-rail footer and shared hover tooltip portal.
- *
- * Keeps proxy controls, language/theme/GitHub/update utilities, and the expand button
- * one click away inside the 56px rail without cramming the three-row footer into a
- * narrow icon stack.
- */
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconMoreHorizontal, IconPanelLeftOpen, IconServer } from "../icons";

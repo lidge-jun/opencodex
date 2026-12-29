@@ -216,15 +216,10 @@ export interface HandleNativeMessagesOptions {
   body: Rec;
   /** The selector the client sent, echoed on the request log. */
   requestedModel: string;
-  /** The model the answer reports, when it differs from `requestedModel` (a combo the route directive chose). */
   echoModel?: string;
   translatorBudget: TranslatorBudget;
   /** The facts the ingress judged eligibility with; re-applied if key selection changes. */
   selector?: NativeMessagesSelector;
-  /**
-   * The caller's `anthropic-beta` header, handed over by the ingress. The builder keeps only
-   * allowlisted values. Client identity is a separate bounded opaque handle.
-   */
   callerAnthropicBeta?: string | null;
   clientIdentity?: AnthropicClientIdentity;
   sessionKey?: string | null;
@@ -347,11 +342,6 @@ function messageStartWithModel(
   return { text, canonicalError: false };
 }
 
-/**
- * Echo the client's selector in `message_start.message.model`, as the translated lane does
- * (`responsesSseToAnthropicSse` is given the requested model). Works on bytes: frames before and
- * including `message_start` are split on the blank line, and everything after is relayed as is.
- */
 export function echoRequestedModel(
   body: ReadableStream<Uint8Array>,
   model: string,
@@ -497,8 +487,6 @@ function messageAsSse(message: Rec): string {
 /** Reject a body the Messages API cannot carry before anything is sent. */
 async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> {
   if (Array.isArray(body.messages)) {
-    // The adapter normally owns these; this lane bypasses it, so it runs the same steps as the
-    // caller-forward passthrough: tier-normalize and guard images, then repair tool-call ids.
     await normalizeAnthropicImages(body.messages, { abortSignal: signal });
     enforceAnthropicImageLimits(body.messages);
     sanitizePassthroughToolCallIds(body.messages);
@@ -512,8 +500,6 @@ async function prepareNativeBody(body: Rec, signal: AbortSignal): Promise<void> 
  * Deliberately not `async`: an extra await turn changes when the relayed stream is first pulled.
  */
 export function handleNativeMessages(options: HandleNativeMessagesOptions): Promise<Response> {
-  // One replay seal for every send of this logical request (src/lib/turn-replay-gate.ts).
-  // run() is synchronous, so the first pull of the relayed stream is unchanged.
   return runInTurnReplayIngress(() => handleNativeMessagesInTurn(options));
 }
 
@@ -665,7 +651,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     streamTurnRegistered = false;
     unregisterTurn(upstream);
   };
-  // Set only at the final send boundary; queued refresh can replace the destination.
   let localUpstream = false;
   // An OAuth route is served by the account the existing OAuth selection commits now, at
   // dispatch; the token lives on this lane's provider copy only, never on the shared route.
@@ -793,7 +778,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     return preparationFailure(error);
   }
 
-  // One inbound request owns one transient send allowance, captured before any key rotation.
   const requestTransientPolicy = transientRetryPolicyFor(activeProvider);
   let transientSendsUsed = 0;
   const sharedSendCap = requestTransientPolicy?.attempts ?? TRANSIENT_RETRY_MAX_ATTEMPTS;
@@ -828,7 +812,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
     pendingDistributedFailure = undefined;
     record?.();
   };
-  /** Send the native Messages request under the transient retry policy, re-validating the selected OAuth account or API key at the dispatch boundary. */
   const send = async (recovery?: "rate-limit-429" | "oauth-401" | "oauth-account-403" | "key-429" | "key-401"): Promise<Response> => {
     const remaining = remainingTransientSends();
     if (oauthBinding && !oauthPhysicalSendAvailable()) throw new SendBudgetExhaustedError();
@@ -1009,7 +992,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           : {}),
       },
     );
-    // Reset-only sends and statuses outside the transient ladder can also reach rotation.
     await hasUpstreamReplayRefusal(response, upstream.signal, { requireCompleteBody: true });
     return response;
   };
@@ -1281,10 +1263,6 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
           if (toolRefusal || meta.closeReason !== "terminal") upstream.abort();
         }
       }, bodyGuard, frames, nativeInstance ? clientFilter : undefined);
-      // A configured Messages provider words an oversized-input refusal its own way; Claude Code
-      // compacts only on Anthropic's wording (devlog/_plan/261009_claude_1m_default/010). The
-      // rewrite buffers whole frames, so it sits after the tap. The raw observer feeds the tap's
-      // stall deadline before any frame buffering. Real Anthropic pools keep one client relay.
       const clientStream = nativeInstance ? relayed : relaySseWithPayloadRewrite(relayed, claudeOverflowSsePayload, translatorBudget, messagesSseFrameHooks(frames), clientFilter);
       let delivered = retainUpstreamMessagesRequestId(new Response(clientStream, {
         status: 200,
@@ -1547,11 +1525,6 @@ function nativeMessagesErrorResponse(response: Response, bodyText: string, finis
   return carryReplayRefusalToClient(response, out);
 }
 
-/**
- * The body `count_tokens` should count for this selector: what the native lane would send when
- * the route is eligible, else `undefined` so the caller keeps its existing estimate. Reads config
- * and the router's deterministic branches only; sends nothing.
- */
 export function nativeMessagesCountBody(
   config: OcxConfig,
   cc: OcxConfig["claudeCode"],

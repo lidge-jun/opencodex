@@ -98,7 +98,6 @@ describe("combo failure verdict parity across HTTP and SSE", () => {
       name: `root hard stop ${code}`, status: 400,
       body: { code, error: OPAQUE }, decision: "stop" as const,
     })),
-    // A root hard stop outranks a retryable record code, which is where HTTP used to hop.
     {
       name: "root content policy with retryable record", status: 400,
       body: { code: "content_policy_violation", error: { code: "model_not_found" } },

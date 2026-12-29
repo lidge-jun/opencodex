@@ -7,19 +7,17 @@ import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
 import {
   bcp47ForLocale,
   classifyQuotaTier,
-  formatQuotaSharePercent,
+  remainingPercentFromUsed,
   isModelQuotaWindow,
-  isQuotaPercentExhausted,
   normalizeResetEpochMs,
-  unifiedBarWidthPercent,
-  type UnifiedQuotaDisplayMode,
 } from "../quota/unified-model";
+import "./quota/unified-quota.css";
 
 /* Helpers are co-located with QuotaBars for overview sorting / stacked layout. */
 /* eslint-disable react-refresh/only-export-components */
 
 export type QuotaWindowKey = "fiveHour" | "weekly" | "monthly";
-export type QuotaBarRow = {
+type QuotaBarRow = {
   id: string;
   windowKey?: QuotaWindowKey;
   creditPair?: { used: number; limit: number };
@@ -37,12 +35,6 @@ export type QuotaBarRow = {
   notInEffect?: boolean;
 };
 
-/**
- * Window ordering is computed from RAW wire identities BEFORE localization
- * (ranking on translated labels breaks the moment a locale changes copy):
- * shorter windows first — 5h, weekly, cursor first-party, cursor API, monthly,
- * then subscription credits before other custom windows.
- */
 function rawCustomWindowRank(rawLabel: string): number {
   if (rawLabel === "5h") return 0;
   if (rawLabel === "First-party models") return 2;
@@ -220,53 +212,27 @@ function bcp47(locale: Locale): string {
   return bcp47ForLocale(locale);
 }
 
-/** Display-only exhaustion cutoff (adopted with rationale: rounding shows 100%). */
-export function isQuotaExhausted(percent: number): boolean {
-  return isQuotaPercentExhausted(percent);
+function quotaMeter(percent: number, t: TFn) {
+  const left = remainingPercentFromUsed(percent);
+  if (left === null) return null;
+  const tier = classifyQuotaTier(percent);
+  return {
+    left, tier, warn: tier !== "normal", exhausted: tier === "exhausted",
+    text: t("quota.remainingPercent", { pct: left }),
+  };
 }
 
-/**
- * Threshold every provider quota surface warns at, so the table, the capacity card and
- * the pool settings cannot drift apart. Callers that track a per-account override pass
- * their own value to `isQuotaWarn` instead.
- */
-export const QUOTA_WARN_THRESHOLD = 80;
-
-export function isQuotaWarn(percent: number, threshold: number): boolean {
-  return threshold > 0 && percent >= threshold;
+function Meter({ label, value, className = "bar", title }: {
+  label: string; value: NonNullable<ReturnType<typeof quotaMeter>>; className?: string; title?: string;
+}) {
+  return (
+    <div className={className} title={title} role="progressbar" aria-label={label}
+      aria-valuemin={0} aria-valuemax={100} aria-valuenow={value.left} aria-valuetext={value.text}>
+      <div className={`bar-fill uq-fill--${value.tier}`} style={{ "--bar-scale": value.left / 100 } as CSSProperties} />
+    </div>
+  );
 }
 
-export function quotaBarTone(percent: number, threshold: number): "bar-green" | "bar-warn" {
-  return isQuotaWarn(percent, threshold) || isQuotaExhausted(percent) ? "bar-warn" : "bar-green";
-}
-
-/** Tiny usage still shows a visible bar (min ~4%) so 0–2% isn't invisible; 0 stays 0. */
-export function barWidth(percent: number): number {
-  return unifiedBarWidthPercent(percent, "used");
-}
-
-function barFillStyle(percent: number, displayMode: UnifiedQuotaDisplayMode): CSSProperties {
-  return { ["--bar-scale" as string]: String(unifiedBarWidthPercent(percent, displayMode) / 100) };
-}
-
-/**
- * Warn state of one bar, always judged on the consumed share. The account's threshold can be
- * switched off or set near 100%, which would leave a nearly empty remaining bar green, so that
- * display also warns from the shared critical cutoff on.
- */
-function isRowWarn(percent: number, threshold: number, displayMode: UnifiedQuotaDisplayMode): boolean {
-  if (displayMode === "used") return isQuotaWarn(percent, threshold);
-  return classifyQuotaTier(percent, { warnThreshold: threshold }) !== "normal";
-}
-
-/**
- * How long ago an observation was taken, bucketed.
- *
- * Coarse on purpose: a passively observed quota is only as precise as the moment it was
- * seen, and a to-the-second age would imply a freshness the number does not have.
- * Negative elapsed (clock skew between the proxy that wrote it and this browser) reads as
- * just-now rather than as a negative age.
- */
 export function formatObservedAge(observedAt: number, t: TFn, now = Date.now()): string | null {
   const elapsed = now - observedAt;
   if (!Number.isFinite(elapsed) || elapsed < 60_000) return null;
@@ -279,7 +245,6 @@ export function formatObservedAge(observedAt: number, t: TFn, now = Date.now()):
 export default function QuotaBars({
   quota,
   plan,
-  threshold,
   t,
   className,
   layout = "compact",
@@ -288,36 +253,20 @@ export default function QuotaBars({
   incompleteCustomWindowLabels,
   observedAt,
   afterWeekly,
-  displayMode = "used",
 }: {
   quota: AccountQuota | null;
   plan?: string | null;
-  threshold: number;
   t: TFn;
   className?: string;
   /** compact = one-line rows; stacked = overview cards with clear reset copy */
   layout?: "compact" | "stacked";
-  /**
-   * When quota is still null (soft /accounts before WHAM), reserve the compact
-   * bar slot so deferred fill does not shove the page down.
-   */
   pending?: boolean;
   /** Optional overview-only coverage status. Other quota surfaces remain unchanged when omitted. */
   incompleteWindowKeys?: ReadonlySet<QuotaWindowKey>;
   incompleteCustomWindowLabels?: ReadonlySet<string>;
-  /**
-   * When set, state how old these numbers are.
-   *
-   * Set ONLY for a passively observed quota, where the value arrives as a side effect of
-   * a real request and nothing refreshes it. A probed provider re-reads on its own TTL,
-   * so an age line there would be noise; here its absence would let a days-old reading
-   * look live.
-   */
   observedAt?: number;
   /** Compact-only slot after Week, or after the last row when Week is absent. */
   afterWeekly?: ReactNode;
-  /** Label and fill show the consumed share (default) or what is left; severity never changes. */
-  displayMode?: UnifiedQuotaDisplayMode;
 }) {
   const { locale } = useI18n();
   const rows = buildQuotaRows(quota, plan, t);
@@ -395,8 +344,6 @@ export default function QuotaBars({
           <StackedQuotaRow
             key={row.id}
             row={row}
-            threshold={threshold}
-            displayMode={displayMode}
             t={t}
             locale={locale}
             incomplete={row.windowKey
@@ -409,7 +356,7 @@ export default function QuotaBars({
     );
   }
   return (
-    <div className={`codex-account-quota-slot quota-compact${displayMode === "remaining" ? " quota-compact--remaining" : ""}${className ? ` ${className}` : ""}`}>
+    <div className={`codex-account-quota-slot quota-compact quota-compact--remaining${className ? ` ${className}` : ""}`}>
       {observedLine}
       {rows.map(row => (
         <Fragment key={row.id}>
@@ -421,8 +368,6 @@ export default function QuotaBars({
               : row.displayLabel ?? row.label}
             percent={row.percent}
             resetAt={row.resetAt}
-            threshold={threshold}
-            displayMode={displayMode}
             t={t}
             locale={locale}
           />
@@ -448,60 +393,52 @@ function weeklyShareText(allowance: number, t: TFn): string {
   return t("quota.weeklyShare", { pct: Math.round(allowance) });
 }
 
-function QuotaRow({ credits, hint, label, percent, resetAt, threshold, displayMode, t, locale }: {
+function QuotaRow({ credits, hint, label, percent, resetAt, t, locale }: {
   credits?: boolean;
   /** Extra context for the label tooltip, such as a model family's weekly share. */
   hint?: string;
   label: string;
   percent: number;
   resetAt?: number;
-  threshold: number;
-  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
 }) {
-  const exhausted = isQuotaExhausted(percent);
-  const warn = isRowWarn(percent, threshold, displayMode);
-  const color = warn ? "bar-warn" : quotaBarTone(percent, threshold);
+  const meter = quotaMeter(percent, t);
+  if (!meter) return null;
+  const { warn, exhausted } = meter;
   const reset = formatResetAt(resetAt, t, locale);
   const resetTitle = reset.day || reset.time
     ? `${t("codexAuth.resets")} ${reset.day} ${reset.time}`.replace(/\s+/g, " ").trim()
     : undefined;
   const hasReset = reset.day !== "" || reset.time !== "";
-  const remainingText = displayMode === "remaining"
-    ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(percent, { mode: "remaining" }) ?? 0 })
-    : null;
   return (
     <div className={`quota-row${credits ? " quota-row--credits" : ""}${warn ? " quota-row--warn" : ""}${exhausted ? " quota-row--exhausted" : ""}`}>
       <span className="quota-label" title={[hint, resetTitle].filter(Boolean).join(" · ") || undefined}>{label}</span>
       <span className="quota-reset-label">{hasReset ? t("codexAuth.resets") : ""}</span>
       <span className="quota-reset-day">{reset.day}</span>
       <span className="quota-reset-time">{reset.time}</span>
-      <div className="bar" title={resetTitle}><div className={`bar-fill ${color}`} style={barFillStyle(percent, displayMode)} /></div>
+      <Meter label={label} value={meter} title={resetTitle} />
       <span
-        className={`quota-val${warn ? " quota-val--warn" : ""}`}
+        className={`quota-val uq-row-value--${meter.tier}${warn ? " quota-val--warn" : ""}`}
         title={exhausted ? t("quota.limitReached") : resetTitle}
-        aria-label={remainingText === null ? resetTitle : undefined}
       >
         {warn && <IconAlert width={12} height={12} aria-hidden="true" />}
-        {remainingText ?? `${Math.round(percent)}%`}
+        {meter.text}
         {exhausted ? ` · ${t("quota.limitReached")}` : ""}
       </span>
     </div>
   );
 }
 
-function StackedQuotaRow({ row, threshold, displayMode, t, locale, incomplete }: {
+function StackedQuotaRow({ row, t, locale, incomplete }: {
   row: QuotaBarRow;
-  threshold: number;
-  displayMode: UnifiedQuotaDisplayMode;
   t: TFn;
   locale: Locale;
   incomplete: boolean;
 }) {
-  const exhausted = isQuotaExhausted(row.percent);
-  const warn = isRowWarn(row.percent, threshold, displayMode);
-  const color = warn ? "bar-warn" : quotaBarTone(row.percent, threshold);
+  const meter = quotaMeter(row.percent, t);
+  if (!meter) return null;
+  const { warn, exhausted } = meter;
   const resetText = formatResetFuture(row.resetAt, t, locale);
   return (
     <div className={`quota-stacked-row${warn ? " quota-stacked-row--warn" : ""}${exhausted ? " quota-stacked-row--exhausted" : ""}`}>
@@ -531,13 +468,9 @@ function StackedQuotaRow({ row, threshold, displayMode, t, locale, incomplete }:
         <span className="quota-window-share muted">{weeklyShareText(row.weeklyAllowancePercent, t)}</span>
       )}
       <div className="quota-stacked-bar-row">
-        <div className="bar quota-stacked-bar">
-          <div className={`bar-fill ${color}`} style={barFillStyle(row.percent, displayMode)} />
-        </div>
-        <span className={`quota-stacked-used${warn ? " quota-stacked-used--warn" : ""}`}>
-          {displayMode === "remaining"
-            ? t("quota.remainingPercent", { pct: formatQuotaSharePercent(row.percent, { mode: "remaining" }) ?? 0 })
-            : t("quota.usedPercent", { pct: Math.round(row.percent) })}
+        <Meter className="bar quota-stacked-bar" label={row.displayLabel ?? row.limitLabel} value={meter} />
+        <span className={`quota-stacked-used uq-row-value--${meter.tier}${warn ? " quota-stacked-used--warn" : ""}`}>
+          {meter.text}
           {row.creditPair && <span className="kiro-credit-pair">
             {" · "}{row.creditPair.used.toLocaleString(locale, { maximumFractionDigits: 4 })}
             {" / "}{row.creditPair.limit.toLocaleString(locale, { maximumFractionDigits: 4 })}

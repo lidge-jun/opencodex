@@ -51,8 +51,6 @@ describe("undeclared-tool guard refusal classification (#9163)", () => {
   });
 
   test("the bare refusal words alone stay terminal", () => {
-    // Reflected prose must never hop (#8563). At 502 a bare status hops on the generic 5xx rule,
-    // so the provenance gate is asserted at a request-validation status.
     expect(comboFailureDecision(400, undeclaredToolCallMessage())).toBe("stop");
     expect(comboFailureDecision(400, undeclaredToolCallMessage(), { code: UNDECLARED_TOOL_CALL_ERROR_CODE })).toBe("stop");
     expect(comboFailureCooldownScope(400, undeclaredToolCallMessage())).toBe("target");
@@ -171,7 +169,6 @@ describe("combo hop on the undeclared-tool guard's refusal (#9163)", () => {
       expect(hits).toEqual(["a", "b"]);
       expect(body).toContain("BACKUP_OK");
       expect(body).not.toContain("code_runner/bash");
-      // The model invented the call on a healthy target: the hop must not quarantine it.
       expect(firstTargetCooled()).toBe(false);
     });
   }

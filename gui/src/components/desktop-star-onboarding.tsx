@@ -1,12 +1,3 @@
-/**
- * One-time welcome shown the first time the desktop app opens its dashboard, asking for a
- * GitHub star.
- *
- * Starring spends the user's GitHub identity, so nothing happens without a click. When the
- * user's own `gh` is signed in, the primary action stars through the existing
- * `POST /api/github/star` route; otherwise (or when that write fails) it opens the repository
- * page in the system browser (a failed write says so in the dialog first). An installation that has already starred never sees the prompt.
- */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { setClientResourceData } from "../client-resource";
 import { useT } from "../i18n/shared";

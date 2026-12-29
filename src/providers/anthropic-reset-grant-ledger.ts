@@ -1,20 +1,4 @@
-/**
- * Durable journal for Anthropic reset-grant claims.
- *
- * One dashboard confirmation is one operation. Its UUIDv4 id is also the
- * upstream `request_id`, so a retry of the same operation is the same claim to
- * Anthropic. The Claude Code client reuses an unsettled claim's request id for
- * ten minutes (`b5o = 600000`) and mints a new one afterwards; this journal keeps
- * the same window.
- *
- * Rules (devlog/_fin/260923_claude_reset_grants/010_plan.md, "Ledger contract"):
- * - Every read-modify-write runs synchronously inside a cross-process
- *   `BEGIN IMMEDIATE` lock on a sibling SQLite file; nothing awaits inside it,
- *   and the upstream claim always runs after the open record is on disk.
- * - An open record carries a lease; a second attempt inside it is refused.
- * - Settlement is never inferred. The first terminal settlement wins.
- * - An unreadable journal refuses the spend instead of starting from empty.
- */
+/** Durable journal for Anthropic reset-grant claims. */
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeSync } from "node:fs";
@@ -144,11 +128,7 @@ function writeJournal(filePath: string, journal: Journal, now: number): void {
   }
 }
 
-/**
- * Runs `fn` inside an OS-backed cross-process lock. `busy_timeout = 0` so a
- * contended request fails immediately instead of blocking the event loop, the
- * same trade-off src/config/mutation-lock.ts makes. `fn` must be synchronous.
- */
+/** Runs `fn` inside an OS-backed cross-process lock. */
 function withJournalLock<T>(filePath: string, fn: () => T): T {
   let database: Database | undefined;
   try {
@@ -181,11 +161,7 @@ export function anthropicResetOperationExists(operationId: string, options: Anth
   return readJournal(options.journalPath ?? anthropicResetJournalPath()).operations[operationId] !== undefined;
 }
 
-/**
- * Opens (or re-opens for a same-id retry) one claim attempt. On `execute` the
- * record is durably open and leased before this returns; the caller may then
- * send the claim with `operationId` as its request id.
- */
+/** Opens (or re-opens for a same-id retry) one claim attempt. */
 export function beginAnthropicResetOperation(
   identity: AnthropicResetOperationIdentity,
   options: AnthropicResetLedgerOptions = {},
@@ -253,12 +229,7 @@ export interface AnthropicResetSettlement {
   cleared: string[];
 }
 
-/**
- * Records a terminal answer and returns the settlement the journal now holds.
- * First settlement wins: a later answer for an already-settled operation gets the
- * stored one back, so the caller reports what the journal says. A missing record
- * throws, because an answer with no journal entry cannot be reported as durable.
- */
+/** Records a terminal answer and returns the settlement the journal now holds. */
 export function settleAnthropicResetOperation(
   settlement: { operationId: string; code: string; resetsLeft: number | null; cleared?: readonly string[] },
   options: AnthropicResetLedgerOptions = {},
@@ -289,10 +260,7 @@ export function settleAnthropicResetOperation(
   });
 }
 
-/**
- * Ends this process's attempt on an unknown outcome so an explicit same-id retry
- * does not wait out the whole lease. The record stays open.
- */
+/** Ends this process's attempt on an unknown outcome so an explicit same-id retry does not wait out the whole lease. */
 export function releaseAnthropicResetLease(operationId: string, options: AnthropicResetLedgerOptions = {}): void {
   const now = options.now ?? Date.now();
   const filePath = options.journalPath ?? anthropicResetJournalPath();

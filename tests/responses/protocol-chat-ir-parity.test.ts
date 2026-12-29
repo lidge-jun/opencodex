@@ -1,12 +1,3 @@
-/**
- * Antigravity direct lane: the Chat -> IR decoder is held to the bridge it replaces.
- *
- * For every body below, the request the core prepares on the direct lane (the settings-only body
- * parsed by `parseRequest`, plus `chatConversationToIr` for the conversation) must equal what
- * `parseRequest(chatCompletionsToResponsesBody(body))` builds on the bridge, field for field
- * except `_rawBody` and timestamps. Bodies the bridge refuses must be refused with the same
- * message. If either side changes alone, this file fails; that is the point of it.
- */
 import { describe, expect, test } from "bun:test";
 import {
   chatCompletionsToResponsesBody,
@@ -46,7 +37,6 @@ function viaDirect(body: Body): OcxParsedRequest {
   return withDirectChatConversation(parseRequest(chatSettingsToResponsesBody(source)), source, decoded);
 }
 
-/** A JSON round trip, as the ingress reads bodies: keeps an own `__proto__` key. */
 function clone(body: Body): Body {
   return JSON.parse(JSON.stringify(body)) as Body;
 }

@@ -54,10 +54,6 @@ export const ROUTING_HEAL_REFUSED_BACKOFF_MS = 10 * 60_000;
 export const ROUTING_HEAL_WINDOW_MS = 60 * 60_000;
 /** Rate cap: write attempts (busy ones included) per rolling window; more pause until the oldest leaves it. */
 export const ROUTING_HEAL_MAX_ATTEMPTS = 6;
-/**
- * Flap cap: this many successful heals in one window means another writer keeps re-pointing it, so a
- * further heal waits until the oldest leaves the window, then needs a fresh dead streak.
- */
 export const ROUTING_HEAL_MAX_HEALS = 3;
 
 export type CodexRoutingHealGate =
@@ -119,7 +115,6 @@ export interface CodexRoutingHealerHandle {
 }
 
 export interface CodexRoutingHealerDeps {
-  /** Schedule `fn` after `ms`; defaults to an unref'd setTimeout. */
   scheduleFn?: (fn: () => void, ms: number) => { cancel(): void };
   /** Monotonic milliseconds. */
   now?: () => number;
@@ -291,7 +286,6 @@ export function startCodexRoutingHealer(options: {
       return;
     }
     rateCapAnnounced = false;
-    // One final look right before the write, then the gates again: the probe may have taken seconds.
     const final = await probeAll(targets);
     if (stopped) return; // the exit cleanup ran while the probe was out
     if (final.verdict === "live") { standDownForLive(final.liveEndpoints); return; }
@@ -312,12 +306,6 @@ export function startCodexRoutingHealer(options: {
         throw new RoutingHealAborted();
       }
     };
-    /*
-     * Whether a failed write raced another writer. A coordinated home re-reads its admission under
-     * the lock BEFORE this guard runs, so a config.toml rewritten between the plan and the lock
-     * comes back as a plain refusal. Moved bytes are the same abort as the guard's; only a refusal
-     * over the very bytes that were proven dead backs off.
-     */
     const raced = (): boolean => {
       const current = readConfig();
       if (current !== content) return true;

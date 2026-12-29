@@ -14,7 +14,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
-/** Validate request shape and build only a candidate; callers rebuild within admission before publishing. */
 export function prepareClaudeCodePatch(config: OcxConfig, body: Record<string, unknown>) {
   for (const field of ["webSearchSidecar", "visionSidecar"] as const) {
     const section = body[field];

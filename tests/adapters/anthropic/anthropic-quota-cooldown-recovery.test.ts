@@ -1,10 +1,3 @@
-/**
- * #6989: a fresh usage read that shows every rejected window open lifts a 429 quota cooldown
- * whatever set its deadline. Anthropic sends Retry-After on a spent window too, set to that
- * window's reset, so a plan upgrade or an early window rollover used to leave the account out
- * until the old deadline or a manual clear-cooldown. Stale reads and non-quota refusals still
- * settle nothing.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createAnthropicInstanceFixture, INSTANCE_FIXTURE_INSTANCES, type AnthropicInstanceFixture } from "../../helpers/anthropic-instance-fixture";
 
@@ -101,8 +94,6 @@ test("an entitlement 403 is never claimed", () => {
 const AGGREGATE_REJECTED = { "anthropic-ratelimit-unified-status": "rejected" } as const;
 
 for (const instance of INSTANCE_FIXTURE_INSTANCES) {
-  // #9032: a spent weekly window refused with only the aggregate status and a long Retry-After;
-  // the window was then reset elsewhere. The account stayed out until a manual refresh.
   test(`${instance}: an aggregate refusal lifts once the window its first read found spent reopens`, async () => {
     const routing = f.routing.anthropicRoutingFor(instance);
     const id = f.ids[0];

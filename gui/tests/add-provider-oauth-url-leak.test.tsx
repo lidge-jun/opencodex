@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { deriveProviderPresets } from "../../src/providers/derive";
@@ -25,12 +26,10 @@ import { standaloneApiTargets } from "../src/api-targets";
 const A_URL = "https://auth.alpha.test/oauth/authorize?client_id=alpha&state=aaa";
 const B_URL = "https://auth.beta.test/oauth/authorize?client_id=beta&state=bbb";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let pendingLogins: Array<(url: string, instructions?: string, flowId?: string) => void> = [];
 let oauthStatus: { loggedIn: boolean; error?: string } = { loggedIn: false };
 let cancelledProviders: string[] = [];
@@ -44,65 +43,42 @@ const PRESETS = [
 ];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   pendingLogins = [];
   oauthStatus = { loggedIn: false };
   cancelledProviders = [];
   cancelledFlowIds = [];
   polledFlowIds = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/oauth/providers") return Response.json({ providers: PRESETS.map(preset => preset.oauthProvider) });
-      if (url.pathname === "/api/provider-presets") return Response.json({ providers: PRESETS });
-      if (url.pathname === "/api/usage") return Response.json({ providers: [] });
-      if (url.pathname === "/api/oauth/login" && (init?.method ?? "GET") === "POST") {
-        // Held open so the test controls when the URL lands.
-        return await new Promise<Response>((resolve) => {
-          pendingLogins.push((authUrl, instructions, flowId) => resolve(Response.json({ url: authUrl, instructions, flowId })));
-        });
-      }
-      if (url.pathname === "/api/oauth/login/cancel" && (init?.method ?? "GET") === "POST") {
-        const body = JSON.parse(String(init?.body ?? "{}")) as { provider?: string; flowId?: string };
-        if (body.provider) cancelledProviders.push(body.provider);
-        cancelledFlowIds.push(body.flowId);
-        return Response.json({ ok: true, cancelled: true });
-      }
-      if (url.pathname === "/api/oauth/status") {
-        if (url.searchParams.get("provider") === "m365-copilot") polledFlowIds.push(url.searchParams.get("flowId"));
-        return Response.json(oauthStatus);
-      }
-      return Response.json({});
-    },
-  });
-
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/oauth/providers") return Response.json({ providers: PRESETS.map(preset => preset.oauthProvider) });
+        if (url.pathname === "/api/provider-presets") return Response.json({ providers: PRESETS });
+        if (url.pathname === "/api/usage") return Response.json({ providers: [] });
+        if (url.pathname === "/api/oauth/login" && (init?.method ?? "GET") === "POST") {
+          // Held open so the test controls when the URL lands.
+          return await new Promise<Response>((resolve) => {
+            pendingLogins.push((authUrl, instructions, flowId) => resolve(Response.json({ url: authUrl, instructions, flowId })));
+          });
+        }
+        if (url.pathname === "/api/oauth/login/cancel" && (init?.method ?? "GET") === "POST") {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { provider?: string; flowId?: string };
+          if (body.provider) cancelledProviders.push(body.provider);
+          cancelledFlowIds.push(body.flowId);
+          return Response.json({ ok: true, cancelled: true });
+        }
+        if (url.pathname === "/api/oauth/status") {
+          if (url.searchParams.get("provider") === "m365-copilot") polledFlowIds.push(url.searchParams.get("flowId"));
+          return Response.json(oauthStatus);
+        }
+        return Response.json({});
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mountModal(onAdded: (name: string) => void = () => {}) {

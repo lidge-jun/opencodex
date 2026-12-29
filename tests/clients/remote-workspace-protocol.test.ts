@@ -1,11 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import {
-  parseRemoteWorkspaceAgentMessage,
-  parseRemoteWorkspaceHubMessage,
-  remoteWorkspaceToolsForCapabilities,
-  serializeRemoteWorkspaceAgentMessage,
-  truncateRemoteWorkspaceUtf8,
-} from "../../src/remote-control";
+import { parseRemoteWorkspaceAgentMessage, parseRemoteWorkspaceHubMessage, serializeRemoteWorkspaceAgentMessage } from "../../src/remote-control/workspace-agent-protocol";
+import { remoteWorkspaceToolsForCapabilities } from "../../src/remote-control/workspace-tools";
+import { truncateRemoteWorkspaceUtf8 } from "../../src/remote-control/workspace-utf8";
 
 describe("Remote Workspace protocol contracts", () => {
   test("presence carries the explicit read-only capability set", () => {

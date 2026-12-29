@@ -1,11 +1,3 @@
-/**
- * #3217 — a custom_tool_call whose `namespace` repeats its own `name` must not reach Codex.
- *
- * codex-rs resolves `ToolName::new(namespace, name)` and only treats None/""/"functions" as the
- * default namespace; `{ name: "exec", namespace: "exec" }` becomes the flat name `execexec`,
- * which no client tool matches, and Codex re-issues the call every turn. The generic scrub
- * protects authorized bare custom tools on client-facing passthrough (SSE and bounded JSON).
- */
 import { afterEach, expect, test } from "bun:test";
 import { handleResponses } from "../../src/server/responses";
 import { scrubSelfNamedToolCallNamespace } from "../../src/server/responses-self-named-namespace-scrub";
@@ -319,6 +311,5 @@ test("scrub is recursive, shape-preserving, and a no-op on clean payloads", () =
   const result = scrubSelfNamedToolCallNamespace(dirty, scrubAuthorization(["wait"]));
   expect(result.changed).toBe(true);
   expect(result.value).toEqual({ response: { output: [{ type: "function_call", name: "wait", arguments: "{}" }, { type: "message" }] } });
-  // An empty name never matches: a namespace equal to "" is not the self-named shape.
   expect(scrubSelfNamedToolCallNamespace({ type: "custom_tool_call", name: "", namespace: "" }, scrubAuthorization([])).changed).toBe(false);
 });

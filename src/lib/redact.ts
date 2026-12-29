@@ -152,7 +152,6 @@ const XML_CREDENTIAL_ATTRIBUTE = new RegExp(
   "i",
 );
 
-/** Find a tag terminator without treating a quoted attribute's `>` as syntax. */
 function findXmlTagClose(text: string, from: number): number {
   let quote = "";
   for (let index = from; index < text.length; index += 1) {

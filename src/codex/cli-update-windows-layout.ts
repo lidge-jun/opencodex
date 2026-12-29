@@ -95,10 +95,6 @@ export async function verifyWindowsCodexCliLayout(set: CodexCliArtifactSet, main
     files: Object.freeze(files.map(file => Object.freeze(file))) });
 }
 
-/** Compare the two package roots and three shim paths, not unrelated files in the global prefix.
- * No filesystem reads, mode guesses or partial matches.
- * The caller still owes held-file/linkage/selection proof; equal content is not mutation authority.
- */
 export function matchesWindowsCodexCliLayout(expected: WindowsCodexArchiveLayout,
   observed: readonly WindowsCodexExpectedFile[]): boolean {
   if (expected.files.length !== observed.length) return false;

@@ -1,10 +1,3 @@
-/**
- * Google Antigravity sign-in can get the Google account disabled, so every way of adding an
- * Antigravity account requires an explicit acknowledgement. The dashboard and CLI ask first;
- * these tests pin the part none of them can skip: the management API refuses an Antigravity
- * login or import whose body does not carry the acknowledgement, before any flow or credential
- * state exists, and leaves every other provider alone.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";

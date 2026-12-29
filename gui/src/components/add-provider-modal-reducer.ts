@@ -5,7 +5,7 @@ import type { BrowserLaunch } from "../oauth-browser-launch";
 type Preset = CatalogPreset;
 type FormState = ProviderPayloadForm;
 
-export type AddProviderModalState = {
+type AddProviderModalState = {
   preset: Preset | null;
   form: FormState | null;
   saving: boolean;
@@ -31,7 +31,7 @@ export type AddProviderModalState = {
   oauthTosPending: string | null;
 };
 
-export type AddProviderModalAction =
+type AddProviderModalAction =
   | { type: "choose-preset"; preset: Preset; form: FormState; endpointChoice: string }
   | { type: "back" }
   | { type: "set-form"; form: FormState }

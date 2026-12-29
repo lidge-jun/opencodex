@@ -272,6 +272,7 @@ export async function runInit(): Promise<void> {
     if (injectAnswer.trim().toLowerCase() !== "n") {
       console.log("Fetching available models from provider...");
       const result = await injectCodexConfig(port, config, {
+        explicitConnect: true,
         beforeClientWrite: () => prompt.throwIfCancelled(),
       }).catch(error => {
         // The injection/lock boundary may wrap the guard's cancellation error.

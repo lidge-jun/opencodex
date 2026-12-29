@@ -26,21 +26,12 @@ function readPromptDefaults(value: unknown): PromptDefaults {
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const TRIGGERS = ["manual", "auto"];
 const SOURCE_RENDER_CAP = 300;
-/**
- * One picker over the two trigger sets the config allows. "manual" is sent as an omitted
- * `triggers`, so the default save keeps the exact payload the manual-only override used.
- */
 const TRIGGER_CHOICES = ["manual", "manual+auto", "auto"] as const;
 const TRIGGER_LABELS: Record<string, TKey> = {
   "manual": "compactionRouting.triggersManual",
   "manual+auto": "compactionRouting.triggersBoth",
   "auto": "compactionRouting.triggersAuto",
 };
-/**
- * "all" is sent as an omitted `sourceModels`, so the default save keeps the exact payload the
- * unscoped override used. `selected` requires at least one checked selector: the config schema
- * rejects an empty list and would silently drop the whole override.
- */
 const SCOPE_CHOICES = ["all", "selected"] as const;
 const SCOPE_LABELS: Record<string, TKey> = {
   "all": "compactionRouting.sourcesAll",
@@ -59,15 +50,6 @@ function choiceToTriggers(choice: string): string[] | undefined {
   return undefined;
 }
 
-/**
- * Target providers keyed by the selector a client actually requests.
- *
- * Keyed by the combo's public model id rather than its raw id, because a combo reached through
- * an alias carries no `combo/` prefix: the panel used to test for that prefix, fail to
- * recognize an aliased combo, and describe it as an ordinary provider while naming none of its
- * targets (#5216). `parseComboList` is the same reader the combo workspace uses, so the
- * selector rule lives in one place instead of being spelled out again here.
- */
 function readComboProviders(payload: unknown): Map<string, string[]> {
   // A Map, not an object: the key is a combo's public model id, which is caller-configured and
   // free-form. Writing that into an object literal is a prototype-pollution sink, and reading it

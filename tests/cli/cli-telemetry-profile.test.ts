@@ -107,7 +107,6 @@ describe("ocx telemetry profile", () => {
     expect(await handleTelemetryCommand(["profile", "connect", "--handle", "jun", "--name", "Jun"], noProxy)).toBe(0);
     expect(collectorCalls).toEqual(["POST /v1/profiles"]);
     logs.length = 0;
-    // The fake collector answers the rank read with an unrelated body: status still succeeds.
     expect(await handleTelemetryCommand(["profile", "status", "--json"], noProxy)).toBe(0);
     const out = logs.join("\n");
     expect(out).toContain("\"handle\": \"jun\"");

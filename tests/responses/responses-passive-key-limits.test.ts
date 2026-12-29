@@ -115,8 +115,6 @@ test("a proxied response without rate headers shows unknown headroom and sends n
   await (await handleResponses(request, config, { provider: "", model: "" }, {})).text();
   const url = new URL("http://localhost/api/provider-quotas");
   const body = await (await handleManagementAPI(new ManagementRequest(url), url, config))!.json();
-  // A headerless response proves nothing about the account's counters: the first one shows the
-  // key as observed with unknown headroom, carrying no count, remaining value or reset.
   expect(body.passiveKeyLimits).toHaveLength(1);
   const [row] = body.passiveKeyLimits;
   expect(row).toMatchObject({ provider: "unknown-fixture", model: "unknown-model" });

@@ -1,8 +1,3 @@
-/**
- * provider-workspace/report.ts — pure derivations for the workspace detail
- * panels (WP090): quota-report → AccountQuota adaptation, quota source labels,
- * and the models-tab filter. No React, no fetch.
- */
 import { normalizeKiroCreditPools } from "../../../src/providers/quota-types";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
 import { normalizeWorkBuddyCredits } from "../../../src/providers/workbuddy-credit-balance";
@@ -14,37 +9,13 @@ export interface ProviderQuotaReportView {
   source?: string;
   updatedAt?: number;
   quota?: unknown;
-  /**
-   * Server-set: the row was observed in-band on a streaming turn, never probed.
-   * Exempt from the freshness bound below, and rendered with its observation age.
-   */
   observed?: boolean;
   aggregation?: unknown;
-  /**
-   * Top-level `openaiPrepaidBalance` of the same response, attached to the `openai-apikey` row.
-   * The row may hold nothing else: a balance state exists even when no quota report does.
-   */
   openaiPrepaidBalance?: OpenAiPrepaidBalance;
 }
 
-/**
- * How old a PROBED report may be before it stops being shown.
- *
- * A probed provider re-reads on its own TTL, so a row past this bound means the probe
- * is failing, and rendering it would present a dead number as live.
- */
 export const QUOTA_REPORT_MAX_AGE_MS = 30 * 60_000;
 
-/**
- * Narrow one wire row, dropping a probed report that has gone stale.
- *
- * Observed rows (passive providers such as `meta-muse`, whose usage arrives only inside
- * a streaming response) are exempt: their age is expected and is surfaced to the reader
- * instead of being used to delete the only measurement that exists. This lives here, in
- * the pure-derivation module, rather than inside the shell component so it can be tested
- * directly — the shell exports only its component, so a predicate defined there is
- * reachable only through a full DOM render.
- */
 export function freshQuotaReport(value: unknown, now: number): ProviderQuotaReportView | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const row = value as Record<string, unknown>;
@@ -68,11 +39,6 @@ export function freshQuotaReport(value: unknown, now: number): ProviderQuotaRepo
   };
 }
 
-/**
- * Attach the balance of a live response to its own provider's row. It is not written to the session
- * cache, so a failed read shows no balance instead of an old organization or state. An old amount
- * stays visible because it is displayed with its read time.
- */
 export function withOpenAiPrepaidBalance(
   reports: Record<string, ProviderQuotaReportView>,
   raw: unknown,
@@ -134,7 +100,7 @@ export interface CapacityWindowView {
   nextRecoveryPercent?: number;
 }
 
-export interface ProviderCapacityAggregationView {
+interface ProviderCapacityAggregationView {
   presentation: "aggregate" | "effective-account-fallback" | "coverage-only";
   incomplete: boolean;
   excludedAccounts: number;
@@ -151,15 +117,8 @@ const finite = (value: unknown): number | undefined => (
   typeof value === "number" && Number.isFinite(value) ? value : undefined
 );
 
-/**
- * A finite number is not necessarily a representable date.
- *
- * Reports are also read from persisted cache, so a bogus expiry recorded before the wire-side
- * guard existed still reaches the GUI. `Intl.DateTimeFormat.format()` throws a RangeError on an
- * out-of-range time value rather than rendering it, which turns one bad provider field into a
- * render fault for the whole capacity panel. Drop the field instead: the rest of the credit
- * figures stay useful without it.
- */
+// `Intl.DateTimeFormat.format()` throws a RangeError on an out-of-range time value rather than rendering it,
+// which turns one bad provider field into a render fault for the whole capacity panel.
 const dateTimestamp = (value: unknown): number | undefined => {
   const timestamp = finite(value);
   if (timestamp === undefined) return undefined;
@@ -349,22 +308,12 @@ export function formatQuotaSourceLabel(source: string | undefined): string {
   return `${provider} · ${path.replace(/-/g, " ")}`;
 }
 
-/**
- * Models-tab list derivation: live models, else configured static ids, else
- * the default model as a single-row fallback; filtered by substring query.
- */
 export function filterModels(
   base: string[],
   defaultModel: string | undefined,
   query: string,
   configuredModels: string[] | undefined,
   customModels: string[],
-  /**
-   * Whether the last successful discovery returned any rows, taken from the server. Required:
-   * inferring it by subtracting custom ids from `base` misreads a live catalog as custom-only
-   * whenever a custom id also appears upstream, which wrongly keeps the configured fallback
-   * authoritative.
-   */
   hasLiveModels: boolean,
 ): string[] {
   const fallback = configuredModels && configuredModels.length > 0

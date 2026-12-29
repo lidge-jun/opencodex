@@ -147,9 +147,6 @@ describe("run-turn adapter event queue", () => {
     for (let i = 0; i < 50; i++) queue.push(heartbeat);
     queue.close();
 
-    // Collapsing also means preflight may replay one buffered heartbeat where
-    // it previously replayed up to its retain limit; heartbeats carry no
-    // metadata, so cardinality is unobservable downstream.
     expect(await queue.collect()).toEqual([heartbeat]);
   });
 

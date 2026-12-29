@@ -1,40 +1,33 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 
 import StorageWorkspace, { type StorageReport } from "../src/components/storage-workspace/StorageWorkspace";
 import { LanguageProvider } from "../src/i18n/provider";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const originalFetch = globalThis.fetch;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let active: Root | null = null;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom();
+  testWindow = dom.window;
 });
 
 afterEach(async () => {
-  globalThis.fetch = originalFetch;
-  if (active) {
-    const root = active;
-    active = null;
-    await act(async () => { root.unmount(); });
-  }
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+  try {
+    globalThis.fetch = originalFetch;
+    if (active) {
+      const root = active;
+      active = null;
+      await act(async () => { root.unmount(); });
+    }
+  } finally {
+    await dom.teardown();
   }
 });
 

@@ -1,15 +1,3 @@
-/**
- * CL-08 Compatibility Lab automation management API.
- *
- * - GET  /api/lab/automation
- * - PUT  /api/lab/automation
- * - GET /api/lab/automation/runs
- * - POST /api/lab/automation/run
- * - POST /api/lab/automation/runs/:id/cancel
- *
- * Read endpoints never trigger scheduler ticks or evidence collection.
- */
-
 import { readConfigDiagnostics, getConfigDir } from "../../config";
 import {
   buildLabAutomationStatus,

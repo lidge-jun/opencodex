@@ -7,18 +7,12 @@ import {
 } from "../../../src/vision/timeout-bounds";
 import { readJsonOrThrow } from "../fetch-json";
 import type { TKey } from "../i18n/shared";
-import type { StartupHealthStatus } from "../startup-health-ui";
 import { shadowSourceModelList, type ShadowCallSourceOption } from "./shadow-call-source";
 import type { AnthropicInstanceId, AnthropicPoolOptions } from "./claude-manual-env";
 
 export type DashboardSection = "overview" | "providers" | "models";
 
-/**
- * `#dashboard/update` is the sidebar's action deep link. It is not a tab, so it resolves
- * to Overview (where the maintenance panel lives) and separately asks the dashboard to
- * open the update dialog.
- */
-export const DASHBOARD_UPDATE_HASH = "dashboard/update";
+const DASHBOARD_UPDATE_HASH = "dashboard/update";
 
 export function readDashboardSectionFromHash(): DashboardSection {
   const raw = window.location.hash.replace(/^#\/?/, "");
@@ -74,16 +68,9 @@ export interface SettingsData {
     desktop?: { owned?: boolean; supervisor?: unknown; loginState?: unknown; running?: boolean; viable?: boolean; supervisionUnknown?: boolean };
   };
 }
-export type SidecarBackend = "openai" | "anthropic";
-/**
- * Vision's union is wider than web-search's legacy pair but different from its
- * executor set (web has xai/gemini/exa; vision's third arm is "routed" — the
- * proxy's own router describing through any provider). Server provenance is
- * authoritative; this type exists so a routed option row round-trips without
- * being collapsed to a legacy backend.
- */
-export type VisionBackend = SidecarBackend | "routed";
-export type VisionReasoning = "low" | "medium" | "high" | "xhigh" | "max";
+type SidecarBackend = "openai" | "anthropic";
+type VisionBackend = SidecarBackend | "routed";
+type VisionReasoning = "low" | "medium" | "high" | "xhigh" | "max";
 export interface SidecarSetting {
   // Shared by the web-search and vision cards; vision may carry "routed".
   backend?: VisionBackend;
@@ -97,14 +84,14 @@ export interface SidecarSetting {
   timeoutMs?: number;
 }
 export interface VisionModelOption { value: string; label: string; backend: VisionBackend; baseline?: boolean }
-export interface WebSearchModelOption {
+interface WebSearchModelOption {
   value: string;
   label: string;
   backend: SidecarBackend;
   model: string;
   authSlot?: boolean;
 }
-export interface WebSearchPickerOption {
+interface WebSearchPickerOption {
   value: string;
   label: string;
   backend?: SidecarBackend;
@@ -154,8 +141,8 @@ export interface ShadowCallData {
 }
 export type UsageSummary30d = import("../usage-summary-resource").UsageReadMetadata & { summary: { requests: number; totalTokens: number; coverageRatio: number } };
 export type UpdateChannel = "latest" | "preview";
-export type Installer = "bun" | "mise" | "npm" | "pnpm" | "source";
-export type UpdateJobStatus = "running" | "restarting" | "succeeded" | "failed";
+type Installer = "bun" | "mise" | "npm" | "pnpm" | "source";
+type UpdateJobStatus = "running" | "restarting" | "succeeded" | "failed";
 export interface SyncResult {
   ok: boolean;
   status?: "applied" | "skipped" | "catalog-only" | "refused";
@@ -169,7 +156,7 @@ export interface SyncResult {
   staleAppServerHint?: string;
   projectConfigWarnings?: ProjectCodexConfigWarning[];
 }
-export interface ProjectCodexConfigWarning {
+interface ProjectCodexConfigWarning {
   path: string;
   code: string;
   detail: string;
@@ -271,34 +258,14 @@ export function visionEnabledPatch(enabled: boolean): SidecarPatch {
   return { vision: { enabled } };
 }
 
-/**
- * The web-search master switch, as the Dashboard's Off row sends it. Off is the operator saying
- * "no native web search at all": OpenCodex stops intercepting it AND writes Codex's own
- * `web_search` mode off, which is what lets an MCP search server be the only search path.
- */
 export function webSearchEnabledPatch(enabled: boolean): SidecarPatch {
   return { webSearch: { enabled } };
 }
 
-/**
- * True when the last sidecar save asked for a Codex-config write and the write did not happen.
- *
- * The sidecar's own switch is stored either way — this is the client-side half that keeps an
- * operator from reading a stored "Off" as a native `web_search` tool that is already gone. The
- * ordinary "nothing moved" answer (`not_requested`) stays silent: it is not a failure.
- */
 export function sidecarCodexWritePending(report: SidecarCodexApply | undefined): boolean {
   return report?.applied === false && report.reason !== "not_requested";
 }
 
-/**
- * Which Codex-config report the Dashboard keeps after a save.
- *
- * A save that did not move the web-search switch (`not_requested`) says nothing about the Codex
- * file — a Vision save answers that way while the failed web-search write is still outstanding. So
- * a pending report outlives it instead of being cleared by an answer that never described the
- * file. An applied write and the model sync both replace it with a settled report.
- */
 export function nextSidecarCodexApply(
   previous: SidecarCodexApply | undefined,
   report: SidecarCodexApply | undefined,
@@ -314,10 +281,6 @@ export function visionTimeoutPatch(timeoutMs: number): SidecarPatch {
   return { vision: { timeoutMs } };
 }
 
-/**
- * Dashboard names for the runtime timeout contract in `src/vision/timeout-bounds.ts`.
- * Pinned by `tests/gui/vision-sidecar-timeout-bounds.test.ts`.
- */
 export const VISION_TIMEOUT_MS_DEFAULT = DEFAULT_VISION_TIMEOUT_MS;
 export const VISION_TIMEOUT_MS_MAX = MAX_VISION_TIMEOUT_MS;
 export const VISION_TIMEOUT_MS_MIN = MIN_VISION_TIMEOUT_MS;
@@ -374,7 +337,7 @@ export function clampVisionReasoningToLadder(
   return best;
 }
 
-export function sidecarModelOptions(models: ModelInfo[]) {
+function sidecarModelOptions(models: ModelInfo[]) {
   const out: Array<{ value: string; label: string }> = [];
   for (const model of models) {
     if (model.provider === "openai" || model.provider === "anthropic") {
@@ -384,12 +347,6 @@ export function sidecarModelOptions(models: ModelInfo[]) {
   return out;
 }
 
-/**
- * Server list when present, else the legacy openai+anthropic list — the same
- * undefined-vs-[] contract visionModelOptions documents. The persisted model is
- * grandfathered into the list so the picker can DISPLAY a now-illegal setting;
- * the server still rejects new writes of it.
- */
 export function webSearchModelOptionsForPicker(
   serverOptions: WebSearchModelOption[] | undefined,
   models: ModelInfo[],
@@ -425,21 +382,6 @@ export function webSearchModelOptionsForPicker(
   return out;
 }
 
-/**
- * Server list when present, else the legacy openai+anthropic list.
- *
- * `undefined` and `[]` mean different things and must not be collapsed. A server that
- * predates this field sends no key at all, and falling back to the provider-name list is
- * the documented degrade path for it. A current server that sends `[]` has computed that
- * nothing is eligible, and repopulating the picker from `/api/models` would put back
- * exactly the text-only rows this feature exists to remove.
- *
- * `currentBackend` is the backend already persisted for `current`. It travels with the
- * grandfathered entry because the legacy fallback path has no server backend to read and
- * would otherwise infer one from `/api/models`, where anything not literally provided by
- * "anthropic" reads as OpenAI — silently rewriting a working Anthropic describer on the
- * next save. What is already stored is better evidence than a guess.
- */
 export function visionModelOptions(
   serverOptions: VisionModelOption[] | undefined,
   models: ModelInfo[],
@@ -513,13 +455,6 @@ export function webSearchSidecarSelectionForModel(
   };
 }
 
-/**
- * Server eligibility is authoritative; catalog inference only supports legacy
- * picker entries. A namespaced value ("provider/model") is the routed-backend
- * option shape and must never collapse to a legacy backend — the openai
- * executor would POST the namespaced string verbatim (the failure the file
- * comment above warns about, in the other direction).
- */
 export function visionSidecarBackendForModel(
   models: ModelInfo[],
   options: Array<{ value: string; backend?: VisionBackend }>,
@@ -575,4 +510,3 @@ export function useModalDialog(open: boolean, triggerRef: RefObject<HTMLButtonEl
   return dialogRef;
 }
 
-export type { StartupHealthStatus };

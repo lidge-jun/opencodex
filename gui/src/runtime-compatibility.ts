@@ -1,16 +1,3 @@
-/**
- * Does the dashboard in this tab match the opencodex that is running now?
- *
- * The page keeps the code it was loaded with, while the server under it can be updated or rolled
- * back. This module compares the two builds, tells the shell, and refuses management writes the
- * running server may not understand. A mismatch alone never reloads the page.
- *
- * Every write is decided by a fresh answer from the server that will receive it, never by a
- * remembered one. api.ts binds that answer to the session the write is sent with: session tokens live
- * only in the memory of the process that issued them (src/server/gui-session.ts), so a server
- * started after the check rejects the write, and the guard runs again before any replay. An admin
- * token outlives the process, so a write that carries one names the build it was checked against.
- */
 import { runtimeBuildKey } from "../../src/protocols/runtime-capabilities";
 import { apiSessionRevision, currentApiTargets, fetchApiSessionValidation, setManagementWriteGuard, type ManagementWrite, type WriteDecision } from "./api";
 import { isConnectedRuntime, type ApiPlane } from "./api-targets";
@@ -21,7 +8,7 @@ import { isCleanupWrite, isMissingFromLegacy, isVersionedWrite } from "./managem
 import { NO_BUILD, readServerRuntime, type BuildIdentity, type RuntimeSource, type ServerRuntime } from "./server-build";
 import { hasUnsavedInput } from "./unsaved-input";
 
-export type CompatibilityState =
+type CompatibilityState =
   | "unknown" | "compatible"
   /** Same version from another commit since the page opened: a source checkout, never a release. */
   | "build-unverified"
@@ -34,7 +21,7 @@ export interface ServerStatus {
 }
 
 type WriteAccess = "all" | "legacy" | "none";
-export type BlockedReason = "refresh" | "older-server" | "hub";
+type BlockedReason = "refresh" | "older-server" | "hub";
 
 export interface RuntimeCompatibilitySnapshot {
   dashboard: BuildIdentity;
@@ -51,7 +38,7 @@ const REFRESH_MARK_KEY = "ocx.dashboard-refresh";
 const UNKNOWN_STATUS: ServerStatus = { state: "unknown", server: NO_BUILD };
 
 /** The build of the code running in this tab. Tests load the module without Vite's defines. */
-export function loadedDashboardBuild(): BuildIdentity {
+function loadedDashboardBuild(): BuildIdentity {
   return {
     version: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : null,
     buildSha: typeof __APP_BUILD_SHA__ === "string" ? __APP_BUILD_SHA__ : null,
@@ -83,13 +70,6 @@ export function compareVersions(left: string, right: string): number | null {
   return 0;
 }
 
-/**
- * Compare the page with one answer of the server.
- *
- * firstBuildSha is the commit the server reported when this page first asked. A source checkout can
- * hold a dashboard and an update contract from different commits. Refreshing cannot change that, so
- * a commit difference counts as a replacement only when the server's commit changed later.
- */
 export function assessCompatibility(
   dashboard: BuildIdentity,
   server: ServerRuntime,
@@ -268,13 +248,6 @@ function refusal(status: number, code: string, key: TKey, server: string): Respo
   return Response.json({ error, code }, { status, headers: { "Cache-Control": "no-store" } });
 }
 
-/**
- * No check can finish while the page unloads. The write may go only to the build that was checked.
- * The session that answer was read under proves it, because no other process accepts that session. An
- * admin token or a session renewed since proves nothing. With one of those only a cleanup write goes
- * out, and it names the build, which the checked server compares. Any other server either refuses it
- * or finds nothing to clean up.
- */
 function checkedWhileUnloading(write: ManagementWrite): { status: ServerStatus; comparesBuilds: boolean; nameBuild: boolean } | null {
   const target = targetForPlane(write.plane);
   const last = checked.get(target.role);

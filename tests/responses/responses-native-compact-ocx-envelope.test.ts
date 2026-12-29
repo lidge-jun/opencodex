@@ -11,9 +11,6 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8042: canonical and official native v1 compact forwarded OpenCodex's own `ocx1:`/`ocx2:`
-// envelopes verbatim, and the upstream refused them as invalid_encrypted_content. Only the custom
-// gateway send lowered them; ordinary turns always do.
 const fetchBefore = globalThis.fetch; const homeBefore = process.env.OPENCODEX_HOME;
 const proxyKeys = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"] as const;
 let proxyBefore: Array<string | undefined> = [];

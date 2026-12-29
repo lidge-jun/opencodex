@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import {
@@ -17,41 +18,28 @@ import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuth
 import type { OAuthAccountRow, ProviderAuthHandlers } from "../src/components/provider-workspace/types";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
-const GLOBALS = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof GLOBALS)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(GLOBALS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previousGlobals;
-  win = new Window({ url: "https://ocx.example.test/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    fetch: { configurable: true, value: win.fetch.bind(win) },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true, writable: true },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ url: "https://ocx.example.test/", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  dom.setFetch((win.fetch.bind(win)) as typeof fetch);
   resetApiAuthFetchForTests();
 });
 
 afterEach(async () => {
   try {
-    if (root) await act(async () => { root!.unmount(); });
+    await dom.unmount(root);
   } finally {
-    root = undefined;
-    resetApiAuthFetchForTests();
-    win.close();
-    for (const key of GLOBALS) {
-      const descriptor = previousGlobals[key];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
+    try {
+      root = undefined;
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
     }
   }
 });

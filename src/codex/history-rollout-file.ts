@@ -1,10 +1,3 @@
-/**
- * Legacy Codex rollout files.
- *
- * `history-provider.ts` still owns the SQLite history rows. This file owns
- * the rollout on disk: the first session line, a bounded tail, and the
- * refusal to rewrite a file the native writer has already paginated.
- */
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
 import type { Database } from "bun:sqlite";
 import { sameFileIdentity, type FileIdentity } from "../lib/file-identity";
@@ -65,19 +58,7 @@ export function readFirstRolloutLine(fd: number): string | null {
   return Buffer.concat(chunks, collected).subarray(0, nlIndex).toString("utf8");
 }
 
-/**
- * Bounded tail of complete JSONL lines, newest-last.
- *
- * Used to refuse a rollout that *became* paginated after a legacy first line
- * (#4311). Line 1 can still look writable after a newer Codex migrates the
- * thread in place, and the native projector then dies on the first
- * out-of-sequence ordinal a legacy append introduces. Every record written
- * after such a migration carries an ordinal, so the newest records are where
- * the evidence is.
- *
- * Inspect records touching the last 1 MiB, including the record crossing
- * its left boundary. A short compensating metadata append can follow it.
- */
+/** Bounded tail of complete JSONL lines, newest-last. */
 const ROLLOUT_TAIL_WINDOW_BYTES = 1 << 20;
 const MAX_ROLLOUT_TAIL_BYTES = 1 << 24;
 
@@ -222,23 +203,10 @@ export class CodexHistoryIntegrityError extends Error {
  */
 export const HISTORY_RELABEL_STANDS_DOWN = "history_paginated_requires_native_writer";
 
-/**
- * The narrower reason: a provider-table transition found an `openai`-tagged row Codex has
- * already paginated. It is not a plain stand-down, because the transition also takes the root
- * `openai_base_url` out, and that combination would send the conversation to Codex's built-in
- * OpenAI endpoint rather than this proxy.
- *
- * A constant for the same reason as the one above: `src/codex/inject/paginated-openai-compat.ts`
- * decides what to do about it, and a literal repeated in two files is how the pair drifts apart.
- */
+// The narrower reason: a provider-table transition found an `openai`-tagged row Codex has already
+// paginated.
 export const HISTORY_PAGINATED_OPENAI_NEEDS_ROOT_OVERRIDE = "history_paginated_openai_requires_native_writer";
 
-/**
- * The same paginated `openai` rows, found while the resolved Codex is 0.166 or later (#8191).
- * Those builds resume or list a thread only under the provider it was created with, so the retained
- * root override no longer keeps these rows reachable once the default provider changes. A hard
- * refusal: nothing is relabeled or rewritten, and the transition does not happen.
- */
 export const HISTORY_PAGINATED_OPENAI_PROVIDER_LOCKED = "history_paginated_openai_provider_locked";
 
 export function assertLegacyHistoryRecord(line: string): void {
@@ -301,11 +269,6 @@ export function assertLegacyHistoryWritable(path: string, heldFd?: number): void
     const first = readFirstRolloutLine(fd);
     if (!first) throw new CodexHistoryIntegrityError("history_rollout_record_invalid");
     assertLegacyHistoryRecord(first);
-    // Line 1 is not enough: a newer Codex can migrate a live rollout in place,
-    // leaving the original session_meta and writing ordinals / history_mode only
-    // onto later records (#4311). The native projector then stops at the first
-    // cloned ordinal-0 append. Inspect a bounded window of the newest records
-    // and refuse before any mutation of the rollout, the row, or the manifest.
     const tail = readRolloutTailCompleteLines(fd);
     if (!tail?.length) throw new CodexHistoryIntegrityError("history_rollout_uninspectable");
     const last = tail[tail.length - 1];

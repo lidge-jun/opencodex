@@ -809,7 +809,6 @@ test("native search route preview does not claim a round-robin combo turn", asyn
       logCtx,
     );
     expect(response.status).toBe(200);
-    // The row charges the target the combo resolved, so its model and provider budgets see it.
     expect(logCtx).toMatchObject({ provider: "devin", model: "swe-2", requestedModel: "combo/search" });
     expect(routeModel(config, "combo/search").combo?.targetIndex).toBe(first.combo?.targetIndex);
   } finally {

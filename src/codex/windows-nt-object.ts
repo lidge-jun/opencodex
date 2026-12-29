@@ -5,10 +5,6 @@ import { fixedBuffer } from "../lib/fixed-buffer";
 export const NT_STATUS = Object.freeze({ success: 0, nameNotFound: 0xc0000034, nameExists: 0xc0000035, unknownProcess: 0xc000000b });
 export const statusText = (status: number): string => "0x" + status.toString(16).padStart(8, "0");
 
-/**
- * The native path of the Job of a Codex update. In every session kernel32 finds the names that start with "Global" in
- * the folder BaseNamedObjects, so both spellings lead to the same Job. Released versions use the one of kernel32.
- */
 export function nativeCodexCliJobPath(jobName: string): string {
   const name = /^Global\\(ocx-cli-[0-9a-f-]{36})$/.exec(jobName)?.[1];
   if (!name) throw new Error("windows_job_name");

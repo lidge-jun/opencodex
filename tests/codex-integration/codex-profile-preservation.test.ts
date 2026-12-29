@@ -78,7 +78,6 @@ describe("multiline strings that close with extra quotes", () => {
 });
 
 describe("a carried key never redefines a generated table", () => {
-  // Every key that can collide with something a template writes, plus ordinary ones.
   const previous = [
     'model_provider = "elsewhere"',
     'openai_base_url = "https://fixture.invalid/v1"',

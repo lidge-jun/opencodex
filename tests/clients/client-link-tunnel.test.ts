@@ -622,7 +622,6 @@ test("a spawn failure on an authentication retry keeps the five-minute cadence",
     expect(tunnel()).toMatchObject({ reason: "auth", retryAt: h.view.clock + 300_000 });
 
     control.spawnError = new Error("pidfile is not writable");
-    // The attempt never reached the Home's sshd, yet it must not open a faster lane to it.
     expect(await toRetry()).toBe(300_000);
     expect(tunnel()).toMatchObject({ reason: "auth", retries: 1 });
     expect(await toRetry()).toBe(300_000);
@@ -1331,7 +1330,6 @@ test("a stop triggered by failure diagnostics leaves admission closed", async ()
   let stopping: Promise<void> | undefined;
   const h = supervisorHarness({
     inspectLoopbackListener: async () => ({ kind: result, elapsedMs: 1 }),
-    // Tunnel transitions reach the same sink (#7297); this case is about the owner-lookup refusal.
     diagnostic: record => { if (record.event === "owner_lookup") stopping = h.supervisor.stop(); },
   });
   try {

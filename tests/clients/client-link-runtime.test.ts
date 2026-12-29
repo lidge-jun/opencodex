@@ -351,7 +351,6 @@ describe("link runtime waits for its configured port like a hard-pinned start", 
   test("a port its restarting parent releases after the short prefer-retry still binds", async () => {
     const holder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("parent") });
     const port = holder.port!;
-    // Longer than the 750ms prefer-retry that used to be the whole budget.
     const release = setTimeout(() => holder.stop(true), 1_500);
     let bound: Server<unknown> | undefined;
     const started = Date.now();

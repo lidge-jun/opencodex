@@ -44,7 +44,6 @@ test("removing the Auto overlay cannot restore a withdrawn default", () => {
   for (const row of rows) expect(row).not.toHaveProperty("opencodex_auto_speed");
 });
 
-/** Derive the declaration from provider policy, as live discovery does. */
 function model(overrides: Partial<OcxProviderConfig> = {}): CatalogModel {
   return applyProviderConfigHints("gateway", {
     adapter: "openai-responses", baseUrl: "https://provider.invalid/v1", liveModels: false,
@@ -54,7 +53,6 @@ function model(overrides: Partial<OcxProviderConfig> = {}): CatalogModel {
   }, { provider: "gateway", id: "task-model" });
 }
 
-/** Use the public builder called by GET /v1/models?client_version, without a disk merge. */
 function build(models: CatalogModel[], template: RawEntry | null = null, comboSlugs = new Set<string>()): RawEntry[] {
   return buildCatalogEntries(template, [], models, undefined, false, "default", comboSlugs);
 }

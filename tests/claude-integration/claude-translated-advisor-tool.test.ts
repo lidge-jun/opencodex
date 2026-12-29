@@ -24,9 +24,6 @@ import { planAnthropicServerTools, withholdAdvisorServerTools } from "../../src/
 import { webSearchPairFromItem } from "../../src/claude/outbound";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
 
-// Claude Code declares Anthropic's typed Advisor server tool (#8448). On the translated Messages
-// lane it travels out of body to first-party Anthropic, or to a gateway that opts in with
-// forwardAdvisorTool; its server_tool_use + advisor_tool_result come back and replay verbatim.
 type Rec = Record<string, unknown>;
 const MODEL = "claude-opus-5-5";
 const ADVISOR = { type: "advisor_20260301", name: "advisor", model: "claude-opus-4-8", max_uses: 2 };
@@ -158,7 +155,6 @@ const toolTypes = (wire: Wire) => ((wire.body.tools ?? []) as Rec[]).map(tool =>
 const betas = (wire: Wire) => (wire.headers.get("anthropic-beta") ?? "").split(",").map(value => value.trim()).filter(Boolean);
 const frames = (body: string) => body.split("\n").filter(line => line.startsWith("data: ")).map(line => JSON.parse(line.slice(6)) as Rec);
 
-/** The client's content blocks, as Claude Code stores them for its next turn. */
 function clientContent(body: string, stream: boolean): Rec[] {
   if (!stream) return (JSON.parse(body) as { content: Rec[] }).content;
   const blocks: Rec[] = [];
@@ -470,7 +466,6 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(hasNativeOnlyTool({ tools: [READ, { type: "bash_20250124", name: "bash" }] })).toBe(true);
   });
 
-  // The combo judge marks children native-only only while the managed native Messages lane is on.
   test("with the native lane on, a combo whose only child is translated serves an advisor request", async () => {
     const { wires, status, body } = await claudeTurn({ nativeRollout: true, gptOnly: true });
     expect(status).toBe(200);
@@ -517,8 +512,6 @@ describe("advisor declarations on the translated Messages lane", () => {
     expect(tools.map(tool => tool.name)).toEqual(["Read", "advisor"]);
     expect(tools[1]).toMatchObject(ADVISOR);
     expect(tools.some(tool => "defer_loading" in tool)).toBe(false);
-    // The invalid combination is fixed by dropping deferral, not caching: under first-party default
-    // retention the last tool, the Advisor, still carries the adapter's own 1h breakpoint.
     expect(tools[1]!.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(betas(wires[0]!)).toContain(BETA);
   });
@@ -581,7 +574,6 @@ describe("advisor blocks reach the Claude client and replay verbatim", () => {
     const malformed = advisorTurn({ type: "advisor_result" });
     for (const turn of [orphan, withInput, malformed]) {
       const { body } = await claudeTurn({ frames: turn });
-      // Nothing separates the two texts once the exchange is dropped, so they share one block.
       const blocks = clientContent(body, true);
       expect(blocks.every(block => block.type === "text")).toBe(true);
       expect(blocks.map(block => block.text).join("")).toBe("Let me check.Done.");
@@ -634,7 +626,6 @@ describe("advisor blocks reach the Claude client and replay verbatim", () => {
     ] as const) {
       expect(replayedAnthropicServerBlocks(pair(input, content))).toBeUndefined();
     }
-    // A non-srvtoolu_ id or a result before its call never replays either.
     expect(replayedAnthropicServerBlocks({ messages: followUp([
       { type: "server_tool_use", id: "toolu_adv1", name: "advisor", input: {} },
       { type: "advisor_tool_result", tool_use_id: "toolu_adv1", content: PLAIN },
@@ -698,7 +689,6 @@ describe("the proxy Advisor owns the advisor name for its turn", () => {
       await response.text();
     } finally { setAdvisorPlanFactory(config, null); }
     expect(wires).toHaveLength(1);
-    // The same projection the request log row stores.
     return { wire: wires[0]!, reasons: protocolTraceForRequest(logCtx, logCtx.attempts)?.reasonCodes ?? [] };
   }
 
@@ -959,7 +949,6 @@ describe("hosted Advisor with admitted Anthropic OAuth identities", () => {
           if (limited && !combo) {
             const identity = responsesHostedAdvisorSpendTarget(result.logCtx, instance).identityId;
             expect(identity).toMatch(/^o[a-f0-9]{6}$/);
-            // The hosted-only identity query does not add main-model identity accounting.
             expect(responsesSpendTarget(result.logCtx, instance).identityId).toBeUndefined();
             expect(sharedSpendLedger().snapshot("identity", identity!)).toBeUndefined();
           }

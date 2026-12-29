@@ -1,7 +1,3 @@
-/**
- * #9307: a pooled Kiro request keeps its account through a short burst throttle and hands off only
- * when the refusal is a real limit: a spent allowance, a long stated delay, or a repeat 429.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { AdapterRequest } from "../../../src/adapters/base";
 import { fetchKiroWithRetry, resetKiroThrottleStateForTests } from "../../../src/adapters/kiro-retry";

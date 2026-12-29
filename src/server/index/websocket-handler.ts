@@ -117,11 +117,6 @@ import { runWithFeatureSnapshot } from "../../features/kill-switches";
 const LOCAL_PEER = Object.freeze({ local: true });
 import { admitHttpWorkflowTurn, workflowDecisionRefusalResponse } from "../workflow-refusal";
 
-/**
- * The WebSocket half of the Bun.serve options, split out of serve-options.ts to keep that file
- * under the 2,000-line ratchet threshold. The body is the original handler verbatim; it reads the
- * same startServer context the HTTP half does, so it takes the same context object.
- */
 export function createWebsocketHandler(
   ctx: ServeOptionsContext,
   requestMetricsRecorder?: RequestMetricsRecorder,
@@ -446,12 +441,6 @@ export function createWebsocketHandler(
               isSubsequentTurn,
               previousModel,
             });
-            // The pipeline gets the create this socket parsed (#8600, #10279): serializing it into the request and
-            // parsing it back would allocate several more request-sized copies and hold two of them for the turn.
-            // On a Remote Link turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input
-            // too, which the socket's activity book reads again later, for the array's identity and each result's type and
-            // ids only. A local socket's native control channel keeps the frame, so its turn gets containers of its own;
-            // the strings, which are where the image bytes are, stay shared.
             const turnBody = { ...payload, stream: true };
             const linkSocket = ws.data.link !== undefined;
             const req = new Request("http://localhost/v1/responses", {
@@ -466,7 +455,6 @@ export function createWebsocketHandler(
             turnAdmissionLease.attach({ release: () => noteSettledRequestBytes(rawBytes + handledRequestBytes(bodyHolder)) });
             const charge = requestContainerBudget.tryCharge(containers);
             if (!charge) {
-              // The client repeats a refused frame, and that one is still the turn this frame would have been.
               restoreTurnState();
               markLocalRequestLogRefusal(logCtx, "server_busy");
               logCtx.errorCode = "server_busy";
@@ -499,7 +487,6 @@ export function createWebsocketHandler(
             if ((retainedPrincipal?.clientPrincipalId && !replayPrincipal?.clientPrincipalId) || (retainedScope && !replayScope)) {
               ws.data.acpResumeConnection?.lifetime.abort();
             }
-            // #9414: settle only a current turn, when the bridge writes its first frame to the socket.
             const settlement = openExternalResponsesTurn(wsAdmission, isCurrent);
             const response = await settlement.run(() => handleResponses(req, config, logCtx, {
               advisorAdmissionPolicy,
@@ -582,8 +569,6 @@ export function createWebsocketHandler(
                 sendJsonFrame(ws, buildWsErrorFrame(400, { type: "invalid_request_error", code: "invalid_request", message: err.message }));
                 return;
               }
-              // A local archive refusal happens before any send. Carry the same sanitized 503
-              // body and stable code as HTTP so no filesystem path reaches the client frame.
               const archiveError = reasoningArchiveErrorResponse(err);
               if (archiveError) {
                 finalizeLog(archiveError.status);

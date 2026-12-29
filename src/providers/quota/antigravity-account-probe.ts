@@ -5,10 +5,7 @@ import type { ProviderAccount } from "../../oauth/types";
 import type { ProviderQuota } from "../quota-types";
 import { fetchAntigravityQuotaSummaryOnce, type AntigravitySummaryOnceResult } from "./antigravity";
 
-/**
- * Per-account probe verdicts. `paused` and `token_expired` are decided locally and send nothing;
- * every other value is derived from the single upstream answer.
- */
+/** Per-account probe verdicts. */
 export const ACCOUNT_PROBE_STATUSES = [
   "ok",
   "paused",
@@ -136,10 +133,8 @@ async function probeOneAntigravityAccount(
 }
 
 /**
- * Probe stored Google Antigravity accounts with their own stored access tokens.
- *
- * Uses passive store reads and never changes the credential, active account or health.
- * Returns null when `accountId` names no stored account.
+ * Probe stored Google Antigravity accounts with their own stored access tokens. Uses passive store
+ * reads and never changes the credential, active account or health.
  */
 export async function probeAntigravityAccounts(options: {
   accountId?: string;

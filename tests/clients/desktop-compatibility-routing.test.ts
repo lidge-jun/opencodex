@@ -36,7 +36,6 @@ test("address family matches the bound listener instead of any loopback alias", 
   expect(matchesNativeCompatibilityRouting(text, v6Owner)).toBe(false);
   expect(matchesNativeCompatibilityRouting(text.replace(":12001", ":12002"), v6Owner)).toBe(true);
   expect(matchesNativeCompatibilityRouting(ipv6.replace(":12001", ":12002"), v6Owner)).toBe(false);
-  // Mutable desired config does not replace the socket's captured address.
   expect(matchesNativeCompatibilityRouting(ipv6, { ...owner, config: { ...owner.config, hostname: "::1" } })).toBe(false);
 });
 

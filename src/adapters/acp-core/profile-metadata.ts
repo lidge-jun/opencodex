@@ -1,16 +1,15 @@
 /**
- * Atomic, configDir-scoped optional metadata store for local CLI/ACP multi-profile adapters.
- *
- * Stores user-assigned optional display labels (D18) and optional observed account identity
- * metadata (e.g. `account/read` email/planType for `codex-app-server`) in a private `0o600`
- * JSON file inside `configDir`, never mutating upstream CLI-owned `auth.json` files or
- * polluting isolated `CODEX_HOME` / `GROK_HOME` directories.
+ * Atomic, configDir-scoped optional metadata store for local CLI/ACP multi-profile adapters. Stores
+ * user-assigned optional display labels (D18) and optional observed account identity metadata (e.g.
+ * `account/read` email/planType for `codex-app-server`) in a private `0o600` JSON file inside
+ * `configDir`, never mutating upstream CLI-owned `auth.json` files or polluting isolated `CODEX_HOME`
+ * / `GROK_HOME` directories.
  */
-import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { getConfigDir } from "../../config/paths";
+import { writePrivateFileAtomic } from "./profiles";
 
 export const MAX_PROFILE_LABEL_LENGTH = 100;
 
@@ -94,19 +93,11 @@ function readMetadataUnlocked(fileName: string, configDir: string): ProfileMetad
 }
 
 function writeMetadataAtomicUnlocked(fileName: string, configDir: string, data: ProfileMetadataMap): void {
-  const target = join(configDir, fileName);
   if (Object.keys(data).length === 0) {
-    rmSync(target, { force: true });
+    rmSync(join(configDir, fileName), { force: true });
     return;
   }
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  const temp = `${target}.${randomUUID()}`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temp, target);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  writePrivateFileAtomic(configDir, fileName, `${JSON.stringify(data, null, 2)}\n`);
 }
 
 export function readProfileMetadataMap(fileName: string, configDir = getConfigDir()): ProfileMetadataMap {

@@ -149,6 +149,13 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("local-credential-publication", "local-credential-publication.sqlite", "src/local-credentials/publication-fence.ts"),
   coordination("codex-401-claims", "codex-401-claims/*.sqlite", "src/codex/refresh-grant-state.ts"),
   coordination("local-credential-observers", "local-credential-observers/*.sqlite", "src/local-credentials/observation-lease.ts"),
+  // One token exchange under way or interrupted (OCP1). An older build cannot read the records, so
+  // src/update/credential-drain.mjs empties them before a downgrade.
+  credential("credential-wal", "credential-wal/*.json", "src/oauth/credential-protocol/wal.ts"),
+  coordination("credential-lease", "credential-lease/*.sqlite", "src/oauth/credential-protocol/lease.ts"),
+  authoritative("credential-retired", "credential-retired.sqlite", "src/oauth/credential-protocol/retired.ts"),
+  derived("credential-refresh-stats", "credential-refresh-stats.sqlite", "src/oauth/credential-protocol/stats.ts"),
+  authoritative("credential-drain-journal", "credential-drain-journal.json", "src/oauth/drain-pauses.ts"),
   authoritative("oauth-refresh-intent", "auth.refresh.*.lock.json", "src/oauth/refresh-intent.ts"),
   authoritative("nous-refresh-intent", ".nous-refresh-intent/*.json", "src/oauth/nous.ts"),
 
@@ -243,6 +250,12 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   authoritative("vibe-acp-settings", "vibe-acp-settings.json", "src/adapters/vibe-acp/settings.ts"),
   authoritative("agy-acp-profile", "agy-acp-selected-account", "src/adapters/agy-acp/profiles.ts"),
   authoritative("codex-home-journal", "opencodex-journal.json", "src/codex/journal.ts", CODEX_HOME),
+  // An interrupted connect or restore. They hold texts of config.toml and the journal, and older builds ignore them.
+  credential("codex-home-change", "opencodex-change.json", "src/codex/change-record.ts", CODEX_HOME),
+  credential("codex-home-restore", "opencodex-restore.json", "src/codex/restore-record.ts", CODEX_HOME),
+  coordination("codex-home-change-done", "opencodex-change-done-*.json", "src/codex/change-record.ts", CODEX_HOME),
+  coordination("codex-home-restore-done", "opencodex-restore-done-*.json", "src/codex/restore-record.ts", CODEX_HOME),
+  coordination("codex-home-restore-failed", "opencodex-restore-failed-*.json", "src/codex/restore-record.ts", CODEX_HOME),
   derived("codex-home-catalog", "opencodex-catalog.json", "src/codex/paths.ts", CODEX_HOME),
   derived("codex-home-catalog-audit", "opencodex-catalog-audit.jsonl", "src/codex/catalog/write-audit.ts", CODEX_HOME),
   authoritative("codex-home-prompt", "opencodex-prompt.json", "src/codex/prompt-layers/paths.ts", CODEX_HOME),
@@ -263,6 +276,7 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
 
   // Claude integration.
   authoritative("claude-no-proxy-receipt", "opencodex-no-proxy.json", "src/claude/intercept/settings-no-proxy.ts"),
+  authoritative("claude-settings-change", "opencodex-settings-change.json", "src/claude/intercept/settings-change.ts"),
   authoritative("claude-command-shim-receipt", "claude-shim/receipt.json", "src/claude/command-shim.ts"),
   coordination("claude-intercept-ca-lock", "claude-intercept/ca-publication.sqlite", "src/claude/intercept/local-ca.ts"),
   derived("claude-cli-picker-models", "claude-intercept/cli-picker-models.json", "src/claude/intercept/cli-picker.ts"),

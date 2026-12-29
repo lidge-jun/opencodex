@@ -531,7 +531,6 @@ describe("CC-Switch keyless provider import", () => {
     expect(after1.providers["prov-b"]?.defaultModel).toBe("user-added-model");
     expect(after1.providers["prov-c"]).toBeDefined();
     expect(after1.providers["kimi"]).toBeDefined();
-    // Journal remains for the retained entries.
     expect(existsSync(join(targetHome, CC_SWITCH_IMPORT_JOURNAL_FILENAME))).toBe(true);
 
     // If auth.json becomes malformed, restore fails closed and retains remaining journaled entries.
@@ -808,7 +807,6 @@ describe("CC-Switch keyless provider import", () => {
     await runCcSwitchProviderImport({ mode: "apply", sourcePath: dbPath });
     const journalPath = join(targetHome, CC_SWITCH_IMPORT_JOURNAL_FILENAME);
     const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-    // Simulate a crash right after config publication before the journal state transitioned from prepared to committed.
     writeFileSync(journalPath, JSON.stringify({ ...journal, state: "prepared" }, null, 2) + "\n");
 
     // Because crash-prov in config.providers carries journal.importId in its note, apply must refuse!

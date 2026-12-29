@@ -51,7 +51,7 @@ public struct SnapshotProvider: TimelineProvider {
         state: "running", stateTitle: "Running", detail: "protected",
         endpointDisplay: "127.0.0.1:10100", menuTitle: "12",
         today: .init(requests: 12, totalTokens: 4_200, estimatedCostUsd: 0.12),
-        quotas: [.init(providerLabel: "OpenAI", windowLabel: "week", percent: 42, resetAt: Date().addingTimeInterval(86_400).timeIntervalSince1970)],
+        quotas: [.init(providerLabel: "OpenAI", windowLabel: "week", percent: 42, resetAt: Date().addingTimeInterval(86_400).timeIntervalSince1970, quotaDisplay: "remaining")],
         chart: nil, lastUpdated: Date().timeIntervalSince1970
     )
 }

@@ -1,21 +1,8 @@
-/**
- * Cheap request-side evidence extraction for policy routing (RI-05).
- *
- * Extracts only what the request body can prove: whether the caller asked for
- * tools and whether the input contains image parts. Context-window size is
- * left unknown at routing time (documented limitation) - the dry-run API/CLI
- * remains the evidence-inspection surface for context-sensitive profiles.
- */
+/** Cheap request-side evidence extraction for policy routing (RI-05). */
 
 import type { PolicyRequestEvidence } from "./evaluator";
 
-/**
- * Walk a body fragment for image parts. Real request shapes nest image blocks:
- * Responses puts them under `input[].content[]` (type `input_image`), Chat
- * Completions under `messages[].content[]` (type `image_url`), and Claude
- * Messages under `messages[].content[]` (type `image`), so the scan recurses
- * into arrays and `content` fields instead of only checking the top level.
- */
+/** Walk a body fragment for image parts. */
 function containsImagePart(value: unknown): boolean {
   if (typeof value === "string") return false;
   if (!value || typeof value !== "object") return false;

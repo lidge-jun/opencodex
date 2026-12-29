@@ -11,7 +11,6 @@ import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src
 import { setSyntheticWindowsPrincipalForTests } from "../../src/lib/windows-user-principal";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
-// #9425: a connect that died left client-connect-pending behind, and orphan recovery refused forever.
 const linkId = "lnk_0123456789abcdef";
 const key = `ocx_data_${"a".repeat(40)}`;
 const marker = `${"c".repeat(64)}\n`;

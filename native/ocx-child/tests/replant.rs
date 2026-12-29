@@ -661,13 +661,36 @@ fn an_interrupted_replant_is_settled_first_and_rolls_back_to_its_recorded_image(
     assert_eq!(healthz(fx.port)["binarySha256"], sha256_hex(&new));
 }
 
+/// Locate a runnable POSIX `true` binary across Linux (`/bin/true`), macOS (`/usr/bin/true`),
+/// and non-FHS environments (`PATH`).
+fn read_true_executable() -> Vec<u8> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let candidates = [PathBuf::from("/bin/true"), PathBuf::from("/usr/bin/true")]
+        .into_iter()
+        .chain(
+            std::env::var_os("PATH")
+                .into_iter()
+                .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+                .map(|dir| dir.join("true")),
+        );
+    for candidate in candidates {
+        let is_exec = fs::metadata(&candidate)
+            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        if is_exec && let Ok(bytes) = fs::read(&candidate) {
+            return bytes;
+        }
+    }
+    panic!("could not locate executable POSIX `true` binary");
+}
+
 /// The replant tests write fresh executables and run them from several test threads at once. A fork
 /// on one thread used to inherit another thread's still-open write descriptor, so executing the newly
 /// written file failed with ETXTBSY ("Text file busy"). Writes and spawns now exclude each other.
 #[test]
 fn executables_written_and_run_from_parallel_threads_are_never_busy() {
     let scratch = Scratch::new("exec-busy");
-    let mut bytes = fs::read("/bin/true").unwrap();
+    let mut bytes = read_true_executable();
     // A multi-megabyte image, like the real builds, keeps each write open long enough to race.
     bytes.resize(bytes.len() + 4 * 1024 * 1024, 0);
     let workers: Vec<_> = (0..8)

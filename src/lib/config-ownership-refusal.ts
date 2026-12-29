@@ -1,14 +1,3 @@
-/**
- * What `ocx uninstall` says about a config directory it will not remove because no valid ownership
- * record vouches for it.
- *
- * Such a directory cannot be recognized as OpenCodex's own afterwards. A home whose first command took
- * a lock before ownership was claimed (possible through 2.100.30), a home older than the ownership
- * record, and a directory that already held someone's files when OpenCodex was pointed at it all look
- * the same: OpenCodex file names, no record. Names such as `config.json`, `auth.json` or `artifacts` are
- * common, and timestamps change with every rewrite, copy or restore. So nothing is adopted; the
- * message gives the one step that is safe in every case, moving it aside, which the user can undo.
- */
 import { basename } from "node:path";
 
 /** A paste-safe command that moves `configDir` aside, or null when no single command is safe to print. */

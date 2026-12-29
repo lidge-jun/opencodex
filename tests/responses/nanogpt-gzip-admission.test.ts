@@ -76,7 +76,6 @@ function start(route: typeof ROUTES[number], config: OcxConfig, signal: AbortSig
   return (chat ? handleChatCompletions : handleResponses)(req, config, { model: "", provider: "" });
 }
 
-/** Holds every compression open until the test releases it. */
 function holdGzip() {
   const jobs: { body: string; release: () => void; fail: () => void }[] = [];
   setUpstreamRequestCompressionForTests({ backgroundGzip: body => {
@@ -289,12 +288,10 @@ describe("places for background compression", () => {
     const gzips = holdGzip();
     setUpstreamRequestCompressionForTests({ gzipTimeoutMs: 50 });
     const first = prepare("1"), second = prepare("2"), queued = prepare("3");
-    // The two jobs and the request behind them all go on without compression.
     for (const [mark, work] of [["1", first], ["2", second], ["3", queued]] as const) expect((await work).take(mark + LARGE)).toBeNull();
     expect((await prepare("4")).take("4" + LARGE)).toBeNull();
     expect(marks(gzips)).toBe("12");
 
-    // One late job ends, with a result nobody uses. Its place works again, but only that one.
     setUpstreamRequestCompressionForTests({ gzipTimeoutMs: null });
     gzips.jobs[0]!.release();
     await Bun.sleep(5);

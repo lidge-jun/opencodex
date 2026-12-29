@@ -16,8 +16,6 @@ import {
 import { repoPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #8093: every manifest read-modify-write runs under one cross-process lock, and uninstall
-// tombstones the manifest under that lock before it snapshots the paths it removes.
 const modulePath = repoPath("src/lib/config-ownership.ts");
 const BARRIER_MS = 20_000;
 // Exit codes: 0 recorded, 2 not recorded, 3 refused by the uninstall tombstone, 1 anything else.
@@ -193,7 +191,6 @@ function settleRacingUninstall(
   const manifestPath = join(dir, CONFIG_UNINSTALL_MANIFEST);
   let result = first;
   if (first.status === "refused") {
-    // A refused run wrote nothing: no tombstone, and it reports the whole home.
     expect(first.residualPaths, context).toEqual([dir]);
     expect(manifest(dir).uninstallStartedAt, context).toBeUndefined();
   }
@@ -245,11 +242,6 @@ describe("serialized ownership manifest (#8093)", () => {
     expect(manifest(dir).paths).not.toContain(CONFIG_OWNERSHIP_LOCK);
   }));
 
-  // The children keep contending for the lock after the barrier releases it, so an uninstall can lose
-  // that contention and be refused as busy (macOS CI, dev run 43832690786). The second case forces it.
-  // A run can also end refused for another reason (on Windows, opening the manifest while a child
-  // renames over it fails) or partial; settleRacingUninstall accepts each such outcome only with the
-  // racing registrations still listed for the rerun (#8379, Windows dev run 44072572278).
   test.each([
     ["the barrier lock released", false],
     ["its first run finding the lock still held", true],
@@ -358,7 +350,6 @@ describe("serialized ownership manifest (#8093)", () => {
   }));
 });
 
-// Each outcome settleRacingUninstall accepts, forced in order instead of left to scheduling (#8379).
 describe("a racing uninstall's outcomes, each forced (#8379)", () => {
   const record = (dir: string, name: string) => Bun.spawnSync([process.execPath, "-e", childScript(dir, name)]).exitCode;
   const unprivilegedPosix = process.platform !== "win32" && process.getuid?.() !== 0;
@@ -419,7 +410,6 @@ describe("a racing uninstall's outcomes, each forced (#8379)", () => {
     try {
       const first = removeOwnedConfigState(dir);
       expect(first).toEqual({ status: "partial", reason: expect.stringContaining("artifacts"), residualPaths: [artifacts] });
-      // That run neither removed nor named "late"; its tombstoned manifest still lists it.
       expect(existsSync(join(dir, "late"))).toBe(true);
       expect(settleRacingUninstall(dir, ["late"], [code], first, unblock)).toEqual({ status: "removed", residualPaths: [] });
     } finally { unblock(); }
@@ -621,7 +611,6 @@ describe("rerunning ocx uninstall through its cleanup flow (#8093)", () => {
     writeFileSync(join(dir, "config.json"), "{}");
     // An earlier uninstall stopped after its tombstone.
     writeFileSync(join(dir, CONFIG_UNINSTALL_MANIFEST), JSON.stringify({ ...manifest(dir), uninstallStartedAt: Date.now() }, null, 2) + "\n");
-    // Outside the uninstaller, registrations keep refusing.
     expect(() => recordOwnedConfigPath(dir, join(dir, "config-mutation.sqlite"))).toThrow(ConfigUninstallInProgressError);
     const lockPath = join(dirname(dir), "runtime", "lifecycle.sqlite");
     const result = await removeOwnedConfigAfterDesktopCleanup(
@@ -676,8 +665,6 @@ describe("concurrent first registrations on an absent home (#8093)", () => {
     const names = Array.from({ length: 6 }, (_, i) => "cold-" + i);
     const signals = dirname(dir);
     const go = join(signals, "go-cold");
-    // Use the same bounded busy-lock retry as other registration children, while
-    // leaving the home absent until the synchronized first registration starts.
     const script = (rel: string) => childScript(dir, rel, { ready: join(signals, rel + ".ready"), go }, false);
     const children = names.map(name => Bun.spawn([process.execPath, "-e", script(name)], { stderr: "inherit" }));
     const deadline = Date.now() + BARRIER_MS;
@@ -993,7 +980,6 @@ describe("ownership edge cases from review (#8093)", () => {
         withConfigMutationLockSync(() => undefined, dir);
         expect(existsSync(join(dir, "config-mutation.sqlite"))).toBe(true);
         expect(manifest(dir).paths).toContain("config-mutation.sqlite");
-        // Only initially owned names may use the reserve.
         expect(recordOwnedConfigPath(dir, join(dir, "not-initially-owned"))).toBe(false);
         result = removeOwnedConfigState(dir);
       } finally { end(); }
@@ -1110,8 +1096,6 @@ describe("ownership edge cases from review (#8093)", () => {
     expect(waitedMs).toBeGreaterThanOrEqual(90);
   }));
 
-  // #8270 review: a pair completing between the wait's last failed read and the spent-wait
-  // sampling must not stay unowned on the identity match; the record suppresses only the wait.
   test("a spent wait recorded on a completed pair still reloads and records", withHome(dir => {
     expect(registerAfterPairCompletesAtSpentIdentity(dir)).toBe("recorded");
     expect(manifest(dir).paths).toContain("after-completion");

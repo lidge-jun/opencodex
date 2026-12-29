@@ -1,6 +1,3 @@
-/**
- * Antigravity direct lane eligibility: the rule the Chat ingress and the protocol planner share.
- */
 import { describe, expect, test } from "bun:test";
 import { planProtocol, type ProtocolPlanInput } from "../../src/protocols/plan";
 import { antigravityDirectDeclineReason, antigravityMessagesDeclineReason, isAntigravityRoute } from "../../src/server/antigravity-direct-eligibility";

@@ -1,38 +1,10 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/*
-  Integrated title bar (Codex-style): ONE shared top row spans the window — the sidebar's
-  top strip holds the traffic lights and the collapse toggle, the main column's top strip
-  carries the quota summary, and both bottom borders sit on the same horizontal line.
-  The row height is defined by the traffic lights, so both strips are exactly
-  --titlebar-h tall; content inside them is vertically centered on the lights' line.
-
-  The strip is a DIRECT child of .app, fixed to the top-left corner — never a child of
-  .sidebar. The sidebar's backdrop-filter would make it the containing block for a fixed
-  descendant, so an in-sidebar strip gets clipped to the collapsed column's 0 width.
-
-  Collapsed is not a rail: the sidebar leaves the layout entirely and only the strip
-  survives, floating over the main strip's left edge, which indents its content by
-  --chrome-clear so the quota row starts after the toggle.
-
-  Desktop shell only moves the chrome — the strips render everywhere so the collapse
-  toggle exists in the plain browser dashboard too, where its drag wiring is a no-op.
-
-  Sizes this file owns (pinned against desktop/src-tauri/src/lib.rs
-  traffic_light_position by gui/tests/app-titlebar.test.tsx):
-  --titlebar-h      shared row height; lights centered in it via lib.rs y=22
-                    (the light cluster lands ~2px below the position's y)
-  --tl-inset        macOS-only gap the lights occupy: 18px lead + 52px of lights + 10px air
-  --chrome-clear    collapsed-state indent for the main strip: floating strip width
-                    (inset + toggle + padding) plus a small gap
-*/
+/* Fixed direct child of .app (not .sidebar, whose backdrop-filter clips fixed children).
+   Sizes are pinned to desktop/src-tauri/src/lib.rs traffic_light_position. */
 
 .app { --titlebar-h: 40px; --tl-inset: 80px; --chrome-clear: 52px; --sidebar-rail: 56px; }
 .app--macos {
   --chrome-clear: 124px;
-  /* At reduced page zoom the native lights occupy more CSS pixels. Keep the
-     expanded sidebar and its strip wide enough to place main content after them. */
   --sidebar-column: max(232px, calc(var(--tl-inset) + 52px));
 }
 
@@ -40,13 +12,9 @@
   position: fixed;
   top: 0;
   left: 0;
-  /* Above .sidebar (z-overlay): the sidebar's glass background covers the strip's
-     corner, so the strip — and the toggle inside it — must paint over the rail. */
   z-index: calc(var(--z-overlay, 30) + 1);
   display: flex;
   align-items: center;
-  /* Exactly the sidebar column's width (.app grid: 232px), so its bottom border
-     continues the sidebar's edge and the strip reads as part of the rail. */
   width: 232px;
   height: var(--titlebar-h, 40px);
   padding: 0 10px 0 14px;
@@ -63,8 +31,6 @@
   padding-left: var(--tl-inset, 80px);
 }
 
-/* The strip no longer sits inside .sidebar's flow, so the sidebar's own top padding
-   additionally reserves the strip's row (styles.css keeps its base 18px). */
 .sidebar { padding-top: calc(var(--titlebar-h, 40px) + 18px); }
 
 .sidebar-collapse {
@@ -92,17 +58,12 @@
   z-index: var(--z-sticky);
   display: flex;
   align-items: stretch;
-  /* Fixed, not min-height: the row IS the title-bar row, so it must stay exactly as
-     tall as the traffic lights whether or not the quota summary has badges to show. */
   height: var(--titlebar-h, 40px);
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   user-select: none;
   -webkit-user-select: none;
 }
-/* The quota bar fills the strip; its own border rides inside the strip's. Its default
-   min-height + padding would overflow the 40px row, so inside the strip it hugs the
-   lights' center line instead. */
 .main-top > .quota-summary-bar {
   flex: 1 1 auto;
   min-width: 0;
@@ -112,11 +73,6 @@
   border-bottom: none;
 }
 
-/*
-  Combos is a fixed 100dvh shell. quota-summary-bar.css sizes it only when the bar is a
-  direct child of .main (the browser dashboard); in the desktop shell the bar lives inside
-  .main-top, which is always present, so the same column layout keys on the strip here.
-*/
 .main:has(> .main-top):has(> .main-inner--combos .combos-workspace-shell) {
   display: flex;
   flex-direction: column;
@@ -128,15 +84,10 @@
   height: auto;
 }
 
-/* Collapsed = a compact 56px left icon rail on wide screens. The top strip shows the
-   centered brand mark on Windows/Linux/browser (expand moves to the rail footer), and
-   keeps the traffic lights + toggle on macOS. */
 @media (min-width: 761px) {
   .app { transition: grid-template-columns 160ms ease; }
-  /* The native lights do not animate with CSS: clear them immediately on zoom out. */
   .app--macos.app--reduced-zoom { transition: none; }
   .app--macos:not(.app--nav-collapsed) { grid-template-columns: var(--sidebar-column) minmax(0, 1fr); }
-  /* Double class beats the base `.app` columns regardless of stylesheet order. */
   .app.app--nav-collapsed { grid-template-columns: var(--sidebar-rail, 56px) minmax(0, 1fr); }
   .app--nav-collapsed .main { grid-column: 2; }
   .app--nav-collapsed .sidebar-top {
@@ -164,15 +115,9 @@
   }
 }
 
-/* The mobile drawer keeps its own chrome; the strip would duplicate the drawer head.
-   The mobile bar clears the native lights horizontally; the open drawer's first
-   control starts below their row. Both clearances grow when page zoom shrinks. */
 @media (max-width: 760px) {
   .sidebar-top { display: none; }
-  /* The sticky mobile header owns the top edge here. A sticky strip at top: 0 would paint
-     over its menu while scrolling, so the strip scrolls with the page like the bare bar. */
   .main-top { position: static; z-index: auto; }
-  /* The grid already reserves the header's row; fill the main row, not a full viewport. */
   .main:has(> .main-top):has(> .main-inner--combos .combos-workspace-shell) {
     height: 100%;
     min-height: 0;
@@ -181,8 +126,6 @@
   .app--macos .sidebar.open { padding-top: calc(var(--titlebar-h, 40px) + 18px); }
 }
 
-/* At high page zoom a 360-point window can have fewer than 320 CSS pixels.
-   Put the action orbs below the lights, where they can use the whole row. */
 @media (max-width: 320px) {
   .app--macos .mobile-topbar { flex-wrap: wrap; }
   .app--macos .mobile-topbar-actions {

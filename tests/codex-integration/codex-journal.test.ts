@@ -1169,13 +1169,8 @@ describe("codex-journal", () => {
     const restore = source.slice(source.indexOf("export function restoreJournalState"));
     const body = restore.slice(0, restore.indexOf("\nexport "));
 
-    // The unlink result must decide profileRestored. The pre-fix shape set it
-    // unconditionally after a swallowed try/catch.
     expect(body).not.toMatch(/catch \{ \/\* ignore \*\/ \}\s*\n\s*\}\s*\n\s*profileRestored = true;/);
-    // ENOENT is the one benign unlink failure: the file is already gone, which is the
-    // outcome the removal wanted.
     expect(body).toContain('=== "ENOENT"');
-    // And completeness still gates journal deletion (a coordinated restore may also defer it).
     expect(body).toMatch(/if \(complete(?: && !options\.deferRemoval)?\) \{\s*try \{ publishCodexArtifact\(JOURNAL_PATH, held, \(_path, hooks\) => removeJournal\(hooks\)\)/);
   });
 

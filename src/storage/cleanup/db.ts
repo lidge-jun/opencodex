@@ -99,7 +99,6 @@ export function mapDbError(error: unknown): CleanupErrorCode {
   return "db_reconcile_failed";
 }
 
-/** Probe a single DB with BEGIN IMMEDIATE; missing path is a no-op success. */
 function probeDbWritable(
   path: string | null,
   busyTimeoutMs: number,
@@ -119,10 +118,6 @@ function probeDbWritable(
   }
 }
 
-/**
- * True when every present Codex runtime DB can be written (BEGIN IMMEDIATE).
- * Busy / corrupt stores abort cleanup before any filesystem mutation.
- */
 export function probeStateDbWritable(
   codexHome: string,
   busyTimeoutMs = 100,

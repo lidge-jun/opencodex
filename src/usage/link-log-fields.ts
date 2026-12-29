@@ -1,10 +1,5 @@
-/**
- * Remote Link request-log fields (design T4 section 9.1): how a link request arrived and whether it carried a
- * continuation. Written only for link traffic while the link WebSocket feature is on (src/server/link-turn.ts); a row
- * without them is not link traffic or predates them. threadRef and turnRef are HMAC-SHA256 refs under the Home's
- * private activity reference key, never the raw ids. Lives here so both the in-memory request log and usage.jsonl
- * share one validator, and request-log.ts (at its line cap) only spreads it.
- */
+// Remote Link request-log fields (design T4 section 9.1): how a link request arrived and whether it
+// carried a continuation.
 
 export type LinkTransport = "http" | "websocket";
 export type LinkContinuation = "chained" | "full" | "miss";

@@ -1,7 +1,3 @@
-/**
- * Every management route of the providers that keep their accounts on the proxy host is driven by its
- * own command, end to end: the real CLI handler, a real proxy, and the real profile stores.
- */
 import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -155,7 +151,7 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
 
     const quota = await ok("codex-app-server", "quota");
     expect(quota).toContain("work: ok");
-    expect(quota).toContain("5h 42% used (resets 2027-01-15T08:00:00.000Z), weekly 18% used");
+    expect(quota).toContain("5h 58% left (resets 2027-01-15T08:00:00.000Z), weekly 82% left");
     expect(quota).not.toContain("person@example.test");
     expect(await json("codex-app-server", "quota", "spare")).toMatchObject({ profile: "spare", status: "ok", planType: "pro", fiveHour: { usedPercent: 42 } });
     expect(await refused("codex-app-server", "quota", "nobody")).toEqual([4, "unknown_profile", 1]);
@@ -165,7 +161,6 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(await refused("codex-app-server", "remove", "spare")).toEqual([2, "invalid_arguments", 0]);
     expect(await ok("codex-app-server", "remove", "spare", "--yes")).toBe("Removed spare from Codex (App Server).");
     expect(existsSync(dir("spare"))).toBe(false);
-    // An unknown name is read once and never sent for removal.
     expect(await refused("codex-app-server", "remove", "spare", "--yes")).toEqual([4, "account_not_found", 1]);
     expectEveryRoute("/api/codex-app-server/");
   }, SPAWN_BUDGET_MS);
@@ -183,7 +178,7 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(await ok("grok-acp", "list")).toMatch(/^work +Team B +selected, signed in$/m);
     const quota = await ok("grok-acp", "quota");
     expect(quota).toContain("work (Team B): ok");
-    expect(quota).toContain("37% used (resets 2027-01-15T08:00:00.000Z)");
+    expect(quota).toContain("63% left (resets 2027-01-15T08:00:00.000Z)");
     expect(await json("grok-acp", "quota", "default")).toMatchObject({ profile: "default", label: "Mine", status: "ok" });
     expect(await refused("grok-acp", "quota", "nobody")).toEqual([4, "unknown_profile", 1]);
     expect(await ok("grok-acp", "use", "default")).toContain("Selected default");
@@ -224,7 +219,7 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     const signedIn = await json("grok-legacy-oauth", "status");
     expect(signedIn).toMatchObject({ loggedIn: true, accounts: [{ active: true, paused: false }] });
     const id = signedIn.accounts[0].id as string;
-    expect(await ok("grok-legacy-oauth", "quota", "--id", id)).toContain("quota: weekly 37% used (resets 2027-01-15T08:00:00.000Z)");
+    expect(await ok("grok-legacy-oauth", "quota", "--id", id)).toContain("quota: weekly 63% left (resets 2027-01-15T08:00:00.000Z)");
     writeFileSync(join(root, "monthly-only"), "");
     expect(await json("grok-legacy-oauth", "quota")).toMatchObject({ status: "ok", source: "billing_monthly" });
     expect(await json("grok-legacy-oauth", "quota", "--no-monthly-fallback")).toMatchObject({ status: "error", failureCode: "response_unusable" });
@@ -256,7 +251,7 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(added).toContain(`CLAUDE_CONFIG_DIR='${dir}' claude`);
     secret(join(dir, ".credentials.json"), { claudeAiOauth: { accessToken: "claude-secret", refreshToken: "claude-refresh", expiresAt: Date.now() + 3_600_000, subscriptionType: "max", scopes: ["user:inference"] } });
     writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount: { accountUuid: "uuid-1", emailAddress: "alice@example.test", organizationName: "alice@example.test's Organization" } }), { mode: 0o600 });
-    expect(await ok("claude-cli", "refresh-quota", "account-2")).toMatch(/^account-2 +ok .*5h 25% used .*weekly 60% used/m);
+    expect(await ok("claude-cli", "refresh-quota", "account-2")).toMatch(/^account-2 +ok .*5h 75% left .*weekly 40% left/m);
     // The address is masked wherever the proxy repeats it, so also in JSON.
     const refreshed = await json("claude-cli", "refresh-quota", "account-2");
     expect(refreshed.probed[0].identity).toMatchObject({ email: "a***e@example.test", organizationName: "a***e@example.test's Organization" });
@@ -270,7 +265,7 @@ echo '{"config":{"creditUsagePercent":37,"currentPeriod":{"type":"USAGE_PERIOD_T
     expect(await ok("claude-cli", "label", "account-2", "Work")).toBe("Labeled account-2: Work");
     expect(await refused("claude-cli", "label", "nobody", "Work")).toEqual([4, "account_not_found", 1]);
     expect(await ok("claude-cli", "use", "account-2")).toBe("Selected account-2 for Claude Code (SDK).");
-    expect(await ok("claude-cli", "list")).toMatch(/^account-2 +Work .*selected, ok .*5h 25% used/m);
+    expect(await ok("claude-cli", "list")).toMatch(/^account-2 +Work .*selected, ok .*5h 75% left/m);
     expect(await json("claude-cli")).toEqual((await direct("GET", "/api/claude-cli/accounts")).body);
 
     expect(await ok("claude-cli", "settings")).toBe("strategy: sticky-cache\ndelegation: open\nautomatic quota checks: on");

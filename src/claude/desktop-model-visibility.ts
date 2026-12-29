@@ -1,18 +1,3 @@
-/**
- * Claude Desktop model visibility (#7702): which rows the Desktop 3P `inferenceModels`
- * list carries, persisted as `claudeCode.desktopModelVisibility`.
- *
- * Deliberately separate from the Desktop profile (tier/family mapping and defaults) and
- * from provider-wide `disabledModels`: hiding a row here changes only what Claude Desktop
- * lists. The alias decode registry keeps every route, so a running Desktop session that
- * still sends a just-hidden alias keeps routing instead of failing mid-conversation.
- *
- * - unset: every available model is listed (the pre-#7702 behaviour).
- * - `exclude`: every model except `routes`; newly discovered models are listed.
- * - `include`: only `routes`; newly discovered models stay hidden until selected.
- *
- * Discovery-only mode emits no static list, so visibility does not apply there.
- */
 import type { OcxClaudeDesktopModelVisibility } from "../types";
 import {
   CLIENT_VISIBILITY_MODES,
@@ -49,7 +34,6 @@ export function parseDesktopModelVisibility(value: unknown): DesktopModelVisibil
   );
 }
 
-/** Whether Desktop lists this route under the given visibility (unset lists everything). */
 export function desktopRouteVisible(visibility: DesktopModelVisibility | undefined, route: string): boolean {
   return clientRouteVisible(visibility, route);
 }
@@ -112,11 +96,6 @@ export interface AppliedDesktopModel {
   label: string;
 }
 
-/**
- * The `inferenceModels` rows of the profile Desktop has selected, for the dashboard's
- * applied count and added/removed preview. `null` when there is no static list to read
- * (no profile, discovery-only, or unreadable): unknown, not empty. Names and labels only.
- */
 export function readAppliedDesktopModels(selectedProfilePath: string | null): AppliedDesktopModel[] | null {
   if (!selectedProfilePath) return null;
   try {

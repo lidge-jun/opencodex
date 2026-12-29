@@ -103,7 +103,6 @@ test("client compatibility and multi-candidate probes handle persistent evidence
     supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [{ slug: "gpt-6.2-sol" }] }, "0.177.1"),
   }).kind).toBe("unverified");
 
-  // Nonempty observed ladder accepts persistent on 0.177.0+ and rejects it on older/unknown versions.
   expect(assessClientCatalogCompatibility(astraCatalog, {
     supportedEfforts: () => supportedCodexReasoningEffortsFromObservedCatalog({ models: [other] }, "0.177.1"),
   }).kind).toBe("compatible");

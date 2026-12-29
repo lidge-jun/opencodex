@@ -1,7 +1,3 @@
-/**
- * The wait of a refused service start (#9230), see start-refusal-backoff.ts for why it exists. Plain ESM without
- * Bun APIs: the Node launcher refuses a start itself while a state restore is unfinished, and a service can run it.
- */
 import { randomBytes } from "node:crypto";
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

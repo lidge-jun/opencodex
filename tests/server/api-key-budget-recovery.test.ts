@@ -53,7 +53,6 @@ function row(overrides: Partial<PersistedUsageEntry> = {}): PersistedUsageEntry 
   } as PersistedUsageEntry;
 }
 
-/** Record one row while every budget write fails; it never reaches the ledger. */
 function recordWhileWritesFail(): void {
   const add = spyOn(ApiKeyBudgetStore.prototype, "add").mockImplementation(() => {
     throw new Error("SQLITE_BUSY: database is locked");
@@ -266,7 +265,6 @@ describe("API key budget recovery", () => {
     recordApiKeyUsage(row({ provider: "z", model: "old-b" }));
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // The first migration publishes, then neither its aliases nor the held fallback can be written.
       recordApiKeyBudgetMigrationIntent(start, first);
       saveConfig(first);
       symlinkSync(join(testHome, "missing", "unwritten.json"), unwrittenFile());
@@ -307,7 +305,6 @@ describe("API key budget recovery", () => {
     recordApiKeyUsage(row({ provider: "old-p", model: "old-m" }));
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      // The first migration moves the budget's provider, then neither its aliases nor the fallback land.
       recordApiKeyBudgetMigrationIntent(start, first);
       saveConfig(first);
       symlinkSync(join(testHome, "missing", "unwritten.json"), unwrittenFile());
@@ -332,7 +329,6 @@ describe("API key budget recovery", () => {
     expect(apiKeyBudgetStatuses(published.apiKeys![0]!)[0]?.used).toBe(1);
     const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
     try {
-      // The second change's alias exists only when its config was published.
       expect(store.aliases("key-one").some(alias => alias.to.model === "new-m")).toBe(publishSecond);
     } finally {
       store.close();

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, createElement, StrictMode, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -45,9 +45,7 @@ function request(method: string, url: string) {
 }
 type Request = ReturnType<typeof request>;
 
-const globalKeys = ["window", "document", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "fetch", "setTimeout"] as const;
-let descriptors: Map<string, PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root | null;
 let hook: Hook;
@@ -59,10 +57,8 @@ let tasks: Promise<void>[];
 let sleepers: Array<() => void>;
 
 beforeEach(() => {
-  descriptors = new Map(globalKeys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host);
+  dom = installDom({ saveGlobals: ["fetch", "setTimeout"], createHost: true });
+  host = dom.host;
   root = null;
   completed = 0;
   setups = 0;
@@ -71,48 +67,40 @@ beforeEach(() => {
   tasks = [];
   sleepers = [];
   const realSetTimeout = globalThis.setTimeout;
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win },
-    document: { configurable: true, value: win.document },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: {
-      configurable: true,
-      value: (input: RequestInfo | URL, init?: RequestInit) => {
-        const pending = request(init?.method ?? "GET", String(input));
-        requests.push(pending);
-        return pending.response.promise;
-      },
-    },
-    setTimeout: {
-      configurable: true,
-      value: ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-        if (delay === 2_000) {
-          sleepers.push(() => callback(...args));
-          return 0;
-        }
-        return realSetTimeout(callback, delay, ...args);
-      }) as typeof setTimeout,
-    },
-  });
+  dom.setFetch(((input: RequestInfo | URL, init?: RequestInit) => {
+          const pending = request(init?.method ?? "GET", String(input));
+          requests.push(pending);
+          return pending.response.promise;
+        }) as typeof fetch);
+  dom.setGlobal("setTimeout", ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+          if (delay === 2_000) {
+            sleepers.push(() => callback(...args));
+            return 0;
+          }
+          return realSetTimeout(callback, delay, ...args);
+        }) as typeof setTimeout);
 });
 
 afterEach(async () => {
-  await act(async () => {
-    root?.unmount();
+  try {
+    await act(async () => {
+      root?.unmount();
+    });
+  } finally {
     root = null;
-    for (const pending of requests) pending.drain();
-    for (const wake of sleepers.splice(0)) wake();
-  });
-  await act(async () => {
-    for (const wake of sleepers.splice(0)) wake();
-    await Promise.allSettled(tasks);
-  });
-  host.remove();
-  for (const [key, descriptor] of descriptors) {
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+    try {
+      await act(async () => {
+        for (const pending of requests) pending.drain();
+        for (const wake of sleepers.splice(0)) wake();
+      });
+      await act(async () => {
+        for (const wake of sleepers.splice(0)) wake();
+        await Promise.allSettled(tasks);
+      });
+      host.remove();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

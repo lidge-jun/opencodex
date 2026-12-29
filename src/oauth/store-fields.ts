@@ -1,5 +1,6 @@
 import { extensions, isFields, type Fields, type OwnedFields } from "../local-credentials/store-document";
 import type { AuthStore } from "./store";
+import { withUsedTokenPause } from "./used-token-pause";
 import type { OAuthCredentials, ProviderAccount, ProviderAccountSet } from "./types";
 
 // Normalizers own these keys, including deliberate omissions (invalid origins,
@@ -15,7 +16,7 @@ const accountFields = {
   id: true, credential: true, loginId: true, credentialRevision: true, loginOrigin: true, alias: true,
   needsReauth: true, refreshAttentionGeneration: true, paused: true, pauseDetails: true, pauseEvidence: true,
   pauseRevision: true, autoSwitchThresholdOverride: true, priority: true, needsReauthReason: true,
-  needsReauthCause: true, addedAt: true,
+  needsReauthCause: true, addedAt: true, usedTokenPause: true,
 } satisfies OwnedFields<ProviderAccount>;
 const setFields = {
   activeAccountId: true, selectionRevision: true, priorityRevision: true, manualSelectionRevision: true, accounts: true,
@@ -48,7 +49,6 @@ function tokenExtensions(value: unknown, credential: OAuthCredentials): TokenExt
       if (Object.keys(nested).length) fields[key] = nested;
     }
   }
-  // The session normalizer has verified the account and every unique model ID.
   const session = credential.m365;
   if (session?.roster && isFields(value) && isFields(value.m365) && Array.isArray(value.m365.roster)) {
     const raw = value.m365.roster;
@@ -124,7 +124,7 @@ function renderBundle(bundle: Bundle, set?: ProviderAccountSet): Fields | undefi
     if (account.credentialRevision && prior?.proof?.id === account.credentialRevision.id) {
       row.credentialRevision = { ...prior.proof.fields, ...account.credentialRevision };
     }
-    accounts.push(row);
+    accounts.push(withUsedTokenPause(row as unknown as ProviderAccount));
   }
   appendOpaqueBefore(Infinity);
   if (!set && !accounts.length && !Object.keys(bundle.extra).length) return undefined;
@@ -253,7 +253,7 @@ export class OAuthStoreFields {
       if (this.hasOpaqueProvider(provider) && (!bundle || source !== provider)) {
         throw new Error("Unrecognized OAuth provider already occupies this slot");
       }
-      disk[provider] = bundle ? renderBundle(bundle, set) : set;
+      disk[provider] = bundle ? renderBundle(bundle, set) : { ...set, accounts: set.accounts.map(withUsedTokenPause) };
     }
     return disk;
   }

@@ -1,4 +1,5 @@
 /** Kimi Code OAuth flow (device authorization grant). Ported from jawcode oauth/kimi.ts. */
+import { OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import { join } from "node:path";
@@ -213,10 +214,6 @@ async function pollForToken(deviceCode: string, intervalMs: number, expiresInMs:
 
 export async function loginKimi(ctrl: OAuthController): Promise<OAuthCredentials> {
   const device = await requestDeviceAuthorization();
-  // `deviceCode` carries the human-typed user code, matching the other device
-  // providers. It is also what tells the management login route this is a device
-  // flow, so a provider-supplied verification URI is no longer handed to a local
-  // browser spawn — the URL stays visible and copyable in every login surface.
   ctrl.onAuth?.({
     url: device.verificationUriComplete,
     instructions: `Enter code: ${device.userCode}`,
@@ -231,10 +228,10 @@ export async function loginKimi(ctrl: OAuthController): Promise<OAuthCredentials
  */
 export async function refreshKimiToken(
   refreshToken: string,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   const timeout = AbortSignal.timeout(options.timeoutMs ?? KIMI_REFRESH_TIMEOUT_MS);
-  const response = await fetch(`${resolveOAuthHost()}/api/oauth/token`, {
+  const response = await sendTokenRequest(`${resolveOAuthHost()}/api/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", ...getKimiCommonHeaders() },
     body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: CLIENT_ID }),
@@ -242,7 +239,9 @@ export async function refreshKimiToken(
   });
   if (!response.ok) {
     const payload = (await response.json().catch(() => undefined)) as TokenResponse | undefined;
-    throw new Error(`Kimi token refresh failed: ${response.status}${payload?.error_description ? `: ${payload.error_description}` : ""}`);
+    throw new OAuthTokenEndpointError(response.status, payload?.error, `Kimi token refresh failed: ${response.status}${payload?.error_description ? `: ${payload.error_description}` : ""}`);
   }
-  return parseTokenPayload((await response.json()) as TokenResponse, refreshToken);
+  const answer = (await response.json()) as TokenResponse;
+  await reportRotatedToken(answer?.refresh_token, refreshToken, options.onRotated);
+  return parseTokenPayload(answer, refreshToken);
 }

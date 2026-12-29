@@ -341,7 +341,6 @@ test("row keys survive a failed reopen, so a later delete still reaches its row 
   lease = acquireSpendLedgerOwner(); const adopted = key();
   expect(adoptStoredThreadRows(adopted, Date.now())).toHaveLength(1);
   lease.release();
-  // One reacquisition cannot open the database (a directory sits at its path).
   renameSync(path(), `${path()}.aside`); mkdirSync(path());
   lease = acquireSpendLedgerOwner(); lease.release();
   removeTreeWithRetry(path()); renameSync(`${path()}.aside`, path());
