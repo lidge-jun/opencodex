@@ -1076,19 +1076,19 @@ test("spend-ledger ceiling stops account-rejection traversal before C when only 
   } finally { tightTracker.settle(undefined); }
 });
 
-test("the traversal deadline stops a later send", async () => {
+test.each(["a", "b"])("the traversal deadline stops a later send", async slow => {
   const originalNow = Date.now;
   const clock = spyOn(Date, "now").mockImplementation(() => originalNow());
   const harness = installHarness({ responseForSend(auth) {
-    if (auth === "Bearer access-a") return modelDenial();
-    if (auth === "Bearer access-b") {
+    if (auth === `Bearer access-${slow}`) {
       clock.mockImplementation(() => originalNow() + 31_000);
       return quotaDenial();
     }
+    if (auth === "Bearer access-a") return modelDenial();
   } });
   try {
     expect((await call()).status).toBe(429);
-    expect(harness.sends).toEqual(["Bearer access-a", "Bearer access-b"]);
+    expect(harness.sends).toEqual(slow === "a" ? ["Bearer access-a"] : ["Bearer access-a", "Bearer access-b"]);
   } finally { clock.mockRestore(); }
 });
 
