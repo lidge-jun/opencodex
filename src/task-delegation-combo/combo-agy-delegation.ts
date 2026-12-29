@@ -15,7 +15,7 @@ import { getCombo, resolveComboId, type NormalizedComboConfig, type NormalizedCo
 import { JEV_PROVIDER_ID, jevDecisionBackendFor, type JevCandidate, type JevDecision } from "../combos/jev";
 import { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "../combos/jev-dispatch";
 import { jevQuotaSignalForTarget } from "../combos/jev-quota";
-import { comboDestinationQuotaExhausted, resolvedComboDestination, routeConcreteModel, type RouteResult } from "../router";
+import { comboDestinationQuotaExhausted, resolvedComboDestination, routeComboTargetModel, routeConcreteModel, type RouteResult } from "../router";
 import {
   isExecutionMode,
   isExecutionModeAllowed,
@@ -99,31 +99,31 @@ function mapUsageToResponsesJson(usage: OcxUsage | undefined): Record<string, un
 /** True when a configured `decisionModel` resolves to a destination whose quota is exhausted. */
 export function isDecisionModelQuotaExhausted(
   config: OcxConfig,
-  decisionModel: string,
+  decisionModel: string | Pick<NormalizedComboTarget, "provider" | "model">,
   now = Date.now(),
   deps: {
     isDestinationQuotaExhausted?: (cfg: OcxConfig, target: { provider: string; model: string }, ts: number) => boolean;
     readQuotaSignal?: (cfg: OcxConfig, provider: string, model: string, ts: number, fixedCodexAccountId?: string) => { tier: string; usedPercent?: number };
   } = {},
 ): boolean {
-  const trimmed = decisionModel.trim();
-  if (!trimmed) return false;
+  const trimmed = typeof decisionModel === "string" ? decisionModel.trim() : "";
+  if (typeof decisionModel === "string" && !trimmed) return false;
   const checkExhausted = deps.isDestinationQuotaExhausted ?? comboDestinationQuotaExhausted;
   const readSignal = deps.readQuotaSignal
     ?? ((cfg, prov, model, ts, fixedCodexAccountId) => jevQuotaSignalForTarget(cfg, prov, model, ts, undefined, fixedCodexAccountId));
   try {
-    const comboId = resolveComboId(config, trimmed);
+    const comboId = trimmed && resolveComboId(config, trimmed);
     const combo = comboId ? getCombo(config, comboId) : undefined;
-    const routes = combo?.targets.length
-      ? combo.targets.map(target => routeConcreteModel(config, `${target.provider}/${target.model}`))
-      : [routeConcreteModel(config, trimmed)];
-    for (const route of routes) {
-      if (checkExhausted(config, { provider: route.providerName, model: route.modelId }, now)) return true;
-      const signal = readSignal(config, route.providerName, route.modelId, now, route.codexAccountId);
-      if (signal.tier === "nearly_exhausted") return true;
-      if (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT) return true;
+    if (combo?.targets.length) {
+      return combo.targets.every(target => isDecisionModelQuotaExhausted(config, target, now, deps));
     }
-    return false;
+    const route = typeof decisionModel === "string"
+      ? routeConcreteModel(config, trimmed)
+      : routeComboTargetModel(config, decisionModel);
+    if (checkExhausted(config, { provider: route.providerName, model: route.modelId }, now)) return true;
+    const signal = readSignal(config, route.providerName, route.modelId, now, route.codexAccountId);
+    return signal.tier === "nearly_exhausted"
+      || (typeof signal.usedPercent === "number" && signal.usedPercent >= DECISION_QUOTA_EXHAUSTED_PERCENT);
   } catch {
     return false;
   }
@@ -651,7 +651,7 @@ export async function executeComboAgyDelegation(
   const selectedModel = params.targetRoute.modelId;
   const bodyEffort = asRecord(asRecord(params.body)?.reasoning)?.effort;
   const normalizedEffort = typeof bodyEffort === "string" && isDeclaredReasoningEffort(bodyEffort)
-    ? bodyEffort as OcxComboDefaultEffort
+    ? bodyEffort === "none" ? undefined : bodyEffort as OcxComboDefaultEffort
     : params.effort;
   const reasoningEffort = isAgyOrchestratorModel(selectedModel)
     ? undefined

@@ -129,7 +129,7 @@ afterEach(() => {
 
 describe("AGY session pool per-prompt admission", () => {
   test("does not exceed maxSessions when a retained turn is still completing", async () => {
-    const root = createTestRoot("ocx-agy-retention-cap-");
+    const root = realpathSync(createTestRoot("ocx-agy-retention-cap-"));
     const workspaces = [join(root, "a"), join(root, "b")]; const configDir = join(root, "config");
     for (const workspace of workspaces) mkdirSync(workspace);
     mkdirSync(configDir);
@@ -505,6 +505,37 @@ describe("AGY session pool per-prompt admission", () => {
     }
   });
 
+  test("accepts the model ACP selected when a follow-up supplies it explicitly", async () => {
+    const root = createTestRoot("ocx-agy-default-model-followup-");
+    const workspace = join(root, "workspace"); const configDir = join(root, "config");
+    mkdirSync(workspace); mkdirSync(configDir);
+    const child = new FakeAgyChild(); let buffer = ""; let prompts = 0;
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", (chunk: string) => {
+      buffer += chunk; let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const frame = JSON.parse(buffer.slice(0, nl)) as { id: unknown; method?: string }; buffer = buffer.slice(nl + 1);
+        if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "default-model-session", configOptions: [{ id: "model", category: "model", type: "select", currentValue: "gemini-2.5-pro", options: [{ value: "gemini-2.5-pro", name: "Gemini 2.5 Pro" }] }] } });
+        else if (frame.method === "session/prompt") { prompts++; child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } }); }
+      }
+    });
+    const pool = createAgyDelegationSessionPool();
+    const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
+    const deps = {
+      resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
+      createTempWorkspace: async (): Promise<TurnWorkspace> => { const dir = join(root, "turn"); mkdirSync(dir); return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) }; },
+      spawn: (() => child as unknown as AgyAcpChild) as AgyAcpSpawn, reap: async () => child.finishExit(), runGit: async () => null,
+    };
+    try {
+      const first = await pool.runTurn({ task: "Use ACP default", workspace }, options, deps);
+      const followup = await pool.runTurn({ task: "Continue", workspace, sessionId: first.sessionId, model: "gemini-2.5-pro" }, options, deps);
+      expect(first.status).toBe("completed");
+      expect(followup.status).toBe("completed");
+      expect(prompts).toBe(2);
+    } finally { await pool.closeAll(); }
+  });
+
   test("retains a successful follow-up execution mode when the next request omits it", async () => {
     const root = createTestRoot("ocx-agy-retained-mode-");
     const workspace = join(root, "workspace"); const configDir = join(root, "config");
@@ -841,6 +872,52 @@ describe("AGY session pool per-prompt admission", () => {
       expect(pool.hasSession("shutdown-session")).toBe(false);
     } finally {
       finishReap();
+      resetOptionalShutdownHooksForTests();
+    }
+  });
+
+  test("shutdown refuses a task waiting for idle-child reclaim", async () => {
+    resetOptionalShutdownHooksForTests();
+    const root = createTestRoot("ocx-agy-shutdown-idle-reclaim-");
+    const workspace = join(root, "workspace"); const configDir = join(root, "config");
+    mkdirSync(workspace); mkdirSync(configDir);
+    const child = new FakeAgyChild(); let buffer = ""; let prompts = 0; let spawns = 0;
+    child.stdin.setEncoding("utf8");
+    child.stdin.on("data", (chunk: string) => {
+      buffer += chunk; let nl: number;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const frame = JSON.parse(buffer.slice(0, nl)) as { id: unknown; method?: string }; buffer = buffer.slice(nl + 1);
+        if (frame.method === "initialize") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+        else if (frame.method === "session/new") child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { sessionId: "shutdown-idle-session", configOptions: [] } });
+        else if (frame.method === "session/prompt") { prompts++; child.emitFrame({ jsonrpc: "2.0", id: frame.id, result: { stopReason: "end_turn" } }); }
+      }
+    });
+    let beginReap!: () => void; const reapStarted = new Promise<void>(resolve => { beginReap = resolve; });
+    let finishReap!: () => void; const reapGate = new Promise<void>(resolve => { finishReap = resolve; });
+    const pool = createAgyDelegationSessionPool();
+    const options = { config: resolveAgyDelegationConfig({ enabled: true, allowedWorkspaces: [workspace] }), configDir };
+    const deps = {
+      resolveBinary: () => process.execPath, probeVersion: async () => ({ ok: true as const, version: "1.6.4" }),
+      createTempWorkspace: async (): Promise<TurnWorkspace> => { const dir = join(root, `turn-${spawns}`); mkdirSync(dir); return { dir, tmp: dir, remove: async () => rmSync(dir, { recursive: true, force: true }) }; },
+      spawn: (() => { spawns++; return child as unknown as AgyAcpChild; }) as AgyAcpSpawn,
+      reap: async () => { beginReap(); await reapGate; child.finishExit(); }, runGit: async () => null,
+    };
+    try {
+      const first = await pool.runTurn({ task: "Retain session", workspace }, options, deps);
+      const waiting = pool.runTurn({ task: "Wait on reclaim", workspace }, options, deps);
+      await reapStarted;
+      const shutdown = runOptionalShutdownHooks();
+      finishReap();
+      expect(await shutdown).toBe(true);
+      const refused = await waiting;
+      expect(refused.diagnostics.code).toBe("agy_pool_shutting_down");
+      expect(first.status).toBe("completed");
+      expect(spawns).toBe(1);
+      expect(prompts).toBe(1);
+      expect(pool.size()).toBe(0);
+    } finally {
+      finishReap();
+      await pool.closeAll();
       resetOptionalShutdownHooksForTests();
     }
   });

@@ -26,8 +26,8 @@ import {
   extractRequestedWorkspaceCwd, hasUnsupportedAgyInputImage,
 } from "../../src/task-delegation-combo/combo-agy-handoff";
 import {
-  forgetComboAgyLane, isLaneSwitchedToAgy, lookupComboAgyLane, rememberComboAgyLane,
-  resetComboAgySessionRegistryForTests, setComboAgySessionPoolForTests,
+  claimComboAgyLane, forgetComboAgyLane, isLaneSwitchedToAgy, lookupComboAgyLane, rememberComboAgyLane,
+  resetComboAgySessionRegistryForTests, retireComboAgyLane, setComboAgySessionPoolForTests,
 } from "../../src/task-delegation-combo/combo-agy-session-registry";
 import type { AgyDelegationSessionPool, AgySessionTurnRequest } from "../../src/task-delegation-combo/agy-session-pool";
 import type { AgyDelegationTaskResult } from "../../src/agy-delegation/types";
@@ -516,6 +516,15 @@ describe("AGY tool handoff confirmation", () => {
       call, { ...result, output: "old output" }, shell, { type: "shell_call_output", call_id: "sh", output },
     ] });
     expect(boundary(body([ok]))).toEqual(confirmed);
+    for (const field of ["text", "output", "content", "message"]) {
+      expect(boundary(body([{ stdout: "release_id=R42", [field]: "execution status unknown" }]))).toMatchObject(blocked);
+    }
+    const summary = (part: object) => buildStructuredAgyHandoffPrompt(body([{ ...ok, ...part }]), "post_tool_boundary").parts?.confirmedToolResults;
+    const stdout = "a".repeat(400), stderr = "b".repeat(400), mirrored = "a".repeat(650);
+    expect(summary({ stdout: mirrored, output: mirrored })).toContain(mirrored);
+    expect(summary({ stdout, stderr, text: stdout + "\n" + stderr })).toContain(stdout + "\n" + stderr);
+    expect(summary({ stdout: "processed", stderr: "processed" })).toContain("processed\nprocessed");
+    expect(summary({ stdout: "", stderr: "release_id=R42" })).toContain("release_id=R42");
     expect(boundary(body([{ ...ok, stdout: '{"success":false,"timed_out":true}' }]))).toMatchObject(blocked);
     expect(buildStructuredAgyHandoffPrompt(body([ok]), "post_tool_boundary").parts?.confirmedToolResults).toContain("write_file: ({}) old output");
     const tail = body([ok]).input.slice(2);
@@ -895,7 +904,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
     const { pool, calls } = makeFakePool();
     setComboAgySessionPoolForTests(pool);
 
-    for (const [mode, expected] of [["fallback", "low"], ["force", "high"], [undefined, "high"]] as const) {
+    for (const [mode, expected] of [["fallback", "low"], ["force", "high"], [undefined, "high"], ["none", undefined]] as const) {
       const cfg = makeConfig(ws, {
         providers: {
           ...makeConfig(ws).providers,
@@ -907,8 +916,8 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
         combos: {
           mix: {
             strategy: "failover",
-            defaultEffort: mode ? "high" : undefined,
-            defaultEffortMode: mode,
+            defaultEffort: mode === "fallback" || mode === "force" ? "high" : undefined,
+            defaultEffortMode: mode === "fallback" || mode === "force" ? mode : undefined,
             targets: [{ provider: "antigravity-acp", model: "gemini-3.8-flash" }],
           },
         },
@@ -918,7 +927,7 @@ describe("Phase 2: AGY inside standard Responses Combos", () => {
           method: "POST",
           headers: { "content-type": "application/json", "session-id": `lane-effort-${mode}` },
         }),
-        { model: "combo/mix", metadata: { cwd: ws }, reasoning: { effort: mode ? "low" : "high" },
+        { model: "combo/mix", metadata: { cwd: ws }, reasoning: { effort: mode === "none" ? "none" : mode ? "low" : "high" },
           input: [{ role: "user", content: `Check ${mode} effort` }] },
         "mix",
         cfg,
@@ -1629,6 +1638,17 @@ describe("new task admission with a retained ACP binding", () => {
     );
     return { ws, old, send, current, calls, reclaimed, pool };
   }
+
+  test.each([0, 31])("a refused follow-up completes deferred native retirement after %d minutes", minutes => {
+    const { pool } = makeFakePool(), reclaimed: string[] = [];
+    pool.reclaimIdle = async id => { reclaimed.push(id); return true; }; setComboAgySessionPoolForTests(pool);
+    const prior = { lane: "lane-deferred-retirement", comboId: "mix", provider: "antigravity-acp", model: "gemini-3.8-flash",
+      delegationSessionId: "old", workspacePath: "C:/repo", ownerPrincipal: "owner", executionMode: "default" as const };
+    rememberComboAgyLane(prior); const bound = lookupComboAgyLane(prior.lane, prior.comboId, prior.ownerPrincipal)!;
+    const nativePrior = { ...bound }, release = claimComboAgyLane(prior.lane, prior.comboId, prior.ownerPrincipal, bound)!;
+    retireComboAgyLane(nativePrior); expect(lookupComboAgyLane(prior.lane, prior.comboId, prior.ownerPrincipal)).toBe(bound); expect(reclaimed).toEqual([]);
+    bound.updatedAt -= minutes * 60_000; release(false); expect(lookupComboAgyLane(prior.lane, prior.comboId, prior.ownerPrincipal)).toBeUndefined(); expect(reclaimed).toEqual(["old"]);
+  });
 
   test("image-only input is refused before ACP dispatch but preserved on GPT", async () => {
     const content = [{ type: "input_image", image_url: "data:image/png;base64,AA==" }];

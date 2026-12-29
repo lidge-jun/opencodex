@@ -22,6 +22,7 @@ import { resolveComboId } from "../../combos/identifiers";
 import { comboDestinationQuotaExhausted, resolvedComboDestination, routeCompactionModel, routeConcreteModel, type RouteResult } from "../../router";
 import { markProxyError } from "../../lib/client-error-body";
 import { carryReplayRefusal, isReplayRefusalResponse, markResponseNonReplayable, trackDeferredReplayRefusal } from "../../lib/upstream-retry";
+import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { createTranslatorBudget } from "../../lib/translator-budget";
 import { payloadRewriteAsBlockRewrite, relaySseWithBlockRewrite } from "../sse-payload-rewrite";
 import { isEagerRelaySseResponse, isNativePassthroughSseResponse, markEagerRelaySseResponse, markNativePassthroughSseResponse } from "../relay";
@@ -142,6 +143,16 @@ function resolveExactBareModelRoute(config: OcxConfig, selector: string): RouteR
   return undefined;
 }
 
+function selectorResolvesToAgy(config: OcxConfig, selector: string): boolean {
+  if (!selector || resolveCompactionComboId(config, selector)) return selectorTargetsAgy(config, selector);
+  try {
+    const route = routeCompactionModel(config, selector);
+    return isAgyProviderTarget(config, route.providerName) || route.provider.adapter === "agy-acp";
+  } catch {
+    return selectorTargetsAgy(config, selector);
+  }
+}
+
 export interface CompactionComboAnalysis {
   exists: boolean;
   gptTargets: OcxComboTarget[];
@@ -167,9 +178,10 @@ export function analyzeCompactionCombo(
   const nonGptTargets: OcxComboTarget[] = [];
   for (const target of combo.targets) {
     if (!target || typeof target.provider !== "string" || typeof target.model !== "string") continue;
-    if (isAgyProviderTarget(config, resolvedComboDestination(config, target).provider)) {
+    const destination = resolvedComboDestination(config, target);
+    if (isAgyProviderTarget(config, destination.provider)) {
       agyTargets.push(target);
-    } else if (isGptFamilyModelId(target.model)) {
+    } else if (isGptFamilyModelId(destination.model)) {
       gptTargets.push(target);
     } else {
       nonGptTargets.push(target);
@@ -401,9 +413,9 @@ export function resolveCompactionRoutingPlan(
   const effectiveSelector = sourceCombo ? `combo/${sourceCombo}` : baseSource;
   const agyInvolved = trigger === "auto"
     && (
-      selectorTargetsAgy(config, effectiveSelector)
+      selectorResolvesToAgy(config, effectiveSelector)
       || isLaneSwitchedToAgy(lane, options.ownerPrincipal, options.now)
-      || (overrideMatches && selectorTargetsAgy(config, configuredModel))
+      || (overrideMatches && selectorResolvesToAgy(config, configuredModel))
     );
 
   // AGY-targeted automatic compaction is locked strictly to `openai/gpt-6-luna`.
@@ -505,25 +517,29 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
     if (!contentType.includes("text/event-stream")) {
       if (!contentType.includes("json") || !response.body) return response;
       const message = `Automatic compaction via ${AUTO_COMPACTION_GPT6_LUNA_MODEL} failed and will not fall back to another model or Antigravity. Run /compact manually to compact this conversation.`;
-      const reader = response.body.getReader();
+      const abort = new AbortController();
       let wrapped: Response | undefined;
       const body = new ReadableStream<Uint8Array>({
         async pull(controller) {
-          const chunks: Uint8Array[] = [];
-          let size = 0;
+          const budget = createTranslatorBudget();
           try {
-            for (;;) {
-              const { done, value } = await reader.read();
-              if (done) break;
-              chunks.push(value);
-              size += value.byteLength;
+            const { bytes: original, oversized } = await readBoundedResponseBytes(response, {
+              maxBytes: budget.availableTurnBytes(),
+              signal: abort.signal,
+            });
+            if (oversized) {
+              if (wrapped) {
+                markProxyError(wrapped);
+                markResponseNonReplayable(wrapped);
+              }
+              controller.enqueue(new TextEncoder().encode(JSON.stringify({
+                status: "failed",
+                error: { type: "service_unavailable_error", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE, message },
+              })));
+              controller.close();
+              return;
             }
-            const original = new Uint8Array(size);
-            let offset = 0;
-            for (const chunk of chunks) {
-              original.set(chunk, offset);
-              offset += chunk.byteLength;
-            }
+            budget.chargeRetained(original.byteLength, { kind: "retained_collectors" });
             let output = original;
             try {
               const payload = JSON.parse(new TextDecoder().decode(original));
@@ -533,14 +549,16 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
                   code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
                   message,
                 };
-                let failed = payload.status === "failed" || (payload.error !== undefined && payload.error !== null);
+                let failed = payload.status === "failed" || payload.status === "incomplete"
+                  || (payload.error !== undefined && payload.error !== null);
                 if (failed) {
                   payload.error = failure;
                   payload.last_error = failure;
                 }
                 if (payload.response && typeof payload.response === "object") {
                   const nested = payload.response;
-                  if (nested.status === "failed" || (nested.error !== undefined && nested.error !== null)) {
+                  if (nested.status === "failed" || nested.status === "incomplete"
+                    || (nested.error !== undefined && nested.error !== null)) {
                     failed = true;
                     nested.error = failure;
                     nested.last_error = failure;
@@ -561,10 +579,13 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
             controller.close();
           } catch (error) {
             controller.error(error);
+          } finally {
+            budget.dispose();
           }
         },
         cancel(reason) {
-          return reader.cancel(reason);
+          abort.abort(reason);
+          if (!response.bodyUsed) return response.body?.cancel(reason);
         },
       });
       const headers = new Headers(response.headers);
@@ -585,7 +606,8 @@ export function wrapAutoCompactionGpt6LunaErrorResponse(
       if (payload?.type === "error") {
         payload.code = AUTO_COMPACTION_MANUAL_REQUIRED_CODE;
         payload.message = message;
-      } else if (payload?.type === "response.failed" && payload.response && typeof payload.response === "object") {
+      } else if ((payload?.type === "response.failed" || payload?.type === "response.incomplete")
+        && payload.response && typeof payload.response === "object") {
         payload.response.error = { ...payload.response.error, type: "service_unavailable_error", code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE, message };
       } else return data;
       if (wrapped) {

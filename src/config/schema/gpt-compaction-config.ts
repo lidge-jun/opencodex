@@ -5,6 +5,8 @@
  */
 import { isAgyAcpProvider } from "./agy-acp-references";
 import { effectiveModelAliases, effectiveProviderAlias } from "../../providers/default-aliases";
+import { resolveProviderSelectorName } from "../../providers/provider-selector";
+import type { OcxProviderConfig } from "../../types";
 import { resolveComboId } from "../../combos/identifiers";
 
 const GPT_FAMILY_PATTERN = /^(?:gpt-|o1(?:$|[-.])|o3(?:$|[-.])|o4(?:$|[-.])|chatgpt-)/i;
@@ -39,18 +41,26 @@ function isAgyProvider(providers: Record<string, unknown>, providerName: string)
 
 function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers: Record<string, unknown>, target: Record<string, unknown>): string | undefined {
   const targetProvider = target.provider;
-  const selector = typeof targetProvider === "string" ? targetProvider.trim().toLowerCase() : "";
-  const providerEntry = Object.entries(providers).find(([name, row]) => name.toLowerCase() === selector
-    || (isRecord(row) && typeof row.alias === "string" && row.alias.trim().toLowerCase() === selector));
-  const resolvedProviderName = providerEntry?.[0];
-  const provider = providerEntry?.[1];
+  if (typeof targetProvider !== "string") return undefined;
+  let resolvedProviderName: string | undefined;
+  try {
+    resolvedProviderName = resolveProviderSelectorName(providers as Record<string, OcxProviderConfig>, targetProvider.trim());
+  } catch {
+    return undefined;
+  }
+  const provider = resolvedProviderName && providers[resolvedProviderName];
   if (!isRecord(provider) || typeof target.model !== "string") return undefined;
   const model = target.model.trim();
   const models = Array.isArray(provider.models) ? provider.models.filter((id): id is string => typeof id === "string") : [];
   const customModels = Array.isArray(rawConfig.customModels)
     ? rawConfig.customModels.flatMap(row => isRecord(row) && row.provider === resolvedProviderName && typeof row.modelId === "string" ? [row.modelId] : [])
     : [];
-  const known = [...new Set([...models, ...customModels, ...Object.keys(isRecord(provider.modelAliases) ? provider.modelAliases : {})])];
+  const known = [...new Set([
+    ...models,
+    ...(typeof provider.defaultModel === "string" ? [provider.defaultModel] : []),
+    ...customModels,
+    ...Object.keys(isRecord(provider.modelAliases) ? provider.modelAliases : {}),
+  ])];
   const aliases = effectiveModelAliases(
     { defaultModelAliases: rawConfig.defaultModelAliases === true },
     provider as never,
@@ -64,10 +74,12 @@ function resolvedComboTargetModel(rawConfig: Record<string, unknown>, providers:
 function hasExactBareProviderModel(rawConfig: Record<string, unknown>, selector: string): boolean {
   if (!selector || selector.includes("/")) return false;
   const providers = isRecord(rawConfig.providers) ? rawConfig.providers : {};
-  if (Object.values(providers).some(row => isRecord(row)
+  if (Object.values(providers).some(row => isRecord(row) && row.disabled !== true
     && (row.defaultModel === selector || (Array.isArray(row.models) && row.models.includes(selector))))) return true;
   return Array.isArray(rawConfig.customModels) && rawConfig.customModels.some(row =>
-    isRecord(row) && row.modelId === selector && typeof row.provider === "string" && Object.hasOwn(providers, row.provider));
+    isRecord(row) && row.modelId === selector && typeof row.provider === "string"
+      && Object.hasOwn(providers, row.provider)
+      && isRecord(providers[row.provider]) && (providers[row.provider] as Record<string, unknown>).disabled !== true);
 }
 
 /**

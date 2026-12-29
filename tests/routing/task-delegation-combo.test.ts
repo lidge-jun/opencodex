@@ -527,9 +527,9 @@ describe("task-delegation combo", () => {
         { config: makeConfig(ws), configDir },
         { sessionPool: pool, agyRunnerDeps },
       );
-      const [second, concurrent] = await Promise.all([resume(), resume()]);
-      expect(concurrent.diagnostics.code).toBe("session_busy");
-      expect(second.status).toBe("completed");
+      const results = await Promise.all([resume(), resume()]);
+      expect(results.filter(r => r.diagnostics.code === "session_busy")).toHaveLength(1);
+      const second = results.find(r => r.status === "completed")!;
       expect(second.sessionReused).toBe(true);
       expect(second.jevInvoked).toBe(false);
       expect(jevCalls).toBe(1);

@@ -14,6 +14,7 @@ import {
   isGptFamilyModelId,
   qualifyProviderModel,
   resolveCompactionComboId,
+  resolveCompactionRoutingPlan,
   resolveDefaultGptCompactionTarget,
 } from "../../src/server/responses/gpt-compaction-routing";
 import { applyCompactionRoutingOverride, compactionRerouteOverride } from "../../src/server/responses/compaction-routing";
@@ -22,7 +23,7 @@ import { routeComboTargetModel, routeCompactionModel } from "../../src/router";
 import { isEagerRelaySseResponse, isNativePassthroughSseResponse, markEagerRelaySseResponse, markNativePassthroughSseResponse } from "../../src/server/relay";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
 import { finalizeAccountLease, finalizeOwnedTranslatorBudget } from "../../src/server/responses/core-lifetime";
-import { createTranslatorBudget, translatorLiveBudgetCountForTests } from "../../src/lib/translator-budget";
+import { TRANSLATOR_MAX_TURN_BYTES, createTranslatorBudget, translatorLiveBudgetCountForTests } from "../../src/lib/translator-budget";
 import { wrapSessionInspectorResponse } from "../../src/session-inspector/request-log-hook";
 import { isNonReplayableResponse, isReplayRefusalResponse, retainReplayRefusal } from "../../src/lib/upstream-retry";
 import { agyAcpPreflightResponse } from "../../src/server/responses/agy-acp-preflight";
@@ -113,6 +114,12 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     expect(routeComboTargetModel(config, { provider: "openai", model: "summary" }).modelId).toBe("gpt-4.1");
     expect(gptCompactionRoutingConfigError(config)).toBeNull();
 
+    const registryAlias = { provider: "agy", model: "summary" };
+    config.providers["google-antigravity"] = { ...config.providers.openai! };
+    config.combos!["alias-compact"]!.targets = [registryAlias];
+    expect(routeComboTargetModel(config, registryAlias).modelId).toBe("gpt-4.1");
+    expect(gptCompactionRoutingConfigError(config)).toBeNull();
+
     const generatedAliasConfig = baseConfig({
       defaultModelAliases: true,
       compactionRouting: { model: "generated-compact", triggers: ["manual"] },
@@ -123,6 +130,7 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       combos: { "generated-compact": { targets: [{ provider: "openai", model: "sum-gpt-4.1" }] } },
     });
     expect(routeComboTargetModel(generatedAliasConfig, { provider: "openai", model: "sum-gpt-4.1" }).modelId).toBe("gpt-4.1");
+    expect(analyzeCompactionCombo(generatedAliasConfig, "generated-compact").isGptOnly).toBe(true);
     expect(gptCompactionRoutingConfigError(generatedAliasConfig)).toBeNull();
 
     const gptLookingAliasConfig = baseConfig({
@@ -135,6 +143,7 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       combos: { "gpt-looking-compact": { targets: [{ provider: "gateway", model: "chatgpt-gemini-2.5-pro" }] } },
     });
     expect(routeComboTargetModel(gptLookingAliasConfig, { provider: "gateway", model: "chatgpt-gemini-2.5-pro" }).modelId).toBe("gemini-2.5-pro");
+    expect(analyzeCompactionCombo(gptLookingAliasConfig, "gpt-looking-compact").isGptOnly).toBe(false);
     expect(gptCompactionRoutingConfigError(gptLookingAliasConfig)).toContain("only GPT-family targets");
 
     const catalogAliasConfig = baseConfig({
@@ -149,6 +158,58 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     expect(routeComboTargetModel(catalogAliasConfig, { provider: "openai", model: "sum-gpt-catalog" }).modelId).toBe("gpt-catalog");
     expect(gptCompactionRoutingConfigError(catalogAliasConfig)).toBeNull();
 
+    const defaultModelAliasConfig = baseConfig({
+      defaultModelAliases: true,
+      compactionRouting: { model: "default-compact", triggers: ["manual"] },
+      providers: {
+        ...baseConfig().providers,
+        openai: { ...baseConfig().providers.openai!, aliasTemplate: "sum-{modelBasename}", defaultModel: "gpt-4.1", models: [] },
+      },
+      combos: { "default-compact": { targets: [{ provider: "openai", model: "sum-gpt-4.1" }] } },
+    });
+    expect(routeComboTargetModel(defaultModelAliasConfig, { provider: "openai", model: "sum-gpt-4.1" }).modelId).toBe("gpt-4.1");
+    expect(gptCompactionRoutingConfigError(defaultModelAliasConfig)).toBeNull();
+  });
+
+  test("cancels oversized Luna JSON and requires manual compaction", async () => {
+    const before = translatorLiveBudgetCountForTests();
+    let cancelled = false;
+    const source = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(TRANSLATOR_MAX_TURN_BYTES + 1)); },
+      cancel() { cancelled = true; },
+    });
+    const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true },
+      new Response(source, { headers: { "content-type": "application/json" } }));
+    expect(await wrapped.json()).toMatchObject({
+      status: "failed", error: { code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE },
+    });
+    expect(cancelled).toBe(true);
+    expect(isNonReplayableResponse(wrapped)).toBe(true);
+    expect(translatorLiveBudgetCountForTests()).toBe(before);
+  });
+
+  test("cancels a pending Luna JSON read and releases its upstream reader and budget", async () => {
+    const before = translatorLiveBudgetCountForTests();
+    let markPullStarted!: () => void;
+    const pullStarted = new Promise<void>(resolve => { markPullStarted = resolve; });
+    let cancelled = false;
+    const source = new ReadableStream<Uint8Array>({
+      pull() { markPullStarted(); },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true },
+      new Response(source, { headers: { "content-type": "application/json" } }));
+    const reader = wrapped.body!.getReader();
+    const pendingRead = reader.read();
+    await pullStarted;
+    expect(source.locked).toBe(true);
+
+    await reader.cancel("client disconnected");
+    await pendingRead;
+
+    expect(cancelled).toBe(true);
+    expect(source.locked).toBe(false);
+    expect(translatorLiveBudgetCountForTests()).toBe(before);
   });
 
   test("projects an HTTP-200 failed compaction SSE terminal to manual /compact guidance", async () => {
@@ -176,6 +237,26 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
       code: AUTO_COMPACTION_MANUAL_REQUIRED_CODE,
       message: expect.stringContaining("Run /compact manually"),
     });
+  });
+
+  test("projects incomplete Luna JSON and SSE terminals while preserving completed terminals", async () => {
+    for (const sse of [false, true]) {
+      const incomplete = sse
+        ? new Response(`event: response.incomplete\ndata: ${JSON.stringify({ type: "response.incomplete", response: { status: "incomplete" } })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } })
+        : Response.json({ id: "incomplete-json", status: "incomplete" });
+      const wrapped = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, incomplete);
+      expect(await wrapped.text()).toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+      expect(isNonReplayableResponse(wrapped)).toBe(true);
+
+      const completed = sse
+        ? new Response(`event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response: { status: "completed" } })}\n\n`,
+          { headers: { "content-type": "text/event-stream" } })
+        : Response.json({ id: "completed-json", status: "completed" });
+      const preserved = wrapAutoCompactionGpt6LunaErrorResponse({ autoGptFallback: true }, completed);
+      expect(await preserved.text()).not.toContain(AUTO_COMPACTION_MANUAL_REQUIRED_CODE);
+      expect(isNonReplayableResponse(preserved)).toBe(false);
+    }
   });
 
   test("late Luna failures remain non-replayable through retention and inspector wrappers", async () => {
@@ -792,6 +873,41 @@ describe("compaction routing with AGY-safe GPT fallback", () => {
     });
     expect(gptCompactionRoutingConfigError(autoWithAgy)).toContain("cannot include Antigravity");
     expect(validateConfigCandidate(autoWithAgy).ok).toBe(false);
+
+    for (const customOwner of [false, true]) {
+      const disabledProviderConfig = baseConfig({
+        compactionRouting: { model: "compact", triggers: ["manual"] },
+        providers: {
+          ...baseConfig().providers,
+          disabled: {
+            adapter: "openai-responses",
+            baseUrl: "https://example.invalid/v1",
+            disabled: true,
+            models: customOwner ? [] : ["compact"],
+          },
+        },
+        ...(customOwner ? { customModels: [{ id: "disabled-compact", provider: "disabled", modelId: "compact" }] } : {}),
+        combos: { compact: { targets: [{ provider: "openai", model: "gemini-3.8-flash" }] } },
+      });
+      expect(gptCompactionRoutingConfigError(disabledProviderConfig)).toContain("bare combo ID");
+    }
+  });
+
+  test("classifies qualified selectors by blocked cross-provider redirect destination", () => {
+    const config = baseConfig({
+      blockedModelRedirects: { "gpt-6.1-sol": "antigravity-acp/gemini-3.8-flash" },
+      compactionRouting: { model: "openai/gpt-6.1-sol", triggers: ["auto"] },
+    });
+    const sourcePlan = resolveCompactionRoutingPlan(
+      { model: "openai/gpt-6.1-sol", input: [{ type: "compaction_trigger" }] }, autoHeaders(),
+      { ...config, compactionRouting: undefined },
+    );
+    expect(sourcePlan?.autoGptFallback).toBe(true);
+
+    const overridePlan = resolveCompactionRoutingPlan(
+      { model: "openai/gpt-6-luna", input: [{ type: "compaction_trigger" }] }, autoHeaders(), config,
+    );
+    expect(overridePlan?.autoGptFallback).toBe(true);
   });
 
   test("keeps non-AGY named combo routing intact even when it has non-GPT targets", () => {

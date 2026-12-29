@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { comboConfigIssues, comboDependsOnProvider, getCombo, lexicalDecisionModelBase } from "../../src/combos/types";
+import { isDecisionModelQuotaExhausted } from "../../src/task-delegation-combo/combo-agy-delegation";
 import { getConfigPath, loadConfig, readConfigDiagnostics, saveConfig } from "../../src/config";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { comboDependsOnProviderRoute, decisionModelProviderPatchError, decisionModelRouteError, normalizeDecisionModelSelector } from "../../src/server/management/decision-model-validation";
@@ -20,6 +21,20 @@ function config(combos?: OcxConfig["combos"]): OcxConfig {
     decision: { adapter: "jev-decision", baseUrl: "https://decision.example/v1/systemone", defaultModel: "tev1", liveModels: false },
   }, ...(combos ? { combos } : {}) };
 }
+test("decision Combo keeps healthy members and skips exhausted ones", () => {
+  const first = { provider: "a", model: "m1" }, second = { provider: "b", model: "m2" };
+  const cfg = config({ decider: { strategy: "failover", targets: [first, second] } });
+  let secondUsage = 20;
+  const deps = {
+    isDestinationQuotaExhausted: () => false,
+    readQuotaSignal: (_config: OcxConfig, provider: string) => ({ tier: "available", usedPercent: provider === "a" ? 97 : secondUsage }),
+  };
+  expect(isDecisionModelQuotaExhausted(cfg, "combo/decider", 0, deps)).toBe(false);
+  expect([first, second].filter(target => !isDecisionModelQuotaExhausted(cfg, target, 0, deps))).toEqual([second]);
+  secondUsage = 95;
+  expect(isDecisionModelQuotaExhausted(cfg, "combo/decider", 0, deps)).toBe(true);
+});
+
 async function withHome(run: () => Promise<void>): Promise<void> {
   const oldHome = process.env.OPENCODEX_HOME;
   const oldClaude = process.env.CLAUDE_CONFIG_DIR;
@@ -101,7 +116,7 @@ describe("JEV decision model config", () => {
   });
 
   test("account-qualified OpenAI decision models ignore the unrelated ACP default provider", () => {
-    const cfg = config({ auto: { strategy: "jev", targets } });
+    const cfg = config({ auto: { strategy: "jev", targets, decisionModel: "work/gpt-5" } });
     cfg.defaultProvider = "agy";
     cfg.providers.agy = { adapter: "agy-acp", baseUrl: "https://antigravity.google/docs/cli/acp", models: ["gemini-3.8-flash"] };
     cfg.providers.openai = {
@@ -109,6 +124,8 @@ describe("JEV decision model config", () => {
     };
     cfg.codexAccountNamespaces = { work: "account-a" };
     expect(decisionModelRouteError(cfg, "auto", "work/gpt-5")).toBeNull();
+    expect(decisionModelProviderPatchError(cfg, "agy", cfg.providers.agy!)).toBeNull();
+    expect(decisionModelProviderPatchError(cfg, "openai", cfg.providers.agy!)).toContain("agy-acp");
   });
 
   test("rejects a combo decision selector whose selectable targets include ACP providers", () => {

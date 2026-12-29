@@ -196,7 +196,7 @@ function hasZeroExit(value: Record<string, unknown>): boolean {
     || asRecord(value.outcome)?.exit_code === 0;
 }
 
-function confirmedOutput(item: Record<string, unknown>): string | undefined {
+function confirmedOutput(item: Record<string, unknown>, shell: boolean): string | undefined {
   if (failedResult(item)) return;
   if (item.type === "tool_search_output") {
     if (!Array.isArray(item.tools) || !item.tools.every(tool => asRecord(tool))) return;
@@ -214,9 +214,17 @@ function confirmedOutput(item: Record<string, unknown>): string | undefined {
     const rec = asRecord(part);
     if (!rec || failedResult(rec)) return;
     if (rec.type === "input_image" || rec.type === "computer_screenshot" || rec.type === "input_file") return;
-    const text = [rec.text, rec.output, rec.content, rec.message, rec.stdout].find(value => typeof value === "string");
-    if (typeof text === "string" && uncertainText(text, hasZeroExit(rec))) return;
-    if (text) texts.push(text);
+    const fields = [rec.text, rec.output, rec.content, rec.message];
+    const nonempty = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+    // Aliases may mirror either stream, but stdout and stderr are independent emissions.
+    const streams = [rec.stdout, rec.stderr].filter(nonempty);
+    const aliases = shell ? [...new Set(fields.filter(nonempty))] : [];
+    const values = shell ? [...aliases, ...streams] : [[...fields, rec.stdout].find(value => typeof value === "string")].filter(nonempty);
+    if (values.some(value => uncertainText(value, hasZeroExit(rec)))) return;
+    if (shell && streams.length) {
+      const combined = streams.join("\n");
+      texts.push(...aliases.filter(value => !streams.includes(value) && value !== combined), combined);
+    } else if (values.length) texts.push(...values);
     else if (rec.success === true || rec.ok === true || hasZeroExit(rec)) texts.push("(completed)");
     else return;
   }
@@ -306,7 +314,7 @@ function inspectToolBatch(input: unknown[]) {
       return reject("A tool result does not match the preceding call type.");
     }
     const name = toolItemName(call);
-    const summary = confirmedOutput(output);
+    const summary = confirmedOutput(output, call.type === "local_shell_call" || call.type === "shell_call");
     if (!name || !summary) {
       return reject("A tool result is missing, failed, or ambiguous. Switching to Antigravity could repeat side effects.");
     }

@@ -33,6 +33,7 @@ const LANE_TTL_MS = 30 * 60 * 1_000;
 const activeLanes = new Map<string, ComboAgyLaneEntry>();
 const inFlight = new Set<ComboAgyLaneEntry>();
 const creating = new Set<string>();
+const deferredRetirements = new Map<string, ComboAgyLaneEntry[]>();
 
 // Pin an admitted follow-up against idle expiry, never against explicit replacement.
 // A fresh prompt reserves publication until its result can supply a session ID.
@@ -54,8 +55,15 @@ export function claimComboAgyLane(
       inFlight.delete(followup);
       // Start the idle interval when the turn settles, including a pre-send refusal.
       if (activeLanes.get(key) === followup) {
-        if (!keepTurn && followup.turn === claimedTurn) followup.turn = previousTurn;
         followup.updatedAt = Date.now();
+        if (followup.turn === claimedTurn) {
+          if (keepTurn) deferredRetirements.delete(key);
+          else {
+            followup.turn = previousTurn;
+            for (const deferred of deferredRetirements.get(key) ?? []) retireComboAgyLane(deferred);
+            deferredRetirements.delete(key);
+          }
+        }
       }
     };
   }
@@ -113,6 +121,7 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
   if (!entry.lane || !entry.comboId || !entry.delegationSessionId) return;
   sweepExpired(now);
   const key = laneMapKey(entry.lane, entry.comboId, entry.ownerPrincipal);
+  deferredRetirements.delete(key);
   activeLanes.delete(key);
   activeLanes.set(key, { ...entry, turn: entry.turn ?? Symbol(), updatedAt: now });
   while (activeLanes.size > LANE_CAPACITY) {
@@ -126,20 +135,34 @@ export function rememberComboAgyLane(entry: Omit<ComboAgyLaneEntry, "updatedAt">
 export function forgetComboAgyLane(lane: string | undefined, comboId?: string, ownerPrincipal?: string): void {
   if (!lane) return;
   if (comboId && ownerPrincipal !== undefined) {
-    activeLanes.delete(laneMapKey(lane, comboId, ownerPrincipal));
+    const key = laneMapKey(lane, comboId, ownerPrincipal);
+    deferredRetirements.delete(key);
+    activeLanes.delete(key);
     return;
   }
   const prefix = comboId ? `${lane}\0${comboId}\0` : `${lane}\0`;
   for (const key of activeLanes.keys()) {
-    if (key.startsWith(prefix)) activeLanes.delete(key);
+    if (key.startsWith(prefix)) {
+      deferredRetirements.delete(key);
+      activeLanes.delete(key);
+    }
   }
 }
 
 /** A late response must not discard a binding created by another turn. */
 export function retireComboAgyLane(prior: ComboAgyLaneEntry): void {
   const { lane, comboId, ownerPrincipal, delegationSessionId } = prior;
+  const key = laneMapKey(lane, comboId, ownerPrincipal);
   const current = lookupComboAgyLane(lane, comboId, ownerPrincipal);
-  if (current?.delegationSessionId !== delegationSessionId || current.turn !== prior.turn) return;
+  if (current?.delegationSessionId !== delegationSessionId) return;
+  if (current.turn !== prior.turn) {
+    if (!inFlight.has(current)) return;
+    const deferred = deferredRetirements.get(key) ?? [];
+    if (!deferred.includes(prior)) deferred.push(prior);
+    deferredRetirements.set(key, deferred);
+    return;
+  }
+  deferredRetirements.delete(key);
   forgetComboAgyLane(lane, comboId, ownerPrincipal);
   void getComboAgySessionPool().reclaimIdle(delegationSessionId);
 }
@@ -201,5 +224,6 @@ export function resetComboAgySessionRegistryForTests(): void {
   activeLanes.clear();
   inFlight.clear();
   creating.clear();
+  deferredRetirements.clear();
   sharedPool = undefined;
 }

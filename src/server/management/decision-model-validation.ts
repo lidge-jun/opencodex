@@ -80,9 +80,14 @@ export function decisionModelProviderPatchError(config: OcxConfig, name: string,
     const explicit = !!prefix && (prefix === name.toLowerCase() || prefix === config.providers[name]?.alias?.toLowerCase());
     // Unrelated unusable routes remain runtime fail-open cases. A qualified dependency
     // still counts when the old row is disabled and preview cannot resolve it.
-    if (!explicit && !selectorCandidateProviders(prospective, selector).has(name)) {
-      try { if (previewRouteModel(config, selector).providerName !== name) continue; }
-      catch { continue; }
+    if (!explicit) {
+      const possible = selectorCandidateProviders(prospective, selector).has(name);
+      try {
+        const route = previewRouteModel(config, selector);
+        if (route.providerName !== name && (route.routeKind === "explicit-account" || !possible)) continue;
+      } catch {
+        if (!possible) continue;
+      }
     }
     if (candidate.adapter === "jev-decision") return `combo "${id}" decisionModel must not route to a jev-decision provider`;
     if (candidate.adapter === "agy-acp" || candidate.adapter === "vibe-acp") {

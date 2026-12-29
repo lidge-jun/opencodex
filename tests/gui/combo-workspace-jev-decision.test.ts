@@ -327,10 +327,11 @@ describe("JEV decision model in the combo workspace", () => {
     ];
     const withAcp = [
       ...rows,
-      { name: "antigravity-acp", adapter: "agy-acp" },
+      { name: "antigravity-acp", adapter: "agy-acp", alias: "acp" },
       { name: "vibe-acp", adapter: "vibe-acp" },
     ];
     const acpCombos = [
+      { id: "via-alias", model: "combo/via-alias", strategy: "failover", targets: [{ provider: "ACP" }] },
       { id: "agy-coding", alias: null, model: "combo/agy-coding", strategy: "failover", targets: [{ provider: "antigravity-acp" }] },
       { id: "vibe-coding", alias: null, model: "combo/vibe-coding", strategy: "failover", targets: [{ provider: "vibe-acp" }] },
     ];

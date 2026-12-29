@@ -138,7 +138,7 @@ import { createComboKeyScope, createJevSubscriptionGate } from "./jev-subscripti
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { AUTO_COMPACTION_MANUAL_REQUIRED_CODE, autoCompactionAbortResponse, comboAgyCompactionPolicy, isAgyProviderTarget } from "./gpt-compaction-routing";
 import { retireComboAgyLane, type ComboAgyLaneEntry } from "../../task-delegation-combo/combo-agy-session-registry";
-import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
+import { checkToolLoopQuotaSwitchToAgy, executeComboAgyDelegation, isDecisionModelQuotaExhausted, resolveComboJevDecisionSafe, tryComboAgyActiveFollowup } from "../../task-delegation-combo/combo-agy-delegation";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
 
@@ -356,6 +356,7 @@ export async function executeComboResponses(
     combo.targets.map(target => comboTargetUnavailableCause(config, comboId, target, museToolEligible) ?? "unsupported"));
   const capabilityCandidate = (target: (typeof combo.targets)[number]): boolean =>
     mayUseTarget(target)
+    && (!options.internalDecisionCall || !isDecisionModelQuotaExhausted(selectionConfig, target))
     && museToolEligible(target)
     && reasoningReplayEligible(target)
     && (protocolLanes?.pickable(target) ?? true);

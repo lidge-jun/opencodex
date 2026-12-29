@@ -1360,7 +1360,7 @@ export function createAgyDelegationSessionPool(poolOptions: {
           { sessionId: existing.delegationSessionId, executionMode: effectiveMode },
         );
       }
-      if (request.model !== undefined && request.model !== existing.requestedModel) {
+      if (request.model !== undefined && request.model !== existing.requestedModel && request.model !== existing.model) {
         return failResult(startedAt, "invalid_request", "agy_session_model_mismatch", "The requested model does not match the retained Antigravity session.", { sessionId: existing.delegationSessionId, retryable: false, doNotRetry: true });
       }
       if (!isAgyOrchestratorModel(existing.model) && request.reasoningEffort !== undefined && request.reasoningEffort !== existing.reasoningEffort) {
@@ -1378,6 +1378,9 @@ export function createAgyDelegationSessionPool(poolOptions: {
     }
 
     const idleReclaimBlocked = !existing?.live && !await reclaimIdleOverlapping(ws.workspacePath, platform);
+    if (shuttingDown) {
+      return failResult(startedAt, "busy", "agy_pool_shutting_down", "Antigravity task delegation is shutting down.");
+    }
     if (existing && sessions.get(existing.delegationSessionId) !== existing) {
       return failResult(startedAt, "invalid_request", "session_not_found", "The requested Antigravity delegation session is no longer available.", { retryable: false, doNotRetry: true });
     }
