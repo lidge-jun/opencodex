@@ -63,7 +63,7 @@ function createHandoff(record) {
 
 /** After an unknown outcome the staged package can be the only complete copy. */
 const stageLeftNote = (stage, unknown) => "Left the staging folder of this update in place. " + (unknown
-  ? "Keep it until ocx runs again, because it can hold the only complete copy: "
+  ? "Keep it until ocx start works again, because it can hold the only complete copy: "
   : "Delete it by hand once no OpenCodex process runs from it: ") + basename(stage);
 
 export async function activatePreparedNpmUpdate({ prepared, request, stopRuntime, resumeRuntime, standDown, swap, maxReprepares = 2 }) {
