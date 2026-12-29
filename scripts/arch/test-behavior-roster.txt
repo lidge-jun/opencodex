@@ -630,6 +630,7 @@
 1	Desktop purpose cannot be forged onto ordinary pairing, remote roles, wrong ports or forwarded ingress
 1	Desktop remover refuses forged and expired lifecycle leases
 1	Desktop resolution keeps a future engine in JSON and human output
+1	Desktop retries only readback after an unmodified publication
 1	Desktop saved:false partial success does not reconcile agent definitions
 1	Desktop scope is fixed, session-bound and revoked after role/listener changes or logout
 1	Desktop status exposes the picker bind port separately from the CONNECT port

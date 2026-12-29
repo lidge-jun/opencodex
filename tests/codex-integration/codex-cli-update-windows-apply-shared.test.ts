@@ -10,6 +10,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, symlinkSync, unlink
 import { basename, join } from "node:path";
 import { CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS } from "../../src/update/codex-cli-update-launch-policy.mjs";
 import * as acl from "../../src/lib/windows-owner-acl";
+import * as desktopPublication from "../../src/codex/cli-update-windows-publish";
 import * as folders from "../../src/codex/windows-local-appdata";
 import { windowsShimContent } from "../../src/codex/shim-wrapper-write";
 import { withWindowsDesktopSelection } from "../../src/codex/cli-update-windows-desktop";
@@ -27,7 +28,12 @@ import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS,
 
 const { roots, liveFixtureRoots, fixture, approved } = createWindowsApplyFixtures();
 
-native("Desktop keeps all selection pins until a late version child is recovered once", async () => {
+native("Desktop keeps all selection pins until a late version child is recovered once",
+  () => exerciseDesktopRecovery(false), WINDOWS_APPLY_BUDGET_MS);
+native("Desktop retries only readback after an unmodified publication",
+  () => exerciseDesktopRecovery(true), WINDOWS_APPLY_BUDGET_MS);
+
+async function exerciseDesktopRecovery(unmodified: boolean) {
   const f = await fixture(), { configDir, env } = f.deps.inspectionDeps;
   mkdirSync(configDir);
   const prior = new Map(["OPENCODEX_HOME", "CODEX_CLI_PATH", "NODE_PATH", ...CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS]
@@ -37,7 +43,11 @@ native("Desktop keeps all selection pins until a late version child is recovered
   const paths = spyOn(folders, "windowsDesktopNpmRoots").mockReturnValue({ prefix: f.prefix, nodeDir: env.PATH });
   const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
   let installs = 0, probes = 0, waits = 0, terminal = false, deferredScans = 0;
-  let finalPins: boolean[] = [], restorationReads = 0;
+  let finalPins: boolean[] = [], restorationReads = 0, unchangedCalls = 0;
+  const unchanged = unmodified ? spyOn(desktopPublication, "installDesktopPackages").mockImplementation(() => {
+    unchangedCalls++;
+    return "unmodified";
+  }) : undefined;
   // The temp fixture already maps its ancestry. Preserve that implementation.
   const aclCheck = spyOn(acl, "verifyWindowsEntriesAclAsync");
   const verify = aclCheck.getMockImplementation();
@@ -73,7 +83,8 @@ native("Desktop keeps all selection pins until a late version child is recovered
     const pending = await withWindowsDesktopSelection(inspectionDeps => applyCodexCliUpdate(plan!.planId!, {
       ...f.deps, inspectionDeps,
       inspect: async input => {
-        if (terminal && deferredScans === 2 && ++restorationReads === 1) throw new Error("fixture_read_interrupted");
+        const readingOriginal = unmodified ? unchangedCalls > 0 : terminal && deferredScans === 2;
+        if (readingOriginal && ++restorationReads === 1) throw new Error("fixture_read_interrupted");
         return inspectCodexCliInstall(input);
       },
       scanProcesses: () => terminal && ++deferredScans === 1 ? { kind: "unavailable" } : f.deps.scanProcesses(),
@@ -99,8 +110,10 @@ native("Desktop keeps all selection pins until a late version child is recovered
       },
     }));
     if (!pending?.leaseRetained) liveFixtureRoots.delete(f.root);
-    expect(pending).toMatchObject({ outcome: "ambiguous", reason: "version_process_state_unknown", leaseRetained: true });
-    expect(await recoverWindowsCodexCliInstallations()).toBe(0);
+    expect(pending).toMatchObject({ outcome: "ambiguous", leaseRetained: true,
+      reason: unmodified ? "installation_readback_unverified" : "version_process_state_unknown" });
+    if (unmodified) expect(restorationReads).toBe(1);
+    else expect(await recoverWindowsCodexCliInstallations()).toBe(0);
     expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
     for (const name of names) expect(() => fs.closeSync(fs.openSync(name, "r+"))).toThrow();
     terminal = true;
@@ -120,10 +133,11 @@ native("Desktop keeps all selection pins until a late version child is recovered
       if (!recovered) await Bun.sleep(50);
     }
     if (recovered) liveFixtureRoots.delete(f.root);
-    expect(deferredScans).toBe(2);
-    expect(restorationReads).toBeGreaterThanOrEqual(2);
+    expect(deferredScans).toBe(unmodified ? 0 : 2);
+    expect(restorationReads).toBe(2);
     expect(finalPins).toEqual(names.map(() => true));
-    expect([recovered, await recoverWindowsCodexCliInstallations(), installs, probes, waits]).toEqual([1, 0, 1, 1, 2]);
+    expect([recovered, await recoverWindowsCodexCliInstallations(), installs]).toEqual([1, 0, 1]);
+    expect([unchangedCalls, probes, waits]).toEqual(unmodified ? [1, 0, 0] : [0, 1, 2]);
     expect(Atomics.load(new Int32Array(gate), 0)).toBe(0);
     expect(existsSync(join(f.prefix, ".ocx-codex-cli-apply.lock"))).toBe(false);
     expect(names.map(name => readFileSync(name))).toEqual(original);
@@ -132,13 +146,14 @@ native("Desktop keeps all selection pins until a late version child is recovered
       expect(JSON.parse(readFileSync(join(f.prefix, path, "package.json"), "utf8")).version).toBe("1.0.0");
     }
   } finally {
+    unchanged?.mockRestore();
     aclCheck.mockImplementation(verify);
     paths.mockRestore();
     for (const [name, value] of prior) {
       if (value === undefined) delete process.env[name]; else process.env[name] = value;
     }
   }
-}, WINDOWS_APPLY_BUDGET_MS);
+}
 
 for (const wrongVersion of [true, false]) {
   native("Desktop keeps the original npm shims and releases the gate after " +
@@ -239,8 +254,18 @@ native("Desktop publication keeps prior packages on a partial reversal and leave
       expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe(mode === "publish" ? "new" : "old");
       expect(count).toBe(mode === "publish" ? 4 : mode === "rollback" ? 5 : 0);
       if (typeof result === "object") {
-        expect(result.rollback()).toBe(true);
-        expect(result.rollback()).toBe(false);
+        let starts = 0;
+        const begin = () => { starts++; };
+        const busy = spyOn(fs, "lstatSync").mockImplementationOnce(() => {
+          throw Object.assign(new Error("fixture_busy"), { code: "EBUSY" });
+        });
+        try { expect(result.rollback(begin)).toBe(false); }
+        finally { busy.mockRestore(); }
+        expect(starts).toBe(0);
+        expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe("new");
+        expect(result.rollback(begin)).toBe(true);
+        expect(result.rollback(begin)).toBe(false);
+        expect(starts).toBe(1);
         expect(readFileSync(join(prefix, backingRoot, "version"), "utf8")).toBe("old");
       }
     }

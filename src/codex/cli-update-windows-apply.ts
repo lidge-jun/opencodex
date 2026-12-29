@@ -192,9 +192,12 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         }
         // Readback is required before reopening the shared installation, even
         // though this recovery never upgrades the earlier ambiguous job result.
-        if (preserveStage && !await restorePublication()) return false;
-        await owner.authority.verify();
-        await observeWindowsInstall(evidence.prefix); await inspect();
+        if (preserveStage) {
+          if (!await restorePublication()) return false;
+        } else {
+          await owner.authority.verify();
+          await observeWindowsInstall(evidence.prefix); await inspect();
+        }
         // Never unlock after a failed post-callback record or launcher check.
         if (releaseSelection) { await releaseSelection(); releaseSelection = undefined; }
         if (installationWindowHeld) { deps.commitWindow!.exit(); installationWindowHeld = false; }
@@ -319,13 +322,6 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       preserveStage = true;
       const swap = installDesktopPackages(evidence.prefix, owner.staging, layout, original, payload);
       if (swap === "recovery-required") return finish("ambiguous", "installation_readback_unverified");
-      if (swap === "unmodified") {
-        if (!sameWindowsInstall(original, await observeWindowsInstall(evidence.prefix))) {
-          return finish("ambiguous", "installation_readback_unverified");
-        }
-        preserveStage = false;
-        return finish("not_applied", "original_install_unchanged");
-      }
       const authority = owner.authority;
       const publication = owner;
       const verifyRestoration = async () => {
@@ -338,6 +334,12 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
         installedVersion = previous.packageVersion;
         return true;
       };
+      if (swap === "unmodified") {
+        // Let finalization verify the original once. If it cannot read it, the
+        // same owner can repeat only that observation, without another move.
+        publication.rollback = verifyRestoration;
+        return finish("ambiguous", "installation_readback_unverified");
+      }
       publication.rollback = async () => {
         await authority.verify();
         const current = await observeWindowsInstall(evidence.prefix);
@@ -348,9 +350,10 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
           || !windowsCodexCliSelectionMatches(first, inspection())) return false;
         // A transient read-only refusal is retryable. Consume the capability
         // before releasing the image or attempting the first reverse move.
-        publication.rollback = undefined;
-        authority.releaseVersionImage();
-        if (!swap.rollback()) return false;
+        if (!swap.rollback(() => {
+          publication.rollback = undefined;
+          authority.releaseVersionImage();
+        })) return false;
         // Only a completely reversed move set can reach this phase. A transient
         // verifier failure must never replay the moves or discard their proof.
         publication.rollback = verifyRestoration;

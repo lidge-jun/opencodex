@@ -33,11 +33,12 @@ function observed(snapshot: WindowsInstallSnapshot, relative: string): string | 
 }
 
 interface DirectoryMove { from: string; to: string; identity: string }
-function move(from: string, to: string, identity: string) {
+function move(from: string, to: string, identity: string, beforeRename?: () => void) {
   if (directory(from) !== identity || directory(to) !== null) throw new Error("installation_changed");
+  beforeRename?.();
   renameSync(from, to);
 }
-export type DesktopSwapResult = { rollback(): boolean } | "unmodified" | "recovery-required";
+export type DesktopSwapResult = { rollback(beforeFirstMove?: () => void): boolean } | "unmodified" | "recovery-required";
 
 /** Only the two package roots moved. A new file, namespace change or other writer
  * in either tree rules out deleting that tree during automatic restoration. */
@@ -55,10 +56,10 @@ export function publishedPackagesMatch(staged: WindowsInstallSnapshot, current: 
   return !!(before && after && pinned && onlyWindowsImageChangeTime(a, b, { before, after }) && pinned(before, after));
 }
 
-function undoMoves(moves: readonly DirectoryMove[]): boolean {
+function undoMoves(moves: readonly DirectoryMove[], begin?: () => void): boolean {
   for (let i = moves.length - 1; i >= 0; i--) {
     const step = moves[i]!;
-    move(step.to, step.from, step.identity);
+    move(step.to, step.from, step.identity, i === moves.length - 1 ? begin : undefined);
     if (directory(step.from) !== step.identity) return false;
   }
   return true;
@@ -94,9 +95,8 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
       plan.push({ from, to, identity });
     }
     // Keep the move ledger alive until the caller finishes validating the new CLI.
-    const rollback = () => {
+    const rollback = (beforeFirstMove?: () => void) => {
       if (attempted) return false;
-      attempted = true;
       try {
         if (directory(active) !== payload) return false;
         for (const [root, inventory] of [[active, staged], [prefix, original]] as const) {
@@ -107,7 +107,12 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
         // Every destination must still contain the exact directory we placed.
         if (!moves.every(step => directory(step.to) === step.identity)) return false;
         if (packages.some(rel => directory(win32.join(active, rel)) !== null)) return false;
-        return undoMoves(moves);
+        // Reading the namespace can fail transiently. Keep the original image pin
+        // and capability until the last source/target checks for the first rename.
+        return undoMoves(moves, () => {
+          attempted = true;
+          beforeFirstMove?.();
+        });
       } catch { return false; }
     };
     for (const entry of plan) {
