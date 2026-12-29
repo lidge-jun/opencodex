@@ -342,11 +342,11 @@ describe("ordering guards", () => {
 
   test("a corrupt records file fails closed to conflict, never to current", () => {
     const text = seedOurConfig();
-    seedRecord(text);
+    writeRecord({ ...seedRecord(text, "0000000000000000"), fragmentFingerprints: null! }, stateRoot);
+    expect(readIntegrationState(input()).state).toBe("conflict");
     writeFileSync(join(stateRoot, "records.json"), "{ this is not json\n");
     const status = readIntegrationState(input());
-    expect(status.state).toBe("conflict");
-    expect(status.reason).toBe("unowned-key");
+    expect(status).toMatchObject({ state: "conflict", reason: "unowned-key" });
     expect(status.appliedAt).toBeUndefined();
     expect(status.lastOpId).toBeUndefined();
   });

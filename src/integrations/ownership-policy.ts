@@ -96,12 +96,12 @@ export function ownedRemainder(
   const { clientId, fragmentFingerprints } = record;
   const theirs = new Set(released.map(path => path.join("\u0000")));
   return narrowRecord(record, document, (fragment, index) => !theirs.has(fragment.path.join("\u0000"))
-    && (fragmentFingerprints === undefined || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
+    && (!fragmentFingerprints || fragmentFingerprints[index] === fragmentFingerprint(clientId, fragment)));
 }
 
 /** The recorded paths that still hold what was written. For a damaged path that is every one, and the classification refuses it. */
 export function unchangedPaths(record: OwnershipRecord, document: unknown): readonly (readonly string[])[] {
-  if (record.fragmentFingerprints === undefined) return record.fragmentPaths;
+  if (!record.fragmentFingerprints) return record.fragmentPaths;
   try { return ownedRemainder(record, document)?.fragmentPaths ?? []; }
   catch (error) {
     if (error instanceof InvalidSelectorError || error instanceof AmbiguousSelectorError) return record.fragmentPaths;
@@ -112,7 +112,7 @@ export function unchangedPaths(record: OwnershipRecord, document: unknown): read
 /** The recorded paths an apply takes out of the document first. In a conflict, a setting the user changed stays, unless "next" replaces it. */
 export function replacedPaths(record: OwnershipRecord | null, state: string, document: unknown, next: ManagedContribution): readonly (readonly string[])[] {
   if (!record || (state !== "stale" && state !== "conflict")) return [];
-  if (state === "stale" || record.fragmentFingerprints === undefined) return record.fragmentPaths;
+  if (state === "stale" || !record.fragmentFingerprints) return record.fragmentPaths;
   const taken = new Set([...next.fragments.map(({ path }) => path), ...ownedRemainder(record, document)?.fragmentPaths ?? []]
     .map(path => path.join("\u0000")));
   return record.fragmentPaths.filter(path => taken.has(path.join("\u0000")));
