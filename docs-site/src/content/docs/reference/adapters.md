@@ -161,6 +161,11 @@ public xAI API-key authentication and Grok CLI OAuth. The usage log's
 [`attempts[].credentialSource`](/reference/management-api/) follows that resolved
 transport; it does not infer subscription attribution from the inbound protocol.
 
+- Routed Codex compaction keeps the ordinary tool catalog and paired tool history so the
+  provider can reuse the prompt prefix if its cache policy allows. When the request includes
+  tools, OpenCodeX sends `tool_choice: "none"` and rejects a summary that attempts a tool call.
+  Vision models receive the earlier images on the first attempt. A retry after a size limit
+  replaces those images with text notes, as does a request to a text-only model.
 - Converts internal messages to OpenAI roles; maps tools to `{type:"function", function:{…}}` and
   `tool_choice` (`auto`/`none`/`required` or a named function).
 - **Tool-result images** ride in a follow-up user vision message (`image_url` parts) released once
