@@ -36,10 +36,10 @@ function rememberHttpOriginAllowed(origin: string, config: OcxConfig): boolean {
   return typeof origins !== "string" && origins.has(origin);
 }
 
+/** Address only: how the browser reached the page (a link from another site) matters to enrollment, not here. */
 function rememberOverHttpOffered(req: Request, config: OcxConfig): boolean {
-  if (config.dashboardRememberHttpOrigins === undefined) return false;
-  const origin = directOrigin(req, config);
-  return origin !== null && rememberHttpOriginAllowed(origin, config);
+  const origin = managementRequestOrigin(req, config);
+  return origin !== null && new URL(req.url).origin === origin && rememberHttpOriginAllowed(origin, config);
 }
 
 /** What the dashboard page is told about access: whether sign-in is required, and Remember over plain HTTP. */

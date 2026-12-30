@@ -166,6 +166,14 @@ describe("the dashboard page", () => {
     expect(told(LAN, listed(), "hub-management")).toBe(false);
   });
 
+  test("tells a page opened from another site's link, which still cannot enroll as one", async () => {
+    for (const site of ["cross-site", "same-site"]) {
+      const headers = { "Sec-Fetch-Site": site };
+      expect(dashboardPageAccess(request("/", { method: "GET", headers }), listed(), listed(), "public")).toEqual([true, true]);
+      await expectRefused(listed(), request(undefined, { headers }));
+    }
+  });
+
   test("carries the tag in the served document", async () => {
     const dist = mkdtempSync(join(tmpdir(), "ocx-remember-http-dist-"));
     try {
