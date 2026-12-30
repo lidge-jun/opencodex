@@ -7,7 +7,10 @@ import { jsonResponse } from "../auth-cors";
 import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
+import { dispatchManagementRoute } from "./route-dispatcher";
 import { isPlainRecord } from "./shared";
+
+export const REPLY_LABEL_PATH = "/api/combo-reply-labels";
 
 function view(ctx: ManagementContext, status = 200): Response {
   const { enabled = false, locale = null } = ctx.config.routedReplyLabels ?? {};
@@ -16,17 +19,17 @@ function view(ctx: ManagementContext, status = 200): Response {
   return response;
 }
 
-export async function handleReplyLabelRoutes(ctx: ManagementContext): Promise<Response | null> {
-  const { req, url, config } = ctx;
-  const allowed = hasHumanDashboardSession(ctx);
-  const denied = () => jsonResponse({ error: "dashboard session required" }, 403, req, config);
-  if (url.pathname === "/api/combo-reply-labels" && req.method === "GET") {
-    return allowed ? view(ctx) : denied();
-  }
-  if (url.pathname === "/api/combo-reply-labels" && req.method === "PUT") {
-    return allowed ? await writeSettings(ctx) : denied();
-  }
-  return null;
+function dashboardOnly(handle: (ctx: ManagementContext) => Response | Promise<Response>) {
+  return (ctx: ManagementContext) => hasHumanDashboardSession(ctx)
+    ? handle(ctx)
+    : jsonResponse({ error: "dashboard session required" }, 403, ctx.req, ctx.config);
+}
+
+export function handleRouteFamily(ctx: ManagementContext): Promise<Response | null> {
+  return dispatchManagementRoute(ctx, [
+    { method: "GET", path: REPLY_LABEL_PATH, handle: dashboardOnly(routeCtx => view(routeCtx)) },
+    { method: "PUT", path: REPLY_LABEL_PATH, handle: dashboardOnly(writeSettings) },
+  ]);
 }
 
 async function writeSettings(ctx: ManagementContext): Promise<Response> {

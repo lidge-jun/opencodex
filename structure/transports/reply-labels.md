@@ -7,8 +7,8 @@ An explicit disabled block retains recognition of labels in earlier assistant me
 
 ## Dashboard setting
 
-`src/server/management/reply-label-routes.ts` owns GET and PUT on `/api/combo-reply-labels`, loaded on
-demand by `src/server/management/combo-page-routes.ts`.
+`src/server/management/reply-label-routes.ts` owns GET and PUT on `/api/combo-reply-labels` and is
+dispatched from `src/server/management/combo-routes.ts` for exactly that path.
 Both require a human dashboard session. GET returns the running hub's enabled flag and language
 (null before configuration). A toggle supplies `enabled`, the opposite `expectedEnabled` and a supported
 `locale`. A stale flag returns 409 with the current setting. A language-only update can change an
@@ -103,9 +103,9 @@ wire consistency and closing events, with frames from `tests/fixtures/reply-labe
   toggle's authoritative answer is never replayed. Only a successful explicit choice changes the hub.
   The sidebar handler lives in `App`, because the picker can close before the catalog loads. An API
   base alone never names a hub.
-- Routes. `combo-page-routes.ts` matches its paths synchronously, so other Combos routes continue
-  without an added await. Native passthrough writes its final log once, for whichever of terminal,
-  cancel or send failure comes first.
+- Routes. The reply label routes answer only a human dashboard session, and any other method or path
+  falls through to the remaining management routes. Native passthrough writes its final log once, for
+  whichever of terminal, cancel or send failure comes first.
 - Attribution. The router's kind qualifies a reply, and its selected target never names the answer.
   A picker prefix or an encoded slash is removed only when the synthetic row confirms the normalized
   base, and a real combo whose name ends in `--fast` keeps that name. An automatic selector is never

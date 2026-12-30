@@ -49,6 +49,10 @@ import { ManagementRequest } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
+function managementSource(...files: string[]): string {
+  return files.map(file => readFileSync(repoPath("src", "server", "management", file), "utf8")).join("\n");
+}
+
 let root = "";
 let codexHome = "";
 let opencodexHome = "";
@@ -625,30 +629,34 @@ test("a failure cause never carries message text, paths or identifiers (#1784)",
 
 test("the route inventory retains every convergence path after separating subagent routes", () => {
   const counts = Object.fromEntries([
-    ["provider-routes.ts", 8],
-    ["model-routes.ts", 17],
-    ["combo-routes.ts", 10],
-    ["agent-settings-routes.ts", 0],
-    ["agent-feature-routes.ts", 1],
-    ["subagent-model-routes.ts", 1],
-  ].map(([file, expected]) => {
-    const source = readFileSync(repoPath("src", "server", "management", file as string), "utf8");
-    const direct = source.match(/await convergeCodexCatalog\(\)/g)?.length ?? 0;
-    const shared = source.match(/await convergeVisibleCatalogs\(\)/g)?.length ?? 0;
-    if (file === "model-routes.ts") {
-      const helper = source.slice(source.indexOf("const convergeVisibleCatalogs ="), source.indexOf('if (url.pathname ==='));
-      expect(helper.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
+    ["provider-family", ["provider-auxiliary-routes.ts", "provider-context-routes.ts", "provider-preset-routes.ts", "provider-read-routes.ts", "provider-reload-routes.ts", "provider-routes-support.ts", "provider-routes.ts", "provider-test-probe.ts", "provider-test-validation.ts", "provider-upsert.ts", "provider-write-routes.ts"], 8],
+    ["model-family", ["model-alias-routes.ts", "model-catalog-routes.ts", "model-client-config-routes.ts", "model-custom-routes.ts", "model-discovery-routes.ts", "model-route-support.ts", "model-routes.ts", "model-selection-routes.ts", "model-settings-apply.ts", "model-settings-routes.ts"], 17],
+    ["combo-family", ["combo-delete-routes.ts", "combo-read-routes.ts", "combo-routes-support.ts", "combo-routes.ts", "combo-suggestion-routes-split.ts", "combo-suggestion-routes.ts", "combo-verify-routes.ts", "combo-write-routes.ts", "combo-write-validation.ts"], 10],
+    ["agent-settings-routes.ts", ["agent-claude-code-read-route.ts", "agent-claude-code-routes.ts", "agent-codex-routes.ts", "agent-desktop-apply-route.ts", "agent-desktop-routes.ts", "agent-desktop-status-route.ts", "agent-effort-routes.ts", "agent-grok-routes.ts", "agent-injection-routes.ts", "agent-settings-routes-support.ts", "agent-settings-routes.ts", "agent-subagent-routes.ts"], 0],
+    ["agent-feature-routes.ts", ["agent-feature-routes.ts"], 1],
+    ["subagent-model-routes.ts", ["subagent-model-routes.ts"], 1],
+  ].map(([file, files, expected]) => {
+    const source = managementSource(...files as string[]);
+    const direct = source.match(/await (?:ctx\.|shared\.ctx\.)?convergeCodexCatalog\(\)/g)?.length ?? 0;
+    const shared = source.match(/await (?:shared\.)?convergeVisibleCatalogs\(\)/g)?.length ?? 0;
+    if (file === "model-family") {
+      const helperStart = source.indexOf("const convergeVisibleCatalogs =");
+      const helperEnd = source.indexOf('if (url.pathname ===', helperStart);
+      expect(helperStart).toBeGreaterThan(-1);
+      expect(helperEnd).toBeGreaterThan(helperStart);
+      const helper = source.slice(helperStart, helperEnd);
+      expect(helper.match(/await (?:ctx\.)?convergeCodexCatalog\(\)/g)?.length).toBe(1);
       expect(shared).toBe(5);
     }
-    const count = file === "model-routes.ts" ? direct - 1 + shared : direct;
+    const count = file === "model-family" ? direct - 1 + shared : direct;
     expect(count).toBe(expected);
     expect(source).not.toContain("refreshCodexCatalogBestEffort");
     return [file, count];
   }));
   expect(counts).toEqual({
-    "provider-routes.ts": 8,
-    "model-routes.ts": 17,
-    "combo-routes.ts": 10,
+    "provider-family": 8,
+    "model-family": 17,
+    "combo-family": 10,
     "agent-settings-routes.ts": 0,
     "agent-feature-routes.ts": 1,
     "subagent-model-routes.ts": 1,
@@ -656,11 +664,12 @@ test("the route inventory retains every convergence path after separating subage
 });
 
 test("model-discovery settings, acknowledgements and successful ACP refreshes converge the Codex catalog", () => {
-  const source = readFileSync(repoPath("src", "server", "management", "model-routes.ts"), "utf8");
+  const source = managementSource("model-discovery-routes.ts");
   const settings = source.slice(source.indexOf('url.pathname === "/api/model-discovery" && req.method === "PUT"'), source.indexOf('url.pathname === "/api/model-discovery/acknowledge"'));
   const refreshStart = source.indexOf('url.pathname === "/api/model-discovery/refresh"');
   const acknowledge = source.slice(source.indexOf('url.pathname === "/api/model-discovery/acknowledge"'), refreshStart);
-  const refresh = source.slice(refreshStart, source.indexOf('url.pathname === "/api/aliases"'));
+  expect(refreshStart).toBeGreaterThan(-1);
+  const refresh = source.slice(refreshStart);
   expect(refresh).toContain('adapter === "agy-acp" && discovery.status === "ok"');
   expect(refresh.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
   expect(settings.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
@@ -668,22 +677,24 @@ test("model-discovery settings, acknowledgements and successful ACP refreshes co
 });
 
 test("all four alias write routes converge the Codex catalog", () => {
-  const source = readFileSync(repoPath("src", "server", "management", "model-routes.ts"), "utf8");
-  for (const marker of ["providerAliasMatch && req.method", "aliasTemplateMatch && req.method", "modelAliasMatch && req.method", 'url.pathname === "/api/default-aliases"']) {
+  const source = managementSource("model-alias-routes.ts");
+  const markers = ["providerAliasMatch && req.method", "aliasTemplateMatch && req.method", "modelAliasMatch && req.method", 'url.pathname === "/api/default-aliases"'];
+  for (const [index, marker] of markers.entries()) {
     const start = source.indexOf(marker);
     expect(start).toBeGreaterThan(-1);
-    expect(source.slice(start, source.indexOf("\n  if (", start + 1))).toContain("await convergeCodexCatalog()");
+    const next = index + 1 < markers.length ? source.indexOf(markers[index + 1]!, start + 1) : source.length;
+    expect(next).toBeGreaterThan(start);
+    expect(source.slice(start, next)).toContain("await convergeCodexCatalog()");
   }
 });
 
 test("both model-preset write paths converge the Codex catalog", () => {
-  const source = readFileSync(
-    repoPath("src", "server", "management", "model-routes.ts"),
-    "utf8",
-  );
+  const source = managementSource("model-selection-routes.ts");
   const handlerStart = source.indexOf('url.pathname === "/api/model-presets" && req.method === "PUT"');
   expect(handlerStart).toBeGreaterThan(-1);
-  const handlerBody = source.slice(handlerStart, source.indexOf("url.pathname ===", handlerStart + 1));
+  const handlerEnd = source.indexOf("url.pathname ===", handlerStart + 1);
+  expect(handlerEnd).toBeGreaterThan(handlerStart);
+  const handlerBody = source.slice(handlerStart, handlerEnd);
   // The "all" branch and the materialize branch each converge; "custom" only moves the marker,
   // so it deliberately does not.
   expect(handlerBody.match(/await convergeVisibleCatalogs\(\)/g)?.length).toBe(2);
@@ -699,29 +710,18 @@ test("both model-preset write paths converge the Codex catalog", () => {
  * later bump could satisfy the count while this route quietly lost its own convergence.
  */
 test("the per-model settings route converges the Codex catalog once", () => {
-  const source = readFileSync(
-    repoPath("src", "server", "management", "model-routes.ts"),
-    "utf8",
-  );
-  const handlerStart = source.indexOf('url.pathname === "/api/model-settings" && req.method === "PUT"');
-  expect(handlerStart).toBeGreaterThan(-1);
-  // Sliced to the next route check, as above: a fixed far boundary would swallow a later
-  // route's convergence call and count it as this one's.
-  const handlerBody = source.slice(handlerStart, source.indexOf("url.pathname ===", handlerStart + 1));
-  expect(handlerBody.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
-  const earlyReturn = handlerBody.indexOf("if (!changed) return jsonResponse");
+  const handlerBody = managementSource("model-settings-apply.ts");
+  expect(handlerBody.match(/await (?:shared\.ctx\.)?convergeCodexCatalog\(\)/g)?.length).toBe(1);
+  const earlyReturn = handlerBody.indexOf("if (!changed) return managementJsonResponse");
   expect(earlyReturn).toBeGreaterThan(-1);
-  expect(handlerBody.indexOf("await convergeCodexCatalog()")).toBeGreaterThan(earlyReturn);
+  expect(handlerBody.indexOf("await shared.ctx.convergeCodexCatalog()")).toBeGreaterThan(earlyReturn);
 });
 
 test("the attested reload route converges the Codex catalog like the other write paths", () => {
-  const source = readFileSync(
-    repoPath("src", "server", "management", "provider-routes.ts"),
-    "utf8",
-  );
+  const source = managementSource("provider-reload-routes.ts");
   const handlerStart = source.indexOf("LOCAL_PROVIDER_RELOAD_PATH && req.method === \"POST\"");
   expect(handlerStart).toBeGreaterThan(-1);
-  const handlerBody = source.slice(handlerStart, source.indexOf("url.pathname ===", handlerStart + 1));
+  const handlerBody = source.slice(handlerStart);
   expect(handlerBody).toContain("await convergeCodexCatalog()");
 });
 
@@ -732,15 +732,9 @@ test("the attested reload route converges the Codex catalog like the other write
  * by an unrelated extra call while the batch route loses its own convergence.
  */
 test("the atomic provider batch route converges the Codex catalog once", () => {
-  const source = readFileSync(
-    repoPath("src", "server", "management", "provider-routes.ts"),
-    "utf8",
-  );
-  const handlerStart = source.indexOf('url.pathname === "/api/providers" && req.method === "PUT"');
+  const source = managementSource("provider-write-routes.ts");
+  const handlerStart = source.indexOf("async function replaceProviders");
   expect(handlerStart).toBeGreaterThan(-1);
-  const handlerBody = source.slice(handlerStart, source.indexOf(
-    'url.pathname === "/api/providers" && req.method === "POST"',
-    handlerStart + 1,
-  ));
+  const handlerBody = source.slice(handlerStart, source.indexOf("function changeAccountMode", handlerStart));
   expect(handlerBody.match(/await convergeCodexCatalog\(\)/g)?.length).toBe(1);
 });

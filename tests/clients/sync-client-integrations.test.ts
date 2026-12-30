@@ -17,7 +17,7 @@ import type { IntegrationWriterLockSeams } from "../../src/integrations/writer-l
 import { applyIntegration, disableIntegrationCoordinated } from "../../src/integrations/writer";
 import type { OcxConfig } from "../../src/types";
 import { discoverRuntimeCapabilities } from "../../src/server/runtime-discovery";
-import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes";
+import { syncEnabledClientIntegrations } from "../../src/server/management/config-routes-support";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /**
@@ -46,7 +46,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   });
 
   test("Codex runs before the clients that read its catalog, and a refused sync stops the fan-out", async () => {
-    const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("../../src/server/management/config-action-routes.ts", import.meta.url)).text();
     const routeStart = src.indexOf('url.pathname === "/api/sync"');
     expect(routeStart).toBeGreaterThan(-1);
     const route = src.slice(routeStart, routeStart + 1400);
@@ -58,7 +58,7 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   });
 
   test("each client is gated on its own toggle and its failure stays non-fatal", async () => {
-    const src = await Bun.file(new URL("../../src/server/management/config-routes.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("../../src/server/management/config-routes-support.ts", import.meta.url)).text();
     const start = src.indexOf("async function syncEnabledClientIntegrations");
     expect(start).toBeGreaterThan(-1);
     // The function ends at its own column-0 closing brace, whatever declaration follows it.

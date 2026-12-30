@@ -42861,7 +42861,17 @@
 1	a copy table that only English has is added to the other locales
 1	a key that a copy table and a domain module both define stops the fix
 1	a prefix in two domains is an error, and the longest prefix wins
+1	a returned function keeps its lexical bindings, including hoisted helpers
+1	branch returns agree on their child or fall back to the wrapper
+1	child paths, local table prefixes and literal overrides keep their source in spread order
+1	only the declared binding supplies keys across redeclarations and destructuring
+1	ownership follows returned values and ignores unused scopes
+1	recursive table lookups cannot poison a later spread or another export
+1	repeated spreads reuse shapes without retaining a caller prefix or position
 1	reports a file over the size limit
+1	returns respect switch scopes, loops and overriding finally blocks
+1	the checker attributes copy errors without calling unrelated exports
+1	the checker reports the child of a composed table for invalid and missing translations
 1	this repository follows its own layout in every locale
 # icacls executable authority
 1	default runners resolve icacls from the trusted System32 path, not PATH
