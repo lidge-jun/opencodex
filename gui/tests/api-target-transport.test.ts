@@ -98,6 +98,37 @@ test("a legacy relay mismatch or unavailable status sends no mutation", async ()
   expect(calls).toEqual(["/api/machine/status"]);
 });
 
+test("an aborted legacy preflight rejects without a mutation or a wrong target notice", async () => {
+  configureApiTargets(relayTargets(HUB_A));
+  const events: string[] = [];
+  let abortOnNotice: AbortController | undefined;
+  win.addEventListener(TARGET_CHANGED_EVENT, () => events.push("changed"));
+  win.addEventListener(TARGET_PREFLIGHT_LEGACY_EVENT, () => { events.push("legacy"); abortOnNotice?.abort(); });
+  const send = (signal: AbortSignal) => targetFetch(captureApiTarget("shared"), "/api/machine/hub-relay/api/providers?name=p",
+    { method: "PATCH", body: "{}", signal }).then(() => "sent", (error: Error) => error.name);
+  const calls: string[] = [];
+  const lateReplies = [null, Response.json({ sharedServerOrigin: HUB_A }), Response.json({ sharedServerOrigin: HUB_B }),
+    new Response("not json"), new Response("", { status: 503 })];
+  for (const late of lateReplies) {
+    const controller = new AbortController();
+    globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+      calls.push(String(input));
+      if (!init?.signal) return Response.json({ sharedServerOrigin: HUB_A });
+      if (init.signal.aborted) throw init.signal.reason;
+      return new Promise<Response>((resolve, reject) => init.signal!.addEventListener("abort", () =>
+        late ? resolve(late) : reject(init.signal!.reason)));
+    }) as typeof fetch;
+    const sent = send(controller.signal);
+    controller.abort();
+    expect(await sent).toBe("AbortError");
+  }
+  abortOnNotice = new AbortController();
+  globalThis.fetch = (async (input: unknown) => { calls.push(String(input)); return Response.json({ sharedServerOrigin: HUB_A }); }) as typeof fetch;
+  expect(await send(abortOnNotice.signal)).toBe("AbortError");
+  expect(calls).toEqual(Array(6).fill("/api/machine/status"));
+  expect(events).toEqual(["legacy"]);
+});
+
 test("a matching legacy preflight sends the mutation and emits one scoped notice", async () => {
   const calls: string[] = [];
   const notices: Array<{ targetKey?: string }> = [];

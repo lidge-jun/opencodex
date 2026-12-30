@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { Window } from "happy-dom";
 import { installDom, type DomHarnessWithHost } from "./helpers/dom-harness";
 import { act, useLayoutEffect, type ReactNode } from "react";
@@ -264,9 +264,9 @@ test("reconciliation rejects a live row that still has quota signals off", () =>
 
 const RELAY = "/api/machine/hub-relay";
 const hubs = { a: "http://hub-a.example", b: "http://hub-b.example" };
-function relayTo(hub: keyof typeof hubs) {
+function relayTo(hub: keyof typeof hubs, verified = true) {
   const base = standaloneApiTargets(RELAY);
-  configureApiTargets({ ...base, connected: true, apiKeyId: "fixture-key", relayTargetCheck: "expected-target-v1",
+  configureApiTargets({ ...base, connected: true, apiKeyId: "fixture-key", ...(verified && { relayTargetCheck: "expected-target-v1" as const }),
     shared: { ...base.shared, baseUrl: RELAY, serverOrigin: hubs[hub], transport: "relay" } });
 }
 
@@ -358,6 +358,38 @@ test("a change queued for one hub never reaches the hub that replaced it at the 
     expect(seen).toEqual([replyLabelHub(replacement)]);
   } finally {
     stop();
+  }
+});
+
+test("a stalled legacy relay check ends at the deadline, sends no change and frees the hub", async () => {
+  const deadline = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const asked = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const seen: unknown[] = [];
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    calls.push(`${init?.method ?? "GET"} ${String(url)}`);
+    const signal = init?.signal;
+    if (!String(url).endsWith("/api/machine/status") || !signal) {
+      signal?.throwIfAborted();
+      return Response.json(signal ? { enabled: true, locale: "ko" } : { sharedServerOrigin: hubs.a });
+    }
+    asked.resolve();
+    return new Promise<Response>(resolve => signal.addEventListener("abort", () => resolve(Response.json({ sharedServerOrigin: hubs.a }))));
+  }) as typeof fetch;
+  const stop = observeReplyLabels((_hub, state) => seen.push(state));
+  try {
+    relayTo("a", false);
+    const target = captureApiTarget("shared", RELAY);
+    const queued = [updateReplyLabels(target, { locale: "ja" }), updateReplyLabels(target)];
+    await Promise.race([asked.promise, queued[0]]);
+    deadline.abort();
+    await Promise.all(queued);
+    expect(calls).toEqual([`GET ${RELAY}/api/machine/status`, `GET ${RELAY}/api/combo-reply-labels`]);
+    expect(seen).toEqual([{ enabled: true, locale: "ko" }]);
+  } finally {
+    stop();
+    timeout.mockRestore();
   }
 });
 

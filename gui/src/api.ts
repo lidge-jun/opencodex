@@ -403,18 +403,17 @@ function targetCheckUnavailableResponse(): Response {
   return response;
 }
 
-async function legacyRelayPreflight(capture: ApiTargetCapture): Promise<Response | null> {
+async function legacyRelayPreflight(capture: ApiTargetCapture, signal: AbortSignal | undefined): Promise<Response | null> {
   try {
-    const machineBase = runtime("machine").target.baseUrl;
-    const response = await globalThis.fetch(`${machineBase}/api/machine/status`, { cache: "no-store" });
+    const response = await globalThis.fetch(`${runtime("machine").target.baseUrl}/api/machine/status`, { cache: "no-store", signal });
     if (!response.ok) return targetCheckUnavailableResponse();
     const status = await response.json().catch(() => null) as { sharedServerOrigin?: unknown } | null;
     if (typeof status?.sharedServerOrigin !== "string" || status.sharedServerOrigin !== capture.origin) {
-      try { window.dispatchEvent(new window.Event(TARGET_CHANGED_EVENT)); } catch { /* non-browser */ }
+      try { if (!signal?.aborted) window.dispatchEvent(new window.Event(TARGET_CHANGED_EVENT)); } catch { /* non-browser */ }
       return targetChangedResponse();
     }
     try {
-      window.dispatchEvent(new window.CustomEvent(TARGET_PREFLIGHT_LEGACY_EVENT, { detail: { targetKey: capture.targetKey } }));
+      if (!signal?.aborted) window.dispatchEvent(new window.CustomEvent(TARGET_PREFLIGHT_LEGACY_EVENT, { detail: { targetKey: capture.targetKey } }));
     } catch { /* non-browser */ }
     return null;
   } catch {
@@ -455,7 +454,8 @@ export async function targetFetch(
     if (negotiated === "expected-target-v1") {
       headers.set(EXPECTED_TARGET_HEADER, capture.origin);
     } else if (mutation) {
-      const refusal = await legacyRelayPreflight(capture);
+      const refusal = await legacyRelayPreflight(capture, init?.signal ?? undefined);
+      init?.signal?.throwIfAborted();
       if (refusal) return refusal;
       if (!targetCaptureMatches(capture)) return targetChangedResponse();
     }
