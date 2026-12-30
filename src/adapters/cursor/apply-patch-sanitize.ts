@@ -419,15 +419,21 @@ function convertGitSection(lines: readonly string[]): string[] | undefined {
   return [...header, ...body];
 }
 
-/** A hunk without a known file, such as one under plain file names. Leaving it out would lose its edits silently. */
+/** The plain name on the `---` or `+++` line of a section, if it has one before its first hunk. */
+function plainHeaderName(section: readonly string[], mark: "-" | "+"): string | undefined {
+  const line = section.find(candidate => candidate.startsWith(mark) || candidate.startsWith("@@"));
+  if (!line?.startsWith(`${mark.repeat(3)} `) || GIT_FILE_HEADER.test(line)) return undefined;
+  return unquoteGitPath(line.slice(4).replace(DIFF_DATE, ""));
+}
+
+/** Plain file names can leave a hunk without a known file, or with the file of a `diff --git` line it does not belong to. */
 function hasUnclaimedHunk(section: readonly string[]): boolean {
-  if (convertGitSection(section) === undefined) return cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
-  // An added or deleted file with a plain name can also follow the diff --git line of another file.
-  const diff = section.map(parseDiffGitPaths).find(path => path !== undefined);
-  const header = section.map((_, index) => parseFileHeader(section, index)).find(found => found !== undefined);
-  if (!diff || !header || isDevNull(header.minus) === isDevNull(header.plus)) return false;
-  const named = isDevNull(header.minus) ? header.plus : header.minus;
-  return !GIT_FILE_HEADER.test(named) && ![diff.a, diff.b].includes(unquoteGitPath(named.slice(4).replace(DIFF_DATE, "")));
+  const op = convertGitSection(section)?.[0];
+  if (op === undefined) return cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
+  // The plain +++ line would become the first line of the added file.
+  if (op.startsWith("*** Add File:")) return plainHeaderName(section, "+") !== undefined;
+  const removed = op.startsWith("*** Delete File:") ? plainHeaderName(section, "-") : undefined;
+  return removed !== undefined && op !== `*** Delete File: ${removed}`;
 }
 
 function hasCodexFileOp(lines: readonly string[]): boolean {
