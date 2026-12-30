@@ -27,6 +27,7 @@ export async function exerciseDesktopRecovery({ fixture, liveFixtureRoots }: Ret
   const gate = new SharedArrayBuffer(8), fence = createCodexCliUpdateFence();
   let installs = 0, probes = 0, waits = 0, terminal = false, deferredScans = 0;
   let finalPins: boolean[] = [], restorationReads = 0, unchangedCalls = 0;
+  let finalChecks = 0, refused = 0;
   const unchanged = unmodified ? spyOn(desktopPublication, "installDesktopPackages").mockImplementation(() => {
     unchangedCalls++;
     return "unmodified";
@@ -43,6 +44,7 @@ export async function exerciseDesktopRecovery({ fixture, liveFixtureRoots }: Ret
         [join(f.prefix, name), join(f.prefix, name.replace(/^codex/, "codex.opencodex-real"))])].map(path => {
         try { fs.closeSync(fs.openSync(path, "r+")); return false; } catch { return true; }
       });
+      if (unmodified && ++finalChecks === 1) return false;
     }
     return verify(entries, timeout);
   });
@@ -68,7 +70,9 @@ export async function exerciseDesktopRecovery({ fixture, liveFixtureRoots }: Ret
       inspect: async input => {
         const readingOriginal = unmodified ? unchangedCalls > 0 : terminal && deferredScans === 2;
         if (readingOriginal && ++restorationReads === 1) throw new Error("fixture_read_interrupted");
-        return inspectCodexCliInstall(input);
+        const seen = await inspectCodexCliInstall(input);
+        if (unmodified && restorationReads === 3) return { ...seen, packageVersion: "0.0.0" };
+        return seen;
       },
       scanProcesses: () => terminal && ++deferredScans === 1 ? { kind: "unavailable" } : f.deps.scanProcesses(),
       commitWindow: createWorkerCommitWindow({ gate, fence, owner: allocateCodexCliUpdateGateOwner(gate) }),
@@ -104,6 +108,12 @@ export async function exerciseDesktopRecovery({ fixture, liveFixtureRoots }: Ret
     const deadline = performance.now() + 5000;
     while (!recovered && performance.now() < deadline) {
       recovered = await recoverWindowsCodexCliInstallations();
+      if (unmodified && finalChecks === 1) {
+        expect(recovered).toBe(0);
+        expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
+        for (const name of names) expect(() => fs.closeSync(fs.openSync(name, "r+"))).toThrow();
+        refused++;
+      }
       if (deferredScans === 1) {
         expect(recovered).toBe(0);
         expect(Atomics.load(new Int32Array(gate), 0)).not.toBe(0);
@@ -118,7 +128,8 @@ export async function exerciseDesktopRecovery({ fixture, liveFixtureRoots }: Ret
     }
     if (recovered) liveFixtureRoots.delete(f.root);
     expect(deferredScans).toBe(unmodified ? 0 : 2);
-    expect(restorationReads).toBe(2);
+    if (unmodified) expect([refused, finalChecks]).toEqual([2, 2]);
+    expect(restorationReads).toBe(unmodified ? 4 : 2);
     expect(finalPins).toEqual(names.map(() => true));
     expect([recovered, await recoverWindowsCodexCliInstallations(), installs]).toEqual([1, 0, 1]);
     expect([unchangedCalls, probes, waits]).toEqual(unmodified ? [1, 0, 0] : [0, 1, 2]);

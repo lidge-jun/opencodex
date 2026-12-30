@@ -71,6 +71,10 @@ export async function publishDesktop(state: WindowsReadback, installPrefix: stri
   if (live.processes.length) return finish("not_applied", "blocked_active_session");
   state.preserve(true);
   const swap = installDesktopPackages(evidence.prefix, owner.staging, layout, original, payload);
+  if (swap === "installation_readback_limit") {
+    state.preserve(false);
+    return finish("not_applied", swap);
+  }
   if (swap === "recovery-required") return finish("ambiguous", "installation_readback_unverified");
   const authority = owner.authority;
   const verifyRestoration = async () => {
