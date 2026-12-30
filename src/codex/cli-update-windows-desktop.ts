@@ -56,6 +56,16 @@ export async function withWindowsDesktopSelection<T>(
   // A deferred version check must be able to return its ambiguous result while
   // the original worker keeps the record, six launchers and selection pinned.
   const early = Promise.withResolvers<T>();
+  let current: WindowsDesktopSelection | undefined;
+  let resume: PromiseWithResolvers<void> | undefined;
+  let attempt: PromiseWithResolvers<void> | undefined;
+  function waitForExplicitRetry(error: unknown) {
+    if (!attempt) throw error;
+    resume = Promise.withResolvers<void>();
+    attempt.reject(error);
+    attempt = undefined;
+    return resume.promise;
+  }
   const completion: Promise<T | undefined> = withWindowsAutostartRecord<T | undefined>(config, async (record, binding, files) => {
     if (!desktopShimRecordMatches(record, prefix)) return;
     for (const [i, wrapper] of wrappers.entries()) {
@@ -67,20 +77,28 @@ export async function withWindowsDesktopSelection<T>(
       config, launcher: desktopBackupName(win32.join(prefix, "codex.cmd")), node: win32.join(nodeDir, "node.exe"),
       binding: createHash("sha256").update(binding).update(JSON.stringify(files.map(f => [f.path, f.identity, f.digest]))).digest("hex"),
     });
-    let release: PromiseWithResolvers<void> | undefined;
+    current = selection;
     held.set(selection, () => {
-      if (release) throw new Error("desktop_selection_already_retained");
-      const pin = release = Promise.withResolvers<void>();
-      return async () => { pin.resolve(); await completion; };
+      if (resume) throw new Error("desktop_selection_already_retained");
+      resume = Promise.withResolvers<void>();
+      return () => {
+        if (!attempt) {
+          attempt = Promise.withResolvers<void>();
+          resume!.resolve();
+        }
+        return attempt.promise;
+      };
     });
-    try {
-      const result = await run({
-        configDir: config, arch: "x64", selectionAttested: true, windowsDesktop: selection,
-        env: { PATH: nodeDir, PATHEXT: ".EXE;.CMD" }, windowsStandaloneBinDir: null,
-      });
-      if (release) { early.resolve(result); await release.promise; }
-      return result;
-    } finally { held.delete(selection); }
-  }, requests.map(r => ({ ...r, requireCanonicalPath: true })));
+    const result = await run({
+      configDir: config, arch: "x64", selectionAttested: true, windowsDesktop: selection,
+      env: { PATH: nodeDir, PATHEXT: ".EXE;.CMD" }, windowsStandaloneBinDir: null,
+    });
+    if (resume) { early.resolve(result); await resume.promise; }
+    return result;
+  }, requests.map(r => ({ ...r, requireCanonicalPath: true })), waitForExplicitRetry).finally(() => {
+    if (current) held.delete(current);
+  });
+  // A retained attempt completes only after the final record and launcher checks and pin closure.
+  void completion.then(() => attempt?.resolve(), error => attempt?.reject(error));
   return Promise.race([completion, early.promise]);
 }
