@@ -2,7 +2,7 @@ import { decisionQuotaSinkActive, invalidateDecisionKeyQuotas, replaceCollectedD
 import { providerDecisionWindows } from "../quota-decision-publication";
 import type { DecisionQuotaWindow } from "../quota-decision-snapshot";
 import { createHash } from "node:crypto";
-import { effectiveCodexAuthAccountId, listCodexAuthAccountsSnapshot } from "../../codex/auth-api";
+import { codexQuotaReader, type CodexAuthAccountsSnapshotPromise } from "./codex-quota-reader";
 import { CODEX_EXHAUSTED_USAGE_PERCENT, withoutRetiredCodexQuota, type StoredAccountQuota } from "../../codex/quota";
 import { isMainAccountIdentityGenerationLive } from "../../codex/main-account-cache";
 import { codexPlanKey } from "../../codex/plan";
@@ -222,8 +222,6 @@ function cacheKey(config: OcxConfig): string {
   return `${config.defaultProvider}|${providers}`;
 }
 
-export type CodexAuthAccountsSnapshotPromise = ReturnType<typeof listCodexAuthAccountsSnapshot>;
-
 export function hasCodexPoolProvider(config: OcxConfig): boolean {
   return Object.entries(config.providers).some(([name, provider]) => (
     provider.disabled !== true
@@ -284,8 +282,9 @@ export function cacheKeyWithAggregationState(
   if (!hasCodexPoolProvider(config)) return base;
   return (async () => {
     try {
-      const activeId = effectiveCodexAuthAccountId(config);
-      const snapshot = await (prefetchedSnapshot ?? listCodexAuthAccountsSnapshot(config, false));
+      const reader = codexQuotaReader();
+      const activeId = reader.effectiveCodexAuthAccountId(config);
+      const snapshot = await (prefetchedSnapshot ?? reader.listCodexAuthAccountsSnapshot(config, false));
       const now = Date.now();
       const rows = snapshot.accounts.map(account => ({
         isMain: account.isMain,
