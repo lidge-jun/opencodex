@@ -890,7 +890,7 @@ describe("CLI /api sync wiring for stale app-servers (#476)", () => {
   const dispatchSource = readFileSync(repoPath("src", "cli", "dispatch.ts"), "utf8");
   const syncSource = readFileSync(repoPath("src", "cli", "sync-command.ts"), "utf8");
   const configRoutesSource = readFileSync(
-    repoPath("src", "server", "management", "config-routes.ts"),
+    repoPath("src", "server", "management", "config-action-routes.ts"),
     "utf8",
   );
 
@@ -971,7 +971,7 @@ describe("CLI /api sync wiring for stale app-servers (#476)", () => {
   test("POST /api/sync attaches staleAppServerHint only after a write and never enumerates processes", () => {
     const syncHandler = configRoutesSource.slice(
       configRoutesSource.indexOf('url.pathname === "/api/sync"'),
-      configRoutesSource.indexOf('url.pathname === "/api/update/check"'),
+      configRoutesSource.indexOf('url.pathname === "/api/update/run"'),
     );
     expect(syncHandler).toContain("attachStaleAppServerHint(result)");
     expect(syncHandler).not.toContain("listCodexAppServerProcesses");

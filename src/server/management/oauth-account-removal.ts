@@ -1,3 +1,4 @@
+import { clearDevinCloudDirectCaches, isDevinCloudDirectProvider } from "./oauth-account-routes-support";
 import { emailMaskingEnabled } from "../../lib/privacy";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import { clearLoginState, isPublicOAuthProvider, oauthAccountInUse, removeOAuthAccount, signOutOfOAuthAccount } from "../../oauth";
@@ -20,11 +21,7 @@ async function clearRemovedAccountCaches(provider: string, clearQuota: ClearQuot
   for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
   clearGatherRoutedModelsInflight();
   clearQuota(provider, true);
-  if (provider === "devin" || provider === "devin-cli") {
-    const { clearCachedUserJwt, clearCachedCatalog } = await import("../../adapters/devin/cloud-direct");
-    clearCachedUserJwt();
-    clearCachedCatalog();
-  }
+  if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
 }
 
 async function withRemovalConsent<T>(ctx: ManagementContext, provider: string, remove: () => Promise<T>): Promise<T | Response> {

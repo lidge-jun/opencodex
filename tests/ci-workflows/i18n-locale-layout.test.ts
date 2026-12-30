@@ -2,10 +2,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs, runCheckI18n } from "../../scripts/check-i18n";
 import { compareWithRef } from "../../scripts/lib/i18n-compare-ref";
 import { domainByPrefix, domainOfKey, LOCALE_DOMAINS } from "../../scripts/lib/i18n-domains";
-import { GUI_LOCALES, localeExportName, walkFiles } from "../../scripts/lib/i18n-layout";
+import { copySourceLookup } from "../../scripts/lib/i18n-copy-sources";
+import { GUI_LOCALES, loadTypeScript, localeExportName, type TsObjectLiteralExpression, walkFiles } from "../../scripts/lib/i18n-layout";
 import {
   checkLocaleLayout,
   MAX_I18N_FILE_BYTES,
@@ -283,12 +285,16 @@ describe("--fix-layout", () => {
 });
 
 describe("i18n layout check", () => {
-  test("reports a file over the size limit", () => {
+  test("reports a file over the size limit", async () => {
     const root = splitFixture();
     writeFixtureFile(root, `${I18N}/large-copy.ts`, `// ${"x".repeat(MAX_I18N_FILE_BYTES)}\n`);
     expect(checkLocaleLayout(root, planLocaleLayout(root, { domains }))).toEqual([
       expect.objectContaining({ kind: "oversized-file", file: `${I18N}/large-copy.ts` }),
     ]);
+    const report = await runCheckI18n({ rootDir: root, domains });
+    expect(report.catalogErrors).toContainEqual(expect.objectContaining({
+      kind: "oversized-file", file: `${I18N}/large-copy.ts`, key: "-",
+    }));
   });
 
   function addEnglishTable(root: string, key: string): void {
@@ -304,6 +310,301 @@ describe("i18n layout check", () => {
     const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
     expect(report.catalogErrors).toEqual([]);
     expect(read(root, `${I18N}/tr.ts`)).toContain('...extraCopy("tr")');
+  });
+
+  test("the checker attributes copy errors without calling unrelated exports", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.key");
+    const file = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, file, [
+      'export const extraCopy = (locale: string) => ({ "table.key": locale === "ko" ? "테스트" : locale + " {name}" });',
+      'export let calls = 0;',
+      'export function useCopy() { calls++; }',
+      'export function helper() { calls++; }',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    expect(report.catalogErrors).toContainEqual(expect.objectContaining({
+      kind: "placeholder-mismatch", file, locale: "ko", key: "table.key",
+    }));
+    expect((await import(pathToFileURL(join(root, file)).href)).calls).toBe(0);
+    expect(report.summary.sidecarFiles).toBe(1);
+  });
+
+  test("the checker reports the child of a composed table for invalid and missing translations", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.placeholder");
+    const file = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, file, [
+      'export const childCopy = (locale: string) => ({',
+      '  "table.placeholder": locale === "ko" ? "이름" : locale + " {name}",',
+      '  ...(locale === "ko" ? {} : { "table.missing": "Hello " + locale }),',
+      '  "table.empty": locale === "en" ? "" : "Title " + locale,',
+      '});',
+      'export let calls = 0;',
+      'export function useChild() { calls++; }',
+    ].join("\n"));
+    writeFixtureFile(root, `${I18N}/extra-copy.ts`, [
+      'import { childCopy as inner } from "./child-copy";',
+      'export function extraCopy(locale: string) { return { ...inner(locale) }; }',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    expect(report.catalogErrors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "placeholder-mismatch", file, locale: "ko", key: "table.placeholder" }),
+      expect.objectContaining({ kind: "missing-key", file, locale: "ko", key: "table.missing" }),
+      expect.objectContaining({ kind: "empty-value", file, locale: "en", key: "table.empty" }),
+    ]));
+    expect((await import(pathToFileURL(join(root, file)).href)).calls).toBe(0);
+  });
+
+  test("child paths, local table prefixes and literal overrides keep their source in spread order", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "table.key");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const direct = `${I18N}/direct-copy.ts`;
+    const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, `${I18N}/helper.ts`,
+      'export const helper = locale => ({ opaque: locale === "ko" ? "이름" : locale + " {name}" });');
+    writeFixtureFile(root, child, [
+      'export const earlierCopy = locale => ({ opaque: locale, subtitle: locale });',
+      'export function childCopy(locale: string) {',
+      '  const value = locale === "ko" ? "이름" : locale + " {name}";',
+      '  return { "child.key": value, title: locale, subtitle: value };',
+      '}',
+    ].join("\n"));
+    writeFixtureFile(root, `${I18N}/nested/part-copy.ts`, [
+      'import { childCopy } from "../child-copy";',
+      'export const partCopy = (locale: string) => { const part = childCopy(locale); return { ...part }; };',
+    ].join("\n"));
+    writeFixtureFile(root, direct, [
+      'const copyTable = (prefix, rows) => locale => ({ [prefix + ".key"]: rows.key(locale) });',
+      'const rows = { key: locale => locale === "ko" ? "이름" : locale + " {name}" };',
+      'const baseCopy = copyTable("table", rows);',
+      'export const directCopy = locale => ({ ...baseCopy(locale), "table.override": locale });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { partCopy } from "./nested/part-copy";',
+      'import { directCopy } from "./direct-copy";',
+      'import { earlierCopy } from "./child-copy";',
+      'import { helper } from "./helper";',
+      'const mixed = locale => ({ ...earlierCopy(locale), ...helper(locale) });',
+      'export const extraCopy = locale => {',
+      '  const title = locale === "ko" ? "이름" : locale + " {name}", subtitle = locale;',
+      '  return { ...earlierCopy(locale), ...mixed(locale), "table.key": locale, ...directCopy(locale),',
+      '    subtitle, ...partCopy(locale), title, ...(locale === "ko" ? {} : {}),',
+      '    "table.override": title };',
+      '};',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "child.key": child, "table.key": direct, "table.override": wrapper, title: wrapper, subtitle: child, opaque: wrapper,
+    });
+  });
+
+  test("ownership follows returned values and ignores unused scopes", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "unused");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const child = `${I18N}/entry-copy.ts`;
+    writeFixtureFile(root, child, [
+      'const copyTable = (prefix, rows) => locale => ({ [prefix + ".inline"]: rows.inline(locale) });',
+      'const single = copyTable("table", { inline: locale => locale === "ko" ? "이름" : locale + " {name}" });',
+      'export const entryCopy = locale => ({ ...single(locale),',
+      '  "table.local": locale === "ko" ? "이름" : locale + " {name}" });',
+      'export const direct = locale => ({ "table.computed": locale, "table.nested": locale === "ko" ? "이름" : locale + " {name}" });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { entryCopy, direct } from "./entry-copy";',
+      'export function extraCopy(locale) {',
+      '  const part = { ...entryCopy(locale) };',
+      '  return { ...part, ...direct(locale), ["table.computed"]: locale === "ko" ? "이름" : locale + " {name}" };',
+      '  function unused() { return { "table.nested": "not a translation" }; }',
+      '}',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "table.local": child, "table.nested": child, "table.computed": wrapper, "table.inline": child,
+    });
+  });
+
+  test("a returned function keeps its lexical bindings, including hoisted helpers", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "unused");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, child, [
+      'const text = locale => locale === "ko" ? "이름" : locale + " {name}";',
+      'export const childCopy = locale => ({ "table.scope": text(locale) });',
+      'export const tailCopy = locale => ({ "table.hoist": text(locale) });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy, tailCopy } from "./child-copy";',
+      'function selected(locale) { return childCopy(locale); }',
+      'export function extraCopy(locale) {',
+      '  const childCopy = () => ({ "table.scope": "unrelated" });',
+      '  return { ...selected(locale), ...later() };',
+      '  function later() { return tailCopy(locale); }',
+      '}',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "table.scope": child, "table.hoist": child,
+    });
+  });
+
+  test("branch returns agree on their child or fall back to the wrapper", async () => {
+    const root = splitFixture();
+    addEnglishTable(root, "unused");
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, child, [
+      'const text = locale => locale === "ko" ? "이름" : locale + " {name}";',
+      'export const childCopy = locale => ({ "table.same": text(locale) });',
+      'export const altCopy = locale => ({ "table.either": text(locale) });',
+    ].join("\n"));
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy, altCopy } from "./child-copy";',
+      'function selected(locale) {',
+      '  if (locale === "ko") { const part = childCopy(locale); return part; }',
+      '  else { return { ...childCopy(locale) }; }',
+      '  return { "table.same": "unreachable" };',
+      '}',
+      'function different(locale) {',
+      '  if (locale === "ko") return altCopy(locale);',
+      '  return { "table.either": locale + " {name}" };',
+      '}',
+      'export const extraCopy = locale => ({ ...selected(locale), ...different(locale) });',
+    ].join("\n"));
+    const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
+    const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
+    expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
+      "table.same": child, "table.either": wrapper,
+    });
+  });
+
+  test("repeated spreads reuse shapes without retaining a caller prefix or position", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ "key": "child" });');
+    const wrapper = `${I18N}/extra-copy.ts`;
+    const depth = 12;
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'const base = (again = false) => again ? base() : childCopy();',
+      'const part0 = base();',
+      ...Array.from({ length: depth }, (_, i) => "const part" + (i + 1) + " = { ...part" + i + ", ...part" + i + " };"),
+      'const copyTable = (prefix, rows) => () => ({ [prefix + ".key"]: rows.key });',
+      `const lhs = copyTable("left", part${depth}), rhs = copyTable("right", part${depth});`,
+      'export const extraCopy = () => ({ ...lhs(), "left.key": "override", ...rhs(), ...lhs() });',
+    ].join("\n"));
+    let visits = 0;
+    const ts = loadTypeScript(root);
+    const sources = copySourceLookup(root, {
+      ...ts,
+      isObjectLiteralExpression(node): node is TsObjectLiteralExpression {
+        const match = ts.isObjectLiteralExpression(node);
+        if (match) visits++;
+        return match;
+      },
+    });
+    expect(Object.fromEntries(sources(join(root, wrapper), "extraCopy"))).toEqual({
+      "left.key": child, "right.key": child,
+    });
+    expect(sources(join(root, wrapper), "extraCopy").get("left.key")).toBe(child);
+    expect(visits).toBeGreaterThan(0);
+    expect(visits).toBeLessThanOrEqual(depth + 2);
+  });
+
+  test("recursive table lookups cannot poison a later spread or another export", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'const first = (recurse = false) => recurse ? second() : childCopy();',
+      'export const second = () => first();',
+      'export const extraCopy = () => ({ ...first(), key: "local", ...second() });',
+    ].join("\n"));
+    for (const order of [["extraCopy", "second"], ["second", "extraCopy"]]) {
+      const sources = copySourceLookup(root);
+      for (const name of order) expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+  });
+
+  test("only the declared binding supplies keys across redeclarations and destructuring", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'var part = childCopy; var part;',
+      'export function repeated() { return part(); }',
+      'let stable = childCopy;',
+      'export function readStable() { return stable(); }',
+      'function shadow() { let stable = childCopy; stable = () => ({ key: "other" }); }',
+      'let selected = childCopy;',
+      'selected = () => ({ key: "local" });',
+      'export const reassigned = () => selected();',
+      'let nestedWrite = childCopy;',
+      '({ nestedWrite } = { nestedWrite: selected });',
+      'export const changed = () => nestedWrite();',
+      'const key = ["ke", "y"].join("");',
+      'export const computed = () => ({ ...childCopy(), [key]: "local" });',
+      'export const earlier = () => ({ [key]: "local", ...childCopy() });',
+      'export const known = () => ({ ...childCopy(), ["different"]: "local" });',
+      'export function mutated() { const rows = { ...childCopy() }; rows["key"] = "local"; return rows; }',
+      'export function aliased() { const rows = childCopy(); const alias = rows; alias.key = "local"; return rows; }',
+      'export function assigned() { const rows = childCopy(); let alias; alias = rows; Object.assign(alias, { key: "local" }); return rows; }',
+      'export function cloned() { const rows = childCopy(); const copy = { ...rows }; copy.key = "local"; return rows; }',
+      'export function local() { var part; return { ...part }; }',
+      'function nested({ a: [childCopy] }) { return childCopy(); }',
+      'export const param = () => nested({ a: [() => ({ key: "local" })] });',
+      'export function destructured() {',
+      '  const { childCopy } = { childCopy: () => ({ key: "local" }) };',
+      '  return childCopy();',
+      '}',
+    ].join("\n"));
+    const sources = copySourceLookup(root);
+    for (const name of ["repeated", "readStable", "earlier", "known", "cloned"]) {
+      expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+    for (const name of ["local", "param", "destructured", "reassigned", "changed", "computed", "mutated", "aliased", "assigned"]) {
+      expect(sources(join(root, wrapper), name).get("key") ?? wrapper).toBe(wrapper);
+    }
+  });
+
+  test("returns respect switch scopes, loops and overriding finally blocks", () => {
+    const root = fixture();
+    const child = `${I18N}/child-copy.ts`;
+    const wrapper = `${I18N}/extra-copy.ts`;
+    writeFixtureFile(root, child, 'export const childCopy = () => ({ key: "child" });');
+    writeFixtureFile(root, wrapper, [
+      'import { childCopy } from "./child-copy";',
+      'export function table(locale) {',
+      '  switch (locale) { case "ko": return childCopy(); default: return { ...childCopy() }; }',
+      '  return { key: "unreachable" };',
+      '}',
+      'export function other(locale) {',
+      '  switch (locale) { default: const childCopy = () => ({ key: "local" }); return childCopy(); }',
+      '}',
+      'export function loop() {',
+      '  for (const value of [1]) { class Unused { method() { return { key: "unused" }; } } return childCopy(); }',
+      '}',
+      'export function attempt() { try { return childCopy(); } catch { throw new Error(); } }',
+      'export function final() { try { return { key: "unused" }; } finally { return childCopy(); } }',
+      'export function shadow() { try { return childCopy(); } finally { return { key: "local" }; } }',
+    ].join("\n"));
+    const sources = copySourceLookup(root);
+    for (const name of ["table", "loop", "attempt", "final"]) {
+      expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+    for (const name of ["other", "shadow"]) {
+      expect(sources(join(root, wrapper), name).get("key") ?? wrapper).toBe(wrapper);
+    }
   });
 
   test("a key that a copy table and a domain module both define stops the fix", async () => {
