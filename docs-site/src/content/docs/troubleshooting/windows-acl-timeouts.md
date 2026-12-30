@@ -1,6 +1,6 @@
 ---
 title: Windows File Permissions
-description: How file writes recover after a temporary icacls stall, and how to repair a private file that cannot be opened.
+description: How file writes recover after a temporary icacls stall, what to do when security software blocks icacls, and how to repair a private file that cannot be opened.
 ---
 
 On Windows, opencodex uses `icacls` to protect temporary files before writing
@@ -32,6 +32,23 @@ files and directories. A failed combined command fails the hardening attempt,
 including when it cannot identify which part failed. Remove the setting to
 use the default three-command sequence. Elevated staging keeps its separate
 permission sequence.
+
+## Security software blocks icacls
+
+OpenCodex does not start when it cannot protect its private files. If antivirus or endpoint
+protection stops `icacls.exe`, the error has the code `EICACLS` and says that `icacls.exe` was
+stopped before it could finish. `exitCode` is 255 if it was ended, and `null` if Windows refused to
+start it. To check, run this in PowerShell:
+
+```powershell
+& "$([Environment]::SystemDirectory)\icacls.exe" /?; $LASTEXITCODE
+```
+
+A working `icacls` prints its help. A blocked one can end without any output and with the exit code
+`-1`, or PowerShell reports that it could not run `icacls.exe`, for example because access is denied.
+The number after such a refusal belongs to an earlier program. In both cases, look for the block in
+the log of your security software and allow `C:\Windows\System32\icacls.exe` there. An exception for
+OpenCodex or `bun.exe` alone may not be enough, because the block can apply to `icacls.exe` itself.
 
 ## A private file cannot be opened
 

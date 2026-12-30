@@ -1,7 +1,7 @@
 import { codexAccountRecordFromSnapshot, peekCodexAccountRecordStore } from "../../codex/account-store";
 import { getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence } from "../../codex/quota";
 import { markAnthropicFamilyEnumeration } from "./anthropic-family-headers";
-import { effectiveCodexAuthAccountId, fetchMainAccountInfoSnapshot, listCodexAuthAccountsSnapshot } from "../../codex/auth-api";
+import { codexQuotaReader, type CodexAuthAccountsSnapshotPromise } from "./codex-quota-reader";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
 import { getValidAccessToken } from "../../oauth";
 import { loadConfig } from "../../config";
@@ -34,7 +34,6 @@ import {
   publicCapacityAggregation,
   report,
   tagNativeMainReport,
-  type CodexAuthAccountsSnapshotPromise,
   type ProviderQuotaProbeResult,
   type ProviderQuotaReport,
 } from "./report-cache";
@@ -69,7 +68,7 @@ export async function fetchChatGptForwardQuota(
   prefetchedSnapshot?: CodexAuthAccountsSnapshotPromise,
 ): Promise<ProviderQuotaProbeResult> {
   if (providerCodexAccountMode(provider, providerConfig) === "direct") {
-    const snapshot = await fetchMainAccountInfoSnapshot(forceRefresh, config);
+    const snapshot = await codexQuotaReader().fetchMainAccountInfoSnapshot(forceRefresh, config);
     // A parsed return from a replaced credential cannot retain an older cached report either.
     if (snapshot.infoUnpublished) return TERMINAL_QUOTA_FAILURE;
     const quota = providerQuotaFromCodexQuota(snapshot.info.quota);
@@ -78,9 +77,9 @@ export async function fetchChatGptForwardQuota(
       ? tagNativeMainReport(report(provider, "chatgpt:wham", quota), snapshot.mainIdentityGeneration)
       : null;
   }
-  const snapshot = await (prefetchedSnapshot ?? listCodexAuthAccountsSnapshot(config, forceRefresh));
+  const snapshot = await (prefetchedSnapshot ?? codexQuotaReader().listCodexAuthAccountsSnapshot(config, forceRefresh));
   const accounts = snapshot.accounts;
-  const activeId = effectiveCodexAuthAccountId(config);
+  const activeId = codexQuotaReader().effectiveCodexAuthAccountId(config);
   // Recheck all captured pool proofs against one current, read-only store snapshot.
   let records: ReturnType<typeof peekCodexAccountRecordStore> | undefined;
   if (accounts.some(account => !account.isMain && account.quota?.shortWindowAbsent)) {

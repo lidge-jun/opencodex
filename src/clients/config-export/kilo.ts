@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, win32 } from "node:path";
-import type { ExportContext, ManagedContribution, OpencodeLaunchEnv } from "./contracts";
+import type { ExportContext, OpencodeLaunchEnv } from "./contracts";
 import {
   KILO_API_KEY_ENV_REF,
   KILO_CONFIG_SCHEMA,
@@ -9,16 +9,14 @@ import {
   OPENCODE_PROVIDER_ID,
 } from "./constants";
 import {
-  authoritativeContextWindow,
+  opencodeModelLimit,
   exportModelLabel,
-  normalizeExportModels,
+  exportModelRecord,
   opencodeModelCapabilities,
-  outputBudgetFor,
-  inputBudgetFor,
   proxyAdmissionHeaders,
-  singleFragment,
 } from "./model-metadata";
 import { legacyReasoningMetadata, type LegacyEffortVariant } from "./reasoning-metadata";
+import { providerExport } from "./provider-exports";
 
 export const KILO_CONFIG_CANDIDATES = [
   "kilo.jsonc",
@@ -82,23 +80,15 @@ export function kiloConfigPath(env: OpencodeLaunchEnv = process.env, home: strin
 
 function kiloProviderBlock(ctx: ExportContext): KiloProviderBlock {
   const config = ctx.config ?? OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG;
-  const models: Record<string, KiloModelEntry> = {};
-  for (const model of normalizeExportModels(ctx.models)) {
+  const models = exportModelRecord<KiloModelEntry>(ctx.models, (model, context) => {
     const entry: KiloModelEntry = { name: exportModelLabel(model), ...legacyReasoningMetadata(model) };
-    const context = authoritativeContextWindow(model.contextWindow);
-    if (context !== undefined) {
-      entry.limit = { context, output: outputBudgetFor(context, model) };
-      const input = inputBudgetFor(context, model);
-      if (input !== undefined) entry.limit.input = input;
-    }
+    const limit = opencodeModelLimit(model, context);
+    if (limit) entry.limit = limit;
     if (typeof model.supportsTools === "boolean") entry.tool_call = model.supportsTools;
     const capabilities = opencodeModelCapabilities(model.inputModalities);
-    if (capabilities) {
-      entry.attachment = capabilities.attachment;
-      entry.modalities = capabilities.modalities;
-    }
-    models[model.namespaced] = entry;
-  }
+    if (capabilities) Object.assign(entry, capabilities);
+    return entry;
+  });
   const headers = proxyAdmissionHeaders(config, KILO_API_KEY_ENV_REF);
   return {
     npm: "@ai-sdk/openai-compatible",
@@ -115,12 +105,5 @@ export function buildKiloClientConfig(ctx: ExportContext): KiloGeneratedConfig {
   };
 }
 
-export function summarizeKilo(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = Object.values((document as KiloGeneratedConfig | undefined)?.provider?.[OPENCODE_PROVIDER_ID]?.models ?? {});
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => !model.limit).length };
-}
-
-export function buildKiloContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildKiloClientConfig(ctx);
-  return singleFragment("kilo", ["provider", OPENCODE_PROVIDER_ID], doc.provider[OPENCODE_PROVIDER_ID]);
-}
+export const { summarize: summarizeKilo, buildContribution: buildKiloContribution } =
+  providerExport("kilo", buildKiloClientConfig);
