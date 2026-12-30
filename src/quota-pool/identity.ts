@@ -18,7 +18,7 @@ import { closeSync, constants as fsConstants, fsyncSync, linkSync, lstatSync, op
 import { dirname, join } from "node:path";
 import { getConfigDir } from "../config/paths";
 
-export const QUOTA_POOL_IDENTITY_FILE = "quota-pool-identity.json";
+const QUOTA_POOL_IDENTITY_FILE = "quota-pool-identity.json";
 
 export interface QuotaPoolIdentity {
   homeId: string;
@@ -66,7 +66,7 @@ const PUBLISHED_READ_ATTEMPTS = 50;
 const PUBLISHED_READ_INTERVAL_MS = 10;
 
 /** Test seams for the publication windows; production never sets them. */
-export interface QuotaPoolIdentityTestHooks {
+interface QuotaPoolIdentityTestHooks {
   /** After the first read found no identity, before the existence check. */
   afterAbsentRead?: (path: string) => void;
   /** After a file was exclusively created, before its bytes are written. */

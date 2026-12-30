@@ -1,6 +1,4 @@
 import { hashSpendAlias, spendPoolAliasesError, validatePoolAliasOwners } from "./spend-pool-alias-validation";
-export { spendPoolAliasesError } from "./spend-pool-alias-validation";
-
 /** Current config supplies a read-time graph; original counters never move between buckets. */
 export function resolvePoolAliases(config: unknown, salt: string, providerIds?: Iterable<string>) {
   const providers = providerIds === undefined ? undefined : [...providerIds];

@@ -4,7 +4,7 @@ import { createBoundedFetch } from "../../bounded-fetch";
 import { readUsageMetadata, readUsageResponseJson, usageSummary30dResourceKey, type UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
 import { useT } from "../../i18n/shared";
-import { IconFilter, IconSearch, IconBoxes, IconGlobe, IconLock, IconKey, IconTrash } from "../../icons";
+import { IconSearch, IconBoxes, IconGlobe, IconLock, IconKey, IconTrash } from "../../icons";
 import {
   applyActiveAccountReauth,
   buildProviderWorkspace,
@@ -29,6 +29,7 @@ import {
 } from "../../provider-workspace/report";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { RailRow } from "./ProviderRail";
+import { ProviderFilterMenu } from "./ProviderFilterMenu";
 import type { PricingFilter, ProviderModelUsageRow, ProviderUsageTotals, StatusFilter, TypeFilter } from "./types";
 import ProviderOverviewDashboard from "./ProviderOverviewDashboard";
 import ProviderJsonEditor, { type JsonEditorState } from "./ProviderJsonEditor";
@@ -60,14 +61,6 @@ interface DetailSlotData {
   /** Model on/off, owned here so a provider or tab switch never cancels a write. */
   modelVisibility?: ProviderModelVisibility;
 }
-
-const SORT_DEFS: { id: ProviderSortMode; labelKey: "pws.sort.az" | "pws.sort.za" | "pws.sort.freePaid" | "pws.sort.paidFree" | "pws.sort.accountsFirst" }[] = [
-  { id: "az", labelKey: "pws.sort.az" },
-  { id: "za", labelKey: "pws.sort.za" },
-  { id: "free-paid", labelKey: "pws.sort.freePaid" },
-  { id: "paid-free", labelKey: "pws.sort.paidFree" },
-  { id: "accounts-first", labelKey: "pws.sort.accountsFirst" },
-];
 
 // The freshness predicate itself lives in provider-workspace/report.ts so it can be unit
 // tested; this module exports only its component, so a predicate defined here would be
@@ -134,7 +127,6 @@ export default function ProviderWorkspaceShell({
   const [pricingFilter, setPricingFilter] = useState<PricingFilter>({ free: true, paid: true });
   const [typeFilter, setTypeFilter] = useState<TypeFilter>({ cloud: true, local: true, selfHosted: true, login: true });
   const [sortMode, setSortMode] = useState<ProviderSortMode>("az");
-  const [filterOpen, setFilterOpen] = useState(false);
   const [railFocusName, setRailFocusName] = useState<string | null>(null);
   const [modelSnapshot, setModelSnapshot] = useState<{
     revision: string; rows: ModelRow[]; selection: ReturnType<typeof parseModelSelection>;
@@ -168,7 +160,6 @@ export default function ProviderWorkspaceShell({
   const modelCounts = useMemo(() => countModelInventory(modelSnapshot?.rows ?? []), [modelSnapshot]);
   const modelsSettled = useRef(onModelsSettled);
   useEffect(() => { modelsSettled.current = onModelsSettled; }, [onModelsSettled]);
-  const filterWrapRef = useRef<HTMLDivElement>(null);
   // Shared usage-summary key: all four subscribers raise the deadline together (30d usage is ~5s cold).
   const usageResource = useKeyedClientResource(usageSummary30dResourceKey(apiBase, "all", targetKey), [apiBase, targetKey], async (signal) => {
     const res = await fetch(apiBase + "/api/usage?range=30d", { signal });
@@ -305,20 +296,6 @@ export default function ProviderWorkspaceShell({
     // Keyed on the explicit revision: account arrival is silent, real mutations re-read.
   }, [apiBase, quotaRefreshEpoch, quotaForceRefresh, quotasCacheKey, onQuotaRefreshSettled]);
 
-  useEffect(() => {
-    if (!filterOpen) return;
-    const onDoc = (e: MouseEvent) => {
-      if (filterWrapRef.current && !filterWrapRef.current.contains(e.target as Node)) setFilterOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setFilterOpen(false); };
-    document.addEventListener("mousedown", onDoc);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDoc);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [filterOpen]);
-
   const allItems = useMemo(
     () => [...sections.ready, ...sections.needsSetup, ...sections.unverified, ...sections.disabled],
     [sections],
@@ -387,12 +364,6 @@ export default function ProviderWorkspaceShell({
     return <WorkspaceEmptyState onAddProvider={onAddProvider} />;
   }
 
-  const statusFilterOptions = [
-    { key: "ready" as const, label: t("pws.status.ready"), count: sections.ready.length },
-    { key: "needsSetup" as const, label: t("pws.status.needsSetup"), count: sections.needsSetup.length },
-    { key: "unverified" as const, label: t("pws.vertexUnverified"), count: sections.unverified.length },
-    { key: "disabled" as const, label: t("prov.disabledBadge"), count: sections.disabled.length },
-  ];
   const railGroups = [
     { id: "ready", label: t("pws.status.ready"), count: filteredSections.ready.length, ariaLabel: t("pws.groupReady", { count: filteredSections.ready.length }), items: filteredSections.ready },
     { id: "needs-setup", label: t("pws.status.needsSetup"), count: filteredSections.needsSetup.length, ariaLabel: t("pws.groupNeedsSetup", { count: filteredSections.needsSetup.length }), items: filteredSections.needsSetup },
@@ -422,83 +393,22 @@ export default function ProviderWorkspaceShell({
               aria-label={t("pws.searchPlaceholder")}
             />
           </div>
-          <div className="pws-filter-wrap" ref={filterWrapRef}>
-            <button
-              type="button"
-              className={`pws-filter-btn${filterActive || filterOpen ? " pws-filter-btn--active" : ""}`}
-              onClick={() => setFilterOpen(open => !open)}
-              aria-label={t("pws.filterAria")}
-              aria-expanded={filterOpen}
-              aria-controls="pws-provider-filters"
-            >
-              <IconFilter width={18} height={18} aria-hidden="true" />
-              {filterActive && <span className="pws-filter-dot" aria-hidden="true" />}
-            </button>
-            {filterOpen && (
-              <div id="pws-provider-filters" className="pws-filter-menu" role="group" aria-label={t("pws.providerFiltersAria")}>
-                <div className="pws-filter-title">{t("pws.filters")}</div>
-                <div className="pws-filter-head">{t("pws.filterStatus")}</div>
-                {statusFilterOptions.map(({ key, label, count }) => (
-                  <label key={key} className="pws-filter-option">
-                    <input
-                      type="checkbox"
-                      checked={statusFilter[key]}
-                      onChange={() => setStatusFilter(prev => ({ ...prev, [key]: !prev[key] }))}
-                    />
-                    <span className="pws-filter-label">{label}</span>
-                    <span className="pws-filter-count">{count}</span>
-                  </label>
-                ))}
-                <div className="pws-filter-head">{t("pws.pricing")}</div>
-                <label className="pws-filter-option">
-                  <input type="checkbox" checked={pricingFilter.free} onChange={() => setPricingFilter(prev => ({ ...prev, free: !prev.free }))} />
-                  <span className="pws-filter-label">{t("modal.badge.free")}</span>
-                  <span className="pws-filter-count">{freeCount}</span>
-                </label>
-                <label className="pws-filter-option">
-                  <input type="checkbox" checked={pricingFilter.paid} onChange={() => setPricingFilter(prev => ({ ...prev, paid: !prev.paid }))} />
-                  <span className="pws-filter-label">{t("pws.paid")}</span>
-                  <span className="pws-filter-count">{paidCount}</span>
-                </label>
-                <div className="pws-filter-head">{t("pws.filterType")}</div>
-                {([
-                  { key: "cloud" as const, label: t("pws.type.cloud"), count: typeCounts.cloud },
-                  { key: "local" as const, label: t("pws.type.local"), count: typeCounts.local },
-                  { key: "selfHosted" as const, label: t("pws.type.selfHosted"), count: typeCounts.selfHosted },
-                  { key: "login" as const, label: t("pws.type.login"), count: typeCounts.login },
-                ]).map(({ key, label, count }) => (
-                  <label key={key} className="pws-filter-option">
-                    <input
-                      type="checkbox"
-                      checked={typeFilter[key]}
-                      onChange={() => setTypeFilter(prev => ({ ...prev, [key]: !prev[key] }))}
-                    />
-                    <span className="pws-filter-label">{label}</span>
-                    <span className="pws-filter-count">{count}</span>
-                  </label>
-                ))}
-                <div className="pws-filter-head">{t("pws.sort")}</div>
-                <div className="pws-sort-grid" role="group" aria-label={t("pws.sortProvidersAria")}>
-                  {SORT_DEFS.map(opt => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      className={`pws-sort-btn${sortMode === opt.id ? " pws-sort-btn--active" : ""}`}
-                      onClick={() => setSortMode(opt.id)}
-                      aria-pressed={sortMode === opt.id}
-                    >
-                      {t(opt.labelKey)}
-                    </button>
-                  ))}
-                </div>
-                <div className="pws-filter-footer">
-                  <button type="button" className="link-btn" onClick={resetFilters} disabled={!filterActive}>
-                    {t("pws.resetAll")}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          <ProviderFilterMenu
+            statusFilter={statusFilter}
+            onToggleStatus={key => setStatusFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            statusCounts={{ ready: sections.ready.length, needsSetup: sections.needsSetup.length, unverified: sections.unverified.length, disabled: sections.disabled.length }}
+            pricingFilter={pricingFilter}
+            onTogglePricing={key => setPricingFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            freeCount={freeCount}
+            paidCount={paidCount}
+            typeFilter={typeFilter}
+            onToggleType={key => setTypeFilter(prev => ({ ...prev, [key]: !prev[key] }))}
+            typeCounts={typeCounts}
+            sortMode={sortMode}
+            onChangeSortMode={setSortMode}
+            filterActive={filterActive}
+            onResetFilters={resetFilters}
+          />
         </div>
         <div
           className="pws-rail-list"

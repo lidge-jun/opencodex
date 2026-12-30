@@ -1496,9 +1496,11 @@ On Windows, a captured bare command such as `CODEX_CLI_PATH=codex`, a remote pat
 ocx system codex-cli-update plan --channel latest --json
 ```
 
+In **Codex → Codex CLI** on Windows x64, choose **Check for updates**. Desktop can manage a standard per-user npm installation when this copy of OpenCodex installed all three autostart wrappers and the original npm launchers still match. Keep Node.js in its default location. Close active Codex sessions before confirming the update. Desktop checks the new CLI version and preserves the launchers. The Codex app's bundled CLI is separate.
+
 Run through the published Node launcher with the intended `CODEX_CLI_PATH` in the shell environment.
 The plan requires an attested npm-global installation and a linked package manifest version.
-Windows supports only an explicit absolute standard npm `codex.cmd` with a held-bound Node/npm toolchain —
+On Windows the terminal command requires an explicit absolute standard npm `codex.cmd` with a held-bound Node/npm toolchain —
 prefix-local when present, otherwise the captured-PATH pair anchored to the launcher architecture;
 PATH-only selection, OpenCodex autostart wrappers and global/vendor fallback stay deferred.
 It queries the official npm registry for an exact version, SHA-512 integrity and same-origin tarball,
@@ -1541,7 +1543,7 @@ approved plan under an installation lease, verifies the exact main/platform arch
 offline with lifecycle scripts disabled, and checks installed files and the selected CLI's version.
 Existing Codex sessions are never stopped; active or unknown process observations refuse the update.
 Windows supports shared prefixes with verified ACLs and no reparse paths. Observation includes
-unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file. Their
+unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB per file (416 MiB for the Windows x64 Codex executable only). Their
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
 the installation lease. Do not delete its lock while a process of that update can still be running: when a later

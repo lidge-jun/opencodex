@@ -62,7 +62,7 @@ export function FrameBody({ children, className, as: Tag = "div" }: { children: 
 /** Status on the left, actions on the right. */
 export function FrameFoot({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn("flex min-h-12 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] text-fg-muted", className)}>
+    <div className={cn("flex min-h-12 flex-wrap items-center justify-end gap-x-3 gap-y-2 px-4 py-2.5 text-[13px] text-fg-muted", className)}>
       {children}
     </div>
   );

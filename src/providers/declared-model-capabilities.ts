@@ -5,11 +5,11 @@ export const RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS = [
 ] as const;
 export type ResponseCompatibilityCapability = typeof RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS[number];
 
-export function hasResponseCompatibilityField(row: ModelCapabilities): boolean {
+function hasResponseCompatibilityField(row: ModelCapabilities): boolean {
   return RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.some(field => Object.hasOwn(row, field));
 }
 
-export function hasLegacyCapabilityField(row: ModelCapabilities): boolean {
+function hasLegacyCapabilityField(row: ModelCapabilities): boolean {
   return Object.keys(row).some(field =>
     !RESPONSE_COMPATIBILITY_CAPABILITY_FIELDS.includes(field as ResponseCompatibilityCapability));
 }

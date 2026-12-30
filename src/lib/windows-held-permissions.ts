@@ -46,7 +46,7 @@ const sameName = (left: string, right: string): boolean => {
  * answers come from one handle, whose final path has to be the path that was asked for.
  * It looks at every folder once until forget() is called, which belongs before every pause between two reads.
  */
-export interface WindowsHeldPermissionReader { read(path: string, directory: boolean): WindowsPermissionRead; forget(): void }
+interface WindowsHeldPermissionReader { read(path: string, directory: boolean): WindowsPermissionRead; forget(): void }
 export function createWindowsHeldPermissionReader(api: WindowsHeldPermissionApi): WindowsHeldPermissionReader {
   const folders = new Map<string, boolean>();
   const once = (key: string, ask: () => boolean): boolean => {

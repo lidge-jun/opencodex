@@ -43,13 +43,25 @@ both JSON and SSE conversions; ordinary locally hidden envelope text remains und
 `src/responses/assistant-replay.ts` preserves text, empty signed blocks, signature updates and
 redacted blocks in order for the internal continuation builders in
 `src/server/responses/terminal-guard.ts` and `src/server/responses/advisor-slot.ts`.
-On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal
-guard recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the
-marker as commentary with an assistant boundary. Signed progress stays intact for replay
-and does not count as an answer. Inline answer text needs no extra send. A marker-only
-`end_turn` uses the existing bounded continuation with a separate prompt that preserves
+On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal guard
+recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the marker as
+commentary with an assistant boundary, whatever the length of its title. Reasoning that arrives
+before the marker is complete waits for the next text, for the end of the turn, or until 1,024 events
+or more than 64 Ki characters wait. A heartbeat takes the place of each waiting event. Text that follows
+takes the search sources, otherwise the message before the reasoning keeps them. Reasoning that went
+out at that limit has closed this message, so the sources then only wait for later text. Signed progress
+stays intact for replay and does not count as an answer. Inline answer text needs no extra send. A
+marker-only `end_turn` uses the existing bounded continuation with a separate prompt that preserves
 completed work. A second empty or marker-only end fails with `terminal_continuation_failed`.
 `tests/server/terminal-guard-server.test.ts` exercises both SSE and JSON delivery.
+
+`src/web-search/loop.ts` and `src/images/loop.ts` deliver their turns without that guard, so
+`HostedBrowserTurn` in the same file applies the marker rules there. It splits the marker only on
+the way to the client: the collected events, the live-delivery count and the replayed history keep
+the provider's text. The one re-ask per request keeps gathered results, adds one iteration to the
+loop's bound and default send allowance, and is not renewed by a search or media call in between.
+Combo attempts, compaction and other inbound wires stay excluded.
+`tests/web-search/web-search-terminal-refusal.test.ts` covers both loops.
 
 Search sidecar Responses text follows the shared [identity snapshot reconciliation contract](../data-planes/search.md).
 The fetch-based search loop records each Messages worker leg after final provider admission, including hosted Advisor requests subject to the send-time credential guard.

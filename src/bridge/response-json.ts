@@ -261,7 +261,7 @@ function buildResponseJSONWithBudget(
     try { const o = JSON.parse(args); return o && typeof o === "object" ? o : {}; } catch { return {}; }
   };
 
-  const flushText = (inferredPhase?: OcxMessagePhase) => {
+  const flushText = (inferredPhase?: OcxMessagePhase, keepSources = false) => {
     const currentTextStr = joinChunks(currentText);
     if (!currentTextStr) return;
     const phase = currentTextPhase ?? inferredPhase;
@@ -271,11 +271,11 @@ function buildResponseJSONWithBudget(
     // A quoted memory-citation tag is escaped for the Codex client only (citation-markers.ts).
     const stripped = stripCitationMarkers(currentTextStr);
     const text = options?.escapeMemoryCitationTags === false ? stripped : escapeMemoryCitationMentions(stripped);
-    const sourceBytes = pendingWebSources.reduce((sum, source) => sum + bytesOf(JSON.stringify(source)), 0);
-    const annotations = pendingWebSources.map(s => ({
+    const sources = keepSources ? [] : pendingWebSources.splice(0);
+    const sourceBytes = sources.reduce((sum, source) => sum + bytesOf(JSON.stringify(source)), 0);
+    const annotations = sources.map(s => ({
       type: "url_citation", url: s.url, title: s.title || s.url, start_index: 0, end_index: 0,
     }));
-    pendingWebSources = [];
     const item = {
       type: "message", id: `msg_${uuid()}`, role: "assistant", status: "completed",
       content: [{ type: "output_text", text, annotations }],
@@ -408,7 +408,7 @@ function buildResponseJSONWithBudget(
     }
     switch (e.type) {
       case "assistant_boundary":
-        flushText("commentary");
+        flushText("commentary", e.keepSources);
         flushSummaryReasoning();
         flushRawReasoning();
         rawReasoningForNextToolCall = "";

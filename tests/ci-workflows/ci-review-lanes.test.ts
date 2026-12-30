@@ -123,12 +123,15 @@ describe("CI review lanes", () => {
     // PRs always create the workflow and aggregate check; this list decides
     // whether the costly Ubuntu jobs run.
     const ciPaths = [
+      "**/*baseline*.json",
+      "**/*ratchet*.json",
       ".dockerignore",
       ".gitattributes",
       ".github/ISSUE_TEMPLATE/**",
       ".github/scripts/**",
       ".github/workflows/**",
       ".npmignore",
+      ".oxlintrc.json",
       "Dockerfile",
       "LICENSE",
       "README.md",
@@ -136,6 +139,7 @@ describe("CI review lanes", () => {
       "assets/**",
       "bin/**",
       "bun.lock",
+      "bunfig.toml",
       "compose.yaml",
       "desktop/**",
       "docker/**",

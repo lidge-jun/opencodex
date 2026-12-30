@@ -3024,6 +3024,7 @@
 1	a commit that empties a provider config.json still enables is refused and writes nothing (#6529)
 1	a commit that empties a provider while config.json is missing is refused (#6529)
 1	a committed Aside change retires the roster, and an ordinary load brings it back
+1	a committed image delta releases its full recovery payload before completion
 1	a compact moved from one pool account to another by a 429 leaves by each account's own route
 1	a compaction summary never starts a history, even with the New signal
 1	a compatible catalog never invokes recovery
@@ -6961,6 +6962,7 @@
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
+1	does not find it in the output for a SID without an entry, or in the one for another path
 1	does not prefetch or arm before a downstream read
 6	does not retry an owner refusal without a deadline: %s
 1	does not time out a slow consumer after a single chunk
@@ -7068,6 +7070,7 @@
 1	endpoint teardown releases a lease acquired after the body was aborted
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
+1	enforces non-empty same-line gaps, boundary positions, metacharacters, and repeated prefixes
 1	enforces the existing model contract and bounded input and nesting
 2	engine %s retries a released unsupported lease when locking recovers
 2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
@@ -7438,6 +7441,7 @@
 1	finally releases the held handler even when the test body throws
 1	finds a model after multi-megabyte Anthropic and Responses inputs
 1	finds the earliest counted gift expiry, excluding daily slices and unrelated packages
+1	finds the path whatever became of the characters outside ASCII
 1	fingerprint comparisons fail closed when identity is missing
 1	finish reservation pressure invalidates capture and preserves foreign retained bytes
 1	finish writes final outcome before releasing mutex; failed marker write keeps mutex
@@ -8417,6 +8421,7 @@
 1	matched credit pricing survives an invalid token breakdown on requests and attempts
 1	matched route excludes active outsider before an upstream send
 1	matches JSON.parse for varied valid object structures and duplicate models
+1	matches in bounded linear time on alternating non-ASCII and ASCII paths
 1	matching install, XDG login entry and the app supervising its sidecar grant desktop protection on Linux
 1	matching install, loaded login item and exact supervisor paths grant desktop protection
 1	matching local import preserves previous plan when profile is unavailable
@@ -10439,6 +10444,7 @@
 1	rollout history preserves a multiline UTF-8 prior turn separately from the current action
 1	rollover uses current personal-plan evidence and still requires matching upstream usage
 1	rolls back unexpected foreign-key changes even when no session uses the provider
+1	root lint rejects debugger statements while isolating dashboard and generated sources
 1	root model edits revoke context but unrelated preference and object order do not
 1	root-only real foreign-owner directory and record are refused
 1	root/provider/per-model overrides keep precedence without stamping the reviewer
@@ -14581,6 +14587,7 @@
 1	artifacts are bounded and catalog exposes task evidence
 1	authoritative route subject is bound into trusted outcomes
 1	canonical TaskSubjectV1 identity is stable
+1	catalog exposes task evidence
 1	declared sandbox policy denies network MCP shell and user repo
 1	deterministic_correct harness passes without trusted authority
 1	duplicate outcome delivery is idempotent; distinct attempts remain distinct
@@ -26122,6 +26129,7 @@
 1	runs through plain Node without importing Bun or TypeScript
 1	snapshots whose updater died before the new package went live do not pile up
 1	validates the completion marker attempt and entry count
+1	works in a home directory whose name icacls does not print in UTF-8
 1	write failure leaves no accepted complete snapshot
 # U-06 Node state snapshots > starting while a state restore is unfinished
 1	agrees with the parsers of the CLI about which arguments ask for help
@@ -31252,6 +31260,7 @@
 1	the wire parser rejects malformed amounts and never trusts a wire link
 1	without a balance source the state is unavailable, with a reason, a billing link and no amount
 # barWidth
+1	remaining fill starts full and has no minimum width
 1	zero stays invisible; tiny usage clamps to the 4% visibility floor
 # bare credential shapes with no label to key off
 1	a Devin session token is masked wherever it appears
@@ -36216,6 +36225,11 @@
 1	check and apply always carry --json and the Home's version, run the gated script on POSIX only, and name no URL
 1	every Desktop hint fits the job document's 256-character strings
 1	the check needs a run whose document exit code is the process exit code
+# comment discipline
+1	checks new-side coordinates across commits, renames, index and working files
+1	only a real comment can document an exemption
+1	permits documented reasoning, license headers, linked work and plain JS type documentation
+1	rejects newly added low-value comments of every kind
 # commit fallback: untrusted-input and carry hardening
 1	a non-hex sha is dropped rather than rendered
 1	a unit separator in subject OR author cannot forge a field boundary
@@ -41390,6 +41404,18 @@
 1	explains the missing Windows drive and expands tilde with the selected platform
 6	preserves a Windows drive or UNC-qualified path %s
 7	refuses Windows current-drive/cwd-dependent path %s on every CI host
+# function budgets
+1	accepts both limits and rejects one extra code line or decision
+1	assigns decisions to their own scope and separates methods, callback arguments and arrows
+1	counts code inside braces, preserves literals and ignores only comment and blank lines
+1	counts inheritance through exported variable aliases
+1	follows class expressions, aliases and re-exports across files and rejects cycles
+1	keeps callback caps attached to their bindings when another call is inserted
+1	never trades one frozen metric for the other and never seeds new excess
+1	rejects edited or committed cap increases and new entries even when source counts agree
+1	repository caps match all outstanding debt
+1	resolves an exported class alias independently of a private class with the same name
+1	updates atomically and refuses mixed growth, new debt or invalid input
 # gajae
 1	emits only schema-known fields, because unknown ones fail validation
 1	exports a declared effort ladder as GJC reasoning metadata
@@ -42973,6 +42999,7 @@
 # image turns that overlap
 1	a WebSocket image turn that ends is collected while another turn is still running
 1	a running WebSocket turn holds its images and the outbound body, and no serialized copy between them
+1	a running WebSocket turn releases the serialized image request while streaming
 4	a small %s message to %s that continues an image conversation counts the history it restores
 1	an HTTP image turn that ends is collected while another turn is still running
 # image-capability rejection failover regression
@@ -44040,10 +44067,12 @@
 1	conversation scopes isolate entries with the same call id
 1	empty and oversized entries are ignored
 1	entries expire after the TTL
+1	escaped replay charges unique parts and skips repeated scans on rejected turns
 1	expired entries are swept on the next remember without a peek
 1	older entries are evicted when the entry cap is exceeded
 1	oldest valid entries are evicted when their combined size exceeds 256 KiB
 1	recorded reasoning is readable under the same call id and does not leak across ids
+1	shared aliases retain their byte charge until the last eviction at 4 MiB
 1	unscoped entries are rejected instead of sharing a process-wide namespace
 # issue #950 — tool-call reasoning replay invariant (openai-chat wire)
 1	CONTROL: canonical full-history tool round keeps reasoning_content
@@ -56805,6 +56834,7 @@
 1	raw metadata alone never admits a continuation: New on a non-empty parent with no entry is off
 1	two chats with the same first message get different minted ids, so their prefixes differ
 # reclaim after settled turns
+1	active turns at high water collect before any settlement and share the cooldown
 1	collects once per 32 MiB of settled bodies while other turns are active
 1	ignores sizes that are not a size, survives a failing collection and stops with the watchdog
 1	rests twenty times as long as the last collection took, and at least a second
@@ -68075,7 +68105,9 @@
 # warn and exhaustion tones
 1	99.5 is the exhaustion boundary
 1	bar tone: warn or exhausted flips to bar-warn; threshold 0 still flips at exhaustion
+1	critical and exhausted tiers follow raw consumption
 1	threshold 0 disables warn entirely
+1	warnings start at 30 percent left regardless of account settings
 # warnIfStaleCodexAppServersAfterStartupWrite (#1046)
 1	a defaulted read is memoized, and invalidation is what clears it
 1	a discovery failure is swallowed so startup still comes up

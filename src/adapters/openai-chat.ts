@@ -366,7 +366,10 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
 
       const handleDataLine = function* (line: string): Generator<AdapterEvent, "continue" | "terminate"> {
         const rawPayload = sseFieldValue(line, "data");
-        if (rawPayload === null) return "continue";
+        if (rawPayload === null) {
+          if (line.startsWith(":")) yield { type: "heartbeat" };
+          return "continue";
+        }
         const payload = rawPayload.trim();
         if (payload.length === 0) return "continue";
         if (payload === "[DONE]") {
@@ -377,15 +380,14 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
           return "terminate";
         }
 
-        let parsed: unknown;
+        let chunk: unknown;
         try {
-          parsed = JSON.parse(payload);
+          chunk = JSON.parse(payload);
         } catch {
           tierMetadata?.markResponseUnparseable();
           return yield* terminateWithError({ type: "error", message: "malformed upstream SSE data frame" });
         }
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return "continue";
-        const chunk = parsed as Record<string, unknown>;
+        if (!isRecord(chunk)) return "continue";
         observeChatResponseFacts(tierMetadata, chunk);
 
         if (chunk.usage) pendingUsage = usageFromOpenAIChat(chunk.usage as Record<string, unknown>);
@@ -402,9 +404,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
         if (!Array.isArray(choices)) return yield* terminateWithError(invalidChoicesEvent(pendingUsage));
         if (choices.length === 0) return "continue";
         const rawChoice = choices[0];
-        if (rawChoice === null || typeof rawChoice !== "object" || Array.isArray(rawChoice)) {
-          return yield* terminateWithError(invalidChoicesEvent(pendingUsage));
-        }
+        if (!isRecord(rawChoice)) return yield* terminateWithError(invalidChoicesEvent(pendingUsage));
         const choice = rawChoice as {
           delta?: Record<string, unknown>;
           finish_reason?: string;

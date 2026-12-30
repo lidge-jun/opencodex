@@ -3014,7 +3014,7 @@ describe("fetchProviderQuotaReports", () => {
         return new Response(JSON.stringify({
           config: {
             monthlyLimit: { val: 10_000 },
-            used: { val: 2_500 },
+            used: { val: 2_900 },
             billingPeriodEnd: "2026-08-31T00:00:00Z",
           },
         }), { status: 200, headers: { "content-type": "application/json" } });
@@ -3026,7 +3026,7 @@ describe("fetchProviderQuotaReports", () => {
       providers: { xai: { adapter: "openai-chat", authMode: "oauth", baseUrl: "https://api.x.ai/v1" } },
     } as OcxConfig, true);
     expect(monthly.reports[0]?.source).toBe("xai:grok-billing");
-    expect(monthly.reports[0]?.quota.monthlyPercent).toBe(25);
+    expect(monthly.reports[0]?.quota.monthlyPercent).toBe(29);
     expect(monthly.reports[0]?.quota.weeklyPercent).toBeUndefined();
     expect(seen.some(row => row.url.endsWith("format=credits"))).toBe(true);
     expect(seen.some(row => row.url === "https://cli-chat-proxy.grok.com/v1/billing")).toBe(true);

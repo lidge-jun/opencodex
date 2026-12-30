@@ -15,7 +15,7 @@ import { createIntegrationStateStore, type IntegrationStateStore } from "./store
 import { lockKey, recoverIntegrationCoordinated, type CoordinatedIntegrationOptions, type IntegrationWriteInput, type WriteRefused } from "./writer";
 
 /** An operation the person asked for that did not take effect. It still needs their confirmation. */
-export interface ResumableOperation {
+interface ResumableOperation {
   operation: IntegrationPlanOperation;
   /** Restore only: the operation to undo. */
   opId?: string;

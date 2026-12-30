@@ -3,7 +3,6 @@ export const shell = {
   "hardLockBanner.short": "5-hour",
   "hardLockBanner.weekly": "Weekly",
   "hardLockBanner.monthly": "Monthly",
-  "hardLockBanner.reading": "{window} {percent}% / limit {threshold}%, {reset}",
   "hardLockBanner.reset": "resets {time}",
   "hardLockBanner.unknownReset": "reset time unknown",
   "hardLockBanner.unlock": "Use until 100% for this window",

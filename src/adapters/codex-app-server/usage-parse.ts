@@ -2,6 +2,7 @@
 // responses and `account/rateLimits/updated` notifications.
 import { validResetAtToMs } from "../../codex/quota-types";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../../providers/quota-types";
+import { remainingPercentFromUsed } from "../../providers/quota-unified/types";
 import type { CodexAppServerProfileAuthKind } from "./profiles";
 
 export type CodexAppServerUsageStatus = "ok" | "needs_login" | "unavailable";
@@ -76,7 +77,7 @@ export function parseRateLimitWindow(raw: unknown): CodexAppServerQuotaWindow | 
     : undefined;
   return {
     usedPercent: used,
-    remainingPercent: Math.max(0, Math.min(100, Number((100 - used).toFixed(4)))),
+    remainingPercent: remainingPercentFromUsed(used) ?? 0,
     ...(resetAt !== undefined ? { resetAt } : {}),
     ...(windowDurationMins !== undefined ? { windowDurationMins } : {}),
   };

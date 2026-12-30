@@ -24,14 +24,14 @@ export function isPacedStartRefusal(error: unknown): error is Error {
   return error instanceof Error && PACED_REFUSAL.test(error.message);
 }
 
-export interface ServiceRefusalBackoffIo {
+interface ServiceRefusalBackoffIo {
   path?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
 }
 
-export function serviceRefusalStatePath(): string {
+function serviceRefusalStatePath(): string {
   return serviceRefusalStateFile(getConfigDir());
 }
 

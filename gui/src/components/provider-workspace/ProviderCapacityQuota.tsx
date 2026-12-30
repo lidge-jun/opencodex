@@ -62,7 +62,6 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
       {(primaryQuota || pending) && (
         <QuotaBars
           quota={primaryQuota}
-          threshold={80}
           t={t}
           layout="stacked"
           pending={pending}
@@ -99,7 +98,7 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
                 {t("pws.capacity.currentAccount")}
                 {aggregation.currentAccount.plan ? ` · ${aggregation.currentAccount.plan}` : ""}
               </span>
-              <QuotaBars quota={aggregation.currentAccount.quota} threshold={80} t={t} layout="stacked" />
+              <QuotaBars quota={aggregation.currentAccount.quota} t={t} layout="stacked" />
             </div>
           )}
           {aggregation && aggregation.incomplete && aggregation.excludedAccounts > 0 && (

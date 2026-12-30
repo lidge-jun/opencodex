@@ -20,7 +20,7 @@ export interface CliAppliedCodexSettingsStatus {
   runtimeStartedAt: number | null;
 }
 
-export interface AppliedCodexSettingsStatusDeps {
+interface AppliedCodexSettingsStatusDeps {
   readStartedAt?: (live: LiveProxy) => Promise<number | null>;
 }
 

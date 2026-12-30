@@ -10,7 +10,7 @@
  * has to survive a file-encoding round trip.
  */
 
-export type WindowsEnvMap = Record<string, string | undefined>;
+type WindowsEnvMap = Record<string, string | undefined>;
 
 /** Ordered by specificity; longest resolved prefix wins regardless of this order. */
 const INDIRECTION_VARS = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"] as const;

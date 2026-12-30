@@ -23,7 +23,7 @@ export {
   jevDecisionTimeoutMs,
 } from "./jev-service-exchange";
 
-export const JEV_MAX_CANDIDATES = 64;
+const JEV_MAX_CANDIDATES = 64;
 /** Ollama's System One choice questions accept 2..26 options; other services share the floor. */
 const SELF_HOSTED_MIN_OPTIONS = 2;
 const SELF_HOSTED_MAX_OPTIONS = 26;
@@ -885,7 +885,7 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
   }, candidates);
 }
 
-export type JevDecisionProbeResult =
+type JevDecisionProbeResult =
   | { ok: true; latencyMs: number; message: string }
   | { ok: false; latencyMs: number; error: string };
 

@@ -177,6 +177,54 @@ function codexWsConversationWindow(headers: Record<string, string>): string | un
   return value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
 }
 
+// A socket's cooldown callbacks outlive the create. Keep their closure independent of the upload.
+function createCooldownObserver() {
+  let cooldownDecision: CodexWsCooldownDecision | undefined;
+  let cooldownSettled = false;
+  const settleCooldown = (outcome: CodexWsCooldownOutcome): void => {
+    if (cooldownSettled) return;
+    cooldownSettled = true;
+    if (cooldownDecision) codexWsCooldown.settle(cooldownDecision, outcome);
+  };
+  return {
+    set decision(value: CodexWsCooldownDecision) { cooldownDecision = value; },
+    renew() { if (cooldownDecision) codexWsCooldown.renewProbeLease(cooldownDecision); },
+    settleCooldown,
+  };
+}
+
+type ExchangeOptions = Parameters<typeof codexWsExchange>[0];
+
+// The socket keeps its listeners until the terminal event. Only native control can send
+// another create after the response commits. A delta still needs its comparison keys then.
+function sendCodexCreate(options: ExchangeOptions): Promise<Response> {
+  if (options.nativeControl) return codexWsExchange(options);
+  const { incrementalPlan, prepared } = options;
+  const init = { signal: options.init.signal };
+  let pending: ExchangeOptions | undefined = options;
+  const dispatch = () => {
+    if (!pending) throw new Error("Codex WebSocket create already settled");
+    return pending;
+  };
+  const exchange: ExchangeOptions = {
+    ...options, init, prepared: { ...prepared, httpInit: init },
+    sseFallback: ((url) => {
+      const { sseFallback, init } = dispatch();
+      return sseFallback(url, init);
+    }) as typeof globalThis.fetch,
+    beforeDispatch: headers => dispatch().beforeDispatch?.(headers),
+    beforeContinuation: options.beforeContinuation ? () => dispatch().beforeContinuation!() : undefined,
+  };
+  return codexWsExchange(exchange).finally(() => {
+    pending = undefined;
+    exchange.recoverPhysicalSend = undefined;
+    exchange.onPhysicalDispatch = undefined;
+    exchange.onContinuationDispatch = undefined;
+    exchange.onFrameSent = undefined;
+    if (incrementalPlan?.delta) incrementalPlan.fullFrameText = "";
+  });
+}
+
 export async function codexWsUpstreamFetch(
   url: string,
   init: RequestInit,
@@ -248,13 +296,8 @@ export async function codexWsUpstreamFetch(
     && isCanonicalOpenAiForwardProvider(cooldown.provider)
     && cooldown.provider.codexAccountMode !== "direct"
     && prepared.replayableOverHttp;
-  let cooldownDecision: CodexWsCooldownDecision | undefined;
-  let cooldownSettled = false;
-  const settleCooldown = (outcome: CodexWsCooldownOutcome): void => {
-    if (cooldownSettled) return;
-    cooldownSettled = true;
-    if (cooldownDecision) codexWsCooldown.settle(cooldownDecision, outcome);
-  };
+  const observer = createCooldownObserver();
+  const { settleCooldown } = observer;
   let session: CodexWsSession;
   let frameGuard = beforeDispatch;
   try {
@@ -287,7 +330,7 @@ export async function codexWsUpstreamFetch(
         if (decision.transport === "https") {
           return wsFellBack(Promise.resolve().then(() => sseFallback(url, init)), "recent-disconnects");
         }
-        cooldownDecision = decision;
+        observer.decision = decision;
       }
     }
     // The final dial headers, after plugin rewrites, are what the WebSocket upstream receives; the
@@ -323,20 +366,25 @@ export async function codexWsUpstreamFetch(
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
   let exchange: Promise<Response>;
   try {
-    exchange = codexWsExchange({
-      session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,
+    exchange = sendCodexCreate({
+      session, url, init,
+      prepared: outboundPrepared,
+      incrementalPlan,
+      sseFallback,
+      onQuota,
+      beforeDispatch: frameGuard,
       nativeControl: control,
       // The exchange reports the frame that actually leaves: the delta for an incremental send,
       // the full create for its cache-miss recovery (#8453 replay guard).
-      beforeContinuation, onPhysicalDispatch, onContinuationDispatch, onFrameSent,
+      beforeContinuation,
+      onPhysicalDispatch, onContinuationDispatch,
+      onFrameSent,
       recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
       preOutputRefusalHold,
       bunVersion: typeof runtime === "string" ? runtime : runtime.version,
       metadataContext: codexWsMetadataContext(init, prepared.model),
       onSettlement: settleCooldown,
-      onCooldownActivity: () => {
-        if (cooldownDecision) codexWsCooldown.renewProbeLease(cooldownDecision);
-      },
+      onCooldownActivity: observer.renew,
     });
   } catch (error) {
     settleCooldown({ kind: "neutral", closeCode: null, stage: "setup" });

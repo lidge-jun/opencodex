@@ -8,7 +8,7 @@ import {
   validateCopilotApiBaseUrl,
 } from "../oauth/github-copilot";
 
-export type OcxProviderTransport = OcxProviderConfig & {
+type OcxProviderTransport = OcxProviderConfig & {
   fetch?: typeof globalThis.fetch;
 };
 

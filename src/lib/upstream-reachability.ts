@@ -26,7 +26,7 @@
 import { RequestPacingQueueOverloadError } from "../providers/request-pacing";
 import { UpstreamRetryEvidenceError } from "./upstream-retry";
 
-export const PRE_CONNECT_REACHABILITY_CODES = new Set([
+const PRE_CONNECT_REACHABILITY_CODES = new Set([
   // Bun: DNS failure and TCP refusal share this class.
   "ConnectionRefused",
   "FailedToOpenSocket",
@@ -59,7 +59,7 @@ export function isPreConnectReachabilityError(err: unknown): boolean {
   return false;
 }
 
-export type TransportFailureKind = "timeout" | "connect_neutral" | "connect_error";
+type TransportFailureKind = "timeout" | "connect_neutral" | "connect_error";
 
 /**
  * Shared transport rejection classification for Codex pool upstream sends.

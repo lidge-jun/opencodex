@@ -28,7 +28,7 @@ export function parseMediaModels(args: string[]): string[] | undefined {
   return [...models];
 }
 
-export function createMediaServer(models: string[], deps: DataClientDeps = {}) {
+function createMediaServer(models: string[], deps: DataClientDeps = {}) {
   const server = new McpServer({ name: "opencodex-media", version: "1.0.0" });
   const allowed = z.enum(models);
   server.registerTool("list_media_models", {

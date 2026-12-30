@@ -11,7 +11,6 @@ export {
   isValidModelDiscoveryModelId,
   MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH,
   MODEL_DISCOVERY_MAX_MODELS,
-  MODEL_DISCOVERY_MAX_RESPONSE_BYTES,
 } from "./model-discovery-limits";
 import {
   getProviderRegistryEntry,
@@ -44,7 +43,7 @@ export type ModelDiscoveryResponseFailure =
   | "invalid_shape"
   | "too_many_models";
 
-export type BoundedDiscoveryJsonResult =
+type BoundedDiscoveryJsonResult =
   | { ok: true; value: unknown }
   | { ok: false; reason: "response_too_large" | "invalid_json" };
 
@@ -52,7 +51,7 @@ export type ProviderModelItemsResult =
   | { ok: true; items: ProviderModelsApiItem[]; rawCount: number; skippedInvalidRows?: number }
   | { ok: false; reason: "invalid_shape" | "too_many_models"; diagnostic?: string };
 
-export type ModelEnvelopeRowsResult =
+type ModelEnvelopeRowsResult =
   | { ok: true; rows: unknown[] }
   | { ok: false; reason: "invalid_shape" | "too_many_models" };
 
@@ -381,7 +380,7 @@ function predicateMatches(item: ProviderModelsApiItem, predicate: ProviderModelD
   )));
 }
 
-export function providerModelMatchesDiscoveryFilter(
+function providerModelMatchesDiscoveryFilter(
   item: ProviderModelsApiItem,
   filter: ProviderModelDiscoveryFilter | undefined,
 ): boolean {

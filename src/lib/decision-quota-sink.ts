@@ -3,7 +3,7 @@ import type { OcxProviderConfig } from "../types";
 import type { AuthStore } from "../oauth/store";
 import type { CodexAccountCredentialRecord } from "../types";
 
-export type DecisionPoolRead = readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[];
+type DecisionPoolRead = readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[];
 export interface MainDecisionRow {
   generation: number;
   usable: boolean;
@@ -57,7 +57,6 @@ function read<T>(call: (active: DecisionQuotaSink) => T | undefined): T | undefi
 
 export function observeDecisionKeyCredential(reference: string, resolved: string | undefined): void { forward(s => s.observeKeyCredential(reference, resolved)); }
 export function invalidateDecisionKeyQuotas(): void { forward(s => s.invalidateKeyQuotas()); }
-export function publishDecisionKeyQuota(name: string, provider: OcxProviderConfig, windows: readonly DecisionQuotaWindow[]): void { forward(s => s.publishKeyQuota(name, provider, windows)); }
 export function publishDecisionAccountQuota(provider: string, id: string, generation: string | number, windows: readonly DecisionQuotaWindow[], partial = false): void { forward(s => s.publishAccountQuota(provider, id, generation, windows, partial)); }
 export function setDecisionAccountUsable(provider: string, id: string, usable: boolean, generation?: string | number): void { forward(s => s.setAccountUsable(provider, id, usable, generation)); }
 export function clearDecisionAccountQuotas(provider?: string, id?: string): void { forward(s => s.clearAccountQuotas(provider, id)); }
@@ -74,6 +73,3 @@ export function readLoadedDecisionQuotaRoster(provider: string): readonly Decisi
 export function captureAntigravityQuotaReceipt(name: string, provider: OcxProviderConfig, id: string, generation: string): AntigravityQuotaReceipt | undefined { return read(s => s.captureAntigravityReceipt(name, provider, id, generation)); }
 /** Accepted collector atomically replaces its key/instance evidence set. */
 export function replaceCollectedDecisionQuotas(keys: readonly DecisionKeyObservation[], oauth: readonly AntigravityQuotaObservation[]): void { forward(s => s.replaceCollectedQuotas(keys, oauth)); }
-
-/** Test-only: drop any registration a previous test left behind. */
-export function resetDecisionQuotaSinkForTests(): void { sink = undefined; }

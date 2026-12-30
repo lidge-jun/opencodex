@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../api";
+import { formatQuotaPercent } from "../quota-summary";
 import { navigateHash } from "../hash-routing";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 import { parseHardLockOverrides } from "../main-hard-lock-parse";
@@ -55,6 +56,7 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
     }).catch(() => { /* Keep the last observed override state on a failed refresh. */ });
     return () => { live = false; };
   }, [capture, policy]);
+  const limit = new Intl.NumberFormat(locale, { style: "percent", maximumSignificantDigits: 15 });
   const windows = policy.windows ?? [];
   const blocked = windows.filter(window => window.state === "blocked");
   const time = (value: number) => {
@@ -92,7 +94,7 @@ export function MainHardLockBanner({ policy, apiBase, targetKey, onChanged, onMa
       const overrideExpiresAt = override?.expiresAt;
       const deadline = resetAt ?? (isValidDateTimestampMs(overrideExpiresAt) ? overrideExpiresAt : undefined);
       return <div key={window.kind} className="codex-main-hard-lock-window">
-        {window.state === "blocked" && <><p>{t("hardLockBanner.reading", { window: name, percent: window.percent ?? "?", threshold: window.threshold, reset: resetAt !== undefined ? t("hardLockBanner.reset", { time: time(resetAt) }) : t("hardLockBanner.unknownReset") })}</p>
+        {window.state === "blocked" && <><p>{name} {formatQuotaPercent(window.percent, t)} · {t("quotaSummary.limitOnly", { count: limit.format(window.threshold / 100) })} · {resetAt !== undefined ? t("hardLockBanner.reset", { time: time(resetAt) }) : t("hardLockBanner.unknownReset")}</p>
           <button type="button" className="link-btn" disabled={pending} onClick={event => unlock(window.kind, event.currentTarget)}>{t("hardLockBanner.unlock")}</button></>}
         {(window.state === "ready" || window.state === "unknown") && !override?.suspended && <p role="status">{name}: {t(window.state === "ready" ? "codexAuth.mainHardLockMonitoring" : "codexAuth.mainHardLockUnknown", hardLockThresholds(policy.thresholds))}</p>}
         {window.state === "reset-passed" && <p role="status">{name}: {t("hardLockBanner.rechecking")}</p>}

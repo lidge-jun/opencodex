@@ -9,7 +9,7 @@ import {
 import type { RuntimeApiDeps } from "./runtime-api";
 import { HUB_DISABLE_USAGE, hubDisableRestartHint, runHubDisable, type HubDisableDeps } from "./hub-disable";
 
-export const HUB_USAGE =
+const HUB_USAGE =
   "ocx hub invite [--json] [--data-url <origin>] [--management-url <origin>] [--clients codex,claude]\n  " + HUB_DISABLE_USAGE;
 
 const PAIRING_WARNING = "Pairing codes are secret, single-use, and expire quickly. Do not save them.";
@@ -24,7 +24,7 @@ const PAIRING_WARNING = "Pairing codes are secret, single-use, and expire quickl
  */
 const DEFAULT_CLIENT_BROWSER_ORIGIN = "http://localhost:10100";
 
-export interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
+interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
   loadConfig: () => OcxConfig;
   findLiveProxy?: () => Promise<LiveProxy | null>;
   requestPairingGrant?: (
@@ -36,14 +36,14 @@ export interface HubCommandDeps extends RuntimeApiDeps, HubDisableDeps {
   restartHint?: () => string;
 }
 
-export interface HubInviteOptions {
+interface HubInviteOptions {
   json: boolean;
   dataUrl?: string;
   managementUrl?: string;
   clients?: string;
 }
 
-export interface HubInvitePayload {
+interface HubInvitePayload {
   code: string;
   expiresAt: string;
   dataUrl: string;
@@ -155,7 +155,7 @@ export function appendCorsAllowOriginsCommand(
   return `ocx config set corsAllowOrigins '${JSON.stringify(next)}'`;
 }
 
-export type HubDataOriginResolution =
+type HubDataOriginResolution =
   | { kind: "usable"; dataUrl: string; source: "flag" | "config" | "derived" }
   /** The bind address can only be spelled as loopback, so there is nothing to advertise. */
   | { kind: "loopback-derived"; dataUrl: string; bindHostname: string };

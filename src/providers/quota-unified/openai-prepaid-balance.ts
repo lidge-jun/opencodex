@@ -13,7 +13,7 @@ interface OpenAiPrepaidBalanceBase {
   organizationKeyCount?: number;
 }
 
-export interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase {
+interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase {
   status: "available";
   currency: "USD";
   /** Remaining USD exactly as the balance source reported it. */
@@ -22,7 +22,7 @@ export interface OpenAiPrepaidBalanceAvailable extends OpenAiPrepaidBalanceBase 
   updatedAt: number;
 }
 
-export interface OpenAiPrepaidBalanceUnavailable extends OpenAiPrepaidBalanceBase {
+interface OpenAiPrepaidBalanceUnavailable extends OpenAiPrepaidBalanceBase {
   status: "unavailable";
   reason: QuotaUnknownReason;
 }

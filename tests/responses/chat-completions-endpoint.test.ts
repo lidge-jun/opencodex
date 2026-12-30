@@ -3594,6 +3594,11 @@ describe("chatCompletionsToResponsesBody tool-result image parts", () => {
 
 describe("chat-completions deferred tool pass-through", () => {
   test("allows undeclared tool call emitted by model under chat inbound wire", async () => {
-    expect(true).toBe(true);
+    const body = chatCompletionsToResponsesBody({
+      model: "mock/test-model",
+      tools: [{ type: "function", function: { name: "search", parameters: { type: "object" } } }],
+      messages: [{ role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "deferred_tool", arguments: "{}" } }] }],
+    });
+    expect(parseRequest(body).context.messages[0]).toMatchObject({ role: "assistant", content: [{ type: "toolCall", id: "c1", name: "deferred_tool" }] });
   });
 });
