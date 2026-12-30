@@ -18,7 +18,7 @@ import {
   providerModelResponsesTerminalRepair,
   PROVIDER_REGISTRY,
 } from "../../src/providers/registry";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { handleResponses } from "../../src/server/responses/core";
 import { MAX_SYNTHESIZED_OUTPUT_ITEMS } from "../../src/server/responses-json-events";

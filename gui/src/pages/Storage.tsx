@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { EmptyState, Notice } from "../ui";
 import { IconRefresh } from "../icons";
 import StorageWorkspace, {
@@ -10,7 +10,7 @@ import { readSessionListCache, writeSessionListCache } from "../session-list-cac
 import { useDataSurface } from "../data-surface";
 import { DataSurfaceSkeleton, DataSurfaceStatus } from "../components/data-surface";
 import { quietButton } from "../components/v2-logs/classes";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { StorageCleanupCard } from "../components/storage-page/StorageCleanupCard";
 import type { TrashEntry } from "../components/storage-page/storage-cleanup-types";
 

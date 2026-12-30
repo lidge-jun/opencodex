@@ -23,7 +23,7 @@ import { LabAutomationError } from "../../lab/automation/types";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 const AUTOMATION_LAYERS: readonly LabAutomationLayer[] = [
   "protocol_conformance",

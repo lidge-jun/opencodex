@@ -17,24 +17,24 @@ const KNOWN_LOG_LEVELS = new Set(["TRACE", "DEBUG", "INFO", "WARN", "ERROR"]);
 // alone; skipping all row aggregates above 64 MiB reduced /api/storage to 628ms.
 const MAX_SYNCHRONOUS_METRICS_DATABASE_BYTES = 64 * 1024 * 1024;
 
-export type CodexLogGuardCapabilityReason =
+type CodexLogGuardCapabilityReason =
   | "database_missing"
   | "database_unreadable"
   | "unknown_schema"
   | "inspect_failed";
 
-export type CodexLogGuardSchemaState =
+type CodexLogGuardSchemaState =
   | { state: "compatible" }
   | { state: "missing"; reason: "database_missing" }
   | { state: "unreadable"; reason: "database_unreadable" }
   | { state: "unsupported"; reason: "unknown_schema" }
   | { state: "unavailable"; reason: "inspect_failed" };
 
-export type CodexLogGuardCapability =
+type CodexLogGuardCapability =
   | { state: "supported" }
   | { state: "unsupported"; reason: CodexLogGuardCapabilityReason };
 
-export interface CodexLogGuardMetrics {
+interface CodexLogGuardMetrics {
   totalRows: number;
   rowsByLevel: Record<string, number>;
   traceRows: number;

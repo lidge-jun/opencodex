@@ -1,27 +1,27 @@
 export const CONNECT_FRAME_HEADER_BYTES = 5;
 export const CONNECT_FLAG_COMPRESSED = 0x01;
 export const CONNECT_FLAG_END_STREAM = 0x02;
-export const MAX_CONNECT_FRAME_PAYLOAD_BYTES = 0xffffffff;
+const MAX_CONNECT_FRAME_PAYLOAD_BYTES = 0xffffffff;
 
-export type ConnectFrameErrorCode =
+type ConnectFrameErrorCode =
   | "invalid_offset"
   | "invalid_flags"
   | "payload_too_large"
   | "frame_incomplete";
 
-export interface ConnectFrame {
+interface ConnectFrame {
   flags: number;
   payload: Uint8Array;
   compressed: boolean;
   endStream: boolean;
 }
 
-export interface DecodedConnectFrame {
+interface DecodedConnectFrame {
   frame: ConnectFrame;
   readBytes: number;
 }
 
-export interface DecodedConnectFrames {
+interface DecodedConnectFrames {
   frames: ConnectFrame[];
   remainder: Uint8Array;
 }

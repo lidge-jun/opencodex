@@ -38,7 +38,7 @@ export function isVibeD12FailoverAllowed(state: {
     && state.sawToolActivity !== true;
 }
 
-export interface VibeProfileRuntimeState {
+interface VibeProfileRuntimeState {
   status?: QuotaStatus;
   cooldownUntilMs?: number;
   observedAt?: number;

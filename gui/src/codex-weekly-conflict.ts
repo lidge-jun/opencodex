@@ -1,5 +1,5 @@
 import { formatQuotaPercent } from "./quota-summary";
-import type { TFn } from "./i18n/shared";
+import type { TFn } from "./i18n/translation-context";
 import { parseWeeklyWindowConflicts, type WeeklyWindowObservation } from "../../src/codex/quota-window-conflict";
 
 export function weeklyWindowConflictText(value: unknown, t: TFn, locale: string): string | undefined {

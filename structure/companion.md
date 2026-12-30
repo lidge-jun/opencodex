@@ -34,7 +34,7 @@ accumulator excludes them before available-model discovery, series allocation an
 Its additive `appliedFilters` response echoes the validated model ids as requested and records
 deduplicated, sorted `hiddenProviders`; it introduces no credential or account-identity field.
 
-Query builders in `gui/src/pages/usage-companion-utils.ts`,
+Query builders in `gui/src/pages/companion-timeline.ts`,
 `desktop/src-tauri/src/companion_query.rs` and `app/Sources/MenuBarCore/ProxyClient.swift`
 encode nested model ids and repeated exclusions. Their projections compare filter sets
 semantically, independently of ordering and duplicate entries:

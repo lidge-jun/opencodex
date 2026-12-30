@@ -272,7 +272,3 @@ export function convertKiroToolContext(
     registry,
   };
 }
-
-export function convertKiroTools(parsed: OcxParsedRequest): unknown[] {
-  return convertKiroToolContext(parsed).tools;
-}

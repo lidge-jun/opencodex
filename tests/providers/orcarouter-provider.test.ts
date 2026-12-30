@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
 import { providerDestinationConfigError } from "../../src/lib/destination-policy";
 import {
   forceRefreshOAuthAccessSnapshot,
@@ -30,7 +30,7 @@ import {
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import type { OcxConfig } from "../../src/types";
 import { en } from "../../gui/src/i18n/en";
-import { interpolate, type TFn } from "../../gui/src/i18n/shared";
+import { interpolate, type TFn } from "../../gui/src/i18n/translation-context";
 import { formatProviderDisplayName, providerIconSrc } from "../../gui/src/provider-icons";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 

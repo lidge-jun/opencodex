@@ -26,37 +26,11 @@
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { withoutGitRepositoryEnv } from "./git-repository-env";
+import type { Manifest } from "./lib/structure-manifest";
+
+export type { Manifest } from "./lib/structure-manifest";
 
 const BT = "\u0060";
-
-export type Manifest = {
-  version: number;
-  sizeBudgetLines: number;
-  generatedPaths: string[];
-  absentPaths: { path: string; reason: string }[];
-  tiers: { id: number; name: string; purpose: string }[];
-  /**
-   * Files under structure/ that hold the doc entries in place of an inline `docs`, each a JSON
-   * array in the shape of `docs` holding one tier, listed in tier order, so the doc map can grow
-   * without pushing manifest.json past the repository's file-size cap.
-   */
-  docFiles?: string[];
-  docs: { path: string; tier: number; title: string; scope: string; documents: string[] }[];
-  contracts?: {
-    version: 1;
-    entries: {
-      id: string;
-      owner: { document: string; anchor: string };
-      dependents: string[];
-    }[];
-  };
-  grace: {
-    undocumentedSourceAreas: { path: string; reason: string }[];
-    unboundInvariants: { id: string; reason: string }[];
-    oversizeDocs: string[];
-    staleRefs: string[];
-  };
-};
 
 const GENERATED_DOCS = ["INDEX.md"];
 const RULE_DOCS = ["AGENTS.md"];
@@ -316,81 +290,51 @@ function headingAnchors(body: string): Set<string> {
 }
 
 export function renderIndex(manifest: Manifest): string {
-  const lines: string[] = [];
-  lines.push("# opencodex Structure Index");
-  lines.push("");
-  lines.push("This folder is the maintainer source of truth for the current system shape. Public user workflows");
-  lines.push("belong in " + BT + "docs-site/" + BT + ". Development work is recorded in " + BT + "devlog/" + BT + " units — " + BT + "_plan/" + BT + " while open,");
-  lines.push(BT + "_fin/" + BT + " once closed.");
-  lines.push("");
-  lines.push(
-    "Generated from " + BT + "structure/manifest.json" + BT + " and the doc files it lists by " + BT + "bun run structure:index" + BT +
-      ". Do not edit by hand; " + BT + "bun run structure:check" + BT + " fails when this file and the manifest disagree. The rules for",
-  );
-  lines.push("changing anything in this folder are in [" + BT + "AGENTS.md" + BT + "](AGENTS.md).");
-  lines.push("");
-  lines.push("## Reading order");
+  const link = (path: string) => "[`" + path + "`](" + path + ")";
+  const lines = [
+    "# opencodex Structure Index", "",
+    "This folder is the maintainer source of truth for the current system shape. Public user workflows",
+    "belong in `docs-site/`. Development work is recorded in `devlog/` units — `_plan/` while open,",
+    "`_fin/` once closed.", "",
+    "Generated from `structure/manifest.json` and the doc files it lists by `bun run structure:index`" +
+      ". Do not edit by hand; `bun run structure:check` fails when this file and the manifest disagree. The rules for",
+    "changing anything in this folder are in [`AGENTS.md`](AGENTS.md).", "", "## Reading order",
+  ];
   for (const tier of manifest.tiers) {
     const docs = manifest.docs.filter((d) => d.tier === tier.id);
-    if (docs.length === 0) continue;
-    lines.push("");
-    lines.push("### Tier " + tier.id + " — " + tier.name);
-    lines.push("");
-    lines.push(tier.purpose);
-    lines.push("");
-    lines.push("| Doc | Scope |");
-    lines.push("| --- | --- |");
-    for (const doc of docs) lines.push("| [" + BT + doc.path + BT + "](" + doc.path + ") | " + doc.scope + " |");
+    if (!docs.length) continue;
+    lines.push("", "### Tier " + tier.id + " — " + tier.name, "", tier.purpose, "", "| Doc | Scope |", "| --- | --- |");
+    for (const doc of docs) lines.push("| " + link(doc.path) + " | " + doc.scope + " |");
   }
-  lines.push("");
-  lines.push("## Which doc describes which source");
-  lines.push("");
-  lines.push("A source area can be described by more than one doc, because these docs are organised by topic and");
-  lines.push(BT + "src/" + BT + " is organised by module. Changing an area requires review of every listed document. Edit only the documents whose local explanation changes; named cross-cutting authorities and dependents are listed below.");
-  lines.push("");
-  lines.push("| Source path | Described by |");
-  lines.push("| --- | --- |");
+  lines.push("", "## Which doc describes which source", "",
+    "A source area can be described by more than one doc, because these docs are organised by topic and",
+    "`src/` is organised by module. Changing an area requires review of every listed document. Edit only the documents whose local explanation changes; named cross-cutting authorities and dependents are listed below.",
+    "", "| Source path | Described by |", "| --- | --- |");
   const byPath = new Map<string, string[]>();
   for (const doc of manifest.docs) {
     for (const area of new Set(doc.documents.map(documentedArea))) byPath.set(area, [...(byPath.get(area) ?? []), doc.path]);
   }
   for (const area of [...byPath.keys()].sort()) {
-    const docs = byPath.get(area)!.map((d) => "[" + BT + d + BT + "](" + d + ")").join("<br>");
-    lines.push("| " + BT + area + BT + " | " + docs + " |");
+    lines.push("| `" + area + "` | " + byPath.get(area)!.map(link).join("<br>") + " |");
   }
-  lines.push("");
-  lines.push("Areas are directories and top-level modules. To find the documents that name one file, search this folder for its path.");
-  lines.push("");
-  lines.push("### Not described by any doc");
-  lines.push("");
-  lines.push("| Source path | Why |");
-  lines.push("| --- | --- |");
+  lines.push("", "Areas are directories and top-level modules. To find the documents that name one file, search this folder for its path.",
+    "", "### Not described by any doc", "", "| Source path | Why |", "| --- | --- |");
   for (const row of [...manifest.grace.undocumentedSourceAreas].sort((a, b) => a.path.localeCompare(b.path))) {
     lines.push("| " + BT + row.path + BT + " | " + row.reason + " |");
   }
-  lines.push("");
   if (manifest.contracts?.entries.length) {
-    lines.push("## Cross-cutting contracts");
-    lines.push("");
-    lines.push("Source review remains defined by the source-to-doc map above. This registry names each authoritative statement and the documents that review it. Link validation proves declared topology, not behavioral correctness.");
-    lines.push("");
-    lines.push("| Contract | Authority | Review dependents |");
-    lines.push("| --- | --- | --- |");
+    lines.push("", "## Cross-cutting contracts", "",
+      "Source review remains defined by the source-to-doc map above. This registry names each authoritative statement and the documents that review it. Link validation proves declared topology, not behavioral correctness.",
+      "", "| Contract | Authority | Review dependents |", "| --- | --- | --- |");
     for (const contract of [...manifest.contracts.entries].sort((a, b) => a.id.localeCompare(b.id))) {
       const owner = contract.owner.document + "#" + contract.owner.anchor;
-      const dependents = [...contract.dependents]
-        .sort((a, b) => a.localeCompare(b))
-        .map((document) => "[" + BT + document + BT + "](" + document + ")")
-        .join("<br>") || "—";
-      lines.push("| " + BT + contract.id + BT + " | [" + BT + owner + BT + "](" + owner + ") | " + dependents + " |");
+      const dependents = [...contract.dependents].sort((a, b) => a.localeCompare(b)).map(link).join("<br>") || "—";
+      lines.push("| `" + contract.id + "` | " + link(owner) + " | " + dependents + " |");
     }
-    lines.push("");
   }
-  lines.push("## Decision records");
-  lines.push("");
-  lines.push("Superseded reasoning lives in " + BT + "decisions/" + BT + " as numbered records. A doc states the contract that holds now and");
-  lines.push("links the record that explains why; it never carries the reasoning inline.");
-  lines.push("");
+  lines.push("", "## Decision records", "",
+    "Superseded reasoning lives in `decisions/` as numbered records. A doc states the contract that holds now and",
+    "links the record that explains why; it never carries the reasoning inline.", "");
   return lines.join("\n") + "\n";
 }
 
@@ -501,10 +445,7 @@ export function runStructureChecks(repoRoot: string): string[] {
         if (!isRecord) fail("structure/" + rel + " carries inline decision-log reasoning; move it to decisions/ and link the record");
       }
     }
-    let m: RegExpExecArray | null;
-    linkRe.lastIndex = 0;
-    while ((m = linkRe.exec(body))) {
-      const target = m[1];
+    for (const [, target] of body.matchAll(linkRe)) {
       if (/^(?:https?|mailto):/.test(target)) continue;
       const [file, fragment] = target.split("#");
       // A fragment-only link points at this same document; it still has to name a real heading.
@@ -530,9 +471,8 @@ export function runStructureChecks(repoRoot: string): string[] {
     }
     // A decision record describes a PAST state, so its prose is not held against the present tree.
     if (isRecord) continue;
-    pathRe.lastIndex = 0;
-    while ((m = pathRe.exec(body))) {
-      const named = trimSlash(m[1]);
+    for (const [, token] of body.matchAll(pathRe)) {
+      const named = trimSlash(token);
       // Only tokens rooted at a real top-level entry are paths; the rest are ordinary code spans.
       if (!rootEntries.has(named.split("/")[0]!)) continue;
       if (manifest.generatedPaths.some((g) => named === trimSlash(g) || named.startsWith(trimSlash(g) + "/"))) continue;
@@ -576,21 +516,13 @@ export function runStructureChecks(repoRoot: string): string[] {
       }
       const dependentAbs = join(structureDir, dependent);
       const body = withoutFences(readFileSync(dependentAbs, "utf8"));
-      let linked = false;
-      let hit: RegExpExecArray | null;
-      linkRe.lastIndex = 0;
-      while ((hit = linkRe.exec(body))) {
-        const separator = hit[1].indexOf("#");
-        if (separator === -1) continue;
-        const file = hit[1].slice(0, separator);
-        const fragment = hit[1].slice(separator + 1);
+      const linked = [...body.matchAll(linkRe)].some(([, target]) => {
+        const separator = target.indexOf("#");
+        if (separator === -1 || target.slice(separator + 1) !== contract.owner.anchor) return false;
+        const file = target.slice(0, separator);
         const resolved = file === "" ? dependentAbs : resolve(dirname(dependentAbs), file);
-        const target = toPosix(relative(structureDir, resolved));
-        if (target === owner && fragment === contract.owner.anchor) {
-          linked = true;
-          break;
-        }
-      }
+        return toPosix(relative(structureDir, resolved)) === owner;
+      });
       if (!linked) {
         fail("contract " + contract.id + " dependent structure/" + dependent + " does not link " + owner + "#" + contract.owner.anchor);
       }
@@ -648,12 +580,9 @@ export function runStructureChecks(repoRoot: string): string[] {
     let current: { id: string; text: string } | null = null;
     for (const line of body.split("\n")) {
       const start = /^-\s+\*\*(INV-[A-Z0-9-]+)\*\*/.exec(line);
-      if (start) {
+      if (/^-\s/.test(line)) {
         if (current) blocks.push(current);
-        current = { id: start[1], text: line };
-      } else if (/^-\s/.test(line)) {
-        if (current) blocks.push(current);
-        current = null;
+        current = start ? { id: start[1], text: line } : null;
       } else if (current) current.text += "\n" + line;
     }
     if (current) blocks.push(current);
@@ -694,31 +623,21 @@ export function runStructureChecks(repoRoot: string): string[] {
   }
 
   // 7. source-to-doc map
-  const described = new Map<string, string[]>();
-  // What a doc actually names, so a manifest claim cannot invent coverage the prose does not have.
-  const namedByDoc = new Map<string, string[]>();
+  const described = new Set<string>();
   for (const doc of manifest.docs) {
     const abs = join(structureDir, doc.path);
-    if (!existsSync(abs)) continue;
-    const body = withoutFences(readFileSync(abs, "utf8"));
-    const found: string[] = [];
-    const re = new RegExp(pathRe.source, "g");
-    let hit: RegExpExecArray | null;
-    while ((hit = re.exec(body))) found.push(hit[1]);
-    namedByDoc.set(doc.path, found);
-  }
-  for (const doc of manifest.docs) {
+    const body = existsSync(abs) ? withoutFences(readFileSync(abs, "utf8")) : "";
+    const names = Array.from(body.matchAll(pathRe), (match) => match[1]);
     const own = new Set<string>();
     for (const entry of doc.documents) {
       if (own.has(entry)) fail("structure/" + doc.path + " lists " + entry + " twice");
       own.add(entry);
     }
     for (const area of new Set(doc.documents.map(documentedArea))) {
-      described.set(area, [...(described.get(area) ?? []), doc.path]);
+      described.add(area);
       const verdict = pathIsReal(area);
       if (verdict === "missing") fail("structure/" + doc.path + " claims " + area + ", which this tree does not have");
       else if (verdict !== "ok") fail("structure/" + doc.path + " claims " + area + ", but the tracked path is " + verdict);
-      const names = namedByDoc.get(doc.path) ?? [];
       if (!names.some((n) => n === area || n === trimSlash(area) || n.startsWith(area))) {
         fail("structure/" + doc.path + " claims " + area + " but never names it or a path in it");
       }

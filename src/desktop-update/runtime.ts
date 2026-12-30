@@ -58,7 +58,7 @@ export interface RuntimeCapture {
   identity: string;
 }
 
-export type StaleRuntimeReason =
+type StaleRuntimeReason =
   | "unknown-version"
   | "runtime-newer"
   | "incomparable"
@@ -75,7 +75,7 @@ export type RuntimeOutcome =
   | { kind: "not-running" }
   | { kind: "stale"; live: LiveProxy | null; reason: StaleRuntimeReason; detail?: string };
 
-export const RUNTIME_OBSERVE_INTERVAL_MS = 250;
+const RUNTIME_OBSERVE_INTERVAL_MS = 250;
 
 /** Windows paths compare case-insensitively and with either separator. */
 export function sameWindowsPath(left: string, right: string): boolean {
@@ -84,7 +84,7 @@ export function sameWindowsPath(left: string, right: string): boolean {
 }
 
 /** Name the updater gives the running `ocx.exe` it moves aside before Windows Installer runs. */
-export const MOVED_IMAGE_PATTERN = /^ocx\.exe\.\d+-\d+\.update-old$/i;
+const MOVED_IMAGE_PATTERN = /^ocx\.exe\.\d+-\d+\.update-old$/i;
 
 export function movedImageName(pid: number, at: number): string {
   return `ocx.exe.${pid}-${at}.update-old`;
@@ -94,7 +94,7 @@ export function movedImageName(pid: number, at: number): string {
  * The installed executable, or a previous image of it that this updater moved aside in the same
  * directory: Windows may report a running process under the name its image file has now.
  */
-export function isInstalledImage(image: string, installedExe: string): boolean {
+function isInstalledImage(image: string, installedExe: string): boolean {
   if (sameWindowsPath(image, installedExe)) return true;
   const normalized = image.replaceAll("/", "\\");
   return sameWindowsPath(win32.dirname(normalized), win32.dirname(installedExe)) && MOVED_IMAGE_PATTERN.test(win32.basename(normalized));

@@ -20,7 +20,7 @@ export {
 };
 export type { AcpChildProcess as AgyAcpChild, AcpSpawnFn as AgyAcpSpawn, AcpTurnWorkspace as TurnWorkspace };
 
-export class AgyAcpWorkspaceCleanupError extends AcpWorkspaceCleanupError {
+class AgyAcpWorkspaceCleanupError extends AcpWorkspaceCleanupError {
   constructor() { super(AGY_LABEL); }
 }
 
@@ -30,7 +30,7 @@ export class AgyAcpTreeCleanupError extends AcpTreeCleanupError {
   }
 }
 
-export type ReapOptions = Omit<AcpReapOptions, "label">;
+type ReapOptions = Omit<AcpReapOptions, "label">;
 
 const processFactory = createAcpProcessFactory({
   label: AGY_LABEL,

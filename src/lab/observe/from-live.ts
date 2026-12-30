@@ -13,8 +13,8 @@ import { expandLiveScenario } from "../live/manifest";
 import { liveSuiteManifestObjectForCase } from "../live/suite-manifest";
 import type { LiveScenarioRunResult } from "../live/types";
 
-export interface PersistLiveOptions { configDir?: string; recordedAt?: number; startedAt?: number; completedAt?: number; producerVersion?: string; artifactStore?: ArtifactStore }
-export interface PersistedLiveObservation { event: ObservationEvent; ledgerPath: string }
+interface PersistLiveOptions { configDir?: string; recordedAt?: number; startedAt?: number; completedAt?: number; producerVersion?: string; artifactStore?: ArtifactStore }
+interface PersistedLiveObservation { event: ObservationEvent; ledgerPath: string }
 
 function outcomeFromLiveResult(result: LiveScenarioRunResult): ObservationOutcome {
   if (result.passed) return "pass";

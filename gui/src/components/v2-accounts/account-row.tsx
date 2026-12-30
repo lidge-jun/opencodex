@@ -1,6 +1,6 @@
 import type { ReactNode, SyntheticEvent } from "react";
 import { StatusDot } from "./surface";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export function AccountRow({ active = false, paused = false, dot, name, sub, chips, actions, more, children }: {
   active?: boolean;

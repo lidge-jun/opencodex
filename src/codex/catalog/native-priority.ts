@@ -6,7 +6,7 @@ import { isPlainObject } from "../../lib/plain-data";
 // Private provenance, like opencodex_spawn_priority: Codex ignores unknown fields.
 // This is always the unbanded source rank, independent of picker/guidance history.
 export const OCX_NATIVE_SOURCE_PRIORITY_FIELD = "opencodex_native_source_priority";
-export const NATIVE_SOURCE_PRIORITY_MAX = 1_000;
+const NATIVE_SOURCE_PRIORITY_MAX = 1_000;
 
 export interface NativePrioritySource {
   readonly baseline?: ReadonlyMap<string, unknown>;
@@ -36,7 +36,7 @@ export function retainedNativeSourcePriorities(rows: readonly unknown[]): Map<st
     ? [[row.slug, row[OCX_NATIVE_SOURCE_PRIORITY_FIELD]] as const] : []));
 }
 
-export function resolveNativeSourcePriority(slug: string, source: NativePrioritySource = {}): number {
+function resolveNativeSourcePriority(slug: string, source: NativePrioritySource = {}): number {
   // This registry is the same pristine source upstreamNativeEntry clones. Reading one scalar
   // avoids cloning the full instruction payload a second time for every native row.
   const upstream = UPSTREAM_NATIVE_ENTRIES.get(slug)?.priority;

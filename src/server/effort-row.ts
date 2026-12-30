@@ -23,7 +23,7 @@ export interface ParsedEffortRowId {
 
 export type EffortRowKnownIds = ReadonlySet<string> | ((id: string) => boolean);
 
-export interface EffortRowOptions {
+interface EffortRowOptions {
   knownIds?: EffortRowKnownIds;
   table?: CursorEffortTable | null;
   supportsReasoning?: boolean;
@@ -35,7 +35,7 @@ export function isKnownId(knownIds: EffortRowKnownIds | undefined, id: string): 
     : knownIds?.has(id) === true || knownIds?.has(id.toLowerCase()) === true;
 }
 
-export function effortRowId(baseId: string, effort: string): string {
+function effortRowId(baseId: string, effort: string): string {
   return `${baseId}${EFFORT_ROW_SEPARATOR}${effort}`;
 }
 

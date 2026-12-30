@@ -76,10 +76,6 @@ export function decodeOverlayState(value: unknown, configDir: string): OverlaySt
   return state as unknown as OverlayState;
 }
 
-export function readOverlayState(configDir = getConfigDir()): OverlayState | null {
-  return decodeOverlayState(readStateResult(join(configDir, "codex-shim.json")).state, configDir);
-}
-
 interface ShimFileState {
   wrapperPath: string;
   originalPath: string;

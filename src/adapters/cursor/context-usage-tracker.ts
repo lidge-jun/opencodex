@@ -107,7 +107,7 @@ export function observeContextTokens(state: CursorContextUsageState, usedTokens:
   state.recordContextTokens?.(usedTokens);
 }
 
-export function reportableContextTokens(state: CursorContextUsageState): number | undefined {
+function reportableContextTokens(state: CursorContextUsageState): number | undefined {
   const current = state.contextTokens;
   const carry = state.contextCarryForwardTokens;
   if (current === undefined) return carry;
@@ -115,7 +115,7 @@ export function reportableContextTokens(state: CursorContextUsageState): number 
   return Math.max(current, carry);
 }
 
-export function usageFromContextTokens(state: CursorContextUsageState, contextTokens: number): OcxUsage {
+function usageFromContextTokens(state: CursorContextUsageState, contextTokens: number): OcxUsage {
   return {
     ...state.usage,
     inputTokens: Math.max(0, contextTokens - state.usage.outputTokens),

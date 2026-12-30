@@ -48,7 +48,7 @@ export type LiveAgy = {
   release(): Promise<void>;
 };
 
-export type KeptSession = {
+type KeptSession = {
   lifetime: AbortSignal;
   sessionId: string;
   workspace: TurnWorkspace;
@@ -71,8 +71,8 @@ export type ResumeFrom = {
   liveTail?: string;
 };
 
-export type CanonicalMessage = { role: string; text: string };
-export type ResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
+type CanonicalMessage = { role: string; text: string };
+type ResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
 const keptSessions = new Map<string, KeptSession>();
 const observedLifetimes = new WeakSet<AbortSignal>();

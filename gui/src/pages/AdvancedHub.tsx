@@ -1,5 +1,5 @@
 import { useDeferredValue, useState } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { en } from "../i18n/en";
 import type { Page } from "../app-routing";
 import { IconActivity, IconBot, IconClaude, IconCodex, IconHardDrive, IconList, IconSearch, IconServer, IconShuffle, IconStar, IconTerminal } from "../icons";

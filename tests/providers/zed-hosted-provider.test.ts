@@ -31,7 +31,7 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from "../../src/lib/spend-reservation-ledger";
 import { createRequestSpendTracker } from "../../src/server/responses/request-spend";
 import { SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 
 const originalFetch = globalThis.fetch;
 

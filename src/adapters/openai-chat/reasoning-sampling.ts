@@ -15,7 +15,7 @@ const DEFAULT_NONE_CAPABLE_MODELS = new Set([
   "gpt-6.1-terra",
 ]);
 
-export type SamplingEffortClass = "none" | "default" | "on";
+type SamplingEffortClass = "none" | "default" | "on";
 
 /** Classify a turn's reasoning effort for sampling compatibility & refusal caching. */
 export function samplingEffortClass(effort: unknown): SamplingEffortClass {
@@ -33,7 +33,7 @@ export function isOpenAIReasoningModel(modelId: string): boolean {
 }
 
 /** True when the provider destination runs OpenAI's reasoning sampling rules (OpenAI, Azure, Copilot). */
-export function appliesOpenAIReasoningSamplingRules(
+function appliesOpenAIReasoningSamplingRules(
   provider: Pick<OcxProviderConfig, "adapter" | "baseUrl">,
 ): boolean {
   if (provider.adapter === "azure-openai") return true;
@@ -52,7 +52,7 @@ export function appliesOpenAIReasoningSamplingRules(
 }
 
 /** Whether `modelId` accepts sampling parameters when `reasoning_effort` is omitted upstream. */
-export function openAIReasoningModelSupportsNoneEffort(modelId: string): boolean {
+function openAIReasoningModelSupportsNoneEffort(modelId: string): boolean {
   const base = modelId.trim().toLowerCase().replace(/-\d{4}-\d{2}-\d{2}$/, "");
   return DEFAULT_NONE_CAPABLE_MODELS.has(base);
 }

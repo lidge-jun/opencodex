@@ -11,7 +11,7 @@ import { claudeInterceptEnabled } from "./intercept/runtime";
 import { claudeInterceptProxyUrl, claudeSettingsFileState, isClaudeInterceptProxyUrl, MAX_STATUS_SETTINGS_BYTES, readClaudeSettingsEnv } from "./intercept/settings";
 import { mergeClaudeInterceptNoProxy, noProxyMergeable, readNoProxyReceipt } from "./intercept/settings-no-proxy";
 
-export type SettingsChangeKind = "add" | "update" | "remove";
+type SettingsChangeKind = "add" | "update" | "remove";
 export interface FirstPartySettingsChange {
   file: "settings.json";
   /** Dotted key inside settings.json, e.g. `env.HTTPS_PROXY`. */
@@ -20,11 +20,11 @@ export interface FirstPartySettingsChange {
 }
 
 /** Apply steps a read cannot predict; the switch can still refuse at one of them. */
-export const FIRST_PARTY_APPLY_CHECKS = ["intercept_start", "secrets", "receipt"] as const;
+const FIRST_PARTY_APPLY_CHECKS = ["intercept_start", "secrets", "receipt"] as const;
 
-export type FirstPartyPreviewRefusal = "intercept_disabled" | "foreign_env" | "unreadable";
+type FirstPartyPreviewRefusal = "intercept_disabled" | "foreign_env" | "unreadable";
 
-export type FirstPartyPreview =
+type FirstPartyPreview =
   | {
       ok: true;
       enabled: boolean;
@@ -34,7 +34,7 @@ export type FirstPartyPreview =
     }
   | { ok: false; enabled: boolean; reason: FirstPartyPreviewRefusal; path: string };
 
-export interface FirstPartyPreviewInput {
+interface FirstPartyPreviewInput {
   live: OcxConfig;
   /** The persisted config the switch's locked mutation transitions. */
   persisted: OcxConfig;

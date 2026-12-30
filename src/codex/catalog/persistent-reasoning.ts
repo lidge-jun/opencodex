@@ -4,12 +4,12 @@ import type { RawEntry } from "./parsing";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { COMBO_NAMESPACE } from "../../combos";
 
-export interface PersistentModelMessages {
+interface PersistentModelMessages {
   persistent_instructions: string;
   persistent_turn_budget: Record<string, unknown>;
 }
 
-export const PERSISTENT_REASONING_LEVEL = Object.freeze({
+const PERSISTENT_REASONING_LEVEL = Object.freeze({
   effort: PERSISTENT_REASONING_EFFORT,
   description: "Keep working on long-running tasks",
 });
@@ -26,7 +26,7 @@ function positiveFinite(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-export function isValidPersistentTurnBudget(value: unknown): value is Record<string, unknown> {
+function isValidPersistentTurnBudget(value: unknown): value is Record<string, unknown> {
   if (!isRecord(value)) return false;
   if (!nonEmptyString(value.instructions) || !nonEmptyString(value.deadline_template)) return false;
   if (!positiveFinite(value.budget_seconds)) return false;
@@ -34,7 +34,7 @@ export function isValidPersistentTurnBudget(value: unknown): value is Record<str
 }
 
 /** The validated Persistent fields of a `model_messages` object, or undefined when either is unusable. */
-export function validPersistentModelMessages(modelMessages: unknown): PersistentModelMessages | undefined {
+function validPersistentModelMessages(modelMessages: unknown): PersistentModelMessages | undefined {
   if (!isRecord(modelMessages)) return undefined;
   const instructions = modelMessages.persistent_instructions;
   const budget = modelMessages.persistent_turn_budget;
@@ -43,7 +43,7 @@ export function validPersistentModelMessages(modelMessages: unknown): Persistent
 }
 
 /** Reasoning efforts a catalog row lists, in order. */
-export function entryReasoningEfforts(entry: RawEntry | undefined): string[] {
+function entryReasoningEfforts(entry: RawEntry | undefined): string[] {
   const levels = Array.isArray(entry?.supported_reasoning_levels) ? entry.supported_reasoning_levels : [];
   return levels.flatMap(level => {
     const effort = (level as { effort?: unknown } | null)?.effort;

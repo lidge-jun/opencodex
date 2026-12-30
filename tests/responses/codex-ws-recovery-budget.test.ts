@@ -21,7 +21,7 @@ import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY } from '
 import { createRequestSpendTracker } from '../../src/server/responses/request-spend';
 import { estimateTokens } from '../../src/lib/token-estimate';
 import { addFinalRequestLog, type RequestLogContext } from '../../src/server/request-log';
-import { requestLogDto } from '../../src/server/management/shared';
+import { requestLogDto } from '../../src/server/management/request-log-dto';
 import type { OcxConfig } from '../../src/types';
 
 const original = globalThis.WebSocket;

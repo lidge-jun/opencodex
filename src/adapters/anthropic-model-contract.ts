@@ -121,7 +121,7 @@ export function defaultsToProgressUpdates(modelId: string): boolean {
   return parsed?.family === "opus" && atLeast(parsed, [5, 5]);
 }
 
-export type SidecarThinkingFields =
+type SidecarThinkingFields =
   | { thinking: { type: "disabled" } | { type: "between_tools" } }
   | { output_config: { effort: "low" } };
 

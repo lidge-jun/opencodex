@@ -47,9 +47,10 @@ import {
 } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
-import { gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { gatherRoutedModels } from "./routed-gather";
+import type { CatalogGatherProviderModelOutcome } from "./gather-capture";
 import { filterCodexCatalogVisibleModels } from "./model-visibility";
-import { dedupeCatalogEntriesBySlug, type ComboCatalogOmission } from "./aggregation";
+import type { ComboCatalogOmission } from "./aggregation";
 import { withCatalogWriteSerialization, type CatalogWritePermit } from "../catalog-write-serialization";
 import {
   preparedBytesDifferFromDisk,
@@ -383,11 +384,6 @@ function writeRetainedCatalogSync({
     comboOmissions,
   };
 }
-
-// Re-exported so the #4730 unit regression keeps importing the guard from the sync module it
-// guards; the implementation lives in ./aggregation because the management convergence commit
-// is the second writer that has to apply the identical rule.
-export { dedupeCatalogEntriesBySlug };
 
 export async function syncCatalogModels(
   config: OcxConfig,

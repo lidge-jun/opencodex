@@ -1,4 +1,4 @@
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 import type { ClaudeCodeState } from "./claude-code-types";
 
 export const FIRST_PARTY_PROXY_STATUSES = [

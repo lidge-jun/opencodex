@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export function RetryNotice({
   message,

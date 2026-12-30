@@ -1,10 +1,10 @@
-import type { Locale, TFn } from "../i18n/shared";
+import type { Locale, TFn } from "../i18n/translation-context";
 import {
   chartPolylinePoints,
   chartStackedBarRects,
   formatCompanionTokens,
   type UsageTimeline,
-} from "./usage-companion-utils";
+} from "./companion-timeline";
 
 const CHART_COLORS = ["#0A84FF", "#FF9F0A", "#30D158", "#BF5AF2", "#FF453A", "#64D2FF"];
 const WIDTH = 640;

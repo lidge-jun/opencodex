@@ -16,7 +16,7 @@ import type { ManagementContext } from "./context";
  *   (a published container port, a reverse proxy), so pairing would be refused.
  * - `unavailable`: no origin of this proxy can be paired.
  */
-export type ResetSessionPairing =
+type ResetSessionPairing =
   | { state: "here" | "open" | "not-local"; origin: string }
   | { state: "unavailable"; origin: null };
 

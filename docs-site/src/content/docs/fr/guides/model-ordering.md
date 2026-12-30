@@ -12,7 +12,7 @@ sont classés selon un ordre alphabétique déterministe.
 Le gestionnaire de modèles de Codex trie les entrées de catalogue visibles dans le sélecteur par `priority`, dans l’ordre croissant. Il
 ignore l’ordre du tableau du catalogue : avancer une entrée dans un tableau JSON généré ne la fait donc pas remonter
 dans le sélecteur. L’implémentation consigne cette contrainte directement dans
-`src/codex/catalog/sync.ts`.
+`src/codex/catalog/build-entries.ts`.
 
 opencodex contrôle donc la mise en avant en attribuant des priorités plus faibles, et non en s’appuyant sur la
 position dans le tableau. Sauf indication contraire, les priorités fixes et l’exemple détaillé ci-dessous décrivent un
@@ -27,11 +27,11 @@ Sans ordre global du sélecteur, les priorités sans sélecteur pertinentes sont
 
 | Entrée du catalogue | Priorité | Source |
 | --- | --- : | --- |
-| `subagentModels[i]` | `i` (`0` à `15`) | La carte de classement présentée dans `src/codex/catalog/sync.ts` |
-| Autres modèles acheminés | `5` (`16`: `subagentModels.length > 5`) | Création d'une entrée routé dans `src/codex/catalog/sync.ts` |
-| Modèles routés non mis en avant et présents dans `modelPickerOrder` | `1000 + i` | Rang d’affichage du sélecteur dans `src/codex/catalog/sync.ts` |
-| Slugs GPT natifs par défaut | `sourcePriority` | Création d'entrées natives dans `src/codex/catalog/sync.ts` |
-| Modèles natifs non sélectionnés alors qu'une liste sélectionnée existe | Au moins `featured.length + 100` | Fusion du catalogue natif dans `src/codex/catalog/sync.ts` |
+| `subagentModels[i]` | `i` (`0` à `15`) | La carte de classement présentée dans `src/codex/catalog/build-entries.ts` |
+| Autres modèles acheminés | `5` (`16`: `subagentModels.length > 5`) | Création d'une entrée routé dans `src/codex/catalog/build-entries.ts` |
+| Modèles routés non mis en avant et présents dans `modelPickerOrder` | `1000 + i` | Rang d’affichage du sélecteur dans `src/codex/catalog/build-entries.ts` |
+| Slugs GPT natifs par défaut | `sourcePriority` | Création d'entrées natives dans `src/codex/catalog/build-entries.ts` |
+| Modèles natifs non sélectionnés alors qu'une liste sélectionnée existe | Au moins `featured.length + 100` | Fusion du catalogue natif dans `src/codex/catalog/build-entries.ts` |
 
 La direction API limite `subagentModels` à 16 entrées avec `slice(0, MAX_SUBAGENT_MODELS)` en
 `src/server/management/subagent-model-routes.ts`. Cela correspond à la surface Codex `spawn_agent`, qui
@@ -42,7 +42,7 @@ dans le sélecteur principal et appelables par leur identifiant exact.
 
 Tous les modèles routés ordinaires ont la priorité `5` ; il faut donc les départager. Avant la création des entrées du catalogue,
 `gatherRoutedModels()` trie la liste des modèles routés par nom de fournisseur, puis par identifiant de modèle, dans les deux cas
-par ordre alphabétique (`src/codex/catalog/provider-fetch.ts`).
+par ordre alphabétique (`src/codex/catalog/routed-gather.ts`).
 
 Cela signifie qu'aucun de ces détails de configuration ne modifie l'ordre final :
 
@@ -51,7 +51,7 @@ Cela signifie qu'aucun de ces détails de configuration ne modifie l'ordre final
 
 `orderForSubagents()` utilise ensuite un tri stable pour placer les choix mis en avant au début de la liste, dans le
 même ordre que `subagentModels`. Les modèles non mis en avant conservent l’ordre relatif alphabétique fournisseur/identifiant
-établi précédemment (`src/codex/catalog/sync.ts`). Le classement présenté est également converti en
+établi précédemment (`src/codex/catalog/build-entries.ts`). Le classement présenté est également converti en
 priorités `0` à `15` lorsque les entrées sont construites, donc le tri prioritaire de Codex préserve ce premier
 séquence.
 
@@ -59,7 +59,7 @@ séquence.
 
 `selectedModels` et `disabledModels` déterminent quels modèles routés sont exposés ; ils ne contrôlent pas
 leur ordre. `filterCatalogVisibleModels()` convertit les deux sélections en recherches dans des `Set` et filtre la
-liste recueillie sans utiliser les tableaux comme rangs (`src/codex/catalog/provider-fetch.ts`).
+liste recueillie sans utiliser les tableaux comme rangs (`src/codex/catalog/model-visibility.ts`).
 
 Par conséquent, la réorganisation de `selectedModels` ou `disabledModels` n’a aucun effet sur la position du sélecteur. Cela peut
 change uniquement si un modèle est inclus.

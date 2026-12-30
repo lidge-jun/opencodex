@@ -51,7 +51,7 @@ async function recheckClientStartOwnership(sibling: boolean, requestedPort?: num
  * start fails), and the ownership decision is re-read under it before anything binds. A refusal
  * releases the lease and hands the refusal to `stayOut`, which exits.
  */
-export async function startClientRuntimeUnderOwnershipLease(deps: {
+async function startClientRuntimeUnderOwnershipLease(deps: {
   acquireLease: () => { release(): void };
   decide: () => ServiceChildOwnershipDecision;
   stayOut: (refusal: string) => never;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { IconX } from "../../icons";
 import { ProxyLever, type LeverPreview } from "./proxy-lever";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 interface ProxyControlsProps {
   /** Card title, e.g. "Proxy". */

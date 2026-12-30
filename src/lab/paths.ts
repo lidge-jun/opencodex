@@ -73,11 +73,11 @@ export function labSqlitePath(configDir = getConfigDir()): string {
   return join(labRoot(configDir), "compatibility.sqlite");
 }
 
-export function labArtifactsDir(configDir = getConfigDir()): string {
+function labArtifactsDir(configDir = getConfigDir()): string {
   return join(labRoot(configDir), "artifacts");
 }
 
-export function labScratchDir(configDir = getConfigDir()): string {
+function labScratchDir(configDir = getConfigDir()): string {
   return join(labRoot(configDir), "scratch");
 }
 
@@ -94,7 +94,7 @@ export function labPublicOriginDir(configDir = getConfigDir()): string {
   return join(labRoot(configDir), "public-origin-v1");
 }
 
-export const LAB_PUBLIC_PUBLISHER_KEY_FILE = "publisher-ed25519.pem";
+const LAB_PUBLIC_PUBLISHER_KEY_FILE = "publisher-ed25519.pem";
 
 export function labPublicPublisherKeyPath(configDir = getConfigDir()): string {
   return join(labRoot(configDir), LAB_PUBLIC_PUBLISHER_KEY_FILE);

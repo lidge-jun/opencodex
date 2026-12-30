@@ -7,7 +7,7 @@ import QuotaBars from "../src/components/QuotaBars";
 import { buildQuotaRows } from "../src/quota/bar-model";
 import { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
 import { en } from "../src/i18n/en";
-import { I18nContext, interpolate, type TFn } from "../src/i18n/shared";
+import { I18nContext, interpolate, type TFn } from "../src/i18n/translation-context";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary, type QuotaSummaryRow } from "../src/quota-summary";
 import { quotaWindows } from "../src/pages/tray-data";

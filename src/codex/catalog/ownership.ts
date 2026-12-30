@@ -3,7 +3,7 @@ import type { CatalogModel, RawEntry } from "./parsing";
 
 export const ROUTED_DESCRIPTION_PREFIX = "Routed via opencodex → ";
 export const ROUTED_ORIGIN_FIELD = "opencodex_routed_origin";
-export const COMBO_ROUTED_ORIGIN = "combo-v1";
+const COMBO_ROUTED_ORIGIN = "combo-v1";
 const COMBO_DESCRIPTION_PREFIX = `${ROUTED_DESCRIPTION_PREFIX}${COMBO_NAMESPACE} (`;
 
 function descriptionStartsWith(entry: RawEntry, prefix: string): boolean {
@@ -26,7 +26,7 @@ export function hasOcxComboAuthorship(entry: RawEntry): boolean {
 }
 
 /** The operator's combo description override, if this routed model has one. */
-export function comboDescriptionOverride(model: CatalogModel | undefined): string | undefined {
+function comboDescriptionOverride(model: CatalogModel | undefined): string | undefined {
   if (model?.provider !== COMBO_NAMESPACE) return undefined;
   const description = typeof model.description === "string" ? model.description.trim() : "";
   return description || undefined;

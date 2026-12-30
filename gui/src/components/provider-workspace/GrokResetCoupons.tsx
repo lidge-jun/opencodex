@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/shared";
+import { useI18n, type Locale, type TFn, type TKey } from "../../i18n/translation-context";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
-import { CreditExpiry } from "../codex-account-pool-helpers";
+import { CreditExpiry } from "../codex-account-pool-badges";
 import { formatCreditDate } from "../../intl-formatters";
 import { ResetSessionNotice } from "../reset-session-notice";
 import type { GrokCouponEntry, GrokResetCoupon, GrokResetCouponController } from "../../hooks/useGrokResetCoupons";

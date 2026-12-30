@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import type { SourceFilter } from "./usage-source";
 import type { UsageApp as UsageAppClient, UsageLegacyWire } from "../../../../src/usage/app-breakdown";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 export { formatOptionalPct } from "../../intl-formatters";
 import type { UsageReadMetadata } from "../../usage-summary-resource";

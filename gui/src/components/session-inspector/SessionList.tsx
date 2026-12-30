@@ -1,7 +1,7 @@
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { IconSearch, IconTrash, IconX } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import { panel, panelBody, quietIconButton } from "../v2-logs/classes";
 import { sessionRows } from "./tree-layout";
 import { relativeAgeParts, type SessionSummary } from "./api";

@@ -1,5 +1,5 @@
 /** Sanitized readiness state. Exactly these three values, nothing else. */
-export type ReadinessStatus = "pending" | "ready" | "failed";
+type ReadinessStatus = "pending" | "ready" | "failed";
 
 export interface ReadinessGate {
   /** Current sanitized status. */

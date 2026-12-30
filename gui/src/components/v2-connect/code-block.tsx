@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 import { iconButton } from "../shared/classes";
 
 export function CodeBlock({ code, className, size = "md" }: { code: string; className?: string; size?: "md" | "sm" }) {

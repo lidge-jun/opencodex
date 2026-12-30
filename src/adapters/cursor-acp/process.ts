@@ -20,7 +20,7 @@ export {
 };
 export type { AcpChildProcess as CursorAcpChild, AcpSpawnFn as CursorAcpSpawn, AcpTurnWorkspace as CursorTurnWorkspace };
 
-export class CursorAcpWorkspaceCleanupError extends AcpWorkspaceCleanupError {
+class CursorAcpWorkspaceCleanupError extends AcpWorkspaceCleanupError {
   constructor() { super(CURSOR_LABEL); }
 }
 
@@ -28,7 +28,7 @@ export class CursorAcpTreeCleanupError extends AcpTreeCleanupError {
   constructor(platform: NodeJS.Platform = process.platform) { super(CURSOR_LABEL, platform); }
 }
 
-export type CursorReapOptions = Omit<AcpReapOptions, "label">;
+type CursorReapOptions = Omit<AcpReapOptions, "label">;
 
 const processFactory = createAcpProcessFactory({
   label: CURSOR_LABEL,

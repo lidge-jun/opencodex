@@ -15,7 +15,7 @@ function isRec(value: unknown): value is Rec {
 }
 
 /** Why the native Chat lane declines a route, as a protocol reason code. */
-export type NativeChatDeclineReason = Extract<
+type NativeChatDeclineReason = Extract<
   ProtocolReasonCode,
   | "cross-wire-ir"
   | "auth-mode-not-native"

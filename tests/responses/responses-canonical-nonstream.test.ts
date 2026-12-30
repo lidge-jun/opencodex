@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { getDefaultConfig } from "../../src/config";
 import { REPLAY_REFUSAL_MESSAGE } from "../../src/lib/upstream-retry";

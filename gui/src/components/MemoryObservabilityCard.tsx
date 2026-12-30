@@ -3,7 +3,7 @@ import { formatBytes as formatSharedBytes } from "../format-bytes";
 import { formatUptime } from "../formatUptime";
 import { cachedNumberFormat } from "../intl-formatters";
 import { IconActivity } from "../icons";
-import { useI18n, type Locale, type TFn } from "../i18n/shared";
+import { useI18n, type Locale, type TFn } from "../i18n/translation-context";
 import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { confirmAction } from "../action-dialogs";
 import { startVisibilityPoll } from "../visibility-poll";

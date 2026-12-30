@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { getConfigDir } from "../config";
 import { MAX_AUTH_BYTES, readBounded, readNativeMainAuthBytes, type BoundedReadTestSeam } from "./native-main-auth-file";
 import { loadKeyringBinding } from "../lib/keyring-native";
-import { extractEmail } from "../oauth/chatgpt-shared";
+import { extractEmail } from "../oauth/chatgpt-tokens";
 import { resolveNativeWorkspace } from "./native-workspace";
 import { getCodexHome, readRootTomlString } from "./paths";
 import {
@@ -77,7 +77,7 @@ export interface NativeEnvelopeSnapshot {
   accountId: string;
 }
 
-export type NativeEnvelopeReadResult =
+type NativeEnvelopeReadResult =
   | { status: "ok"; envelope: NativeEnvelopeSnapshot }
   | { status: "missing" | "invalid" | "unreadable" };
 
@@ -397,7 +397,7 @@ export function requireFileCredentialStore(context: NativeProfileContext): void 
   }
 }
 
-export function parseNativeEnvelopeBytes(raw: Buffer): NativeEnvelopeSnapshot {
+function parseNativeEnvelopeBytes(raw: Buffer): NativeEnvelopeSnapshot {
   if (raw.byteLength === 0 || raw.byteLength > MAX_AUTH_BYTES) {
     throw new NativeProfileError("AUTH_INVALID", "The native Codex credential envelope is invalid.", 409);
   }
@@ -690,7 +690,7 @@ export function probeNativeProfileRecoveryState(context: NativeProfileContext): 
   return journal === "present" ? "journal" : "none";
 }
 
-export type NativeProfileJournalInspection =
+type NativeProfileJournalInspection =
   | { status: "missing" }
   | { status: "valid"; journal: NativeProfileSwitchJournalV1 }
   | { status: "invalid" };

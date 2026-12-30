@@ -36,7 +36,7 @@ export const SSH_CAPTURE_MAX_MINUTES = 60;
 export const SSH_CAPTURE_FILE_MAX_BYTES = 1024 * 1024;
 export const SSH_CAPTURE_RETENTION_MS = 72 * 60 * 60_000;
 export const SSH_CAPTURE_MAX_FILES = 4;
-export const SSH_CAPTURE_LOG_LEVEL = "DEBUG1";
+const SSH_CAPTURE_LOG_LEVEL = "DEBUG1";
 
 const CONTROL_FILE = "control.json";
 const CAPTURE_FILE = /^ssh-(\d{13})\.jsonl$/;
@@ -46,16 +46,16 @@ const TRUNCATION_RESERVE_BYTES = 128;
 const TRUNCATION_EVENT = '"event":"capture_truncated"';
 const PRUNE_INTERVAL_MS = 60_000;
 
-export type SshCaptureTunnel = "home" | "child";
+type SshCaptureTunnel = "home" | "child";
 
-export interface SshCaptureControl {
+interface SshCaptureControl {
   readonly version: 1;
   readonly startedAt: number;
   readonly expiresAt: number;
 }
 
 /** What one tunnel spawn gets while capture is on. */
-export interface SshCaptureSpawn {
+interface SshCaptureSpawn {
   readonly logLevel: typeof SSH_CAPTURE_LOG_LEVEL;
   /** Stores the line's sanitized form; returns whether the exit classifier reads the raw line. */
   stderrLine(line: string): boolean;
@@ -63,7 +63,7 @@ export interface SshCaptureSpawn {
 
 export type SshCaptureOpener = (tunnel: SshCaptureTunnel, linkId: string) => SshCaptureSpawn | null;
 
-export interface SshCaptureFileStatus {
+interface SshCaptureFileStatus {
   name: string;
   bytes: number;
   lastWriteAt: string;
@@ -84,7 +84,7 @@ export interface SshCaptureStatus {
   removed: number;
 }
 
-export class SshCaptureError extends Error {
+class SshCaptureError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SshCaptureError";
@@ -178,7 +178,7 @@ function iso(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-export function sshCaptureStatus(linkDirectory: string, now: number, removed = 0): SshCaptureStatus {
+function sshCaptureStatus(linkDirectory: string, now: number, removed = 0): SshCaptureStatus {
   const dir = sshCaptureDir(linkDirectory);
   const control = readSshCaptureControl(dir, now);
   return {
@@ -217,7 +217,7 @@ function ensurePrivateDir(linkDirectory: string): string {
   return dir;
 }
 
-export interface SshCaptureStartOptions {
+interface SshCaptureStartOptions {
   linkDirectory: string;
   now: number;
   minutes?: number;
@@ -331,14 +331,14 @@ async function appendCapture(dir: string, name: string, lines: readonly string[]
   }
 }
 
-export interface SshCaptureOpenerOptions {
+interface SshCaptureOpenerOptions {
   linkDirectory: string;
   now?: () => number;
   setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
   clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 }
 
-export interface SshCaptureOpenerWithFlush extends SshCaptureOpener {
+interface SshCaptureOpenerWithFlush extends SshCaptureOpener {
   /** Wait for queued records; tests and shutdown only. */
   flush(): Promise<void>;
   /** Apply retention now and arm deletion for the earliest remaining file; runs at process start. */

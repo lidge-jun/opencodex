@@ -30,14 +30,14 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { isUsableUpstreamVideoId } from "../images/openai-video-client";
 import type { DataPlaneAdmission } from "./auth-cors";
 
-export const VIDEO_HANDLE_PREFIX = "video_ocx_";
+const VIDEO_HANDLE_PREFIX = "video_ocx_";
 export const VIDEO_HANDLE_KEY_FILE = "video-handle-key";
 /** Bounds that keep every sealable handle under {@link MAX_HANDLE_LENGTH}, checked before the create. */
-export const MAX_HANDLE_PROVIDER_BYTES = 128;
-export const MAX_HANDLE_MODEL_BYTES = 256;
+const MAX_HANDLE_PROVIDER_BYTES = 128;
+const MAX_HANDLE_MODEL_BYTES = 256;
 const MAX_HANDLE_LENGTH = 8192;
 
-export interface VideoHandleClaims {
+interface VideoHandleClaims {
   /** Provider row that created the job. */
   provider: string;
   /** Upstream job id on that row. */

@@ -66,7 +66,7 @@ type ApplyResult = Awaited<ReturnType<typeof applyIntegrationCoordinated>>;
 type DisableResult = Awaited<ReturnType<typeof disableIntegrationCoordinated>>;
 type RestoreResult = Awaited<ReturnType<typeof restoreIntegrationCoordinated>>;
 
-export type IntegrationStateEnvelope = {
+type IntegrationStateEnvelope = {
   clientId: IntegrationClientId;
   raycast?: RaycastInstall;
   droidReasoning?: {
@@ -77,23 +77,23 @@ export type IntegrationStateEnvelope = {
   hermesProfile?: string;
 } & IntegrationStateRecord;
 
-export interface IntegrationStateListEnvelope {
+interface IntegrationStateListEnvelope {
   clients: IntegrationStateEnvelope[];
 }
 
-export type IntegrationToggleEnvelope =
+type IntegrationToggleEnvelope =
   | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & ApplyResult)
   | ({ clientId: IntegrationClientId; advisorMcp?: unknown } & DisableResult);
 
-export type IntegrationRestoreEnvelope = {
+type IntegrationRestoreEnvelope = {
   clientId: IntegrationClientId;
 } & RestoreResult;
 
-export interface IntegrationJournalEnvelope {
+interface IntegrationJournalEnvelope {
   operations: IntegrationJournalRow[];
 }
 
-export interface IntegrationJournalRow {
+interface IntegrationJournalRow {
   omoChanges?: { fields: string[]; beforeCount: number; afterCount: number };
   opId: string;
   clientId: IntegrationClientId;
@@ -105,17 +105,6 @@ export interface IntegrationJournalRow {
   /** May the operator retire this row? */
   deletable: boolean;
   profileId?: number;
-}
-
-export interface IntegrationToggleBody {
-  enabled: boolean;
-  modelNames?: ExportModelNames;
-  overwriteConflict?: boolean;
-}
-
-export interface IntegrationRestoreBody {
-  opId: string;
-  confirmDrift?: boolean;
 }
 
 let integrationMutationTestHooks: {

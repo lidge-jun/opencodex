@@ -30,9 +30,9 @@ import {
 } from "../acp-core/index";
 import { GROK_ACP_DISPLAY_NAME, GROK_ACP_PROVIDER_ID } from "./metadata";
 
-export { AcpProfileError as GrokProfileError, ProfileLabelError, validAcpProfileName as validGrokProfileName };
+export { ProfileLabelError, validAcpProfileName as validGrokProfileName };
 
-export const GROK_ACP_SELECTED_FILE = "grok-acp-selected-account";
+const GROK_ACP_SELECTED_FILE = "grok-acp-selected-account";
 const GROK_ACP_PROFILE_METADATA_FILE = "grok-acp-profile-meta.json";
 
 export function grokProfileRoot(home = homedir()): string {
@@ -113,16 +113,6 @@ export function launchForGrokProfile(
     leaderSocket: join(dir, "leader.sock"),
     env: { GROK_HOME: dir },
   };
-}
-
-export function selectedGrokProfileLaunch(
-  options: { configDir?: string; root?: string; requireSignedIn?: boolean } = {},
-): GrokProfileLaunchSpec {
-  const name = grokProfileStore.selectedName(options.configDir ?? getConfigDir());
-  return launchForGrokProfile(name, {
-    root: options.root,
-    requireSignedIn: options.requireSignedIn,
-  });
 }
 
 /** Read persisted D18 optional user labels for Grok Build (ACP) profiles (including `"default"`). */

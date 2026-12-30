@@ -1,14 +1,14 @@
 import type { QuotaHistorySample, QuotaHistoryWindow } from "./quota-history";
 import type { PersistedUsageAttempt, PersistedUsageEntry } from "../usage/log";
 
-export const CAPACITY_ASSUMPTIONS = [
+const CAPACITY_ASSUMPTIONS = [
   "Quota percentages can be rounded or delayed.",
   "Only retained valid proxy usage rows are observed; external usage is unknown.",
   "Account log labels are assumed stable within each observation interval.",
   "This low-confidence effective-token estimate is not a provider token limit or lower bound.",
 ] as const;
-export const CAPACITY_REASONS = ["insufficient_intervals", "ledger_unavailable", "ledger_truncated", "identity_unavailable", "identity_changed", "ambiguous_usage"] as const;
-export type CapacityReason = typeof CAPACITY_REASONS[number];
+const CAPACITY_REASONS = ["insufficient_intervals", "ledger_unavailable", "ledger_truncated", "identity_unavailable", "identity_changed", "ambiguous_usage"] as const;
+type CapacityReason = typeof CAPACITY_REASONS[number];
 export function parseCapacityReason(value: unknown): CapacityReason | undefined {
   return CAPACITY_REASONS.find(reason => reason === value);
 }

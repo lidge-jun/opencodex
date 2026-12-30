@@ -23,7 +23,7 @@ export function serviceGenerations(): string[] {
   if (token.kind === "unsafe" || backup.kind === "unsafe") throw new DesktopStoreError("unsafe");
   return [token, backup].flatMap(t => t.kind === "present" ? [t.fingerprint] : []);
 }
-export function knownDesktopCredentialCandidates(): string[] {
+function knownDesktopCredentialCandidates(): string[] {
   const candidates = new Set<string>(["opencodex-loopback"]);
   const token = readServiceApiTokenState();
   if (token.kind === "present") candidates.add(token.token);

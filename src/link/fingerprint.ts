@@ -1,4 +1,4 @@
-export interface ParsedFingerprint {
+interface ParsedFingerprint {
   bits: number;
   fingerprint: string;
   alias: string;

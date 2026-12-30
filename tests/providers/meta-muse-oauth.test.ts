@@ -9,7 +9,7 @@
  * reaches a message or a status object.
  */
 import { describe, expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { OAUTH_PROVIDERS } from "../../src/oauth";
 import { loginMetaMuse, refreshMetaMuseToken } from "../../src/oauth/meta-muse";
 import { providerConfigSeed } from "../../src/providers/derive";

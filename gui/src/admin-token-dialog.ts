@@ -1,5 +1,5 @@
 import { rememberOverHttpDeclared } from "./api-targets";
-import { getActiveLocale, type Locale } from "./i18n/shared";
+import { getActiveLocale, type Locale } from "./i18n/translation-context";
 import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
 const ADMIN_TOKEN_DIALOG_ID = "opencodex-admin-token-dialog";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { chatCompletionsToResponsesBody } from "../../src/chat/inbound";
 import { parseRequest } from "../../src/responses/parser";

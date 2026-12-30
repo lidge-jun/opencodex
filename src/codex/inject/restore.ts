@@ -14,7 +14,7 @@ import { withHistoryWriteSerialization } from "../history-lock";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../sibling-start";
 import { withCatalogWriteSerialization } from "../catalog-write-serialization";
-import { restoreCodexCatalogWithPermit } from "../catalog/sync";
+import { restoreCodexCatalogWithPermit } from "../catalog/restore";
 import { readCodexCatalogPath } from "../catalog/parsing";
 import { notifyCatalogPublication } from "../catalog/publication-observer";
 import { withCodexWriteLock, CodexWriteLockSkipped } from "../codex-write-lock";
@@ -434,7 +434,7 @@ function historyPreflightRefusalEnvelope(historyError: string): CodexNativeResto
  * translates it into the separate question the restore actually needs answered: may
  * OpenCodex routing come out of `config.toml`, and what has to stay if it does.
  */
-export type RestoreHistoryDisposition =
+type RestoreHistoryDisposition =
   | { kind: "proceed" }
   | { kind: "stand-down"; retainProviderTable: boolean }
   | { kind: "refuse"; reason: string };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { CopyableExample } from "../../pages/api-keys-copy";
 import { CLIENTS, CLIENT_LABEL_KEYS, type ClientConfigEnvelope, type ExportClientId } from "./client-config-clients";
 import ClientConfigRow from "./ClientConfigRow";

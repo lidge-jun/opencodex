@@ -36,7 +36,7 @@ function boundedAlias(tool: ToolIdentity, wireName: string): string {
 }
 
 /** Catalog declarations plus structured calls retained in replay history. */
-export function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
+function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIdentity[] {
   const identities: ToolIdentity[] = [...(parsed.context.tools ?? [])];
   for (const message of parsed.context.messages) {
     if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
@@ -113,7 +113,7 @@ export function createOpenAIChatToolNameRegistry(
   };
 }
 
-export function restoreOpenAIChatToolName(
+function restoreOpenAIChatToolName(
   registry: OpenAIChatToolNameRegistry,
   wireName: string,
 ): string {
@@ -125,7 +125,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Rewrite replayed assistant tool calls after the ordinary message converter has flattened them. */
-export function aliasOpenAIChatMessageToolNames(
+function aliasOpenAIChatMessageToolNames(
   messages: readonly unknown[],
   registry: OpenAIChatToolNameRegistry,
 ): unknown[] {

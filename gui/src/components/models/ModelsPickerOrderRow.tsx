@@ -1,6 +1,6 @@
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import type { ModelPickerOrderMode, PickerOrderSaved, PickerOrderSettings } from "../../model-picker-order";
-import type { ModelRow } from "../../pages/models-shared";
+import type { ModelRow } from "../../pages/model-options";
 import { InfoHint } from "../../pages/models-settings-panel";
 import { Select } from "../../ui";
 import ModelCatalogSettingsPanels from "../ModelCatalogSettingsPanels";

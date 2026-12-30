@@ -387,14 +387,14 @@ function releaseLock(ctx: Ctx, held: HeldLock): boolean {
   return ownerDeleted && dirDeleted;
 }
 
-export interface WindowsCliRecoveryIo {
+interface WindowsCliRecoveryIo {
   readonly dir: string;
   names(): string[];
   read(name: string): string;
   withProofHandle<T>(name: string, run: (handle: bigint) => T): T;
   write(name: string, pendingName: string, body: string, adoptPending?: boolean): void;
 }
-export interface WindowsCliRecoveryAsyncIo {
+interface WindowsCliRecoveryAsyncIo {
   readonly dir: string;
   names(): string[];
   read(name: string): Promise<string>;
@@ -662,7 +662,7 @@ function* recoveryStoreSteps(ctx: Ctx, config: string, create: boolean, publish:
     };
 }
 
-export interface WindowsJobStoreIo {
+interface WindowsJobStoreIo {
   /** Ledger body text; null when the file is absent. */
   readStore(): Promise<string | null>;
   /** Atomically publish a replacement ledger body. */

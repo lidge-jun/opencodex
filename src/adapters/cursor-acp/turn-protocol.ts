@@ -51,7 +51,7 @@ import { classifyCursorAuthError } from "./probe";
 import type { CursorAcpChild, CursorAcpSpawn, CursorTurnWorkspace } from "./process";
 import type { CursorResumeCandidate } from "./session-cache";
 
-export type CursorPendingKind =
+type CursorPendingKind =
   | "initialize" | "session/new" | "session/resume" | "session/load" | "set_mode" | "set_model" | "prompt";
 export type CursorCapturedTool = NonNullable<ReturnType<StagedCursorTools["capture"]>>;
 
@@ -130,7 +130,7 @@ export function mergeContextCheckpoint(usage: OcxUsage | undefined, checkpoint: 
     : undefined;
 }
 
-export function sendCursorFrame(ctx: CursorTurnCtx, frame: Record<string, unknown>): void {
+function sendCursorFrame(ctx: CursorTurnCtx, frame: Record<string, unknown>): void {
   writeJsonRpcFrame(ctx.child, frame);
 }
 

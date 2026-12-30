@@ -1,7 +1,7 @@
 import type { OcxParsedRequest } from "../types";
 
 /** True when the parsed request carries at least one inline (data-URL) image. */
-export function parsedHasInlineImage(parsed: OcxParsedRequest): boolean {
+function parsedHasInlineImage(parsed: OcxParsedRequest): boolean {
   const messages = (parsed as { context?: { messages?: unknown[] } }).context?.messages ?? [];
   for (const message of messages) {
     const content = (message as { content?: unknown }).content;

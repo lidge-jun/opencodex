@@ -859,7 +859,7 @@ export function rootSkipPermissionsNotice(env: ClaudeLaunchEnv): string {
  * An empty hub roster is honoured as empty, not treated as "no answer": an operator who cleared
  * the hub's featured list meant it.
  */
-export async function resolveHubRosterForClaude(
+async function resolveHubRosterForClaude(
   connection: { serverUrl: string; apiKeyId: string; connectedAt: string },
   token: string,
   deps: { resolve?: typeof resolveHubState; warn?: (message: string) => void } = {},

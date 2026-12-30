@@ -16,7 +16,7 @@ export function rememberQuotaReset(event: ErrorEvent, resetAt: string | undefine
   return event;
 }
 
-export interface AccountTurn {
+interface AccountTurn {
   emit: (event: AdapterEvent) => void;
   signal?: AbortSignal;
   choose: (tried: readonly string[]) => PoolDecision;

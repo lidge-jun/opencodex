@@ -8,7 +8,7 @@ import { knownEffortRowIds } from "../../src/server/effort-row";
 import { collectDefaultModelExposure } from "../../src/cli/doctor";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { routeModel } from "../../src/router";
-import { gatherRoutedModels } from "../../src/codex/catalog/provider-fetch";
+import { gatherRoutedModels } from "../../src/codex/catalog/routed-gather";
 import { startServer } from "../../src/server";
 import type { OcxConfig } from "../../src/types";
 import { SERVER_BUDGET_MS } from "../helpers/test-budget";

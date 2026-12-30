@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses/passthrough";
 import { promoteClientLoadedTools } from "../../../src/adapters/openai-responses/tool-schema";
 import { tagHistoricalInputItems } from "../../../src/responses/item-provenance";
 import { handleResponses } from "../../../src/server/responses";

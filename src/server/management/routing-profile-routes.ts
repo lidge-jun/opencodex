@@ -13,7 +13,7 @@ import { routedProviderConfig } from "../../router";
 import { saveConfigPreservingClaudeCode, getConfigDir } from "../../config";
 import { deleteConfigObjectChildKey } from "../../config/rebase-provenance";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";

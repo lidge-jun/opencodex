@@ -18,7 +18,7 @@ import type { SshRunner } from "./ssh-runner";
  * ($OPENCODEX_HOME/link-receipts/<id>.json). Absence of files alone proves nothing. Hints are fixed
  * words: the machine's own text never reaches the caller.
  */
-export type LinkRecoverOutcome =
+type LinkRecoverOutcome =
   /** purged false: the Child restored its state for the link but kept the shared planted binary for another home's relay. */
   | { readonly ok: true; readonly purged: boolean }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly message: string; readonly hint?: string };
@@ -40,7 +40,7 @@ interface ExpectLinkReport {
 }
 
 /** The last JSON object line of the Child's stdout, or null. */
-export function parseExpectLinkReport(stdout: string): ExpectLinkReport | null {
+function parseExpectLinkReport(stdout: string): ExpectLinkReport | null {
   for (const raw of stdout.split(/\r?\n/).reverse()) {
     const line = raw.trim();
     if (!line.startsWith("{")) continue;
