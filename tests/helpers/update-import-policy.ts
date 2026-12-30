@@ -378,7 +378,10 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { observeRecordedHolder, startIdentityOf } from "../lib/process-holder.mjs";',
     // Refuses the real home under test.
     'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
+    // Bounded Windows transient-lock retry for marker read and rename.
+    'import { retryWindowsTransientFs } from "./windows-fs-retry.mjs";',
   ],
+  "src/update/windows-fs-retry.mjs": [],
   // Supervisor entry: its reviewed caller launches it through the package-guarded spawn; it runs only what its stdin caller supplies.
   "src/update/posix-install-supervisor-entry.mjs": [
     // Supervisor entry body; see the supervisor rows for what it enforces.
