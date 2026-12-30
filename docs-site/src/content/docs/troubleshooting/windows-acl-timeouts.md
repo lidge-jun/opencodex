@@ -41,7 +41,7 @@ stopped before it could finish. `exitCode` is 255 if it was ended, and `null` if
 start it. To check, run this in PowerShell:
 
 ```powershell
-& "$env:SystemRoot\System32\icacls.exe" /?; $LASTEXITCODE
+& "$([Environment]::SystemDirectory)\icacls.exe" /?; $LASTEXITCODE
 ```
 
 A working `icacls` prints its help. A blocked one can end without any output and with the exit code
