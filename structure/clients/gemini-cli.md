@@ -42,7 +42,8 @@ Recovery](integration-recovery.md#gemini-cli).
 ## Settings the user changes while connected
 
 The three values are single settings, so ownership holds a fingerprint for each (`fragmentFingerprints`, `src/integrations/ownership-policy.ts`).
-A value the user changed or deleted is theirs. The state is `conflict` with `canDisconnect`, apply refuses, and disconnect takes out only the
+A value the user changed or deleted is theirs. An explicit overwrite replaces the endpoint and the sign-in mode, and still leaves a
+key they entered, because it serves as well as ours. The state is `conflict` with `canDisconnect`, apply refuses, and disconnect takes out only the
 values that are still ours. When none is left, it gives up the ownership and writes no file. With all three deleted the state is
 `off`, and disconnect and uninstall still give up the ownership. An undo gives back the ownership
 disconnect still had, never of a value the user had changed.
