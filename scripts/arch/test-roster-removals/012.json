@@ -1,0 +1,9 @@
+{
+  "removals": [
+    {
+      "name": "image turns that overlap > a running WebSocket turn holds its images and the outbound body, and no serialized copy between them",
+      "replacedBy": "image turns that overlap > a running WebSocket turn releases the serialized image request while streaming",
+      "reason": "The held stream now keeps only parsed images after dispatch, so the previous two-copy description is obsolete."
+    }
+  ]
+}

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import snapshot from "../../scripts/ratchets.json";
 import { checkBaselines } from "../../scripts/check-baseline-tamper";
 import { countLines, repoSnapshot } from "../../scripts/lib/repo-snapshot";
 import { initFixtureRepo } from "../helpers/git-fixture";
@@ -141,14 +142,55 @@ test("tracks text, comment-only and code lines once, excluding untracked files",
 test("rejects raised, replaced, missing and malformed baselines even alongside authorized creation", () => {
   const { root, write, commit } = fixture();
   const check = (...args: string[]) => checkBaselines(root, ["--base", "HEAD", ...args]);
-  const limits = "scripts/ratchets.json";
+  const limits = "scripts/sample-baseline.json";
+  const policy = "scripts/ratchets.json";
+  const totals = ["test-files-total", "test-lines-total", "prod-comment-lines-total", "repo-comment-lines-total"];
+  const otherLimits = (n: number): Record<string, unknown> => ({
+    "scripts/arch/source-oracle-allowlist.json": { version: 1, permanentGuards: n ? { a: "guard" } : {} },
+    "tests/fixtures/file-size-baseline.json": { files: { [source]: n }, exempt: [] },
+    "tests/fixtures/function-budget-baseline.json": { fn: { lines: n, branches: 0 } },
+    "tests/fixtures/i18n-hardcoded-baseline.json": { version: 1, files: { "test-lines-total": n } },
+    "tests/fixtures/import-cycle-baseline.json": { cyclic: n ? [source] : [] },
+    "tests/fixtures/test-quality-baseline.json": { schemaVersion: 1, rules: { "mock-module": { [spec]: n } } },
+    "tests/fixtures/unused-exports-baseline.json": { schemaVersion: 1, deadExports: { [source]: n ? ["a"] : [] } },
+    "tests/fixtures/vague-modules-baseline.json": { schemaVersion: 1, vagueFiles: n ? [source] : [] },
+  });
+  const others = otherLimits(0);
+  const raised = otherLimits(1);
   const entries = "scripts/arch/exceptions.json";
   const allow = "--allow-new-baseline";
   try {
     write(limits, '{"nested":{"max":10},"cyclic":["a","b"]}');
     write(entries, '{"exceptions":[{"path":"a"}]}');
+    for (const [path, data] of Object.entries(others)) write(path, JSON.stringify(data));
+    write(policy, JSON.stringify(snapshot));
     commit("limits");
     expect(() => check(allow)).toThrow("initial");
+    for (const [path, data] of Object.entries(others)) {
+      write(path, JSON.stringify(raised[path]));
+      expect(() => check()).toThrow(path);
+      unlinkSync(join(root, path));
+      expect(() => check()).toThrow("Missing or irregular baseline: " + path);
+      write(path, JSON.stringify(data));
+    }
+    const { ratchets } = snapshot;
+    for (const [name, value] of Object.entries(ratchets)) {
+      write(policy, JSON.stringify({ version: 1, ratchets: { ...ratchets, [name]: value + 1 } }));
+      if (totals.includes(name)) check();
+      else expect(() => check()).toThrow(name);
+      write(policy, JSON.stringify({ version: 1, ratchets: { ...ratchets, [name]: undefined } }));
+      expect(() => check()).toThrow(name);
+    }
+    for (const invalid of [
+      { ratchets }, { version: 1 }, { ...snapshot, version: 2 }, { ...snapshot, ratchets: [] },
+      { version: 1, ratchets: { ...ratchets, extra: 1 } }, { ...snapshot, extra: 1 },
+      ...[-1, 1.5, "1", null].map(value => ({ version: 1, ratchets: { ...ratchets, "test-lines-total": value } })),
+    ]) {
+      write(policy, JSON.stringify(invalid));
+      expect(() => check()).toThrow(policy);
+    }
+    write(policy, JSON.stringify({ version: 1, ratchets: { ...ratchets, "test-lines-total": 0, "prod-as-any": 0 } }));
+    check();
     write("tests/fixtures/next-baseline.json", '{"files":{"a":5}}');
     expect(() => check()).toThrow("creation");
     for (const value of ['{"cyclic":[],"nested":{"max":11}}', '{"cyclic":[],"nested":{"max":"10"}}', '{"cyclic":["c"]}', '{"cyclic":[],"new":1}', "{}", "{"]) {
@@ -207,22 +249,8 @@ test("a file-size cap can retire only with its file", () => {
 describe("v2 file-size baseline live cap retirement", () => {
   type Surface = "prod" | "scripts" | "tests" | "rust" | "css" | "other";
   const baseline = "tests/fixtures/file-size-baseline.json";
-  const surfaceCaps: Record<Surface, number> = {
-    prod: 500,
-    scripts: 600,
-    tests: 800,
-    rust: 1000,
-    css: 800,
-    other: 2000,
-  };
-  const distinctCaps: Record<Surface, number> = {
-    prod: 500,
-    scripts: 600,
-    tests: 800,
-    rust: 1000,
-    css: 900,
-    other: 2000,
-  };
+  const surfaceCaps: Record<Surface, number> = { prod: 500, scripts: 600, tests: 800, rust: 1000, css: 800, other: 2000 };
+  const distinctCaps = { ...surfaceCaps, css: 900 };
   const surfaceSamples: ReadonlyArray<readonly [string, Surface]> = [
     ["src/example.ts", "prod"],
     ["gui/src/App.tsx", "prod"],
@@ -275,30 +303,17 @@ describe("v2 file-size baseline live cap retirement", () => {
         expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: " + path);
       }
 
+      const lowered = (files: Record<string, number>) =>
+        JSON.stringify({ version: 2, caps: { ...distinctCaps, prod: 400 }, exempt: [], files });
       const forgedFiles = { ...atCapFiles };
       delete forgedFiles["src/below.ts"];
-      write(baseline, JSON.stringify({
-        version: 2,
-        caps: { ...distinctCaps, prod: 400 },
-        exempt: [],
-        files: forgedFiles,
-      }));
+      write(baseline, lowered(forgedFiles));
       expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: src/below.ts");
 
-      write(baseline, JSON.stringify({
-        version: 2,
-        caps: { ...distinctCaps, prod: 400 },
-        exempt: [],
-        files: atCapFiles,
-      }));
+      write(baseline, lowered(atCapFiles));
       checkBaselines(root, ["--base", "HEAD"]);
       commit("v2-step1-lower-caps");
-      write(baseline, JSON.stringify({
-        version: 2,
-        caps: { ...distinctCaps, prod: 400 },
-        exempt: [],
-        files: forgedFiles,
-      }));
+      write(baseline, lowered(forgedFiles));
       expect(() => checkBaselines(root, ["--base", "HEAD"])).toThrow("Removed live file-size cap: src/below.ts");
     } finally { removeTreeWithRetry(root); }
 
@@ -358,19 +373,10 @@ describe("v2 file-size baseline live cap retirement", () => {
       const invalidPrior = fixture();
       try {
         invalidPrior.write(source, "one\n");
-        invalidPrior.write(baseline, JSON.stringify({
-          version: 2,
-          caps: { ...surfaceCaps, prod: priorProd },
-          exempt: [],
-          files: { [source]: 700 },
-        }));
+        const capsFor = (prod: number) => JSON.stringify({ version: 2, caps: { ...surfaceCaps, prod }, exempt: [], files: { [source]: 700 } });
+        invalidPrior.write(baseline, capsFor(priorProd));
         invalidPrior.commit("invalid-prior");
-        invalidPrior.write(baseline, JSON.stringify({
-          version: 2,
-          caps: { ...surfaceCaps, prod: afterProd },
-          exempt: [],
-          files: { [source]: 700 },
-        }));
+        invalidPrior.write(baseline, capsFor(afterProd));
         expect(() => checkBaselines(invalidPrior.root, ["--base", "HEAD"])).toThrow(
           "Incomplete or invalid v2 file-size caps",
         );

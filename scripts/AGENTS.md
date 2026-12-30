@@ -14,7 +14,7 @@ This file applies to `scripts/` and inherits the repository-wide rules in `/AGEN
 - Cap scripts at 600 SLOC and functions at 200 code lines and 40 cyclomatic branches.
 - Default to no comments. Explain necessary constraints in at most 4 lines and preserve [required annotations](../AGENTS.md#comment-discipline).
 - Do not add one-line re-export shims outside index files.
-- Keep every baseline and ratchet cap downward-only with `Math.min(previousCap, measuredValue)`. Never raise or drop a recorded cap.
+- Keep every baseline and ratchet cap downward-only with `Math.min(previousCap, measuredValue)`. Never raise or drop a recorded cap. Only the four advisory snapshots listed in the [root policy](../AGENTS.md#hard-size-and-complexity-caps) may move in either direction.
 - Preserve Linux, macOS, and Windows behavior. Do not add shell-specific assumptions to cross-platform scripts.
 - Use explicit paths, deterministic inputs, bounded resource use, and actionable failures.
 - Use atomic replacement for files whose partial write would corrupt configuration, package metadata, release state, or recovery data.

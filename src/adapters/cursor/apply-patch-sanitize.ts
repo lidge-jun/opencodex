@@ -1,9 +1,7 @@
-/** Grammar-only repair for Codex `apply_patch` payloads and git unified diffs. */
-
 export const PATCH_BEGIN = "*** Begin Patch";
 export const PATCH_END = "*** End Patch";
 
-const GIT_HUNK_HEADER = /^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)?(?: @@.*)?$/;
+const GIT_HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))?(?: @@.*)?$/;
 const MARKDOWN_FENCE = /^```[\w+-]*\s*$/;
 const GIT_NO_NEWLINE = /^\\ No newline at end of file\s*$/;
 const GIT_META_PREFIX = /^(diff --git |index |new file mode |deleted file mode |old mode |new mode |similarity index |dissimilarity index |rename from |rename to |copy from |copy to )/;
@@ -59,6 +57,135 @@ function isGitPreambleLine(line: string): boolean {
     || GIT_NO_NEWLINE.test(line)
     || GIT_META_PREFIX.test(line)
     || GIT_FILE_HEADER.test(line);
+}
+
+function parseHunkCounts(line: string): { old: number; new: number } | null {
+  const match = GIT_HUNK_HEADER.exec(line);
+  if (!match) return null;
+  return { old: match[1] === undefined ? 1 : Number(match[1]), new: match[2] === undefined ? 1 : Number(match[2]) };
+}
+
+function nextContentLine(lines: readonly string[], from: number): { index: number; line: string } | undefined {
+  for (let i = from; i < Math.min(lines.length, from + 4); i++) {
+    const line = lines[i]!;
+    if (line !== "" && !GIT_META_PREFIX.test(line)) return { index: i, line };
+  }
+  return undefined;
+}
+
+function opensGitFileHeader(lines: readonly string[], index: number, sawGitHeader: boolean, inHunk: boolean): boolean {
+  const line = lines[index]!;
+  if (!GIT_FILE_HEADER.test(line)) return false;
+  const next = nextContentLine(lines, index + 1);
+  if (line.startsWith("---")) {
+    return next !== undefined && (next.line.startsWith("@@") || (next.line.startsWith("+++") && GIT_FILE_HEADER.test(next.line)));
+  }
+  return (next !== undefined && next.line.startsWith("@@")) || (sawGitHeader && !inHunk);
+}
+
+function opensPairedGitFile(lines: readonly string[], index: number): boolean {
+  const line = lines[index]!;
+  if (!line.startsWith("---") || !GIT_FILE_HEADER.test(line)) return false;
+  const plus = nextContentLine(lines, index + 1);
+  if (!plus || !plus.line.startsWith("+++") || !GIT_FILE_HEADER.test(plus.line)) return false;
+  const hunk = nextContentLine(lines, plus.index + 1);
+  return hunk !== undefined && hunk.line.startsWith("@@");
+}
+
+type PatchOpMode = "none" | "add" | "update" | "delete" | "git";
+interface HunkScanState {
+  mode: PatchOpMode;
+  inHunk: boolean;
+  sawGitHeader: boolean;
+  counts: { old: number; new: number } | null;
+}
+
+function resetScan(state: HunkScanState, mode: PatchOpMode, sawGitHeader = false): void {
+  state.mode = mode;
+  state.inHunk = false;
+  state.sawGitHeader = sawGitHeader;
+  state.counts = null;
+}
+
+function classifyAddFileLine(lines: readonly string[], index: number, state: HunkScanState): boolean {
+  const line = lines[index]!;
+  if (!state.inHunk && (GIT_META_PREFIX.test(line) || opensGitFileHeader(lines, index, state.sawGitHeader, false))) {
+    state.sawGitHeader = true;
+    return false;
+  }
+  if (line === "---" && (lines[index - 1]?.startsWith("+") || lines[index + 1]?.startsWith("+"))) return false;
+  if (line === "") return false;
+  state.inHunk = true;
+  state.sawGitHeader = false;
+  return true;
+}
+
+function consumeCountedHunkLine(lines: readonly string[], index: number, state: HunkScanState): boolean | undefined {
+  const counts = state.counts;
+  if (!counts || (counts.old === 0 && counts.new === 0)) return undefined;
+  const line = lines[index]!;
+  if (state.mode === "git" && (counts.old > 1 || counts.new > 1) && opensPairedGitFile(lines, index)) {
+    resetScan(state, "git", true);
+    return false;
+  }
+  if (line.startsWith("-") && counts.old > 0) { counts.old -= 1; return true; }
+  if (line.startsWith("+") && counts.new > 0) { counts.new -= 1; return true; }
+  if ((line.startsWith(" ") || line === "") && counts.old > 0 && counts.new > 0) {
+    counts.old -= 1;
+    counts.new -= 1;
+    return line.startsWith(" ");
+  }
+  return undefined;
+}
+
+function isGitHeaderLine(lines: readonly string[], index: number, state: HunkScanState): boolean {
+  if (!GIT_FILE_HEADER.test(lines[index]!)) return false;
+  if (state.mode === "none") return true;
+  if (!state.inHunk && opensGitFileHeader(lines, index, state.sawGitHeader, false)) return true;
+  return state.mode === "git" && opensGitFileHeader(lines, index, state.sawGitHeader, state.inHunk);
+}
+
+/** Marks hunk edits. Respects Codex file ops and unified hunk counts so file lines starting with --- or +++ stay intact. */
+function markHunkEdits(lines: readonly string[]): boolean[] {
+  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null };
+  return lines.map((line, index) => {
+    if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) { resetScan(state, "none"); return false; }
+    if (isCodexFileOpLine(line)) {
+      const next: PatchOpMode = line.startsWith("*** Add File:") ? "add"
+        : line.startsWith("*** Delete File:") ? "delete" : "update";
+      resetScan(state, next);
+      return false;
+    }
+    if (line.startsWith("*** Move to:") || GIT_NO_NEWLINE.test(line) || state.mode === "delete") return false;
+    if (line.startsWith("diff --git ")) {
+      if (state.mode !== "add" || !state.inHunk) resetScan(state, state.mode === "add" || state.mode === "update" ? state.mode : "git", true);
+      return false;
+    }
+    if (line === "@@" || line.startsWith("@@ ")) {
+      state.inHunk = true;
+      state.sawGitHeader = false;
+      state.counts = state.mode === "add" ? null : parseHunkCounts(line);
+      return false;
+    }
+    if (state.mode === "add") return classifyAddFileLine(lines, index, state);
+    const counted = consumeCountedHunkLine(lines, index, state);
+    if (counted !== undefined) return counted;
+    if (isGitHeaderLine(lines, index, state)) {
+      resetScan(state, state.mode === "update" ? "update" : "git", true);
+      return false;
+    }
+    if ((state.mode === "update" || state.mode === "git" || state.inHunk) && /^[-+ ]/.test(line)) {
+      state.inHunk = true;
+      state.sawGitHeader = false;
+      return true;
+    }
+    return false;
+  });
+}
+
+function withoutGitPreamble(lines: readonly string[]): string[] {
+  const edits = markHunkEdits(lines);
+  return lines.filter((line, index) => edits[index] || !isGitPreambleLine(line));
 }
 
 function unquoteGitPath(path: string): string {
@@ -181,10 +308,9 @@ function trimEmptyEdges(lines: readonly string[]): string[] {
 
 function cleanHunkLines(lines: readonly string[]): string[] {
   return trimEmptyEdges(
-    lines
+    withoutGitPreamble(lines)
       .filter(line =>
-        !isGitPreambleLine(line)
-        && !isFenceLine(line)
+        !isFenceLine(line)
         && line !== PATCH_BEGIN
         && line !== PATCH_END
         && !isCodexFileOpLine(line)
@@ -196,13 +322,14 @@ function cleanHunkLines(lines: readonly string[]): string[] {
 }
 
 function splitGitSections(lines: readonly string[]): string[][] {
-  const splitOnDiffGit = lines.some(line => line.startsWith("diff --git "));
+  const edits = markHunkEdits(lines);
+  const splitOnDiffGit = lines.some((line, index) => !edits[index] && line.startsWith("diff --git "));
   const sections: string[][] = [];
   let current: string[] = [];
-  for (const line of lines) {
+  for (const [index, line] of lines.entries()) {
     const startsSection = splitOnDiffGit
-      ? line.startsWith("diff --git ")
-      : /^(--- )(?:\/dev\/null|"a\/|a\/)/.test(line);
+      ? !edits[index] && line.startsWith("diff --git ")
+      : !edits[index] && /^(--- )(?:\/dev\/null|"a\/|a\/)/.test(line);
     if (startsSection && current.length > 0) {
       sections.push(current);
       current = [line];
@@ -235,15 +362,17 @@ function convertGitSection(lines: readonly string[]): string[] | undefined {
     const move = lines.filter(line => line.startsWith("*** Move to:"));
     return [existingOp, ...move, ...cleanHunkLines(lines)];
   }
-  const diffPaths = lines.map(parseDiffGitPaths).find(path => path !== undefined);
-  const plusPath = lines.map(line => parseGitSidePath(line, "b")).find(path => path !== undefined);
-  const minusPath = lines.map(line => parseGitSidePath(line, "a")).find(path => path !== undefined);
-  const renameFrom = lines.find(line => line.startsWith("rename from "))?.slice("rename from ".length);
-  const renameTo = lines.find(line => line.startsWith("rename to "))?.slice("rename to ".length);
-  const isNewFile = lines.some(line => line.startsWith("new file mode "))
-    || lines.some(line => line.startsWith("--- ") && isDevNull(line));
-  const isDeleted = lines.some(line => line.startsWith("deleted file mode "))
-    || lines.some(line => line.startsWith("+++ ") && isDevNull(line));
+  const edits = markHunkEdits(lines);
+  const meta = lines.filter((_, index) => !edits[index]);
+  const diffPaths = meta.map(parseDiffGitPaths).find(path => path !== undefined);
+  const plusPath = meta.map(line => parseGitSidePath(line, "b")).find(path => path !== undefined);
+  const minusPath = meta.map(line => parseGitSidePath(line, "a")).find(path => path !== undefined);
+  const renameFrom = meta.find(line => line.startsWith("rename from "))?.slice("rename from ".length);
+  const renameTo = meta.find(line => line.startsWith("rename to "))?.slice("rename to ".length);
+  const isNewFile = meta.some(line => line.startsWith("new file mode "))
+    || meta.some(line => line.startsWith("--- ") && isDevNull(line));
+  const isDeleted = meta.some(line => line.startsWith("deleted file mode "))
+    || meta.some(line => line.startsWith("+++ ") && isDevNull(line));
   const pathA = minusPath ?? (renameFrom ? unquoteGitPath(renameFrom) : undefined) ?? diffPaths?.a;
   const pathB = plusPath ?? (renameTo ? unquoteGitPath(renameTo) : undefined) ?? diffPaths?.b;
   const body = cleanHunkLines(lines);
@@ -276,8 +405,9 @@ function hasCodexFileOp(lines: readonly string[]): boolean {
 export function sanitizeCodexApplyPatch(patch: string): string {
   const trimmed = patch.replace(/^\uFEFF/, "").replace(/\n+$/, "");
   const rawLines = trimmed.split("\n").map(line => canonicalizeCodexLine(line.endsWith("\r") ? line.slice(0, -1) : line));
+  const edits = markHunkEdits(rawLines);
   const hasCodex = rawLines.some(isCodexFileOpLine);
-  const hasGitHeaders = rawLines.some(line => line.startsWith("diff --git ") || GIT_FILE_HEADER.test(line));
+  const hasGitHeaders = rawLines.some((line, index) => !edits[index] && (line.startsWith("diff --git ") || GIT_FILE_HEADER.test(line)));
   if (hasGitHeaders && !hasCodex) {
     const sections = splitGitSections(rawLines);
     if (sections.some(isGitUntranslatableSection)) return patch.replace(/^\uFEFF/, "");
@@ -289,8 +419,8 @@ export function sanitizeCodexApplyPatch(patch: string): string {
   }
   const selected: string[] = [];
   let inAdd = false;
-  for (const raw of rawLines) {
-    if (isGitPreambleLine(raw) || isFenceLine(raw) || raw === PATCH_BEGIN || raw === PATCH_END) continue;
+  for (const raw of rawLines.filter((line, index) => edits[index] || !isGitPreambleLine(line))) {
+    if (isFenceLine(raw) || raw === PATCH_BEGIN || raw === PATCH_END) continue;
     const line = rewriteCodexFileOpLine(rewriteHunkHeader(raw));
     if (line.startsWith("*** Add File:")) {
       inAdd = true;

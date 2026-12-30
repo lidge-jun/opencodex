@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  analyzeTerminalTurn,
-  buildContinuationRequest,
-  guardTerminalEventStream,
-  isTerminalGuardPassthroughOnly,
-} from "../../src/server/responses/terminal-guard";
+import { analyzeTerminalTurn, buildContinuationRequest, guardTerminalEventStream, isTerminalGuardPassthroughOnly } from "../../src/server/responses/terminal-guard";
 import { buildResponseJSON } from "../../src/bridge";
 import type { AdapterEvent, OcxParsedRequest } from "../../src/types";
 
@@ -554,6 +549,7 @@ describe("terminal guard", () => {
 
 describe("Codex browser completion", () => {
   const marker = '::browser-complete{title="Checked the preview"}';
+  const long = `::browser-complete{title="${'Checked \\"it\\" '.repeat(40)}\\\\"}`;
   const text = (value: string): AdapterEvent => ({ type: "text_delta", text: value });
   const done: AdapterEvent = { type: "done", stopReason: "end_turn", usage: { inputTokens: 10, outputTokens: 2 } };
   const browserRequest = () => {
@@ -602,9 +598,10 @@ describe("Codex browser completion", () => {
   });
 
   test("a repeated marker or empty continuation fails once with both legs metered", async () => {
-    for (const next of [[text(marker), done], [done]]) {
-      const { output, requests } = await run([text(marker), done], next);
+    for (const shown of [marker, long]) for (const next of [[text(marker), done], [done]]) {
+      const { output, requests } = await run([...Array.from(shown, text), done], next);
       expect(requests).toHaveLength(1);
+      expect(requests[0]!.context.messages.at(-2)).toMatchObject({ role: "assistant", content: [{ type: "text", text: shown }] });
       expect(output.some(e => e.type === "done")).toBe(false);
       expect(output.at(-1)).toMatchObject({
         type: "error", code: "terminal_continuation_failed", usage: { inputTokens: 20, outputTokens: 4 },
@@ -643,7 +640,8 @@ describe("Codex browser completion", () => {
     for (const wire of ["chat", "anthropic"] as const) {
       expect((await run([text(marker), done], undefined, browserRequest(), wire)).output).toEqual([text(marker), done]);
     }
-    for (const value of ["Example: " + marker, "`" + marker + "`", "::browser-complete{title=", '{"title":"Checked"}']) {
+    for (const value of ["Example: " + marker, "`" + marker + "`", "::browser-complete{title=", '{"title":"Checked"}',
+      long.slice(0, -1), long.slice(0, -2) + "\n", '::browser-complete{title=""}']) {
       expect((await run([text(value), done])).output).toEqual([text(value), done]);
     }
   });

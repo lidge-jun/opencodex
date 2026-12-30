@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync, symlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getValidCodexToken, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { exchangePoolToken } from "../../src/codex/pool-token-exchange";
 import { exchangeCredential, type CredentialRecordNext } from "../../src/oauth/credential-protocol";
+import { tryCredentialLease } from "../../src/oauth/credential-protocol/lease";
 import { credentialGrant } from "../../src/oauth/credential-protocol/grant";
 import { credentialProviderPolicy } from "../../src/oauth/credential-protocol/provider-class";
-import { credentialRecordTarget } from "../../src/oauth/credential-protocol/recovery";
-import { readCredentialRecord } from "../../src/oauth/credential-protocol/wal";
+import { credentialRecordTarget, recoverCredentialRecords } from "../../src/oauth/credential-protocol/recovery";
+import { credentialRetiredListPath } from "../../src/oauth/credential-protocol/retired";
+import { setCredentialWaitsForTests } from "../../src/oauth/credential-protocol/timing";
+import { createCredentialRecord, readCredentialRecord } from "../../src/oauth/credential-protocol/wal";
 import { CredentialStoreUnreadableError, credentialStores, recoverStoredCredentials, withCredentialStores, withNativeStores } from "../../src/oauth/credential-stores";
-import { getAccountSet, saveCredential } from "../../src/oauth/store";
+import { getAccountSet, getAuthStorePath, saveCredential } from "../../src/oauth/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { waitUntil } from "../helpers/team-token-lifecycle";
 
 const ENV = ["HOME", "USERPROFILE", "OPENCODEX_HOME", "CODEX_HOME"] as const;
 const saved = new Map<string, string | undefined>();
@@ -183,5 +187,64 @@ describe("the native Codex login", () => {
     expect(readCredentialRecord(OLD).kind).toBe("absent");
     expect(readCodexAccountRecord("one")).toMatchObject({ lastCodexValidationTerminal: true, lastCodexValidationCode: "workspace_mismatch" });
     expect(file().tokens).toMatchObject({ refresh_token: "rt-a", access_token: "at-a", account_id: "org-1" });
+  });
+});
+
+describe("a file that is damaged for a while", () => {
+  const seed = (provider: string) => saveCredential(provider, { access: "at-a", refresh: "rt-a", expires: 1, accountId: "user-1" });
+  test("a damaged Claude entry never costs its unchecked new token", async () => {
+    const issuer = credentialProviderPolicy("anthropic").issuer;
+    await seed("anthropic"); await seed("kimi");
+    const row = credentialStores().rows(issuer)[0]!;
+    createCredentialRecord({ v: 1, state: "rotated", attempt: "dead", engine: "ts", epoch: 0, issuer, baseGrant: row.grant, startedAt: 1,
+      targets: [{ store: "auth", provider: "anthropic", account: row.account, loginId: row.loginId, baseGen: row.generation }],
+      next: fresh({ access: "", expires: 0, partial: true, unverified: true }) });
+    const auth = JSON.parse(readFileSync(getAuthStorePath(), "utf8"));
+    auth.anthropic.accounts[0].credential.expires = "soon";
+    writeFileSync(getAuthStorePath(), JSON.stringify(auth));
+    expect(await recoverCredentialRecords(credentialStores())).toMatchObject({ held: 1, settled: 0 });
+    expect(readCredentialRecord(row.grant)).toMatchObject({ kind: "record", record: { state: "rotated", next: { refresh: "rt-b", unverified: true } } });
+  });
+  test("recovery holds the lease and native claim until legacy cleanup finishes after a setup failure", async () => {
+    await seed("kimi");
+    const issuer = credentialProviderPolicy("kimi").issuer, grant = credentialGrant(issuer, "rt-vendor");
+    const row = credentialStores().rows(issuer)[0]!, list = credentialRetiredListPath();
+    createCredentialRecord({ v: 1, state: "dispatched", attempt: "dead", engine: "ts", epoch: 0, issuer, baseGrant: grant,
+      startedAt: 1, targets: [credentialRecordTarget(row, grant)] });
+    const claim = () => withNativeStores(process.env.CODEX_HOME!, async () => "free", { waitMs: 0 });
+    setCredentialWaitsForTests({ saveWaitMs: 50 });
+    try {
+      writeFileSync(list, "not a database, ".repeat(64));
+      const result = await withNativeStores(process.env.CODEX_HOME!, stores => recoverCredentialRecords(stores), { waitMs: 0 });
+      expect(result.busy).toBe(1);
+      const competing = tryCredentialLease(grant);
+      competing?.release();
+      expect(competing).toBeUndefined();
+      await expect(claim()).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY" });
+    } finally {
+      rmSync(list, { force: true });
+      setCredentialWaitsForTests(null);
+      await withNativeStores(process.env.CODEX_HOME!, async () => "free", { waitMs: 3_000 });
+    }
+    const free = tryCredentialLease(grant);
+    free?.release();
+    expect(free).toBeDefined();
+    expect(credentialStores().rows(issuer)[0]!.pausedForOlder).toBe(true);
+  });
+  test("locks taken while the list of used tokens cannot be read do not stay, nor does the pause that replaces them", async () => {
+    await seed("kimi");
+    const issuer = credentialProviderPolicy("kimi").issuer, list = credentialRetiredListPath();
+    const check = () => exchangeCredential({ policy: credentialProviderPolicy("kimi"), refreshToken: "rt-a",
+      stores: credentialStores(), select: () => [], send: async () => { throw new Error("no selected login"); } });
+    const locks = () => readdirSync(process.env.OPENCODEX_HOME!).filter(name => /^auth\.refresh\..*\.lock$/.test(name));
+    setCredentialWaitsForTests({ saveWaitMs: 50 });
+    try {
+      writeFileSync(list, "not a database, ".repeat(64));
+      await expect(check()).rejects.toThrow("used refresh tokens");
+      rmSync(list);
+      await waitUntil(() => locks().length === 0);
+      expect(await check()).toMatchObject({ kind: "changed" });
+      expect(credentialStores().rows(issuer)[0]!.pausedForOlder).toBeFalsy();
+    } finally { setCredentialWaitsForTests(null); }
   });
 });
