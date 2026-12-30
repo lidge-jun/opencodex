@@ -349,7 +349,10 @@ describe("shared unified quota UI component family", () => {
             adapter: "anthropic",
             observed: false,
             windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 45 }],
-            accounts: [],
+            accounts: [
+              { accountId: "a", label: "o1", maskedLabel: "w***k@example.com", active: true, windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 80 }] },
+              { accountId: "b", label: "Personal", paused: true, windows: [{ id: "5h", kind: "five_hour", label: "5h", usedPercent: 10 }] },
+            ],
             passiveKeyLimits: [],
           },
         ],
@@ -362,6 +365,10 @@ describe("shared unified quota UI component family", () => {
       expect(host.querySelector('[data-unified-quota-provider="anthropic"]')).not.toBeNull();
       expect(host.textContent).toContain("Other provider limits");
       expect(host.textContent).toContain("55% left");
+      const [first, second] = [...host.querySelectorAll('[data-unified-quota-provider="anthropic"] li')].map(row => row.textContent);
+      for (const text of ["w***k@example.com", "Active", "20% left"]) expect(first).toContain(text);
+      for (const text of ["Personal", "Paused", "90% left"]) expect(second).toContain(text);
+      expect(host.querySelector('a[href="#providers?provider=anthropic&tab=accounts"]')).not.toBeNull();
     } finally {
       clearClientResourceStoresForTests();
       if (prevFetch) Object.defineProperty(globalThis, "fetch", prevFetch);

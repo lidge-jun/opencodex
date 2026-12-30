@@ -74,6 +74,7 @@ interface UnifiedProviderExtensionsView {
 interface UnifiedAccountQuotaView {
   accountId: string;
   label: string;
+  maskedLabel?: string;
   plan?: string;
   active: boolean;
   paused: boolean;
@@ -377,6 +378,7 @@ export function parseUnifiedQuotaSnapshot(raw: unknown): UnifiedQuotaSnapshotVie
         accounts.push({
           accountId: a.accountId,
           label: a.label,
+          ...(typeof a.maskedLabel === "string" ? { maskedLabel: a.maskedLabel } : {}),
           ...(typeof a.plan === "string" ? { plan: a.plan } : {}),
           active: a.active === true,
           paused: a.paused === true,

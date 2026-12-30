@@ -35,6 +35,9 @@ and `agy-acp` stays distinct from `google-antigravity`).
 server-side Meta Muse 429 observation when no native report exists, keeping legacy consumers and
 `gui/src/muse-limit-observation.ts` backwards compatible.
 
+An OAuth account without an alias carries `maskedLabel`, the masked sign-in email that
+`GET /api/oauth/accounts` already returns. `label` stays the alias or the opaque account label.
+
 `circuitState` is optional on a provider and on an account. `assembleUnifiedQuotas` fills it from
 `collectProviderCircuitStates` (`src/providers/account-pool/unified-pool-contract.ts`). The pool kind follows
 the sign-in mode: `openai` is a Codex pool only in pool mode, an Anthropic instance is an OAuth pool only
@@ -108,7 +111,8 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
   provider-specific extension slots (Antigravity 2 model-family groups, Claude
   extra-usage/reset-grant, Codex 5h/7d, OpenAI prepaid balance, Grok credits, and Muse MSP).
 - Live production wiring: `gui/src/pages/codex-set-multiauth.tsx` (`#codex-set` / Accounts & limits)
-  mounts `UnifiedProviderQuotasSection` via `useUnifiedQuotaSnapshot`; `AccountQuotaTable.tsx`
+  mounts `UnifiedProviderQuotasSection` via `useUnifiedQuotaSnapshot`, whose cards list each account through
+  `ProviderAccountQuotas.tsx` when a provider has several, or when only its accounts hold a reading; `AccountQuotaTable.tsx`
   renders `QuotaBarRow` and `QuotaStatusPill`; `ProviderCurrentQuota.tsx` delegates refresh state
   to `QuotaRefreshControl`; `AnthropicResetGrants.tsx` and `GrokResetCoupons.tsx` delegate ticket
   badges to `ResetTicketBadge`; `QuotaSummaryBar.tsx` uses `QuotaStatusPill`, `useQuotaClock`, and

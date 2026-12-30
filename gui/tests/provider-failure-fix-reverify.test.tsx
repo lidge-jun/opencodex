@@ -59,7 +59,7 @@ function failedResult(
 }
 
 beforeEach(() => {
-  dom = installDom({ url: "http://localhost/#providers", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  dom = installDom({ url: "http://localhost/", navigatorLanguage: "en-US", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"], createHost: true });
   win = dom.window;
   host = dom.host;
   respondCompletion = async () => Response.json(completionOk);

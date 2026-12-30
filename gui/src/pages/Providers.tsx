@@ -333,9 +333,8 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     setAccountsFocus(previous => ({ token: previous.token + 1, provider, add }));
   }, []);
   // Providers hash sync is owned by App (passive replaceHash / deliberate navigateHash).
-  // The one query it keeps here, `#providers?provider=<name>`, opens that provider's settings;
-  // with `&tab=accounts` (the header quota strip) it opens the provider's Accounts tab instead.
-  const settingsFocus = useProviderSettingsDeepLink(
+  // The query names the provider and tab on screen. Without `tab` it opens that provider's settings.
+  const linkFocus = useProviderSettingsDeepLink(
     config ? Object.keys(config.providers) : null,
     workspaceSelected,
     setWorkspaceSelected,
@@ -696,9 +695,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
             accountsFocusToken={accountsFocus.token}
             accountsFocusProvider={accountsFocus.provider}
             accountsFocusAdd={accountsFocus.add === true}
-            settingsFocusToken={settingsFocus.token}
-            settingsFocusProvider={settingsFocus.provider}
-            settingsFocusField={settingsFocus.field}
+            linkFocus={linkFocus}
             switchingAccountId={switchingAccounts[item.name]?.accountId ?? null}
             pausingAccountId={pausingAccounts[item.name]?.accountId ?? null}
             busyProvider={busy}

@@ -306,6 +306,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 12px;
+  align-items: start;
 }
 
 .uq-section {
@@ -334,6 +335,33 @@
   display: inline-block;
   border-radius: 999px;
   background: var(--raised, rgba(128, 128, 128, 0.2));
+}
+
+.uq-accounts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uq-account {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border, var(--ocx-line, rgba(128, 128, 128, 0.22)));
+}
+
+.uq-account-name {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.uq-manage {
+  align-self: flex-start;
+  font-size: 12.5px;
 }
 
 .uq-empty {

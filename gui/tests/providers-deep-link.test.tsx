@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Window } from "happy-dom";
 import { installDom, type DomHarness } from "./helpers/dom-harness";
-import { act, useState } from "react";
+import { act, useEffect, useState } from "react";
 import type { Root } from "react-dom/client";
 import { useProviderSettingsDeepLink } from "../src/pages/providers-deep-link";
+import { recordProviderTab } from "../src/protocol-deep-links";
 
 let dom: DomHarness;
 let testWindow: Window;
@@ -15,14 +16,14 @@ beforeEach(() => {
 
 afterEach(async () => { await dom.teardown(); });
 
-type Snapshot = { selected: string | null; token: number; provider: string | null; field?: string | null };
+type Snapshot = { selected: string | null; token: number; provider: string | null; tab?: string; field?: string | null };
 
 async function mount(names: string[] | null, onAccounts?: (name: string, choose: (name: string | null) => void) => void) {
   const seen: Snapshot[] = [];
   let choose!: (name: string | null) => void;
   function Harness({ providerNames }: { providerNames: string[] | null }) {
     const [selected, setSelected] = useState<string | null>(null);
-    choose = setSelected;
+    useEffect(() => { choose = setSelected; }, []);
     const focus = useProviderSettingsDeepLink(
       providerNames,
       selected,
@@ -90,10 +91,34 @@ test("Back/Forward to another provider link re-applies it", async () => {
   await view.unmount();
 });
 
-test("choosing another provider drops the link so a refresh does not reopen it", async () => {
+test("the tab on screen is named in the address and a reload reopens it", async () => {
   const view = await mount(["alpha", "beta"]);
   await view.choose("alpha");
+  await act(async () => { recordProviderTab("alpha", "models"); });
+  expect(testWindow.location.hash).toBe("#providers?provider=alpha&tab=models");
+  await view.unmount();
+  const reloaded = await mount(["alpha", "beta"]);
+  expect(reloaded.last()).toMatchObject({ selected: "alpha", provider: "alpha", tab: "models" });
+  await reloaded.unmount();
+});
+
+test("recording the tab a link already opened keeps that link", async () => {
+  testWindow.location.hash = "providers?provider=openai&focus=account-mode";
+  recordProviderTab("openai", "settings");
+  expect(testWindow.location.hash).toBe("#providers?provider=openai&focus=account-mode");
+  testWindow.location.hash = "models";
+  recordProviderTab("openai", "accounts");
+  expect(testWindow.location.hash).toBe("#models");
+});
+
+test("the overview and its address follow each other", async () => {
+  const view = await mount(["alpha", "beta"]);
+  await view.choose(null);
   expect(testWindow.location.hash).toBe("#providers");
+  await hash("providers?provider=alpha&tab=usage");
+  expect(view.last()).toMatchObject({ selected: "alpha", tab: "usage" });
+  await hash("providers");
+  expect(view.last().selected).toBeNull();
   await view.unmount();
 });
 
@@ -146,6 +171,7 @@ test("moving to another provider drops the focus field with the rest of the link
   const view = await mount(["alpha", "openai"]);
   await hash("providers?provider=openai&focus=account-mode");
   await view.choose("alpha");
-  expect(testWindow.location.hash).toBe("#providers");
+  await act(async () => { recordProviderTab("alpha", "settings"); });
+  expect(testWindow.location.hash).toBe("#providers?provider=alpha&tab=settings");
   await view.unmount();
 });
