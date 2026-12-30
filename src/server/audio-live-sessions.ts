@@ -14,11 +14,11 @@ import { LIVE_CLIENT_PROTOCOL_HEADERS, LIVE_RESPONSE_MAX_BYTES, readBodyCapped }
 import type { LiveCallBindings } from "./live-call-bindings";
 import type { RequestLogContext } from "./request-log";
 
-export const LIVE_SESSION_REQUEST_MAX_BYTES = 1024 * 1024;
+const LIVE_SESSION_REQUEST_MAX_BYTES = 1024 * 1024;
 const LIVE_SESSION_TIMEOUT_MS = 120_000;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Client headers the public GPT-Live API documents, relayed only when the client sent them. */
-export const LIVE_SESSION_CLIENT_HEADERS = [...LIVE_CLIENT_PROTOCOL_HEADERS, "openai-safety-identifier"] as const;
+const LIVE_SESSION_CLIENT_HEADERS = [...LIVE_CLIENT_PROTOCOL_HEADERS, "openai-safety-identifier"] as const;
 
 type JsonObject = Record<string, unknown>;
 

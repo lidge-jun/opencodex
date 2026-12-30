@@ -8,10 +8,6 @@ import {
   type DataPlaneAdmission, type DataPlaneAdmissionOptions, type RequestPolicyView,
 } from "./auth-cors";
 
-/** Least-privilege data-plane read of the upstream account behind a caller's last relayed Codex quota (#9414). */
-// Core server code may not import link modules; src/link/routes.ts keeps the same literal for the relay.
-export const HUB_UPSTREAM_ACCOUNT_PATH = "/v1/upstream-account";
-
 /** Bound memory: one sample per admitted client key generation, oldest evicted first. */
 const MAX_SAMPLES = 512;
 const RESET_SECONDS = /^[0-9]{1,12}$/;
@@ -98,7 +94,7 @@ export function noteDeliveredCodexQuota(serving: ServingAccount, delivered: Resp
   if (candidate.primary !== null || candidate.secondary !== null) scope.candidates.push(candidate);
 }
 
-export interface ExternalResponsesTurn {
+interface ExternalResponsesTurn {
   run(turn: () => Promise<Response>): Promise<Response>;
   commit(given: Response): void;
 }

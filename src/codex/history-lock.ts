@@ -23,11 +23,11 @@ export interface HistoryWritePermit {
 
 declare const historyWritePermitBrand: unique symbol;
 
-export type HistorySerializationOutcome<T> =
+type HistorySerializationOutcome<T> =
   | { kind: "completed"; value: T }
   | { kind: "unavailable"; reason: "busy" | "database" | "unsafe-path" };
 
-export class HistoryWritePermitRefusal extends Error {
+class HistoryWritePermitRefusal extends Error {
   readonly code = "CODEX_HISTORY_WRITE_PERMIT_REFUSED";
 
   constructor(message: string) {

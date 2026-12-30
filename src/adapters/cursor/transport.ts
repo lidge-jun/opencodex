@@ -192,13 +192,3 @@ export class CursorTransportDisabledError extends Error {
     this.name = "CursorTransportDisabledError";
   }
 }
-
-export function createDisabledCursorTransport(): CursorTransport {
-  return {
-    async *run() {
-      throw new CursorTransportDisabledError();
-    },
-    writeClient() {},
-    close() {},
-  };
-}

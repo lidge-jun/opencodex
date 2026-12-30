@@ -64,7 +64,7 @@ export function clientEncoderForDelivery(
   return encoder;
 }
 
-export interface ClientEncodedDelivery {
+interface ClientEncodedDelivery {
   encoder: ClientEncoderOption;
   events: AsyncIterable<AdapterEvent>;
   logCtx: RequestLogContext;

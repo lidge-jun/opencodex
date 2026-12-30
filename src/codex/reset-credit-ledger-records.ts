@@ -39,7 +39,7 @@ export function assertValidTimestamp(now: number): void {
   if (!Number.isSafeInteger(now) || now < 0) throw new TypeError("invalid reset-credit operation timestamp");
 }
 
-export function isGenerationNumber(value: unknown): value is number {
+function isGenerationNumber(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 

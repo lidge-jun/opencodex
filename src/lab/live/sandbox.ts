@@ -15,9 +15,9 @@ export function rejectProxyEnvironment(env: NodeJS.ProcessEnv = process.env): vo
   }
 }
 
-export function labSandboxEnvironment(): Readonly<Record<string, string>> { return Object.freeze({ ...ALLOWED_ENV }); }
+function labSandboxEnvironment(): Readonly<Record<string, string>> { return Object.freeze({ ...ALLOWED_ENV }); }
 
-export interface SandboxResourceState {
+interface SandboxResourceState {
   requests: number;
   inputBytes: number;
   outputBytes: number;

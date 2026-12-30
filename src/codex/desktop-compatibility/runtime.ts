@@ -20,7 +20,6 @@ import { createDesktopConnectionStore, type DesktopConnectionStore } from "./con
 import { createNativeRoutingVerifier } from "./routing-preflight";
 import { createInstalledBuildProbe, type DesktopBuildAssessment } from "./installed-build";
 
-export { DESKTOP_COMPATIBILITY_ASSESSED_VERSION, isAssessedDesktopInstalled } from "./installed-build";
 export interface DesktopRuntimeIo {
   platform?: string;
   loadAuthority?: () => Promise<StoredDesktopAuthority>;

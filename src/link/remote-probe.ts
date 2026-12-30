@@ -2,8 +2,8 @@ import { windowsChildHttpArgv } from "./remote-windows";
 import { isRouteProofId, LINK_ROUTE_PROOF_HEADER } from "./route-proof";
 import { MEMORY_DRAIN_RESTART_MS, REPLACEMENT_READY_TIMEOUT_MS } from "../lib/system-restart-contract";
 
-export const LINK_COMMAND_WORK_MS = 15_000;
-export const LINK_COMMAND_MAX_MS = 60_000;
+const LINK_COMMAND_WORK_MS = 15_000;
+const LINK_COMMAND_MAX_MS = 60_000;
 export const LINK_RELAY_VERIFY_MS = 15_000;
 export const LINK_CATALOG_MAX_BYTES = 4 * 1024 * 1024;
 

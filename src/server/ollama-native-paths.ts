@@ -1,4 +1,4 @@
-export type OllamaNativeKind = "version" | "tags" | "show" | "chat" | "generate";
+type OllamaNativeKind = "version" | "tags" | "show" | "chat" | "generate";
 
 export const OLLAMA_NATIVE_ROUTES: ReadonlyMap<string, { method: "GET" | "POST"; kind: OllamaNativeKind }> = new Map([
   ["/api/version", { method: "GET", kind: "version" }],

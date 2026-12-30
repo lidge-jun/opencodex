@@ -10,13 +10,13 @@ export const isChatRecord = (value: unknown): value is Rec =>
 
 const REASONING_CONTENT_FIELD_BYTES = Buffer.byteLength('"reasoning_content":', "utf8");
 
-export const isDeepSeekThinkingModel = (modelId: string): boolean =>
+const isDeepSeekThinkingModel = (modelId: string): boolean =>
   /(?:^|\/)deepseek-(?:v\d+(?:\.\d+)*-(?:flash|pro)|flash|pro)(?:$|[-_:])/i.test(modelId);
 
 export const isReflectionThinkingModel = (modelId: string): boolean =>
   /(?:^|\/)(?:reflection|stealth)(?:$|[-_:/.])/i.test(modelId);
 
-export const isThinkingModelFamily = (modelId: string): boolean =>
+const isThinkingModelFamily = (modelId: string): boolean =>
   isDeepSeekThinkingModel(modelId) || isReflectionThinkingModel(modelId);
 
 /** DeepSeek thinking tool replay is a model contract, independent of the gateway's name. */
@@ -41,7 +41,7 @@ interface ReplayMessagePlan {
   parts: string[];
 }
 
-export interface NativeChatReasoningReplayPlan {
+interface NativeChatReasoningReplayPlan {
   /** Net byte change in the final escaped JSON object representation; may be zero or negative. */
   readonly serializedBytes: number;
   /** Whether apply() rewrites any message, independent of the net byte change. */
@@ -173,15 +173,4 @@ export function planNativeChatReasoningReplay(
       });
     },
   };
-}
-
-/** Repair missing native history without mutating caller bodies used by retries/combo siblings. */
-export function replayNativeChatReasoning(
-  messages: unknown,
-  provider: OcxProviderConfig,
-  modelId: string,
-  scope?: OcxReasoningReplayScopeRef,
-  hasTools = false,
-): unknown {
-  return planNativeChatReasoningReplay(messages, provider, modelId, scope, hasTools).apply();
 }

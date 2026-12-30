@@ -28,7 +28,6 @@ import { agyAcpProbeEnv } from "./env";
 import {
   AGY_ACCOUNT_HINT,
   AGY_ACP_ARGS,
-  AGY_ACP_CANCEL_GRACE_MS,
   AGY_ACP_IDENTITY_URL,
   agyChangedLogin,
   agyFailure,
@@ -80,8 +79,6 @@ import { driveAgyTurn } from "./turn-driver";
 
 export {
   AGY_ACP_ARGS,
-  AGY_ACP_CANCEL_GRACE_MS,
-  AGY_ACP_IDENTITY_URL,
   clearKeptSessionsForTests,
   keepSessionForTests,
   takeKeptSession,

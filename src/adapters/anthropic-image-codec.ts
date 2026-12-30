@@ -2,7 +2,7 @@ import { sniffImageDimensions } from "./anthropic-image-guard";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 
 /** One ladder position: dimension cap, JPEG quality attempts, per-image base64 cap. */
-export interface TierSpec {
+interface TierSpec {
   maxEdge: number;
   qualities: number[];
   /** Hard per-image base64-length cap at this position; Infinity = terminal (measured size accepted). */
@@ -33,9 +33,9 @@ export const RECODE_MIN_BASE64_LENGTH = 256 * KiB;
  * Quality at full size. Lower ladder positions use their own first quality, so a demotion or a 413 retry
  * shrinks the WebP further instead of falling back to the larger original.
  */
-export const RECODE_WEBP_QUALITY = 90;
+const RECODE_WEBP_QUALITY = 90;
 /** Keep the original unless WebP saves at least a quarter: a compact JPEG gains nothing from a second loss. */
-export const RECODE_MAX_RATIO = 0.75;
+const RECODE_MAX_RATIO = 0.75;
 const RECODE_MEDIA = new Set(["image/png", "image/jpeg"]);
 
 /** Decode-bomb guards: refuse to decode absurd inputs (020 guards; "extreme values excluded"). */

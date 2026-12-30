@@ -2,7 +2,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 
-export interface MacCodexAppDeps {
+interface MacCodexAppDeps {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   /** Canonicalizer; the exec boundary injects its own so both classify identically. */

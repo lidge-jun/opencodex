@@ -5,7 +5,7 @@ import { runCatalogAction } from "./catalog-command-result";
 import { isAgentDriven } from "./agent-driven";
 import { CliUsageError, printData, RuntimeApiError, runtimeBaseUrl, runtimeRequest, takeFlag, type RuntimeApiDeps } from "./runtime-api";
 
-export interface LogoutCommandDeps extends RuntimeApiDeps {
+interface LogoutCommandDeps extends RuntimeApiDeps {
   /** Whether an agent or a CI runner drives this process. Defaults to `isAgentDriven`. */
   agentDriven?: () => boolean;
   /** Atomic store disposition; test callers use a synthetic store only. */

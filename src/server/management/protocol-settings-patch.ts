@@ -15,7 +15,7 @@ import { commitClaudeCodeBlock } from "../../claude/claude-code-block";
 import type { ForcedToolChoicePolicy, ProtocolRolloutSettings, UnrepresentablePolicy } from "../../protocols/settings";
 import type { OcxConfig } from "../../types";
 
-export interface ProtocolSettingsPatch {
+interface ProtocolSettingsPatch {
   messagesEnabled?: boolean;
   geminiEnabled?: boolean;
   unrepresentable?: UnrepresentablePolicy;
@@ -24,12 +24,12 @@ export interface ProtocolSettingsPatch {
   rollout?: Partial<ProtocolRolloutSettings>;
 }
 
-export type ParsedProtocolSettingsPatch =
+type ParsedProtocolSettingsPatch =
   | { ok: true; patch: ProtocolSettingsPatch }
   | { ok: false; code: string; message: string };
 
 const PATCH_KEYS = new Set(["messagesEnabled", "geminiEnabled", "unrepresentable", "forcedToolChoice", "rollout"]);
-export const PROTOCOL_ROLLOUT_KEYS = [
+const PROTOCOL_ROLLOUT_KEYS = [
   "nativeChatCombos",
   "managedMessagesNative",
   "managedMessagesNativeOAuth",
@@ -91,7 +91,7 @@ export function parseProtocolSettingsPatch(body: unknown): ParsedProtocolSetting
   return { ok: true, patch };
 }
 
-export interface ProtocolSettingsSnapshot {
+interface ProtocolSettingsSnapshot {
   apiSurfaces: unknown;
   protocols: unknown;
   claudeCode: unknown;
@@ -113,7 +113,7 @@ export function restoreProtocolSettings(config: OcxConfig, snapshot: ProtocolSet
   }
 }
 
-export type ApplyProtocolSettingsResult =
+type ApplyProtocolSettingsResult =
   | { ok: true; claudeCodeChanged: boolean }
   | { ok: false; code: string; message: string };
 

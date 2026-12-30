@@ -7,7 +7,7 @@ export const AGY_ACP_QUOTA_EXHAUSTED_CODE = "agy_acp_quota_exhausted";
 export const AGY_ACP_QUOTA_EXHAUSTED_MESSAGE =
   "Antigravity CLI (ACP) reported that the account quota for this model is exhausted.";
 
-export function isAgyQuotaExhaustedBanner(text: string): boolean {
+function isAgyQuotaExhaustedBanner(text: string): boolean {
   return text.length <= MAX_BANNER_CHARS
     && LEADING_BANNER_SHAPE.test(text)
     && QUOTA_EXHAUSTED_BANNER.test(text);

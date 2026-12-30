@@ -64,7 +64,7 @@ const UPSTREAM_ERROR = "The embedding provider returned an error.";
 const KEY_PAUSED = "The embedding provider key is paused.";
 const PROVIDER_BUSY = "The embedding provider is busy.";
 
-export interface EmbeddingsRouteDeps {
+interface EmbeddingsRouteDeps {
   req: Request;
   config: OcxConfig;
   policy: RequestPolicyView;

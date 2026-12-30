@@ -66,7 +66,7 @@ function assertLauncherAvailable(launcher: string | null): void {
   throw new Error(launcherUnavailable);
 }
 
-export function claudeShimRoot(): string {
+function claudeShimRoot(): string {
   return join(resolve(getConfigDir()), "claude-shim");
 }
 

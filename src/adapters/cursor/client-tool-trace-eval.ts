@@ -8,12 +8,12 @@ import {
   normalizeCursorWireName,
 } from "./tool-naming";
 
-export type CursorClientToolDeclaredStage = "direct" | "exec_only" | "absent" | "unobserved";
-export type CursorClientToolWireStage = "direct" | "exec_only" | "absent" | "unobserved";
-export type CursorClientToolReturnStage = "tool" | "text" | "tool_and_text" | "upstream_error" | "unobserved";
-export type CursorClientToolRelayStage = "tool" | "text" | "adapter_error" | "none";
-export type CursorNestedToolAvailability = "known" | "unknown_without_host_evidence" | "not_applicable";
-export type CursorClientToolTraceReason =
+type CursorClientToolDeclaredStage = "direct" | "exec_only" | "absent" | "unobserved";
+type CursorClientToolWireStage = "direct" | "exec_only" | "absent" | "unobserved";
+type CursorClientToolReturnStage = "tool" | "text" | "tool_and_text" | "upstream_error" | "unobserved";
+type CursorClientToolRelayStage = "tool" | "text" | "adapter_error" | "none";
+type CursorNestedToolAvailability = "known" | "unknown_without_host_evidence" | "not_applicable";
+type CursorClientToolTraceReason =
   | "ok"
   | "other_tool_called"
   | "tool_choice_none"
@@ -27,7 +27,7 @@ export type CursorClientToolTraceReason =
   | "not_declared"
   | "unobserved";
 
-export interface CursorDeclaredToolMeta {
+interface CursorDeclaredToolMeta {
   name: string;
   namespace?: string;
   freeform?: boolean;
@@ -70,7 +70,7 @@ export interface CursorClientToolTraceView {
   entries: CursorClientToolTraceEntry[];
 }
 
-export interface CursorClientToolTraceEvaluateInput {
+interface CursorClientToolTraceEvaluateInput {
   targetTool?: string;
   ingress?: CursorClientToolTraceIngress;
   wireTools?: readonly CursorWireToolMeta[];
@@ -198,7 +198,7 @@ export function matchesObservedToolString(
   return semantic === targetSemantic.replace(/\./g, "__");
 }
 
-export function classifyDeclaredStage(
+function classifyDeclaredStage(
   ingress: CursorClientToolTraceIngress | undefined,
   targetTool?: string,
 ): CursorClientToolDeclaredStage {
@@ -213,7 +213,7 @@ export function classifyDeclaredStage(
   return tools.some(isFreeformExecMeta) ? "exec_only" : "absent";
 }
 
-export function classifyWireStage(
+function classifyWireStage(
   wireTools: readonly CursorWireToolMeta[] | undefined,
   targetTool?: string,
   ingress?: CursorClientToolTraceIngress,

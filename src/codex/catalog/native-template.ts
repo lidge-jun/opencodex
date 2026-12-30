@@ -6,7 +6,7 @@ import { hasOcxRoutedAuthorship } from "./ownership";
 import type { RawCatalog, RawEntry } from "./parsing";
 
 /** Internal source evidence, outside the emitted model collection. */
-export const NATIVE_INHERITANCE_TEMPLATE_FIELD = "opencodex_native_inheritance_template";
+const NATIVE_INHERITANCE_TEMPLATE_FIELD = "opencodex_native_inheritance_template";
 
 function isSupportedNativeTemplate(row: RawEntry): boolean {
   return typeof row.slug === "string"

@@ -1,17 +1,16 @@
 import { isQualifiedToolChoiceName, namespacedToolName, toolChoiceAliases, type OcxRequestOptions, type OcxTool } from "../../types";
 
 export const OCX_RESPONSES_TOOL_PROVIDER = "opencodex-responses";
-export const CODEX_EXEC_COMMAND_TOOL = "exec_command";
+const CODEX_EXEC_COMMAND_TOOL = "exec_command";
 export const CODEX_SHELL_COMMAND_TOOL = "shell_command";
 /** Codex Desktop unified-exec client tool. Companion of `wait`; not an `exec_command` schema alias. */
 export const CODEX_UNIFIED_EXEC_TOOL = "exec";
-export const CODEX_WAIT_TOOL = "wait";
+const CODEX_WAIT_TOOL = "wait";
 export const CODEX_APPLY_PATCH_TOOL = "apply_patch";
 export const CODEX_TOOL_SEARCH_TOOL = "tool_search";
 export const CURSOR_EDIT_FILE_TOOL = "edit_file";
 export const CURSOR_MULTI_EDIT_TOOL = "multi_edit";
-export const CURSOR_STRUCTURED_EDIT_TOOLS = [CURSOR_EDIT_FILE_TOOL, CURSOR_MULTI_EDIT_TOOL] as const;
-export const CURSOR_EXEC_COMMAND_TOOL = CODEX_EXEC_COMMAND_TOOL;
+const CURSOR_STRUCTURED_EDIT_TOOLS = [CURSOR_EDIT_FILE_TOOL, CURSOR_MULTI_EDIT_TOOL] as const;
 export const CODEX_SHELL_BRIDGE_TOOL_NAMES = [CODEX_EXEC_COMMAND_TOOL, CODEX_SHELL_COMMAND_TOOL] as const;
 
 export function isCodexShellBridgeToolName(name: string): boolean {
@@ -159,7 +158,7 @@ const CURSOR_PROXY_OWNED_BARE_TOOL_NAMES = new Set([
   CODEX_TOOL_SEARCH_TOOL,
 ]);
 
-export const CLAUDE_CLIENT_BARE_TOOL_NAMES = new Set([
+const CLAUDE_CLIENT_BARE_TOOL_NAMES = new Set([
   "Bash",
   "Read",
   "Write",
@@ -186,7 +185,7 @@ export function isClaudeClientBareToolName(name: string): boolean {
 }
 
 /** Avoid collisions with Cursor's private bare-tool namespace. */
-export function isCursorBareClientToolWireAliased(
+function isCursorBareClientToolWireAliased(
   tool: Pick<OcxTool, "namespace" | "name">,
   catalog?: readonly Pick<OcxTool, "namespace" | "name">[],
 ): boolean {
@@ -220,18 +219,6 @@ const CURSOR_MCP_DISPLAY_PREFIX = `mcp_${OCX_RESPONSES_TOOL_PROVIDER}_`;
 
 export function normalizeCursorWireName(name: string): string {
   return name.startsWith(CURSOR_MCP_DISPLAY_PREFIX) ? name.slice(CURSOR_MCP_DISPLAY_PREFIX.length) : name;
-}
-
-// #2305: some models emit a TEXTUAL pseudo tool call ("[TOOL_CALL]name[ARGS]{...}") instead of a real
-// frame, using Cursor's display alias as the name.
-const CURSOR_TEXT_TOOL_MARKER = new RegExp(
-  String.raw`\[TOOL_CALL\](${CURSOR_MCP_DISPLAY_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\[\]]+)\[ARGS\]`,
-  "g",
-);
-
-export function normalizeCursorTextToolMarkers(text: string): string {
-  if (!text.includes(CURSOR_MCP_DISPLAY_PREFIX)) return text;
-  return text.replace(CURSOR_TEXT_TOOL_MARKER, (_match, name: string) => `[TOOL_CALL]${normalizeCursorWireName(name)}[ARGS]`);
 }
 
 export function responsesToolNameFromCursorWire(name: string, cursorToolNameMap?: ReadonlyMap<string, string>): string {

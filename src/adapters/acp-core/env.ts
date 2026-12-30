@@ -76,7 +76,7 @@ export const defaultAcpCaProbe: AcpCaProbe = {
   },
 };
 
-export function isScrubbedAcpEnvKey(
+function isScrubbedAcpEnvKey(
   key: string,
   allowedKeys: ReadonlySet<string> = new Set(),
   extraDeniedPatterns: readonly RegExp[] = [],
@@ -88,7 +88,7 @@ export function isScrubbedAcpEnvKey(
   return DEFAULT_SCRUBBED_CREDENTIAL_PATTERNS.some(pattern => pattern.test(key));
 }
 
-export interface ScopedAcpEnvOptions {
+interface ScopedAcpEnvOptions {
   workspace: Pick<AcpTurnWorkspace, "tmp">;
   hostEnv?: NodeJS.ProcessEnv;
   /** Keys allowed to pass through from `hostEnv` or `extraEnv` despite default scrubbing. */
@@ -168,7 +168,7 @@ function mergeNoProxy(existing: string | undefined, extra: readonly string[], in
   return out.length ? out.join(",") : undefined;
 }
 
-export interface AcpNetworkEgressOptions {
+interface AcpNetworkEgressOptions {
   providerName: string;
   targetUrl: string;
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;

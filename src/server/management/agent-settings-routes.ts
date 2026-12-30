@@ -191,7 +191,7 @@ async function injectionModelOptions(config: OcxConfig, models: readonly Catalog
   return [...nativeModels, ...routedModels];
 }
 
-export async function injectionModelView(config: OcxConfig, routed: readonly CatalogModel[] | null) {
+async function injectionModelView(config: OcxConfig, routed: readonly CatalogModel[] | null) {
   const { CODEX_REASONING_LEVELS } = await import("../../reasoning-effort");
   const available = await injectionModelOptions(config, routed ?? []);
   const picked = config.injectionModel;

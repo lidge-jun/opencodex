@@ -14,13 +14,13 @@ export interface AcpConfigOption {
   values: AcpSelectValue[];
 }
 
-export type AcpSelectorCategory = "model" | "thought_level" | "reasoning_effort";
+type AcpSelectorCategory = "model" | "thought_level" | "reasoning_effort";
 
-export type AcpSelectorLookup =
+type AcpSelectorLookup =
   | { ok: true; selector: AcpConfigOption }
   | { ok: false; reason: "missing" | "ambiguous" };
 
-export type AcpValueMatch =
+type AcpValueMatch =
   | { ok: true; value: AcpSelectValue }
   | { ok: false; reason: "none" | "ambiguous" };
 

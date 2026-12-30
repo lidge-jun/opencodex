@@ -75,10 +75,10 @@ import { computeVersionSkew, type VersionSkew } from "./version-skew";
 import { desktopBundleCli, withDesktopSkewRemedy, type DesktopBundleCli } from "./desktop-runtime-skew";
 
 /** Wire version of the resolve document. Bump only on an incompatible shape change. */
-export const RESOLVE_SCHEMA = "ocx-resolve/1";
+const RESOLVE_SCHEMA = "ocx-resolve/1";
 
 /** The port every preferred-port selection in the CLI falls back to. */
-export const RESOLVE_DEFAULT_PORT = 10100;
+const RESOLVE_DEFAULT_PORT = 10100;
 
 interface ResolveLivenessJson {
   /**
@@ -263,7 +263,7 @@ function livenessJson(live: LiveProxy | null): ResolveLivenessJson {
 }
 
 /** Pure shaper: one live verdict plus configuration becomes the wire document. */
-export function buildResolveJson(
+function buildResolveJson(
   config: { port?: number },
   live: LiveProxy | null,
   configHome: string,

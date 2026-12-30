@@ -9,7 +9,7 @@ import type { AcpTurnWorkspace } from "./process";
 import type { AcpLiveChildHandle, AcpResumeOwner } from "./session";
 import { canonicalHistoryPrefixHash } from "./session-keys";
 
-export interface AcpSessionIdentity {
+interface AcpSessionIdentity {
   model: string;
   systemKey: string;
   toolsKey: string;
@@ -64,7 +64,7 @@ export type AcpParkedResumption =
   /** The parked turn belongs to another account and stays parked. */
   | { kind: "account_mismatch"; account: string };
 
-export interface AcpParkedStoreOptions {
+interface AcpParkedStoreOptions {
   maxTurns: number;
   /** How long a cancelled turn keeps its idle child. */
   idleTtlMs: number;

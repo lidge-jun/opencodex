@@ -80,7 +80,7 @@ export async function handleOllamaShow(config: OcxConfig, req: Request, admissio
   return Response.json({ details: {}, model_info: {}, capabilities: ["completion"] });
 }
 
-export type OllamaLogIds = NativeLogIds;
+type OllamaLogIds = NativeLogIds;
 
 function failBeforeInner(ids: OllamaLogIds, logCtx: RequestLogContext, status: number, message: string): Response {
   addFinalRequestLog(ids.requestId, ids.start, logCtx, status, { closeReason: "non_stream" });

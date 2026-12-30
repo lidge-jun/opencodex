@@ -22,7 +22,6 @@ import {
 import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, pinAccountProxy, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type ApiResult }
   from "./account-api";
 
-export { classifyAccount } from "./account-api";
 export type { AccountDeps } from "./account-api";
 
 const MAIN_ALIAS = "main";

@@ -4,7 +4,7 @@ import type { AdapterEvent, OcxUsage } from "../../types";
 import { buildStepCliArgs } from "./profiles";
 
 /** How long a conversation's process survives without traffic. */
-export const STEP_CLI_IDLE_TIMEOUT_MS = 10 * 60_000;
+const STEP_CLI_IDLE_TIMEOUT_MS = 10 * 60_000;
 import {
   resolveStepCliBinaryPath,
   stepCliProcessEnvironment,
@@ -22,7 +22,7 @@ import {
 /** Process- and turn-lifetime state that outlives a request. */
 
 /** Per-request turn state, keyed by the process that owns it. */
-export interface StepTurnRuntime {
+interface StepTurnRuntime {
   ref: StepConversationRef;
   pool: StepConversationHost;
   emit: (event: AdapterEvent) => void;
@@ -32,12 +32,12 @@ export interface StepTurnRuntime {
   queryId?: string;
 }
 
-export const turnRuntimes = new WeakMap<StepConversationSession, StepTurnRuntime>();
+const turnRuntimes = new WeakMap<StepConversationSession, StepTurnRuntime>();
 
-export const lastAssistantUsage = new WeakMap<StepConversationSession, OcxUsage>();
+const lastAssistantUsage = new WeakMap<StepConversationSession, OcxUsage>();
 
 /** Query currently owned by each session, so an abandoned turn can interrupt exactly that one. */
-export const lastQueryId = new WeakMap<StepConversationSession, string>();
+const lastQueryId = new WeakMap<StepConversationSession, string>();
 
 /** Attach a turn to the session that owns it, replacing any turn left behind. */
 export function beginTurn(session: StepConversationSession, turn: StepTurnRuntime): void {
@@ -83,7 +83,7 @@ export function forgetQuery(session: StepConversationSession): void {
 }
 
 /** One pool per OpenCodex home, so two homes in one process never share a StepCode session. */
-export const pools = new Map<string, StepSessionPool>();
+const pools = new Map<string, StepSessionPool>();
 
 const STEP_CLI_SHUTDOWN_KEY = "step-cli-sessions";
 /** Close every owned process during proxy shutdown or an explicit registry clear. */

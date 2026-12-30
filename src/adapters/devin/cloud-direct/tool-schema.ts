@@ -1,11 +1,11 @@
 /** Tool-schema compatibility for Gemini models behind GetChatMessage. */
 import { flattenClaudeRootToolParameters } from '../../openai-chat/tool-schema.js';
 
-export function isDevinGeminiModelUid(modelUid: string): boolean {
+function isDevinGeminiModelUid(modelUid: string): boolean {
   return /^gemini-/i.test(modelUid) || /^MODEL_GOOGLE_GEMINI_/i.test(modelUid);
 }
 
-export function isDevinClaudeModelUid(modelUid: string): boolean {
+function isDevinClaudeModelUid(modelUid: string): boolean {
   return /^claude-/i.test(modelUid) || /^MODEL_CLAUDE_/i.test(modelUid);
 }
 

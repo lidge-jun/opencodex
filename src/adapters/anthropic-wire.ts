@@ -320,8 +320,6 @@ export function normalizeTtlOrdering(body: Record<string, unknown>): void {
   }
 }
 
-export { isLikelyRealAnthropicThinkingSignature };
-
 /**
  * Bridge error fidelity (web-search/images loops): extract a display-safe summary from an Anthropic
  * JSON error envelope so `Provider error <status>` carries the upstream reason.

@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { OcxConfig } from "../../types";
 
-export const API_KEY_ROTATION_TTL_MS = 10 * 60_000;
+const API_KEY_ROTATION_TTL_MS = 10 * 60_000;
 
-export type ApiKeyRotationStart = {
+type ApiKeyRotationStart = {
   id: string;
   name: string;
   key: string;

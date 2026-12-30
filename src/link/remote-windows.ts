@@ -284,7 +284,7 @@ Get-ChildItem -LiteralPath $dir -Filter '.ocx-child.purge.*.old' -Force -EA 0|%{
 `);
 }
 
-export interface WindowsGatedCommand {
+interface WindowsGatedCommand {
   versionParts: readonly [string, string, string];
   lacksMarker: "child-ocx-lacks-expect-link" | "child-ocx-lacks-orchestrated-update" | "child-ocx-lacks-overwrite";
   acceptEphemeral: boolean;

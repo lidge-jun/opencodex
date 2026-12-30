@@ -8,7 +8,7 @@ import type { OcxConfig } from "../types";
 import { dashboardProxyOrigin, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
 import { mintSession, type GuiSessionRecord, type GuiSessionState } from "./gui-session";
 
-export const REMEMBERED_GUI_TTL_MS = 30 * 86400_000;
+const REMEMBERED_GUI_TTL_MS = 30 * 86400_000;
 const RECORD_LIMIT = 128;
 const STORE_LIMIT = 128 * 1024;
 type State = GuiSessionState & { token: string };

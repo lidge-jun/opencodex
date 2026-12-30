@@ -24,7 +24,7 @@ import type { CursorRunRequest } from "./types";
 
 export {
   CURSOR_ECHO_RETRY_PROVENANCE_NOTE, CURSOR_EXTERNAL_ROOT_BLOB_LIMIT, CURSOR_EXTERNAL_ROOT_BYTE_LIMIT,
-  CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT, CURSOR_MISSING_TOOL_RESULT, activePromptText, contentText,
+  CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT, activePromptText, contentText,
   cursorToolResultPart, toolCallsByCallId,
 } from "./protobuf-tool-replay";
 export { conversationTurns } from "./protobuf-turns";

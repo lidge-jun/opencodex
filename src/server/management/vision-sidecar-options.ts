@@ -14,7 +14,7 @@ import { sidecarOptionsAuth } from "./web-search-sidecar-options";
 // Backends whose executor could actually run (#2188 roadmap 170): openai forward, anthropic OAuth,
 // xai OAuth, Antigravity OAuth — resolved by the VISION_BACKENDS descriptor table so this module and
 // the options path cannot drift on what "active" means.
-export function enabledVisionBackends(
+function enabledVisionBackends(
   config: OcxConfig,
   anthropicSidecar: AnthropicVisionProvider | undefined,
 ): VisionSidecarBackend[] {
@@ -48,7 +48,7 @@ export async function visionCandidateRows(config: OcxConfig): Promise<VisionCand
   }));
 }
 
-export function visionModelOptionsFrom(
+function visionModelOptionsFrom(
   config: OcxConfig,
   candidates: readonly VisionCandidateModel[],
   anthropicSidecar: AnthropicVisionProvider | undefined,

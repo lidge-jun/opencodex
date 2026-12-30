@@ -14,15 +14,15 @@ export type MemorySampleBase = {
   arrayBuffers: number;
 };
 
-export type MemorySample = MemorySampleBase & {
+type MemorySample = MemorySampleBase & {
   /** Largest observed memory counter used for thresholding. */
   observedBytes: number;
   observedMetric: MemoryMetric;
 };
 
-export type MemoryMetric = "rss" | "external" | "arrayBuffers";
+type MemoryMetric = "rss" | "external" | "arrayBuffers";
 
-export type MemoryWatchdogState = {
+type MemoryWatchdogState = {
   samples: MemorySample[];
   warnThresholdBytes: number;
   lastWarnAt: number | null;
@@ -32,7 +32,7 @@ export type MemoryWatchdogState = {
   gcRuns: number;
 };
 
-export type JscHeapReserveStats = {
+type JscHeapReserveStats = {
   heapSize: number;
   heapCapacity: number;
 };

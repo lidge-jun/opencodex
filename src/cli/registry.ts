@@ -486,7 +486,3 @@ export function findCommand(name: string): CliCommandEntry | undefined {
   return CLI_COMMANDS.find(entry => entry.name === name)
     ?? CLI_COMMANDS.find(entry => entry.aliases?.includes(name));
 }
-
-export function commandNames(): string[] {
-  return CLI_COMMANDS.map(entry => entry.name);
-}
