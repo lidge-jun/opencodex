@@ -180,7 +180,7 @@ On viewports wider than `760px`, collapsing the sidebar (via the top strip toggl
 
 ## Dashboard layout
 
-The sidebar has eight daily rows in order: **Home**, **Route**, **Providers**, **Models**, **Accounts & limits**, **Subagents**, **Usage & Logs**, and **Remote Link**. A second **Fine-tuning** tier contains **Proxy details**, **Advisor**, and **All settings**. **Home** includes Startup (`#startup`). **Route** opens client integrations and includes the setup checklist plus Claude as a tab. **Providers** opens provider configuration, while **Models** manages the model catalog. **Accounts & limits** shows the Codex account pool, then the accounts and limits of every other provider that reports them. **Subagents** opens Subagents. **Usage & Logs** groups Usage, Logs, Sessions, and Storage. **Remote Link** groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available). Preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code, and the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`.
+The sidebar has eight daily rows in order: **Home**, **Route**, **Providers**, **Models**, **Accounts & limits**, **Subagents**, **Usage & Logs**, and **Remote Link**. A second **Fine-tuning** tier contains **Proxy details**, **Advisor**, and **All settings**. **Home** includes Startup (`#startup`). **Route** opens client integrations and includes the setup checklist plus Claude as a tab. **Providers** opens provider configuration, while **Models** manages the model catalog. **Accounts & limits** shows the Codex account pool, then the limits of every other provider that reports them, with one row per account when a provider has several. **Subagents** opens Subagents. **Usage & Logs** groups Usage, Logs, Sessions, and Storage. **Remote Link** groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available). Preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code, and the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`.
 
 Responses first-output timing includes streamed function arguments and custom-tool input, as well
 as text and reasoning. A tool-only turn can therefore have a first-output time even without prose.
@@ -477,9 +477,9 @@ The language picker includes **Português** (Brazilian Portuguese, `pt-BR`). Por
 
 Dashboard sections have direct links: `#dashboard` opens Overview, and `#dashboard/providers` and
 `#dashboard/models` open the other two. Reload, bookmark, and Back all keep the section you were
-on. **Providers** names the provider and tab you are viewing, for example
+on. Opening a tab in **Providers** puts the provider and tab in the address, for example
 `#providers?provider=anthropic&tab=accounts`. The tabs are `overview`, `models`, `usage`, `accounts` and
-`settings`. **Logs** works the same way with `#logs`, `#logs/debug` and the Modern indexed history tab at `#logs/history`. An older `#providers/workspace`
+`settings`. A link without a tab, such as `#providers?provider=anthropic`, opens Settings. **Logs** works the same way with `#logs`, `#logs/debug` and the Modern indexed history tab at `#logs/history`. An older `#providers/workspace`
 bookmark now lands on `#providers`.
 
 Cost values in **Logs** and **Usage** are API list-price equivalents calculated from reported tokens.
@@ -727,7 +727,7 @@ visible fields, incomplete-coverage meaning, and routing boundary.
 
 ## Accounts & limits · Multi-auth
 
-- **Other provider limits** lists each account of a provider with several signed-in accounts, such as Claude, with its own limits, reset times and status. An account shows its alias, or its masked email when it has none. **Open account management** opens that provider's **Accounts** tab.
+- **Other provider limits** lists each account of a provider with several signed-in accounts, such as Claude, with its own limits, reset times and status. An account shows its alias, or its masked email when it has none. If neither is known, it shows a short account ID. When the last quota check failed, the account shows **No reading** and the reason. **Open account management** opens that provider's **Accounts** tab.
 - Open **Show more actions** on an account to enable **Use remaining included quota**. The account stays eligible past its switch threshold. Paid credit settings stay unchanged. On the built-in Codex Desktop sign-in slot this also bypasses the main quota lock, even after you switch logins.
 - In **Advanced settings**, **Preserve signed-in quota** prefers other accounts for new sessions. Fallback and exact-account requests can still use signed-in quota. Existing sessions keep their bindings by default.
 - Confirm **Release existing bindings** separately to release session bindings and any matching pin for the next request. The preview can change. The server uses the live Desktop account, linked accounts and pin when you submit. Turning off the preference won’t restore them.

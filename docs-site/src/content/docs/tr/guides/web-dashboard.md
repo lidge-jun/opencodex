@@ -329,6 +329,7 @@ bölümüne bakın.
 
 ## Hesaplar ve limitler · Çoklu kimlik doğrulama
 
+- **Diğer sağlayıcı limitleri**, Claude gibi birden fazla hesabı olan sağlayıcılarda her hesabın limitlerini, sıfırlanma zamanını ve durumunu gösterir. Hesap takma adıyla, takma adı yoksa maskelenmiş e-postasıyla görünür. **Hesap yönetimini aç**, o sağlayıcının **Hesaplar** sekmesini açar.
 - Hesabın **Daha fazla işlem göster** menüsünden **Kalan dahil kotayı kullan** seçeneğini açarak geçiş eşiğinden sonra da hesabı kullanabilirsiniz. Ücretli kredi ayarları değişmez. Codex Desktop’ın yerleşik oturum açma yuvasında ana kota kilidi de atlanır. Hesap değiştirseniz bile ayar geçerlidir.
 - **Gelişmiş ayarlar** altında **Oturum açılan hesabın kotasını koru** yeni oturumlarda diğer hesaplara öncelik verir. Yedek istekler ve belirli bir hesaba yönlendirilen istekler yine bu kotayı kullanabilir. Mevcut oturum bağları korunur.
 - Sonraki istek için bağları ve eşleşen sabitlemeyi kaldırmak üzere **Mevcut bağlantıları kaldır** işlemini ayrıca onaylayın. Önizleme değişebilir. Gönderim anındaki masaüstü hesabı, bağlı hesaplar ve sabitleme esas alınır. Ayarı kapatmak bunları geri getirmez.

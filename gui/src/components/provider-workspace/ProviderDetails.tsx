@@ -254,11 +254,9 @@ export default function ProviderDetails({
   ], [authSurface, t]);
 
   const switchTab = useCallback((next: Tab) => {
-    if (settingsDirty && tab === "settings" && next !== "settings") {
-      setPendingLeave({ next, targetKey: settingsTargetKey });
-      return;
-    }
-    setTab(next);
+    setPendingLeave(null);
+    if (settingsDirty && tab === "settings" && next !== "settings") setPendingLeave({ next, targetKey: settingsTargetKey });
+    else setTab(next);
   }, [tab, settingsDirty, settingsTargetKey]);
 
   if (scopedAccountsFocusToken !== seenAccountsFocusToken && !(scopedAccountsFocusToken && !authSurface)) {

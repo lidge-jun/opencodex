@@ -40,7 +40,7 @@
   "gui/src/components/provider-workspace/ProviderAuthPanel.tsx::ProviderAuthPanel": {"lines":738,"branches":152},
   "gui/src/components/provider-workspace/ProviderAuthPanel.tsx::ProviderAuthPanel/iife/anonymous": {"lines":132,"branches":79},
   "gui/src/components/provider-workspace/ProviderCapacityQuota.tsx::ProviderCapacityQuota": {"lines":104,"branches":45},
-  "gui/src/components/provider-workspace/ProviderDetails.tsx::ProviderDetails": {"lines":395,"branches":82},
+  "gui/src/components/provider-workspace/ProviderDetails.tsx::ProviderDetails": {"lines":393,"branches":82},
   "gui/src/components/provider-workspace/ProviderModels.tsx::ProviderModelInventory": {"lines":237,"branches":93},
   "gui/src/components/provider-workspace/ProviderOverview.tsx::ProviderOverview": {"lines":410,"branches":164},
   "gui/src/components/provider-workspace/ProviderOverviewDashboard.tsx::ProviderOverviewDashboard": {"lines":217,"branches":17},

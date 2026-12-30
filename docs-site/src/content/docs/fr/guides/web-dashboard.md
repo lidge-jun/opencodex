@@ -278,6 +278,7 @@ pour les champs affichés, la signification d'une couverture incomplète et la l
 
 ## Comptes et limites · Multi-authentification
 
+- **Autres limites de fournisseurs** affiche les limites, l’heure de réinitialisation et l’état de chaque compte d’un fournisseur qui en a plusieurs, comme Claude. Chaque compte est désigné par son alias ou, à défaut, par son adresse e-mail masquée. **Ouvrir la gestion des comptes** ouvre l’onglet **Comptes** de ce fournisseur.
 - Dans **Afficher plus d’actions**, activez **Utiliser le quota inclus restant** pour continuer à utiliser le compte au-delà du seuil de bascule. Les crédits payants gardent leurs réglages. Sur l’emplacement de connexion intégré de Codex Desktop, ce choix contourne aussi le verrou de quota principal, même après un changement de compte.
 - Dans **Paramètres avancés**, **Préserver le quota du compte connecté** privilégie les autres comptes pour les nouvelles sessions. Les requêtes de secours ou ciblant un compte précis peuvent encore consommer ce quota. Les sessions existantes gardent leurs associations.
 - Confirmez séparément **Libérer les liaisons existantes** pour libérer les associations et tout épinglage correspondant avant la prochaine requête. L’aperçu peut changer. Le serveur utilise le compte de bureau, les comptes liés et l’épinglage en vigueur à l’envoi. Désactiver le réglage ne les restaure pas.
