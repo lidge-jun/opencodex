@@ -477,7 +477,7 @@ OpenCodex puede gastar una suscripción de Claude a través del propio arnés de
 
 ### Varias cuentas de Claude
 
-Cada cuenta adicional es un perfil con su propio directorio de Claude Code en `~/.opencodex/claude-cli-profiles/`. El inicio de sesión existente es el perfil `default`, que OpenCodex nunca modifica. Los perfiles se gestionan con la [API de gestión](/es/reference/management-api/#cuentas-de-claude-code) en el equipo que ejecuta OpenCodex. Todavía no hay una página del panel ni un comando `ocx` para ellos.
+Cada cuenta adicional es un perfil con su propio directorio de Claude Code en `~/.opencodex/claude-cli-profiles/`. El inicio de sesión existente es el perfil `default`, que OpenCodex nunca modifica. Los perfiles se gestionan con `ocx account claude-cli` (`add`, `use`, `label`, `remove`, `refresh-quota` y `settings`) o con la [API de gestión](/es/reference/management-api/#cuentas-de-claude-code) en el equipo que ejecuta OpenCodex. Todavía no hay una página del panel para ellos. Los pasos siguientes usan la API.
 
 1. Envía `{"action":"add"}` a `POST /api/claude-cli/accounts`. Puedes añadir `label` o `name`. Si no lo haces, el perfil se llama `account-2`, `account-3`, etc.
 2. Ejecuta el `loginCommand` de la respuesta e inicia sesión. En Windows está escrito para PowerShell y en los demás sistemas para un shell POSIX.

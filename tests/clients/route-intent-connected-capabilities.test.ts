@@ -101,7 +101,6 @@ test("malformed served capability values are dropped rather than passed through"
   };
   const piModel = pi.providers.opencodex!.models.find(entry => entry.id === "gemini/bad-values")!;
   expect(piModel.input).toEqual(["image"]);
-  // The retained ladder is the row's own statement that reasoning is accepted.
   expect(piModel.reasoning).toBe(true);
   expect(piModel.thinkingLevelMap).toMatchObject({ low: "low", high: "high", medium: null });
   expect(piModel.contextWindow).toBeUndefined();
@@ -183,7 +182,6 @@ test("an unlisted combo that is not an expanded selector still rejects the roste
     { id: "combo/fixture", owned_by: "openai", is_combo: true },
     { id: "combo/other", owned_by: "openai", is_combo: true },
   ], [], [{ publicId: "combo/fixture", comboId: "fixture" }])).rejects.toThrow("no verified route identity");
-  // A suffix outside the selector grammar is not an expansion either.
   await expect(served([{ id: "combo/fixture--turbo", owned_by: "openai", is_combo: true }], [],
     [{ publicId: "combo/fixture", comboId: "fixture" }])).rejects.toThrow("no verified route identity");
 });

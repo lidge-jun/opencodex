@@ -92,7 +92,6 @@ describe("spend ledger file journal", () => {
 
   test("a genuinely absent entry still reads as empty", () => {
     ownedHome("ocx-spend-journal-absent-");
-    // The ENOENT control for the case above: absent is still absent, and only absent is.
     expect(createOwnedFileSpendJournal(mintSpendLedgerStorage(SPEND_LEDGER_JOURNAL_FILENAME)).read()).toEqual([]);
   });
 
@@ -120,7 +119,6 @@ describe("spend ledger file journal", () => {
       setSpendJournalFaultForTests(undefined);
     }
 
-    // Refused, not reset: no truncation, no new entries, and the salt is still mintable.
     expect(readFileSync(journalPath, "utf8")).toBe(original);
     expect(readdirSync(dir).sort()).toEqual(before);
     expect(loadOrCreateSpendLedgerSalt(mintSpendLedgerStorage(SPEND_LEDGER_SALT_FILENAME))).toMatch(/^[0-9a-f]{32,}$/);
@@ -185,13 +183,6 @@ describe("spend ledger file journal", () => {
     if (posixModes) expect(modeOf(path)).toBe(0o600);
   });
 
-  /**
-   * Compaction failure paths, driven through the journal's own fault seam.
-   *
-   * The temp name carries random bytes, so a failure that leaves it behind is not one stale file
-   * but one per attempt. Each case below drives the same compaction repeatedly and asserts the
-   * directory holds no compaction residue and the original journal is untouched.
-   */
   for (const step of ["validate", "harden", "rename"] as const) {
     test(`a compaction that fails at ${step} leaves no temp behind`, () => {
       const dir = ownedHome(`ocx-spend-compact-${step}-`);

@@ -1,10 +1,3 @@
-/**
- * GET and POST /api/link/{id}/routes: list, add, remove and reorder a Home-initiated link's routes
- * (structure/remote-link.md, "Routes"). The pin never changes here: alias, hostKeyFingerprint and the
- * link known_hosts file are only read. A new route is stored only after it proved the pinned key
- * over itself, against a private snapshot of the one pinned line. Responses carry fixed codes and a
- * class word, never ssh output.
- */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,7 +116,6 @@ export async function handleLinkRouteEdit(ctx: ManagementContext, state: LinkRou
 }
 
 async function applyEdit(ctx: ManagementContext, state: LinkRouteState, record: LinkRecord, current: string[], next: string[], added: string | null): Promise<Response> {
-  // Checked before the probe, and again under the config mutation lock at the commit, which claimLinkRetirement also holds.
   if (retirementPending(record.id)) return retirementRefusal();
   const hostsPath = knownHostsFile(ctx);
   let pinned: string | null = null;
@@ -170,7 +162,6 @@ function readTrustFile(path: string): string {
   try { return readFileSync(path, "utf8"); } catch { return ""; }
 }
 
-/** Probe the route against a private copy of the one pinned line; null when it proved the key. */
 async function proveRoute(ctx: ManagementContext, record: LinkRecord, route: string, pinned: string): Promise<Response | null> {
   const dir = mkdtempSync(join(tmpdir(), "ocx-link-route-"));
   try {

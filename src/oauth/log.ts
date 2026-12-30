@@ -2,7 +2,6 @@
 import { maskAccountId } from "../lib/privacy";
 import { redactSecretString } from "../lib/redact";
 
-/** Normalize camelCase / snake_case / kebab-case field names before secret checks. */
 function normalizeFieldKey(key: string): string {
   return key
     .replace(/([a-z0-9])([A-Z])/g, "$1_$2")

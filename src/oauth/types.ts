@@ -25,28 +25,13 @@ export interface KiroOAuthMetadata {
   authType?: KiroCredentialAuthType;
 }
 
-/**
- * Account-scoped Muse Code data that is NOT the request bearer.
- *
- * The Model API is authenticated by the `LLM|` key in `access`; this token authenticates
- * the Meta ACCOUNT and exists only to mint that key and to read subscription usage
- * (devlog/_fin/260912_muse_device_oauth/002 A). Keeping it out of `access` is what lets
- * every request path stay unchanged.
- *
- * It must never be added to `OAuthAccountSummary` (src/oauth/index.ts:1803) or to
- * `OAuthAccessSnapshot` (src/oauth/index.ts:85-100). Both are hand-built allowlists, and
- * that construction — not a redactor — is what keeps a secret out of a response.
- */
+/** Account-scoped Muse Code data that is NOT the request bearer. */
 export interface MuseOAuthMetadata {
   /** Meta account access token from the device grant. Never sent to api.meta.ai/v1. */
   oauthAccessToken: string;
-  /**
-   * The stable Meta account id. Kept HERE rather than in `accountId` on purpose (wp2
-   * audit fold W2): the store keys a slot on `accountId ?? email`, and this provider
-   * import path has always supplied email only. Promoting `user_id` to `accountId` would
-   * make a device login fail to match the row an imported login already created, giving
-   * one human two accounts.
-   */
+  // The stable Meta account id. Kept HERE rather than in `accountId` on purpose (wp2 audit fold W2):
+  // the store keys a slot on `accountId ?? email`, and this provider import path has always supplied
+  // email only.
   userId?: string;
   /** Epoch ms of the mint that produced the stored key. */
   mintedAt?: number;
@@ -111,7 +96,6 @@ export type OAuthCredentials = {
   muse?: MuseOAuthMetadata;
 };
 
-/** One logged-in account inside a provider's account set (multiauth). */
 export interface ProviderAccount {
   /** Stable short id, generated once at append time; never re-derived after rotation. */
   id: string;
@@ -134,6 +118,8 @@ export interface ProviderAccount {
   /** What convicted an automatic pause; a sibling of `pauseDetails`, never present without it. */
   pauseEvidence?: import("../types/account-auto-pause").AccountPauseEvidence;
   pauseRevision?: string;
+  /** Older versions must not send the refresh token with this digest (used-token-pause.ts). */
+  usedTokenPause?: { token: string; at: number };
   /** Anthropic-only usage-switch override; absent inherits its pool default, zero disables it. */
   autoSwitchThresholdOverride?: number;
   /**
@@ -141,12 +127,6 @@ export interface ProviderAccount {
    * pool that was never ordered stores nothing and routes exactly as before.
    */
   priority?: number;
-  /**
-   * Why the account needs reauthentication. `verify_account` means the grant is
-   * alive but the provider blocks the account until the human verifies it
-   * (Antigravity 403 PERMISSION_DENIED) — a plain re-login without that
-   * verification will not help. Absent means an ordinary credential failure.
-   */
   needsReauthReason?: "verify_account";
   /**
    * Why a `verify_account` hold was placed, when it is narrower than "verify". `tos_violation`:
@@ -162,14 +142,11 @@ export interface ProviderAccountSet {
   activeAccountId: string;
   /** Opaque selection generation; absent in legacy stores, independent of token refresh. */
   selectionRevision?: string;
-  /** The current revision was created by an account priority policy write. */
   priorityRevision?: string;
-  /** The current revision carries an operator's manual account choice not yet consumed. */
   manualSelectionRevision?: string;
   accounts: ProviderAccount[];
 }
 
-/** Non-secret snapshot used to condition a selection on the choice that started a request. */
 export interface OAuthAccountSelection {
   accountId: string;
   revision?: string;

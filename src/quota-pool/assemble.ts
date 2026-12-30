@@ -62,7 +62,7 @@ const VERSION = packageVersion("0.0.0");
 const SHORT_BURST_MAX_SECONDS = 6 * 3600;
 const SHORT_DAILY_MAX_SECONDS = 36 * 3600;
 
-export interface QuotaPoolDeps {
+interface QuotaPoolDeps {
   now?: () => number;
   /** Test seam for the Claude CLI admission file. */
   claudeUsageStatePath?: string;
@@ -70,7 +70,7 @@ export interface QuotaPoolDeps {
   codexSnapshot?: typeof listCodexAuthAccountsSnapshot;
 }
 
-export type QuotaPoolResult = { ok: true; pool: QuotaPool } | { ok: false; error: "quota_pool_identity_unavailable" };
+type QuotaPoolResult = { ok: true; pool: QuotaPool } | { ok: false; error: "quota_pool_identity_unavailable" };
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 

@@ -22,7 +22,6 @@ export interface CapabilitySource {
   readonly name: string;
   readonly url: string;
   readonly license: string;
-  /** Whether the terms let a response carry the raw scores. */
   readonly redistributable: boolean;
 }
 
@@ -42,10 +41,6 @@ export const ARTIFICIAL_ANALYSIS_URL = "https://artificialanalysis.ai/api/v2/lan
 
 const INTELLIGENCE_INDEX = "artificial_analysis_intelligence_index";
 
-/**
- * Pages read per refresh. The list is paginated (200 rows a page in the published example, two
- * pages); ten pages bound one daily refresh to a tenth of the free tier's 100 requests a day.
- */
 export const MAX_TABLE_PAGES = 10;
 
 const FETCH_TIMEOUT_MS = 30_000;
@@ -90,7 +85,6 @@ export function capabilityTableFromArtificialAnalysis(body: unknown): Capability
   return { source: ARTIFICIAL_ANALYSIS_SOURCE, publishedAt: null, domains };
 }
 
-/** The body's bytes, refused once they pass maxBytes, whatever the transport declared. */
 export async function readBoundedBytes(response: Response, maxBytes: number): Promise<ArrayBuffer> {
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -140,7 +134,6 @@ export async function fetchArtificialAnalysisTable(apiKey: string, fetchImpl: ty
   throw new Error(`Artificial Analysis listed more than ${MAX_TABLE_PAGES} pages`);
 }
 
-/** One fetch per period key; a failed fetch is forgotten so the next request retries. */
 function periodCache() {
   let slot: { key: string; table: Promise<CapabilityTable> } | null = null;
   return (key: string, fetchTable: () => Promise<CapabilityTable>): Promise<CapabilityTable> => {
@@ -154,10 +147,6 @@ function periodCache() {
 
 const artificialAnalysisCache = periodCache();
 
-/**
- * Artificial Analysis when the user's key resolves, read once per UTC day to stay inside the
- * free tier's daily request quota. Absent or unavailable scores leave family and price in charge.
- */
 export const loadCapabilityTable: LoadCapability = async config => {
   const now = new Date().toISOString();
   const unavailable = (fallbackReason: string): CapabilityTable => ({ source: null, publishedAt: null, domains: {}, fallbackReason });

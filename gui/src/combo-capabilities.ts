@@ -3,15 +3,6 @@ import type { ModelOption } from "./components/combo-workspace-types";
 
 type ComboImageMemberKind = "vision" | "sidecar" | "blocked" | "missing";
 
-/**
- * One combo member's image story. Classification must survive a reload, so it
- * reads `visionSidecarConsumer` — the runtime predicate's verdict served on the
- * /api/models row — before falling back to the DECLARED modalities
- * (`inputModalitiesDeclared`). A model covered only by legacy `noVisionModels`
- * has no declaration and its advertised modalities are widened to image, so the
- * flag is what keeps it a sidecar member after reload. Rows with no known
- * modalities, or modalities without text, cannot be covered and block an intersection.
- */
 function imageMemberKind(target: ComboTarget, models: ModelOption[]): ComboImageMemberKind {
   const provider = target.provider.trim();
   const modelId = target.model.trim();
@@ -36,11 +27,6 @@ export function comboImagesSupported(
   return policy === "union" ? targets.some(supportsImages) : targets.length > 0 && targets.every(supportsImages);
 }
 
-/**
- * Exact targets that need a text-only declaration so the Vision Sidecar covers
- * them when the combo accepts images. Deduplicated in submission order.
- * A disabled switch must never enroll any members behind the operator's back.
- */
 export function comboVisionSidecarTargets(
   targets: ComboTarget[],
   models: ModelOption[],
@@ -61,11 +47,6 @@ export function comboVisionSidecarTargets(
   return out;
 }
 
-/**
- * Exact targets that cannot be covered by the Vision Sidecar: their row is
- * known but its modalities are unknown or have no text input. Named in the
- * hint so the operator knows which member blocks the image switch.
- */
 export function comboImageBlockedTargets(
   targets: ComboTarget[],
   models: ModelOption[],

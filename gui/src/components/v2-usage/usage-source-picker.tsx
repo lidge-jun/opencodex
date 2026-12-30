@@ -20,19 +20,10 @@ const optionalAppCounts: ReadonlySet<SourceClient> = new Set<OptionalAppCount>([
 const rosterDependentApps: ReadonlySet<SourceClient> = new Set<SourceClient>(["orca", "t3code", "goat"]);
 type Facets = { sourceFilter: unknown; window: { since: number; until: number; timeZone: string }; apps: Record<Exclude<SourceClient, OptionalAppCount>, number> & Partial<Record<OptionalAppCount, number>>;
   devices: { device: SourceDevice; requests: number }[]; legacyUnclassifiedRequests: number; usageIncomplete: boolean; unavailableConfiguredKeys?: number };
-/**
- * `linked` is false for a key without a Remote Link, labelled by its configured name; `configured`
- * marks the keys the facets route can select. Older servers send neither and list only links.
- */
 type Inventory = { apiKeyId: string; alias: string | null; linked?: boolean; configured?: boolean }[];
 const clientNames: Record<SourceClient, string> = { all: "", codex: "Codex", orca: "Orca", claude_code: "Claude Code", claude_desktop: "Claude Desktop", grok: "Grok", opencode: "OpenCode", hermes: "Hermes Agent", aside: "Aside", antigravity: "Antigravity", agy: "Antigravity CLI (agy)", t3code: "T3 Code", goat: "GOAT", "openviking-vlm": "openviking-vlm", "openviking-planner": "openviking-planner", vikingbot: "VikingBot", other: "", unknown: "" };
 const sameDevice = (a: SourceDevice, b: SourceDevice) => a.kind === b.kind && (a.kind !== "key" || (b.kind === "key" && a.id === b.id));
 const validCount = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-/**
- * Keyless traffic is the proxy host's own, so naming it after the browser's machine is only true
- * when the dashboard is opened on that host (a loopback origin or the desktop shell). A dashboard
- * reached over the network, such as a hub behind Tailscale, says "No key" instead.
- */
 function servedLocally(): boolean {
   return isDesktopShell() || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 }
@@ -98,10 +89,6 @@ function subscribeToFacets({ apiBase, requested, generation, identity, resultKey
     const currentController = controller;
     setResult({ key: resultKey });
     try {
-      // The device list and the counts load independently: the configured keys are listed as soon
-      // as the device list arrives, and counts fill in when (or if) the facets read completes. A
-      // first read on a large ledger can take a while, so slow or failed counts never hide the
-      // devices. Without a device list nothing is selectable, so its failure cancels the counts.
       const get = async (url: string, signal: AbortSignal) => {
         const response = await fetch(url, { signal, cache: "no-store" });
         if (response.status === 401 && !signal.aborted && id === sequence) denyUsageSession(generation);

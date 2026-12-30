@@ -355,7 +355,6 @@ describe("low quota protection", () => {
       "x-codex-primary-used-percent": "90", "x-codex-primary-window-minutes": "10080",
     }), captureConfigGeneration(), undefined, { poolResponse: true });
 
-    // The display snapshot still commits; only the policy observation fails closed.
     expect(getAccountQuota(ACCOUNT_A)?.weeklyPercent).toBe(90);
     expect(config.pausedCodexAccountIds).toBeUndefined();
     expect(registration.hasPendingSave()).toBe(false);

@@ -31,12 +31,6 @@ export const CHILD_ROLLED_BACK_HINT = "Home undid this add and disconnected the 
 const MIN_REMOTE_OCX = [2, 66, 0] as const;
 const REMOTE_OCX_VERSION = /^opencodex (\d{1,9})\.(\d{1,9})\.(\d{1,9})(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?(?=\s|$)/;
 
-/**
- * What a refused apply that may have left the Child connected answers: the closed words a client maps to its own guidance
- * (residualKind: plant, only the managed binary's purge removes it, or enrollment; residualInstall for the latter, when the
- * apply knew it), the attempt's link id and the Child's platform when known, and a recovery line bound to that id
- * (src/link/residual-recovery.ts), which journalled replies share.
- */
 export function liveResidual(kind: "plant" | "ephemeral" | "full", platform: "posix" | "windows" | undefined, linkId: string): { residualKind: "plant" | "enrollment"; residualInstall?: "ephemeral" | "full"; linkId: string; recovery: string; remotePlatform?: "posix" | "windows" } {
   return {
     residualKind: kind === "plant" ? "plant" : "enrollment",

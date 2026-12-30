@@ -1,4 +1,3 @@
-/** A store behind a symbolic link: the file and the journals a save really touches are the ones that get checked. */
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
 import * as fs from "node:fs";
 import { appendFileSync, chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -199,12 +198,31 @@ describe.skipIf(!canSymlink)("a store behind a symbolic link", () => {
     });
 
     test("a link that moves because its target's directory was renamed is noticed as well", async () => {
-      const saving = save();
-      await untilTempFile();
-      renameSync(join(home, "a"), join(home, "renamed"));
       const target = join(home, "renamed", "responses-state.json");
-      repoint(target);
-      expect(await saving).toBe("moved");
+      const renameDirectory = (): void => {
+        renameSync(join(home, "a"), join(home, "renamed"));
+        repoint(target);
+      };
+      if (process.platform === "win32") {
+        // A save holds its temporary file open while icacls makes it private, and Windows does not rename a
+        // directory with an open file in it. The file is closed by the time of the check before the publication.
+        const check = formatGuard.assertJsonStoreFileSupported;
+        let renamed = false;
+        const spy = spyOn(formatGuard, "assertJsonStoreFileSupported").mockImplementation((id, path, limit) => {
+          if (!renamed && path === link && temps().length > 0) {
+            renamed = true;
+            renameDirectory();
+          }
+          check(id, path, limit);
+        });
+        try { expect(await save()).toBe("moved"); } finally { spy.mockRestore(); }
+        expect(renamed).toBe(true);
+      } else {
+        const saving = save();
+        await untilTempFile();
+        renameDirectory();
+        expect(await saving).toBe("moved");
+      }
       expect(text(target)).toBe(CURRENT);
       expect(await save()).toBe("stable");
       expect(text(target)).toContain("resp_pending");

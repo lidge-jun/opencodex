@@ -197,7 +197,6 @@ describe("providers.<name>.modelPriceReferences (#10231)", () => {
     configure({ "litellm-vps": {} });
     appendUsageEntry(baseEntry("req-historical-unpriced", "cursor/composer-2.5"));
 
-    // Now configure a valid price reference and log a NEW row.
     const composerCatalog = resolveMatchedPrice("cursor", "composer-2.5")!;
     const expectedComposerTotal = composerCatalog.cost4.input + composerCatalog.cost4.output;
     configure({

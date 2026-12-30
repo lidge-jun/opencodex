@@ -1,9 +1,3 @@
-/**
- * Claude Code sidecar override helpers — keep Auto as an in-memory draft so
- * users can enter a model before persist. Empty Auto persists only when it
- * carries an explicit activation state or pool edit.
- */
-
 import type { AnthropicInstanceId, SidecarOverride, VisionOverrideBackend } from "./claude-manual-env";
 
 export type SidecarSelectValue = "inherit" | "auto" | VisionOverrideBackend;
@@ -20,7 +14,7 @@ export function confirmSidecarOverride(override?: SidecarOverride): SidecarOverr
   return next;
 }
 
-export type PersistedSidecarOverride = {
+type PersistedSidecarOverride = {
   enabled?: boolean;
   backend?: VisionOverrideBackend | null;
   model?: string;
@@ -62,10 +56,6 @@ export function applySidecarModelChange(
   } : {}) };
 }
 
-/**
- * Persist shape for PUT /api/claude-code.
- * Empty Auto drafts become null → Inherit unless an explicit activation state must survive.
- */
 export function serializeSidecarOverride(
   override?: SidecarOverride,
 ): PersistedSidecarOverride | null {

@@ -62,7 +62,10 @@ The release workflow builds a macOS DMG, Windows MSI, Linux AppImage, and Debian
 It collects the platform artifacts beside checksum files and creates `latest.json` for the
 Tauri updater. The public updater key and endpoint live in `src-tauri/tauri.conf.json`;
 the private key must never be committed. The manifest is generated only when the updater
-key secret is configured and then requires all four platforms to be signed.
+key secret is configured and then requires all four platforms to be signed. A release cannot be
+published without it, and every signature must name the release version (Tauri CLI 2.12 or newer).
+Previews use the same feed file inside their own release, see
+[desktop update channels](../structure/ops/desktop-update-channels.md).
 
 To package locally:
 

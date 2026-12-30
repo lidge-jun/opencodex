@@ -1,13 +1,6 @@
-/**
- * Dashboard client for the Codex CLI update workflow (#2811). The server owns every decision:
- * the read-only plan, the planId it binds, admission, the install and its readback
- * (src/server/management/codex-cli-update-routes.ts). This module only reads those DTOs and
- * posts the one confirmed request; it never regenerates a plan or retries an ambiguous result.
- */
-
-export type CodexCliProvenance = "npm-global" | "app-bundle" | "version-manager" | "standalone-unverified" | "unknown";
-export type CodexCliSessionState = "none" | "active" | "unknown" | "not-evaluated";
-export type CodexCliJobStatus = "queued" | "running" | "applied" | "not_applied" | "refused" | "ambiguous";
+type CodexCliProvenance = "npm-global" | "app-bundle" | "version-manager" | "standalone-unverified" | "unknown";
+type CodexCliSessionState = "none" | "active" | "unknown" | "not-evaluated";
+type CodexCliJobStatus = "queued" | "running" | "applied" | "not_applied" | "refused" | "ambiguous";
 
 export interface CodexCliUpdatePlanView {
   applicable: boolean;
@@ -75,7 +68,7 @@ export function readPlan(value: unknown): CodexCliUpdatePlanView | null {
   };
 }
 
-export function readJob(value: unknown): CodexCliUpdateJobView | null {
+function readJob(value: unknown): CodexCliUpdateJobView | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (typeof row.jobId !== "string" || !STATUS.has(row.status as string) || !OWNER.has(row.ownerState as string)
@@ -155,10 +148,6 @@ export function codexCliStatusCommand(jobId: string): string {
   return `ocx system codex-cli-update status ${jobId} --json`;
 }
 
-/**
- * A fresh request id. `crypto.randomUUID` exists only in secure contexts; `getRandomValues`
- * does not need one. Null means no id could be made, and the caller must not send.
- */
 export function newCodexCliRequestId(): string | null {
   const api = globalThis.crypto;
   try {

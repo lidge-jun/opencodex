@@ -237,6 +237,57 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
     server.shutdown().await;
 }
 
+/// `GET /api/combos` as sent, and its `writeFence`.
+async fn read_combos(port: u16) -> (String, String) {
+    let (st, _, body) = request(
+        port,
+        Method::GET,
+        "/api/combos",
+        &[(AUTHORIZATION.as_str(), "Bearer test-admin-token")],
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let fence = json["writeFence"]
+        .as_str()
+        .expect("a writeFence")
+        .to_owned();
+    (String::from_utf8(body.to_vec()).unwrap(), fence)
+}
+
+#[tokio::test]
+async fn combos_report_one_random_write_fence_per_host() {
+    let (home_a, home_b) = (TestHome::new("w2b_fence_a"), TestHome::new("w2b_fence_b"));
+    let host_a = spawn_host(&home_a, make_host_config(9, 10)).await;
+    let host_b = spawn_host(&home_b, make_host_config(9, 10)).await;
+
+    let (body, fence) = read_combos(host_a.port()).await;
+    // A version 4 UUID in lowercase, as `crypto.randomUUID()` writes it.
+    assert_eq!(fence.len(), 36, "{fence}");
+    for (i, c) in fence.char_indices() {
+        let ok = match i {
+            8 | 13 | 18 | 23 => c == '-',
+            14 => c == '4',
+            19 => matches!(c, '8' | '9' | 'a' | 'b'),
+            _ => matches!(c, '0'..='9' | 'a'..='f'),
+        };
+        assert!(ok, "character {i} of {fence}");
+    }
+    // TypeScript writes the fence before the combos.
+    let start = format!("{{\"writeFence\":\"{fence}\",\"combos\":[");
+    assert!(body.starts_with(&start), "{body}");
+
+    assert_eq!(read_combos(host_a.port()).await.1, fence);
+    assert_ne!(read_combos(host_b.port()).await.1, fence);
+    host_a.shutdown().await;
+    host_b.shutdown().await;
+
+    // A restart on the same home makes a new one.
+    let restarted = spawn_host(&home_a, make_host_config(9, 10)).await;
+    assert_ne!(read_combos(restarted.port()).await.1, fence);
+    restarted.shutdown().await;
+}
+
 fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
     let ms = at.duration_since(UNIX_EPOCH).unwrap().as_millis() as i64;
     let (secs, millis) = (ms.div_euclid(1000), ms.rem_euclid(1000));
@@ -284,7 +335,6 @@ fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
 #[test]
 fn standalone_records_cannot_be_replaced_by_an_older_snapshot() {
     let home = TestHome::new("usage_standalone");
-    // An intentionally unavailable sink means the live row exists only in memory.
     fs::create_dir(home.dir.join("usage.jsonl")).unwrap();
     let state = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
     state.record_request(entry("standalone", SystemTime::now(), 17));
@@ -292,7 +342,6 @@ fn standalone_records_cannot_be_replaced_by_an_older_snapshot() {
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
     assert_eq!(state.snapshot_logs().0, 1);
     assert_eq!(state.summarize_usage().total_tokens, 17);
-    // Rejection must leave the directory available to a fresh server state.
     let fresh = ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
     fresh.acquire_home_lock().unwrap();
     assert!(fresh.usage_persistence_warning());
@@ -352,7 +401,6 @@ fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
     assert!(replacement.acquire_home_lock().is_err());
     serde_json::to_writer(&mut log, &entry("last", SystemTime::now(), 42)).unwrap();
     first.release_home_lock();
-    // An older writer can still hold the append lock at handoff.
     assert!(replacement.acquire_home_lock().is_err());
     drop(log);
     replacement.acquire_home_lock().unwrap();
@@ -371,7 +419,6 @@ async fn usage_overflow_warning_survives_restart_without_a_phantom_request() {
     state.record_request(entry("kept", now, 7));
     state.flush_usage_log_async().await;
     for id in ["omitted-a", "omitted-b"] {
-        // Fill the byte budget deterministically without relying on a slow disk.
         let mut oversized = entry(id, now, 11);
         oversized.model = "x".repeat(16 * 1024 * 1024);
         state.record_request(oversized);
@@ -406,7 +453,6 @@ async fn late_settlement_keeps_ownership_until_admitted_turns_and_writes_finish(
     let late = first.try_enter_turn().unwrap();
     first.start_draining();
     assert!(first.try_enter_turn().is_none());
-    // Simulate the bounded shutdown deadline expiring before both settlements.
     first.release_home_lock();
     let next = make_state();
     drop(early);

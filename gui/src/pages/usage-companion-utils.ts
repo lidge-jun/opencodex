@@ -1,9 +1,9 @@
-export type TimelineMetric = "total" | "input" | "output" | "cached";
-export type TimelineAggregation = "sum" | "average" | "max";
-export type TimelineGrouping = "model" | "modelAccount";
-export type CompanionMenuBarMetric = "requests" | "tokens" | "cost" | "quota" | "none";
-export type CompanionChartStyle = "line" | "stackedBar";
-export type ChartHours = 6 | 24 | 72 | 168;
+type TimelineMetric = "total" | "input" | "output" | "cached";
+type TimelineAggregation = "sum" | "average" | "max";
+type TimelineGrouping = "model" | "modelAccount";
+type CompanionMenuBarMetric = "requests" | "tokens" | "cost" | "quota" | "none";
+type CompanionChartStyle = "line" | "stackedBar";
+type ChartHours = 6 | 24 | 72 | 168;
 
 export interface CompanionSettings {
   menuBarMetric: CompanionMenuBarMetric;
@@ -23,7 +23,7 @@ export interface CompanionSettings {
   hiddenProviders: string[];
 }
 
-export interface TimelineSeries {
+interface TimelineSeries {
   id: string;
   provider: string;
   model: string;
@@ -89,7 +89,7 @@ export interface CompanionSettingsResponse {
   };
 }
 
-export const CHART_BUCKET_MINUTES: Record<ChartHours, number> = {
+const CHART_BUCKET_MINUTES: Record<ChartHours, number> = {
   6: 15,
   24: 60,
   72: 180,
@@ -122,7 +122,7 @@ export function formatCompanionTokens(value: number): string {
   return String(Math.round(value));
 }
 
-export interface CompanionModelGroup {
+interface CompanionModelGroup {
   provider: string;
   models: { id: string; total: number }[];
   total: number;
@@ -201,7 +201,7 @@ export function chartPolylinePoints(
   }).join(" ");
 }
 
-export interface StackedBarRect {
+interface StackedBarRect {
   x: number;
   y: number;
   width: number;

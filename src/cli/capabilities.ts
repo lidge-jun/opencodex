@@ -10,6 +10,7 @@ import { ACCOUNT_PROFILE_CAPABILITIES } from "./capabilities-account-profiles";
 import { SETTINGS_CAPABILITIES } from "./capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "./capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "./capabilities-accounts";
+import { PROVIDER_ACCOUNT_CAPABILITIES } from "./capabilities-provider-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "./capabilities-agents-routing";
 import { INTEGRATION_CAPABILITIES } from "./capabilities-integrations";
 import { OBSERVE_SYSTEM_CAPABILITIES } from "./capabilities-observe-system";
@@ -18,6 +19,7 @@ import { LAB_CAPABILITIES } from "./capabilities-lab";
 import { ROUTE_TO_CAPABILITIES } from "./capabilities-route-to";
 import { QUOTA_BUDGET_CAPABILITIES } from "./capabilities-quota-budget";
 import { CONNECTION_CAPABILITIES } from "./capabilities-connections";
+import { CLIENT_CAPABILITIES } from "./capabilities-client";
 
 export const CAPABILITIES: readonly Capability[] = [
   ...BASE_CAPABILITIES,
@@ -25,6 +27,7 @@ export const CAPABILITIES: readonly Capability[] = [
   ...SETTINGS_CAPABILITIES,
   ...PROVIDER_MODEL_CAPABILITIES,
   ...ACCOUNT_CAPABILITIES,
+  ...PROVIDER_ACCOUNT_CAPABILITIES,
   ...AGENT_ROUTING_CAPABILITIES,
   ...INTEGRATION_CAPABILITIES,
   ...OBSERVE_SYSTEM_CAPABILITIES,
@@ -33,6 +36,7 @@ export const CAPABILITIES: readonly Capability[] = [
   ...ROUTE_TO_CAPABILITIES,
   ...QUOTA_BUDGET_CAPABILITIES,
   ...CONNECTION_CAPABILITIES,
+  ...CLIENT_CAPABILITIES,
 ];
 
 export { HEAD_CAPABILITIES } from "./capabilities-base";

@@ -18,14 +18,6 @@ import { IconSpinner } from "../icons";
 
 const CONSENT_DIALOG_SELECTOR = "dialog.telemetry-consent-overlay";
 
-/**
- * First-run and post-update telemetry disclosure dialog.
- *
- * Opens only after DesktopStarOnboarding has settled, and only when the proxy reports an
- * undecided install with no environment override. Opening or dismissing the dialog
- * (Escape or backdrop) records nothing so the prompt returns on the next app start while
- * undecided; only Continue records the checkbox decision and notice via PUT /api/telemetry.
- */
 export function TelemetryConsentCard({
   apiBase,
   enabled,
@@ -140,14 +132,15 @@ function TelemetryConsentDialog({
     busyRef.current = true;
     setSubmitting(true);
     setSaveError(null);
+    const decision = checked ? "accepted" : "declined";
     try {
-      await putTelemetryDecision(apiBase, checked ? "accepted" : "declined", status);
+      await putTelemetryDecision(apiBase, decision, status);
       onClose();
     } catch (error) {
       if (!(error instanceof TelemetrySaveError)) {
-        // The request dropped or timed out, and the server may still have saved the choice.
+        // The request dropped or timed out, and the server may still have saved the choice. The opposite one is somebody else's.
         const saved = await fetchTelemetryStatus(apiBase)
-          .then(snapshot => snapshot.decision !== null)
+          .then(snapshot => snapshot.decision === decision)
           .catch(() => false);
         if (saved) {
           onClose();

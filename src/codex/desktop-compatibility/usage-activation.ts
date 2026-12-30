@@ -1,10 +1,5 @@
 /** Account-bound, time-limited compatibility activation; no persistent settings or timers. */
 export type Observation = 'exhausted' | 'available' | 'protected';
-/**
- * `account-ui-compatibility` is the short trial after a fresh exhaustion observation.
- * `routed-provider-capacity` is a standing policy: each response is corrected only while
- * another OpenCodex provider reports remaining usage, so it has no trial deadline.
- */
 export type ApplyScope = 'selected-external-model' | 'account-ui-compatibility' | 'routed-provider-capacity';
 type RefreshResult = {requested:number;closed:number;failed:number};
 export class UsageActivation {
@@ -85,7 +80,6 @@ export class UsageActivation {
     if(this.startedAt===null||this.clock()-this.startedAt<0||this.clock()-this.startedAt>=this.timeoutMs)return false;
     ++this.outputs;this.phase='response-produced-app-confirmation-needed';return true;
   }
-  /** Close bound usage streams so the app reads a snapshot that matches current routed capacity. */
   async refreshRouted() {
     if(this.mode!=='routed')return null;
     return this.refresh(this.binding);

@@ -225,6 +225,17 @@
     ]
   },
   {
+    "path": "clients/client-contract.md",
+    "tier": 5,
+    "title": "Client Contract",
+    "scope": "Requests, state projection and profile selectors that the dashboard and ocx client share, with the output and exit codes of ocx client.",
+    "documents": [
+      "src/cli/",
+      "src/integrations/",
+      "gui/src/pages/integrations/"
+    ]
+  },
+  {
     "path": "clients/orca.md",
     "tier": 5,
     "title": "Local Orca Launch",

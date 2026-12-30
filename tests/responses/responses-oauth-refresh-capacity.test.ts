@@ -2,7 +2,8 @@ import { afterAll, afterEach, beforeEach, expect, mock, spyOn, test } from "bun:
 import type { ProviderAdapter } from "../../src/adapters/base";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
 import * as oauth from "../../src/oauth";
-import { credentialGeneration, getAccountSet, markAccountNeedsReauth, markOAuthRefreshIntentStaleOwner, saveCredential, writeOAuthRefreshIntent } from "../../src/oauth/store";
+import { writeOlderRefreshIntent } from "../helpers/credential-records";
+import { credentialGeneration, getAccountSet, markAccountNeedsReauth, saveCredential } from "../../src/oauth/store";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTempHome } from "../helpers/temp-home";
 
@@ -264,11 +265,9 @@ test("runTurn moves to a surviving account before it answers a stale refresh", a
 test("an Anthropic refresh with an unknown outcome still asks for a login", async () => {
   await saveCredential("anthropic", { access: "fixture-old", refresh: "fixture-anthropic-token", accountId: "fixture-anthropic", expires: 1 });
   const { id, credential } = getAccountSet("anthropic")!.accounts[0]!;
-  // What a refresh leaves on disk when it was sent and its owner never learned the answer. No one is
-  // still working on it, so a retry can never succeed.
+  // What a refresh of an older release leaves on disk when its owner never learned the answer.
   const generation = credentialGeneration(credential);
-  writeOAuthRefreshIntent("anthropic", id, generation, Date.now(), "fixture-flight");
-  expect(markOAuthRefreshIntentStaleOwner("anthropic", id, generation, "fixture-flight")).toBe(true);
+  writeOlderRefreshIntent("anthropic", id, generation, { flightId: "fixture-flight", staleOwner: true });
   let sends = 0;
   const response = await handleResponses(new Request("http://localhost/v1/responses", {
     method: "POST", headers: { "content-type": "application/json" },

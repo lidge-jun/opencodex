@@ -30,7 +30,6 @@ for (const forged of ["origin", "reply-host", "reply-command", "guidance", "uuid
         peerEndpoint(pair.aStore.peer("worker"), owners.bOwner.port), budget), budget);
       await rpc.loadedPage();
       const receipt = await rpc.queueMessage(LOCAL_TARGET, text, id);
-      // The remote frame was written, so transport closure is unknown, not a fabricated non-submission receipt.
       expect(receipt.status).toBe("unknown");
       expect(pair.b.calls.filter(call => call.method === "thread/queue/add")).toHaveLength(0);
     } finally { rpc?.close(); budget.dispose(); await owners.close(); await pair.close(); }
@@ -57,7 +56,6 @@ test.skipIf(process.platform === "win32")("outbound enrollment permits one corre
     expect((await reply("response", LOCAL_TARGET, request.messageId)).status).toBe("not_sent");
     expect((await reply("response", LOCAL_OTHER, crypto.randomUUID())).status).not.toBe("queued");
     expect(pair.a.calls.filter(call => call.method === "thread/queue/add")).toHaveLength(0);
-    // No responder CODEX_THREAD_ID is required; the peer and original local destination are authoritative.
     expect((await reply("response", LOCAL_OTHER, request.messageId)).status).toBe("queued");
     expect((await reply("response", LOCAL_OTHER, request.messageId)).status).toBe("not_sent");
     expect(pair.a.calls.filter(call => call.method === "thread/queue/add")).toHaveLength(1);

@@ -4,14 +4,6 @@ import { isPlainRecord } from "./shared";
 
 type ThinkingDisplay = NonNullable<OcxProviderConfig["thinkingDisplay"]>;
 
-/**
- * Apply the `thinkingDisplay` / `modelThinkingDisplay` PATCH mask (#8363).
- *
- * Split out of provider-routes.ts, which sits under the 2,000-line file-size threshold; the
- * behaviour stays identical to the sibling per-model map patches there. A model entry of
- * `null` deletes one key, `null` on the whole map clears it, and provider-level `null` or ""
- * clears the scalar.
- */
 export function applyThinkingDisplayPatchFields(
   next: OcxProviderConfig,
   rawBody: Record<string, unknown>,

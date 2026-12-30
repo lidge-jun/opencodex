@@ -1,12 +1,5 @@
 import { isListableReasoningLevel, keepReasoningLevels } from "../../reasoning-effort";
 
-/**
- * Capabilities Anthropic publishes per row on GET /v1/models: `max_tokens`, a support record per
- * effort level, and `image_input` (platform.claude.com/docs/en/api/models/list, read 2026-12-22).
- * Without them a Claude model known only from live discovery showed no output limit, no effort
- * control and no image input until a release seeded it.
- */
-
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>

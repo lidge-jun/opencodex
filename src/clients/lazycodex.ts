@@ -1,17 +1,5 @@
-/**
- * Detection of Codex-based omo (LazyCodex), the variant that reads Codex role files and
- * `"[codex]".agents.<role>.model` in `~/.omo/omo.jsonc`.
- *
- * "omo" names three products. Pi-based omo (senpi) owns `~/.omo/agent` and is the omo file
- * integration in `src/integrations/registry.ts`; OpenCode-based omo (oh-my-opencode) keeps its
- * own config under OpenCode. Neither proves LazyCodex is installed, and `~/.omo` exists for all
- * of them, so this reads only LazyCodex's footprint inside CODEX_HOME: the Codex plugin
- * `omo@sisyphuslabs` enabled in config.toml (the key LazyCodex's own doctor checks) and an
- * installed copy of it. A copy counts when it carries the plugin manifest, which every install
- * route writes, or the `lazycodex-install.json` receipt only the npx installer writes: a copy the
- * plugin's auto-update syncs from the marketplace has no receipt, and an update leaves the old
- * version directory behind empty.
- */
+// Detection of Codex-based omo (LazyCodex), the variant that reads Codex role files and
+// `"[codex]".agents.<role>.model` in `~/.omo/omo.jsonc`.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 

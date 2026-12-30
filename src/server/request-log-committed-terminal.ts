@@ -9,14 +9,12 @@ import type { UpstreamErrorPayload } from "./request-log-terminal-status";
 export interface CommittedComboLogFields {
   /** Serving combo target (as selected), its writer generation and output ceiling. */
   comboTarget?: { provider: string; model: string };
-  /** Resolved provider of a failed child, retained when its response wins on exhaustion. */
   comboFailureProvider?: string;
   /** Route selector of a failed child, retained for route-scoped policy without exposing it as an alias. */
   comboFailureRoute?: string;
   comboWriterGeneration?: number;
   comboTargetOutputCeiling?: number | null;
   comboQuotaOnlyFallback?: boolean;
-  /** Closed capacity/health reason recognized from a committed terminal; null when none applies. */
   committedIncompleteReason?: CommittedIncompleteReason | null;
 }
 
@@ -42,11 +40,6 @@ export function committedIncompleteReason(payload: UpstreamErrorPayload): Commit
   return normalized.includes("upstream_stall_timeout") ? "upstream_stall_timeout" : null;
 }
 
-/**
- * Composition-root hook: the combos layer registers its committed-terminal
- * cooldown policy here so request logging can report finalized terminals
- * without importing routing state (and risking an import cycle).
- */
 export function registerCommittedTerminalCooldownHandler(
   handler: ((facts: CommittedTerminalCooldownFacts) => void) | undefined,
 ): void {

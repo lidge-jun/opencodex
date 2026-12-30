@@ -7,7 +7,6 @@ import type { OcxConfig } from "../../types";
 export const SHADOW_SOURCE_MODEL_LIMIT = 32;
 export const SHADOW_SOURCE_PREFIX_MAX_LENGTH = 128;
 
-/** Validate a prospective persisted shadow-call target against its resolved source identities. */
 export function shadowCallTargetError(
   config: OcxConfig,
   targetModel: string | undefined,
@@ -69,7 +68,6 @@ export function shadowCallSourceModelsError(value: unknown): string | null {
   return null;
 }
 
-/** Trim and deduplicate only after `shadowCallSourceModelsError` accepted the list. */
 export function normalizeShadowCallSourceModels(value: readonly string[]): string[] {
   return [...new Set(value.map(entry => entry.trim()))];
 }

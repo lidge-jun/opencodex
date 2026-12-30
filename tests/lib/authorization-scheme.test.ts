@@ -30,7 +30,6 @@ describe("Authorization scheme parsing", () => {
     expect(authorizationCredential(new Headers({ authorization: "bearer   spaced " }))).toBe("spaced");
     expect(authorizationCredential(new Headers({ authorization: "ocx_data_bare" }))).toBe("ocx_data_bare");
     expect(authorizationCredential(new Headers())).toBeUndefined();
-    // A longer scheme that merely starts with the name is not an agent assertion.
     expect(parseAuthorizationScheme("AgentAssertionX token")).toEqual({ kind: "other", credential: "AgentAssertionX token" });
     expect(hasAgentAssertionAuthorization(new Headers({ authorization: `Bearer ${ASSERTION}` }))).toBe(false);
   });

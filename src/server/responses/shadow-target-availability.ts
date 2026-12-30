@@ -3,15 +3,9 @@ import { NoEligiblePolicyCandidateError, type RouteResult } from "../../router";
 import { AdmissionModelDeniedError } from "../admission-model-scope";
 import { ComboRouteRefusal } from "./core-errors";
 
-/**
- * Shadow-call interception names one operator-chosen target (#5618). When that target stops
- * resolving (its provider disabled or deleted, its combo removed), the helper call must fail once,
- * clearly, before anything is sent. It must not pass through to the native model it was meant to
- * replace, and it must not reach the default provider through the router's last-resort fallback:
- * either would change the destination, the credentials and the cost without the operator choosing
- * it. A combo or routing-profile target keeps its own declared failover, which is the fallback the
- * operator approved.
- */
+// Shadow-call interception names one operator-chosen target. When that target stops resolving (its
+// provider disabled or deleted, its combo removed), the helper call must fail once, clearly, before
+// anything is sent.
 export const INTERCEPT_TARGET_UNAVAILABLE_CODE = "intercept_target_unavailable";
 
 /** Non-retryable: the target stays unavailable until the operator changes the configuration. */
@@ -20,14 +14,8 @@ export const INTERCEPT_TARGET_UNAVAILABLE_STATUS = 409;
 export type ChosenTargetResolution = { route: RouteResult } | { unavailable: string };
 export type ShadowTargetResolution = ChosenTargetResolution;
 
-/**
- * Resolve one operator-chosen target. Admission-scope refusals, exhausted combos and policy
- * evaluations keep their existing responses, so they are rethrown to the caller's handler.
- *
- * Shared by the shadow-call intercept and the memory-model routing: both name a single destination
- * whose unavailability must not be papered over by the router's terminal default-provider
- * fallback. `shadowCallTargetsIntersect` and the memory setting are the two callers.
- */
+// Shared by the shadow-call intercept and the memory-model routing: both name a single destination
+// whose unavailability must not be papered over by the router's terminal default-provider fallback.
 export function resolveChosenTarget(
   model: string,
   resolve: (model: string) => RouteResult,

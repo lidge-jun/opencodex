@@ -1,13 +1,4 @@
-/**
- * Antigravity Claude missing tool-call ID synthesis (ported from CLIProxyAPI 0037714).
- *
- * Gemini-shaped payloads may omit `functionCall.id` and `functionResponse.id`, because Gemini
- * pairs calls and responses by position/name. Antigravity translates Claude targets to Anthropic
- * Messages where every `tool_use.id` and `tool_result.tool_use_id` is required and must match.
- *
- * Preserves every existing non-empty string ID verbatim and synthesizes unique paired `call_<N>`
- * IDs across single, parallel, partial-ID, nameless-result, and consecutive-call exchanges.
- */
+/** Antigravity Claude missing tool-call ID synthesis (ported from CLIProxyAPI 0037714). */
 
 interface ToolPartRef {
   part: Record<string, unknown>;
@@ -45,10 +36,7 @@ function readToolRef(
   };
 }
 
-/**
- * Fill missing `functionCall.id` and `functionResponse.id` in place for Antigravity Claude models.
- * Returns true if any part was modified; non-Claude models and already-complete payloads return false.
- */
+/** Fill missing `functionCall.id` and `functionResponse.id` in place for Antigravity Claude models. */
 export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: unknown[]): boolean {
   if (!/claude/i.test(modelName) || !Array.isArray(contents) || contents.length === 0) {
     return false;
@@ -135,10 +123,8 @@ export function ensureAntigravityClaudeToolCallIds(modelName: string, contents: 
       }
     }
 
-    // Pass 1: pair all unclaimed named responses FIFO against unclaimed calls with the same tool
-    // name before positional pairing or standalone synthesis. This preserves FIFO order for
-    // repeated tool names with partial IDs while reusing explicit call/response IDs whenever one
-    // side already carries one.
+    // Pass 1: pair all unclaimed named responses FIFO against unclaimed calls with the same tool name
+    // before positional pairing or standalone synthesis.
     for (let ri = 0; ri < exchange.responses.length; ri++) {
       const resp = exchange.responses[ri]!;
       if (claimedResponseIndices.has(ri) || !resp.name) continue;

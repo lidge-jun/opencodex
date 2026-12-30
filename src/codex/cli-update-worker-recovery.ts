@@ -2,7 +2,6 @@ import { codexCliUpdateGroupGone, closedWindowsCodexCliUpdateChildGone, finishCl
 import { CODEX_CLI_UPDATE_FENCE_COMMITTED, CODEX_CLI_UPDATE_FENCE_RECOVERING,
   CODEX_CLI_UPDATE_FENCE_CANCELLED, cancelCodexCliUpdateFence, releaseCodexCliUpdateGateOwner } from "./cli-update-selection-gate";
 
-/** Close is authority only before commit. After commit require exact group absence. */
 export function recoverClosedCodexCliUpdateWorker(gate: SharedArrayBuffer, fence: SharedArrayBuffer, owner: number,
   token: string, configDir?: string): void {
   const view = new Int32Array(fence);

@@ -635,7 +635,6 @@ describe("native tray provider account read grants", () => {
       "/api/providers/keys?name=other&quota=1"],
   ] as const;
 
-  /** Mint precisely the request target emitted by native_tray_accounts::query. */
   function signed(target: string): Request {
     const nonce = randomBytes(32).toString("base64url");
     const expiresAt = Date.now() + LOCAL_MANAGEMENT_CAPABILITY_TTL_MS;
@@ -662,7 +661,6 @@ describe("native tray provider account read grants", () => {
     });
 
     test(`${pathname}: unused proof cannot change selector, route or method`, () => {
-      // Never admit the original first: rejection must prove binding, not merely replay.
       for (const altered of [other, `${pathname}/extra`, "/api/config"]) {
         const original = signed(target);
         const req = new Request(`http://127.0.0.1:${local.port}${altered}`, {

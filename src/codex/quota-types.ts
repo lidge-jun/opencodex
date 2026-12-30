@@ -4,10 +4,6 @@ export const MAIN_ACCOUNT_HARD_LOCK_PERCENT = 98;
 export const MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT = 98;
 export const MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT = 80;
 
-/**
- * Effective per-window hard-lock thresholds from raw values: integers 80..100 or the default, with
- * short clamped to long. Pure, so config diagnostics and the lock share one rule without a cycle.
- */
 export function resolveMainAccountHardLockThresholdValues(value: { short?: unknown; long?: unknown } | undefined): { short: number; long: number } {
   const valid = (percent: unknown, fallback: number): number => typeof percent === "number"
     && Number.isInteger(percent) && percent >= MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT && percent <= 100 ? percent : fallback;
@@ -24,14 +20,7 @@ export function resolveMainAccountHardLockThresholdValues(value: { short?: unkno
  */
 export const TERMINAL_SHORT_WINDOW_FRESHNESS_MS = 5 * 60_000;
 
-/**
- * A window reading at or above this is a measured refusal, not a position on a scale.
- *
- * Separate from `CODEX_UNKNOWN_USAGE_SCORE` because they mean opposite things: unknown is
- * "we have not observed this account", 100 is "we observed it and it is full". It lives on
- * this leaf, next to the freshness window, because the dashboard has to answer the same
- * question and cannot import the routing or disk-cache owners to do it.
- */
+/** A window reading at or above this is a measured refusal, not a position on a scale. */
 export const CODEX_EXHAUSTED_USAGE_PERCENT = 100;
 
 /** Credits have a separate clock: ordinary usage headers do not re-observe the balance. */
@@ -137,17 +126,14 @@ const RESET_AT_SECONDS_MAX = 10_000_000_000;
 /** Inclusive millisecond limit supported by JavaScript Date. */
 const MAX_DATE_TIMESTAMP_MS = 8_640_000_000_000_000;
 
-/** Normalize a stored reset instant to milliseconds. */
 export function resetAtToMs(resetAt: number): number {
   return resetAt < RESET_AT_SECONDS_MAX ? resetAt * 1000 : resetAt;
 }
 
-/** Whether an already-millisecond timestamp is safe for Date and Intl formatters. */
 export function isValidDateTimestampMs(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= MAX_DATE_TIMESTAMP_MS;
 }
 
-/** Normalize seconds-or-milliseconds only when the result is a representable nonnegative date. */
 export function validResetAtToMs(resetAt: unknown): number | undefined {
   if (typeof resetAt !== "number" || !Number.isFinite(resetAt) || resetAt < 0) return undefined;
   const milliseconds = resetAtToMs(resetAt);
@@ -159,21 +145,7 @@ export function hasElapsedShortWindow(resetAt: number | undefined, now: number):
   return typeof resetAt === "number" && Number.isFinite(resetAt) && resetAt > 0 && resetAtToMs(resetAt) <= now;
 }
 
-/**
- * A short-only reading that proves the account is blocked NOW.
- *
- * Routing and the dashboard's account-switch warning must answer this identically for the same
- * snapshot, or the warning tells an operator an account is usable while the router refuses it.
- * They did not: the dashboard compared a stored reset against `Date.now()` without normalizing
- * units, so a seconds-form future reset looked expired there and live here, and it treated a
- * fresh observation as sufficient even when an ELAPSED reset was present, where routing treats
- * the reset as authoritative once it exists (#5045).
- *
- * Freshness is not optional in the reset-less branch. `getAccountQuota` performs no expiry
- * check, partial updates carry a still-open short tuple forward, and disk hydration accepts a
- * persisted reading for hours, so scoring exhausted from `shortPercent` alone would keep
- * excluding an account whose burst window has since reset.
- */
+/** A short-only reading that proves the account is blocked NOW. */
 export function isTerminalShortWindow(
   quota: Pick<StoredAccountQuota, "shortPercent" | "shortResetAt" | "shortObservedAt">,
   now: number,

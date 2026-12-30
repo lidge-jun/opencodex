@@ -344,7 +344,6 @@ describe("refusal-time credit refresh after unlocking or disabling 98% hard lock
       .rejects.toBeInstanceOf(CodexMainAccountCreditsOffError);
     expect(calls).toEqual([]);
 
-    // User buys credits >5 min later; stale negative evidence re-checks once and admits.
     clock += CODEX_CREDITS_FRESHNESS_MS + 1;
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool"))
       .resolves.toMatchObject({ kind: "main-pool", accountId: MAIN });

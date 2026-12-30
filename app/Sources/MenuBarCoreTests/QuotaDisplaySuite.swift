@@ -1,7 +1,7 @@
 import Foundation
 import MenuBarCore
 
-/// OpenAI (Codex login) shows what is left on every menu bar surface (#10204).
+/// Every provider shows what is left on every menu bar surface.
 enum QuotaDisplaySuite {
     private static func quotas(_ json: String) -> [QuotaReport] {
         try! JSONDecoder().decode([QuotaReport].self, from: Data(json.utf8))
@@ -12,10 +12,9 @@ enum QuotaDisplaySuite {
     }
 
     static func run(_ t: TestRunner) {
-        t.test("quota display: only OpenAI (Codex login) shows what is left") {
-            t.equal(QuotaDisplay(provider: "openai"), .remaining)
-            for provider in ["openai-apikey", "anthropic", "kimi", ""] {
-                t.equal(QuotaDisplay(provider: provider), .used, provider)
+        t.test("quota display: every provider shows what is left") {
+            for provider in ["openai", "openai-apikey", "anthropic", "kimi", ""] {
+                t.equal(QuotaDisplay(provider: provider), .remaining, provider)
             }
         }
         t.test("quota display: remaining starts full, shrinks with use and ends empty") {
@@ -50,23 +49,23 @@ enum QuotaDisplaySuite {
             t.equal(QuotaDisplay.used.severity(used: 80), .normal)
             t.equal(QuotaDisplay.used.severity(used: 81), .warn)
         }
-        t.test("menu title: the quota metric shows what is left when Codex is limiting") {
+        t.test("menu title: the quota metric shows what is left for every limiting provider") {
             let quota = CompanionSettings(menuBarMetric: .quota)
             t.equal(title(quota, #"[{"provider":"openai","quota":{"fiveHourPercent":0,"weeklyPercent":0}}]"#), "100% left")
             t.equal(title(quota, #"[{"provider":"openai","quota":{"fiveHourPercent":0,"weeklyPercent":90}}]"#), "10% left")
             t.equal(title(quota, #"[{"provider":"openai","quota":{"weeklyPercent":100}}]"#), "0% left")
             t.equal(title(quota, #"[{"provider":"openai","quota":{"weeklyResetAt":1900000000}}]"#), "—")
-            t.equal(title(quota, #"[{"provider":"openai","quota":{"weeklyPercent":90}},{"provider":"kimi","quota":{"weeklyPercent":95}}]"#), "95%")
+            t.equal(title(quota, #"[{"provider":"openai","quota":{"weeklyPercent":90}},{"provider":"kimi","quota":{"weeklyPercent":95}}]"#), "5% left")
             t.equal(title(quota, #"[{"provider":"openai","quota":{"weeklyPercent":90}},{"provider":"kimi","quota":{"weeklyPercent":90}}]"#), "10% left", "tie")
             t.equal(title(CompanionSettings(menuBarTemplate: "{quotaPercent} used"), #"[{"provider":"openai","quota":{"weeklyPercent":90}}]"#), "90% used")
         }
-        t.test("widget: rows keep the consumed percentage and carry the display") {
+        t.test("widget: rows keep the consumed percentage and carry the remaining display for every provider") {
             let reports = quotas(#"[{"provider":"openai","quota":{"weeklyPercent":90,"weeklyResetAt":1900000000}},{"provider":"kimi","quota":{"weeklyPercent":90}}]"#)
             let rows = WidgetSnapshot.make(from: ProxySnapshot(endpoint: .default, quotas: reports)).quotas
             t.equal(rows.map(\.percent), [90, 90])
-            t.equal(rows.map(\.quotaDisplay), ["remaining", nil])
-            t.equal(rows.map { $0.display.text(used: $0.percent) }, ["10% left", "90%"])
-            t.equal(rows.map { $0.display.fill(used: $0.percent) }, [0.1, 0.9])
+            t.equal(rows.map(\.quotaDisplay), ["remaining", "remaining"])
+            t.equal(rows.map { $0.display.text(used: $0.percent) }, ["10% left", "10% left"])
+            t.equal(rows.map { $0.display.fill(used: $0.percent) }, [0.1, 0.1])
             t.equal(rows.first?.resetAt, 1_900_000_000)
         }
         t.test("widget: rows without a display, or with an unknown one, read as consumed") {

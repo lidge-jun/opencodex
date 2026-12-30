@@ -17,7 +17,7 @@ export const DEFAULT_SESSION_FORMATTING: SessionFormattingOptions = {
 
 const STORAGE_KEY = "ocx.sessionInspector.formatting.v1";
 
-export function loadSessionFormatting(): SessionFormattingOptions {
+function loadSessionFormatting(): SessionFormattingOptions {
   if (typeof window === "undefined") return { ...DEFAULT_SESSION_FORMATTING };
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -33,7 +33,7 @@ export function loadSessionFormatting(): SessionFormattingOptions {
   }
 }
 
-export function saveSessionFormatting(next: SessionFormattingOptions): void {
+function saveSessionFormatting(next: SessionFormattingOptions): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));

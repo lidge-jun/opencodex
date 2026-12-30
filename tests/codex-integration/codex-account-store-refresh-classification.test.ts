@@ -78,7 +78,6 @@ describe("codex refresh-failure classification", () => {
     }
   }
 
-  // --- negative cases: a structured code that is not terminal wins over terminal prose ---
 
   test("a server_error whose description says the token was revoked stays transient", async () => {
     const reason = await classify("prose-revoked", () => Response.json({
@@ -105,8 +104,6 @@ describe("codex refresh-failure classification", () => {
   });
 
   test("a nested error object with a transient code and terminal prose stays transient", async () => {
-    // The nested shape carries the code in `error.code`, and its `message` is the same
-    // free-text field: reading the message as proof is the same defect in the other shape.
     const reason = await classify("nested-prose", () => Response.json({
       error: {
         code: "server_error",
@@ -119,7 +116,6 @@ describe("codex refresh-failure classification", () => {
   });
 
   test("an unrelated OAuth code with terminal prose stays transient", async () => {
-    // `invalid_request` is a client-shape complaint, not a statement about the grant.
     const reason = await classify("unrelated-code", () => Response.json({
       error: "invalid_request",
       error_description: "refresh_token was invalidated by an unknown parameter",
@@ -127,7 +123,6 @@ describe("codex refresh-failure classification", () => {
     expect(reason).toBe("unknown");
   });
 
-  // --- positive cases: the exact codes still retire, and prose still speaks when alone ---
 
   test("the exact terminal codes still classify as terminal", async () => {
     expect(await classify("code-invalid-grant", () => Response.json({ error: "invalid_grant" }, { status: 400 })))
@@ -190,8 +185,6 @@ describe("codex refresh-failure classification", () => {
     } finally { warn.mockRestore(); }
   });
 
-  // #7592: a normally added account carries a random durable label, and that is what the
-  // dashboard and usage log show. Both failure lines must name it, or they cannot be matched.
   test("pool refresh failure lines name the account's durable label", async () => {
     writeFileSync(join(TEST_DIR, "config.json"), JSON.stringify({
       port: 10100, defaultProvider: "openai", providers: {},

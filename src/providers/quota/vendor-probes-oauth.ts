@@ -168,9 +168,8 @@ function xaiUserIdFromAccessToken(accessToken: string): string | undefined {
 }
 
 /**
- * Grok Build weekly credits envelope:
- * `{ config: { creditUsagePercent?, currentPeriod: { type: "USAGE_PERIOD_TYPE_WEEKLY", end } } }`.
- * Omitted percent is treated as 0 (proto3 default).
+ * Grok Build weekly credits envelope: `{ config: { creditUsagePercent?, currentPeriod: { type:
+ * "USAGE_PERIOD_TYPE_WEEKLY", end } } }`.
  */
 export function parseXaiCreditsResponse(value: unknown): { percent: number; resetAt?: number } | null {
   const body = asRecord(value);
@@ -226,7 +225,7 @@ async function fetchXaiWeeklyCredits(accessToken: string, userId: string): Promi
 export async function fetchXaiQuota(provider: string, context: { accessToken: string; upstreamAccountId?: string }): Promise<ProviderQuotaProbeResult> {
   const { accessToken } = context;
 
-  // Prefer the SuperGrok weekly credits window that actually gates prompting (#1283).
+  // Prefer the SuperGrok weekly credits window that actually gates prompting.
   const userId = context.upstreamAccountId?.trim() || xaiUserIdFromAccessToken(accessToken);
   if (userId) {
     const weekly = await fetchXaiWeeklyCredits(accessToken, userId);
@@ -248,7 +247,7 @@ export async function fetchXaiQuota(provider: string, context: { accessToken: st
     const limitCents = centsValue(config.monthlyLimit);
     const usedCents = centsValue(config.used);
     if (limitCents === undefined || usedCents === undefined || limitCents <= 0) return null;
-    const percent = normalizePercent((usedCents / limitCents) * 100);
+    const percent = normalizePercent((usedCents * 100) / limitCents);
     if (percent === undefined) return null;
     return report(provider, "xai:grok-billing", {
       monthlyPercent: percent,
@@ -262,21 +261,7 @@ export async function fetchXaiQuota(provider: string, context: { accessToken: st
 
 const anthropicUsageInflight = new Map<string, Promise<DispatchedAnthropicUsageProbe>>();
 
-/**
- * Anthropic per-credential usage.
- *
- * This endpoint reports quota only. Its body carries `five_hour`, `seven_day`, the
- * model-scoped weekly buckets (`seven_day_fable`/`_opus`/`_sonnet`) and a `limits` array,
- * and **no subscription or tier field** — nor does the OAuth token response, which yields only
- * `account.uuid` and `account.email_address` (`src/oauth/anthropic.ts`). Subscription labels
- * instead come from the authenticated profile in `src/oauth/anthropic-identity.ts`, never
- * from this quota response.
- *
- * A tier must not be inferred from what is here. Percentages are normalized per account, so a
- * Max x5 seat at 50% is byte-identical to a Max x20 seat at 50%, and the presence of a
- * model-scoped window tracks entitlement rather than seat size. Populate `plan` only when
- * upstream returns the tier itself.
- */
+/** Anthropic per-credential usage. A tier must not be inferred from what is here. */
 export async function fetchAnthropicUsageQuota(
   accessToken: string,
   requireFreshDispatch = false,
@@ -326,17 +311,9 @@ function anthropicPoolState(config: OcxConfig, instance: AnthropicInstanceId): s
     accounts.map(row => [row.id, row.paused === true, row.needsReauth === true, anthropicCredentialEvidenceKey(row)])]);
 }
 
-/**
- * Pooled Anthropic report: the same display-only configured-weight estimate the Codex pool row
- * carries, so the Providers overview shows pool-wide 5-hour/weekly bars, the next recovery and the
- * effective account instead of the active seat alone.
- *
- * Only when the account pool is enabled and holds more than one account: with the pool off,
- * requests are served by the active account, so its own reading is the provider's quota. Each
- * account reads its last-good per-account row (the active one was just refreshed above); Anthropic
- * reports no seat tier, so every routable account weighs 1. Paused, reauth and stale accounts are
- * excluded and surface as incomplete coverage, exactly as for Codex.
- */
+// Pooled Anthropic report: the same display-only configured-weight estimate the Codex pool row carries,
+// so the Providers overview shows pool-wide 5-hour/weekly bars, the next recovery and the effective
+// account instead of the active seat alone.
 function anthropicPoolReport(
   provider: string,
   instance: AnthropicInstanceId,
@@ -436,13 +413,7 @@ export async function fetchAnthropicQuota(provider: string, config: OcxConfig = 
   return quotaReport;
 }
 
-/**
- * Provider-level Kiro row: the active account's usage, shown on the Providers page.
- *
- * The per-account cache is seeded from the same probe so opening that page does not read
- * the active account twice, and the account id is captured before the await so a
- * concurrent account switch cannot file this answer under the wrong account.
- */
+/** Provider-level Kiro row: the active account's usage, shown on the Providers page. */
 export async function fetchKiroQuota(provider: string): Promise<ProviderQuotaReport | null> {
   hydrateKiroAccountState();
   const probedAccountId = getAccountSet("kiro")?.activeAccountId;
@@ -466,16 +437,7 @@ export async function fetchKiroQuota(provider: string): Promise<ProviderQuotaRep
   return report(provider, "kiro:usage-limits", snapshot.quota);
 }
 
-/**
- * Provider-level row probed from the key endpoint, for an account that CAN be probed.
- *
- * Written through the same account cache the passive path reads, so the measurement
- * survives a restart and the per-account rows at oauth-account-routes.ts:313 pick it up
- * with no mode change. Deliberately does not flip providerOAuthAccountQuotaMode: that
- * mode selects readPassiveProviderAccountQuotas, and the probed per-account path it would
- * switch to is gated on supportsPerAccountQuota, which has no meta-muse reader, so the
- * GUI account list would go from showing observations to showing nothing.
- */
+/** Provider-level row probed from the key endpoint, for an account that CAN be probed. */
 export async function fetchMuseKeyQuota(provider: string): Promise<ProviderQuotaReport | null> {
   const probedAccountId = getAccountSet(provider)?.activeAccountId;
   if (!probedAccountId) return null;
@@ -499,14 +461,8 @@ export async function fetchMuseKeyQuota(provider: string): Promise<ProviderQuota
   return report(provider, `${provider}:key-endpoint`, quota);
 }
 /**
- * Provider-level row for a passive provider: the ACTIVE account's last observed
- * subscription windows, the same shape `fetchAnthropicQuota` and `fetchKiroQuota`
- * return.
- *
- * Cache-only. A dashboard load or `ocx account refresh` must never spend an inference
- * turn, so `forceRefresh` does not exist on this path — there is nothing to refresh.
- * `report.updatedAt` is the observation time, which is what both GUI surfaces render
- * as the relative age of the row.
+ * Provider-level row for a passive provider: the ACTIVE account's last observed subscription windows,
+ * the same shape `fetchAnthropicQuota` and `fetchKiroQuota` return.
  */
 export async function fetchPassiveProviderQuota(provider: string): Promise<ProviderQuotaReport | null> {
   const activeId = getAccountSet(provider)?.activeAccountId;
@@ -532,11 +488,6 @@ export const {
   AUTHORITATIVE_EMPTY_QUOTA,
   TERMINAL_QUOTA_FAILURE,
 }));
-
-// ---------------------------------------------------------------------------
-// Per-account quota (multiauth)
-// ---------------------------------------------------------------------------
-
 
 /** Cursor included usage via api2.cursor.sh (Bearer from OAuth) — unofficial, may change. */
 export async function fetchCursorQuota(provider: string, accessToken: string): Promise<ProviderQuotaReport | null> {

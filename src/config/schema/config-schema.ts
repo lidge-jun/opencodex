@@ -392,7 +392,6 @@ export const configSchema = z.object({
   providerContextCapValues: z.record(z.string(), z.number().int().positive()).optional(),
   contextCapValue: z.number().int().positive().optional(),
   multiAgentGuidanceEnabled: z.boolean().optional(),
-  // An optional convenience: a malformed value turns it off and keeps the rest of the config.
   subagentAnyModel: z.boolean().optional().catch(undefined),
   // Invalid optional recovery config must not discard unrelated provider/account state.
   plaintextV2AgentMessages: z.boolean().optional().catch(undefined),
@@ -406,10 +405,8 @@ export const configSchema = z.object({
   // is the safe degrade for traffic and the dangerous one for the operator, so the write path
   // rejects it and loadConfig warns -- the same pair codexPool uses below.
   spend: spendSchema.optional().catch(undefined),
-  // These selections pre-date schema validation and used to pass through as
-  // unknown fields. Invalid hand edits must disable only the optional
-  // delegation/native-default feature, not reject the whole config and hide
-  // otherwise valid providers, accounts, or the configured listen port.
+  // Invalid hand edits must disable only the optional delegation/native-default feature, not reject
+  // the whole config and hide otherwise valid providers, accounts, or the configured listen port.
   injectionModel: z.string().optional().catch(undefined),
   injectionEffort: z.string().optional().catch(undefined),
   syncCodexSubagentDefaults: z.boolean().optional().catch(undefined),
@@ -524,16 +521,7 @@ export const configSchema = z.object({
   // non-string must not trip the backup-and-defaults repair path. Unset then
   // takes the canonical sideband path (src/server/live.ts normalizeSidebandRoot).
   experimentalRealtimeWsBaseUrl: z.string().optional().catch(undefined),
-  // Salvage element by element, and never fail the parse. Two spellings were
-  // measured on this zod version and both lose data:
-  //   `z.array(entry).catch(undefined)` -> one bad entry discards EVERY key
-  //   `z.array(z.unknown())`            -> a non-array value still raises
-  //                                        invalid_type, reaching the
-  //                                        backup-and-defaults repair path
-  // Starting from `unknown` is what makes both survivable. A key the user still
-  // has deployed must not be collateral damage for one bad neighbour, and on a
-  // remote bind an emptied array is worse than cosmetic: assertServerAuthConfig
-  // refuses to start without a data credential.
+  // Salvage element by element, and never fail the parse.
   apiKeys: z.unknown().optional().transform(value => {
     if (value === undefined) return undefined;
     if (!Array.isArray(value)) return undefined;

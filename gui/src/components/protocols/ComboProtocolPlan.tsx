@@ -1,12 +1,3 @@
-/**
- * Combo detail: what each target would do with a request, and which features every target
- * keeps versus only some of them — asked of `POST /api/protocols/plan`, never computed here.
- *
- * The preview runs on demand (one button, like the API page's preview), for every feature the
- * chosen client API can express, so the guaranteed/partial split covers the whole vocabulary.
- * It reads the SAVED combo: an unsaved target edit is not in the config the server plans from.
- * An older server without the route hides the section.
- */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PROTOCOLS, type Protocol } from "../../../../src/protocols/contract";
 import type { ProtocolPlanV1 } from "../../../../src/protocols/dto";

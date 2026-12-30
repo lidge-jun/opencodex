@@ -37,7 +37,7 @@ file, and removes it again. Each client below has its own switch:
 
 See the [GitHub Copilot Desktop App setup guide](/guides/github-copilot-app/) for database requirements and session protection.
 
-From the CLI, `ocx integration client enable|disable --client <id>` changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
+From the CLI, `ocx client on|off <id>` (or `ocx integration client enable|disable --client <id>`) changes this machine only, like the dashboard toggle. On a Remote Link Home that uses route intent, the change is recorded as the Home's own decision, so `ocx sync` keeps it, and linked Children keep their defaults. To change what Children inherit, use `ocx route to <client> on|off`. On a Remote Link Child a plain toggle is refused and prints the Home command for that device; use `ocx route to <client> off --local` there to opt that Child out. See [Remote Link](/guides/remote-link/#route-clients-per-device).
 
 ## Gentle Shell
 
@@ -217,6 +217,11 @@ stops that deletion. Cleanup is sequential: earlier successful disables are not 
 one fails. If compensation also fails, a client file may be left in an intermediate state. Inspect
 the reported client files and retained recovery snapshots before retrying; retained state does not
 mean every client was restored or left unchanged.
+
+If you already removed the OpenCodex entries from a client's config yourself, disabling the client or running `ocx uninstall`
+only drops OpenCodex's record of them and leaves the file alone. It stops when part of an entry is left, when an entry under
+another name still uses the address of OpenCodex, when Kilo or OpenCode has the entry in another of its global config files, or when the client's config directory is missing. The message names the file.
+If the client is gone for good, create that directory again, empty, and run `ocx uninstall` once more.
 
 For Gajae built-in presets, keep the routing choice in `~/.gjc/agent/config.yml`:
 
@@ -477,7 +482,7 @@ If opencodex is killed or the machine loses power while it changes a client's co
 stays in the `integrations` folder of the opencodex config directory. The next `ocx start`, change to the same client
 or `ocx uninstall` uses it to finish or undo the change. Edits you made to the file in the meantime are kept.
 
-Until then the dashboard shows the client as recovering. **Retry** finishes or undoes the change right away. If the operation
+Until then the dashboard shows the client as recovering. **Retry**, or `ocx client recover <client>` in a terminal, finishes or undoes the change right away. If the operation
 never took effect, its usual confirmation opens so you can run it again. No confirmation opens when the client uses another
 config file by now, or when the backup an interrupted undo needs has expired. An Aside profile is only settled: Retry keeps your
 sync choice as it is and opens nothing.
@@ -498,6 +503,20 @@ beside the others with `.corrupt` at the end of its name and stops nothing. Clin
 a damaged record, or an edit to one of the files after the interruption, stops the uninstall. Close Cline and follow the message.
 A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
 only when the two files are in order or the directory is gone for good.
+
+### Codex
+
+Codex shows `recovering` when OpenCodex was killed while it changed your Codex configuration. `ocx status` and `ocx doctor` say what was interrupted and what to do.
+
+- **Connecting was interrupted.** The next `ocx start`, `ocx sync` or `ocx restore` finishes or undoes it. Edits you made since then stay.
+- **Restoring was interrupted.** OpenCodex changes nothing by itself. Run `ocx restore` to finish, or connect Codex again with its switch, or with `ocx sync` while Codex is switched on. If you added your own `[model_providers.opencodex]` table in the meantime, it stays.
+- **OpenCodex cannot tell which values it wrote.** This can happen when `config.toml` was edited at the same moment, or after a crash of version 2.100.38. Run:
+
+```bash
+ocx restore --set-aside-interrupted
+```
+
+The command saves a private backup in your Codex home and clears the interrupted record. It leaves `config.toml` as it is, so check `openai_base_url`, `experimental_realtime_ws_base_url` and `web_search` yourself. The backup holds the earlier values. Then run `ocx restore`, which removes the routing that still carries the OpenCodex marker. That also switches Codex off. To connect it again, use its switch or run `ocx restore back` while the proxy is running.
 
 ### Before you go back to an older opencodex version
 
@@ -616,6 +635,10 @@ Back up the client configuration yourself, then remove unneeded entries or reduc
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the client's switch on the Route page.
 
+**These files must be UTF-8 text.** A file in another encoding, for example a `.env` with a comment that was
+saved in a Windows code page, is left unchanged. Connect, Replace, disconnect and restore then refuse, and the
+message names the file. Save it as UTF-8 in your editor and try again.
+
 For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 
@@ -678,14 +701,37 @@ reasoning choices. The switch here is what matters when you launch `opencode` di
 
 ## From the terminal
 
-The same operations are available headlessly:
+`ocx client` covers every client on this page, and also Codex, Claude Code, Claude Desktop, Grok,
+Antigravity and `agy`. It sends the same requests as the dashboard:
+
+```bash
+ocx client list                       # every client with its state
+ocx client on hermes --preview        # what would change, without changing it
+ocx client on hermes                  # connect; adds only OpenCodex's own settings
+ocx client off hermes                 # disconnect; removes only those
+ocx client status hermes --json       # one client in full
+ocx client doctor                     # what needs attention, with the command for it
+ocx client recover hermes             # settle an interrupted change, like Retry
+ocx client history hermes
+ocx client restore --op <opId> [--confirm-drift]
+```
+
+- `--profile` selects an Aside account ID or a Hermes profile name. `ocx client profiles aside` and
+  `ocx client profiles hermes` list them.
+- A conflict is refused. Add `--overwrite-conflict` to `on` only when you want to replace the settings
+  that are there.
+- `ocx client doctor --retry` settles every interrupted change. When a change did not take effect, it
+  prints the command that repeats it and leaves the decision to you.
+- Cursor is listed, but it is connected [inside Cursor](/guides/cursor-private-inference/).
+- Exit codes: 0 done or nothing to fix, 1 something needs attention or failed, 2 wrong usage, 4 not
+  found, 5 refused.
+
+The older `ocx integration client` commands keep working, as in the examples below:
 
 ```bash
 ocx integration client status
 ocx integration client enable --client hermes
 ocx integration client disable --client hermes
-ocx integration client history --client hermes
-ocx integration client restore --op <opId> [--confirm-drift]
 ```
 
 ### Opt-in alias model names

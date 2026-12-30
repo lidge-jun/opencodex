@@ -21,7 +21,7 @@ export const REPORT_DIRECTORY = "OCX_NETNS_REPORT_DIR";
 
 export const SUITE_DIRECTORY = "tests/e2e-style";
 /** Discovery must find these. A renamed suite fails the job instead of dropping out of it. */
-export const REQUIRED_SUITES: readonly string[] = ["parity-harness-home-swap", "parity-harness-runner", "parity-harness-sim"]
+export const REQUIRED_SUITES: readonly string[] = ["parity-acp-cli", "parity-harness-home-swap", "parity-harness-runner", "parity-harness-sim", "parity-link-child"]
   .map(name => SUITE_DIRECTORY + "/" + name + ".test.ts");
 const NAMESPACE_USE = /\b(?:unshare|namespaceGate|namespaceCommand|namespaceUnavailableReason|requireNamespace|isInNamespace)\b/;
 

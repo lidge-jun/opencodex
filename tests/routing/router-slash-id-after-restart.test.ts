@@ -174,7 +174,6 @@ describe("remembered ids are only a last resort for decoding", () => {
       const route = routeModel(next, `${PROVIDER}/${ENCODED}`);
       return [route.provider.baseUrl, route.provider.apiKey, route.modelId];
     };
-    // The new key may not offer this model, and then the provider refuses the request.
     expect(sent()).toEqual([URL_A, "fixture-key-2", NEW_ID]);
     expect(routed(next, "never-listed")).toBe("never-listed");
     live(ENCODED);

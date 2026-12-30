@@ -96,7 +96,6 @@ describe("google error classification & quota exhaustion", () => {
       expect(isQuotaExhaustedBody(jsonBodyNoStatus)).toBe(true);
       expect(safeAntigravityHttpErrorMessage(429, jsonBodyNoStatus)).toContain("Antigravity quota exhausted");
 
-      // Also verify raw plain text payload
       expect(isQuotaExhaustedBody(phrase)).toBe(true);
       expect(safeAntigravityHttpErrorMessage(429, phrase)).toContain("Antigravity quota exhausted");
     });

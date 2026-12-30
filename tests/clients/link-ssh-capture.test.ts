@@ -67,7 +67,6 @@ describe("ssh capture window", () => {
     expect(readFileSync(path, "utf8")).not.toMatch(/hunter2|alice|example\.test|203\.0|2222/);
 
     now = T0 + 15 * 60_000;
-    // The running ssh still prints; classification keeps working, but nothing is stored.
     expect(spawn.stderrLine("Host key verification failed.")).toBe(true);
     await opener.flush();
     expect(records(path)).toHaveLength(3);

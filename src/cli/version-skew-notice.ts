@@ -16,7 +16,7 @@ export function shouldNoticeVersionSkew(command: string | undefined, args: strin
     && prefix[1] !== "help";
 }
 
-export interface VersionSkewNoticeIo {
+interface VersionSkewNoticeIo {
   readRuntime?: typeof readRuntimePort;
   readConfig?: typeof readConfigDiagnostics;
   probe?: typeof proxyIdentityAt;

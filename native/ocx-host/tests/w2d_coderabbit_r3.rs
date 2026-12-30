@@ -40,7 +40,6 @@ async fn replacement_host_serves_history_written_after_it_was_constructed() {
     host_a.state.record_request(entry("a1"));
     host_a.state.flush_usage_log_async().await;
 
-    // Host B is constructed while A still owns the home. It must defer replay.
     let state_b = HostState::new(
         HostConfig::default(),
         home.dir.clone(),

@@ -1,7 +1,6 @@
 use super::*;
 use std::sync::mpsc;
 
-/// Reserve a fresh home atomically. A stale file or concurrent test is never reused.
 struct TestLedger(PathBuf);
 
 impl TestLedger {
@@ -135,7 +134,7 @@ fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
     assert!(!writer.flush_bounded(Duration::ZERO));
     writer.set_home(None);
     writer.enqueue_line("late".into(), "{}".into());
-    assert_eq!(writer.failures(), 2); // flush timeout and late admission
+    assert_eq!(writer.failures(), 2);
     assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
     advance.send(()).unwrap();
     assert_eq!(ready.recv_timeout(timeout).unwrap(), "last");
@@ -247,7 +246,6 @@ fn stalled_accounting_charges_encoded_bytes_and_recovers_after_a_gap() {
         assert_eq!(bytes + id.len(), charge);
         UsageLine::Request(id, line.unwrap(), kind)
     };
-    // Encode before blocking the writer so a slow build cannot time out the sink.
     let rows = (0..10).map(|_| row()).collect::<Vec<_>>();
     let (writer, release, seen) = stalled_writer();
     let timeout = Duration::from_secs(5);
@@ -298,7 +296,6 @@ fn zero_send_row_pressure_preserves_accounting_slots_and_one_separate_gap() {
     release.send(()).unwrap();
     assert!(writer.flush_bounded(timeout));
     let events: Vec<_> = seen.try_iter().collect();
-    // The first in-flight request was observed above. The marker is separate.
     assert_eq!(events.len(), USAGE_WRITER_QUEUE_CAP);
     let marker = ZERO_SEND_PENDING_ROWS - 1;
     assert!(events[..marker].iter().all(|&k| k == UsageKind::ZeroSend));
@@ -349,7 +346,6 @@ fn last_failed_settlement_recovers_the_warning_after_a_stalled_backlog() {
     for id in ["middle", "last"] {
         writer.enqueue_line(id.into(), "{}".into());
     }
-    // Only the admitted items retain the lock during both marker attempts.
     writer.set_home(None);
     release.send(()).unwrap();
     assert!(writer.flush_bounded(timeout));
@@ -455,7 +451,7 @@ fn zero_send_refusals_leave_space_for_sends_and_usage() {
 
     state.record_request(sent);
     state.record_request(usage.clone());
-    state.record_request(usage); // No room left even for an accounting row.
+    state.record_request(usage);
     assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
     assert_eq!(state.usage_write_failures(), 3);
     let live = state.summarize_usage();
@@ -485,7 +481,6 @@ fn opaque_sink_gets_only_caller_lines_even_after_refusal_and_failure() {
         String::with_capacity(MAX_PENDING_LOG_BYTES),
     );
     writer.enqueue_line("failed".into(), "one".into());
-    // Neither an ID nor a payload with the same spelling is an internal marker.
     writer.enqueue_line("gap".into(), PERSISTENCE_GAP.into());
     writer.enqueue_line("last".into(), "two".into());
     assert!(writer.flush_bounded(Duration::from_secs(5)));
@@ -595,7 +590,6 @@ fn append_budget_counts_the_newline_and_preserves_prior_rows() {
     append(6).unwrap();
     assert!(append(6).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n");
-    // Simulate a short write, followed by a complete row missing its newline.
     open().write_all(b"{").unwrap();
     assert!(append(10).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n{\n");

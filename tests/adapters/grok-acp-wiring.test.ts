@@ -147,7 +147,6 @@ describe("grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring", () =>
     expect(deriveInitProviders().some(p => p.id === "cursor-acp")).toBe(false);
     expect(Object.hasOwn(deriveKeyLoginMap(), "cursor-acp")).toBe(false);
 
-    // Saved cursor-acp configs keep resolving their live adapter
     expect(getAdapterDefinition("cursor-acp")).toBeDefined();
     expect(createRegisteredAdapter({
       adapter: "cursor-acp",
@@ -310,7 +309,6 @@ describe("grok-acp, grok-legacy-oauth, and cursor-acp deprecation wiring", () =>
       detail: XAI_LEGACY_PRIVACY_MESSAGE,
     });
 
-    // Malformed JSON rejected with 400; non-string cancel flowId rejected with 404 (P2-3)
     const malformedReq = new Request("http://127.0.0.1:10100/api/grok-legacy-oauth/login", {
       method: "POST",
       headers: { "content-type": "application/json" },

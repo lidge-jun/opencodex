@@ -3,20 +3,16 @@ import { Button } from "@/components/ui-v2/button";
 import { Banner } from "../components/v2-startup/primitives";
 import { IconRefresh } from "../icons";
 import { useI18n } from "../i18n/shared";
+import { cachedDateFormatter } from "../intl-formatters";
 import { fetchLinkDiagnostics, type LinkDiagnosticView, type LinkDiagnosticsView } from "../remote-link-diagnostics-api";
 
 const MISSING = <span className="text-fg-subtle">—</span>;
 
 type DiagnosticsState = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; view: LinkDiagnosticsView } | { kind: "error" };
 
-const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const DIAGNOSTIC_TIME_OPTIONS: Intl.DateTimeFormatOptions = { dateStyle: "short", timeStyle: "medium" };
 function formatTime(locale: string, timestamp: number): string {
-  let format = dateFormats.get(locale);
-  if (!format) {
-    format = new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "medium" });
-    dateFormats.set(locale, format);
-  }
-  return format.format(new Date(timestamp));
+  return cachedDateFormatter(locale, DIAGNOSTIC_TIME_OPTIONS).format(new Date(timestamp));
 }
 
 function stateText(record: LinkDiagnosticView): string | null {
@@ -24,10 +20,6 @@ function stateText(record: LinkDiagnosticView): string | null {
   return record.state ?? null;
 }
 
-/**
- * Read-only view of this runtime's bounded link diagnostics (GET /api/link/diagnostics). It loads
- * only when opened, so the Remote Link page makes no extra request until an operator asks for it.
- */
 export function RemoteLinkDiagnostics({ apiBase }: { apiBase: string }): ReactElement {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
@@ -58,19 +50,21 @@ export function RemoteLinkDiagnostics({ apiBase }: { apiBase: string }): ReactEl
 
   return (
     <section className="remote-link-panel flex min-w-0 flex-col rounded-[12px] bg-surface p-1 ring-1 ring-line" aria-labelledby="remote-link-diagnostics-title">
-      <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <h3 id="remote-link-diagnostics-title" className="m-0 text-[15px] leading-6 font-semibold tracking-[-0.01em]">{t("remoteLinkDiagnostics.title")}</h3>
           <span className="text-[13px] leading-5 text-fg-muted">{t("remoteLinkDiagnostics.hint")}</span>
         </div>
-        {open && (
-          <Button variant="ghost" size="sm" data-action="link-diagnostics-refresh" onClick={() => void load()} disabled={state.kind === "loading"}>
-            <IconRefresh />{t("link.refresh")}
+        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
+          {open && (
+            <Button variant="ghost" size="sm" data-action="link-diagnostics-refresh" onClick={() => void load()} disabled={state.kind === "loading"}>
+              <IconRefresh />{t("link.refresh")}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" data-action="link-diagnostics-toggle" aria-expanded={open} aria-controls="remote-link-diagnostics-body" onClick={toggle}>
+            {open ? t("remoteLinkDiagnostics.hide") : t("remoteLinkDiagnostics.show")}
           </Button>
-        )}
-        <Button variant="outline" size="sm" data-action="link-diagnostics-toggle" aria-expanded={open} aria-controls="remote-link-diagnostics-body" onClick={toggle}>
-          {open ? t("remoteLinkDiagnostics.hide") : t("remoteLinkDiagnostics.show")}
-        </Button>
+        </div>
       </div>
       {open && (
         <div id="remote-link-diagnostics-body" className="flex min-w-0 flex-col gap-2 rounded-[8px] bg-bg p-3 ring-1 ring-line" aria-live="polite">

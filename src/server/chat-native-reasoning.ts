@@ -2,7 +2,7 @@ import type { OcxProviderConfig, OcxReasoningReplayScopeRef } from "../types";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import { chatReasoningReplayPolicy, isChatRecord } from "../adapters/openai-chat/reasoning-replay";
 import { bindReasoningReplayScope, reasoningReplayDestinationIdentity,
-  reasoningReplayKeyCredentialIdentity, rememberReasoningForCall } from "../responses/reasoning-replay-cache";
+  reasoningReplayKeyCredentialIdentity, rememberReasoningForCall, REASONING_REPLAY_MAX_TOTAL_BYTES } from "../responses/reasoning-replay-cache";
 import { reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest } from "./request-log-conversation";
 
 type Rec = Record<string, unknown>;
@@ -44,7 +44,7 @@ export function nativeChatReasoningCapture(
 ) {
   const choices = new Map<number, { text: string; calls: Map<number, string> }>();
   const accounting = { kind: "retained_collectors" as const };
-  // This optional fallback cannot retain more than the cache it feeds (256 KiB / 64 calls).
+  // Streaming capture keeps its own smaller allowance until the choice completes.
   const maxBytes = 256 * 1024;
   let bytes = 0;
   let callCount = 0;
@@ -57,7 +57,9 @@ export function nativeChatReasoningCapture(
     disabled = true;
   };
   const remember = (text: string, calls: Iterable<string>) => {
-    for (const id of calls) rememberReasoningForCall(id, text, scope);
+    if (Buffer.byteLength(text) > REASONING_REPLAY_MAX_TOTAL_BYTES) return;
+    let shared = text;
+    for (const id of calls) shared = rememberReasoningForCall(id, shared, scope) ?? shared;
   };
   const observe = (value: Rec) => {
     if (disabled || !Array.isArray(value.choices)) return;

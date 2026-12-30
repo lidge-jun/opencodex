@@ -1,13 +1,12 @@
 /**
- * One Accounts-tab login row. Split out of ProviderCatalog when unified search made the
- * list composition (four groups, headings, jump chips) the interesting part of that file
- * and this row's nine-way button matrix the noise. Behaviour is unchanged.
+ * One Accounts-tab login row with unified single-row anatomy:
+ * fixed icon slot | flexible identity column | flush-right action cluster.
  */
 import { useT } from "../../i18n/shared";
 import { LoginHint } from "../login-url-block";
 import { ProviderIcon } from "../provider-workspace/ProviderRail";
 import { shouldShowLoginHint, type CatalogLoginHint } from "./login-hint-visibility";
-import type { AccountLoginRow, AccountLoginStatus } from "./account-row-types";
+import { parseCatalogAccountLabel, type AccountLoginRow, type AccountLoginStatus } from "./account-row-types";
 
 export default function CatalogAccountRow({
   row,
@@ -40,32 +39,49 @@ export default function CatalogAccountRow({
   const t = useT();
   const busy = busyProvider === row.id;
   const loggedIn = !!status?.loggedIn;
+  const hasError = !loggedIn && Boolean(status?.error);
   const statusText = loggedIn
     ? (status?.email ?? row.statusLabel ?? t("modal.accountLoggedIn"))
     : (status?.error ?? row.statusLabel ?? t("modal.accountLoggedOut"));
-  // A first-time add is the one moment the operator has no other way in:
-  // the provider has no workspace panel yet, so without this the
-  // authorization URL is computed and never drawn.
+  const { primary, qualifier } = parseCatalogAccountLabel(row.label);
   const showHint = shouldShowLoginHint(row, busyProvider, loginHint);
+
   return (
-    <div className={`list-row provider-catalog-account-row${showHint ? " provider-catalog-account-row--waiting" : ""}`}>
+    <div
+      className={`list-row provider-catalog-account-row${showHint ? " provider-catalog-account-row--waiting" : ""}`}
+      data-account-provider={row.id}
+      data-account-state={loggedIn ? "connected" : hasError ? "error" : "disconnected"}
+    >
       <div className="provider-catalog-account-row-head">
-        {/* Account rows are providers too. A logo beside Cursor and a bare
-            tile beside Kiro reads as a bug, not as a distinction. */}
         <ProviderIcon name={row.id} cls="provider-icon provider-icon-sm" />
-        <div>
-          <div className="title">{row.label}</div>
-          <div className="sub">{statusText}</div>
+        <div className="provider-catalog-row-identity">
+          <div className="title" title={row.label}>
+            <span className="provider-catalog-row-name">{primary}</span>
+            {qualifier && (
+              <span className="provider-catalog-row-qualifier">
+                {" "}<span className="provider-catalog-row-sep" aria-hidden="true">·</span>{" "}
+                {qualifier}
+              </span>
+            )}
+          </div>
+          <div
+            className={`sub provider-catalog-account-status${loggedIn ? " is-connected" : hasError ? " is-error" : ""}`}
+            title={statusText}
+          >
+            {(loggedIn || hasError) && <span className="provider-catalog-status-dot" aria-hidden="true" />}
+            <span className="provider-catalog-status-text">{statusText}</span>
+          </div>
         </div>
-        <div className="provider-catalog-badges">
+        <div className="provider-catalog-account-actions">
           {row.kind === "key" ? null : row.kind === "codex" ? (
             <>
               {loggedIn && (
-                <a className="btn btn-ghost" href={row.href ?? "#codex-set"}>{t("modal.accountManage")}</a>
+                <a className="btn btn-sm btn-ghost" href={row.href ?? "#codex-set"}>{t("modal.accountManage")}</a>
               )}
               {onLogin && (
-                <button type="button"
-                  className={loggedIn ? "btn btn-ghost" : "btn btn-primary"}
+                <button
+                  type="button"
+                  className={loggedIn ? "btn btn-sm btn-ghost" : "btn btn-sm btn-primary"}
                   disabled={busy}
                   onClick={() => { if (!busy) onLogin(row.id); }}
                 >
@@ -76,14 +92,14 @@ export default function CatalogAccountRow({
           ) : loggedIn ? (
             <>
               {onManage && (
-                <button type="button" className="btn btn-ghost" onClick={() => onManage(row.id)}>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onManage(row.id)}>
                   {t("modal.accountManage")}
                 </button>
               )}
               {onLogin && (
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn btn-sm btn-ghost"
                   disabled={busy}
                   onClick={() => { if (!busy) onLogin(row.id, true); }}
                 >
@@ -91,20 +107,32 @@ export default function CatalogAccountRow({
                 </button>
               )}
               {busy && onCancelLogin && (
-                <button type="button" className="btn btn-ghost" onClick={() => onCancelLogin(row.id)}>
+                <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCancelLogin(row.id)}>
                   {t("common.cancel")}
                 </button>
               )}
               {onLogout && !busy && (
-                <button type="button" className="btn btn-ghost" onClick={() => onLogout(row.id)}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost provider-catalog-logout-btn"
+                  onClick={() => onLogout(row.id)}
+                >
                   {t("modal.accountLogout")}
                 </button>
               )}
             </>
           ) : busy ? (
-            onCancelLogin && <button type="button" className="btn btn-ghost" onClick={() => onCancelLogin(row.id)}>{t("common.cancel")}</button>
+            onCancelLogin && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => onCancelLogin(row.id)}>
+                {t("common.cancel")}
+              </button>
+            )
           ) : (
-            onLogin && <button type="button" className="btn btn-primary" onClick={() => onLogin(row.id)}>{t("modal.accountLogin")}</button>
+            onLogin && (
+              <button type="button" className="btn btn-sm btn-primary" onClick={() => onLogin(row.id)}>
+                {t("modal.accountLogin")}
+              </button>
+            )
           )}
         </div>
       </div>

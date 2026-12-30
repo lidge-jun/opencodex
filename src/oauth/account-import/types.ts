@@ -67,10 +67,6 @@ export function throwIfAccountImportAborted(signal?: AbortSignal): void {
 export interface CockpitAccountRecord {
   email: string;
   refreshToken: string;
-  /**
-   * Operator-supplied Cloud Code Assist project, used only when automatic discovery finds none
-   * and only after the account's own token proves it can use that project.
-   */
   projectId?: string;
 }
 

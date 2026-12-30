@@ -1,8 +1,3 @@
-/**
- * Plan memory for the main Codex account. It lives outside main-account.ts so
- * account lifecycle can clear it without importing the credential writer, which
- * imports lifecycle back.
- */
 let mainAccountPlan: string | null = null;
 let jwtPlanAttempted = false;
 

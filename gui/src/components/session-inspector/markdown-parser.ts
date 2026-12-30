@@ -1,11 +1,11 @@
 import type { SessionFormattingOptions } from "./formatting";
 
-export const XML_PALETTE_SIZE = 8;
-export const MAX_PARSE_DEPTH = 10;
+const XML_PALETTE_SIZE = 8;
+const MAX_PARSE_DEPTH = 10;
 
-export type TableAlign = "left" | "center" | "right";
+type TableAlign = "left" | "center" | "right";
 
-export interface ListItemNode {
+interface ListItemNode {
   content: string;
   checked?: boolean;
 }
@@ -614,11 +614,6 @@ function estimateBlockTokens(text: string): number {
   return text ? Math.max(1, Math.ceil(text.length / 4)) : 0;
 }
 
-/**
- * Build a nested outline tree (XML tag hierarchy + Markdown headings) from a prompt block's text
- * using the exact same deterministic node IDs rendered by MarkdownBlockBody, so every outline item
- * displays true nesting and jumps accurately to its DOM node in the center pane.
- */
 export function buildBlockOutlineTree(
   blockId: string,
   text: string,

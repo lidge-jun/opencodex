@@ -1,11 +1,3 @@
-/**
- * Mid-thread `configuration_update` reasoning-effort extraction and bounded continuation
- * inheritance (issue #9578; parity with CLIProxyAPI commit f545229).
- *
- * Pure leaf module: no runtime imports from providers, Lab, routing, or request logging, so
- * both transport/adapter layers and core passthrough owners can share it without cycles or
- * boundary violations.
- */
 import type { AdapterRequest } from "../../adapters/base";
 import {
   connectionReplayScopeForThread,
@@ -73,7 +65,6 @@ function validResponseId(value: unknown): string | undefined {
   return trimmed;
 }
 
-/** Validate and normalize a reasoning effort from `configuration_update` against the closed ladder. */
 export function normalizeConfigurationUpdateEffort(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const normalized = raw.trim().toLowerCase();
@@ -96,7 +87,6 @@ export function extractLatestConfigurationUpdateEffort(body: unknown): string | 
   return latest;
 }
 
-/** Build the closed-set `AdapterRequest["reasoningLog"]` payload for a `configuration_update` effort. */
 export function configurationUpdateReasoningLog(effort: string): NonNullable<AdapterRequest["reasoningLog"]> {
   return {
     effectiveEffort: effort,
@@ -267,11 +257,6 @@ export function bindConfigurationUpdateEffortScope(
   else logEffortScopes.delete(logCtx);
 }
 
-/**
- * If an outbound OpenAI-operated request carries no explicit `configuration_update` reasoning log,
- * attach any effort inherited from its serialized top-level `previous_response_id` within `logCtx`'s
- * bound scope — without reparsing `request.body`.
- */
 export function attachInheritedConfigurationUpdateReasoning(
   logCtx: object,
   request: AdapterRequest,

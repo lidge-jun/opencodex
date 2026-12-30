@@ -64,7 +64,7 @@ describe("recorded mutations", () => {
     }
     const shown = ALLOW_RULES.filter((_rule, index) => results[index]!.isShownHere).map(({ check }): string => check);
     expect([...new Set(shown)].sort()).toEqual([
-      "build_sha", "clock_ms", "connection", "content_length", "duration", "engine_port", "generated_id", "http_date", "transfer_encoding", "upstream_port", "uptime",
+      "build_sha", "clock_ms", "connection", "content_length", "duration", "engine_port", "generated_id", "http_date", "random_uuid", "transfer_encoding", "upstream_port", "uptime",
     ]);
   });
 

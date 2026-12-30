@@ -72,21 +72,13 @@ export function splitAtPossibleSerializedToolCall(
   return split(text.length);
 }
 
-/**
- * The line, fence and inline-code state after `text`. Serialized blocks are neutralised first so
- * the scan runs through the whole text instead of stopping at the first opening tag; a block ends
- * mid-line, which is exactly what the neutral spelling reports too.
- */
+/** The line, fence and inline-code state after `text`. */
 export function contextAfter(text: string, context: TextContext): TextContext {
   if (text.length === 0) return context;
   return splitAtPossibleSerializedToolCall(text.replace(new RegExp(`<tool_call${TAG_SUFFIX}>`, "g"), "<tool-call>"), context, true).context;
 }
 
-/**
- * A deferred header/fence can itself be long. While its unresolved portion only grows, a
- * chunk-local check suffices; the first resolving character goes back through the full splitter.
- * Each unbounded phase is scanned once on entry and once on exit, preserving its Markdown rules.
- */
+/** A deferred header/fence can itself be long. */
 export function deferredContinuationBreak(text: string, context: TextContext): RegExp | undefined {
   const opening = OPENING.exec(text)?.[0];
   if (opening) {

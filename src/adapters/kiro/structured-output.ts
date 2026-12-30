@@ -5,24 +5,7 @@ import { kiroRejectedSchemaKeys, sanitizeKiroSchema } from "../kiro-tools";
 import { readKiroJson } from "./structured-output-json";
 import { assertKiroStrictSchemaSupported, kiroStrictSchemaProblem, rewriteKiroWrappedRefs } from "./structured-output-schema";
 
-/**
- * Structured output on Kiro, emulated through a private terminal tool.
- *
- * The CodeWhisperer wire has no schema-constrained response mode, which is why this adapter used to
- * refuse `text.format` json_schema/json_object outright: a caller that expects parseable JSON and
- * receives prose fails downstream. Refusing kept that promise but broke every caller that only asks
- * for a small JSON answer — T3 Code titles each thread through a Messages `output_config.format`
- * request, and Claude Code's own structured-output calls take the same path.
- *
- * The wire does carry tool input schemas, and a tool call's input is JSON by construction. So a
- * structured-output turn advertises one tool whose input schema IS the caller's format, tells the
- * model to answer by calling it, and relays the call's input as the assistant's text. The promise
- * is unchanged: the client receives JSON that parsed and passed the checks below, or an error —
- * never prose. A non-strict format gets light checks (root type and the root's `required` keys),
- * the same position the Cursor prompt fallback takes. A `strict: true` format is validated against
- * the whole schema (structured-output-schema.ts), and a strict schema that validator cannot enforce
- * is refused before sending.
- */
+/** Structured output on Kiro, emulated through a private terminal tool. */
 export interface KiroStructuredOutputSpec {
   /** The caller's schema exactly as sent; absent when only "a JSON object" was requested. */
   schema?: Record<string, unknown>;
@@ -30,14 +13,7 @@ export interface KiroStructuredOutputSpec {
   strict?: boolean;
   /** The tool input schema actually advertised: stripped of what this model rejects, and wrapped when `wrapped` is true. */
   toolSchema: Record<string, unknown>;
-  /**
-   * True when the answer rides the tool input's `value` property instead of BEING the input.
-   *
-   * Kiro, like Bedrock, accepts only an object-typed tool input root and refuses a root
-   * anyOf/oneOf/allOf. kiro-tools flattens such roots for ordinary tools, which is harmless for an
-   * argument bag but would silently change the meaning of a caller's output contract — a root
-   * `anyOf` would become "any of these properties". Wrapping keeps the schema intact one level down.
-   */
+  /** True when the answer rides the tool input's `value` property instead of BEING the input. */
   wrapped: boolean;
   name?: string;
   description?: string;
@@ -56,12 +32,7 @@ function isPlainObjectRoot(schema: JsonRecord): boolean {
     && !["anyOf", "oneOf", "allOf", "$ref"].some(key => Object.hasOwn(schema, key));
 }
 
-/**
- * The structured-output contract this turn carries, or undefined for an ordinary turn.
- *
- * `options.textFormat` is the source; `_structuredOutput` alone (no format object) still means the
- * caller expects JSON, so it is honoured as the weakest form of the contract: a JSON object.
- */
+/** The structured-output contract this turn carries, or undefined for an ordinary turn. */
 export function kiroStructuredOutputSpec(parsed: OcxParsedRequest): KiroStructuredOutputSpec | undefined {
   const format = parsed.options.textFormat;
   if (!format && !parsed._structuredOutput) return undefined;
@@ -82,11 +53,7 @@ export function kiroStructuredOutputSpec(parsed: OcxParsedRequest): KiroStructur
   const contract = { schema, ...(strict ? { strict } : {}) };
   const sanitized = sanitizeKiroSchema(schema, kiroRejectedSchemaKeys(parsed.modelId)) as JsonRecord;
   if (isPlainObjectRoot(schema)) return { ...contract, toolSchema: sanitized, wrapped: false, ...meta };
-  // `#/$defs/...` references resolve against the document root, which is now the wrapper. Hoist the
-  // definitions with them so a referenced schema still resolves after it moves under `value`, and
-  // re-point `#` and other root-relative references at `#/properties/value`, the original root.
-  // A root `$id` stays at the wrapper root with the hoisted definitions, so references keep the
-  // same base; moved under `value` it would start a new resource.
+  // `#/$defs/...` references resolve against the document root, which is now the wrapper.
   const { $defs, definitions, $id, ...inner } = rewriteKiroWrappedRefs(sanitized) as JsonRecord;
   return {
     ...contract,
@@ -120,16 +87,7 @@ export function kiroStructuredOutputTool(spec: KiroStructuredOutputSpec): Record
   };
 }
 
-/**
- * The prose half of the structured-output contract, at most `maxChars` long.
- *
- * The caller's schema is restated verbatim because the advertised one is sanitized for most models:
- * `kiroRejectedSchemaKeys` drops `additionalProperties`, `pattern`, length and range keywords
- * unless a probe measured that model id taking them, so the tool schema alone can leave the model
- * without constraints the caller wrote. Keywords the model does keep are repeated here as well. A
- * schema that does not fit the injected-instruction budget is dropped whole rather than cut
- * mid-JSON.
- */
+/** The prose half of the structured-output contract, at most `maxChars` long. */
 export function kiroStructuredOutputInstructions(
   spec: KiroStructuredOutputSpec,
   hasOrdinaryTools: boolean,
@@ -183,13 +141,7 @@ function matchesJsonType(value: unknown, type: string): boolean {
   }
 }
 
-/**
- * The root types a schema admits, including through a root `anyOf`/`oneOf` whose every branch
- * declares a type. A composed root is exactly the wrapped case, where a model can hand back the
- * answer JSON-encoded inside `value` as a string; without this, a root that admits only objects and
- * arrays would accept that string because the root itself declares no `type`. A branch without a
- * declared type (or a `$ref`) admits anything, so the check is skipped rather than guessed.
- */
+/** The root types a schema admits, including through a root `anyOf`/`oneOf` whose every branch declares a type. */
 function admittedRootTypes(schema: JsonRecord): string[] {
   const own = declaredTypes(schema);
   if (own.length > 0) return own;
@@ -218,13 +170,7 @@ function structuredValueProblem(spec: KiroStructuredOutputSpec, value: unknown):
   return undefined;
 }
 
-/**
- * Strict validation of JSON `text` that already parsed: the JSON text to relay, or the problem.
- *
- * The strict validator reads the text again keeping every number's lexeme, so bounds, `const` and
- * `enum` judge the exact bytes the client will receive. The wrapped form relays the original bytes
- * of `value`, which keeps integers beyond 2^53 intact there too.
- */
+/** Strict validation of JSON `text` that already parsed: the JSON text to relay, or the problem. */
 function strictStructuredJson(schema: JsonRecord, text: string, wrapped: boolean): { json: string } | { problem: string } {
   const document = readKiroJson(text);
   if (!document) return { problem: "the value nests deeper than strict validation allows" };
@@ -238,13 +184,7 @@ function strictStructuredJson(schema: JsonRecord, text: string, wrapped: boolean
 
 const FAILURE_PREFIX = "Kiro structured output did not match the requested format";
 
-/**
- * Validate the structured-output tool's input and return the JSON text to relay.
- *
- * Both forms relay the model's own bytes rather than a re-serialization, so integers beyond 2^53,
- * numbers past the double range and key order survive exactly as written. The wrapped form relays
- * the original bytes of `value`.
- */
+/** Validate the structured-output tool's input and return the JSON text to relay. */
 export function parseKiroStructuredToolInput(
   spec: KiroStructuredOutputSpec,
   raw: string,
@@ -274,10 +214,7 @@ export function parseKiroStructuredToolInput(
     : { json: wrappedText };
 }
 
-/**
- * The original bytes of the wrapper's `value`, or undefined past the reader's nesting limit. Such a
- * value is refused rather than re-serialized, because re-serializing rewrites large numbers.
- */
+/** The original bytes of the wrapper's `value`, or undefined past the reader's nesting limit. */
 function wrappedValueText(text: string): string | undefined {
   const root = readKiroJson(text)?.value;
   const span = root?.kind === "object" ? root.entries.get("value") : undefined;
@@ -286,15 +223,7 @@ function wrappedValueText(text: string): string | undefined {
 
 const WHOLE_FENCE = /^```[A-Za-z0-9_-]*[ \t]*\r?\n([\s\S]*?)\r?\n?```$/;
 
-/**
- * Accept a plain-text answer only when it already IS the requested JSON.
- *
- * A model that ignores the tool and writes the JSON as text has still answered correctly, and
- * spending a second paid request to have it repeat the same bytes through a tool would be waste.
- * One whole-message code fence is unwrapped because that is the most common way models present
- * JSON; anything else — prose around the JSON, two fenced blocks, trailing commentary — is not JSON
- * and is refused, which sends the turn to the bounded retry or to an error.
- */
+/** Accept a plain-text answer only when it already IS the requested JSON. */
 export function parseKiroStructuredText(spec: KiroStructuredOutputSpec, text: string): string | undefined {
   const trimmed = text.trim();
   const candidate = WHOLE_FENCE.exec(trimmed)?.[1]?.trim() ?? trimmed;
@@ -312,14 +241,7 @@ export function parseKiroStructuredText(spec: KiroStructuredOutputSpec, text: st
   return structuredValueProblem(spec, value) === undefined ? candidate : undefined;
 }
 
-/**
- * Whether Kiro stopped the way a finished answer stops: no stop reason, END_TURN or STOP_SEQUENCE.
- *
- * Every other stop reason (MAX_TOKENS, a content filter, an exhausted context window) has already
- * ended the inference upstream. Text cut by one of them is never accepted as the requested JSON,
- * even when its prefix parses, and a failed structured answer under one of them earns no retry:
- * the retry would hit the same limit or verdict, so the stop's own terminal handling runs instead.
- */
+/** Whether Kiro stopped the way a finished answer stops: no stop reason, END_TURN or STOP_SEQUENCE. */
 export function isKiroStructuredCleanStop(normalizedStopReason: string | undefined): boolean {
   return normalizedStopReason === undefined
     || normalizedStopReason === "END_TURN"
@@ -338,25 +260,13 @@ const KNOWN_STOP_REASONS = new Set([
   "TOOL_USE", "CONTENT_FILTERED", "GUARDRAIL_INTERVENED",
 ]);
 
-/**
- * Message for a bounded retry whose text was cut by a stop that does not end a finished answer. The
- * stop reason comes from upstream, so an unrecognized one is not echoed.
- */
+/** Message for a bounded retry whose text was cut by a stop that does not end a finished answer. */
 export function kiroStructuredStopFailure(normalizedStopReason: string): string {
   const stop = KNOWN_STOP_REASONS.has(normalizedStopReason) ? ` with ${normalizedStopReason}` : "";
   return `${FAILURE_PREFIX}: the bounded retry stopped${stop} before a complete answer`;
 }
 
-/**
- * Terminal for a turn that, after its one bounded retry, still produced no valid structured output.
- *
- * A hard error with `retryable: false` rather than the retryable `incomplete` the completion
- * contract uses for a malformed answer: the model has already been asked twice inside this turn, so
- * the proxy must not replay the whole turn on its own. The status is the 502 every other Kiro
- * model-output protocol error uses, which a client's own retry policy may still act on (Claude
- * outbound reports it as `overloaded_error`); that choice stays with the client. The distinct code
- * lets a caller tell this apart from a transport failure.
- */
+/** Terminal for a turn that, after its one bounded retry, still produced no valid structured output. */
 export function kiroStructuredOutputFailure(message: string, usage: OcxUsage): AdapterEvent {
   return markProxyError({
     type: "error" as const,

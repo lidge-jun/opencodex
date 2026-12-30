@@ -124,21 +124,8 @@ function openStateDb(stateDbPath: string): Database {
   return db;
 }
 
-/**
- * Append one JSONL line to a rollout using an O_APPEND handle, exactly like the Codex app's own
- * metadata writer (`append_rollout_item_to_path` in codex-rs `rollout/src/recorder.rs`).
- *
- * Why append instead of rewriting line 1:
- * - The app caches the live session's append handle and only reopens it when the handle is gone
- *   (codex-rs `RolloutWriterState::ensure_writer_open`). A temp+rename swap would orphan that
- *   handle; an in-place truncate would race the app's concurrent appends and clip new turns.
- * - The app folds metadata by replaying every `session_meta` line in file order, last-writer-wins
- *   (codex-rs `apply_session_meta_from_item`), so a trailing `session_meta` overrides earlier ones.
- *   Real rollouts already contain multiple `session_meta` lines for this reason.
- * O_APPEND makes each write land at EOF atomically, so it composes safely with the app appending
- * concurrently. We do not touch mtime: a fresh mtime is correct here (the app uses mtime as the
- * rollout's updated_at), and forcing it backwards could hide a real edit from list ordering.
- */
+// Append one JSONL line to a rollout using an O_APPEND handle, exactly like the Codex app's own
+// metadata writer (`append_rollout_item_to_path` in codex-rs `rollout/src/recorder.rs`).
 function appendRolloutLine(path: string, line: string): Buffer {
   assertLegacyHistoryRecord(line);
   // No O_CREAT: a disappeared target is not an invitation to recreate history.
@@ -268,18 +255,9 @@ export interface CodexHistorySyncResult {
   rows: number;
   files: number;
   ejectedRows?: number;
-  /** Set when a lock/busy error survived retries and the sync was SKIPPED, not empty. */
   failed?: true;
   /** Why the retry budget was exhausted when `failed` is set. */
   failureReason?: CodexHistoryFailureReason;
-  /**
-   * The specific integrity condition, when `failureReason` is `"integrity"`.
-   *
-   * `failureReason` alone tells an operator only that something was inconsistent, which
-   * reads as "retry or run doctor". Some of these are not retryable —
-   * `history_apply_ambiguous_reroute` means two histories produced the same row and the
-   * manifest needs a human — so the code travels with the result.
-   */
   integrityCode?: string;
 }
 
@@ -511,16 +489,6 @@ function rememberOriginal(manifest: CodexHistoryBackupManifest, row: ApplyRowSna
   const existing = manifest.entries[row.id];
   if (existing) {
     // A surviving entry means a previous route/restore cycle did not consume its manifest.
-    // Its `relabel` describes THAT attempt, and this one has not written yet, so a stale
-    // `committed` would let a later restore treat the marker as proof that OpenCodex
-    // authored an event flag the user had since set.
-    //
-    // The provenance tuple stays — it is the ORIGINAL, and a routed row must never
-    // overwrite it. But `hadFirstUserMessage` is not provenance: it describes the input to
-    // one routing write, and this attempt has its own. Leaving the previous attempt's value
-    // makes the new routed row match the expected post-image and erases activity that
-    // arrived in between. Re-record it, and promote the manifest so the field is covered by
-    // the schema that declares it.
     const previousRelabel = existing.relabel;
     const previousHadFirstUserMessage = existing.hadFirstUserMessage;
     existing.relabel = "pending";
@@ -535,22 +503,7 @@ function rememberOriginal(manifest: CodexHistoryBackupManifest, row: ApplyRowSna
       && row.source === existing.source;
     const observedEvent: 0 | 1 = Number(row.has_user_event) === 1 ? 1 : 0;
     if (observedEvent !== existing.hasUserEvent) {
-      // The row's event disagrees with the recorded baseline. Whether that is decidable is
-      // a function of DIRECTION and ORIGIN, not of one flag:
-      //
-      // - `1 -> 0` is always foreign. Nothing in this system clears the flag: routing only
-      //   ever sets it, the user only ever sets it, and legacy recovery sets it to 1. A
-      //   baseline that moved down is a decision this manifest does not own.
-      // - `0 -> 1` on an exec-origin entry is the user's. `routeExec` moves `source` to
-      //   `cli` and legacy recovery does not move it back, so an exec-origin row wearing
-      //   its original tuple was never routed away and back.
-      // - `0 -> 1` with `relabel: "none"` is the user's: a restore landed and undid the
-      //   previous relabel, so the observed row is the honest pre-route state.
-      // - `0 -> 1` where the previous route would have written 0 is the user's, because
-      //   OpenCodex could not have authored a 1 it never writes.
-      // - `0 -> 1` where the previous route WOULD have written 1, or where a legacy entry
-      //   records nothing about it, is undecidable: routing-never-landed-plus-activity and
-      //   routing-landed-then-legacy-recovery produce the same row. Refuse rather than pick.
+      // ever sets it, the user only ever sets it, and legacy recovery sets it to 1.
       const reverseDrift = observedEvent === 0;
       const execOrigin = existing.modelProvider !== "openai";
       const priorRouteWroteZero = previousHadFirstUserMessage === false;
@@ -597,11 +550,6 @@ function rowMatchesRestoreTuple(
 
 function rowMatchesExpectedPostImage(row: RestoreRowSnapshot, entry: CodexHistoryBackupEntry): boolean {
   if (entry.modelProvider === "openai") {
-    // Routing derived this from the message AT SNAPSHOT TIME (`routeOpenai`), so read the
-    // recorded flag when the manifest has one. Recomputing from the row's CURRENT message
-    // mistakes a first message the user sent after routing for OpenCodex's own write, and
-    // restore then erases it. Manifests written before the flag existed fall back to the
-    // current reading, which is exactly the behaviour this replaces and no worse.
     const hadMessage = entry.hadFirstUserMessage ?? hasFirstUserMessage(row.first_user_message);
     const postHasUserEvent = hadMessage ? 1 : entry.hasUserEvent;
     return rowMatchesRestoreTuple(row, "opencodex", entry.source, postHasUserEvent);
@@ -616,26 +564,8 @@ function rowMatchesExpectedPostImage(row: RestoreRowSnapshot, entry: CodexHistor
   );
 }
 
-/**
- * What `has_user_event` should read after restore, or `null` when the row is not one this
- * manifest owns.
- *
- * The field has two writers, so a final state cannot establish authorship on its own. Four
- * shapes cover every row reachable in practice, and the tuple the row wears says which:
- *
- * - **A** exactly the recorded original: untouched, or already restored.
- * - **B** the expected post-image: OpenCodex wrote it, so the recorded value is authoritative.
- * - **C** the original tuple with the flag moved 0 to 1: either Codex-side user activity, or
- *   OpenCodex routing that legacy recovery has since pulled back to the original provider.
- * - **D** the post-image tuple with the flag moved 0 to 1: a routed row the user then touched.
- *   No provenance needed - a row wearing the routed tuple was written by OpenCodex, so drift
- *   on top of it can only be what followed.
- *
- * Only C is ambiguous, and only when the route's own expected event was 1: then "routing
- * never landed and the user typed" and "routing landed and legacy recovery pulled it back"
- * produce an identical row, and nothing durable separates them. That one cell refuses. A
- * guess there either erases real activity or fabricates it.
- */
+// What `has_user_event` should read after restore, or `null` when the row is not one this manifest
+// owns.
 export function restoredUserEventFor(row: RestoreRowSnapshot, entry: CodexHistoryBackupEntry): 0 | 1 | null {
   if (rowMatchesRestoreTuple(row, entry.modelProvider, entry.source, entry.hasUserEvent)) {
     return entry.hasUserEvent;                                   // A
@@ -660,7 +590,6 @@ export function restoredUserEventFor(row: RestoreRowSnapshot, entry: CodexHistor
     if (entry.modelProvider !== "openai") return 1;
     if (entry.relabel === "none") return 1;
     if (entry.relabel === "committed") {
-      // OpenCodex authored the 1 only if its own routing write would have produced one.
       return routeExpectedEvent === 1 ? 0 : 1;
     }
     if (entry.relabel === undefined) return null;  // legacy manifest: the pre-existing refusal
@@ -818,14 +747,6 @@ export function readLatestSessionMeta(path: string): ParsedSessionMeta | null {
   return readLatestSessionMetaFromText(raw);
 }
 
-/**
- * Same fold as {@link readLatestSessionMeta}, restricted to this thread's own metadata.
- *
- * A forked/branched rollout appends the SOURCE thread's `session_meta` after its own, and the
- * app discards any record whose payload id is not the canonical thread id (codex-rs
- * `apply_session_meta_from_item`). Reading the last line regardless of id therefore answers
- * with a foreign thread's provider, which is neither what the app honors nor what we may patch.
- */
 function readLatestSessionMetaForId(path: string, expectedId: string): ParsedSessionMeta | null {
   const raw = readFileSync(path, "utf8");
   return readLatestSessionMetaForIdFromText(raw, expectedId);
@@ -906,11 +827,6 @@ function updateSessionMeta(
     return { changed: false, durableProvider: false, conflict: true };
   }
 
-  // Resolve by id. The app ignores `session_meta` lines whose payload id != the canonical
-  // thread id (codex-rs `apply_session_meta_from_item`), and a forked rollout trails the source
-  // session's metadata, so the last line is not necessarily this thread's. Patching that record
-  // would clone the wrong thread's meta into a line the app discards; skipping the file entirely
-  // left forked threads unroutable and, once routed, unrestorable.
   const latest = readLatestSessionMetaForId(path, expectedId);
   if (!latest) return { changed: false, durableProvider: false };
   const record = latest.record;
@@ -1145,8 +1061,6 @@ export function syncCodexHistoryProvider(
     return { rows: 0, files: 0 };
   }
   try {
-    // The guard encloses the entire synchronous attempt: DB CAS/commit, every rollout
-    // append and manifest consumption/finalization. No ownership publication can interleave.
     const write = () => syncCodexHistoryProviderUnsafe(provider, stateDbPath, backupPath);
     const retried = withHistoryRetryResult(() => opts.withWriteGuard ? opts.withWriteGuard(write) : write());
     return retried.ok ? retried.value : { rows: 0, files: 0, failed: true, failureReason: retried.reason };
@@ -1394,8 +1308,6 @@ function restoreCodexHistoryProvider(stateDbPath: string, backupPath: string): C
       const getCurrent = (id: string) => current.get(id);
       assertRestoreReadback(getCurrent, entries);
       beforeHistoryBackupConsumeForTests?.();
-      // The hook models the exact last-moment race: neither a newer database decision nor a
-      // same-id foreign session_meta may be hidden by deleting the only provenance manifest.
       assertRestoreReadback(getCurrent, entries);
       consumeBackupIfUnchanged(backupPath, stateDbPath, backup.fingerprint);
     } catch (error) {
@@ -1565,20 +1477,13 @@ export interface PendingHistoryCount {
   pendingRows: number;
   /** Entries still recorded in the backup manifest (restore targets). */
   backupEntries: number;
-  /** Set when the DB/manifest could not be read or their bound identity is invalid. */
   failed?: true;
   /** Distinguishes retryable contention/access from a manifest or target that needs review. */
   failureReason?: CodexHistoryFailureReason;
 }
 
-/**
- * Read-only migration progress probe for the guardian and `ocx doctor`. Opens sqlite
- * readonly with a SHORT busy timeout so a locked DB cannot stall a daemon tick. Only a
- * valid, database-bound backup manifest is actionable work; bare routed rows remain
- * untouched because their original provider is not known. Operator diagnostics keep the
- * default deep rollout validation. Recurring no-op probes explicitly opt out because any
- * nonempty manifest already prevents a no-op and the mutation path always preflights files.
- */
+// Read-only migration progress probe for the guardian and `ocx doctor`. Opens sqlite readonly with a
+// SHORT busy timeout so a locked DB cannot stall a daemon tick.
 export function countPendingOpencodexHistory(
   stateDbPath = resolveCodexStateDbPath(),
   backupPath = resolveExistingHistoryBackupPath(stateDbPath),

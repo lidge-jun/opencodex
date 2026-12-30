@@ -69,7 +69,6 @@ function transientChatProvider(name: string, extra: Record<string, unknown> = {}
   };
 }
 
-/** A failover combo over `count` distinct single-model providers, each on the counted path. */
 function comboOverTargets(count: number): OcxConfig {
   const providers: Record<string, unknown> = {};
   const targets: Array<{ provider: string; model: string }> = [];
@@ -174,12 +173,6 @@ describe("upstream sends per logical request", () => {
   });
 
   test("a Devin turn the budget refuses logs no send at the request boundary", async () => {
-    // The defect this pins lives in the outer runTurn path, not in the adapter: the attempt's
-    // first send was logged before the adapter ran, so a request with nothing left to spend
-    // recorded a send Devin never made. The direct-adapter case in tests/adapters covers the
-    // executor side; only this one can see `sendCount`. The budget is handed in already spent
-    // rather than arranged through combo arithmetic, which is how an earlier attempt at this
-    // case ended up admitting the send it meant to refuse.
     const previousHome = process.env.OPENCODEX_HOME;
     const previousJwtFlag = process.env.OPENCODEX_DEVIN_SEND_USER_JWT;
     const home = mkdtempSync(join(tmpdir(), "devin-send-denied-"));
@@ -230,8 +223,6 @@ describe("upstream sends per logical request", () => {
       const body = await response.text();
       const attempts = logCtx.attempts ?? [];
 
-      // The attempt must EXIST and be empty. An absent attempt would satisfy a zero count
-      // without proving the refusal was recorded against the turn that was refused.
       expect(attempts).toHaveLength(1);
       expect({
         // Pinned, not merely reported in the failure message. The refusal reaches the client as
@@ -275,9 +266,6 @@ describe("upstream sends per logical request", () => {
 
     expect(response.status).toBe(502);
     await response.text();
-    // Three same-target sends is the guarded profile's base allowance. The fourth send exists
-    // only as the shared final-recovery reserve, and a plain 5xx streak has no recovery to
-    // spend it on.
     expect(upstream.authorizations).toHaveLength(3);
     expect(totalSends(logCtx)).toBe(3);
   });
@@ -373,18 +361,12 @@ describe("upstream sends per logical request", () => {
     expect(new Set(bearers).size).toBe(3);
     expect(bearers[0]).toBe("Bearer sk-t0");
     expect(bearers).toContain("Bearer sk-t2");
-    // The first target keeps a whole ladder to itself.
     expect(sendCounts(logCtx)[0]).toBe(COMBO_TARGET_BASE_SENDS);
-    // And the request total is the declared policy total, which is what the derived scope can
-    // now actually enforce: before the shared ledger, each scope admitted against a counter that
-    // had only ever seen its own reservations.
     expect(totalSends(logCtx)).toBeLessThanOrEqual(comboExecutionBudgetPolicy(3).maxTotalModelSends);
     expect(totalSends(logCtx)).toBe(bearers.length);
   });
 
   test("a thirteen-target combo still reaches every declared fallback", async () => {
-    // The reported shape: a long failover combo exhausted the allowance after a few providers
-    // and returned the last 502 while later declared targets were never attempted at all.
     const upstream = alwaysFailing(502, "upstream busy");
     const logCtx: RequestLogContext = { model: "", provider: "" };
 
@@ -475,9 +457,6 @@ describe("ambiguous reset safety across Responses recovery", () => {
   });
 
   test("an OpenCode Go destination refuses an ambiguous pre-answer reset instead of replaying", async () => {
-    // The removed replaySafe exception let the first send to this destination retry a
-    // dropped inference once. With it gone the destination behaves like every other:
-    // reset before the answer -> refusal 429, exactly one send on the wire.
     const config = {
       defaultProvider: "go",
       providers: { go: transientChatProvider("go", { baseUrl: "https://opencode.ai/zen/go/v1" }) },
@@ -517,17 +496,10 @@ describe("ambiguous reset safety after outer recovery", () => {
     expect(totalSends(logCtx)).toBe(2);
   });
 
-  // The row above arms ONE same-target attempt, so the refusal it produces arrives with the
-  // arm already spent and nothing left to replay it. That is the case the guard at the top of
-  // the recovery loop already covered. The defect is the arm that still has an attempt left:
-  // the refusal is itself a 429, the while condition is still true, and the next attempt sends
-  // the turn a third time -- the exact duplicate inference the refusal exists to prevent.
   for (const adapter of ["openai-chat", "openai-responses"]) {
     test(`${adapter}: a second same-target 429 attempt cannot replay the refusal`, async () => {
       const config = comboOverTargets(2);
       for (const provider of Object.values(config.providers)) provider.adapter = adapter;
-      // Two attempts, not one: the first consumes the real rate limit, the second is the arm
-      // that must NOT fire once the refetch has been refused.
       config.providers.t0!.retryOn429 = { attempts: 2 };
       const authorizations: string[] = [];
       globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
@@ -543,8 +515,6 @@ describe("ambiguous reset safety after outer recovery", () => {
 
       expect(response.status).toBe(429);
       expect((await response.json()).error.code).toBe("upstream_reset_replay_refused");
-      // Exactly two: the rate-limited send and the refetch that was refused. A third entry is
-      // the regression, and the base allowance (3) can afford it, so this count is the proof.
       expect(authorizations).toEqual(["Bearer sk-t0", "Bearer sk-t0"]);
       expect(totalSends(logCtx)).toBe(2);
     });

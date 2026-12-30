@@ -140,6 +140,7 @@ test("a report that contradicts itself or ends early is a problem", () => {
 test("the repository's suites are found, and a change of anything they import starts them", () => {
   const suites = discoverSuites(repoPath());
   expect(suites).toEqual(expect.arrayContaining([...REQUIRED_SUITES, "tests/e2e-style/parity-pool-d12.test.ts"]));
+  for (const name of ["parity-acp-cli", "parity-link-child"]) expect(REQUIRED_SUITES).toContain("tests/e2e-style/" + name + ".test.ts");
   // A static import that leaves the repository's own files is a package, which the lockfile covers.
   const transpiler = new Bun.Transpiler({ loader: "tsx" });
   const seen = new Set<string>();

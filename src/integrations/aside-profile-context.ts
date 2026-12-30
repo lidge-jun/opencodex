@@ -33,7 +33,7 @@ export class AsideProfileError extends Error {
   }
 }
 
-export type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
+type AsideProfilePolicy = NonNullable<OcxConfig["asideProfileSync"]>;
 export type AsideProfileWriteOutcome = WriteOutcome & { profileId: number };
 export interface AsideProfileScope {
   profile: AsideProfile;
@@ -133,8 +133,15 @@ export function asideRootStore(input: AsideProfilesInput): IntegrationStateStore
   return guardedStore(raw, raw.root);
 }
 
+interface AsideProfileStore { profileId: number; store: IntegrationStateStore }
+
 /** Enumerate persisted owners, not desired/current profiles: uninstall must retain orphaned proof. */
-export function listAsideProfileStores(rootStore: IntegrationStateStore): Array<{ profileId: number; store: IntegrationStateStore }> {
+export function listAsideProfileStores(rootStore: IntegrationStateStore): AsideProfileStore[] {
+  return asideProfileStoreOpeners(rootStore).map(open => open());
+}
+
+/** The same stores one by one, for a reader that one it cannot use must not keep from the others. */
+export function asideProfileStoreOpeners(rootStore: IntegrationStateStore): Array<() => AsideProfileStore> {
   const directory = join(rootStore.root, "aside-profiles");
   storeGuard(rootStore.root, directory)();
   let names: string[];
@@ -143,7 +150,7 @@ export function listAsideProfileStores(rootStore: IntegrationStateStore): Array<
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return storeUnsafe();
   }
-  return names.sort().map(name => {
+  return names.sort().map(name => () => {
     const profileId = Number(name);
     if (!Number.isSafeInteger(profileId) || profileId < 0 || String(profileId) !== name) storeUnsafe();
     return { profileId, store: guardedStore(createIntegrationStateStore(join(directory, name)), rootStore.root) };

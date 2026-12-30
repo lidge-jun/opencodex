@@ -313,5 +313,3 @@ export async function handleStorageCommand(argv: string[], deps: RuntimeApiDeps 
     else throw new CliUsageError(`unknown storage command ${sub}`, USAGE);
   });
 }
-
-export const STORAGE_USAGE = USAGE;

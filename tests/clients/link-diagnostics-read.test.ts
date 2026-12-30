@@ -61,7 +61,6 @@ describe("readLinkDiagnostics", () => {
     const since = await readLinkDiagnostics({ configDir, since: 25 });
     expect(since.records.map(record => record.attempt)).toEqual([1, 4]);
     expect(since.matched).toBe(2);
-    // The limit is clamped, never trusted to size the result.
     expect((await readLinkDiagnostics({ configDir, limit: 10 ** 9 })).records).toHaveLength(4);
     expect(LINK_DIAGNOSTICS_MAX_LIMIT).toBeLessThanOrEqual(1000);
   });
@@ -118,7 +117,6 @@ describe("readLinkDiagnostics", () => {
     expect(result.matched).toBeLessThan(count);
     expect(result.matched * record.length).toBeLessThanOrEqual(256 * 1024);
     expect(result.records.at(-1)).toEqual(transition(3, 9));
-    // The cut first line and the 8 KiB line are both skipped, never parsed.
     expect(result.skipped).toBe(2);
   });
 

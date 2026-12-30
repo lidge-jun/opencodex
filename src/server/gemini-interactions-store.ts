@@ -83,7 +83,6 @@ export function rememberInteraction(
 ): boolean {
   const bytes = interactionEntryBytes(entry);
   if (bytes > Math.min(maxBytes, MAX_INTERACTION_BYTES)) return false;
-  // Read before the sweep: an expired predecessor still names the conversation its successor continues.
   const parent = entry.previous === undefined ? undefined : entries.get(entry.previous);
   const chain = parent?.owner === entry.owner ? parent.chain : entry.previous ?? entry.id;
   sweep(now);

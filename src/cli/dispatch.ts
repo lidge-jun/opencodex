@@ -195,6 +195,17 @@ const commandRunners: Record<string, CommandRunner> = {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");
     const removeProviderTable = takeFlag(restoreArgs, "--remove-codex-provider-table");
+    if (takeFlag(restoreArgs, "--set-aside-interrupted")) {
+      const { setAsideInterruptedCodex } = await import("../codex/set-aside");
+      const { ok, message, backup } = setAsideInterruptedCodex();
+      if (restoreJson) {
+        const { skippedRestoreEnvelope } = await import("../codex/inject");
+        console.log(JSON.stringify({ ...skippedRestoreEnvelope(ok, message), ...(backup ? { backup } : {}) }));
+      }
+      else if (ok) console.log(message);
+      else console.error(message);
+      return ok ? 0 : 1;
+    }
     if (restoreArgs[0] === "back") {
       // Reverse switch: re-point plain `codex` at the RUNNING proxy without touching its
       // lifecycle — the counterpart of `ocx restore`. Start/stop triggers are unchanged;
@@ -215,7 +226,7 @@ const commandRunners: Record<string, CommandRunner> = {
       if (!desired.ok) {
         return emitBack(false, desiredStateRefusal(desired), desired.reason === "conflict" ? 2 : 1);
       }
-      const synced = await syncModelsToCodex(live.port);
+      const synced = await syncModelsToCodex(live.port, undefined, undefined, undefined, { explicitConnect: true });
       if (synced.status === "skipped") {
         // `setHomeIntegrationEnabled` above just committed ON, so a skip here is NOT the toggle and
         // is not a competing writer either — on a hub it is the role gate. Telling the operator
@@ -254,7 +265,8 @@ const commandRunners: Record<string, CommandRunner> = {
     // A repeated OFF on an already-clean home is a policy no-op. Do not enter
     // restore's native-profile machinery merely to prove there is nothing to
     // restore: those locks live in CODEX_HOME and a skip must create nothing.
-    if (desired.status === "unchanged") {
+    const { codexRecoveryReason } = await import("../codex/change-record");
+    if (desired.status === "unchanged" && codexRecoveryReason() === null) {
       const { classifyNativeRoutedResidue } = await import("../codex/native-residue");
       if (classifyNativeRoutedResidue().kind === "clean") {
         // The Codex half being a no-op says nothing about the Grok half. Returning here
@@ -924,6 +936,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const { handleGrokCommand } = await import("./integrations");
     return await handleGrokCommand(deps.args.slice(1));
   },
+  client: async deps => {
+    const { handleClientCommand } = await import("./client-command");
+    return await handleClientCommand(deps.args.slice(1), { findLiveProxy: deps.findLiveProxy });
+  },
   integration: async deps => {
     const integration = deps.args[1];
     if (integration === "grok") {
@@ -939,6 +955,8 @@ const commandRunners: Record<string, CommandRunner> = {
       const { handleClaudeConfigCommand } = await import("./integrations");
       return await handleClaudeConfigCommand(deps.args.slice(2));
     } else if (integration === "client") {
+      const { handleClientCommand, isClientCommandVerb } = await import("./client-command");
+      if (isClientCommandVerb(deps.args[2])) return await handleClientCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
       const { handleClientIntegrationCommand } = await import("./integrations");
       return await handleClientIntegrationCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     } else if (integration === "connections") {
@@ -1134,6 +1152,7 @@ export function decideStartExitTeardown(input: {
 export function startupLeftCodexNativeLine(reason: LocalClientSkipReason, port?: number): string {
   if (reason === "sibling") return `   ${siblingSkipMessage(port)}`;
   if (reason === "client-writers") return `   ${clientWriteRefusal() ?? "Writing client configs is turned off (client-writers)."}`;
+  if (reason === "recovery-pending") return "   An interrupted Codex change is not finished, so startup left the Codex files as they are. See ocx status.";
   return reason === "hub-gated"
     ? `   ${HUB_GATED_SKIP_MESSAGE} Startup left Codex native.`
     : "   Codex integration OFF; startup left Codex native.";

@@ -20,7 +20,7 @@ import { shouldInjectApiAuthHeader } from "../codex/inject";
 import { detachedConfigSnapshot } from "../config/admitted-identity";
 import { copyPlainData } from "../lib/plain-data";
 import type { OcxConfig } from "../types";
-import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, type IntegrationIO } from "./config-io";
+import { IntegrationWriteSizeError, PARSE_FAILED, defaultIntegrationIO, loadTarget, parseConfig, targetFailureMessage, type IntegrationIO } from "./config-io";
 import { inspectKiloCandidates } from "./kilo-candidates";
 import {
   fingerprint,
@@ -33,6 +33,7 @@ import {
   protectedContributionFingerprint,
   fragmentFingerprintsOf,
   refreshablePathsOf,
+  replacedPaths,
   semanticProtectedContributionFingerprint,
 } from "./ownership-policy";
 import { AmbiguousSelectorError, createdContainerPaths, mergeContribution, parseSegment, removeFragments } from "./merge";
@@ -53,8 +54,9 @@ import { ClientPathError } from "../clients/config-export";
 import { hermesRefreshRefusal } from "./hermes-refresh";
 import { supportsAliasModelNames } from "../clients/config-export/model-names";
 import { staleModelNameRefusal } from "./model-name-guard";
+import { namesProxy } from "./moved-entry";
 import { matchesOperationResult, newOpId, pendingOperationKey, type JournalEntry, type PendingOperationFile } from "./journal";
-import { observeIntegration, restoreStoreDirectoryRefusal, type IntegrationWriteInput, type RefusalReason } from "./mutation-plan";
+import { entriesElsewhereRefusal, observeIntegration, restoreStoreDirectoryRefusal, type IntegrationWriteInput, type RefusalReason } from "./mutation-plan";
 import { createIntegrationStateStore, type IntegrationStateStore } from "./store";
 import { settlePendingOperation } from "./recovery";
 import {
@@ -151,7 +153,12 @@ interface CommitArgs {
   entry: JournalEntry;
   state: IntegrationState;
   snapshotPath?: string;
+  /** For a change that only gives up the ownership: why it must not go after all, or null. */
+  retirementRefusal?: () => string | null;
 }
+
+/** The client file stays as it is, and only its ownership is given up. */
+const keepsClientFile = ({ before, nextText, record }: CommitArgs): boolean => before === nextText && record === null;
 
 /**
  * Pending file, client file, ownership record, journal row, and the pending file goes again.
@@ -180,7 +187,8 @@ function commit(args: CommitArgs): WriteOutcome {
       io.beginTransaction(args);
       transactionStarted = true;
     }
-    if (args.nextText === null) io.removeFile(configPath, args.before);
+    if (keepsClientFile(args)) { /* No write, so nothing the person saves meanwhile can be lost. */ }
+    else if (args.nextText === null) io.removeFile(configPath, args.before);
     else {
       io.mkdirp(dirname(configPath));
       io.writeText(configPath, args.nextText, args.before);
@@ -200,6 +208,11 @@ function commit(args: CommitArgs): WriteOutcome {
     return refuse(clientId, "write_failed", args.state, messageOf(error), args.snapshotPath);
   }
   try {
+    const refusal = keepsClientFile(args) ? args.retirementRefusal?.() ?? null : null;
+    if (refusal !== null) {
+      finish(args);
+      return refuseUnused({ ...args, state: "conflict" }, refusal, "conflict");
+    }
     if (args.record) io.putRecord(args.record);
     else io.dropRecord(clientId);
   } catch (error) {
@@ -222,7 +235,7 @@ function commit(args: CommitArgs): WriteOutcome {
 }
 
 /** Refuse a change that never touched the client file, and drop the backup it does not need. */
-function refuseUnused(args: CommitArgs, message: string): WriteRefused {
+function refuseUnused(args: CommitArgs, message: string, reason: RefusalReason = "write_failed"): WriteRefused {
   if (args.snapshotPath) {
     try {
       args.store.discardUncommittedSnapshot(args.clientId, args.entry.opId);
@@ -231,7 +244,7 @@ function refuseUnused(args: CommitArgs, message: string): WriteRefused {
         `${message}; could not remove the unused backup: ${messageOf(cleanupError)}`, args.snapshotPath);
     }
   }
-  return refuse(args.clientId, "write_failed", args.state, message);
+  return refuse(args.clientId, reason, args.state, message);
 }
 
 /** After a failed write: true when the client file still holds the old text, so nothing is left to recover. */
@@ -256,7 +269,8 @@ function finish(args: CommitArgs): void {
 function compensate(args: CommitArgs, cause: unknown, what: string): WriteRefused {
   const { io, clientId, configPath } = args;
   try {
-    if (args.before === null) io.removeFile(configPath, args.nextText);
+    if (keepsClientFile(args)) { /* Never written. */ }
+    else if (args.before === null) io.removeFile(configPath, args.nextText);
     else io.writeText(configPath, args.before, args.nextText);
     if (args.priorRecord) io.putRecord(args.priorRecord);
     else io.dropRecord(clientId);
@@ -478,24 +492,11 @@ function applyOrRefreshIntegration(
       const retainedRow = sourceRoot && parseSegment(sourceRoot).kind === "select" ? sourceRoot : null;
       const priorCreated = record?.createdContainers ?? [];
       const prunable = new Set(priorCreated.filter(path => path !== retainedRow));
-      const base = classified.state === "stale" && record
-        ? removeFragments(parsed, record.fragmentPaths, prunable).doc
-        : classified.state === "conflict" && record
-          /*
-           * A forced overwrite of a `foreign-edit` conflict drops what the previous
-           * record owned for the same reason a stale refresh does: the replacement
-           * record covers the paths we are about to write, so a path the old record
-           * owned and the new one does not would be stranded forever, unremovable by
-           * any later disable.
-           *
-           * With NO record -- an `unowned-key` conflict -- there is nothing to drop and
-           * the merge runs against the user's document directly. That is correct:
-           * createdContainerPaths then attributes every container they already had to
-           * them, so a later disable removes our leaves and leaves their structure
-           * standing.
-           */
-          ? removeFragments(parsed, record.fragmentPaths, prunable).doc
-          : parsed;
+      // A forced overwrite of an edited block drops what the previous record owned, like a stale refresh.
+      // With no record (an `unowned-key` conflict) nothing is dropped, so a later disable removes our
+      // leaves and leaves the containers the user already had standing.
+      const taken = replacedPaths(record, classified.state, parsed, contribution);
+      const base = removeFragments(parsed, taken, prunable).doc;
       // Computed against the document as it stands BEFORE the merge: afterwards
       // every container exists and "did we create this?" is unanswerable.
       created = createdContainerPaths(base, contribution);
@@ -520,7 +521,7 @@ function applyOrRefreshIntegration(
       } else if (target.sourcePreserving) {
         const patched = patchSource({
           format: target.format, jsonc: exportSpec.jsonc ?? false, before,
-          remove: base === parsed ? [] : record!.fragmentPaths, upsert: contribution.fragments, expected: nextDocument,
+          remove: base === parsed ? [] : taken, upsert: contribution.fragments, expected: nextDocument,
         });
         // Our entries are in it, so the text is never the one of a file that can go.
         if (!patched || patched.text === null) return refuse(clientId, "unsafe", "unsafe", sourceRefusalReason(target.format, configPath, "it was left alone"));
@@ -638,7 +639,7 @@ export function refreshIntegration(input: IntegrationWriteInput): WriteOutcome {
 /** The client file without our entries, or why nothing can be removed. */
 function withoutOwnedEntries(pre: Observed): { text: string | null } | WriteOutcome {
   const { clientId, exportSpec, target, configPath, before, parsed, record, retiresOwnership } = pre;
-  // Every setting is the user's now. Only the ownership goes.
+  // Nothing of ours is left in the file. Only the ownership goes.
   if (retiresOwnership) return { text: before };
   /*
    * current | stale only. What makes the removal safe is the BLOCK
@@ -742,7 +743,7 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
     return refuse(clientId, "conflict", "conflict", `${configPath} changed while disabling`);
   }
 
-  const writeRefusal = io.validateWrite?.(before, text);
+  const writeRefusal = pre.retiresOwnership ? null : io.validateWrite?.(before, text);
   if (writeRefusal) return refuse(clientId, writeRefusal.reason, "unsafe", writeRefusal.message);
   const opId = newOpId();
   const snapshot = store.captureSnapshot(clientId, opId, before);
@@ -756,7 +757,7 @@ export function disableIntegration(input: IntegrationWriteInput): WriteOutcome {
   return commit({
     io, store, clientId, configPath, before, nextText: text, state: "absent",
     record: null, priorRecord: pre.storedRecord, entry,
-    snapshotPath: snapshotAbsPath(store, entry),
+    snapshotPath: snapshotAbsPath(store, entry), retirementRefusal: pre.retirementRefusal,
   });
 }
 
@@ -829,10 +830,7 @@ export function restoreIntegration(input: IntegrationRestoreInput): WriteOutcome
   const target = loadTarget(io, configPath);
   if (!target.ok) {
     return refuse(clientId, "unsafe", "unsafe",
-      target.why === "read-failed"
-        ? `${configPath} exists but could not be read; the backup is at ${backupHint ?? "(none)"}`
-        : `${configPath} is not a regular file; the backup is at ${backupHint ?? "(none)"}`,
-      backupHint);
+      `${targetFailureMessage(configPath, target)}; the backup is at ${backupHint ?? "(none)"}`, backupHint);
   }
   const current = target.before;
 
@@ -1196,10 +1194,15 @@ function settleInterruptedChanges(
         store.setAsidePendingOperation(file);
         console.warn(`[integrations] ${file.path} is damaged and was kept as ${file.path}.corrupt`);
       } else {
+        const { baseUrl } = exportContextOf(frozen);
         const wasUndone = settlePendingOperation({
           operation: content.operation, store,
           io: clientFileIO(clientId, frozen.io, path, frozen.env),
           format: target.format, jsonc: EXPORT_CLIENTS[clientId].jsonc,
+          entriesElsewhere: record => entriesElsewhereRefusal({
+            record, configPath: path, resolvedConfigPath: currentPaths(frozen).configPath, files: frozen.io, input: frozen, baseUrl,
+          }),
+          namesProxy: document => namesProxy(document, baseUrl),
         });
         if (wasUndone) undone?.(content.operation.entry);
       }

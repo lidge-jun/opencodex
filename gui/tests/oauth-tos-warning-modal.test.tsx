@@ -7,52 +7,40 @@
  * without starting OAuth, and Continue submits exactly once.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import OAuthTosWarningModal from "../src/components/OAuthTosWarningModal";
 import { LanguageProvider } from "../src/i18n/provider";
 import { DICTS, LOCALES } from "../src/i18n/shared";
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
 let showModalCalls = 0;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(
-    globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
-  ) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   showModalCalls = 0;
   const dialogProto = (testWindow as unknown as { HTMLDialogElement: { prototype: Record<string, unknown> } }).HTMLDialogElement.prototype;
-  // Count the call: showModal (not show) is what gives the dialog its native focus trap.
   dialogProto.showModal = function showModal() { showModalCalls += 1; (this as { open?: boolean }).open = true; };
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
   root = null;
 });
 
-afterEach(() => {
-  if (root) act(() => root!.unmount());
-  for (const key of globals) {
-    const descriptor = previousGlobals[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
+afterEach(async () => {
+  try {
+    await dom.teardown(root);
+  } finally {
+    root = null;
   }
 });
 
 function render(providerId: string, calls: string[]): void {
-  root ??= createRoot(container);
+  root ??= dom.trackRoot(createRoot(container));
   act(() => root!.render(
     <LanguageProvider>
       <OAuthTosWarningModal

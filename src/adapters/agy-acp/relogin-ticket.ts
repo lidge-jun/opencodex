@@ -1,8 +1,7 @@
 /**
- * The sign-in in progress for one account label (./relogin.ts), as a private file beside the profiles.
- *
- * It names the process that runs the sign-in. Its id also names the private directory a named account signs in to,
- * so whoever drops the ticket of a process that was killed can remove the credential it may have left there.
+ * The sign-in in progress for one account label (./relogin.ts), as a private file beside the
+ * profiles. Its id also names the private directory a named account signs in to, so whoever drops the
+ * ticket of a process that was killed can remove the credential it may have left there.
  */
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

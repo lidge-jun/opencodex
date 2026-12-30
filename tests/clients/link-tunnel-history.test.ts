@@ -94,7 +94,6 @@ test("a Home tunnel refused by a stale remote forward keeps retrying and records
     expect(h.supervisor.status()[0]!.state).toEqual({
       kind: "failed", since: 11_500, reason: "forward", retryAt: 71_500, inFlight: false, detail: "remote_forward_conflict",
     });
-    // Every later attempt meets the same held port; the Home keeps retrying every minute (#8470).
     h.at(71_500);
     h.clock.now = 72_000;
     await h.exitWith(2, STALE_FORWARD);

@@ -12,8 +12,9 @@ import { STATE_STORE_FORMATS, type StateStoreFormat } from "../../src/state/form
 import { stateManifestPath, writeStateManifest } from "../../src/state/manifest";
 import { PRE_CONTRACT_HOME, PRE_CONTRACT_READS } from "../../src/update/pre-contract-stores.mjs";
 import { stateCompatibilityRefusal, UPDATE_CONTRACT_FILENAME, type UpdateContract } from "../../src/update/state-compatibility.mjs";
-import { launcherUsableAfterNpmUpdate, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
+import { launcherUsableAfterNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
+import { journaledNpmUpdate } from "../helpers/journaled-npm-update";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { restoreReleaseHome } from "../helpers/release-home";
 import { fixturePath, repoPath } from "../helpers/repo-root";
@@ -68,7 +69,8 @@ const contractOf = (stores: readonly StateStoreFormat[] = STATE_STORE_FORMATS): 
 /** Run the real transaction with a package that ships `contract` (text as is, undefined for none). */
 function update(contract: UpdateContract | string | undefined) {
   const calls: string[] = [];
-  const result = transactionalNpmUpdate({
+  const result = journaledNpmUpdate({
+    journalHome: join(root, "journal-home"),
     packageDir, stateHome: home, pkgName: PKG, targetVersion: TARGET, tag: "latest",
     runNpm: args => {
       const staged = join(args[args.indexOf("--prefix") + 1]!, "node_modules", ...PKG.split("/"));

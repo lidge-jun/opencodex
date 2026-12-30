@@ -5,13 +5,6 @@ import { credentialGeneration, getAccountCredentialWithStatus, getAccountSet } f
 import { eligibleFailoverAccounts, isGenericFailoverProvider,
   GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST } from "./generic-account-failover";
 
-/**
- * Only an unchanged, allowlist-classified dead credential permits this alternate.
- *
- * Consent is the stored-login count, needsReauth rows included: the refused account was
- * marked needsReauth a moment ago, and counting only healthy rows would make a two-account
- * setup look like one exactly when the second account is needed.
- */
 export async function tryAlternateAfterTerminalRefresh(
   config: OcxConfig, providerName: string, failedAccountId: string, failedGeneration: string,
 ): Promise<OAuthAccessSnapshot | null> {

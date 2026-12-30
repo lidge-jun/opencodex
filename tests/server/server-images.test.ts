@@ -1,8 +1,3 @@
-/**
- * /v1/images/{generations,edits} relay (issue #83): codex-rs's image_gen extension POSTs these
- * paths against the injected base_url, so the proxy must relay them to an OpenAI-family upstream
- * instead of the /v1/* JSON-404 guard.
- */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync} from "node:fs";
 import { join } from "node:path";
@@ -20,7 +15,7 @@ import type { OcxConfig } from "../../src/types";
 import { ANTIGRAVITY_REQUEST_UA } from "../../src/adapters/google-antigravity-wire";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeWithRetry, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { SERVER_BUDGET_MS } from "../helpers/test-budget";
 
 setDefaultTimeout(SERVER_BUDGET_MS);
@@ -47,7 +42,8 @@ beforeEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-afterEach(() => {
+afterEach(async () => {
+  endHungRefresh();
   setXaiResultPinnedDownloadForTests(undefined);
   globalThis.fetch = originalFetch;
   if (previousApiToken === undefined) delete process.env.OPENCODEX_API_AUTH_TOKEN;
@@ -62,8 +58,10 @@ afterEach(() => {
   clearThreadAccountMap();
   clearAccountNeedsReauth("pool-a");
   clearAccountQuota();
-  if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
+  if (existsSync(TEST_DIR)) await removeTreeAfterBackgroundWork(TEST_DIR);
 });
+
+let endHungRefresh = (): void => {}; // A client that leaves does not end a token request that was sent.
 
 interface CapturedRequest {
   path: string;
@@ -818,7 +816,6 @@ test("without a configured strategy the keyed image send keeps the cooled key", 
       body: JSON.stringify({ prompt: "a cat", model: "gpt-image-2" }),
     });
     expect(response.status).toBe(200);
-    // Rotation stays reactive-only for an install that never asked for a strategy.
     expect(captured[0].headers.get("authorization")).toBe("Bearer sk-platform-key");
   } finally {
     await server.stop(true);
@@ -1302,9 +1299,6 @@ test("returns an honest 400 when no OpenAI-family upstream is configured", async
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: "a cat", model: "gpt-image-2" }),
     });
-    // 4xx (not 5xx): codex retries every 5xx up to 5 total attempts, and this is a permanent
-    // configuration state. The actionable part is the message, which codex Debug-prints into
-    // the model-visible tool failure.
     expect(response.status).toBe(400);
     const json = await response.json() as { error: { type: string; message: string } };
     expect(json.error.message).toContain("image generation");
@@ -1685,7 +1679,6 @@ test("the proxy admission secret is never relayed to the forward upstream", asyn
   }
 });
 
-// ── Google Antigravity (CCA) image generation fallback ──
 
 /**
  * CCA config for image tests. The config-level baseUrl is deliberately set to an
@@ -1825,7 +1818,6 @@ test("CCA image fallback generates images via Google Antigravity when no OpenAI 
     expect(json.data).toHaveLength(1);
     expect(json.data[0].b64_json).toBe(CCA_TINY_PNG);
 
-    // The CCA call MUST hit the registry host, not the config-level baseUrl.
     expect(registryHits).toHaveLength(1);
     expect(registryHits[0].url).toContain("daily-cloudcode-pa.googleapis.com");
     expect(registryHits[0].url).toContain("generateContent");
@@ -2185,7 +2177,6 @@ test("CCA image fallback preserves upstream 400 (not collapsed to 502)", async (
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ prompt: "a cat" }),
     });
-    // 400 must be forwarded, not collapsed to 502.
     expect(response.status).toBe(400);
     expect(registryHits).toHaveLength(1);
     expect(otherHits).toHaveLength(0);
@@ -2195,10 +2186,6 @@ test("CCA image fallback preserves upstream 400 (not collapsed to 502)", async (
 });
 
 test("CCA image response with malformed inlineData.data (non-string) returns 502, not fake image data", async () => {
-  // Regression for codex1-malformed-inlinedata: inlineData.data that is not a
-  // non-empty string (e.g. a number, object, or empty string) used to pass the
-  // truthiness check and was forwarded as a fake b64_json. Now it must be
-  // silently skipped, and when no valid images remain the response is 502.
   const registryHits: CcaFetchRequest[] = [];
   const otherHits: CcaFetchRequest[] = [];
   ccaFetchMock(registryHits, otherHits, {
@@ -2237,8 +2224,6 @@ test("CCA image response with malformed inlineData.data (non-string) returns 502
 });
 
 test("CCA image response skips malformed inlineData.data but keeps valid string image", async () => {
-  // When some parts have non-string data and at least one has a valid non-empty
-  // string, the valid image is extracted and the malformed ones are skipped.
   const registryHits: CcaFetchRequest[] = [];
   const otherHits: CcaFetchRequest[] = [];
   ccaFetchMock(registryHits, otherHits, {
@@ -2279,8 +2264,6 @@ test("CCA image response skips malformed inlineData.data but keeps valid string 
 test("CCA image response with non-array parts returns 502 (envelope validation)", async () => {
   const registryHits: CcaFetchRequest[] = [];
   const otherHits: CcaFetchRequest[] = [];
-  // A truthy but non-array parts object would throw inside for...of before the
-  // Array.isArray guard was added. It must be caught and surfaced as 502.
   ccaFetchMock(registryHits, otherHits, {
     payload: { response: { candidates: [{ content: { parts: "not-an-array" } }] } },
   });
@@ -2305,7 +2288,6 @@ test("CCA image response with non-array parts returns 502 (envelope validation)"
   }
 });
 
-// ── OAuth preflight cancellation (finding2-oauth-signal) ──
 // getValidAccessToken chains through 4 layers of non-cancellable OAuth functions.
 // The fix wraps it in abortableRace against linkedSignal so client cancellation
 // and deadline expiry are surfaced promptly instead of hanging on the refresh.
@@ -2330,13 +2312,11 @@ function hungOauthFetchMock(onRefresh?: () => void) {
     const url = new URL(requestUrl);
     if (url.hostname === "oauth2.googleapis.com") {
       onRefresh?.();
-      // Never resolve until the fetch signal aborts (just like production).
+      // Never resolve until the fetch signal aborts (just like production), or the test is over.
       return new Promise<Response>((_resolve, reject) => {
-        const sig = init?.signal;
-        if (sig) {
-          if (sig.aborted) reject(new DOMException("The operation was aborted.", "AbortError"));
-          else sig.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")), { once: true });
-        }
+        endHungRefresh = () => reject(new DOMException("The operation was aborted.", "AbortError"));
+        if (init?.signal?.aborted) endHungRefresh();
+        else init?.signal?.addEventListener("abort", endHungRefresh, { once: true });
       });
     }
     return originalFetch(input, init);
@@ -2397,7 +2377,6 @@ test("CCA deadline expiry during OAuth preflight returns 504, not a hung respons
   expect(json.error.message).toContain("timed out");
 }, 5_000);
 
-// ── codex4-cca-safety-blocks ──
 // Safety blocks are permanent for the same prompt. Returning 502 (upstream_error)
 // causes codex to retry up to 5 times, wasting paid quota on a prompt that will
 // never succeed. These must return 400 (invalid_request_error, non-retryable).

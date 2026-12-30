@@ -14,9 +14,7 @@ export interface InboundBodyLease {
    * False means the wait expired; the charge is then unchanged.
    */
   grow(bytes: number, signal: AbortSignal, waitMs?: number): Promise<boolean>;
-  /** Return unused allowance after the bounded reader measures the accepted body. */
   shrink(bytes: number): void;
-  /** Return the remaining charge exactly once when the HTTP owner settles. */
   release(): void;
 }
 
@@ -120,9 +118,7 @@ export function createInboundBodyBudget(capacity: number, maxQueued = MAX_QUEUED
     };
   };
   return {
-    /** Report the current shared allowance without confusing it with measured charges. */
     capacity: () => capacity,
-    /** Startup configuration changes the same owner; existing leases and FIFO waiters survive. */
     setCapacity(bytes: number): void {
       if (!Number.isSafeInteger(bytes) || bytes <= 0) throw new RangeError("Invalid inbound body capacity");
       capacity = bytes;
@@ -130,7 +126,6 @@ export function createInboundBodyBudget(capacity: number, maxQueued = MAX_QUEUED
     },
     /** Observe counters without exposing request bodies or identities. */
     snapshot: () => ({ reservedBytes, activeLeases, queuedRequests: pending.length }),
-    /** Wait for an entire upload allowance; null preserves the caller's overload response. */
     acquire(bytes: number, signal: AbortSignal, waitMs = INBOUND_BODY_QUEUE_TIMEOUT_MS): Promise<InboundBodyLease | null> {
       if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > capacity) {
         return Promise.reject(new RangeError("Invalid inbound body reservation"));

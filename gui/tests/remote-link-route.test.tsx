@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 
@@ -9,8 +10,7 @@ import type { Root } from "react-dom/client";
  * only a Child that is already connected has one; a fixture that pretended to be a client hid it.
  */
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness | null = null;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -34,8 +34,16 @@ function mountWindow(
   const url = options.url ?? "http://localhost/#remote";
   const session = options.session ?? true;
   linkStatusCode = options.linkStatusCode ?? 200;
-  testWindow = new Window({ url });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: options.language ?? "en-US" });
+  dom?.restore();
+  dom = installDom({
+    url,
+    navigatorLanguage: options.language ?? "en-US",
+    windowGlobals: ["sessionStorage"],
+    globals: { __APP_VERSION__: "0.0.0-test" },
+    mirrorWindowFetch: true,
+    createHost: true,
+  });
+  testWindow = dom.window;
   const head = testWindow.document.head;
   const metaEntries: Array<readonly [string, string]> = [
     ["opencodex-runtime-role", role],
@@ -53,15 +61,6 @@ function mountWindow(
     meta.setAttribute("content", content);
     head.appendChild(meta);
   }
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  (globalThis as Record<string, unknown>).__APP_VERSION__ = "0.0.0-test";
   const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const override = options.fetchOverride?.(input, init);
     if (override !== undefined) return override;
@@ -84,14 +83,11 @@ function mountWindow(
     if (url.includes("/healthz")) return jsonResponse({ status: "ok", version: "0.0.0-test", uptime: 1 });
     return jsonResponse({});
   }) as typeof fetch;
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockFetch });
-  Object.defineProperty(testWindow, "fetch", { configurable: true, value: mockFetch });
-  container = testWindow.document.createElement("div") as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom.setFetch(mockFetch, true);
+  container = dom.host;
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   linkStatusReads = 0;
   pairingSessionHtml = null;
   pairingStatus = 401;
@@ -102,15 +98,18 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
+  try {
+    await dom?.unmount(root);
+  } finally {
+    try {
+      root = null;
+      const { resetApiAuthFetchForTests } = await import("../src/api");
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom?.teardown();
+      dom = null;
+    }
   }
-  testWindow.close();
-  const { resetApiAuthFetchForTests } = await import("../src/api");
-  resetApiAuthFetchForTests();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
 });
 
 async function waitFor(predicate: () => boolean, timeoutMs = 2000): Promise<void> {

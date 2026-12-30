@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::AppHandle;
 use tauri_plugin_shell::ShellExt;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 // Read and written only on Windows; the names are pinned against the WiX fragment by a test.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -230,12 +230,7 @@ async fn disable(app: &AppHandle, deadline: Instant) -> bool {
         Ok(command) => command.args(["telemetry", "disable", "--json"]),
         Err(_) => return false,
     };
-    match timeout_at(
-        deadline,
-        crate::process_spawn::with_spawn_async(command.output()),
-    )
-    .await
-    {
+    match crate::process_spawn::with_spawn_by(deadline, command.output()).await {
         Ok(Ok(output)) => decline_persisted(output.status.code()),
         _ => false,
     }

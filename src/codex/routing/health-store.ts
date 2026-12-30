@@ -15,24 +15,8 @@ export type CodexUpstreamHealth = {
   lastFailureAt?: number;
   /** Hard cooldown (quota 429). Survives a later 2xx; blocks auth + selection. */
   cooldownUntil?: number;
-  /**
-   * How long a quota refusal keeps selection away from this account (or this native quota
-   * group), as opposed to how long it is hard-blocked.
-   *
-   * The two are deliberately different lengths. {@link CODEX_MAX_RESET_DERIVED_COOLDOWN_MS}
-   * caps the hard cooldown at 15 minutes because a reset announcement is advisory and plan
-   * quota usually frees up before it — an account must stay reachable so the pool can find
-   * that out (#433). The window the refusal announced is not 15 minutes, though, so once the
-   * cooldown lapses the account is selectable again while its burst window is still spent,
-   * and the strategy picks it straight back: this proxy reads a weekly bar a burst limit never
-   * touches, so a refused account still scores as the coolest in the pool. Every request then
-   * earns the same 429 until the process restarts, which is the only thing that drops this map.
-   *
-   * So the announcement governs avoidance and the cap still governs blocking. Avoidance is soft
-   * in the {@link softAvoidUntil} sense: it reorders the pool and releases a bound thread, and
-   * the last-resort paths still reach the account when nothing else can serve, so one pessimistic
-   * announcement cannot stall routing.
-   */
+  // How long a quota refusal keeps selection away from this account (or this native quota group), as
+  // opposed to how long it is hard-blocked.
   quotaAvoidUntil?: number;
   /** When the current cooldown was recorded; origin of the probe interval clock. */
   cooldownSince?: number;
@@ -47,11 +31,6 @@ export type CodexUpstreamHealth = {
    * issued for so a lease cannot clear a cooldown that a later 429 replaced.
    */
   cooldownGeneration?: number;
-  /**
-   * Identity of the in-flight probe. A cooled-down account sends no traffic, so
-   * no organic 2xx can prove recovery; only the outcome carrying this id may
-   * clear the cooldown.
-   */
   probeLeaseId?: string;
   /** Cooldown generation at the moment the lease was granted. */
   probeLeaseGeneration?: number;
@@ -81,15 +60,7 @@ const upstreamHealth = new Map<string, CodexUpstreamHealth>();
  * from account-wide Retry-After/default throttles and transient health.
  */
 const quotaScopedHealth = new Map<string, Map<CodexQuotaScope, CodexUpstreamHealth>>();
-/**
- * Spend a credential-failure health entry whose credential no longer exists (#2892 gap 4).
- *
- * A 401/403 describes one CREDENTIAL, not an account, and a replacement can land at any point after
- * the outcome is recorded — so re-reading the store inside `recordCodexUpstreamOutcome` narrows the
- * window without closing it. The reader decides instead, and it may only spend an entry that
- * actually carries credential provenance: a later transient or quota write replaces the entry and
- * with it the tag, so this can never delete evidence that belongs to a different failure.
- */
+/** Spend a credential-failure health entry whose credential no longer exists (#2892 gap 4). */
 export function dropSpentCredentialFailure(accountId: string): void {
   const health = upstreamHealth.get(accountId);
   const generation = health?.credentialFailureGeneration;
@@ -187,11 +158,6 @@ export function isCodexQuotaAvoided(
   return codexQuotaAvoidUntil(accountId, quotaScope, now) !== null;
 }
 
-/**
- * Hard-cooldown bookkeeping that ordinary success/transient transitions rebuild
- * their health object from. Dropping these would let one late unrelated response
- * erase a Retry-After source, a cooldown generation, or someone else's live probe.
- */
 export function preservedCooldownFields(health: CodexUpstreamHealth | undefined): Partial<CodexUpstreamHealth> {
   if (!health) return {};
   // `credentialFailureGeneration` is provenance for ONE credential failure, so it must not survive
@@ -209,7 +175,6 @@ export function getCodexAccountCooldownUntil(accountId: string, now = Date.now()
   return typeof cooldownUntil === "number" && Number.isFinite(cooldownUntil) && cooldownUntil > now ? cooldownUntil : null;
 }
 
-/** Read-only cooldown snapshot for shared OAuth health projection (no write side effects). */
 export function getCodexAccountHealthSnapshot(accountId: string, now = Date.now()): {
   cooldownUntil?: number;
   cooldownSource?: CodexCooldownSource;
@@ -223,11 +188,6 @@ export function getCodexAccountHealthSnapshot(accountId: string, now = Date.now(
   };
 }
 
-/**
- * Read the cooldown relevant to a routed native model. Account-wide cooldowns
- * (Retry-After/default) always win; reset-derived scoped state applies only to
- * its confirmed quota group.
- */
 export function getCodexQuotaHealthSnapshot(
   accountId: string,
   quotaScope: CodexQuotaScope | undefined,
@@ -254,29 +214,7 @@ export function isCodexAccountInCooldown(accountId: string, now = Date.now()): b
   return getCodexAccountCooldownUntil(accountId, now) !== null;
 }
 
-/**
- * Manually lift a hard quota cooldown without touching failure history.
- *
- * Injected Codex routing makes this proxy the ONLY model path for Codex Desktop, so a
- * cooldown that outlives the real upstream limit reads to the user as "the whole app is
- * broken" with no escape but editing config.toml. This is that escape hatch.
- *
- * Deliberately narrow:
- * - Failure counters and softAvoid survive. Clearing a cooldown says "the quota window
- *   moved", not "this account is healthy"; failover must keep its knowledge.
- * - Dropping `probeLeaseId` is what stops a stale in-flight probe from later "proving"
- *   recovery against a NEWER cooldown: {@link ownsProbeLease} needs the id to match.
- *   `cooldownGeneration` is preserved and bumped as redundancy only — a fresh 429 already
- *   bumps it in {@link recordCodexUpstreamOutcome}, so the bump here is not load-bearing
- *   today and is kept so the invariant survives a future change that retains the lease.
- *
- * Returns false when the account carried neither a live cooldown nor a live avoidance window.
- * The window outlives the cooldown by design — the cooldown caps at fifteen minutes and the
- * window runs up to six hours — so the moment an operator actually reaches for this escape
- * hatch is usually after the cooldown lapsed and only the window is still keeping the account
- * out of rotation. Refusing to look at the window then would leave the hatch shut in the one
- * case it exists for.
- */
+/** Manually lift a hard quota cooldown without touching failure history. */
 export function clearCodexAccountCooldown(accountId: string, now = Date.now()): boolean {
   const clear = (health: CodexUpstreamHealth): CodexUpstreamHealth | null => {
     const cooldownUntil = health.cooldownUntil;
@@ -355,36 +293,7 @@ export function carriesQuotaRefusal(health: CodexUpstreamHealth | undefined): bo
   return health?.lastFailureStatus === 429 || health?.lastFailureStatus === 402;
 }
 
-/**
- * Has this account refused a request on quota without serving one since?
- *
- * Thread affinity is a prompt-cache optimization and every rule around it is a preference:
- * `autoSwitchThreshold` is a hint that an account is getting busy, and `pool.cacheAffinity`
- * deliberately raises that bar further. A refusal is not a preference, and once the account has
- * told THIS thread it cannot serve, the binding has nothing left to optimize.
- *
- * The distinction matters because the cooldown a 429 writes is deliberately short. A reset
- * announcement is advisory — plan quota routinely frees up before the advertised instant — so
- * {@link CODEX_MAX_RESET_DERIVED_COOLDOWN_MS} caps it at 15 minutes. The five-hour window that
- * announcement describes is not capped, so an account whose burst window is spent looks
- * selectable again long before it is. For an unbound request that is correct: going back to find
- * out is how the pool learns the window moved. For a BOUND thread it is a loop with no exit —
- * the cooldown lapses, the account still scores lowest on the only window this proxy has a
- * reading for (its weekly bar, untouched by a burst limit), the thread rebinds, and earns the
- * identical 429. Cleared affinity does not help: the next request re-derives the same choice.
- * From the Codex side that reads exactly as reported — a new session rotates normally while an
- * existing one is locked to an exhausted account until the proxy is restarted, because a restart
- * is the only thing that drops the binding and the stale health together.
- *
- * `lastFailureStatus` is the right evidence because of when it ends: {@link preservedCooldownFields}
- * strips it from every recovery write, so it survives exactly until the account actually serves a
- * request again. Nothing here blocks that — selection is untouched, so unbound traffic still probes
- * the account and the first success releases every thread this refused.
- *
- * Scope follows where the refusal was recorded. An account-wide throttle lands in
- * `upstreamHealth` and releases every lane; a reset-derived refusal lands against one native
- * quota group, so a spent Spark window still cannot displace the same thread's Terra binding.
- */
+/** Has this account refused a request on quota without serving one since? */
 export function hasUnrecoveredCodexQuotaRefusal(accountId: string, quotaScope?: CodexQuotaScope): boolean {
   if (carriesQuotaRefusal(getAccountHealth(accountId))) return true;
   return quotaScope !== undefined && carriesQuotaRefusal(scopedHealthFor(accountId, quotaScope));

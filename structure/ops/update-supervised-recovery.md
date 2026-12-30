@@ -5,6 +5,155 @@ when the post-update service refresh does not (#7043). The lease rules and the r
 [Background Service And Sidecars](service-and-sidecars.md); this page owns only what happens after
 that refresh fails or leaves a non-viable manager.
 
+## Activation journal and LKG primitives
+
+`src/update/activation-journal.mjs` owns the journal contract used by the update and
+future engine-switch lanes. The update journal is `<OPENCODEX_HOME>/update/journal.json` with schema
+1 and `kind: "update"`; the engine lane uses the separate `engine-switch.json` path. Reads are
+bounded and preserve unknown or malformed bytes exactly, so an older launcher refuses a new update
+without rewriting state and startup can continue. Known records carry absolute roots, an attempt and
+revision, and are accepted only when `to.root` remains inside the selected installation scope.
+
+Journal mutation requires the same exclusive PID, process-start identity and owner-scope lock for CAS transitions,
+cancellation and recovery archival. A live owner is never stolen by age. A dead owner may be taken over only after
+positive process-death evidence and an ABA-safe reread. The lock and every pre-move journal write are durable before a
+directory rename is attempted. A failed pre-move write therefore performs zero directory moves. Once a move has happened,
+a journal I/O failure starts no new step and deletes no version that was live. The staging folder of the download is not
+one of those and goes. There is one exception to leaving the directories alone. If the failure left the live path empty,
+no launcher could run the reconciliation, so the package that was just moved away goes back. The next start continues from
+there. An updater killed while claiming takeover leaves a claim that names the lock generation. A later claimant proves
+its owner dead and claims the next one. A temporary claim without a readable record is what a kill before publication
+leaves. It blocks nobody. A readable but inconsistent claim refuses. `clearAbandonedActivationClaim` removes a proven dead
+claim that no lock refers to.
+
+Rollback uses `src/update/lkg.mjs` naming and predicates. Failed attempts use `.ocx-failed-<attempt>` and last-known-good
+trees use `.ocx-lkg-<version>` with an attempt suffix only when the plain name collides. A legacy `.ocx-backup-*` is
+promoted after service-definition registration, or without a service after healthy answers. Automatic rollback requires
+this installation's journal to be in `activating`, `swapped`, `probation` or `rolling_back`. Before parking a live tree
+and again before restoring an old tree, the module rechecks observed identities. During the intermediate state the
+destination must remain absent and the parked tree must still match `journal.to`. An external manual install cancels
+without overwriting that version. Each move rechecks destination absence immediately before invoking the native rename.
+The remaining check-versus-rename interval against an uncooperative installer is a residual TOCTOU window and is
+documented as such. A failed cancellation write returns pending reconciliation and preserves the post-park layout.
+
+### Phases and owner
+
+The updater process that performs the installation owns the lock from admission until its result is durable.
+`openLauncherActivation` in `src/update/launcher-update-flow.mjs` admits npm updates and `openManagedActivation` in
+`src/update/managed-activation.mjs` admits Bun and pnpm updates. Both run under the update mutex, after the previous
+installer was proven gone and before the proxy is stopped or anything is downloaded. A second `ocx update` therefore stops
+first and prints the remaining time.
+
+| Phase | Meaning | A start that finds it abandoned |
+| --- | --- | --- |
+| `pre_snapshot`, `pre_spawn` | Admitted, then the installer may run. The live package is unchanged | Cancels the attempt |
+| `activating` | The two renames of the swap | Cancels if the previous package is live, continues if the new one is. For a vacant path see below |
+| `swapped`, `probation` | The new package is live and unproven | Keeps it if complete and records a start attempt, otherwise rolls back |
+| `installed_pending_verification` | Serving was observed, the files are being checked again | Keeps it if complete, otherwise rolls back. The serving proxy commits |
+| `verified_committed` | The files were verified | Finishes the commit, or rolls back if the files were damaged since |
+| `rolling_back` | User state first, then the package files | Finishes the rollback |
+| `committed`, `closed`, `cancelled`, `recovery_required` | Final. The next attempt archives the record | Starts the installed package and moves nothing |
+
+**The interval between the two renames.** Node cannot exchange two directories in one step. All slow and durable work,
+including the snapshot mark, therefore precedes the first rename, and the directory entries are synced after the second.
+If the second rename fails, the updater puts the previous package back. If that fails as well, it tries the new one again
+and continues with it. A rollback does the same with its two packages, but never puts a damaged one back. If the process
+or the machine stops in between, the live path is empty and nothing in the package can repair it. The Windows service
+wrapper is outside the package. Before the first rename the updater writes the name of the `.ocx-lkg-*` folder to put back
+into `.ocx-restore` beside the package, and it removes that file once a package is live again. When the package folder is
+missing, the wrapper waits five seconds, renames the folder with exactly that name, which fails if a package came back,
+and removes the file. It runs nothing from it, because the wrapper holds the service token, so this also works for an
+adopted older version. Without the file nothing was interrupted, and an uninstalled package does not come back. Nothing is
+put back while a state restore in the home is unfinished or cannot be ruled out. A wrapper that an older version registered
+knows only `.ocx-backup-*` and cannot repair this interval. The next `ocx service install` or `repair` replaces it. An update does that only when it manages the service, so the older wrapper
+stays after an update of the package alone or by hand, and after one that stopped early. With a journal present the
+wrapper never uses a `.ocx-backup-*` folder. The wrapper of a Desktop runtime has no package and keeps the exact text of
+v2.100.38, by which `src/service-manager-probe.ts` recognizes an installed one. A
+service installed or repaired since then first runs its [startup selector](update-startup-selector.md), which repairs the
+same interval on every platform. Without one the `repair` command that the updater prints does it. After a reinstallation with npm the next start cancels the attempt and keeps that installation.
+
+The launcher has to load before it can repair anything. `src/update/launcher-modules.mjs` follows its static imports, and
+a package that lacks one of those files, or has an empty one, is never swapped in. They are flushed before the first
+rename, because npm does not do that.
+
+One home can serve another installation later, for example after a new npm prefix or another package manager. A final
+record of the earlier one is archived like any other, and so is an unfinished one whose package folders are gone. While
+its package is still there, an unfinished record refuses the update and the message names the folder and what settles it:
+a start for npm, another update for Bun and pnpm, which no start repairs.
+
+A new `ocx update` that finds an abandoned, complete `swapped`, `probation` or `installed_pending_verification` attempt
+records `recovery_required` and keeps its evidence before it starts its own. A `swapped` attempt without a start is
+`cancelled` instead, because it changed no user state. `snapshot` is fixed when the attempt is admitted and is always
+`backups/update-<attempt>` in the same home. An attempt without permission over user state records `snapshotPolicy:
+"not-required"`. `startAttempts` holds `{ id, at, slot }` entries, the first and the latest 31, so its length is no count.
+`rollbackPrepared` holds an owner epoch. The [startup selector](update-startup-selector.md) explains both.
+
+`runLauncherUpdateStartup` runs in `bin/ocx.mjs` before Bun is resolved. `start` and `service install|repair|start` settle
+an abandoned attempt and may enter probation. All other commands do neither and move or remove no package. Children of a
+running updater, also of an older one, pass when their parent holds the update mutex. During a rollback they wait. If only
+the package move failed (step `package-kept`), the updater ends the rollback as `recovery_required` before it starts the
+complete new version, which may then write new state. An unreadable journal, a lock whose owner is unknown and a recovery
+that cannot finish refuse the start with exit code 10. An unknown, malformed or oversized journal refuses only a new
+update. A final or missing journal never restores a `.ocx-lkg-*` package, so a missing Bun binary is downloaded again.
+
+An interrupted state restore belongs to the home. It is finished before any command that uses the home, or the command is
+refused, whichever installation or journal it came from. `ocx update` settles it before it plans. A plan alone changes
+nothing, so it reports `plan-unavailable` instead. Only help and version output, and `ocx stop` or `ocx service stop` while
+a proxy or an updater still runs, go ahead without it. `ocx status` and `ocx service status` finish it when they can.
+Otherwise they still answer, with a warning that settings from before and after the update may be mixed. When a restore
+fails or its record cannot be read, the refusal names the folder with both copies of the files, as it does for the other
+install methods. `ocx system codex-cli-update` repairs nothing and refuses. A version installed by hand stays, and the
+restore still finishes. A command that the npm launcher hands to a configured Desktop CLI follows the same rule before the
+handoff. The npm package is left alone then.
+
+Services can start Bun without `bin/ocx.mjs`. The [startup selector](update-startup-selector.md) covers those that have one.
+
+Bun and pnpm replace their own package trees, so their records admit, exclude and record an update but keep no previous
+package. Their `from.root` equals `to.root`, `manager` names the package manager, and `activeRoot` names the verified
+path, which pnpm may change. The npm startup check never acts on them. `ocx update` closes them even when up to date.
+
+The home is resolved to its real path once per operation (`activationHome`), so a home that is itself a link works and the
+journal names the same directory as the snapshot. Before the proxy is stopped, an update refuses links in the `update`
+folder of the home. One that takes a snapshot also refuses linked state files such as `config.json`; Bun, pnpm and
+package-only updates take none. The home, the package folder and pnpm's group, store and bin folders are refused if one is
+world-writable or owned by neither root nor the current account. Links to pnpm folders are followed while each folder that
+holds one passes this check. Group-writable folders are normal and accepted. The Codex home is exempt: WSL shows one on a
+Windows drive as writable.
+
+### Previous versions and snapshots
+
+One previous npm version remains after a commit. The journal lists in `previousTrees` every `.ocx-lkg-*` and
+`.ocx-failed-*` folder that earlier attempts left. A commit removes them after the new predecessor and the live package
+were verified. A rollback removes only older rejected versions, so one stays for inspection. A folder whose inode differs
+from the journal is left alone. The serving proxy deletes in the background, after it gave the folder a
+`.ocx-removing-<id>` name under the lock. The updater never commits. An answer on the port may come from another proxy, so
+the new proxy confirms the attempt itself, with its own PID and version. An update that nothing starts stays `swapped`,
+and the first proxy that serves commits it. If another update comes before that, the version that served last stays in
+`previousTrees` until a later one has served. File identity compares the inode and the later modification time of the
+folder and its `package.json`, with version and completeness. The device number can change with a new mount.
+
+An updater without a journal, 2.100.38 or older, leaves `.ocx-backup-<timestamp>`. `src/update/legacy-promotion.mjs` adopts
+the newest one as `.ocx-lkg-<version>` if it is complete and its record, if it has one, can be read. It never goes past a
+newer backup to an older one. With a service, `ocx service install` and `ocx service repair` do that after they verified
+the registration, because the older Windows wrapper looks for the previous name. Without a service, the new proxy does it
+after three healthy answers. If the adoption is killed before its rename, the next start finishes it. A confirmed journaled
+update removes every older backup whose record it can read. `legacySnapshot` in the journal names the state snapshot of
+that older update. It is not restored: the adopted version returns only if it can read the state as it is.
+
+A snapshot follows its attempt. The latest `rolled_back` snapshot stays until a later attempt commits or rolls back. A
+`recovery_required` snapshot, an unsettled one and an interrupted restore are never removed automatically. A commit of
+an npm update with its own snapshot retires the one of a version rejected before it. A committed snapshot follows the
+U-06 rules, which keep the latest one. After a kill behind the final record, the next start or update settles it.
+
+An attempt that is cancelled before any package moved needs no snapshot, so its copies of user state go at once. The
+journal has to rule out a rename: the attempt was still in `pre_snapshot` or `pre_spawn`, or it was in `activating` with
+the previous package live, the kept folder absent and no swap mark in the snapshot. The cancelled record then has the step
+`before-first-rename`. Without that proof the snapshot stays until the next update begins its own, since no recovery reads
+a cancelled one. A removal marks the fence `incomplete` before it deletes the copies, so a kill in the middle blocks no
+start and the next update finishes it. A rollback restores the state before it moves a package. If that fails, it moves
+nothing and reports `state-restore`, the fence records the failure, and the next start tries both again. A package that
+vanished after the swap also comes back only after its state.
+
 ## Manager first
 
 For matching service homes, both `ocx update` lanes, the npm launcher in `bin/ocx.mjs` and the Bun updater in
@@ -36,8 +185,7 @@ indeterminate answer returns `unsettled` without a detached start. After a direc
 port in the runtime record must match the captured port and the captured endpoint must answer.
 
 When a detached fallback proceeds, the updater starts the proxy directly to restore connectivity.
-That outcome is never reported as full recovery:
-the updater prints an UNSUPERVISED warning that names the port and `ocx service repair`, and the
+That outcome is never reported as full recovery: the updater prints an UNSUPERVISED warning that names the port and `ocx service repair`, and the
 update exits non-zero. Failed-update recovery of a managed install in `src/update/index.ts` asks
 the manager the same way before its direct fallback; that path already exits non-zero.
 An ownership veto at the direct start (Desktop or another owner claimed the runtime meanwhile) is
@@ -54,38 +202,40 @@ homes and service permission in its caller after the last awaited ownership or r
 
 ## Previous npm version
 
-The npm swap in `src/update/transactional-install.mjs` moves the previous package to
-`.ocx-backup-<timestamp>/opencodex` beside the live one. File checks decide the swap; only a running
-proxy decides whether that backup is still needed.
+The npm swap runs in `src/update/transactional-install.mjs` and keeps the previous package as
+`.ocx-lkg-<version>` under the phases above. File checks decide the swap; only a running proxy decides whether
+the previous package is still needed.
 
-- **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts, so it never deletes the
-  backup of a complete live tree. The launcher skips it while an updater holds the update mutex.
-- **Swap state.** Each backup container records the version that replaced it in `.ocx-swap.json`,
-  written and synced before the first rename, so a full disk moves no folder and a power loss does not
-  separate the two. Directory entries are synced where the platform allows it, which excludes Windows.
-  The swap is open until `.ocx-swap-closed` exists; that file is synced the same way. A broken or missing tree is restored only while the newest swap is open,
+- **Older backups.** A release without the activation journal moved the previous package to
+  `.ocx-backup-<timestamp>/opencodex` beside the live one. This version makes no such backup. The next two points
+  and `src/update/legacy-promotion.mjs` say what it does with one that it finds.
+- **Retention.** `bootRestoreProbe` runs in the launcher before Bun starts and only when no usable journal
+  exists. It never deletes the backup of a complete live tree and is skipped while an updater holds the mutex.
+- **Swap state.** The older updater recorded the version that replaced the backup in `.ocx-swap.json` inside it.
+  The swap is open until `.ocx-swap-closed` exists. That file is synced, and so is its directory entry except on Windows. A broken or missing tree is restored only while the newest swap is open,
   by renames that can be undone. If the version on disk is neither side of the swap, someone installed
   it by hand: the swap is cancelled and the package folder is not touched. A container without a record,
-  or with an empty one, stays restorable: an older updater made it. A record this version cannot read is neither
+  or with an empty one, stays restorable: an older updater made it. With or without a record, a backup replaces a package folder
+  only if that package was unpacked before the backup folder was made. A package installed by hand is newer and stays,
+  even if it has the same version or is incomplete. File times cannot rule out a package that somebody prepared before the update
+  and moved into place later, so the replaced folder is kept as `.ocx-failed-<id>` and the launcher names it. The Windows
+  wrapper cannot compare times. It restores only when the package folder is missing, which is what an interrupted swap leaves. A record this version cannot read is neither
   restored nor deleted, and the launcher names the backup when the live tree is broken. A proxy that
   may not write the package folder cannot settle the swap; it warns that the owner has to delete the
   backup.
-- **Removal.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
-  clients included. After three consecutive `/healthz` answers with its own PID and version, five
-  seconds apart, it closes and removes the backups that existed when it started, provided the package on disk
-  still has its version. `.ocx-recovery.json` stays while any of those
-  backups does. `opencodex/package.json` goes first, because every restore path, the Windows
-  service wrapper included, requires it.
-- **Bound.** After a swap at most two backups remain: the oldest restorable one, which predates every
-  unproven update, and the new one.
+- **Confirmation.** `src/update/backup-confirmation.ts` runs in every npm-installed proxy, connected
+  clients included. It binds the attempt found at startup. After three consecutive `/healthz` answers with
+  its own PID and version, five seconds apart, it commits that attempt, provided the package on disk still has
+  its version. A busy activation lock delays the commit. It removes no backup without a journal.
+- **Bound.** An older updater left at most two backups. The first confirmed journaled update removes those it can read.
 - **State formats.** The staged version must be able to read the data of the active home. The check is
   in `src/update/state-compatibility.mjs` and follows the
   [update contract](../state-formats.md#update-contract). A data store added after the contract
   that the staged version does not know stops the swap only past format 1. The check runs before any code of the staged version
-  and before a rename. A refusal is the `compatibility` phase: the stage is removed, the live package
-  and the home are unchanged, the stopped proxy is recovered, and the output names the stores and
+  and before the proxy stops, and again before the swap. A refusal is the `compatibility` phase: the stage is removed, the live package
+  and the home are unchanged, a stopped proxy is recovered, and the output names the stores and
   formats without offering an install command.
-- **Staged check.** Before the swap the staged version must answer its own service-home probe when it
+- **Staged check.** Before the proxy stops the staged version must answer its own service-home probe when it
   declares one. After the swap that probe authorizes every restart, and one refusal is final, so a
   broken Bun or module tree could otherwise be neither started nor rolled back.
 - **Rollback.** When the updater's own direct start of the new version misses its deadline,
@@ -96,16 +246,17 @@ proxy decides whether that backup is still needed.
   exit because a managed proxy already serves, so this comes before anything is stopped. It stops the
   Windows tray, which may not be running afterwards, and a managed service through the previous
   version's launcher, judged by `decidePostStopUpdate`. It repeats the check, requires that the package
-  on disk is still the version this swap installed, reverses the swap and restarts the previous
-  version. That comparison is by version, so a hand reinstall of the same version during the wait is
-  rolled back too. A refusal after the stop starts the
+  on disk is still the one this swap installed, restores the user state, moves the rejected package to
+  `.ocx-failed-<attempt>` and the previous one back, and restarts it. The comparison covers the version and the identity
+  of the folder, so a hand reinstall of the same version during the wait stays. A refusal after the stop starts the
   installed version's service again, except after a home refusal, which is final for the attempt. The update exits 1 and an orchestrated outcome is `failed` with `rollbackPerformed`. Any
-  refusal keeps the new tree and the backup and prints where the backup is.
+  refusal keeps both packages and prints where the previous one is.
 
 A version that answers once and crashes later, a package-only update and a second restart by the
-dashboard worker are not rolled back; their backup stays. The Windows service wrapper does not read
+dashboard worker are not rolled back; the previous package stays. The Windows service wrapper does not read
 `.ocx-swap.json`, so a manual `npm install -g` still has to stop the service first. `tests/update/update-backup-health.test.ts`
-covers retention, removal, the bound and the reverse swap. `tests/update/update-rollback-launcher.test.ts`
+covers older backups, their adoption and the confirmation, `tests/update/npm-activation.test.ts` the swap and its
+reversal. `tests/update/update-rollback-launcher.test.ts`
 runs the published launcher over real proxies and drives the managed-service rollback and its refusals.
 
 ## Service home authority

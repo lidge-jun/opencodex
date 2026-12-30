@@ -1,16 +1,7 @@
-/**
- * Single-flight controller for trash restore runs.
- *
- * Heavy work (file moves, SQLite reconcile) runs in a Bun Worker so the proxy
- * event loop stays responsive while the management API awaits the outcome.
- *
- * Restore shares the CODEX_HOME storage-mutation coordinator with manual cleanup
- * and (Phase 3) policy-driven cleanup. Concurrent callers receive
- * `storage_mutation_busy` (409) instead of queueing.
- */
 import { resolveCodexHomeDir } from "../codex/home";
 import { spawnWorker } from "../lib/worker-embed";
-import { restoreTrashEntry, type RestoreResult, type RestoreTestHooks } from "./cleanup";
+import { restoreTrashEntry, type RestoreTestHooks } from "./cleanup/restore";
+import type { RestoreResult } from "./cleanup/types";
 import {
   resetStorageMutationCoordinatorForTests,
   setStorageMutationCoordinatorTestHooks,
@@ -26,7 +17,7 @@ import {
   withStorageWorkerSpawnGate,
 } from "./worker-lifecycle";
 
-export interface RestoreJobTestHooks extends StorageMutationCoordinatorTestHooks {
+interface RestoreJobTestHooks extends StorageMutationCoordinatorTestHooks {
   /**
    * When true, run on the main thread via dynamic import + optional sleep.
    * Responsiveness tests must leave this unset so work stays in a Worker.
@@ -46,7 +37,6 @@ const WORKER_REJECTION_CODES: Record<string, RestoreResult["error"]> = {
   worker_failed: "restore_worker_failed",
 };
 
-/** Map a rejected worker promise to a precise restore outcome (exported for tests). */
 export function restoreResultFromWorkerRejection(err: unknown, trashId: string): RestoreResult {
   const raw = err instanceof Error ? err.message : String(err);
   const error = WORKER_REJECTION_CODES[raw] ?? "restore_worker_failed";
@@ -77,22 +67,6 @@ export function setRestoreTrashJobTestHooks(hooks: RestoreJobTestHooks | null): 
 }
 
 /**
- * Fire-and-forget reset. Prefer {@link resetRestoreTrashJobForTestsAsync} from
- * test beforeEach/afterEach under `bun test --isolate` on Windows.
- */
-export function resetRestoreTrashJobForTests(): void {
-  cancelQueuedStorageWorkerSpawns();
-  if (activeWorker) {
-    void terminateStorageWorker(activeWorker);
-    activeWorker = null;
-  }
-  cancelActiveRun?.();
-  cancelActiveRun = null;
-  testHooks = null;
-  resetStorageMutationCoordinatorForTests();
-}
-
-/**
  * Await-able reset for test teardown; see policy-job's equivalent for why.
  * Awaits the active worker directly so drain cannot race a fire-and-forget
  * deregister from the sync reset.
@@ -114,18 +88,7 @@ export async function resetRestoreTrashJobForTestsAsync(): Promise<void> {
   }
 }
 
-/** Terminate an in-flight worker during process shutdown. */
-export function abortRestoreTrashJob(): void {
-  cancelQueuedStorageWorkerSpawns();
-  if (activeWorker) {
-    void terminateStorageWorker(activeWorker);
-    activeWorker = null;
-  }
-  cancelActiveRun?.();
-  cancelActiveRun = null;
-}
-
-/** Await-able shutdown sibling; joins the restore worker thread before returning. */
+/** Join the restore worker thread before shutdown returns. */
 export async function abortRestoreTrashJobAsync(): Promise<void> {
   cancelQueuedStorageWorkerSpawns();
   const worker = activeWorker;
@@ -276,10 +239,6 @@ function busyRestoreResult(): RestoreResult {
   };
 }
 
-/**
- * Run trash restore off the event loop under the shared storage-mutation gate.
- * Returns `storage_mutation_busy` when cleanup or another restore is in flight.
- */
 export async function runRestoreTrashEntryJob(
   trashId: string,
   options?: {

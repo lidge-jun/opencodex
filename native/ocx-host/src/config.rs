@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 pub use crate::security::load_or_create_admin_token;
 
-/// Limit the wire identifier before making copies for routing, retries and request logs.
 const MAX_MODEL_BYTES: usize = 1024;
 
 pub(crate) fn check_model_size(model: &str) -> Result<(), String> {
@@ -412,7 +411,6 @@ impl HostConfig {
                     format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
                 ));
             }
-            // Resolution checks every target before cooldown filtering or dispatch.
             for (index, target) in c.targets.iter().enumerate() {
                 check_model_size(&target.model).map_err(|err| {
                     io::Error::new(

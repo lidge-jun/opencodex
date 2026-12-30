@@ -1,10 +1,9 @@
 /**
- * Claude Code (SDK) (`claude-cli`) quota projection helper.
- *
- * Kept strictly off the `src/providers/quota/` import cycle (zero runtime import from
- * `./report-cache` or `../quota.ts`) and free of static adapter/Keychain/child-process imports
- * so both `tests/ci-workflows/import-cycle-ratchet.test.ts` and `tests/lab/core-lab-boundary.test.ts`
- * remain clean while `src/providers/quota.ts` stays within its 558-line cap.
+ * Claude Code (SDK) (`claude-cli`) quota projection helper. Kept strictly off the
+ * `src/providers/quota/` import cycle (zero runtime import from `./report-cache` or `../quota.ts`)
+ * and free of static adapter/Keychain/child-process imports so both
+ * `tests/ci-workflows/import-cycle-ratchet.test.ts` and `tests/lab/core-lab-boundary.test.ts` remain
+ * clean while `src/providers/quota.ts` stays within its 558-line cap.
  */
 import type { OcxConfig } from "../../types";
 import type { ProviderQuota } from "../quota-types";
@@ -12,7 +11,6 @@ import {
   activeModelRefusals,
   claudeSignedInIdentity,
   listClaudeProfileUsageObservations,
-  peekClaudeProfileUsageObservation,
   peekClaudeUsageObservation,
   type ClaudeProfileUsageObservation,
   type ClaudeUsageObservation,
@@ -22,17 +20,14 @@ import type {
   ProviderQuotaReport,
 } from "./report-cache";
 
-export interface ClaudeCliQuotaReportPrimitives {
+interface ClaudeCliQuotaReportPrimitives {
   report: (provider: string, source: string, quota: ProviderQuota) => ProviderQuotaReport | null;
   accountReportCurrent: WeakMap<ProviderQuotaReport, () => boolean>;
   AUTHORITATIVE_EMPTY_QUOTA: Extract<ProviderQuotaProbeResult, symbol>;
   TERMINAL_QUOTA_FAILURE: Extract<ProviderQuotaProbeResult, symbol>;
 }
 
-/**
- * The quota for the provider-wide report. Its readers take the fullest window as the state of the whole
- * account, so the window of a model the CLI refuses is left out. The account rows still show that limit.
- */
+/** The quota for the provider-wide report. */
 function accountWideQuota(observation: ClaudeUsageObservation & { quota: ProviderQuota }): ProviderQuota {
   const refused = Object.keys(activeModelRefusals([observation], Date.now()).modelRefusals ?? {});
   const { customWindows, ...quota } = observation.quota;
@@ -63,11 +58,7 @@ export function createClaudeCliObservedQuotaHelpers(getPrimitives: () => ClaudeC
     return row;
   }
 
-  /**
-   * Refresh the local sign-in identity for `claude-cli` and return its observed subscription quota row.
-   * Never issues an upstream HTTP fetch inside `/api/provider-quotas`: upstream 0-turn probing runs
-   * via `usage-admission.ts` (default-ON auto quota probe) and `/api/claude-cli/accounts` refresh.
-   */
+  /** Refresh the local sign-in identity for `claude-cli` and return its observed subscription quota row. */
   async function fetchClaudeCliObservedQuota(
     provider: string,
     forceRefresh: boolean,
@@ -96,11 +87,9 @@ export function createClaudeCliObservedQuotaHelpers(getPrimitives: () => ClaudeC
     return [...reports.filter(item => !names.has(item.provider)), ...current];
   }
 
-  /**
-   * Before the provider-report cache fast path: re-read the Claude Code sign-in (bounded by the
-   * admission's one-minute identity cache) so a cached Claude CLI row stops being current within a
-   * minute of a sign-out or account switch. Returns undefined when no `claude-cli` provider is enabled.
-   */
+  // Before the provider-report cache fast path: re-read the Claude Code sign-in (bounded by the
+  // admission's one-minute identity cache) so a cached Claude CLI row stops being current within a minute
+  // of a sign-out or account switch.
   function refreshClaudeCliSignIn(config: OcxConfig): Promise<unknown> | undefined {
     if (!Object.values(config.providers).some(provider => provider.adapter === "claude-cli" && provider.disabled !== true)) {
       return undefined;
@@ -123,15 +112,7 @@ export function readClaudeCliProfileQuotaMap(
   return listClaudeProfileUsageObservations(deps);
 }
 
-/** Read-only quota observation for a single named or default profile. */
-export function readClaudeCliProfileQuota(
-  profileName: string,
-  deps: { statePath?: string } = {},
-): ClaudeProfileUsageObservation | null {
-  return peekClaudeProfileUsageObservation(profileName, deps);
-}
-
-export interface ClaudeNamedProfileReading {
+interface ClaudeNamedProfileReading {
   name: string;
   label?: string;
   observation: ClaudeProfileUsageObservation;

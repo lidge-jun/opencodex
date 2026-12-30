@@ -4,19 +4,16 @@ import { backupConfigBeforeAlibabaRegionMigration } from "./alibaba-region-backu
 import { projectAlibabaRegionMigration } from "./alibaba-region-migration";
 import type { OcxConfig } from "../types";
 
-export interface AlibabaRegionStartupDeps {
+interface AlibabaRegionStartupDeps {
   project: typeof projectAlibabaRegionMigration;
   backup: () => void;
   save: (config: OcxConfig) => void;
 }
 
 /**
- * Run the #457 recovery migration at startup.
- *
- * Fail-closed: a backup failure throws, and nothing between here and
- * `startServer` catches it, so the proxy does not start rather than rewriting
- * credentials without a rollback point. That is the same posture the OpenAI tier
- * migration takes.
+ * Run the #457 recovery migration at startup. Fail-closed: a backup failure throws, and nothing
+ * between here and `startServer` catches it, so the proxy does not start rather than rewriting
+ * credentials without a rollback point.
  */
 export function runAlibabaRegionStartupMigration(
   config: OcxConfig,

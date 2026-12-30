@@ -188,8 +188,6 @@ async fn x1_all_targets_cooling_refuses_without_sending_and_direct_routes_are_un
     let (st, _, _) = post_turn(server.port(), "p1/m1").await;
     assert_eq!(st, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(p1_hits.load(Ordering::SeqCst), 2);
-    // Simulate a request that finished reading its body after drain began.
-    // It must not append a cooling refusal after the writer can retire.
     let before = server.state.snapshot_logs().0;
     server.state.start_draining();
     let response = ocx_host::turn::handle_post_responses(

@@ -1,11 +1,3 @@
-/**
- * "Any model" (`subagentAnyModel`): tells the parent agent every model id a sub-agent can run on.
- *
- * Codex accepts any catalog row by exact id, but it shows the agent at most sixteen of them, and
- * the user names models the way people do ("Astra 6.3"). An agent that cannot see the id reports
- * the model as unavailable. This text carries the whole list and the matching rules, on both
- * collaboration surfaces and at every effort.
- */
 import { statSync } from "node:fs";
 import type { SpawnAgentSurface } from "../../codex/catalog";
 import type { OcxParsedRequest } from "../../types";
@@ -61,13 +53,6 @@ async function spawnableModelIds(surface: SpawnAgentSurface): Promise<string[]> 
   return cached.ids[surface];
 }
 
-/**
- * Guidance for this request, or null when it exposes no `spawn_agent`.
- *
- * Unlike the preferred-model guidance, this is sent while a running Codex holds an older catalog.
- * It only answers a model the user names, and a refused id leads to the restart advice above, which
- * is what that state needs.
- */
 export async function anyModelGuidance(parsed: OcxParsedRequest, currentModel: string): Promise<string | null> {
   const surface = collabSurface(parsed);
   return surface === null ? null : anyModelGuidanceText(await spawnableModelIds(surface), currentModel);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { handleManagementAPI } from "../../src/server/management-api";
@@ -10,15 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
-/**
- * Route contract for devlog/_fin/260803_integrations_toggle_all/012 (Rev 3).
- *
- * The toggle owns a fenced region of ~/.grok/config.toml and carries no
- * snapshot and no journal — re-enabling regenerates the fence from the current
- * catalog, which IS the undo. What these tests prove is that every reported
- * state is honest: pref light + recheck + post-inspection, never the state the
- * operation intended.
- */
 
 const BEGIN = "# >>> opencodex managed block — do not edit (removed by `ocx stop`) >>>";
 const END = "# <<< opencodex managed block <<<";
@@ -163,8 +154,6 @@ test("enable regenerates the fence with the catalog's aliases", async () => {
   expect(body.changed).toBe(true);
   const content = readConfig();
   expect(content).toContain(BEGIN);
-  // The writer allocates its own `ocx-`-prefixed alias and carries the aliased
-  // model's id verbatim; the context window must survive the trip.
   expect(content).toContain('model = "fast"');
   expect(content).toContain("context_window = 64000");
   expect(content.startsWith("# user only\n")).toBe(true);
@@ -464,7 +453,6 @@ test("a foreign-home install state refuses disable and writes nothing (audit r1 
   expect(body.reason).toBe("home_mismatch");
   expect(body.desiredEnabled).toBe(false);
   expect(String(body.message)).toContain("/foreign/codex-home");
-  // Nothing was written: the fence is still there.
   expect(readConfig()).toContain(BEGIN);
 });
 
@@ -498,8 +486,6 @@ test("a second concurrent PUT gets 409 config_busy and writes nothing", async ()
 });
 
 test("no journal row and no snapshot exist for this toggle", () => {
-  // The module must not touch the file-client bookkeeping at all — a static
-  // check that the imports were never widened (012 §OUT).
   const routeSource = readFileSync(repoPath("src/server/management/native-integration-routes.ts"), "utf8");
   expect(routeSource).not.toMatch(/import[^;]*integrations\/(journal|store|writer)/);
 });
@@ -513,4 +499,25 @@ test("the ownership preflight itself is reachable, not declared", async () => {
   const owned = assertNativeTeardownOwned();
   expect(owned.ok).toBe(false);
   if (!owned.ok) expect(owned.message).toContain("/foreign/codex-home");
+});
+
+test.each([
+  ["the config becomes unreadable", true], ["the model catalog is down", true],
+  ["the config becomes unreadable", false], ["the model catalog is down", false],
+] as const)("the answer says what became of the switch when %s meanwhile (OpenCodex has a config file: %s)", async (what, saved) => {
+  writeConfig("# user only\n");
+  const own = join(process.env.OPENCODEX_HOME!, "config.json"), config = baseConfig();
+  if (saved) writeFileSync(own, JSON.stringify({ ...config, clientIntegrations: { grok: false } }));
+  const { status, body } = await put(config, true, testDeps({ fetchAllModels: (async () => {
+    if (what.includes("catalog")) throw new Error("down");
+    rmSync(configPath());
+    mkdirSync(configPath());
+    return [];
+  }) as never }));
+  expect(status).toBe(500);
+  expect(body).toMatchObject({ reason: "write_failed", desiredEnabled: true, message: expect.stringMatching(saved ? /^The switch was saved\./ : /^The switch was not saved/) });
+  expect(body.message).not.toContain("not in effect yet");
+  expect(body.message).not.toContain("nothing was written");
+  expect(existsSync(own)).toBe(saved);
+  if (saved) expect((JSON.parse(readFileSync(own, "utf8")) as { clientIntegrations?: { grok?: boolean } }).clientIntegrations?.grok).not.toBe(false);
 });

@@ -1,23 +1,4 @@
-/**
- * Opt-in size limit for the canonical usage ledger (#5063).
- *
- * Retention on usage.jsonl is the right architecture -- the alternative is a projection that
- * deletes rows the ledger still has, which is a second retention policy. What #5063's version
- * could not promise is that a row appended by another writer between its size snapshot and its
- * rename survived: it captured a size, copied a suffix, and renamed over whatever was there.
- *
- * Two things close that here. The append is synchronous and this runs inside the same call
- * stack, with no await between the append and the publication, so no in-process append can
- * interleave. And `validateBeforeRename` re-opens the target immediately before the rename and
- * refuses unless its identity, size and revision metadata are byte-for-byte what was copied --
- * so an append from anywhere else aborts the replacement instead of losing the row. The original
- * file and that append both survive; the next append retries from a fresh revision.
- *
- * What remains outside the contract: a program that ignores the OpenCodex ledger owner entirely
- * can still write between the final comparison and the rename. No portable conditional rename
- * exists to prevent that, and the honest claim is that the race is closed for every cooperating
- * writer and detected up to the last possible moment for anything else.
- */
+/** Opt-in size limit for the canonical usage ledger. */
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
 import { readLedgerLayout, readRestoreMark } from "./ledger-layout";
@@ -50,13 +31,7 @@ export type UsageLedgerRetentionResult =
   | { kind: "replaced"; currentBytes: number; removedBytes: number }
   | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" | "split" };
 
-/**
- * The first LF at or after `from`, so the retained span starts on a row boundary.
- *
- * Any nonempty suffix that is not LF-terminated is uncommitted by the scanner's definition, even
- * if it happens to parse. Starting anywhere but after an LF would publish half a row as a whole
- * one, which is the shape that makes a ledger unreadable rather than merely shorter.
- */
+/** The first LF at or after `from`, so the retained span starts on a row boundary. */
 function firstRowBoundary(ledger: UsageLedgerFile, from: number, end: number): number | null {
   const buffer = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
   for (let position = from; position < end;) {
@@ -86,24 +61,10 @@ function sameRevision(a: UsageLogRevision | null, b: UsageLogRevision | null): b
     && a.size === b.size;
 }
 
-/**
- * Trim the ledger to the newest whole rows when it exceeds `maxBytes`.
- *
- * Rows are copied BYTE FOR BYTE and never parsed or re-serialized. That is what keeps the
- * failure stage and cause, the attempts, the spend record and any field a later build adds
- * intact through a compaction: a retention pass that understood the row shape would silently
- * drop every field it was written before.
- */
+/** Trim the ledger to the newest whole rows when it exceeds `maxBytes`. */
 export function enforceUsageLedgerSizeLimit(
   maxBytes: number | undefined,
-  /**
-   * Runs after the retained span is copied and before the pre-rename check.
-   *
-   * A parameter rather than an exported flag, so the only way to reach this window is to be the
-   * caller. The revision guard below is the one piece of this module that cannot be observed
-   * from its inputs and outputs, and a contract nothing can drive is a contract nobody has
-   * checked.
-   */
+  /** Runs after the retained span is copied and before the pre-rename check. */
   options: { onSpanCopied?: () => void } = {},
 ): UsageLedgerRetentionResult {
   if (maxBytes === undefined || !Number.isSafeInteger(maxBytes) || maxBytes < MIN_USAGE_LEDGER_MAX_BYTES) {

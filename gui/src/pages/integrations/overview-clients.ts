@@ -1,29 +1,14 @@
-/**
- * One row model for every client the Integrations page can reach.
- *
- * The overview used to read a single route, `/api/client-integrations`, which
- * answers only for the eight file-toggle clients. A user with Claude Code
- * connected and a Grok fence written was told "applied: 0" while three
- * integrations were live one tab away. Five more sources join the grid here,
- * each with its own payload shape, mapped to the badge vocabulary the file
- * clients already established.
- *
- * `unknown` is the state that keeps this honest: an unsettled or failed source
- * is NOT "not applied", and it is counted in neither summary number.
- */
-
+import { canDisconnectClient, cursorClientState, fileClientState, nativeClientState } from "../../../../src/integrations/client-contract";
 import type { TKey } from "../../i18n/shared";
 import type { VisualIntegrationState } from "./IntegrationStateBadge";
 import {
   FILE_INTEGRATION_CLIENTS,
-  canDisableKiloWithCandidateIssue,
   type FileIntegrationClientId,
   type IntegrationJournalRow,
   type IntegrationStatus,
-  unifiedStateOf,
 } from "./integration-api";
 import type { NativeIntegrationClientId, NativeStatus } from "./native-api";
-import { CURSOR_SEEN_WINDOW_MS, type CursorIntegrationStatus } from "./cursor-api";
+import type { CursorIntegrationStatus } from "./cursor-api";
 
 export type OverviewClientId =
   | "codex"
@@ -36,18 +21,7 @@ export type OverviewClientId =
 /** How far the `/api/keys` read has got, since the count alone cannot say. */
 export type ApiKeyReadPhase = "checking" | "unavailable" | "settled";
 
-/**
- * The credential row, deliberately NOT an `OverviewRow`.
- *
- * API keys cannot be installed, toggled, or drift from a config file, so they
- * have no `installed`, `applied`, `toggle`, or `status`. Re-adding one would
- * recreate the semantic leak this shape removes.
- *
- * `state` uses credential vocabulary rather than the client
- * `unknown|absent|current` triple, because those words carry "applied" —
- * `IntegrationStateBadge` renders them as "Applied" and "Not applied" in all
- * six locales, which is exactly the claim a credential row must never make.
- */
+// The credential row, deliberately NOT an `OverviewRow`.
 export interface ApiKeysOverviewRow {
   hash: "integrations/keys";
   labelKey: TKey;
@@ -56,7 +30,7 @@ export interface ApiKeysOverviewRow {
   detailVars: Record<string, string> | null;
 }
 
-export interface OverviewRows {
+interface OverviewRows {
   keysRow: ApiKeysOverviewRow;
   rows: OverviewRow[];
 }
@@ -73,23 +47,16 @@ export interface OverviewRow {
   applied: boolean;
   /** Desired switch position; separate from observed application. */
   toggleOn?: boolean;
-  /**
-   * The one line under the title. File clients show their config path — the
-   * thing a user copies when a refusal tells them to finish by hand. The other
-   * five have no path, so they carry the single fact that explains their badge;
-   * `detailKey` is translated by the card, `detail` is already-literal text.
-   */
   detail: string | null;
   detailKey: TKey | null;
   detailVars: Record<string, string> | null;
-  /**
-   * The client toggled by the inline switch; null means navigation only.
-   * Native clients use their wire ids (`claude-desktop`), which differ from the
-   * camelCase row id (`claudeDesktop`) — the toggle names the API target.
-   */
   toggle: OverviewClientId | NativeIntegrationClientId | null;
   /** A read-time refusal that disables the switch before a doomed mutation. */
   toggleBlocked: NativeStatus["disableBlocked"];
+  settlesOnToggle?: true;
+  /** Why a client is recovering. It replaces the detail line. Render it with recoveryText. */
+  recovery?: NativeStatus["recovery"];
+  recoveryReason?: string;
   /** Live native path used by the consequence dialog and localized refusals. */
   togglePath: string | null;
   /** Set only for a file client whose live status is still needed by the card. */
@@ -97,16 +64,16 @@ export interface OverviewRow {
 }
 
 /** Minimal reads. Each route returns far more than the overview needs. */
-export interface CodexRoutingPayload {
+interface CodexRoutingPayload {
   routingInjected?: boolean;
   status?: string;
   recommendedCommand?: string | null;
 }
-export interface ClaudeCodePayload {
+interface ClaudeCodePayload {
   enabled?: boolean;
   authMode?: string;
 }
-export interface ClaudeDesktopPayload {
+interface ClaudeDesktopPayload {
   desiredEnabled?: boolean;
   installed?: boolean;
   observedKind?: string;
@@ -117,7 +84,7 @@ export interface ClaudeDesktopPayload {
   activeProfile?: boolean | null;
   appliedAt?: string | null;
 }
-export interface GrokPayload {
+interface GrokPayload {
   present?: boolean;
   models?: unknown[];
 }
@@ -128,10 +95,6 @@ export interface OverviewSources {
   clientsSettled: boolean;
   codex: CodexRoutingPayload | null;
   keyCount: number | null;
-  /**
-   * Read phase for `keyCount`. Separate because a settled zero and a failed
-   * read are both null-adjacent facts that must not render the same way.
-   */
   keyPhase: ApiKeyReadPhase;
   claude: ClaudeCodePayload | null;
   claudeDesktop: ClaudeDesktopPayload | null;
@@ -172,85 +135,37 @@ const FILE_LABEL_KEY: Record<FileIntegrationClientId, TKey> = {
 };
 
 /** A file client's block is in the file for both `current` and `stale`. */
-/**
- * Journal operation kinds to their labels.
- *
- * Lives here rather than beside the rollback components because a module that
- * exports both a component and a constant breaks React fast refresh, and both
- * Integrations surfaces plus their tests need this map.
- */
 export const JOURNAL_KIND_KEY: Record<IntegrationJournalRow["kind"], TKey> = {
   apply: "integrations.kind.apply",
   disable: "integrations.kind.disable",
   refresh: "integrations.kind.refresh",
   restore: "integrations.kind.restore",
-  /*
-   * Distinct from `apply` on purpose. This row is the only signal that an
-   * operation replaced a block somebody else wrote, and it sits in the one list
-   * a user reads after a mistake.
-   */
   overwrite: "integrations.kind.overwrite",
 };
 
-export function isAppliedState(state: VisualIntegrationState): boolean {
+function isAppliedState(state: VisualIntegrationState): boolean {
   return state === "on" || state === "modified";
 }
 
-function unifiedNativeState(status: Pick<NativeStatus, "state" | "unifiedState">): VisualIntegrationState {
-  if (status.unifiedState) return status.unifiedState;
-  const state = status.state;
-  if (state === "current") return "on";
-  if (state === "absent") return "off";
-  if (state === "unsafe") return "unavailable";
-  return state as VisualIntegrationState;
-}
-
-/**
- * Codex CLI.
- *
- * The native status owns the badge, desired switch state, install detection,
- * and the real Codex config path. The startup-health payload supplies detail
- * text about observed routing, but it cannot calculate a competing badge.
- */
 function codexRow(
   payload: CodexRoutingPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "codex" as const,
     hash: "integrations/codex",
     labelKey: "integrations.tab.codex" as TKey,
     toggle: "codex" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
     detail: null,
     detailVars: null,
   };
-
-  // Compatibility for callers written before native status joined the
-  // overview. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-    if (payload.routingInjected !== true) {
-      return {
-        ...base,
-        state: "off",
-        installed: true,
-        applied: false,
-        detail: payload.recommendedCommand ?? null,
-        detailKey: payload.recommendedCommand ? null : "integrations.detail.codexAbsent",
-      };
-    }
-    return {
-      ...base,
-      state: payload.status === "error" ? "modified" : "on",
-      installed: true,
-      applied: true,
-      detailKey: "integrations.detail.codexRouted",
-    };
-  }
 
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
@@ -260,7 +175,7 @@ function codexRow(
   }
 
   const toggleOn = native.desiredEnabled;
-  const nativeState = unifiedNativeState(native);
+  const nativeState = nativeClientState(native);
   const applied = payload?.routingInjected === true && isAppliedState(nativeState);
   if (!payload) {
     return { ...base, state: nativeState, installed: native.installed, applied, toggleOn, detailKey: null };
@@ -330,13 +245,16 @@ function claudeDetailKey(payload: ClaudeCodePayload | null): TKey | null {
 function claudeRow(
   payload: ClaudeCodePayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "claude" as const,
     hash: "claude/code",
     labelKey: "integrations.tab.claude" as TKey,
     toggle: "claude" as const,
+    settlesOnToggle: true as const,
+    recovery: native?.recovery,
+    recoveryReason: native?.recoveryReason,
     toggleBlocked: native?.disableBlocked ?? null,
     togglePath: native?.configPath ?? null,
     status: null,
@@ -344,37 +262,23 @@ function claudeRow(
     detailVars: null,
   };
   const detailKey = claudeDetailKey(payload);
-  // Compatibility for non-overview callers written before the native source
-  // existed. The live page always passes nativeSettled explicitly.
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey };
-    const enabled = payload.enabled === true;
-    return { ...base, state: enabled ? "on" : "off", installed: true, applied: enabled, detailKey };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, detailKey };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey };
   }
+  const state = nativeClientState(native);
   return {
     ...base,
-    state: unifiedNativeState(native),
+    state,
     installed: native.installed,
-    applied: unifiedNativeState(native) === "on",
+    applied: isAppliedState(state),
+    toggleOn: native.desiredEnabled,
     detailKey,
   };
 }
 
-/**
- * Claude Desktop.
- *
- * `activeProfile === false` is a real applied-but-not-in-effect detail: our
- * profile exists in the config library while Desktop serves a different one.
- * The native endpoint owns the badge, while this payload keeps the detail
- * sentence that explains why an otherwise healthy native state needs attention.
- * `null` is undeterminable and must not change that badge.
- */
 function claudeDesktopRow(
   payload: ClaudeDesktopPayload | null,
   native: NativeStatus | undefined,
@@ -396,7 +300,7 @@ function claudeDesktopRow(
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, detailKey: null };
   }
   const toggleOn = payload.desiredEnabled;
-  const nativeState = unifiedNativeState(native);
+  const nativeState = nativeClientState(native);
   const applied = isAppliedState(nativeState);
   const detailDrifted = payload.stale === true || payload.activeProfile === false;
   // Desired OFF keeps the switch off, but a still-selected gateway is not
@@ -450,14 +354,6 @@ function claudeDesktopRow(
   };
 }
 
-/**
- * Grok Build.
- *
- * The route answers `present: false` both when Grok is not installed and when
- * it is installed without our fence, and the payload cannot separate them.
- * Reporting "not installed" for an unfenced install is the safer error: the
- * card still navigates and the Grok tab tells the true story.
- */
 function grokDetail(payload: GrokPayload | null): Pick<OverviewRow, "detailKey" | "detailVars"> {
   if (!payload) return { detailKey: null, detailVars: null };
   const present = payload.present === true;
@@ -470,7 +366,7 @@ function grokDetail(payload: GrokPayload | null): Pick<OverviewRow, "detailKey" 
 function grokRow(
   payload: GrokPayload | null,
   native: NativeStatus | undefined,
-  nativeSettled: boolean | undefined,
+  nativeSettled: boolean,
 ): OverviewRow {
   const base = {
     id: "grok" as const,
@@ -483,28 +379,18 @@ function grokRow(
     detail: null,
   };
   const detail = grokDetail(payload);
-  if (nativeSettled === undefined) {
-    if (!payload) return { ...base, state: "unknown", installed: false, applied: false, ...detail };
-    const present = payload.present === true;
-    return { ...base, state: present ? "on" : "off", installed: present, applied: present, ...detail };
-  }
   if (!nativeSettled) {
     return { ...base, state: "unknown", installed: false, applied: false, ...detail };
   }
   if (!native) {
     return { ...base, toggle: null, state: "unknown", installed: false, applied: false, ...detail };
   }
-  const state = unifiedNativeState(native);
+  const state = nativeClientState(native);
   // "Modified" is a block that stayed after Grok was turned off. It counts as applied, so the switch removes it.
   return { ...base, state, installed: native.installed, applied: isAppliedState(state), ...detail };
 }
 
-
-/**
- * Cursor has no switch: its gateway is configured inside Cursor, and this proxy never
- * writes there. "Applied" therefore means a Cursor client actually called us recently.
- */
-function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): OverviewRow {
+function cursorRow(payload: CursorIntegrationStatus | null): OverviewRow {
   const base = {
     id: "cursor" as const,
     hash: "integrations/cursor",
@@ -517,12 +403,10 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
     detailVars: null,
   };
   if (!payload) return { ...base, state: "unknown", installed: false, applied: false, detailKey: null };
-  // Only Private Inference can use this gateway. A request from the regular app beside it proves no connection.
+  const state = cursorClientState(payload);
   if (!payload.privateInference.installed) {
-    return { ...base, state: "unavailable", installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
+    return { ...base, state, installed: false, applied: false, detailKey: "integrations.detail.cursorAbsent" };
   }
-  const state = payload.unifiedState
-    ?? (payload.lastSeen !== null && now - payload.lastSeen.at < CURSOR_SEEN_WINDOW_MS ? "on" : "off");
   return {
     ...base,
     state,
@@ -533,7 +417,7 @@ function cursorRow(payload: CursorIntegrationStatus | null, now = Date.now()): O
 }
 
 function fileRow(status: IntegrationStatus): OverviewRow {
-  const state = unifiedStateOf(status);
+  const state = fileClientState(status);
   return {
     id: status.clientId,
     hash: `integrations/${status.clientId}`,
@@ -542,7 +426,7 @@ function fileRow(status: IntegrationStatus): OverviewRow {
     // of its file state; do the same here so the grid and the count agree.
     state,
     installed: status.installed,
-    applied: status.installed && (isAppliedState(state) || canDisableKiloWithCandidateIssue(status)),
+    applied: status.installed && (isAppliedState(state) || canDisconnectClient(status)),
     detail: status.configPath,
     detailKey: null,
     detailVars: null,
@@ -553,11 +437,6 @@ function fileRow(status: IntegrationStatus): OverviewRow {
   };
 }
 
-/**
- * Catalog order: the two surfaces every user has, then the three native
- * clients, then the file clients in their existing order. It matches the tab
- * strip above the grid, so the eye moves the same way in both.
- */
 export function buildOverviewRows(sources: OverviewSources): OverviewRows {
   const nativeCodex = sources.native?.find(status => status.clientId === "codex");
   const nativeClaude = sources.native?.find(status => status.clientId === "claude");
@@ -605,7 +484,7 @@ export function buildOverviewRows(sources: OverviewSources): OverviewRows {
   return { keysRow: keysRow(sources.keyPhase, sources.keyCount), rows };
 }
 
-export interface OverviewCounts {
+interface OverviewCounts {
   detected: number;
   applied: number;
   stale: number;

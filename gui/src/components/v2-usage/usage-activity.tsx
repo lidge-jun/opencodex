@@ -10,13 +10,7 @@ import {
   type Heatmap, type HeatmapCell, type UsageDay,
 } from "./usage-model";
 
-/*
- * Daily activity: one large chart (React Bits Pro dashboard-10). Short windows read best as
- * bars on a labelled axis; the long ones (available history, a custom interval) open on the
- * calendar heatmap. Either view is one click away whatever the window.
- */
-
-export type ActivityView = "bars" | "calendar";
+type ActivityView = "bars" | "calendar";
 
 type DayBarOwner = { date: string; anchor: DOMRect };
 

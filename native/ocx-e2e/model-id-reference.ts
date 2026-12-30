@@ -1,4 +1,3 @@
-// Run with bun native/ocx-e2e/model-id-reference.ts. No provider calls.
 import assert from "node:assert/strict";
 import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,8 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import cases from "../ocx-host/tests/model-id-cases.json";
 import retention from "../ocx-host/tests/usage-retention-case.json";
 
-// The TS resolver accepts these routes. The evaluation host additionally bounds
-// raw UTF-8 identifier bytes before trim, prefix handling and combo expansion.
 for (const c of cases) {
   const model = c.prefix + c.unit.repeat(c.repeat);
   const config: OcxConfig = {
@@ -29,8 +26,6 @@ for (const c of cases) {
 }
 console.log(`Verified ${cases.length} model ID cases against the TS resolver.`);
 
-// The same history fits the TS ring. The Rust replay test scales its byte
-// budget to one serialized row. Both summaries must count every request.
 const now = Date.now();
 const directory = mkdtempSync(join(tmpdir(), "ocx-ledger-reference-"));
 const file = join(directory, "usage.jsonl");

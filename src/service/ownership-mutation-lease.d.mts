@@ -29,7 +29,6 @@ export interface OwnershipMutationLeaseHolder {
   /** Liveness of the current process at the recorded PID; identity is not verified. */
   readonly alive: boolean | null;
   readonly holderKind: "sync" | "update" | null;
-  /** The current executable at the recorded PID when alive and readable; identity is not verified. */
   readonly image: string | null;
   /** Milliseconds since the owner was written, on the clock stale recovery uses. */
   readonly ageMs: number | null;

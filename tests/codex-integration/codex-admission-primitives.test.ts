@@ -76,9 +76,7 @@ describe("the config digest is over bytes, not over meaning", () => {
 
     expect(compact.kind).toBe("read");
     expect(spacious.kind).toBe("read");
-    // Same meaning...
     expect(spacious.diagnostics.config).toEqual(compact.diagnostics.config);
-    // ...different bytes.
     expect(spacious.contentSha256).not.toBe(compact.contentSha256);
   });
 
@@ -130,7 +128,6 @@ describe("the config digest is over bytes, not over meaning", () => {
   });
 
   test("an unreadable config cannot carry a digest", () => {
-    // No config.json at all.
     const snapshot = readConfigAdmissionSnapshot();
     expect(snapshot.kind).toBe("unreadable");
     expect(snapshot.contentSha256).toBeNull();
@@ -201,7 +198,6 @@ describe("the generation read that belongs to the open transaction", () => {
     expect(before).toEqual({ kind: "absent" });
     expect(observedInside?.kind).not.toBe("ready");
     expect(after).toEqual({ kind: "ready", generation: { value: 0 } });
-    // The transactional read saw the truth the whole time.
     expect(transactional).toEqual({ value: 0 });
   });
 

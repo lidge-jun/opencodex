@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { createTargetDiscovery } from "../src/api-target-lifecycle";
 import { standaloneApiTargets, type ApiTargets } from "../src/api-targets";
 
 let win: Window;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 
 function connectedTargets(): ApiTargets {
   const base = standaloneApiTargets("http://127.0.0.1:4800");
@@ -38,19 +39,11 @@ function harness(discover: (base: string, signal: AbortSignal) => Promise<ApiTar
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(["window", "document", "navigator", "IS_REACT_ACT_ENVIRONMENT"].map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://127.0.0.1:4800/" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
+  dom = installDom({ url: "http://127.0.0.1:4800/", omit: ["localStorage"] });
+  win = dom.window;
 });
 
-afterEach(() => {
-  win.close();
-  for (const [key, value] of Object.entries(previous)) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-});
+afterEach(() => { dom.restore(); });
 
 test("an event burst coalesces to one in-flight read and one follow-up", async () => {
   let release!: (targets: ApiTargets) => void;

@@ -127,7 +127,6 @@ test("an HTTP fallback a socket callback starts still checks the request's Combo
     expect(session.reserve()).toBe(true);
     const result = await runWithSendAdmission(() => admitted ? undefined : new Response("fixture refusal", { status: 403 }),
       () => codexWsExchange({ session, url: wsUrl, init, prepared,
-        // The fallback's physical send reads the request's admission, as fetch-helpers does.
         sseFallback: (async () => { assertSendAdmission(); fallbacks++; return new Response("unexpected"); }) as unknown as typeof fetch,
       }));
     expect(result.refused).toBe(true);
@@ -253,7 +252,6 @@ test("D7: accepted WS receipt remains charged if send and local HTTP admission b
   }) as typeof fetch), "1.4.0", {
     onPhysicalDispatch: () => { receipts++; expect(booking.permit.use()).toBe(true); },
     onWireSend: event => { observations.push(event); },
-    // The override wraps the WS send once; its HTTP fallback must not re-run it (one logical send).
     dispatchOverride: async (input, init, execute) => { overrides++; return execute(input, init); },
     beforeDispatch: () => { if (socketFailed) throw new Error("fixture local HTTP refusal"); },
   });
@@ -275,7 +273,6 @@ test("a nested request's check stays in its own slot while the enclosing check s
       return new Response("sent");
     });
     expect(auxiliary.status).toBe(409);
-    // The enclosing request still sends under its own check.
     expect(() => assertSendAdmission()).not.toThrow();
     enclosingAdmitted = false;
     const nested = await withSendAdmissionScope(async () => {
@@ -285,7 +282,6 @@ test("a nested request's check stays in its own slot while the enclosing check s
     expect(nested.status).toBe(403);
     return new Response("enclosing answer");
   });
-  // A send refused by the enclosing check refuses the enclosing request too.
   expect(result.refused).toBe(true);
   expect(result.response.status).toBe(403);
 });

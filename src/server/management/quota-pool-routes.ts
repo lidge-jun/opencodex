@@ -1,10 +1,3 @@
-/**
- * `GET /api/quota-pool`: the `ocx.quota-pool/1` read GOAT consumes (see src/quota-pool/).
- *
- * Same management authorization as the neighbouring reads; a Remote Link Child reaches it through
- * the read-only link relay (`LINK_MANAGEMENT_READ_PATHS`) and a Hub client through its hub relay.
- * The read is always passive: there is no refresh form, so nothing here can make the Home probe.
- */
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
 

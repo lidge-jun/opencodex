@@ -27,9 +27,9 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 |---|---|
 | [lifecycle](01_surface_lifecycle.md) | 25 |
 | [providers-models](01_surface_providers-models.md) | 62 |
-| [accounts](01_surface_accounts.md) | 50 |
+| [accounts](01_surface_accounts.md) | 80 |
 | [agents-routing](01_surface_agents-routing.md) | 80 |
-| [integrations](01_surface_integrations.md) | 50 |
+| [integrations](01_surface_integrations.md) | 56 |
 | [observe-system](01_surface_observe-system.md) | 103 |
 | [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
@@ -778,6 +778,126 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx account anthropic-reset-grants`
 
 [Read-oriented task](01_surface_accounts.md#ocx-account-anthropic-reset-grants)
+
+### `ocx account codex-app-server list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-codex-app-server-list)
+
+### `ocx account codex-app-server add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-add)
+
+### `ocx account codex-app-server use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-use)
+
+### `ocx account codex-app-server label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-label)
+
+### `ocx account codex-app-server remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-codex-app-server-remove)
+
+### `ocx account codex-app-server quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-codex-app-server-quota)
+
+### `ocx account grok-acp list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-acp-list)
+
+### `ocx account grok-acp add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-add)
+
+### `ocx account grok-acp use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-use)
+
+### `ocx account grok-acp label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-label)
+
+### `ocx account grok-acp remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-acp-remove)
+
+### `ocx account grok-acp quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-acp-quota)
+
+### `ocx account grok-legacy-oauth status`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-status)
+
+### `ocx account grok-legacy-oauth login`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-login)
+
+### `ocx account grok-legacy-oauth cancel`
+
+[State-changing task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-cancel)
+
+### `ocx account grok-legacy-oauth quota`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-grok-legacy-oauth-quota)
+
+### `ocx account claude-cli list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-claude-cli-list)
+
+### `ocx account claude-cli add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-add)
+
+### `ocx account claude-cli use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-use)
+
+### `ocx account claude-cli label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-label)
+
+### `ocx account claude-cli remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-remove)
+
+### `ocx account claude-cli refresh-quota`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-refresh-quota)
+
+### `ocx account claude-cli settings`
+
+[State-changing task](01_surface_accounts.md#ocx-account-claude-cli-settings)
+
+### `ocx account vibe-acp list`
+
+[Read-oriented task](01_surface_accounts.md#ocx-account-vibe-acp-list)
+
+### `ocx account vibe-acp add`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-add)
+
+### `ocx account vibe-acp use`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-use)
+
+### `ocx account vibe-acp label`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-label)
+
+### `ocx account vibe-acp clear-cooldown`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-clear-cooldown)
+
+### `ocx account vibe-acp remove`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-remove)
+
+### `ocx account vibe-acp settings`
+
+[State-changing task](01_surface_accounts.md#ocx-account-vibe-acp-settings)
 
 ### `ocx media mcp`
 
@@ -1839,8 +1959,32 @@ Original invocation order. These headings preserve links to the previous single-
 
 [Read-oriented task](01_surface_integrations.md#ocx-integration-connections)
 
+### `ocx integration client list`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-list)
+
+### `ocx integration client on`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-on)
+
+### `ocx integration client off`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-off)
+
+### `ocx integration client doctor`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-doctor)
+
+### `ocx integration client recover`
+
+[State-changing task](01_surface_integrations.md#ocx-integration-client-recover)
+
+### `ocx integration client profiles`
+
+[Read-oriented task](01_surface_integrations.md#ocx-integration-client-profiles)
+
 ## Counts
 
-- declared capabilities: 448
-- of those, state-changing: 273
+- declared capabilities: 484
+- of those, state-changing: 299
 - head-resolved invocations: 2

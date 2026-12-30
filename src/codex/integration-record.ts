@@ -1,11 +1,3 @@
-/**
- * The sole reader/writer for integrations/codex.json.
- *
- * Provenance once disappeared when a corrupt record was treated as an empty one
- * (005_disable_leaves_a_broken_file.md). Reads therefore validate the complete
- * known shape, and updates refuse malformed bytes instead of manufacturing a new
- * baseline over evidence we can no longer trust.
- */
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { atomicWriteFile, getConfigDir, withConfigMutationLockSync } from "../config";
@@ -236,11 +228,7 @@ function preserveExtensions(
   return merged as CodexIntegrationRecord;
 }
 
-/**
- * Keep read, extension merge, and atomic replacement inside the config mutation
- * coordinator. WP12 must call this function instead of recreating the incident's
- * stale read/merge/write sequence at its own call site.
- */
+/** Keep read, extension merge, and atomic replacement inside the config mutation coordinator. */
 export const updateIntegrationRecord = (
   mutate: (record: CodexIntegrationRecord) => CodexIntegrationRecord,
 ) => {

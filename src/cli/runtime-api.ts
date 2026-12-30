@@ -15,11 +15,9 @@ import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { terminalSafeText } from "../lib/terminal-safe-text";
 import { redactSecretArgs } from "./secret-args";
 import type { LinkHomeDeps } from "../client/link-home";
-export { redactSecretArgs };
-
 export type CliStdin = NodeJS.ReadableStream & { isTTY?: boolean; readableEnded?: boolean };
 
-export const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
+const MAX_LINK_CREDENTIAL_BYTES = 4 * 1024;
 
 import type { AntigravityRiskSeams } from "../oauth/antigravity-risk";
 
@@ -322,7 +320,7 @@ export function csv(value: string | undefined): string[] | undefined {
   return [...new Set(value.split(",").map(item => item.trim()).filter(Boolean))];
 }
 
-export interface RejectArgsOptions {
+interface RejectArgsOptions {
   /**
    * Report bare leftovers as `<redacted>`. Set by commands where a stray
    * positional is plausibly the credential itself — `ocx account code <p>`
@@ -563,21 +561,25 @@ export function summaryLines(value: unknown, prefix = "", depth = 0): string[] {
   return lines;
 }
 
+/** An error can quote a server or a file, so its text is escaped like every other line. Its own line breaks stay. */
+const printableMessage = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).split("\n").map(terminalSafeText).join("\n");
+
 export async function runCliAction(action: () => Promise<void>): Promise<number> {
   try {
     await action();
     return 0;
   } catch (error) {
     if (error instanceof CliUsageError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       if (error.usage) console.error(error.usage);
       return 2;
     }
     if (error instanceof RuntimeApiError) {
-      console.error(`Error: ${error.message}`);
+      console.error(`Error: ${printableMessage(error)}`);
       return error.status === 404 ? 4 : error.status === 409 ? 5 : 1;
     }
-    console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Error: ${printableMessage(error)}`);
     return 1;
   }
 }

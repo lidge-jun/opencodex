@@ -1,4 +1,3 @@
-/** Validate a provider destination without coupling DTO callers to config persistence. */
 export function providerBaseUrlConfigError(baseUrl: string): string | null {
   try {
     const parsed = new URL(baseUrl.trim());

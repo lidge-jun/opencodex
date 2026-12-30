@@ -163,7 +163,6 @@ describe("parseTomlDocument", () => {
       test(`overlapping multiline terminator preserves ${scenario.name} diagnostics`, () => {
         const text = ['developer_instructions = """' + (scenario.sameLine ? "" : "\n")
           + "foo" + "\\" + '"'.repeat(4), ...scenario.tail].join("\n");
-        // Independent TOML parsing proves the escaped quote is followed by a real terminator.
         expect(Bun.TOML.parse(text).developer_instructions).toBe('foo"');
         expect(resolveEffectiveProjectModelProvider(text)).toEqual({
           provider: "custom", profileName: scenario.profileName, via: scenario.via,

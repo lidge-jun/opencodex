@@ -5,13 +5,6 @@
 //! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
 //! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
 //! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
-//!
-//! Before an upgrade, stop older writers and confirm they have exited or flushed.
-//! Only cooperating writers honor the append lock. At the 128 MiB ceiling, stop
-//! the host, archive the complete ledger outside the active path and verify the
-//! archive before starting a fresh ledger. Existing rows are never truncated.
-//! The new ledger reports only its own history. Missing rows cannot be restored
-//! from a warning, and a permanently unavailable sink cannot store that warning.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::{File, OpenOptions};
@@ -26,10 +19,8 @@ const DAY_MS: i64 = 86_400_000;
 const RETAINED_DAYS: i64 = 30;
 /// Serialized UTF-8 bytes per request, excluding the LF, on both write and replay.
 pub(crate) const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
-/// A best-effort warning in the ledger, never a request or a usage estimate.
 pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
 
-/// Internal writer metadata only. A policy rejection can have attempts but no sends.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum UsageKind {
     ZeroSend,
@@ -54,8 +45,6 @@ impl UsageKind {
     }
 }
 
-/// Count escaped bytes for the live ring even when the row cannot be persisted.
-/// Never build an unbounded JSON string from a large field or attempt list.
 #[derive(Default)]
 struct UsageEncoder {
     bytes: usize,
@@ -82,16 +71,12 @@ pub(crate) fn encode_usage_entry(entry: &RequestLogEntry) -> (usize, Option<Stri
         return (usize::MAX, None);
     }
     let line = (encoder.bytes <= MAX_RELOAD_LINE_BYTES).then(|| {
-        // Admission charges retained capacity, including the in-flight write.
-        // Drop growth slack even below the replay limit so it cannot displace
-        // other settled requests while the writer is stalled.
         let json = encoder.json.into_boxed_slice().into_vec();
         String::from_utf8(json).expect("serde_json emits UTF-8")
     });
     (encoder.bytes, line)
 }
 
-/// Owned by the sole writer. A failed marker holds no lock while idle.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GapState {
     Clean,
@@ -109,10 +94,6 @@ impl GapState {
         if let Some((id, line, kind)) = request {
             if let Err(err) = sink(id, line, kind) {
                 if *self != Self::Persisted {
-                    // Give the last queued settlement one chance to mark a
-                    // gap if storage recovered during a run of failures.
-                    // The row still holds the home lock and flush slot. Skip
-                    // intermediate accounting failures and never replay a row.
                     let first_loss = *self == Self::Clean;
                     *self = Self::Pending;
                     if (first_loss || last_queued || kind == UsageKind::ZeroSend)
@@ -127,12 +108,9 @@ impl GapState {
                 return Ok(());
             }
         } else if *self == Self::Persisted {
-            // An ordinary append can recover a gap while a marker waits in the queue.
             return Ok(());
         }
 
-        // Each successful row can recover a missing marker once. Only an
-        // explicit gap gets a delayed retry. Requests are never sent twice.
         *self = Self::Pending;
         let mut result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
         if result.is_err() && request.is_none() {
@@ -261,10 +239,7 @@ impl LogStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((store, 0)),
             Err(e) => return Err(e),
         };
-        // Hosts now retain ownership through the drain. Check for a busy file
-        // as well, e.g. when upgrading from a writer without that guarantee.
         file.try_lock_shared()?;
-        // A refused row may leave no marker when its region is full.
         store.persistence_warning = crate::state::usage_near_limit(file.metadata()?.len());
         store.read_history(BufReader::new(file), now_ms, limit)
     }
@@ -303,8 +278,6 @@ impl LogStore {
             }
             match serde_json::from_slice::<RequestLogEntry>(text) {
                 Ok(entry) => {
-                    // Omitted fields and whitespace can change length on replay.
-                    // Charge the same representation as HostState::record_request.
                     let bytes = serde_json::to_string(&entry)?.len();
                     self.record(entry, now_ms, bytes, limit);
                 }
@@ -668,7 +641,6 @@ mod tests {
         );
         assert!(writer.flush_bounded(Duration::from_secs(2)));
         assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["gap", "gap"]);
-        // A new settlement gets one marker attempt of its own at the tail.
         writer.enqueue_line("ordinary".into(), "{}".into());
         assert!(writer.flush_bounded(Duration::from_secs(2)));
         assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["ordinary", "gap"]);
@@ -703,8 +675,6 @@ mod tests {
         assert!(recovered.entries[0].0.spend.is_none());
         assert_eq!(recovered.summary.sends, 0);
 
-        // The input omitted nullable fields. Replay must charge the same
-        // serialized size as a live request even if the wire row is smaller.
         let entry = &recovered.entries[0].0;
         let bytes = serde_json::to_string(entry).unwrap().len();
         assert!(bytes > row.len());

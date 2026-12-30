@@ -1,11 +1,3 @@
-/**
- * Configuration rules for the Antigravity ACP provider (plan 080, R2-1).
- *
- * Pure and structural: this module reads the candidate configuration only. It imports no router,
- * routed-config, key store or runtime selection state, so validating a config never reads a
- * credential and never depends on cooldowns or health. An ACP provider is the canonical
- * `antigravity-acp` row (whatever adapter it was saved with) or any row whose adapter is `agy-acp`.
- */
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../providers/registry/agy-acp-models";
 import { aliasTemplateError, expandAliasTemplate } from "../../providers/alias-template";
 import { isBareOpenAiFamilyModel } from "../../codex/control-plane-models";
@@ -14,7 +6,7 @@ import { effectiveModelAliases } from "../../providers/default-aliases";
 import { COMBO_NAMESPACE, preservesPhysicalComboProvider } from "../../combos/identifiers";
 
 export const AGY_ACP_PROVIDER_ID = "antigravity-acp";
-export const AGY_ACP_ADAPTER = "agy-acp";
+const AGY_ACP_ADAPTER = "agy-acp";
 
 type ProviderLike = {
   disabled?: unknown;
@@ -233,15 +225,10 @@ export function agyAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return issues.concat(localAcpComboIssues(config, restricted, AGY_LABEL), agyAcpUnattendedTargetIssues(config));
 }
 
-/** Selectors a restricted row refuses for unattended helpers and subagents. */
 export function agyAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return localAcpUnattendedTargetIssues(config, isRestrictedAgyAcpProvider, AGY_LABEL);
 }
 
-/**
- * Unattended selectors (subagent fallback, managed subagent default, automatic compaction, memory
- * phases, shadow-call target) that could resolve to a local ACP provider; shared with Mistral Vibe (ACP).
- */
 export function localAcpUnattendedTargetIssues(
   config: ConfigLike, isProvider: (name: string, provider: unknown) => boolean, label: string,
 ): AgyAcpConfigIssue[] {

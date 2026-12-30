@@ -1,14 +1,3 @@
-/**
- * Collaboration surface detection when Codex nests its collaboration tools inside code mode (#6844).
- *
- * Fixtures follow codex-rs build_exec_tool_description in code-mode-only mode: every ENABLED nested
- * tool is a top-level heading, its description, and an "exec tool declaration:" ts fence, with
- * namespaced tools flattened to <namespace>__<name>. When the model supports tool search codex-rs
- * DEFERS the V1 tools and renders none of them, which is the shape every OpenCodex catalog row
- * produces; that case must stay null because the request carries no V1 evidence.
- * Requests go through parseRequest so buildTools' flattening of the functions namespace and the
- * additional_tools envelope are exercised.
- */
 import { describe, expect, test } from "bun:test";
 import { collabSurface, multiAgentGuidanceText } from "../../src/server/responses";
 import { MULTI_AGENT_MODE_HINT_RECOMMENDATION } from "../../src/codex/multi-agent-mode-policy";
@@ -28,7 +17,6 @@ const EXEC_TEMPLATE = [
 const DEFERRED_SENTENCE = "Some deferred nested tools may be omitted from this description. They are still available on the global "
   + TICK + "tools" + TICK + " object and listed in " + TICK + "ALL_TOOLS" + TICK + ".";
 
-/** One nested tool section as codex-rs renders it, with a multi-line declaration. */
 function nested(flatName: string, description = "Tool guidance."): string {
   return [
     "### " + TICK + flatName + TICK,
@@ -44,17 +32,14 @@ function nested(flatName: string, description = "Tool guidance."): string {
   ].join("\n");
 }
 
-/** A tool heading line; codex-rs adds the raw name only when normalization changed it. */
 function heading(name: string, raw?: string): string {
   return "### " + TICK + name + TICK + (raw ? " (" + TICK + raw + TICK + ")" : "");
 }
 
-/** A complete single-line declaration block, as a description might quote one. */
 function exampleDeclaration(name: string, close = FENCE): string {
   return ["exec tool declaration:", FENCE + "ts", "declare const tools: { " + name + "(args: {}): Promise<unknown>; };", close].join("\n");
 }
 
-/** V1 spawn_agent's real description carries its own non-tool ### headings. */
 const SPAWN_DESCRIPTION = [
   "Spawn a sub-agent for a well-scoped task.",
   "### When to delegate vs. do the subtask yourself",
@@ -143,7 +128,6 @@ describe("code mode that renders the V1 tools (#6844)", () => {
   });
 
   test("a direct MCP server tool with a companion's name does not veto the rendered listing", () => {
-    // code-mode-only keeps direct-only MCP namespaces top-level; a messaging server's send_message is not V2.
     const mcp = { type: "namespace", name: "mcp__slack", description: "", tools: [fn("send_message"), fn("list_agents")] };
     expect(surfaceOf(codeModeTools(execDescription(...V1_SECTIONS), [mcp]))).toBe("v1");
     const unprefixed = { type: "namespace", name: "messaging", description: "", tools: [fn("send_message")] };
@@ -172,7 +156,6 @@ describe("code mode that renders the V1 tools (#6844)", () => {
   });
 
   test("a foreign-looking heading quoted in the spawn description fails closed", () => {
-    // Copied text may push a turn toward null, never away from it.
     const quoted = [SPAWN_DESCRIPTION, heading("multi_agent_v1__spawn_agent", "multi-agent-v1__spawn_agent")].join("\n");
     expect(surfaceOf(codeModeTools(execDescription(nested("multi_agent_v1__spawn_agent", quoted))))).toBeNull();
   });
@@ -254,14 +237,11 @@ describe("code mode without V1 evidence stays null", () => {
   });
 
   test.each([["four backticks", "````"], ["tildes", "~~~"]])("a complete V1 section quoted in a %s fence", (_label, fence) => {
-    // The lone three-backtick line is content: only the same character, at least as long, closes.
     const quoted = nested("docs__lookup", ["Example:", fence + "md", FENCE, nested("multi_agent_v1__spawn_agent"), fence].join("\n"));
     expect(surfaceOf(codeModeTools(execDescription(quoted)))).toBeNull();
   });
 
   test("a raw name from a foreign namespace that normalizes onto the V1 identifier", () => {
-    // codex-rs normalizes multi-agent-v1__spawn_agent to multi_agent_v1__spawn_agent and keeps the raw
-    // name in the heading suffix; the raw name decides the identity.
     const lookalike = nested("multi_agent_v1__spawn_agent").replace(
       "### " + TICK + "multi_agent_v1__spawn_agent" + TICK,
       "### " + TICK + "multi_agent_v1__spawn_agent" + TICK + " (" + TICK + "multi-agent-v1__spawn_agent" + TICK + ")",

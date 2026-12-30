@@ -4,16 +4,7 @@ import { configuredOutboundFetch } from "../lib/proxy-env";
 import { withUpstreamHttpVersion } from "../lib/upstream-http-version";
 import type { OcxProviderConfig } from "../types";
 
-/**
- * Per-key project discovery for Vertex express-mode API keys (`provider.project: "auto"`).
- *
- * An express-mode key belongs to one Google Cloud project, and Google's projectless endpoint
- * echoes `projects/<number>/locations/<region>/...` in its 404 body for a nonexistent model
- * (observed 2026-10-18 across five express-mode keys on `aiplatform.googleapis.com`). That is an
- * undocumented upstream error shape rather than a stable discovery API, so `"auto"` is strictly
- * opt-in and any non-404, truncated, oversized, invalid-UTF-8 or non-matching body falls back to
- * the projectless express endpoint without caching.
- */
+/** Per-key project discovery for Vertex express-mode API keys (`provider.project: "auto"`). */
 export const VERTEX_PROJECT_AUTO = "auto";
 
 const PROBE_URL = "https://aiplatform.googleapis.com/v1/publishers/google/models/ocx-project-probe:countTokens";
@@ -169,12 +160,7 @@ function startInflight(
   return entry;
 }
 
-/**
- * Resolves the project number that owns `apiKey`, or undefined when Google does not reveal it.
- * Successful lookups are cached per key; failures are not, so a transient error retries next time.
- * Concurrent callers for the same uncached key share one probe; an aborted caller detaches
- * immediately without cancelling the shared probe unless every waiter has aborted.
- */
+/** Resolves the project number that owns `apiKey`, or undefined when Google does not reveal it. */
 export async function resolveVertexApiKeyProject(
   apiKey: string,
   options: VertexKeyProjectOptions | typeof fetch = {},

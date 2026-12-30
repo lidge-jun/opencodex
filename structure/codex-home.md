@@ -4,7 +4,7 @@ Quota activation restores deadlines from OpenCodex settings; its retry backoff r
 
 Catalog HTTP acquisition follows the [proxy-routing contract](catalog.md#remote-catalog-http-proxy-routing).
 
-A lock in the Codex credential store is governed by [descriptor identity and age](catalog.md#accounts-namespaces-and-pool-rotation), so the mere presence of its filename is neither acquisition nor release authority. Failed path-identity probes leave the lock for stale recovery and preserve the refresh callback outcome. Cooperating lock metadata changes serialize through the existing SQLite mutation transaction; release keeps the descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery. Async refresh work holds no metadata transaction.
+The native login in the Codex home is refreshed under the native-main claim and the [credential refresh protocol](providers/credential-refresh.md), which also gives it a token that a Codex pool account sharing its login received.
 
 CLI installation inspection reason codes, including Windows deferral, follow the [runtime inspection contract](runtime.md#lifecycle).
 Launcher credentials require a parsed managed provider transport matching the installation's loopback target or persisted local client connection; provider names and injection comments are not destination authority. Default profiles, project layers and destination-changing arguments suppress automatic token loading.
@@ -80,7 +80,7 @@ and absence is distinct from an empty file. The injector checks a retained hashl
 the same `baselineContent` it snapshots, plus the current profile, before writing or assigning a new
 injected hash. Native content can establish a fresh snapshot; routed content cannot promote an
 unverified older original. Existing hash-backed edit preservation and external-provider opt-out
-remain separate paths. Removal with `preserveProfile: false` refuses a final-component profile symlink before changing config or journal state. Profile cleanup uses the held configuration lock, canonical parent and identity rechecks; its pathname unlink is not atomic against non-cooperating writers. A matching journal refuses profiles eligible for restoration or removal when they are symlinks, including dangling generated links, before changing either artifact or recovery evidence. Config publication is covered by `withConfigWriteRecovery` if later profile removal throws.
+remain separate paths. Removal with `preserveProfile: false` is the case without a journal, so the content alone decides: `isGeneratedCodexProfile` in `src/codex/inject/profile-ownership.ts` accepts only a whole file in exactly one of the forms a release wrote (`GENERATED_FILES`; a change to `buildProfileFileForTarget` or its table adds one), with a URL, catalog path and provider name OpenCodex would write, and `removeCodexProfileEntry` asks it again directly before the unlink, where the file also has to be unchanged since the removal first read it. Any other content, also a key an injection carried over, keeps the file, and the result message says so. An edit that ends in another of these files cannot be told apart. The [restore preview](clients/connections.md) asks the same function. Such a removal refuses a final-component profile symlink, and a profile its bounded read refuses, before changing config or journal state. Compensation puts an older profile back only over what the same lock section made of it (`recordPublishedCodexProfile`), never over an edit made meanwhile. It and a journal restore compare the profile with the bytes they decided on directly before they replace or remove it (`replaceIfUnchanged`): a journal restore then refuses and can be retried, and compensation reports the profile as not restored. `tests/codex-integration/codex-profile-ownership.test.ts` covers this. Profile cleanup uses the held configuration lock, canonical parent and identity rechecks; its pathname unlink is not atomic against non-cooperating writers. A matching journal refuses profiles eligible for restoration or removal when they are symlinks, including dangling generated links, before changing either artifact or recovery evidence. Config publication is covered by `withConfigWriteRecovery` if later profile removal throws.
 
 Standalone removal derives its transform and rollback preimage from the same raw bytes. Standalone removal and field-level journal restoration treat an explicit catalog binding as ownership evidence. For legacy records, a recorded catalog artifact is evidence for the binding only when it resolves to the default sibling catalog. Field-level restoration preserves a legacy binding that points elsewhere, even when a field snapshot captured it.
 Removal refuses before publication if the recovery capture no longer matches its input bytes.
@@ -296,7 +296,7 @@ rename replaces the destination. Handled publication failures retain the previou
 directory syncing remains best-effort. This does not make a partial permanent purge reversible:
 restore still fails closed when a recorded logical entry has no surviving file.
 
-OpenCodex config writers share `config.toml.ocx-write.lock`: feature scalar and CLI-toggle
+OpenCodex config writers share `config.toml.lock`, the [writer lock](clients/integration-writer-lock.md) of every client integration, and through 2.101 also the older `config.toml.ocx-write.lock` after it. Feature scalar and CLI-toggle
 batches, injection, journal replay, removal, and restore/compensation read and write while
 holding it. Parent stop adds [connection validation under C](runtime.md#remote-hub-hardening-ownership). Injection and coordinated restore take config before SQLite N; prompt writes
 take prompt-store before config. Nested writers receive an explicit live handle for the
@@ -348,7 +348,7 @@ MachineGuid through trusted System32 reg.exe with argv, no shell, a three-second
 strict registry-key, REG_SZ and UUID parsing. Executable resolution uses the same OS system-directory
 resolver as trusted PowerShell and ignores PATH, SystemRoot and WINDIR. macOS retains its
 one-second sysctl boot-session lookup. If host discovery fails, a free lock can still be acquired,
-but its hostless record is unsafe for every later contender and requires deliberate removal.
+but its hostless record is unsafe for later contenders and requires deliberate removal, unless, on Linux, they are hostless too and share its recorded boot ID and PID namespace.
 This process's start identity is cached where available; on Windows it is unknown without spawning.
 Another PID's start lookup runs only for a dead-owner takeover decision when the record has start
 evidence, with a one-second command timeout; Windows retains trusted PowerShell for that lookup.
@@ -441,7 +441,7 @@ serialized publication queue and remains replayable while `hardenSecretDirAsync`
 `hardenSecretPathAsync` run. Publication installs a spill stub only when the map still contains the
 same resident object; a superseded job deletes its newly published file instead of overwriting newer
 state. Pending payloads are pinned and capped at 256 MiB, so an ACL outage cannot grow an unbounded
-queue or be misreported as evictable memory. One caller-owned retry is allowed after a real
+queue or be misreported as evictable memory. Pruning to the in-memory cap leaves them out, so a slow publication pushes no unrelated resident to disk. One caller-owned retry is allowed after a real
 `ETIMEDOUT`; the first timeout does not install a `spill-failed` tombstone. Required ACL failures
 remain fail-closed after that bounded recovery. Optional config-directory hardening uses a separate
 per-directory async single-flight, while required config mutation writers retain their existing

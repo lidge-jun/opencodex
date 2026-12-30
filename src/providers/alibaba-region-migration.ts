@@ -8,25 +8,10 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 const BEIJING_ID = "alibaba-token-plan";
 const INTL_ID = "alibaba-token-plan-intl";
 
-/**
- * Credentials and switches the user owns directly. Everything else on the moved
- * row is registry-derived Beijing metadata (`ocx provider add` and the GUI persist
- * it, and registry enrichment only fills absent fields) and must NOT travel to the
- * international id — carrying it would leave the intl provider serving Singapore
- * while advertising the six-model Beijing Personal Edition catalog.
- *
- * `baseUrl` is carried deliberately: the migration only fires for a URL that
- * `ALIBABA_INTL_BASE_URL_CHOICES` recognises, so it is nonblank and
- * placeholder-free and satisfies the override guard in the router.
- * `liveModels` is carried because it is directly user-editable, so resetting it
- * to the seed's `false` would silently undo a deliberate choice.
- * `authMode` is NOT carried — both entries are key-auth and the seed's value is
- * the one matching the destination's registry contract.
- * `defaultModel` and `note` are user-editable too and are handled below.
- */
+/** Credentials and switches the user owns directly. */
 const USER_OWNED_FIELDS = ["apiKey", "apiKeyPool", "disabled", "baseUrl", "allowPrivateNetwork", "liveModels", "modelCosts"] as const;
 
-export interface AlibabaRegionMigrationProjection {
+interface AlibabaRegionMigrationProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
@@ -41,12 +26,7 @@ function isInternationalEndpoint(baseUrl: string): boolean {
   );
 }
 
-/**
- * Seed the destination from the international registry entry, then overlay only
- * what the user owns. `providerConfigSeed` is the same function `ocx provider add`
- * uses, so the migrated row is indistinguishable from one the user had created
- * against the international provider directly.
- */
+/** Seed the destination from the international registry entry, then overlay only what the user owns. */
 function buildIntlRow(source: OcxProviderConfig): OcxProviderConfig {
   const entry = PROVIDER_REGISTRY.find(e => e.id === INTL_ID);
   // Fail fast rather than fabricate a row: a missing registry entry means the
@@ -69,10 +49,8 @@ function buildIntlRow(source: OcxProviderConfig): OcxProviderConfig {
   if (selected && selected.length > 0) seeded.selectedModels = selected;
   else delete seeded.selectedModels;
 
-  // `providerConfigSeed` does not carry `note`, so seed the destination's registry
-  // note explicitly, then let a genuinely user-authored note win. Comparing
-  // against the SOURCE registry note is what distinguishes "the user typed this"
-  // from "the Beijing entry's stock note came along for the ride".
+  // `providerConfigSeed` does not carry `note`, so seed the destination's registry note explicitly, then
+  // let a genuinely user-authored note win.
   const beijingNote = PROVIDER_REGISTRY.find(e => e.id === BEIJING_ID)?.note;
   if (entry.note) seeded.note = entry.note;
   if (source.note && source.note !== beijingNote) seeded.note = source.note;
@@ -81,21 +59,10 @@ function buildIntlRow(source: OcxProviderConfig): OcxProviderConfig {
 }
 
 /**
- * Repair a config whose `alibaba-token-plan` entry points at an international
- * endpoint (issue #457). The Beijing entry is pinned to cn-beijing and does not
- * take a baseUrl override by design, so such a config routes an international key
- * to Beijing and fails with 401 on every request.
- *
- * The entry is MOVED to `alibaba-token-plan-intl` rather than the Beijing entry
- * being taught to serve Singapore: the two ids carry different model lists,
- * context windows, modality maps and dashboards, and a URL override cannot carry
- * those contracts across. That override fix shipped once, was backed out twice,
- * and was refused again when PR #459 closed.
- *
- * Refuses to act when the destination is reserved by an account namespace or
- * already holds a value — a provider row or a key the reference rewrite would
- * land on — because choosing which setting wins is a user decision, not a
- * migration's.
+ * Repair a config whose `alibaba-token-plan` entry points at an international endpoint. The entry is
+ * MOVED to `alibaba-token-plan-intl` rather than the Beijing entry being taught to serve Singapore:
+ * the two ids carry different model lists, context windows, modality maps and dashboards, and a URL
+ * override cannot carry those contracts across.
  */
 export function projectAlibabaRegionMigration(config: OcxConfig): AlibabaRegionMigrationProjection {
   const beijing = config.providers[BEIJING_ID];

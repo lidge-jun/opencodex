@@ -254,7 +254,6 @@ describe("Codex WebSocket cooldown policy state", () => {
     const first = policy.begin(key, now);
     expect(first.transport).toBe("wss");
     policy.settle(first, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
-    // The same logical turn settled twice is still one distinct turn.
     policy.settle(first, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
     expect(policy.begin(key, now).transport).toBe("wss");
 
@@ -422,7 +421,6 @@ describe("Codex WebSocket cooldown policy state", () => {
     const success = policy.begin(key, now + 1000);
     policy.settle(success, { kind: "success", closeCode: null }, now + 1000);
     expect(policy.snapshot(now + 1000)).toEqual({ size: 0, activeLeases: 0, preferences: 0, probes: 0 });
-    // One failure remains until its window ages; neutral completion does not clear it.
     const again = policy.begin(key, now + 1000);
     policy.settle(again, { kind: "neutral", closeCode: null, stage: "after-response-started" }, now + 1000);
     const second = policy.begin(key, now + 1001);
@@ -448,7 +446,6 @@ describe("Codex WebSocket cooldown policy state", () => {
     const events: CodexWsCooldownEvent[] = [];
     const policy = new CodexWsCooldownPolicy({ clock: () => now, emit: event => events.push(event) });
     const key = KEY();
-    // This turn began before the preference opened; it may answer much later.
     const late = policy.begin(key, now);
     expect(late).toMatchObject({ transport: "wss", reason: "normal" });
     if (late.transport !== "wss") throw new Error("expected ordinary wss decision");
@@ -561,7 +558,6 @@ describe("Codex WebSocket cooldown policy state", () => {
     const retried = firstTurn.decide(key, policy);
     expect(retried).toEqual(firstDecision);
     policy.settle(retried, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 1);
-    // A duplicate settlement of the same logical turn still counts once.
     policy.settle(retried, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now + 2);
     const check = policy.begin(key, now + 3);
     expect(check.transport).toBe("wss");
@@ -1227,7 +1223,6 @@ describe("providerFetch cooldown integration", () => {
     const first = await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080", turn });
     expect(first.status).toBe(502);
     expect(codexWsCooldown.snapshot(Date.now()).activeLeases).toBe(0);
-    // Simulate an internal retry that still holds the same logical turn after the probe released.
     const wsBefore = FakeWebSocket.instances.length;
     const retry = await sendTurn({ account: "retry-lease", proxy: "http://proxy-1.test:8080", turn });
     expect(retry.status).toBe(200);
@@ -1537,7 +1532,6 @@ describe("canonical pooled Codex integration", () => {
     expect(httpTurn.text).toContain("response.completed");
     expect(codexWsCooldown.snapshot(Date.now()).preferences).toBe(1);
 
-    // The first turn at expiry is the single probe and its success clears the preference.
     at(CODEX_WS_COOLDOWN_PREFERENCE_MS);
     installFakeWebSocket(openAndSucceed);
     const wsBeforeProbe = FakeWebSocket.instances.length;
@@ -1587,14 +1581,12 @@ describe("canonical pooled Codex integration", () => {
       const retryEnabled = retryOnReset !== undefined && retryOnReset.enabled !== false;
       expect(http).toHaveLength(retryEnabled ? 3 : enabled === "on" ? 1 : 0);
     }
-    // Every failing WS turn (1 and 2) sends exactly as it did with the feature off.
     expect(results.on[0]).toEqual(results.off[0]);
     expect(results.on[1]).toEqual(results.off[1]);
     expect(results.on[0]).toMatchObject({
       ws: 1, wsSends: 1, http: retryOnReset === undefined || retryOnReset.enabled === false ? 0 : 1,
       status: retryOnReset === undefined || retryOnReset.enabled === false ? 502 : 200,
     });
-    // The third turn uses HTTP once regardless of retryOnReset; the policy never changes its retry behavior.
     expect(results.on[2]).toMatchObject({ ws: 0, http: 1, status: 200, completed: true });
     expect(results.off[2]).toMatchObject({
       ws: 1, wsSends: 1, http: retryOnReset === undefined || retryOnReset.enabled === false ? 0 : 1,
@@ -1718,7 +1710,6 @@ describe("upstreamWebsocketCooldown configuration", () => {
       const post = await handleProviderRoutes(context("/api/providers", "POST", { name: "openai", provider: seed }));
       expect(post?.status).toBe(200);
       expect(loadConfig().providers.openai?.upstreamWebsocketCooldown).toBe(true);
-      // Explicit full POST values replace the stored opt-in in both directions.
       const postFalse = await handleProviderRoutes(context("/api/providers", "POST", {
         name: "openai", provider: { ...seed, upstreamWebsocketCooldown: false },
       }));

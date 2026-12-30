@@ -1,4 +1,4 @@
-export interface StatusCodeInfo { label: string; description: string }
+interface StatusCodeInfo { label: string; description: string }
 
 type Locale = "en" | "de" | "fr" | "ko" | "zh" | "zh-TW" | "ru" | "ja" | "tr" | "vi" | "pt" | "es";
 type LocalizedInfo = Record<Locale, StatusCodeInfo>;

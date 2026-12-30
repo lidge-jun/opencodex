@@ -9,17 +9,7 @@ import { parseJsonStore, StateStoreForwardFormatError } from "../state/format-gu
 import { isCodexResetCreditId } from "./reset-credit-recovery";
 import type { OcxConfig } from "../types";
 
-/**
- * Opt-in auto-redemption of a Codex reset credit shortly before it expires (#822).
- *
- * Default off. When enabled, the nearest unexpired credit for the main Codex account is
- * redeemed `leadTimeMinutes` before its `expires_at`. Every fire re-reads the upstream credit
- * list first and dispatches only when the same credit (granted_at + expires_at) is still
- * present, so a credit the operator already spent by hand is never redeemed twice. The
- * `redeem_request_id` for a credit identity is minted once and journaled to disk before the
- * consume call, so a crash between dispatch and settle replays the same idempotent request
- * instead of spending a second credit. Logs carry a hashed account key only.
- */
+/** Opt-in auto-redemption of a Codex reset credit shortly before it expires. */
 
 export interface ResetCreditAutoRedeemSettings {
   enabled: boolean;
@@ -57,7 +47,6 @@ export interface AutoRedeemPlan {
   dueAt: number;
 }
 
-/** Pick the credit that expires soonest and is still in the future; null when nothing qualifies. */
 export function planAutoRedeem(now: number, credits: readonly ResetCredit[], settings: ResetCreditAutoRedeemSettings): AutoRedeemPlan | null {
   if (!settings.enabled) return null;
   let best: AutoRedeemPlan | null = null;
@@ -194,7 +183,6 @@ export type AutoRedeemOutcome =
   | { kind: "error"; message: string; cause?: StateStoreForwardFormatError };
 
 export interface ResetCreditAutoRedeemer {
-  /** Inspect, and either dispatch (if due) or schedule the next check. */
   tick(): Promise<AutoRedeemOutcome>;
   start(): void;
   stop(): void;

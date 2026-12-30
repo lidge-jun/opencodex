@@ -17,7 +17,7 @@ const KNOWN_PRIVATE_FILES = [
   "config.json", "auth.json", "codex-accounts.json", "codex-installation-secret", "service-api-token",
 ] as const;
 
-export interface PrivateFileReport {
+interface PrivateFileReport {
   readonly lines: string[];
   /** True when a file is still unusable, so doctor must not end as healthy. */
   readonly failed: boolean;

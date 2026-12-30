@@ -9,10 +9,6 @@ import { admissibleLinkStore } from "../../link/ephemeral-lease";
 function refused(status: number, error: string): Response {
   return Response.json({ error }, { status, headers: { "cache-control": "no-store" } });
 }
-/**
- * Called only after the shared exact GET/no-query/no-upgrade gate. `readmit` repeats the
- * listener's key admission against current policy and returns the key id it admits now.
- */
 export async function readLinkRouteIntent(req: Request, config: OcxConfig, version: string, admittedKeyId?: string,
   readmit?: () => string | undefined): Promise<Response> {
   if (!admittedKeyId) return refused(403, "link_key_required");

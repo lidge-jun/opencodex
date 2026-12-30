@@ -6,25 +6,12 @@ import CodexDesktopCompatibility from "./codex-desktop-compatibility";
 import CodexCliUpdate from "./codex-cli-update";
 import { codexSetTabKeyDown, readCodexSetTabFromHash, selectCodexSetTab } from "./codex-set-tab";
 
-/**
- * Codex Set — the page that configures Codex as a whole, not just its accounts.
- *
- * Exclusive tabpanels shaped like Logs/Debug rather than the scrolling
- * SectionTabs strip: Multi-auth and Prompt are unrelated surfaces, and Multi-auth
- * polls /api/codex-auth/* on a 30s timer that has no business running while the
- * user is editing prompts. Prompt lazy-mounts on first visit and stays mounted
- * afterwards, so hopping between tabs does not refetch either side.
- */
 export default function CodexSet({ apiBase, machineApiBase = apiBase, connected = false, targetKey }: {
   apiBase: string; machineApiBase?: string; connected?: boolean; targetKey?: string;
 }) {
   const t = useT();
   const [tab, setTab] = useState(readCodexSetTabFromHash);
   const [promptMounted, setPromptMounted] = useState(() => readCodexSetTabFromHash() === "prompt");
-  // Multi-auth lazy-mounts too. It used to mount unconditionally, which meant a
-  // direct visit to #codex-set/prompt still started its /api/config fetch and 30s
-  // account poll behind a hidden panel - exactly the cost this shell was shaped to
-  // avoid. Both panels now mount on first selection and stay mounted after.
   const [multiauthMounted, setMultiauthMounted] = useState(() => readCodexSetTabFromHash() === "multiauth");
   const [desktopMounted, setDesktopMounted] = useState(() => readCodexSetTabFromHash() === "desktop");
 
@@ -34,10 +21,6 @@ export default function CodexSet({ apiBase, machineApiBase = apiBase, connected 
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // Latch during render, not in an effect. Setting state from a prop/state change
-  // costs an extra render pass and is what React Compiler flags; the latch is
-  // pure - it only ever goes false -> true - so computing it here is both
-  // cheaper and the same value.
   const showPrompt = promptMounted || tab === "prompt";
   const showMultiauth = multiauthMounted || tab === "multiauth";
   if (showPrompt !== promptMounted) setPromptMounted(true);

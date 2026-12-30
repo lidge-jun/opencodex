@@ -1152,7 +1152,6 @@ describe("config.json schema resilience", () => {
     raw.streamMode = "legacy_tee"; // hand-edit typo
     writeFileSync(getConfigPath(), JSON.stringify(raw, null, 2));
     const reloaded = loadConfig();
-    // Degraded, not defaulted: providers must survive.
     expect(reloaded.streamMode).toBeUndefined();
     expect(reloaded.providers.openai).toBeDefined();
     expect(reloaded.providers.openai!.apiKey).toBe("sk-secret-value");
@@ -1236,8 +1235,9 @@ describe("manual compaction settings", () => {
     const config = baseConfig();
     config.compactionAdditionalInstructions = "old instructions";
     const deps = { saveConfigPreservingClaudeCode() { throw new ConfigWritePublishedError(new Error("bookkeeping")); } };
-    await expect(putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps))
-      .rejects.toBeInstanceOf(ConfigWritePublishedError);
+    const response = await putSettings(config, { compactionAdditionalInstructions: "new instructions", fastRows: false }, deps);
+    expect(response?.status).toBe(500);
+    expect(await response!.json()).toMatchObject({ published: true, bookkeepingError: { code: "config_bookkeeping_failed" } });
     expect(config.compactionAdditionalInstructions).toBe("new instructions");
     expect(config.fastRows).toBe(false);
     expect(projectConfigRebaseProvenance(config).configRebaseProvenance).toBeUndefined();

@@ -81,12 +81,10 @@ test("detectClaudeClassifierStage distinguishes Stage 1 vs Stage 2 and rejects f
     messages: [{ role: "user", content: FIRST_PARTY_SECURITY_MONITOR_PROMPT }],
   })).toBeNull();
 
-  // False-positive guard 2: tool-bearing request is never a classifier request.
   expect(detectClaudeClassifierStage(stage1Body({
     tools: [{ name: "Bash", input_schema: { type: "object" } }],
   }))).toBeNull();
 
-  // False-positive guard 3: ordinary system prompt with </block> stop sequence.
   expect(detectClaudeClassifierStage({
     model: "claude-sonnet-4-6",
     max_tokens: 64,
@@ -139,7 +137,6 @@ test("resolveClaudeClassifierRoute resolves Stage-1 override, native passthrough
     effort: undefined,
   });
 
-  // Backward compatibility: fallback list alone still routes both stages.
   expect(resolveClaudeClassifierRoute(stage2Body(), {
     classifierFallbacks: ["gemini/gemini-2.5-pro"],
   })).toEqual({
@@ -345,7 +342,6 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   proxy = startServer(0);
 
   const callerAntKey = ["sk", "ant", "api03", "caller-fixture"].join("-");
-  // Stage 1 with caller's native sk-ant key -> passes straight through to Anthropic.
   const res1 = await originalFetch(new URL("/v1/messages", proxy.url), {
     method: "POST",
     proxy: false,
@@ -354,7 +350,6 @@ test("Stage-1 classifierStage1: native passes through to Anthropic even when mod
   });
   expect(res1.status).toBe(200);
 
-  // Stage 2 still routes to stage2prov/deep-verdict.
   const res2 = await originalFetch(new URL("/v1/messages", proxy.url), {
     method: "POST",
     proxy: false,
@@ -421,7 +416,6 @@ test("classifier attribution survives a translated refusal after detection witho
 }, SERVER_BUDGET_MS);
 
 test("config normalization, diagnostics, management API, and CLI round-trip 2-stage classifier settings", async () => {
-  // Write-boundary validation rejects malformed fields.
   const badEffort = validateConfigCandidate({
     port: 10100,
     providers: {},
@@ -438,7 +432,6 @@ test("config normalization, diagnostics, management API, and CLI round-trip 2-st
   expect(badStage1.ok).toBe(false);
   expect(badStage1.ok ? "" : badStage1.error).toContain("claudeCode.classifierStage1");
 
-  // Load-time degradation normalizes "NATIVE" and strips invalid effort with a warning.
   saveConfig({
     port: 0,
     hostname: "127.0.0.1",

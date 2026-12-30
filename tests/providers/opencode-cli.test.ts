@@ -435,9 +435,6 @@ describe("ocx opencode proxy model catalog", () => {
   });
 
   test("carries /api/models modalities into the blocks the launcher injects", () => {
-    // Same failure mode as the ladder above, one field over: the management API reports
-    // image input for these rows and opencode gates attachments client-side, so dropping the
-    // field here leaves the image blocked before any request reaches the proxy (#4286).
     const rows = [
       { namespaced: "gpt-5.6-luna", native: true, provider: "openai", id: "gpt-5.6-luna", inputModalities: ["text", "image"], supportsTools: true },
       { namespaced: "opencode-go/glm-5.3", provider: "opencode-go", id: "glm-5.3", inputModalities: ["text", "image"] },
@@ -472,8 +469,6 @@ describe("ocx opencode proxy model catalog", () => {
       expect(block.models["opencode-go/text-only"]).toMatchObject({
         attachment: false, modalities: { input: ["text"], output: ["text"] },
       });
-      // A row that declares nothing keeps the exact entry shape opencode already reads as
-      // text-only — the pre-#4286 bytes, not a synthesized capability list.
       expect(block.models["opencode-go/undeclared"]).not.toHaveProperty("attachment");
       expect(block.models["opencode-go/undeclared"]).not.toHaveProperty("modalities");
       expect(Object.keys(block.models)).not.toContain("opencode-go/hidden");

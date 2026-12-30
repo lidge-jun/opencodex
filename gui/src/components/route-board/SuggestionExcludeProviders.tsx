@@ -3,11 +3,6 @@ import { useT } from "../../i18n/shared";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { ProviderBadge } from "../shared/ProviderBadge";
 
-/**
- * "Exclude a provider…" under the suggestions' title, after Magpie's 排除供应商 on its found
- * groups: a text button naming who is left out opens a list of providers, each ticked or not.
- * A ticked provider joins no suggested combo; unticking brings it back. Saved to config.json.
- */
 export function SuggestionExcludeProviders({
   providers,
   excluded,

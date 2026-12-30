@@ -60,7 +60,6 @@ describe("same-route compaction input shrink", () => {
     expect(text).toContain("TAIL-MARKER");
     expect(text).toContain("characters omitted by OpenCodeX");
     expect(result.input.at(-1)).toEqual({ type: "compaction_trigger" });
-    // The caller's snapshot stays intact for retained user messages and logging.
     expect(JSON.stringify(input)).not.toContain("characters omitted");
   });
 
@@ -81,7 +80,6 @@ describe("same-route compaction input shrink", () => {
     expect(result.droppedItems).toBeGreaterThan(0);
     expect(size(result.input)).toBeLessThanOrEqual(result.targetChars);
     const kept = result.input as Array<{ type?: string; role?: string; call_id?: string }>;
-    // Protected items all survive, in order.
     expect(kept.filter(item => item.role === "user" || item.role === "developer")).toHaveLength(3);
     expect(kept.some(item => item.type === "compaction")).toBe(true);
     expect(kept.at(-1)).toEqual({ type: "compaction_trigger" });
@@ -211,7 +209,6 @@ describe("same-route compaction input shrink", () => {
       { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning![0]!;
     const sent = [user("goal"), assistant("draft " + randomish(20_000)), user("latest"), { type: "compaction_trigger" }];
     const input = [frame, sent[0], reasoning, sent[1], sent[2], sent[3]];
-    // Without the predicate the reasoning opens the assistant's round and leaves with it.
     expect(JSON.stringify(shrinkCompactionInputForOverflow(input, 0.6).input)).not.toContain("LOCAL-REASONING");
     const result = shrinkCompactionInputForOverflow(input, 0.6, { localOnly: isLocallyRetainedReasoningItem });
     const kept = JSON.stringify(result.input);
@@ -295,7 +292,6 @@ describe("same-route compaction input shrink", () => {
     const image = { type: "message", role: "user", content: [{ type: "input_text", text: "chart" }, { type: "input_image", image_url: "data:image/png;base64,IMG" }] };
     const final = { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Total 42. " + randomish(6_000) }] };
     expect(shrinkCompactionInputForOverflow([image, final, user("latest"), { type: "compaction_trigger" }], 0.3).changed).toBe(false);
-    // Without an earlier image the final answer is ordinary history.
     expect(shrinkCompactionInputForOverflow([user("goal"), final, user("latest"), { type: "compaction_trigger" }], 0.3).droppedItems).toBe(1);
     // Only the latest final answer marks the boundary, so an older one may still leave.
     const older = { ...final, content: [{ type: "output_text", text: "Earlier answer " + randomish(6_000) }] };
@@ -305,8 +301,6 @@ describe("same-route compaction input shrink", () => {
   });
 
   test("an Anthropic progress mirror is weightless like the reasoning it copies", () => {
-    // parseRequest skips the visible copy that follows its signed carrier, so removing the pair
-    // may leave the upstream request unchanged.
     const [carrier, mirror] = anthropicProgressItems("PROGRESS-NOTE " + randomish(6_000), "sig-progress");
     const input = [user("goal"), carrier, mirror, user("latest"), { type: "compaction_trigger" }];
     const result = shrinkCompactionInputForOverflow(input, 0.3);

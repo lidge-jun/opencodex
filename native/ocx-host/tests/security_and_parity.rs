@@ -158,7 +158,6 @@ async fn p1_sec_1_and_4_api_preauth_csrf_host_origin_and_content_type() {
 
     // These rejections happen at the headers. An unread payload can
     // reset the connection on Windows before the status reaches the client.
-    // Check the response type as well, so a different rejection cannot pass.
     let local = format!("127.0.0.1:{port}");
     let cases = [
         (

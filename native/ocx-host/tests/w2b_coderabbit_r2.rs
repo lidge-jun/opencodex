@@ -128,8 +128,6 @@ async fn r2_c2_unframed_tail_is_never_appended_to() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = TestHome::new("r2_tail_failclosed");
-    // Startup refuses an unreadable ledger. Exercise the append path by changing
-    // the file only after the host has finished replay and acquired the home.
     let server = spawn_host(&home, make_host_config(1, 1)).await;
     let usage = home.dir.join("usage.jsonl");
     fs::write(&usage, "partial").unwrap();
@@ -145,7 +143,7 @@ async fn r2_c2_unframed_tail_is_never_appended_to() {
         Some(body),
     )
     .await;
-    let logs = get_admin_json(server.port(), "/api/logs").await; // flushes the writer
+    let logs = get_admin_json(server.port(), "/api/logs").await;
     server.shutdown().await;
     fs::set_permissions(&usage, fs::Permissions::from_mode(0o600)).unwrap();
     let text = fs::read_to_string(&usage).unwrap();
@@ -176,7 +174,7 @@ async fn r2_c3_tail_is_reframed_after_the_file_changes_under_the_writer() {
             Some(body),
         )
         .await;
-        let _ = get_admin_json(server.port(), "/api/logs").await; // flushes the writer
+        let _ = get_admin_json(server.port(), "/api/logs").await;
     };
     turn().await;
     fs::write(&usage, "cut").unwrap();

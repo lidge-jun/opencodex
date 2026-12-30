@@ -93,7 +93,6 @@ describe("Home -R tunnel and SSH capture", () => {
       expect(enabled.args).toBe(2);
       expect(typeof enabled.options?.stderrLine).toBe("function");
       const withError = homeArgv();
-      // The only difference from the default argv is the level itself.
       expect(enabled.argv).toEqual(withError.map(value => value === "LogLevel=ERROR" ? "LogLevel=DEBUG1" : value));
       enabled.exit(255);
       await Bun.sleep(0);
@@ -209,7 +208,6 @@ describe("ssh runner stderr tap", () => {
     const child = createSshRunner({ spawn: spawnWith(chunks, kills) })
       .spawnTunnel(["ssh"], { stderrLine: line => { seen.push(line); return !line.startsWith("debug1: "); } });
     expect(await child.stderr!).toBe("Host key verification failed.\n");
-    // Only the first piece and the next line reach the tap; the continuation inherits "not kept".
     expect(seen).toHaveLength(2);
     expect(seen[0]!.startsWith("debug1: ")).toBe(true);
   });

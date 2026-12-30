@@ -23,6 +23,7 @@ import { takeProviderEditSettings } from "./provider-settings";
 import { printProviderReceipt, runProviderAction } from "./provider-result";
 import { redactSecretArgs } from "./secret-args";
 import { providerQuotaLine } from "./account-extended";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { openAiPrepaidBalanceLine } from "./openai-prepaid-balance-line";
 import { pinSponsorRows } from "../providers/sponsor-order";
 import type { ProviderQuotaReportDto } from "./account-api";
@@ -302,8 +303,10 @@ function quotaResetLine(event: QuotaResetEventDto): string {
   const when = typeof event.detectedAt === "number"
     ? new Date(event.detectedAt).toISOString()
     : "unknown time";
-  const movement = typeof event.percentBefore === "number" && typeof event.percentAfter === "number"
-    ? `${event.percentBefore}% -> ${event.percentAfter}%`
+  const beforeLeft = remainingPercentFromUsed(event.percentBefore);
+  const afterLeft = remainingPercentFromUsed(event.percentAfter);
+  const movement = beforeLeft !== null && afterLeft !== null
+    ? `${beforeLeft}% -> ${afterLeft}% left`
     : "usage unknown";
   const next = typeof event.resetAt === "number"
     ? `, next ${new Date(event.resetAt).toISOString()}`
@@ -444,5 +447,3 @@ export async function handleProviderRuntimeCommand(sub: string, argv: string[], 
   const exit = await runCliAction(async () => { outcome = await handler(argv, deps); });
   return exit || outcome || 0;
 }
-
-export const PROVIDER_RUNTIME_USAGE = USAGE;

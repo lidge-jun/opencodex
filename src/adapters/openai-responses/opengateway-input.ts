@@ -128,11 +128,7 @@ export function normalizeOpenGatewayResponsesInput(body: unknown, url: string): 
   // Same exact-URL boundary as completion recovery; a query-routed variant is a different destination.
   if (url !== "https://apis.opengateway.ai/v1/responses" || !isPlainObject(body) || !Array.isArray(body.input)) return body;
 
-  // Codex records several outputs for one code-mode call (the yield marker, then late cell
-  // output). This gateway's parser answers the repeat with "Messages with role 'tool' must be a
-  // response to a preceding message with 'tool_calls'", which blocks every later turn of the
-  // thread, so repeated outputs are joined even when every part is already a plain string and
-  // no projection below has anything to change.
+  // Codex records several outputs for one code-mode call (the yield marker, then late cell output).
   const merged = mergeRepeatedResponsesToolOutputs(body);
   const source = (isPlainObject(merged) && Array.isArray(merged.input)
     ? { ...merged, input: merged.input }

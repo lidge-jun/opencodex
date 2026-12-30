@@ -87,7 +87,6 @@ async function within<T>(promise: Promise<T>, label: string, timeoutMs = 5_000):
   }
 }
 
-/** A fabricated manager: this module reads only the context, recovery, and stage-sweep surface. */
 function fabricatedManager(
   context: NativeProfileContext,
   extra: Record<string, unknown> = {},
@@ -208,8 +207,6 @@ describe("a released native-main startup entry cannot leave the process fenced",
       // A profile transaction fences the home while startup convergence is still in flight,
       // advancing the global epoch past the entry's own.
       expect(blockNativeMainRecovery(f.homeId, "manual")).toBe(true);
-      // Completing it re-arms the pending entry: the gate content is again the startup
-      // generation's own recovery-pending snapshot, just under an epoch the entry predates.
       expect(completeNativeMainRecovery(f.homeId)).toBe(true);
       expect(nativeMainStartupGateSnapshot()).toEqual({
         status: "blocked",
@@ -242,10 +239,8 @@ describe("a released native-main startup entry cannot leave the process fenced",
       owner: OWNER,
       stageSweepIntervalMs: 10,
     });
-    // Convergence ends fenced: the sweep always finds plaintext residue.
     expect(await within(lifecycle.settled, "startup convergence")).toMatchObject({ status: "blocked" });
 
-    // The transaction fence + completion advance the global epoch past the entry's provenance.
     expect(blockNativeMainRecovery(f.homeId, "manual")).toBe(true);
     expect(completeNativeMainRecovery(f.homeId)).toBe(true);
     expect(nativeMainStartupGateSnapshot()).toEqual({ status: "ready", homeId: f.homeId });
@@ -326,7 +321,6 @@ describe("a released native-main startup entry cannot leave the process fenced",
       await within(recoveryEntered.promise, "the owned recovery phase to start");
 
       await first.release();
-      // The surviving reference still owns the entry, so nothing was removed and nothing resets.
       expect(nativeMainStartupGateSnapshot()).toEqual({
         status: "blocked",
         homeId: f.homeId,
@@ -447,8 +441,6 @@ describe("a released native-main startup entry cannot leave the process fenced",
       await within(claimEntered.promise, "the held exclusive claim");
       sweep.open();
 
-      // Nothing about the phase can complete while this test owns the claim. If the gate had
-      // already reached ready here, the release below would not be landing inside the phase.
       await Bun.sleep(150);
       expect(nativeMainStartupGateSnapshot()).toEqual({
         status: "blocked",
@@ -460,7 +452,6 @@ describe("a released native-main startup entry cannot leave the process fenced",
       expect(nativeMainStartupGateSnapshot()).toEqual({ status: "ready", homeId: null });
       expect(isNativeMainTrafficBlocked()).toBe(false);
 
-      // The phase acquires the claim and finds no entry to publish for.
       claim.open();
       await within(holder, "the held claim to be released");
       await within(flight, "the release flight to settle");

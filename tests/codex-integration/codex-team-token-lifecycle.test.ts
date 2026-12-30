@@ -19,12 +19,13 @@ import { quotaRecoveryTerminalFor, resetQuotaRecoveryForTests } from "../../src/
 import {
   bearerFingerprintFor, markCodexBearerTerminal, noteCodexBearerAccepted, noteCodexBearerRejected, resetRefreshGrantStateForTests,
 } from "../../src/codex/refresh-grant-state";
-import { heldLockContent, renewHeldLock, setCredentialCommitTimingForTests } from "../../src/codex/rotated-credential-commit";
+import { setCredentialCommitTimingForTests } from "../../src/codex/rotated-credential-commit";
 import { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import {
   CODEX_DATA_PLANE_REFRESH_LEAD_MS, CODEX_GUARDIAN_REFRESH_LEAD_MS, CODEX_TOKEN_MAX_LIFETIME_MS, issuedTokenExpiresAt, liveBearerGraceUntil,
   strictJwtExpiryMs,
 } from "../../src/codex/token-expiry";
+import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "../../src/lib/optional-shutdown-hooks";
 import * as configModule from "../../src/config";
 import { saveConfig } from "../../src/config";
 import { acquireProcessLease } from "../../src/local-credentials/observation-lease";
@@ -40,7 +41,7 @@ import { fakeChatGptJwt, withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt"
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { installHarness } from "../helpers/pool-401-fetch";
 import {
-  DAY, failure, holdConfigLock, home, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, record, recover,
+  DAY, failStoreWrites, failure, holdConfigLock, home, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, record, recover,
   refused, sameBearer, seed, sendTo, spawnOnHome, storePath, tokenEndpoint, useLifecycleHome, waitUntil,
   writeRecord,
 } from "../helpers/team-token-lifecycle";
@@ -66,7 +67,6 @@ describe("access token expiry", () => {
     for (const token of ["opaque", "a.b", "a..c", "h.!!!.s", raw("null"), raw("[1]"), raw('"text"'), raw("{"), raw("{}")]) {
       expect(strictJwtExpiryMs(token, now)).toBeUndefined();
     }
-    // The bounds themselves are valid; the far one is capped like any other long lifetime.
     expect(strictJwtExpiryMs(fakeChatGptJwt({ exp: 1_700_000_000 }), now)).toBe(1_700_000_000_000);
     expect(strictJwtExpiryMs(fakeChatGptJwt({ exp: 4_102_444_800 }), now)).toBe(now + CODEX_TOKEN_MAX_LIFETIME_MS);
   });
@@ -166,9 +166,9 @@ describe("a token that is still valid when its refresh fails", () => {
     expect(await failure(getValidCodexToken("a"))).toMatchObject({ reason: "unknown" });
   });
 
-  test("a token endpoint that is down costs one early attempt per half minute", async () => {
+  test("a token endpoint that refuses for the moment costs one early attempt per half minute", async () => {
     seed("a", { expiresIn: 4 * MINUTE });
-    const sent = tokenEndpoint(() => refused("server_error", 503));
+    const sent = tokenEndpoint(() => refused("rate_limit_exceeded", 429));
     expect((await getValidCodexToken("a")).accessToken).toBe("bearer-x");
     expect((await getValidCodexToken("a")).accessToken).toBe("bearer-x");
     expect(sent).toHaveLength(1);
@@ -176,6 +176,21 @@ describe("a token that is still valid when its refresh fails", () => {
     expect((await getValidCodexToken("a")).accessToken).toBe("bearer-x");
     expect(sent).toHaveLength(2);
     expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
+  });
+
+  test("a token endpoint that is down gets the grant once, and the live token serves until it expires", async () => {
+    seed("a", { expiresIn: 4 * MINUTE });
+    const sent = tokenEndpoint(() => refused("server_error", 503));
+    for (let round = 0; round < 4; round++) {
+      expect(await getValidCodexToken("a")).toMatchObject({ accessToken: "bearer-x", graceUntilMs: expect.any(Number) });
+      setSystemTime(new Date(Date.now() + 31_000));
+    }
+    setSystemTime(new Date(Date.now() + 3 * MINUTE));
+    // Nobody knows whether the server used the grant, so only a login helps now.
+    expect(await failure(getValidCodexToken("a"))).toMatchObject({ reason: "revoked", code: "refresh_token_reused" });
+    expect(sent).toHaveLength(1);
+    seed("a", { access: "login", grant: "login-grant" });
+    expect((await getValidCodexToken("a")).accessToken).toBe("login");
   });
 
   test("the guardian reports the failure and leaves the serving account in place", async () => {
@@ -247,7 +262,6 @@ describe("a guardian warmup is a model request", () => {
         return new Response('data: {"type":"response.completed"}\n\n', { headers: { "content-type": "text/event-stream" } });
       })).toMatchObject({ warmed: ["codex:a"], failed: [] });
     } finally { release(); }
-    // It could not be saved, so nothing has changed. It is not recorded as a failure either.
     expect(record("a")).toMatchObject({ lastCodexValidationCode: "token_invalidated", lastCodexValidationError: "token_invalidated" });
     expect(record("a").lastCodexValidatedAt).toBeUndefined();
   });
@@ -379,9 +393,7 @@ describe("a refresh grant the token endpoint refused", () => {
   test.each(["EACCES", "ENOSPC"])("an unwritable store (%s) still stops this process from resending it", async code => {
     seed("a", { expiresIn: -1 });
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => {
-      throw Object.assign(new Error("cannot write bearer-x"), { code });
-    });
+    const write = failStoreWrites(new Error("cannot write bearer-x"), code);
     try {
       const sent = tokenEndpoint(() => refused("refresh_token_reused"));
       expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "refresh_token_reused" });
@@ -392,11 +404,13 @@ describe("a refresh grant the token endpoint refused", () => {
       expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "refresh_token_reused" });
       expect(sent).toEqual(["grant-1"]);
       expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
-      // The limit itself: a restarted process knows nothing and sends the grant once more.
+      // A restarted process finds the recovery record, so it does not send the grant either.
       write.mockRestore();
+      await runOptionalShutdownHooks({ deadlineMs: Date.now() + 2_000 });
+      resetOptionalShutdownHooksForTests();
       resetRefreshGrantStateForTests();
-      await failure(getValidCodexToken("a"));
-      expect(sent).toHaveLength(2);
+      expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "refresh_token_reused" });
+      expect(sent).toHaveLength(1);
       expect(record("a").refreshGrantFailedFingerprint).toBe(refreshGrantFingerprintForToken("grant-1"));
     } finally {
       write.mockRestore();
@@ -404,8 +418,7 @@ describe("a refresh grant the token endpoint refused", () => {
     }
   });
 
-  // Accepted limit (b): only a record written before the request could close this window.
-  test("a process killed between the refusal and the stamp leaves no fence, so the grant is sent again", async () => {
+  test("a process killed between the refusal and the stamp leaves its recovery record, so the grant is not sent again", async () => {
     seed("a", { expiresIn: -1 });
     const log = join(home, "posts.log");
     const crash = `
@@ -421,8 +434,8 @@ describe("a refresh grant the token endpoint refused", () => {
       await getValidCodexToken("a");`;
     for (const round of [1, 2]) {
       await spawnOnHome(crash).exited;
-      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(round);
-      expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
+      expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(1);
+      expect(record("a").refreshGrantFailedFingerprint !== undefined).toBe(round === 2);
       for (const name of readdirSync(home)) if (/^codex-refresh-.*\.lock$/.test(name)) unlinkSync(join(home, name));
     }
   }, watchdogMs(30_000));
@@ -473,7 +486,7 @@ describe("a rejected token that a refresh returns unchanged", () => {
   test("a failed refresh that proves nothing frees the claim and counts nothing", async () => {
     seed("a");
     let down = true;
-    const sent = tokenEndpoint(call => down ? refused("server_error", 503) : sameBearer(call));
+    const sent = tokenEndpoint(call => down ? refused("rate_limit_exceeded", 429) : sameBearer(call));
     expect(await failure(recover())).toMatchObject({ reason: "unknown" });
     expect(record("a").sameBearer401State).toEqual({ bearerFingerprint: bearerFingerprintFor("bearer-x"), count: 0, rejected: expect.any(String) });
     down = false;
@@ -529,7 +542,7 @@ describe("a rejected token that a refresh returns unchanged", () => {
     expect(record("a").sameBearer401State).toMatchObject({ count: 1 });
   });
 
-  test("a live owner in another process keeps its claim past any age; its death frees it uncounted", async () => {
+  test("a live owner in another process keeps its claim past any age; its death frees it uncounted and unsent", async () => {
     seed("a");
     const ready = join(home, "child-ready");
     const child = spawnOnHome(`
@@ -552,9 +565,11 @@ describe("a rejected token that a refresh returns unchanged", () => {
 
     child.kill("SIGKILL");
     await child.exited;
-    expect(await recover()).toMatchObject({ kind: "rejected", quarantine: false });
-    expect(sent).toEqual(["grant-1"]);
-    expect(record("a").sameBearer401State).toEqual({ bearerFingerprint: bearerFingerprintFor("bearer-x"), count: 1, rounds: [expect.any(String)], rejected: expect.any(String) });
+    // The claim is free. The dead process may have used the grant, so it is not sent again and the account asks for a login.
+    expect(await failure(recover())).toMatchObject({ code: "refresh_token_reused" });
+    expect(sent).toEqual([]);
+    expect(record("a").lastCodexValidationTerminal).toBe(true);
+    expect(record("a").sameBearer401State).toEqual({ bearerFingerprint: bearerFingerprintFor("bearer-x"), count: 0, rejected: expect.any(String) });
   }, watchdogMs(30_000));
 
   test("a used-up token is not refreshed by an ordinary caller either, and stays terminal", async () => {
@@ -584,7 +599,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     unlinkSync(lock);
     expect(await waiting).toMatchObject({ code: "same_bearer_401" });
     expect(sent).toEqual([]);
-    // The grant itself was not refused, so no fence is written for it.
     expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
   });
 
@@ -618,7 +632,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     await recover("a");
     await recover("b");
     for (const id of ["a", "b"]) markAccountNeedsReauth(id, undefined, record(id).generation);
-    // The answer to a request that was sent before the second rejection.
     recordCodexUpstreamOutcome(poolConfig(["a", "b"]), "a", 200, { credentialGeneration: 1 });
     for (const id of ["a", "b"]) {
       expect(record(id).lastCodexValidationTerminal).toBeUndefined();
@@ -713,7 +726,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     expect(await late).toMatchObject({ kind: "rejected", quarantine: false });
     expect(sent).toEqual([]);
     expect(record("a").sameBearer401State).toBeUndefined();
-    // The next round is the first one since the success.
     expect(await recover()).toMatchObject({ quarantine: false });
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
   });
@@ -762,7 +774,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
       if (url.includes("/oauth/token")) return sameBearer(++refreshes);
       if (!url.endsWith("/alpha/search")) return new Response("unexpected", { status: 404 });
       searches++;
-      // Both rounds end while the search runs, and each one rotates the grant.
       await recover();
       expect(await recover()).toMatchObject({ quarantine: true });
       if (replaced) {
@@ -801,7 +812,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     setCredentialCommitTimingForTests(null);
     expect(record("a").sameBearer401State?.rejected).toBeUndefined();
     expect(record("b").sameBearer401State?.rejected).toEqual(expect.any(String));
-    // The next round on "b" is its second one. "a" has succeeded since its only rejection.
     clearAccountNeedsReauth("b");
     expect(await recover("b")).toMatchObject({ quarantine: true });
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
@@ -824,7 +834,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     answers[0]!.resolve();
     expect(await first).toMatchObject({ kind: "rejected", quarantine: false });
     expect(record("a").sameBearer401State).toBeUndefined();
-    // The next round is the first one again, and the one after it ends the account.
     for (const quarantine of [false, true]) {
       const round = recover();
       const { length } = answers;
@@ -1028,7 +1037,7 @@ describe("a rejected token that a refresh returns unchanged", () => {
     seed("b");
     let down = true;
     tokenEndpoint((call, grant) => grant !== "grant-a" ? sameBearer(call)
-      : down ? refused("server_error", 503) : Response.json({ access_token: "bearer-y", refresh_token: "next-a", expires_in: 3600 }));
+      : down ? refused("rate_limit_exceeded", 429) : Response.json({ access_token: "bearer-y", refresh_token: "next-a", expires_in: 3600 }));
     const served = await getValidCodexToken("a");
     expect(served).toMatchObject({ accessToken: "bearer-x", graceUntilMs: expect.any(Number) });
     await recover("b");
@@ -1099,7 +1108,7 @@ describe("a rejected token that a refresh returns unchanged", () => {
 
   test("a rejected token gets no grace after a refresh that failed for the moment, until upstream accepts it", async () => {
     seed("a", { expiresIn: 4 * MINUTE });
-    tokenEndpoint(() => refused("server_error", 503));
+    tokenEndpoint(() => refused("rate_limit_exceeded", 429));
     expect(await failure(recover())).toMatchObject({ reason: "unknown" });
     expect(await failure(getValidCodexToken("a"))).toBeInstanceOf(Error);
     noteCodexBearerAccepted("a", 1);
@@ -1122,19 +1131,6 @@ describe("a rejected token that a refresh returns unchanged", () => {
     expect(record("b").sameBearer401State).toBeUndefined();
     expect(record("b").lastCodexValidationTerminal).toBeUndefined();
     expect(isAccountNeedsReauth("b")).toBe(false);
-  });
-
-  test("the owner of a grant lock keeps it young while it works, and only then", async () => {
-    const path = join(home, "held.lock");
-    writeFileSync(path, heldLockContent());
-    const fd = openSync(path, "r+");
-    const acquiredAt = () => (JSON.parse(readFileSync(path, "utf8")) as { acquiredAt: number }).acquiredAt;
-    const taken = acquiredAt();
-    const stop = renewHeldLock(fd, 5);
-    try { await waitUntil(() => acquiredAt() > taken + 10); } finally { stop(); closeSync(fd); }
-    const last = acquiredAt();
-    await Bun.sleep(30);
-    expect(acquiredAt()).toBe(last);
   });
 
   test("a delayed 401 of a usage read belongs to the round it was sent in", async () => {
@@ -1316,7 +1312,6 @@ describe("a refresh that answers for another workspace", () => {
     await Bun.sleep(20);
     answer.resolve();
     expect(await owner).toMatchObject({ code: "workspace_mismatch" });
-    // The spent grant is not sent again for "c", and the mismatch is not its verdict in either case.
     expect(await joined).toMatchObject(rotated ? { code: "refresh_token_reused" } : { accessToken: forC });
     expect(sent).toEqual(rotated ? ["grant-1"] : ["grant-1", "grant-1"]);
     expect(record("c").lastCodexValidationCode).toBeUndefined();

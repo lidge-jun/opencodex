@@ -1,10 +1,4 @@
-/**
- * Deterministic policy-profile evaluator (RI-04 core; extended by RI-05..08).
- *
- * RI-04 evaluates hard capability requirements against supplied evidence and
- * scores by deterministic configured priority only. It never dispatches an
- * upstream request; execution wiring arrives with RI-05.
- */
+/** Deterministic policy-profile evaluator (RI-04 core; extended by RI-05..08). */
 
 import type { OcxConfig } from "../types";
 import {
@@ -29,9 +23,9 @@ import { COMPATIBILITY_WEIGHT, type CandidateCompatibilityEvidence } from "./com
 import type { RouteCompatibilityEvidence } from "./trace";
 
 /** Unknown health under "penalize": a low-but-not-zero deterministic floor. */
-export const HEALTH_UNKNOWN_PENALTY_SCORE = 0.3;
+const HEALTH_UNKNOWN_PENALTY_SCORE = 0.3;
 /** Unknown health under "allow": neutral midpoint of the [0,1] health scale. */
-export const HEALTH_UNKNOWN_NEUTRAL_SCORE = 0.5;
+const HEALTH_UNKNOWN_NEUTRAL_SCORE = 0.5;
 /** Unknown quota under "penalize": deterministic low floor. */
 export const QUOTA_UNKNOWN_PENALTY_SCORE = 0.3;
 /** Unknown cost under "penalize": deterministic low floor. */
@@ -63,7 +57,7 @@ export interface PolicyCandidateEvidence {
   compatibility?: CandidateCompatibilityEvidence;
 }
 
-export interface PolicyEvaluationCandidate {
+interface PolicyEvaluationCandidate {
   provider: string;
   model: string;
   accountRef?: string;
@@ -78,7 +72,7 @@ export interface PolicyEvaluationCandidate {
   score?: RouteScoreEvidence;
 }
 
-export interface PolicyEvaluationResult {
+interface PolicyEvaluationResult {
   profileId: string;
   profileRevision: string;
   candidates: PolicyEvaluationCandidate[];
@@ -253,10 +247,7 @@ function requestRequirementFor(
   return requirements;
 }
 
-/**
- * Evaluate a profile against request + candidate evidence. Deterministic:
- * candidates are scored in declaration order, ties break by earlier index.
- */
+/** Evaluate a profile against request + candidate evidence. */
 export function evaluatePolicyProfile(
   config: OcxConfig,
   profileId: string,
@@ -302,12 +293,9 @@ export function evaluatePolicyProfile(
     if (overCostLimit) {
       exclusions.push({ code: "cost-limit", detail: "maxEstimatedCostUsd" });
     }
-    // A cap can only be *proven* satisfied when the estimate is known. The live
-    // routing path often has no usage evidence yet, so the default stays
-    // "allow" to preserve the documented dry-run contract; operators who need a
-    // genuine hard ceiling opt into "exclude". Exclusions cover only the
-    // fail-closed path; the allow path stamps `cost.capOutcome` so operators
-    // can still distinguish "known under the cap" from "unknown cost allowed".
+    // A cap can only be *proven* satisfied when the estimate is known. Exclusions cover only the
+    // fail-closed path; the allow path stamps `cost.capOutcome` so operators can still distinguish "known
+    // under the cap" from "unknown cost allowed".
     const unknownCostUnderCap = costLimit !== undefined && !costEstimateKnown;
     const unknownCostBlocked = unknownCostUnderCap
       && profile.limits.onUnknownCost === "exclude";
@@ -316,10 +304,7 @@ export function evaluatePolicyProfile(
     }
     let eligible = !routeUnavailable && !unsatisfied && !excludedByUnknown && !overCostLimit && !unknownCostBlocked;
 
-    // Trace/dry-run copy only: report the profile cap that was applied and the
-    // operator-visible outcome. Do not feed this copy into costScore() — that
-    // would silently change ranking when a caller supplied a different
-    // limitUsd (costScore uses limitUsd as its reference denominator).
+    // Trace/dry-run copy only: report the profile cap that was applied and the operator-visible outcome.
     let costForCandidate = evidence.cost;
     if (costLimit !== undefined) {
       const capOutcome = overCostLimit
@@ -385,10 +370,8 @@ export function evaluatePolicyProfile(
       }
     }
 
-    // Cost scoring (RI-08): the hard per-request ceiling was already checked
-    // above; unknown cost follows the profile's unknownEvidence policy.
-    // Score against the caller's original evidence so trace stamping cannot
-    // move the costScore reference / ranking.
+    // Cost scoring (RI-08): the hard per-request ceiling was already checked above; unknown cost follows
+    // the profile's unknownEvidence policy.
     const cost = evidence.cost;
     let costValue = cost ? costScore(cost) : null;
     if (costValue === null && profile.unknownEvidence.cost === "exclude") {

@@ -52,7 +52,6 @@ function makeLogCtx(): { logCtx: RequestLogContext; attempt: PersistedUsageAttem
   return { logCtx, attempt };
 }
 
-/** Enqueues one event (a 200 head is committed), then the upstream read dies. */
 function streamThatFailsMidStream(): ReadableStream<Uint8Array> {
   let reads = 0;
   return new ReadableStream<Uint8Array>({

@@ -1,9 +1,12 @@
 import { toolBoundary, siwc } from "./http";
 import { assertDispatches } from "./observe";
 import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import { assertEgressBlocked, requireNamespace } from "../../drive/network";
 import { presenceOf, readProcess, signalProcess } from "../../drive/process-table";
 import { waitUntil } from "../../drive/tree";
+import type { RecordLine } from "../../sim/acp-child";
 import type { SseParseResult } from "../../verifier/types";
 import { initial, withProxy, type ProxyRun } from "./proxy";
 
@@ -54,6 +57,19 @@ function transcript(p: ProxyRun, id: string, full: boolean, step = 1) {
   assert(prompt.slice(call, result).includes(JSON.stringify({ step })));
 }
 
+/** Append the first half of a row while a real simulator is alive, and return the row with its other half. */
+async function tear(p: ProxyRun) {
+  const { child } = await park(p);
+  // This is the last row of a parked simulator, so nothing else is written into the torn one.
+  assert(await waitUntil(() => p.records().some(r => r.kind === "cancelled" && r.pid === child.pid), 2000));
+  p.tree.observeReady(child.pid);
+  const row: RecordLine = { kind: "late", pid: child.pid, account: a };
+  const text = JSON.stringify(row) + "\n";
+  const append = (part: string) => appendFileSync(join(p.homes.bin, "records"), part);
+  append(text.slice(0, 20));
+  return { row, finish: () => append(text.slice(20)) };
+}
+
 const cases: Record<string, () => Promise<void>> = {
   "extra-dispatch": () => withProxy({ actions: ["text-quota", "answer"] }, async p => {
     terminal(await p.request([a]), quota);
@@ -80,6 +96,16 @@ const cases: Record<string, () => Promise<void>> = {
     finally { signalProcess(identity, "SIGKILL"); }
   }),
   "early-exit": () => withProxy({ actions: ["exit"] }, async p => terminal(await p.request([a]), "agy_acp_protocol")),
+  "unfinished-row": () => withProxy({ actions: ["tool"] }, async p => {
+    const { row, finish } = await tear(p);
+    const before = p.records();
+    assert.equal(before.at(-1)!.kind, "cancelled");
+    finish();
+    assert.deepEqual(p.records(), [...before, row]);
+  }),
+  // The whole message, because it would be a longer one if the scenario had failed before the teardown.
+  "truncated-ledger": () => assert.rejects(withProxy({ actions: ["tool"] }, async p => { await tear(p); }),
+    { message: "incomplete simulator ledger" }),
   "1": async () => {
     await withProxy({ actions: ["quota", "split"] }, async p => {
       answer(await p.request([a, b]));

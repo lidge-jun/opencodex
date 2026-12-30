@@ -29,18 +29,13 @@ pub const USAGE_READ_FLUSH_TIMEOUT: Duration = Duration::from_millis(150);
 pub const USAGE_SHUTDOWN_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 const USAGE_DROP_TIMEOUT: Duration = Duration::from_millis(500);
 const USAGE_WRITER_QUEUE_CAP: usize = 4096;
-// The ring counts serialized UTF-8 bytes. The writer charges the capacity of both strings.
 pub(crate) const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
-// Leave one maximum serialized row plus its separately owned request ID,
-// and one eighth of the slots, for sends and usage during refusal bursts.
 const ZERO_SEND_PENDING_BYTES: usize = MAX_PENDING_LOG_BYTES - 2 * MAX_RELOAD_LINE_BYTES;
 const ZERO_SEND_PENDING_ROWS: usize = USAGE_WRITER_QUEUE_CAP - USAGE_WRITER_QUEUE_CAP / 8;
 const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const ZERO_SEND_LIMIT: u64 = MAX_USAGE_FILE_BYTES - 16 * 1024 * 1024;
 
-// The file length itself must signal a gap whenever a warning marker plus LF
-// no longer fits below the reserve. Markers never consume accounting space.
 fn needs_size_warning(length: u64, zero_send_limit: u64) -> bool {
     zero_send_limit.saturating_sub(length) <= PERSISTENCE_GAP.len() as u64
 }
@@ -143,8 +138,6 @@ pub struct UsageSummary {
     pub total_tokens: u64,
 }
 
-// Drop the last reference only after the sink returns, even when the host's
-// bounded shutdown flush timed out. No file handle is duplicated per row.
 enum UsageLine {
     Request(String, String, UsageKind),
     Gap,
@@ -156,8 +149,6 @@ struct UsageWriterQueue {
     gap_admitted: bool,
     home: Option<Arc<fs::File>>,
     retired: bool,
-    // Both charges include the in-flight row until its sink returns. A gap
-    // uses only the separate metadata slot, never an accounting reservation.
     pending_requests: usize,
     pending_bytes: usize,
     enqueued_seq: u64,
@@ -199,8 +190,6 @@ pub struct UsageLogWriter {
     max_line_bytes: usize,
 }
 
-// A second instance can briefly hold the file lock. Back off only on contention and
-// only on the background writer, without extending the caller's flush deadline.
 fn acquire_usage_lock(
     mut attempt: impl FnMut() -> Result<(), fs::TryLockError>,
 ) -> std::io::Result<()> {
@@ -229,13 +218,10 @@ fn append_usage_line(
     zero_send_limit: u64,
     limit: u64,
 ) -> std::io::Result<()> {
-    // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
     acquire_usage_lock(|| file.try_lock())?;
     let length = file.metadata()?.len();
     let limit = match kind {
         UsageKind::Accounting => limit,
-        // Replay already warns from the file length. Coalesce this gap
-        // without letting repeated restarts consume the reserve.
         UsageKind::Gap if needs_size_warning(length, zero_send_limit) => return Ok(()),
         UsageKind::Gap | UsageKind::ZeroSend => zero_send_limit.min(limit),
     };
@@ -288,8 +274,6 @@ impl UsageLogWriter {
             UsageKind::Gap => Ok(()),
             _ => sink(id, line),
         });
-        // Caller-defined records are never replayed by the native reader.
-        // The pending byte budget still charges the line and the request ID.
         writer.max_line_bytes = MAX_PENDING_LOG_BYTES;
         writer
     }
@@ -344,8 +328,6 @@ impl UsageLogWriter {
                         q.pending_requests -= 1;
                     }
                     q.pending_bytes -= bytes;
-                    // Rearm only after the queued marker finishes. An ordinary
-                    // failure must not release a different marker's slot.
                     if explicit_gap || gap == GapState::Persisted {
                         q.gap_admitted = gap == GapState::Persisted;
                     }
@@ -413,8 +395,6 @@ impl UsageLogWriter {
                 self.shared.work_cv.notify_one();
                 return Ok(());
             }
-            // Reserve one metadata slot beyond the request limit. A gap owns
-            // no strings, but participates in the flush barrier and home lock.
             if active && !q.gap_admitted {
                 let home = q.home.clone();
                 q.lines.push_back((UsageLine::Gap, home));
@@ -521,6 +501,7 @@ pub struct HostState {
     attestation_pending: Mutex<Option<String>>,
     attestation_secret: OnceLock<String>,
     combo_cooldowns: ComboCooldowns,
+    combo_write_fence: Option<String>,
     proxy_declaration: ProxyDeclaration,
 }
 
@@ -544,6 +525,14 @@ impl HostState {
                 None
             }
         };
+        // Without a fence the dashboard treats the list like one from an older server.
+        let combo_write_fence = match crate::security::generate_uuid_v4() {
+            Ok(fence) => Some(fence),
+            Err(err) => {
+                diagnostics::emit(format!("combo write fence unavailable: {err}"));
+                None
+            }
+        };
         let proxy_declaration =
             ProxyDeclaration::from_config(config.dashboard_trusted_proxy.as_ref());
         let usage_writer = Arc::new(UsageLogWriter::spawn(home_dir.clone()));
@@ -563,6 +552,7 @@ impl HostState {
             attestation_pending: Mutex::new(attestation_pending),
             attestation_secret: OnceLock::new(),
             combo_cooldowns: ComboCooldowns::default(),
+            combo_write_fence,
             proxy_declaration,
         })
     }
@@ -575,14 +565,17 @@ impl HostState {
         self.attestation_secret.get().map(String::as_str)
     }
 
-    /// Take exclusive ownership of the home directory for as long as this host serves.
-    /// A second host on the same home, on any port, is refused before it binds or
-    /// publishes anything, so it cannot replace a running host's attestation secret.
+    /// The `writeFence` of `GET /api/combos`. A restarted host has a new one, like the
+    /// TypeScript proxy (`src/server/management/combo-write-fence.ts`).
+    pub fn combo_write_fence(&self) -> Option<&str> {
+        self.combo_write_fence.as_deref()
+    }
+
+    /// Hold the home exclusively while serving. Reject a second host on any port
+    /// before it binds or can replace the running host's attestation secret.
     /// Before switching from direct recording, stop producers, confirm a bounded
     /// flush and check write failures. A fresh state only recovers persisted rows.
     pub fn acquire_home_lock(&self) -> std::io::Result<()> {
-        // End standalone admission even if the first ownership attempt fails.
-        // A duplicate attempt must not retire a host that already owns the home.
         {
             let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
             let mut q = self.usage_writer.shared.queue();
@@ -603,14 +596,9 @@ impl HostState {
             }
             Err(fs::TryLockError::Error(err)) => return Err(err),
         }
-        // A predecessor can still be appending when this state is constructed.
-        // Reload only after ownership transfers, and before accepting requests.
-        // On failure the local file drops, leaving the home free for a retry.
         let usage_path = self.home_dir.join("usage.jsonl");
         let (mut logs, skipped) = match LogStore::load_jsonl(&usage_path, unix_now_ms()) {
             Ok(history) => history,
-            // A directory in place of the ledger has no rows to recover.
-            // Keep the existing degraded-service behavior on this path.
             Err(_) if usage_path.is_dir() => (LogStore::default(), 1),
             Err(error) => {
                 return Err(std::io::Error::new(
@@ -627,8 +615,6 @@ impl HostState {
                 "usage.jsonl reload skipped {skipped} unreadable lines"
             ));
         }
-        // Check under the same mutex used by record_request, including writes
-        // that raced replay. Never overwrite or double count local history.
         let mut current = self.logs.lock().unwrap_or_else(|e| e.into_inner());
         if current.has_local_records {
             return Err(std::io::Error::new(
@@ -653,8 +639,6 @@ impl HostState {
     }
 
     fn release_if_drained(&self) {
-        // Pair the release request with the last guard's decrement in one
-        // total order. Whichever arrives second retires the writer exactly once.
         if self.turn_state.load(Ordering::SeqCst) == DRAINING_BIT
             && self.release_pending.swap(false, Ordering::SeqCst)
         {
@@ -664,7 +648,6 @@ impl HostState {
 
     fn retire_home(&self) {
         let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-        // Only a drained, previously owned ledger can replace this snapshot on reacquisition.
         if self.usage_writer.set_home(None) {
             store.has_local_records = false;
         }

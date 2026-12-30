@@ -27,28 +27,27 @@ import {
   ADVISOR_MCP_CLIENT_IDS,
   advisorRunnable,
   isAdvisorMcpClientId,
-  normalizeAdvisorMcpClients,
   resolveAdvisorSettings,
   type AdvisorMcpClientId,
 } from "./settings";
 
 export const ADVISOR_MCP_SERVER_NAME = "opencodex-advisor";
-export const ADVISOR_MCP_TIMEOUT_MS = 900_000;
-export const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = 900;
+const ADVISOR_MCP_TIMEOUT_MS = 900_000;
+const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = 900;
 export const ADVISOR_SKILL_MARKER = "<!-- ocx-managed:opencodex-advisor-skill:v1 -->";
 export const ADVISOR_HOOK_MARKER = "# ocx-managed:opencodex-advisor-hook:v1";
 const LONG_MCP_CONSULT_WAIT_MS = "240000";
 
-export { ADVISOR_MCP_CLIENT_IDS, isAdvisorMcpClientId, normalizeAdvisorMcpClients, type AdvisorMcpClientId };
+export { isAdvisorMcpClientId };
 
-export type AdvisorMcpTrustStatus =
+type AdvisorMcpTrustStatus =
   | "trusted"
   | "action_required"
   | "needs_confirmation"
   | "auto_enabled"
   | "not_mounted";
 
-export interface AdvisorMcpClientStatus {
+interface AdvisorMcpClientStatus {
   clientId: AdvisorMcpClientId;
   label: string;
   detected: boolean;
@@ -69,7 +68,7 @@ export interface AdvisorMcpClientStatus {
   trustNoteEn: string;
 }
 
-export interface AdvisorMcpSyncOptions {
+interface AdvisorMcpSyncOptions {
   homeDir?: string;
   configDir?: string;
   env?: NodeJS.ProcessEnv;
@@ -578,11 +577,6 @@ You have access to the stronger OpenCodex Advisor model via \`consult_advisor\` 
 /** The hook command OpenCodex registers: the quoted script path, so spaces and shell metacharacters stay literal. */
 export function advisorHookCommand(hookScriptPath: string): string {
   return shellQuote(hookScriptPath);
-}
-
-/** A hook item running exactly this command. */
-function isHookItemWithCommand(item: unknown, command: string): boolean {
-  return isPlainObject(item) && typeof item.command === "string" && item.command === command;
 }
 
 /**

@@ -1,6 +1,3 @@
-// Fixtures for per-message effort history (#6895), ported from rkb32's Bun fixtures
-// (gist 69ee9faf767de6aae0369244aaa0d654). Every body and output item comes from the real
-// Anthropic adapter, Responses parser and bridge; the module decides from those. No network.
 import { describe, expect, test } from "bun:test";
 import { bridgeToResponsesSSE } from "../../src/bridge";
 import { createAnthropicAdapter } from "../../src/adapters/anthropic";
@@ -68,7 +65,6 @@ async function serialize(input: unknown[], effort: string, opts: { model?: strin
   return JSON.parse(request.body) as Record<string, any>;
 }
 
-/** A synthetic Anthropic stream through the real adapter parser and the real Responses bridge. */
 async function respond(opts: { thinking?: string; text?: string; cacheRead?: number; stop?: boolean; model?: string } = {}) {
   const frames = [
     frame("message_start", { message: { id: "msg_up", usage: { input_tokens: 50, cache_read_input_tokens: opts.cacheRead ?? 0 } } }),
@@ -96,7 +92,6 @@ async function respond(opts: { thinking?: string; text?: string; cacheRead?: num
   return { items: outputItemsOf(sse), sse, events, messageStop: sse.includes("\"response.completed\"") };
 }
 
-/** The slice request for one serialized turn. Every compared value is the emitted one. */
 function sliceRequest(input: unknown[], parentLength: number, body: Record<string, any>, effort: string, extra: Record<string, unknown> = {}) {
   return {
     chatLineage: "chat-1", scope, frame: "frame-A", generation: "g1",
@@ -106,7 +101,6 @@ function sliceRequest(input: unknown[], parentLength: number, body: Record<strin
     emittedMaxTokens: body.max_tokens,
     effort,
     turnMetadata: parentLength === 0 ? NEW_META : undefined,
-    // Test-only stand-in: no lifecycle owner emits a new-transcript receipt yet.
     newTranscriptReceipt: parentLength === 0,
     transport: "http",
     parent: input.slice(0, parentLength),
@@ -117,7 +111,6 @@ function sliceRequest(input: unknown[], parentLength: number, body: Record<strin
   };
 }
 
-/** Turn 1 of a chat, committed with the real output items. Returns what the client now holds. */
 async function firstTurn(store: ReturnType<typeof createStore>, opts: { provider?: OcxProviderConfig; effort?: string; text?: string } = {}) {
   const input = [userMsg(opts.text ?? "fix the bug")];
   const effort = opts.effort ?? "high";
@@ -145,19 +138,14 @@ describe("positive control: serializer to next request", () => {
     const input2 = [...transcript, userMsg("now the tests")];
     const body2 = await serialize(input2, "low", { provider: pinnedProvider });
 
-    // The prefix content is unchanged: turn 1's user message, then the assistant turn rebuilt from
-    // the echoed output (signed thinking, then the final text).
     expect(contentOf(body2.messages.slice(0, 1))).toEqual(contentOf(body1.messages));
     expect(contentOf([body2.messages[1]])).toEqual([{ role: "assistant", content: [
       { type: "thinking", thinking: "look at it", signature: "SigAbc1234567890==" },
       { type: "text", text: "done" },
     ] }]);
-    // The output the client echoes is proxy-minted: reasoning and message ids, and the ocxr1 envelope.
-    // Opus 5.5 progress updates add a commentary message before the final answer.
     expect(reply.items.map(i => [kindOf(i), i.phase])).toEqual([["other:reasoning", undefined], ["assistant", "commentary"], ["assistant", "final_answer"]]);
     expect(String(reply.items[0].encrypted_content)).toStartWith("ocxr1:");
 
-    // Today the effort change rewrites the top-level field, which is what breaks the cache.
     expect(body1.output_config).toEqual({ effort: "high" });
     expect(body2.output_config).toEqual({ effort: "low" });
     // Adaptive thinking emits no budget_tokens, so the emitted thinking field is unchanged.
@@ -293,7 +281,6 @@ describe("compaction", () => {
     for (const marker of [{ type: "context_compaction" }, { type: "compaction", encrypted_content: "ocx1:c3VtbWFyeQ==" }]) {
       const store = createStore();
       const { transcript } = await firstTurn(store);
-      // New history after compaction: marker plus summary, then the next user message.
       const compacted = [marker, userMsg("summary of earlier work"), userMsg("continue")];
       const body = await serialize(compacted, "low", { provider: pinnedProvider });
       expect(decide(store, sliceRequest(compacted, 0, body, "low"), ON)).toMatchObject({ action: "off", reason: "no-history" });
@@ -307,7 +294,6 @@ describe("compaction", () => {
   });
 });
 
-// Off paths must leave the request bytes and the store exactly as they were. The slice never edits a body.
 describe("receipt-less and misplaced starts: off, request and store unchanged", () => {
   test("HTTP first turn with a raw New header and no receipt: off, nothing written", async () => {
     const store = createStore();
@@ -480,8 +466,6 @@ describe("thinking display (dev 9b78a16f4, #7728)", () => {
   });
 });
 
-// Round 13: the slice's change point is a Responses input index. The adapter maps it to an Anthropic
-// message index by serializing the prefix, and the fixtures check that mapping against the real serializer.
 async function messageIndexOf(input: unknown[], at: number, effort = "low") {
   const prefix = await serialize(input.slice(0, at), effort, { provider: pinnedProvider });
   return prefix.messages.length;
@@ -530,7 +514,6 @@ describe("change point position through the real serializer (round 13)", () => {
   });
 });
 
-// Round 13: projection covers items the serializer drops, and an orphan tool call is never a matched history.
 describe("projection: dropped and orphan items (round 13)", () => {
   test("a configuration_update in the prefix: the serializer drops it, but the key still changes", async () => {
     const cfg = { type: "configuration_update", reasoning: { effort: "high" } };
@@ -555,7 +538,6 @@ describe("projection: dropped and orphan items (round 13)", () => {
   });
 });
 
-// Round 13: the real WebSocket functions, not a copy of their logic.
 import { prepareCodexWsRequest, CODEX_RESPONSES_HTTP_URL } from "../../src/server/responses/codex-ws-request";
 import { shadowCallPreservesSelectedModel } from "../../src/lib/shadow-call";
 

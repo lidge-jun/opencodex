@@ -5,7 +5,7 @@ import { readAgyAccountQuota } from "../../adapters/agy-acp/usage";
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
 import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../quota-types";
-import type { UnifiedAccountQuota } from "../quota-unified/types";
+import { usedPercentFromFraction, type UnifiedAccountQuota } from "../quota-unified/types";
 import { accountReportCurrent, report, TERMINAL_QUOTA_FAILURE } from "./report-cache";
 
 const FAMILY_LABELS: Readonly<Record<string, string>> = { gemini: "Gem", "3p": "Cla" };
@@ -14,7 +14,7 @@ export function agyProviderQuota(quota: UnifiedAccountQuota): ProviderQuota | nu
   if (quota.status !== "ok" || quota.updatedAt === null) return null;
   const customWindows: ProviderQuotaWindow[] = quota.groups.flatMap(group => group.buckets.map(bucket => ({
     label: `${Object.hasOwn(FAMILY_LABELS, group.id) ? FAMILY_LABELS[group.id] : group.name}${bucket.window === "weekly" ? " (Weekly)" : ""}`,
-    percent: (1 - bucket.remainingFraction) * 100,
+    percent: usedPercentFromFraction(bucket.remainingFraction),
     ...(bucket.resetAt === undefined ? {} : { resetAt: bucket.resetAt }),
   })));
   return customWindows.length ? markDisplayOnlyQuota({ customWindows, updatedAt: quota.updatedAt }) : null;

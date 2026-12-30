@@ -18,7 +18,6 @@ export type RuntimeRecoveryResult =
   | { kind: "environment-override" }
   | { kind: "none"; reason: string };
 
-/** Whether the catalog may be written: a repin happened, or the current selection already accepts it. */
 export function runtimeRecoveryResolved(result: RuntimeRecoveryResult): boolean {
   return result.kind === "repinned" || result.kind === "already-compatible";
 }

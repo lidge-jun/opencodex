@@ -135,6 +135,51 @@ describe("Aside profile desired state, ownership and history", () => {
     const list = await listAsideProfileStates(input());
     expect(list.profiles.map(profile => profile.profileId)).toEqual([1, 2]);
     expect(list.unifiedState).toBe("recovering");
+    expect(list.unlistedPending).toBe(true);
+  });
+
+  test("a profile store that cannot be used hides no interrupted change of another one", async () => {
+    expect((await mutateAsideProfiles(input(), { profileId: 2, enabled: true })).ok).toBe(true);
+    reload();
+    const children = join(store.root, "aside-profiles");
+    interruptLatestChange(createIntegrationStateStore(join(children, "2")), "aside", readFileSync(path(2), "utf8"));
+    manifest(1, [1]);
+    expect(await listAsideProfileStates(input())).toMatchObject({ unifiedState: "recovering", unlistedPending: true });
+    symlinkSync(join(root, "gone"), join(children, "1"), process.platform === "win32" ? "junction" : "dir");
+    expect(await listAsideProfileStates(input())).toMatchObject({ unifiedState: "recovering", unlistedPending: true, unavailableEvidence: true });
+  });
+
+  test("ownership records nobody can read are evidence, also of a profile Aside does not list", async () => {
+    manifest(1, [1]);
+    expect((await listAsideProfileStates(input())).unavailableEvidence).toBeUndefined();
+    const child = join(store.root, "aside-profiles", "2");
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, "records.json"), "{ broken");
+    expect(await listAsideProfileStates(input())).toMatchObject({ unifiedState: "unavailable", unavailableEvidence: true });
+  });
+
+  test("an interrupted change in a store its listed profile does not use is not that profile's", async () => {
+    expect((await mutateAsideProfiles(input(), { profileId: 1, enabled: true })).ok).toBe(true);
+    reload();
+    const child = createIntegrationStateStore(join(store.root, "aside-profiles", "1"));
+    interruptLatestChange(child, "aside", readFileSync(path(1), "utf8"));
+    expect((await listAsideProfileStates(input())).unlistedPending).toBeUndefined();
+    config.asideProfileSync = { allProfiles: false, legacyProfileId: 1 };
+    writeFileSync(path(1), original);
+    const list = await listAsideProfileStates(input());
+    expect(list.profiles.find(profile => profile.profileId === 1)?.unifiedState).toBe("off");
+    expect(list).toMatchObject({ unifiedState: "recovering", unlistedPending: true });
+  });
+
+  test("an interrupted change stays visible when its listed profile can only report something else", async () => {
+    expect((await mutateAsideProfiles(input(), { profileId: 1, enabled: true })).ok).toBe(true);
+    reload();
+    interruptLatestChange(createIntegrationStateStore(join(store.root, "aside-profiles", "1")), "aside", readFileSync(path(1), "utf8"));
+    rmSync(path(1));
+    symlinkSync(path(2), path(1));
+    const list = await listAsideProfileStates(input());
+    expect(list.profiles.find(profile => profile.profileId === 1)?.unifiedState).toBe("unavailable");
+    expect(list).toMatchObject({ unifiedState: "recovering", unlistedPending: true });
   });
 
   test("an interrupted first apply in the root store belongs to its profile before anything pinned it", async () => {
@@ -144,6 +189,7 @@ describe("Aside profile desired state, ownership and history", () => {
     expect({ record: store.readRecords().aside, policy: config.asideProfileSync }).toEqual({ record: undefined, policy: undefined });
     const row = async () => (await listAsideProfileStates(input())).profiles.find(profile => profile.profileId === 1);
     expect((await row())?.unifiedState).toBe("recovering");
+    expect((await listAsideProfileStates(input())).unlistedPending).toBeUndefined();
     expect(await recoverAsideProfile(input(), 1)).toMatchObject({ ok: true, changed: true, profileId: 1 });
     expect({ pending: store.listPendingOperations(), owned: store.readRecords().aside?.configPath, saves }).toEqual({ pending: [], owned: path(1), saves: 0 });
     expect((await row())?.unifiedState).toBe("on");
@@ -181,7 +227,6 @@ describe("Aside profile desired state, ownership and history", () => {
     expect(list.profiles.map(row => [row.profileId, row.enabled, row.state]))
       .toEqual([[0, true, "current"], [1, false, "absent"], [2, false, "absent"]]);
     expect(list).toMatchObject({ state: "current", enabledCount: 1, appliedCount: 1, total: 3 });
-    // A selected profile still missing its block keeps the aggregate pending.
     expect((await mutateAsideProfiles(input(), { profileId: 1, enabled: true })).ok).toBe(true);
     reload();
     writeFileSync(path(1), original);

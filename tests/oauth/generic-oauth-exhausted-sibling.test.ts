@@ -1,8 +1,3 @@
-/**
- * #9304: reactive rotation must not move a refused request onto a sibling whose measured
- * allowance is spent. The limit goes back to the client instead, while a sibling whose window
- * has rolled over, or whose spent reading nobody renewed, stays usable.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

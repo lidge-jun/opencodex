@@ -75,7 +75,6 @@ async fn a_failed_write_keeps_the_in_memory_row_instead_of_reloading_without_it(
     let state = HostState::new(HostConfig::default(), home.dir.clone(), "tok".to_owned(), 0);
     state.acquire_home_lock().unwrap();
     assert_eq!(ids(&state), ["old"]);
-    // Keep the writer active so the append reaches the read-only ledger.
     state.record_request(entry("new"));
     state.flush_usage_log_async().await;
     state.release_home_lock();
@@ -94,7 +93,6 @@ fn an_unreadable_history_is_kept_instead_of_replaced_by_an_empty_store() {
     state.acquire_home_lock().unwrap();
     state.release_home_lock();
     assert_eq!(ids(&state), ["old"]);
-    // The file becomes unreadable between two ownership periods.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
     if fs::File::open(&path).is_ok() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
