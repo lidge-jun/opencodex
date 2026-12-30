@@ -98,26 +98,28 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
       return result;
     }
 
+    function objectShape(properties: readonly TsNode[]): Shape {
+      const result = new Map<string, string>();
+      for (const property of properties) {
+        if (ts.isSpreadAssignment(property)) {
+          for (const [key, owner] of shape(property.expression)) result.set(key, owner);
+        } else if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+          const key = property.name;
+          if (key.kind === ts.SyntaxKind.ComputedPropertyName) {
+            const { expression } = key as TsNode & { expression: TsNode };
+            if (ts.isStringLiteralLike(expression)) result.set(expression.text, file);
+          } else if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) {
+            result.set(key.text, file);
+          }
+        }
+      }
+      return result;
+    }
+
     function shape(node: TsNode | undefined): Shape {
       if (!node) return empty;
       if (ts.isIdentifier(node)) return resolve(checker.getSymbolAtLocation(node));
-      if (ts.isObjectLiteralExpression(node)) {
-        const result = new Map<string, string>();
-        for (const property of node.properties) {
-          if (ts.isSpreadAssignment(property)) {
-            for (const [key, owner] of shape(property.expression)) result.set(key, owner);
-          } else if (ts.isPropertyAssignment(property)) {
-            const key = property.name;
-            if (key.kind === ts.SyntaxKind.ComputedPropertyName) {
-              const { expression } = key as TsNode & { expression: TsNode };
-              if (ts.isStringLiteralLike(expression)) result.set(expression.text, file);
-            } else if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) {
-              result.set(key.text, file);
-            }
-          }
-        }
-        return result;
-      }
+      if (ts.isObjectLiteralExpression(node)) return objectShape(node.properties);
       if (node.kind === ts.SyntaxKind.FunctionDeclaration || node.kind === ts.SyntaxKind.FunctionExpression
         || node.kind === ts.SyntaxKind.ArrowFunction) {
         const { body } = node as TsNode & { body?: TsNode };

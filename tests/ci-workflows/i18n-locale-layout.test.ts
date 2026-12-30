@@ -363,7 +363,10 @@ describe("i18n layout check", () => {
     const direct = `${I18N}/direct-copy.ts`;
     const child = `${I18N}/child-copy.ts`;
     writeFixtureFile(root, child, [
-      'export function childCopy(locale: string) { return { "child.key": locale === "ko" ? "이름" : locale + " {name}" }; }',
+      'export function childCopy(locale: string) {',
+      '  const value = locale === "ko" ? "이름" : locale + " {name}";',
+      '  return { "child.key": value, title: locale, subtitle: value };',
+      '}',
     ].join("\n"));
     writeFixtureFile(root, `${I18N}/nested/part-copy.ts`, [
       'import { childCopy } from "../child-copy";',
@@ -378,13 +381,16 @@ describe("i18n layout check", () => {
     writeFixtureFile(root, wrapper, [
       'import { partCopy } from "./nested/part-copy";',
       'import { directCopy } from "./direct-copy";',
-      'export const extraCopy = locale => ({ "table.key": locale, ...directCopy(locale), ...partCopy(locale),',
-      '  "table.override": locale === "ko" ? "이름" : locale + " {name}" });',
+      'export const extraCopy = locale => {',
+      '  const title = locale === "ko" ? "이름" : locale + " {name}", subtitle = locale;',
+      '  return { "table.key": locale, ...directCopy(locale), subtitle, ...partCopy(locale), title,',
+      '    "table.override": title };',
+      '};',
     ].join("\n"));
     const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
     const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
     expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
-      "child.key": child, "table.key": direct, "table.override": wrapper,
+      "child.key": child, "table.key": direct, "table.override": wrapper, title: wrapper, subtitle: child,
     });
   });
 
