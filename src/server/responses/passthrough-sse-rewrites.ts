@@ -37,31 +37,32 @@ import { fetchWithHeaderTimeout, providerFetch } from "./fetch-helpers";
 import type { NativeTerminalReplayHttpEdits } from "./native-terminal-replay";
 import { rewriteNonRetryableFailurePayload } from "./non-replayable-error";
 import { checkOutboundBodySize, describeOutboundBodyRefusal } from "./outbound-body-guard";
-import type { PassthroughDeliveryDeps } from "./passthrough-quota-outcomes";
+import type { PassthroughDeliveryDeps, PassthroughDeliveryExchange } from "./passthrough-quota-outcomes";
 import { createResponsesFieldBackfillBlockRewrite } from "./responses-field-backfill";
 import { createForwardedEvidenceRedaction, createOutboundCredentialMask, createSynthesizedCopyMask, createTerminalErrorRedactionBlockRewrite } from "./terminal-error-redaction";
 import { createSentValueGuard } from "../../lib/outbound-credential-registry";
 
 export function buildPassthroughWebSearchBridgeOptions(args: {
+  request: PassthroughDeliveryExchange["request"];
   deps: PassthroughDeliveryDeps;
   plan: PassthroughWebSearchBridgePlan;
   auth: Parameters<typeof createPassthroughWebSearchBridgeExecutor>[1]["auth"];
   terminalRepairPolicy: PassthroughDeliveryDeps["requestState"]["route"]["staticPolicy"]["model"]["responsesTerminalRepair"];
   dispatchSidecarSend?: AuxiliaryModelSend;
 }) {
-  const { deps, plan, auth, terminalRepairPolicy, dispatchSidecarSend } = args;
+  const { deps, request, plan, auth, terminalRepairPolicy, dispatchSidecarSend } = args;
   const { config, logCtx, options } = deps.requestContext;
   const { parsed, route, translatorBudget } = deps.requestState;
   const { nativeExchange, transportState, sidecarState } = deps;
   const { upstream, connectMs } = nativeExchange;
-  const webSearchBridgeBinding = transportState.requestBindings.get(nativeExchange.request);
+  const { url, method, headers, body } = request;
+  const webSearchBridgeBinding = transportState.requestBindings.get(request);
   return {
     plan,
-    requestBody: nativeExchange.request.body,
+    requestBody: body,
     send: async (continuationBody: string) => {
       const continuation = await fetchWithHeaderTimeout(
-        nativeExchange.request.url,
-        { method: nativeExchange.request.method, headers: nativeExchange.request.headers, body: continuationBody },
+        url, { method, headers, body: continuationBody },
         upstream.signal, connectMs, true,
         providerFetch(route.provider, options.codexWsRuntimeIdentity, {
           beforeDispatch: () => {
@@ -151,6 +152,7 @@ function createRequiredToolItemNormalizer(deps: PassthroughDeliveryDeps) {
 }
 
 export function buildPassthroughSseRewriteChain(args: {
+  request: PassthroughDeliveryExchange["request"];
   deps: PassthroughDeliveryDeps;
   upstreamResponse: Response;
   canonicalBufferedJson: boolean;
@@ -198,7 +200,7 @@ export function buildPassthroughSseRewriteChain(args: {
     && (options.inboundWire === undefined || options.inboundWire === "responses")
     && route.provider.adapter === "openai-responses" && !isNonReplayableResponse(upstreamResponse)
     ? createComboRequiredToolStreamGuard(parsed._rawBody, providerExecutedCallTypes,
-      { replayUnsafe: args.hasWebSearchBridge }, createRequiredToolItemNormalizer(deps), nativeExchange.request)
+      { replayUnsafe: args.hasWebSearchBridge }, createRequiredToolItemNormalizer(deps), args.request)
     : undefined;
 
   const blockRewrites = [

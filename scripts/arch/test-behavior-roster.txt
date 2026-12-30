@@ -3025,6 +3025,7 @@
 1	a commit that empties a provider config.json still enables is refused and writes nothing (#6529)
 1	a commit that empties a provider while config.json is missing is refused (#6529)
 1	a committed Aside change retires the roster, and an ordinary load brings it back
+1	a committed image delta releases its full recovery payload before completion
 1	a compact moved from one pool account to another by a 429 leaves by each account's own route
 1	a compaction summary never starts a history, even with the New signal
 1	a compatible catalog never invokes recovery
@@ -43008,6 +43009,7 @@
 # image turns that overlap
 1	a WebSocket image turn that ends is collected while another turn is still running
 1	a running WebSocket turn holds its images and the outbound body, and no serialized copy between them
+1	a running WebSocket turn releases the serialized image request while streaming
 4	a small %s message to %s that continues an image conversation counts the history it restores
 1	an HTTP image turn that ends is collected while another turn is still running
 # image-capability rejection failover regression
@@ -44076,10 +44078,12 @@
 1	conversation scopes isolate entries with the same call id
 1	empty and oversized entries are ignored
 1	entries expire after the TTL
+1	escaped replay charges unique parts and skips repeated scans on rejected turns
 1	expired entries are swept on the next remember without a peek
 1	older entries are evicted when the entry cap is exceeded
 1	oldest valid entries are evicted when their combined size exceeds 256 KiB
 1	recorded reasoning is readable under the same call id and does not leak across ids
+1	shared aliases retain their byte charge until the last eviction at 4 MiB
 1	unscoped entries are rejected instead of sharing a process-wide namespace
 # issue #950 — tool-call reasoning replay invariant (openai-chat wire)
 1	CONTROL: canonical full-history tool round keeps reasoning_content
@@ -56841,6 +56845,7 @@
 1	raw metadata alone never admits a continuation: New on a non-empty parent with no entry is off
 1	two chats with the same first message get different minted ids, so their prefixes differ
 # reclaim after settled turns
+1	active turns at high water collect before any settlement and share the cooldown
 1	collects once per 32 MiB of settled bodies while other turns are active
 1	ignores sizes that are not a size, survives a failing collection and stops with the watchdog
 1	rests twenty times as long as the last collection took, and at least a second

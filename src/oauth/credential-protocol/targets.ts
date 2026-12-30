@@ -44,6 +44,8 @@ export interface CredentialRow extends CredentialTargetRow {
 }
 
 export interface OlderVersionLocks {
+  /** The caller must own release before checking prior account state, which can throw. */
+  settle(): void;
   /** Store what stops an older version that loses us a lock or starts now. If it rejects, the token must not be sent. */
   prepare(): Promise<void>;
   /** The last check, right before the token leaves. If it throws, the token must not be sent. */

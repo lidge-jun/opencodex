@@ -621,7 +621,8 @@ export async function refreshGrokLegacyOAuthToken(
       ? (err.retryAfterMs <= RETRY_AFTER_MAX_DELAY_MS ? err.retryAfterMs : undefined)
       : jitterDelay(attempt, random);
     if (waitMs === undefined) throw err;
-    await sleepAbortable(waitMs, sleep, deps.signal);
+    // The time limit of the refresh can end this wait. Nothing was sent after the refusal, so the refusal is the outcome.
+    try { await sleepAbortable(waitMs, sleep, deps.signal); } catch { throw err; }
   }
 }
 

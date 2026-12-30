@@ -774,25 +774,27 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("keeps unified-diff context lines on an Update File", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1,3 +1,3 @@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-      "*** End Patch",
-    ].join("\n"));
+    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also"];
+    const patch = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...hunk, "*** End Patch"].join("\n");
+    const unified = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,5 +1,4 @@", ...hunk].join("\n");
+    expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(unified)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(`diff --git a/a.txt b/a.txt\n${unified}`)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(patch.replace("@@", unified.slice(0, unified.indexOf("\n "))))).toBe(patch);
+  });
+
+  test("keeps --- a/ and +++ b/ edits inside counted unified hunks and Update File bodies", () => {
+    const body = [" keep", "--- a/old", "+++ b/new", " also"];
+    const expected = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...body, "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -1,3 +1,3 @@", ...body].join("\n"))).toBe(expected);
+    expect(sanitizeCodexApplyPatch(expected)).toBe(expected);
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "--- a/b.txt", "+++ b/b.txt", "@@ -1 +1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "*** Update File: b.txt", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch(["--- a/a.txt", "+++ b/a.txt", "@@ -1,1 +1,1 @@", "--- a/old", "+++ b/new", "@@ -10,1 +10,1 @@", "-x", "+y"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "--- a/old", "+++ b/new", "@@", "-x", "+y", "*** End Patch"].join("\n"));
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Delete File: gone.txt", "--- a/gone.txt", "+++ /dev/null", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Delete File: gone.txt", "*** End Patch"].join("\n"));
   });
 
   test("does not invent an empty Update File for a mode-only git diff", () => {
@@ -873,6 +875,7 @@ describe("translateStructuredEditCall", () => {
       "-old",
       "+new",
       "--- a/b.txt",
+      "",
       "+++ b/b.txt",
       "@@ -1 +1 @@",
       "-x",
@@ -1065,32 +1068,20 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("prefixes unprefixed Add File body lines with +", () => {
-    expect(sanitizeCodexApplyPatch([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "hello world",
-      "second line",
-      "*** End Patch",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello world",
-      "+second line",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: hello.txt", "---", "title: hello", "---", "*** End Patch"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+---", "+title: hello", "+---", "*** End Patch"].join("\n"));
+  });
+
+  test("keeps Add File lines starting with +++ b/ while stripping bogus git headers", () => {
+    const addPatch = ["*** Begin Patch", "*** Add File: notes.md", "+++ b/tree", "+next", "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(addPatch)).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["*** Begin Patch", "*** Add File: notes.md", "--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next", "*** End Patch"].join("\n"))).toBe(addPatch);
+    expect(sanitizeCodexApplyPatch(["--- /dev/null", "+++ b/notes.md", "@@ -0,0 +1,2 @@", "+++ b/tree", "+next"].join("\n"))).toBe(addPatch);
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {
-    expect(sanitizeCodexApplyPatch([
-      "+++ b/hello.txt",
-      "@@ -0,0 +1 @@",
-      "+hello",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+hello",
-      "*** End Patch",
-    ].join("\n"));
+    expect(sanitizeCodexApplyPatch(["+++ b/hello.txt", "@@ -0,0 +1 @@", "+hello"].join("\n")))
+      .toBe(["*** Begin Patch", "*** Add File: hello.txt", "+hello", "*** End Patch"].join("\n"));
   });
 
   test("joins array old_string/new_string into a replacement", () => {

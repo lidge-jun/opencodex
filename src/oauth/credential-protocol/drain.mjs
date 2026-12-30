@@ -26,12 +26,9 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, toNamespacedPath, win32 } from "node:path";
 
 export const JOURNAL_FILENAME = "credential-drain-journal.json";
-const RECORDS = "credential-wal";
-const LEASES = "credential-lease";
-const RETIRED = "credential-retired.sqlite";
-const RETIRED_FORMAT = 1;
-const LOCK_WAIT_MS = 10_000;
-const POLL_MS = 50;
+const RECORDS = "credential-wal", LEASES = "credential-lease";
+const RETIRED = "credential-retired.sqlite", RETIRED_FORMAT = 1;
+const LOCK_WAIT_MS = 10_000, POLL_MS = 50;
 const AUTH_STORE_LOCK_STALE_MS = 30_000;
 const OAUTH_LOCK_STALE_MS = 120_000;
 const CODEX_LOCK_STALE_MS = 60_000;
@@ -174,7 +171,7 @@ export function restrictToUser(path, run = runSystemProgram) {
 }
 
 /** Replace a file in one step. */
-function writeDurably(path, content) {
+function writeDurably(path, content, check = () => {}) {
   // A link stays a link: the file it names is replaced.
   const target = existsSync(path) ? realpathSync(path) : path;
   const temporary = join(dirname(target), "." + basename(target) + "." + randomUUID() + ".tmp");
@@ -185,7 +182,7 @@ function writeDurably(path, content) {
     writeFileSync(temporary, content, { flag: "r+" });
     flush(temporary, "r+");
     for (let attempt = 1; ; attempt += 1) {
-      try { renameSync(temporary, target); break; }
+      try { check(); renameSync(temporary, target); break; }
       catch (error) {
         // A virus scanner can hold the old file for a moment on Windows.
         if (attempt === 5 || !["EPERM", "EACCES", "EBUSY"].includes(codeOf(error))) throw error;
@@ -209,19 +206,24 @@ function isGone(path) {
   try { return lstatSync(path, { throwIfNoEntry: false }) === undefined; } catch { return false; }
 }
 
-function readObject(path) {
-  let text;
-  try { text = readFileSync(path, "utf8"); }
+function readBytes(path) {
+  try { return readFileSync(path); }
   catch (cause) {
     if (codeOf(cause) === "ENOENT" && isGone(path)) return undefined;
     throw new Refusal("store-unreadable", { cause });
   }
+}
+
+function parseObject(bytes) {
+  if (bytes === undefined) return undefined;
   try {
-    const value = JSON.parse(text.replace(/^\uFEFF/, ""));
+    const value = JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
     if (isObject(value)) return value;
   } catch { /* reported below, without the content */ }
   throw new Refusal("store-unreadable");
 }
+
+const readObject = path => parseObject(readBytes(path));
 
 const pretty = value => JSON.stringify(value, null, 2) + "\n";
 
@@ -273,8 +275,7 @@ function isOwnerGone({ pid }) {
   return filled(command) && !/bun|node|ocx|opencodex/i.test(command);
 }
 
-// A lock file of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay,
-// with a time in the far future, and the file is never replaced.
+// Of releases before OCP1, as in legacy-locks.ts: a lock named after a token can stay with a time far in the future.
 function lockFile(path, staleMs, isFree) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   const ownerId = randomUUID();
@@ -447,11 +448,9 @@ function isGithubCopilotHost(value) {
 
 /** The three stores and config.json, with one row for each login that can be refreshed. */
 function readStores(home, codexHome) {
-  const auth = readObject(join(home, "auth.json"));
-  const codex = readObject(join(home, "codex-accounts.json"));
-  const nativePath = join(codexHome, "auth.json");
-  const native = readObject(nativePath);
-  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, rows: [], unread: [] };
+  const auth = readObject(join(home, "auth.json")), codex = readObject(join(home, "codex-accounts.json"));
+  const nativePath = join(codexHome, "auth.json"), nativeBytes = readBytes(nativePath), native = parseObject(nativeBytes);
+  const stores = { auth, codex, native, config: readObject(join(home, "config.json")), nativePath, nativeBytes, rows: [], unread: [] };
   for (const [provider, set] of Object.entries(auth ?? {})) {
     if (set?.accounts !== undefined && !Array.isArray(set.accounts)) throw new Refusal("store-unreadable");
     let accounts = Array.isArray(set?.accounts) ? set.accounts : [];
@@ -968,12 +967,15 @@ function apply(home, stores, plan, retired, config, files) {
   writeJournal(home, plan.paused);
   if (plan.changed.has("auth")) writeDurably(join(home, "auth.json"), pretty(stores.auth));
   if (plan.changed.has("codex")) writeDurably(join(home, "codex-accounts.json"), pretty(stores.codex));
-  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native));
+  // Codex signs in and out without our locks, so its file is compared right before it is replaced.
+  const unchanged = () => {
+    if (!stores.nativeBytes || !readBytes(stores.nativePath)?.equals(stores.nativeBytes)) throw new Refusal("login-busy");
+  };
+  if (plan.changed.has("native")) writeDurably(stores.nativePath, pretty(stores.native), unchanged);
   if (plan.changed.has("config")) {
     writeDurably(join(home, "config.json"), pretty(stores.config));
-    if (config.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_generation'").get()) {
-      config.exec("UPDATE config_generation SET value = value + 1 WHERE singleton = 1");
-    }
+    const counted = config.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_generation'").get();
+    if (counted) config.exec("UPDATE config_generation SET value = value + 1 WHERE singleton = 1");
   }
   for (const row of plan.intents) writeIntent(home, row);
   for (const row of plan.locked) files.find(file => file.path === refreshLockPath(home, row)).keep(row.grant);
