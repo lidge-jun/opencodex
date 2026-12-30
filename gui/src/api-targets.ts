@@ -32,6 +32,12 @@ export function adminTokenPromptAllowed(): boolean {
   return runtimeRoleFromDocument() === "hub";
 }
 
+/** Remember needs direct HTTPS, loopback, or a plain-HTTP origin the operator listed. */
+export function pageMayRememberDevice(): boolean {
+  return window.location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
+    || rememberOverHttpDeclared();
+}
+
 /**
  * The operator listed this page's plain-HTTP origin in `dashboardRememberHttpOrigins`. A missing
  * tag means it is not listed or the server predates the setting; Remember then stays disabled here.
