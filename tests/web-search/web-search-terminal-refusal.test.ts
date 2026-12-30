@@ -272,8 +272,8 @@ describe("a Browser Use marker in a hosted loop", () => {
   test("the sources of a search belong to the answer, not to the marker", async () => {
     for (const { live, stream } of variants) {
       for (const replies of [[{ text: `${marker}\n\n${answer}` }], [{ text: marker }, { text: answer }]]) {
-        const { messages, sources } = await run([{ search: "price" }, ...replies], { live, stream });
-        expect(messages).toEqual(shown);
+        const { final, messages, sources } = await run([{ search: "price" }, ...replies], { live, stream });
+        expect([final.status, messages]).toEqual(["completed", shown]);
         expect(sources).toEqual([[], ["https://example.invalid/fixture"]]);
       }
     }
@@ -314,9 +314,9 @@ describe("a Browser Use marker in a hosted loop", () => {
     test(`${kind} before or inside the marker leaves the sources to the answer`, async () => {
       for (const { live, stream } of variants) {
         for (const [lead, thinkingAt] of [["\n\n", 2], ["", 9]] as const) {
-          const { messages, sources } = await run([{ search: "price" }, { text: `${lead}${marker}\n\n${answer}`, thinkingAt }], { live, stream, baseUrl });
+          const { final, messages, sources } = await run([{ search: "price" }, { text: `${lead}${marker}\n\n${answer}`, thinkingAt }], { live, stream, baseUrl });
           expect(messages.some(([, text]) => text === progress)).toBe(kind === "a progress update");
-          expect(messages.at(-1)).toEqual(["final_answer", answer]);
+          expect([final.status, messages.at(-1)]).toEqual(["completed", ["final_answer", answer]]);
           expect(sources.at(-1)).toEqual(["https://example.invalid/fixture"]);
           expect(sources.slice(0, -1).flat()).toEqual([]);
         }
