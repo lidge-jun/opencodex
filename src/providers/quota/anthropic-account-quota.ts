@@ -16,10 +16,8 @@ import {
 } from "./account-cache";
 
 /**
- * Resolve renewal first: a flight always belongs to the credential actually dispatched.
- * `config` is the caller's live object. Currency re-reads that one object, never a fresh file
- * load, so memory/disk drift cannot refuse every probe; commit authority stays with the
- * captured writer generation.
+ * Resolve renewal first: a flight always belongs to the credential actually dispatched. `config` is
+ * the caller's live object.
  */
 export async function fetchAnthropicAccountQuota(
   instance: AnthropicInstanceId, accountId: string, force: boolean, config: OcxConfig = loadConfig(),

@@ -1,34 +1,11 @@
 /**
- * Repair saved Devin rows written while `devin-cli` was a local ACP provider.
- *
- * `devin-cli` used to be a local provider whose adapter spawned `devin acp`;
- * it later became an account provider on the shared `devin` adapter, and the
- * registry id itself has since merged into `devin` outright
- * (devlog/_fin/260913_devin_provider_merge).
- *
- * Only the adapter repair still lives here. The `authMode` half — rewriting
- * `"local"` to `"oauth"` on the registry-id row — moved into
- * devin-provider-merge-migration.ts, which normalizes the row as it moves the
- * key: the `devin-cli` registry entry is gone, so the PROVIDER_REGISTRY lookup
- * that gated the rewrite here could never fire again.
- *
- * Custom-named rows fail closed. The retired ACP transport used the installed
- * CLI's identity and ignored both configured and caller credentials, so
- * silently changing one of those rows into a cloud provider could send a
- * credential with different provenance to Cognition. The warning tells the
- * operator to reconfigure it explicitly; retaining the unknown adapter id
- * prevents requests from reaching any upstream in the meantime.
- *
- * A row carrying the retired ACP identity URL is repointed at the api-server
- * in the same pass. That URL was never a destination — it existed only so
- * provider validation would accept an `http(s)` scheme for a child process —
- * so leaving it in place would turn a constructible adapter into a request
- * that cannot resolve a host.
+ * Repair saved Devin rows from the retired `devin-cli` ACP provider. Custom-named rows fail closed
+ * so credentials are never silently redirected; retired ACP identity URLs repoint to api-server.
  */
 import { DEVIN_DEFAULT_API_SERVER } from "../oauth/devin/api-base";
 import type { OcxConfig } from "../types";
 
-export interface DevinCliAuthModeProjection {
+interface DevinCliAuthModeProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];

@@ -157,7 +157,6 @@ describe("authorizeResendForRecovery", () => {
       const decision = authorizeResendForRecovery("pre-header", kind, allowance({ limit: 99 }));
       expect(decision.cause).toBe(causeForRecoveryKind(kind));
       expect(decision.recoveryKind).toBe(kind);
-      // The answer is the table's, asked in the other vocabulary.
       expect(decision.permission).toBe(resendPermission("pre-header", causeForRecoveryKind(kind)));
     }
   });

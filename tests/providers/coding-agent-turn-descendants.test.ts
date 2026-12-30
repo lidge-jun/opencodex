@@ -18,15 +18,18 @@ import { repoPath } from "../helpers/repo-root";
  */
 const RESULT = '{"type":"result","subtype":"success","is_error":false}';
 const answer = "printf '%s\\n' '" + RESULT + "'";
+/** One word of a shell command, whatever the path contains. */
+const quoted = (path: string) => "'" + path.replaceAll("'", "'\\''") + "'";
 /** Absolute, because a CLI may run with a shorter PATH than this process. */
 const setsid = Bun.which("setsid");
-const inOwnSession = setsid ? "'" + setsid.replaceAll("'", "'\\''") + "' " : "";
+const inOwnSession = setsid ? quoted(setsid) + " " : "";
 let dir = "";
 let helperFile = "";
 
 beforeEach(() => {
   clearClaudeCliBinaryCache();
-  dir = mkdtempSync(join(tmpdir(), "ocx-coding-agent-descendants-"));
+  // With an apostrophe, as TMPDIR may have one.
+  dir = mkdtempSync(join(tmpdir(), "ocx-coding-agent's-descendants-"));
   helperFile = join(dir, "helper");
 });
 afterEach(() => {
@@ -56,8 +59,8 @@ function writeCli(helperTrap: string, rest: string, { helperOutput = "/dev/null 
   const helper = helperTrap + 'echo $$ > "$0.tmp"; mv "$0.tmp" "$0"; exec sleep 60';
   writeFileSync(cli, [
     "#!/bin/sh",
-    launcher + "sh -c '" + helper + "' '" + helperFile + "' </dev/null >" + helperOutput + " &",
-    "while [ ! -f '" + helperFile + "' ]; do sleep 0.01; done",
+    launcher + "sh -c " + quoted(helper) + " " + quoted(helperFile) + " </dev/null >" + helperOutput + " &",
+    "while [ ! -f " + quoted(helperFile) + " ]; do sleep 0.01; done",
     "read -r line",
     rest,
   ].join("\n") + "\n", { mode: 0o700 });
@@ -96,7 +99,7 @@ describe.skipIf(process.platform === "win32")("helpers of a coding-agent CLI aft
       { type: "stream_event", event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "end" } } },
     ];
     writeFileSync(join(dir, "frames"), frames.map(frame => JSON.stringify(frame) + "\n").join("") + RESULT + "\n");
-    const events = await turn("", "cat '" + join(dir, "frames") + "'; exit 0", { helperOutput: "&1" });
+    const events = await turn("", "cat " + quoted(join(dir, "frames")) + "; exit 0", { helperOutput: "&1" });
     expect(events.map(event => event.type)).toEqual(["text_delta", "text_delta", "done"]);
     expect(events.flatMap(event => event.type === "text_delta" ? [event.text] : []).join("")).toBe(text + "end");
     expect(await isGone(helperPid())).toBe(true);

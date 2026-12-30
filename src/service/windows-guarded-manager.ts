@@ -51,11 +51,10 @@ export interface WindowsProcessEntry {
   foreignOwner?: boolean | null;
 }
 
-/** Get-ScheduledTask State, collapsed to what the stop decision needs. */
-export type WindowsTaskState = "running" | "not-running" | "unknown";
+type WindowsTaskState = "running" | "not-running" | "unknown";
 
 /** SCM view of the WinSW service registration and its live process. */
-export interface WindowsWinswServiceInfo {
+interface WindowsWinswServiceInfo {
   state: string;
   pid: number | null;
   pathName: string | null;
@@ -67,11 +66,6 @@ export interface WindowsWinswServiceInfo {
  * default implementation exits early off win32, mirroring probeWindowsSchedulerTask.
  */
 export interface WindowsGuardedManagerDeps {
-  /**
-   * The table may carry creation times (windowsProcessSnapshot, #7771): only then can a
-   * surviving wrapper of a not-running task be bound (bound-stray). A table without them
-   * leaves every such wrapper unreadable, which stays unknown.
-   */
   winProcs?: () => WindowsProcessEntry[] | null;
   /** The Task Scheduler service host PID from the SCM, for the binding rule's lineage. */
   winSchedulePid?: () => number | null;
@@ -122,7 +116,7 @@ function runPowerShell(command: string): string {
  * A null return means the enumeration itself could not run — callers fail closed,
  * because an unreadable process table is not evidence that no wrapper survives.
  */
-export function windowsProcessList(): WindowsProcessEntry[] | null {
+function windowsProcessList(): WindowsProcessEntry[] | null {
   if (process.platform !== "win32") return null;
   try {
     // Share owner evidence, but do not add creation-time/terminate authority to this
@@ -141,7 +135,7 @@ export function windowsProcessList(): WindowsProcessEntry[] | null {
  * array that reads as "unknown"), while every `/tn` operation the caller runs is
  * root-folder scoped. `-TaskPath '\'` pins the read to the root registration.
  */
-export function windowsScheduledTaskStateQuery(taskName: string): string {
+function windowsScheduledTaskStateQuery(taskName: string): string {
   return "(Get-ScheduledTask -TaskName " + quotePowerShell(taskName)
     + " -TaskPath '\\' -ErrorAction Stop).State";
 }
@@ -151,7 +145,7 @@ export function windowsScheduledTaskStateQuery(taskName: string): string {
  * values are enum names and therefore locale-independent — parsing schtasks table
  * output was rejected earlier because its values are localized.
  */
-export function windowsScheduledTaskState(taskName = TASK): WindowsTaskState {
+function windowsScheduledTaskState(taskName = TASK): WindowsTaskState {
   if (process.platform !== "win32") return "unknown";
   try {
     const output = runPowerShell(windowsScheduledTaskStateQuery(taskName)).trim();
@@ -164,7 +158,7 @@ export function windowsScheduledTaskState(taskName = TASK): WindowsTaskState {
 }
 
 /** The registered task XML, decoded exactly like every other scheduler reader. */
-export function windowsScheduledTaskXml(taskName = TASK): string {
+function windowsScheduledTaskXml(taskName = TASK): string {
   return querySchtasks(["/query", "/tn", taskName, "/xml"]);
 }
 
@@ -173,7 +167,7 @@ export function windowsScheduledTaskXml(taskName = TASK): string {
  * is genuinely not installed; a null return means the query itself failed — the
  * difference between "no manager" and "unproven manager".
  */
-export function windowsWinswServiceInfo(serviceName = WINSW_SERVICE_ID): WindowsWinswServiceInfo | null {
+function windowsWinswServiceInfo(serviceName = WINSW_SERVICE_ID): WindowsWinswServiceInfo | null {
   if (process.platform !== "win32") return null;
   try {
     const output = runPowerShell(
@@ -198,7 +192,7 @@ export function windowsWinswServiceInfo(serviceName = WINSW_SERVICE_ID): Windows
 }
 
 /** The two OpenCodex task shapes this stop may legitimately end. */
-export function windowsTaskRegistrationIsOurs(
+function windowsTaskRegistrationIsOurs(
   xml: string,
   expectedUserIds: readonly string[] | null,
   launcher?: string,
@@ -271,12 +265,6 @@ export function isDescendantOf(
   return false;
 }
 
-/**
- * Every ancestor of pid whose own command line carries a canonical wrapper path,
- * nearest first. A hit means the wscript/cmd supervision chain between the task
- * action and the proxy is intact for THIS home — not just that some OpenCodex
- * process exists somewhere on the box.
- */
 export function ancestorWrapperPids(
   pid: number,
   processes: readonly WindowsProcessEntry[],
@@ -350,10 +338,6 @@ export function unreadableAncestorWrapperPids(pid: number, processes: readonly W
   return found;
 }
 
-/**
- * Unreadable wrapper candidates that are the former manager process or descend from it. After
- * the approved child exits, such a survivor can still respawn it, so post-stop it is unknown.
- */
 export function unreadableWrappersOfManager(managerPid: number, processes: readonly WindowsProcessEntry[]): number[] {
   const byPid = new Map(processes.map(entry => [entry.pid, entry]));
   return processes.filter(entry => {
@@ -558,7 +542,7 @@ export function inspectWindowsGuardedManager(
     : unknown("a surviving scheduler wrapper could not be tied to an installed manager", "unbound-wrapper");
 }
 
-export interface WindowsGuardedStopDeps {
+interface WindowsGuardedStopDeps {
   scheduler?: () => WindowsSchedulerTaskProbe;
   winsw?: () => WinswStatus;
   winProcs?: () => WindowsProcessEntry[] | null;

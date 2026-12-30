@@ -2,11 +2,6 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { IconTile, StateBadge, Tag, type Tone } from "./primitives";
 
-/*
- * One way to bring OpenCodex back after a restart, as a card (React Bits `integrations-1`
- * marketplace tile): icon plate and state badge on top, the plain name with its product term
- * under it, one sentence of what it does, and the one action it needs at the bottom.
- */
 export function OptionCard({ icon, title, term, tag, badge, children, actions, option }: {
   icon: ReactNode;
   title: ReactNode;

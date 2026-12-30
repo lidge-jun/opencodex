@@ -206,7 +206,6 @@ describe("GET /api/codex-prompt", () => {
   });
 
   test("17. every drift state is reported, and GET writes nothing", async () => {
-    // owned-malformed: marker-adjacent but reshaped.
     const fx = fixture(MARKER + "\ndeveloper_instructions = 'single quoted'\n");
     const before = read(fx.configPath);
     const res = await call("GET", "/api/codex-prompt", fx);
@@ -262,8 +261,6 @@ describe("PUT /api/codex-prompt/toggle", () => {
   });
 
   test("6. every inventory id has one class, and every config-toggle has a key", async () => {
-    // The partition guard: without it the inventory can drift into a state where
-    // a row is neither switchable nor explained.
     const ids = new Set<string>();
     for (const d of LAYER_INVENTORY) {
       expect(ids.has(d.id)).toBe(false);
@@ -461,8 +458,6 @@ describe("POST /api/codex-prompt/repair", () => {
   });
 
   test("20c. a stale salvage is refused before any backup file is created", async () => {
-    // devlog 021 §8.1: salvageProjection writes its backup BEFORE the transaction
-    // validates the revision, so the route pre-checks it.
     const fx = fixture(ownedConfig("Be brief."));
     const res = await call("POST", "/api/codex-prompt/repair", fx, { confirm: true, revision: "sha256:stale" });
     expect(res.status).toBe(409);
@@ -472,13 +467,6 @@ describe("POST /api/codex-prompt/repair", () => {
   });
 
   test("21a. journal-present runs a locked recovery, never a layers write", async () => {
-    // The missing-store/post-image case: the store file is absent while the
-    // config still carries the projected instructions, and a journal from an
-    // earlier toggle write (which touches neither) is committed on disk but was
-    // never deleted. The old GUI repair sent custom=[] through /custom and
-    // projected an empty developer_instructions over the surviving text. The
-    // recovery-only operation replays the journal — committed here — and the
-    // config comes out byte-identical.
     const configBytes = ownedConfig("Be brief.");
     const fx = fixture(configBytes); // deliberately no store file
     const record: JournalRecord = {
@@ -499,8 +487,6 @@ describe("POST /api/codex-prompt/repair", () => {
     expect(get.body.drift).toBe("journal-present");
     const res = await call("POST", "/api/codex-prompt/repair", fx, { confirm: true, revision: get.body.revision });
     expect(res.status).toBe(200);
-    // Recovery committed the journal. Nothing else moved: the projected
-    // instructions survive byte-for-byte and no empty store file materialised.
     expect(existsSync(journalPath)).toBe(false);
     expect(read(fx.configPath)).toBe(configBytes);
     expect(existsSync(fx.storePath)).toBe(false);
@@ -510,9 +496,6 @@ describe("POST /api/codex-prompt/repair", () => {
   });
 
   test("21a2. a journal whose target matches neither image is refused intact", async () => {
-    // Recovery cannot account for the missing store: the journal expected
-    // post-image bytes there. It refuses rather than guess, leaving both the
-    // surviving config text AND the journal (the recovery evidence) on disk.
     const configBytes = ownedConfig("Be brief.");
     const fx = fixture(configBytes);
     // Both journal store images are non-null and differ, so a missing file
@@ -565,8 +548,6 @@ describe("dispatch and safety", () => {
   });
 
   test("20. every mapped write error carries a client-facing status", async () => {
-    // A TypeScript union does not exist at runtime, so exhaustiveness is a
-    // typecheck property of Record<WriteError, number>. This asserts the values.
     const { WRITE_ERROR_STATUS_FOR_TESTS } = await import("../../src/server/management/codex-prompt-routes");
     const statuses = Object.values(WRITE_ERROR_STATUS_FOR_TESTS);
     expect(statuses.length).toBeGreaterThanOrEqual(10);
@@ -694,7 +675,6 @@ describe("020 coverage completions", () => {
   });
 
   test("20d. each write error keeps its exact status, not merely a 4xx", async () => {
-    // A range assertion would still pass if unknown_layer silently became a 409.
     const { WRITE_ERROR_STATUS_FOR_TESTS } = await import("../../src/server/management/codex-prompt-routes");
     expect(WRITE_ERROR_STATUS_FOR_TESTS).toEqual({
       config_unreadable: 409,
@@ -716,8 +696,6 @@ describe("020 coverage completions", () => {
   });
 
   test("malformed JSON is a 400, never an empty object", async () => {
-    // Swallowing a parse error into {} made an invalid adopt return a successful
-    // PREVIEW and an invalid custom return stale_revision.
     const fx = fixture("developer_instructions = \"Answer in Korean.\"\n");
     for (const path of ["/api/codex-prompt/toggle", "/api/codex-prompt/custom"]) {
       const url = new URL("http://127.0.0.1:10100" + path);
@@ -756,7 +734,6 @@ describe("020 coverage completions", () => {
     expect(external.status).toBe(400);
     expect(external.body.code).toBe("invalid_body");
 
-    // The default has no stored body, so neither verb has a target.
     const editDefault = await call("PUT", "/api/codex-prompt/base", fx, {
       id: "default", title: "x", body: "y", revision: rev0,
     });
@@ -781,13 +758,9 @@ describe("020 coverage completions", () => {
     const unknown = await call("PUT", "/api/codex-prompt/base/select", fx, {
       kind: "variant", id: "zzzzzz", revision: rev0,
     });
-    // 400, the status unknown_layer already carries everywhere else in this route: the
-    // caller named something that does not exist, which is a bad request rather than a
-    // conflict with the file's current state.
     expect(unknown.status).toBe(400);
     expect(unknown.body.code).toBe("unknown_layer");
 
-    // Every refusal above left the file byte-identical.
     expect(read(fx.configPath)).toBe(before);
   });
 
@@ -817,7 +790,6 @@ describe("020 coverage completions", () => {
       kind: "default", revision: await revision(fx),
     });
     expect(back.status).toBe(200);
-    // Removed rather than emptied, and the user's own key is untouched.
     expect(read(fx.configPath)!).not.toContain("model_instructions_file");
     expect(read(fx.configPath)!).toContain("model = \"x\"");
   });
@@ -869,7 +841,6 @@ describe("020 coverage completions", () => {
       expect(res.status).toBe(403);
       expect(res.body.code).toBe("dashboard_session_required");
     }
-    // The refusal is not merely a status: nothing was written on the way to it.
     expect(read(fx.configPath)).toBe(before);
   });
 
@@ -910,7 +881,6 @@ describe("020 coverage completions", () => {
     const res = await call("POST", "/api/codex-prompt/adopt", fx, {
       confirm: true, revision: await revision(fx),
     });
-    // Each body is under the 64 KiB per-layer cap; together they exceed 128 KiB.
     expect(res.status).toBe(400);
     expect(res.body.code).toBe("composed_too_large");
   });
@@ -1441,11 +1411,6 @@ describe("020 coverage completions", () => {
     expect(promptTextProbeSpawnAttemptsForTests()).toBe(2);
   });
 
-  /**
-   * Root detection has to honour a configured marker under any valid spelling. With a
-   * quoted key a hand-rolled reader fell back to `.git`, found no root, and searched
-   * the home alone — so an ancestor document it should have covered went unhashed.
-   */
   test("38. a quoted project_root_markers key still selects the configured root", async () => {
     const root = mkdtempSync(join(tmpdir(), "ocx-prompt-marker-"));
     roots.push(root);
@@ -1493,7 +1458,6 @@ describe("020 coverage completions", () => {
   test("39. a config this parser rejects still contributes its project documents", async () => {
     const fx = fixture([
       "project_doc_fallback_filenames = [\"TEAM.md\"]",
-      // Valid i64, outside Number.MAX_SAFE_INTEGER.
       "model_context_window = 9223372036854775807",
       "",
     ].join("\n"));
@@ -1530,12 +1494,6 @@ describe("020 coverage completions", () => {
     expect(promptTextProbeSpawnAttemptsForTests()).toBe(2);
   });
 
-  /**
-   * A skill's SKILL.md frontmatter is rendered into the skills section, so editing a
-   * description changes what the probe returns. This was documented as unobservable
-   * until a review round changed one live and watched the output move while the
-   * fingerprint stood still.
-   */
   test("40. editing a SKILL.md manifest invalidates an in-flight text probe", async () => {
     const fx = fixture("model = \"x\"\n");
     const manifest = join(fx.decoyHome, "skills", "probe-skill", "SKILL.md");
@@ -1569,9 +1527,6 @@ describe("020 coverage completions", () => {
   });
 
   test("24. every ownership state is named, not collapsed into a boolean", async () => {
-    // developerInstructionsOwned:false covers an ABSENT key and an EXTERNAL one, and
-    // a GUI that cannot tell them apart hides its own create affordance from every
-    // first-run user. The four states must each serialize distinctly.
     const absent = fixture("");
     expect((await call("GET", "/api/codex-prompt", absent)).body.developerInstructionsState).toBe("absent");
 
@@ -1586,7 +1541,6 @@ describe("020 coverage completions", () => {
     ]));
     const ownedRes = await call("GET", "/api/codex-prompt", owned);
     expect(ownedRes.body.developerInstructionsState).toBe("owned");
-    // The boolean still agrees with the state it was too coarse to express.
     expect(ownedRes.body.developerInstructionsOwned).toBe(true);
 
     // A mutation echoes the state too, so the GUI never has to re-GET to learn it.
@@ -1634,7 +1588,6 @@ describe("020 coverage completions", () => {
     expect(res.body.ok).toBe(true);
     expect(res.body.base.representation).toBe("template");
     expect(res.body.layers["base-instructions"].reason).toBe("not-exposed");
-    // Mirrors UNMAPPED_LAYER_IDS in prompt-text-probe.ts.
     for (const id of [
       "model-switch", "context-window-guidance", "environments-instructions",
       "tools", "multi-agent-mode", "personality", "realtime",
@@ -1642,7 +1595,6 @@ describe("020 coverage completions", () => {
     ]) {
       expect(res.body.layers[id]?.reason).toBe("unmapped");
     }
-    // The collaboration tag is known, but this fixture does not render it.
     expect(res.body.layers.collaboration.reason).toBe("not-rendered");
     expectDecoyUntouched(fx);
   });

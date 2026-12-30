@@ -14,17 +14,6 @@ import { createTempHome, type TempHome } from "../helpers/temp-home";
 import { createTestCaseLifecycle } from "../helpers/test-sandbox-cleanup";
 import { SERVER_BUDGET_MS } from "../helpers/test-budget";
 
-/**
- * The export roster (`loadExportModels`) is the ONE loader behind `/api/client-config`, the
- * Integrations picker and the CLI model list. It reaches providers through `gatherRoutedModels`
- * rather than `fetchAllModels`, so when it is the FIRST consumer of a discovery the effective
- * `newModelPolicy` must still apply before the arrival can be published to a client (#6260).
- *
- * These cases drive the real loader against a fake local upstream and check the observable
- * contract: a policy-disabled arrival is absent from the export and persisted, the baseline is
- * absorbed, a manual re-enable survives the next export, a preview never gathers or writes, and a
- * failed persistence publishes nothing.
- */
 const provider = "export-fixture";
 const existing = ["model-a", "model-b"];
 const arrival = "model-c";
@@ -70,7 +59,6 @@ function startUpstream(beforeRespond?: () => void): void {
   lifecycle.ownStop(() => upstream.stop(true));
 }
 
-/** Persist a baseline whose known roster is already A/B, so C is a genuine new arrival. */
 function seedConfig(policy: { global: "on" | "off"; local?: "on" | "off" }): void {
   const config: OcxConfig = {
     port: 0, hostname: "127.0.0.1", defaultProvider: provider,
@@ -86,7 +74,6 @@ function seedConfig(policy: { global: "on" | "off"; local?: "on" | "off" }): voi
   saveConfig(config);
 }
 
-/** The export roster as a client sees it, restricted to this fixture's provider. */
 async function exportIds(): Promise<string[]> {
   const models = await loadExportModels(loadConfig());
   return models.filter(model => model.provider === provider).map(model => model.namespaced).sort();
@@ -101,14 +88,12 @@ const cases: Array<{ name: string; global: "on" | "off"; local?: "on" | "off"; v
 test.each(cases)("export as first consumer: $name", policy => lifecycle.run(async () => {
   startUpstream();
   seedConfig(policy);
-  // The seeded baseline already resolves to A/B on both sides, so nothing arrives yet.
   expect(await exportIds()).toEqual([`${provider}/model-a`, `${provider}/model-b`]);
 
   ids = [...existing, arrival];
   clearModelCache(provider);
   const before = discoveries.length;
   const after = await exportIds();
-  // Fresh roster read, not a stale cache: the arrival came from a new upstream fetch.
   expect(discoveries.length).toBeGreaterThan(before);
   expect(discoveries.at(-1)).toEqual([...existing, arrival]);
   expect(after).toContain(`${provider}/model-a`);
@@ -139,7 +124,6 @@ test("a manual re-enable survives the next export because the first export absor
     expect(await exportIds()).not.toContain(`${provider}/model-c`);
     expect(loadConfig().disabledModels ?? []).toContain(`${provider}/model-c`);
 
-    // Drop the auto-added disable — the operator re-enabling the arrival in the Models tab.
     const reenabled = loadConfig();
     reenabled.disabledModels = (reenabled.disabledModels ?? []).filter(slug => slug !== `${provider}/model-c`);
     saveConfig(reenabled);
@@ -154,8 +138,6 @@ test("a manual re-enable survives the next export because the first export absor
 
 test("a mid-gather configuration change falls back to the pre-gather projection",
   () => lifecycle.run(async () => {
-    // Land the operator's manual disable while the discovery request is open: after the export
-    // captured its admission, before the gather resolves. The decision is then stale.
     let mutated = false;
     startUpstream(() => {
       if (mutated) return;
@@ -207,7 +189,6 @@ test("previewExportModels serves the retained roster without gathering or writin
     expect(readFileSync(home.path("config.json"), "utf8")).toBe(configBefore);
     expect(preview!.filter(model => model.provider === provider).map(model => model.namespaced).sort())
       .toEqual(first);
-    // A repeated preview is stable: still no gather, still no write.
     expect(previewExportModels(loadConfig())).toEqual(preview);
     expect(discoveries.length).toBe(before);
     expect(readFileSync(home.path("config.json"), "utf8")).toBe(configBefore);

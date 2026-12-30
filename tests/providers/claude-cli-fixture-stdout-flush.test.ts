@@ -360,19 +360,12 @@ test("a small payload settles with no reader, which is the buffering and size co
     // decides it.
     expect(returned.accepted).toBe(true);
     expect(turn.settled).toBe(true);
-    // The state in the mark is the write's own callback result, not a field this test invented.
     expect(settled.replayError).toBeNull();
   } finally {
     await reap(probe);
   }
 }, 60_000);
 
-/**
- * Two independently observed things in one child: the frames the production reader receives, and
- * the mark the child writes from inside the replay write's completion callback. Nothing orders the
- * assertion on the mark against the reader, because the reader is the one draining the buffer that
- * keeps the write alive.
- */
 test("releasing the reader delivers the whole replay frame and the callback orders the exit", async () => {
   const content = replayContent(REPLAY_CHARS);
   const expectedText = JSON.stringify(content);
@@ -399,7 +392,6 @@ test("releasing the reader delivers the whole replay frame and the callback orde
     expect(readError).toBeUndefined();
     expect(exitCode).toBe(0);
     expect(frames.map(frame => frame.type)).toEqual(["system", "stream_event", "result"]);
-    // Exact equality: a truncated frame either fails to parse or carries a prefix.
     expect(replayText(frames)).toBe(expectedText);
   } finally {
     await reap(probe);
@@ -536,15 +528,6 @@ test.skipIf(!PARENT_STDIN_WRITE_HELD)("a child that never reads stdin fails the 
   }
 }, 60_000);
 
-/**
- * The early exit the writer cannot prevent: this child never reads stdin and leaves immediately, so
- * the request written in the spawn tick has no reader and the pipe closes under it. The failure is
- * asserted here, as a code, rather than left to surface wherever it happens to be noticed — an
- * unhandled stdin `error` fails whichever test is running when it fires, which can be a later one.
- *
- * The exit status is checked alongside the pipe error so the two claims stay separate: the child
- * really reached its exit point (9), and the outstanding write really failed as a closed pipe.
- */
 test("an early child exit fails the request write with EPIPE in the case that wrote it", async () => {
   const probe = spawnProbe("exit-before-read", replayContent(REPLAY_CHARS));
   try {

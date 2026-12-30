@@ -383,7 +383,6 @@ for (const kind of ["pool", "main-pool"] as const) {
       expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event === "replacement" || event === "new cooldown");
       expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
       if (event === "refresh" || event === "default cooldown") {
-        // The recovered refusal must not keep the account looking quota-refused to affinity checks.
         expect(getCodexUpstreamHealth(id)?.lastFailureStatus).toBeUndefined();
         expect(hasUnrecoveredCodexQuotaRefusal(id)).toBe(false);
       }

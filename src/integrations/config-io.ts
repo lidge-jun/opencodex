@@ -211,10 +211,13 @@ export function parseConfig(
   }
 }
 
+/** The code of a file that holds bytes no UTF-8 text has. */
+export const NOT_UTF8 = "NOT_UTF8";
+
 export type ReadResult =
   | { kind: "text"; text: string }
   | { kind: "missing" }
-  | { kind: "failed"; code?: string };
+  | { kind: "failed"; code?: string; path?: string };
 
 export type StatKind = "file" | "dir" | "other" | "missing" | "failed";
 
@@ -289,9 +292,15 @@ export interface SettledPartialWrite {
   document: unknown;
 }
 
-export type TargetState =
+type TargetState =
   | { ok: true; before: string | null }
-  | { ok: false; why: "not-regular-file" | "read-failed" };
+  | { ok: false; why: "not-regular-file" | "read-failed"; notUtf8?: string };
+
+/** Why a target that could not be loaded is left alone, for the person who asked for the change. */
+export function targetFailureMessage(configPath: string, target: Extract<TargetState, { ok: false }>): string {
+  if (target.notUtf8) return `${target.notUtf8} is not UTF-8 text, and changing it would damage the characters in it; save it as UTF-8 first`;
+  return target.why === "read-failed" ? `${configPath} exists but could not be read` : `${configPath} is not a regular file`;
+}
 
 /**
  * Read the target and classify the three failure shapes correctly.
@@ -319,7 +328,7 @@ export function loadTarget(io: IntegrationIO, configPath: string): TargetState {
   if (kind !== "file") return { ok: false, why: "not-regular-file" };
   const read = io.readText(configPath);
   if (read.kind === "text") return { ok: true, before: read.text };
-  if (read.kind === "failed") return { ok: false, why: "read-failed" };
+  if (read.kind === "failed") return { ok: false, why: "read-failed", ...(read.code === NOT_UTF8 ? { notUtf8: read.path ?? configPath } : {}) };
   // Raced deletion between the stat and the read.
   return { ok: true, before: null };
 }
@@ -332,7 +341,11 @@ export function loadTarget(io: IntegrationIO, configPath: string): TargetState {
 export function fileIO(): Omit<IntegrationIO, "appendJournal" | "putRecord" | "dropRecord"> {
   const readText = (path: string): ReadResult => {
     try {
-      return { kind: "text", text: readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES).toString("utf8") };
+      const bytes = readBoundedRegularFileSync(path, MAX_INTEGRATION_CONFIG_FILE_BYTES);
+      const text = bytes.toString("utf8");
+      // In another encoding, the characters we cannot decode would be lost from the parts of the file we leave alone.
+      if (!Buffer.from(text, "utf8").equals(bytes)) return { kind: "failed", code: NOT_UTF8, path };
+      return { kind: "text", text };
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       return code === "ENOENT" ? { kind: "missing" } : { kind: "failed", ...(code ? { code } : {}) };

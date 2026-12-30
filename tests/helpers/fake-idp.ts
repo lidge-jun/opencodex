@@ -18,9 +18,13 @@ export interface FakeIdpRequest {
   method: string;
   body: string;
   authorization: string;
+  /** Every request header, names in lower case. */
+  headers: Record<string, string>;
 }
 
 export interface FakeIdp {
+  /** For another process, which has to redirect its own requests. */
+  port: number;
   requests: FakeIdpRequest[];
   /** Requests that reached one destination. */
   sentTo(url: string): FakeIdpRequest[];
@@ -52,7 +56,8 @@ export async function startFakeIdp(
       const body = buffered.slice(split + 4);
       if (Buffer.byteLength(body) < Number(header("content-length") || "0")) return;
       handled = true;
-      const request = { url: header("x-fake-idp-url"), method: head.split(" ")[0]!, body, authorization: header("authorization") };
+      const request = { url: header("x-fake-idp-url"), method: head.split(" ")[0]!, body, authorization: header("authorization"),
+        headers: Object.fromEntries(head.split("\r\n").slice(1).map(line => [line.slice(0, line.indexOf(":")).toLowerCase(), line.slice(line.indexOf(":") + 1).trim()])) };
       requests.push(request);
       void Promise.resolve(answer(request)).then(reply => {
         if (reply === "stall") return;
@@ -78,6 +83,7 @@ export async function startFakeIdp(
     return realFetch(`http://127.0.0.1:${port}${url.pathname}`, { ...init, headers });
   }) as typeof fetch;
   return {
+    port,
     requests,
     sentTo: url => requests.filter(request => request.url === url),
     async close() {

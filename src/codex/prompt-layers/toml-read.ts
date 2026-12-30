@@ -1,28 +1,6 @@
 import { OCX_SECTION_MARKER } from "../injected-marker";
 import { decodeBasicString, lexicalLineStarts, matchKeyHead } from "./encoding";
 
-/**
- * Decoded string entries of a root-scope TOML array.
- *
- * Parsed, not pattern-matched. Three successive review rounds each found another
- * valid spelling a hand-rolled reader missed — multi-line arrays, a comment after the
- * opening bracket, a quoted key — and every miss was a rendered document whose edits
- * moved no admission key. The pattern was the defect: TOML is not a line format, so
- * no regex over lines can enumerate what a parser accepts.
- *
- * The module header's warning about JS TOML parsers does apply here, and a review
- * round proved it against an earlier version of this comment that claimed otherwise.
- * Bun rejects an entire document containing an integer outside JavaScript's safe
- * range, such as `model_context_window = 9223372036854775807`, which Rust accepts as
- * an ordinary `i64`. A whole-document parse turned that into BOTH arrays disappearing
- * — a worse failure than any single missed spelling, and one the old regex did not
- * have.
- *
- * So the parse is the preferred reader, not the only one. When it fails, the scan
- * below runs, and it is deliberately loose: it accepts any spelling it recognises and
- * over-reports rather than under-reports, because an extra hashed filename costs one
- * redundant probe while a missing one costs stale text.
- */
 export function rootArrayEntries(configBytes: string | null, key: string): string[] {
   const value = rootValue(configBytes, key);
   if (value === PARSE_FAILED) return scanRootArrayEntries(configBytes, key);
@@ -50,14 +28,7 @@ export function rootValue(configBytes: string | null, key: string): unknown {
   return (parsed as Record<string, unknown>)[key];
 }
 
-/**
- * Fallback reader for a config this parser will not accept but Codex will.
- *
- * Not a second attempt at being a TOML parser — that approach failed three review
- * rounds. It is a deliberately over-eager scan: it takes the first bracketed group for
- * the key under either spelling, spans lines, strips comments, and keeps anything that
- * decodes. Over-reporting is the safe direction here.
- */
+/** Fallback reader for a config this parser will not accept but Codex will. */
 function scanRootArrayEntries(configBytes: string | null, key: string): string[] {
   const lines = rootLines(configBytes ?? "");
   const opener = new RegExp(`^\\s*"?${key}"?\\s*=\\s*\\[(.*)$`);
@@ -102,12 +73,6 @@ function scanHasRootKey(configBytes: string | null, key: string): boolean {
   const probe = new RegExp(`^\\s*"?${key}"?\\s*=`);
   return rootLines(configBytes ?? "").some(line => probe.test(line));
 }
-
-// ---------------------------------------------------------------------------
-// Scoped TOML scanning. Line-based like `features.ts:80-93`: booleans need no
-// escaping, and line editing preserves the user's comments and formatting
-// exactly where a re-serialize would not.
-// ---------------------------------------------------------------------------
 
 export const TABLE_HEADER = /^\s*\[/;
 
@@ -188,17 +153,7 @@ export function boolInLines(lines: string[], key: string): boolean | null {
   return null;
 }
 
-// ---------------------------------------------------------------------------
 // Ownership of the generated projection.
-//
-// Canonical physical form, always exactly two lines at the top of the document:
-//
-//     # Auto-injected by opencodex
-//     developer_instructions = "<single-line basic string>"
-//
-// Replacement is "find the marker, replace the next line" — never a span search.
-// Adjacency mirrors `injected-marker.ts:53-60`, tightened by a shape check.
-// ---------------------------------------------------------------------------
 
 export const DEV_INSTRUCTIONS_KEY = "developer_instructions";
 const CANONICAL_LINE = /^developer_instructions = "(?:[^"\\]|\\.)*"$/;
@@ -207,9 +162,7 @@ export const ANY_DEV_INSTRUCTIONS = /^\s*(?:developer_instructions|"developer_in
 export type Ownership =
   /** no such key anywhere in the root scope */
   | { state: "absent" }
-  /** marker-adjacent and canonically shaped: ours to rewrite */
   | { state: "owned"; line: number; literal: string }
-  /** marker-adjacent but reshaped: refuse, offer repair */
   | { state: "owned-malformed"; line: number; raw: string }
   /** no marker: externally authored, refuse and offer adoption */
   | { state: "external"; line: number; raw: string };

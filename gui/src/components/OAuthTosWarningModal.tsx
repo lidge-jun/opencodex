@@ -1,7 +1,3 @@
-/**
- * Modal shown before starting OAuth for providers whose subscription tokens
- * are restricted (or risky) when used outside the official client.
- */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useT } from "../i18n/shared";
 import { IconAlert } from "../icons";

@@ -3,7 +3,7 @@ import { CLI_COMMANDS, findCommand, type CliCommandEntry } from "./registry";
 import { EXPORT_CLIENT_IDS } from "../clients/client-ids";
 import { CLIENT_HELP, canonicalClientVerb, describeOlderSpelling } from "./client-help";
 
-export type HelpResolution =
+type HelpResolution =
   | { kind: "entry"; entry: CliCommandEntry; canonicalName: string; capability?: Capability; children: readonly Capability[] }
   | { kind: "capability"; path: string[]; capability: Capability; children: readonly Capability[] }
   | { kind: "prefix"; path: string[]; children: readonly Capability[] }
@@ -44,7 +44,7 @@ function canonicalHelpPath(requested: readonly string[], entry: CliCommandEntry)
   return path;
 }
 
-export interface HelpRecoveryCandidate {
+interface HelpRecoveryCandidate {
   names: string[];
   path: string[];
 }

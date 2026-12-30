@@ -1,13 +1,13 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import ReasoningRetentionPanel from "../src/components/ReasoningRetentionPanel";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -17,32 +17,26 @@ let failSave: boolean;
 let writes: unknown[];
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  win.localStorage.setItem("ocx-lang", "en");
-  setting = null; failLoad = false; failSave = false; writes = [];
-  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (_input: unknown, init?: RequestInit) => {
-    if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body));
-      writes.push(body);
-      if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
-      setting = body.reasoningRetention;
-    } else if (failLoad) return Response.json({ error: "unavailable" }, { status: 503 });
-    return Response.json({ reasoningRetention: setting });
-  } });
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch"] });
+  win = dom.window;
+  setting = null;
+  failLoad = false;
+  failSave = false;
+  writes = [];
+  dom.setFetch((async (_input: unknown, init?: RequestInit) => {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body));
+        writes.push(body);
+        if (failSave) return Response.json({ error: "fixture failure" }, { status: 500 });
+        setting = body.reasoningRetention;
+      } else if (failLoad) return Response.json({ error: "unavailable" }, { status: 503 });
+      return Response.json({ reasoningRetention: setting });
+    }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined; win.close();
-  for (const key of globals) {
-    if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
+  await dom.teardown(root);
+  root = undefined;
 });
 
 async function flush() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); }); }

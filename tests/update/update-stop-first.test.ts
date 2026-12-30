@@ -10,7 +10,8 @@ import { isProcessAlive, killProxy } from "../../src/lib/process-control";
 import { createIsolatedTestEnvironment } from "../../scripts/test";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
-import { linkUpdateSource } from "../helpers/update-runtime-tree";
+import { npmStubCases, npmStubInstallCase } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime, linkUpdateSource } from "../helpers/update-runtime-tree";
 
 const repoRoot = resolveRepoRoot();
 
@@ -257,6 +258,8 @@ function instrumentRecoveryLauncher(source: string, directory: string, serviceHo
   replaceOnce('child.on("error", err => {', `child.on("error", err => {
   fixtureStatus("runtime-spawn-error", recoveryErrorFields(err));`);
   replaceOnce('forwarding.attach(child);', 'forwarding.attach(child);\nchild.on("spawn", () => fixtureStatus("runtime-spawned", { pid: child.pid }));');
+  // The download succeeds beside the proxy. What fails is the first move after the stop.
+  if (serviceHome) replaceOnce("deps: adapter.deps,", 'deps: { rename() { throw Object.assign(new Error("fixture: the package folder is locked"), { code: "EXDEV" }); } },');
   // Host service-manager availability must not choose this fixture's recovery policy.
   if (serviceHome) replaceOnce('() => readNodeUpdateHome(authorityLauncher)', `() => ({ kind: ${JSON.stringify(serviceHome)} })`);
   return source;
@@ -585,7 +588,8 @@ describe("update stops the running proxy before replacing files", () => {
     expect(launcherGate).toBeLessThan(launcherTrayStop);
     expect(launcherGate).toBeLessThan(launcherProxyStop);
     // #6288: the stage installs into the very cache root the gate checked.
-    expect(launcherSource.indexOf("cachePath: npmCachePath,")).toBeGreaterThan(launcherSource.indexOf("transactionalNpmUpdate({"));
+    const preparation = launcherSource.slice(launcherSource.indexOf("await prepareNpmUpdate({"), launcherSource.indexOf("preparedNpm = preparation.prepared"));
+    expect(preparation).toContain("cachePath: npmCachePath,");
   });
 
   test("npm launcher update path stops via its own launcher path before npm install", () => {
@@ -593,7 +597,12 @@ describe("update stops the running proxy before replacing files", () => {
     const stopAt = launcherSource.indexOf('guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs');
     // #1942: the destructive step is now the transactional staged update, not a direct
     // global npm install. The stop must still precede it.
-    const installAt = launcherSource.indexOf("transactionalNpmUpdate({");
+    const installAt = launcherSource.indexOf("transactionalNpmUpdateAsync({");
+    // U-09a: the download and its checks come first, so that a failure there never stops the proxy.
+    const prepareAt = launcherSource.indexOf("await prepareNpmUpdate({");
+    expect(prepareAt).toBeGreaterThan(-1);
+    expect(prepareAt).toBeLessThan(stopAt);
+    expect(launcherSource.slice(prepareAt, launcherSource.indexOf("preparedNpm = preparation.prepared"))).not.toContain('"stop"');
     expect(stopAt).toBeGreaterThan(-1);
     expect(installAt).toBeGreaterThan(-1);
     expect(stopAt).toBeLessThan(installAt);
@@ -687,17 +696,22 @@ describe("update stops the running proxy before replacing files", () => {
         }));
         writeFileSync(join(opencodexHome, "config.json"), JSON.stringify({ port }));
         writeFileSync(join(opencodexHome, "runtime-port.json"), JSON.stringify({ port, pid: 999_999_999 }));
+        const published = join(root, "published");
+        mkdirSync(published);
+        copyUpdateRuntime(published);
+        copyRuntimeDependencies(published);
+        writeFileSync(join(published, "package.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")), version: "2.0.0" }));
         writeFileSync(fakeNpm, `#!/bin/sh
 case "$1" in
-  view)
-    if [ "$3" = "dist.integrity" ]; then printf 'sha512-testfixturevalue000000000\\n'; else printf '2.0.0\\n'; fi
-    ;;
+${npmStubCases("2.0.0")}
   config) printf '%s\\n' "$OCX_FAKE_NPM_CACHE" ;;
-  install) exit 1 ;;
+${npmStubInstallCase(published)}
   *) exit 1 ;;
 esac
 `);
         chmodSync(fakeNpm, 0o755);
+        // The staged version asks for itself. Without this it would see a service of the machine that runs the test.
+        writeFileSync(join(fakeBin, "systemctl"), '#!/bin/sh\nprintf "LoadState=not-found\\nActiveState=inactive\\nFragmentPath=\\nNeedDaemonReload=no\\n"\n', { mode: 0o755 });
 
         // Resolve wrapper-managed Node to its actual executable: wrappers can prepend
         // their own npm directory to PATH and bypass the fixture's failing npm.
@@ -711,7 +725,10 @@ esac
         });
         const refusal = refused.stdout.toString() + refused.stderr.toString();
         expect(refused.exitCode, refusal).toBe(1);
-        expect(refusal).toContain("service registration ownership could not be verified");
+        // Nothing was stopped for an unknown service, so there is nothing to bring back either.
+        expect(refusal).toContain("update failed (swap-backup)");
+        expect(refusal).toContain("The previous version is still installed.");
+        expect(refusal).not.toContain("restarting the previous version");
         expect(refusal).not.toContain("Stopping the running proxy before updating");
         expect(refusal).not.toContain(`Attempting to restart the proxy on port ${port}.`);
         writeFileSync(launcher, instrumentRecoveryLauncher(launcherSource, diagnostics, "absent"));
@@ -821,7 +838,7 @@ esac
     expect(launcherSource).toContain('name.startsWith("codex-history-backup-") && name.endsWith(".json")');
     expect(launcherSource).toContain("if (historyOnlyStop || historyRestoreIncomplete())");
     const warnAt = launcherSource.indexOf("Codex resume-history metadata restore is incomplete");
-    const installAt = launcherSource.indexOf("transactionalNpmUpdate({");
+    const installAt = launcherSource.indexOf("transactionalNpmUpdateAsync({");
     expect(warnAt).toBeGreaterThan(-1);
     expect(installAt).toBeGreaterThan(-1);
     expect(warnAt).toBeLessThan(installAt);
@@ -845,7 +862,7 @@ esac
   });
 
   test("the Node updater holds one authority from stop permission through replacement", () => {
-    const leaseAt = launcherSource.indexOf("let updateLease = acquireOwnershipMutationLease(");
+    const leaseAt = launcherSource.indexOf("reacquireUpdateLease();", launcherSource.indexOf("const stopForReplacement = async"));
     const lockedPlanAt = launcherSource.indexOf("const lockedPlan = planUpdateRuntimeHandling(", leaseAt);
     const stopAt = launcherSource.indexOf('[launcher, "stop"]', lockedPlanAt);
     const replacementAt = launcherSource.indexOf("const replacementOwnership = readOwnership()", stopAt);
@@ -861,11 +878,13 @@ esac
     expect(launcherSource.slice(stopEnvAt, replacementAt)).toContain("env: stopEnv");
     expect(launcherSource.slice(lockedPlanAt, stopAt)).toContain("!runtimePlan.mayStopRuntime");
     const packageReplacement = launcherSource.slice(stopAt, launcherSource.indexOf("const postInstallPlan", stopAt));
-    expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(5); // Windows npm, both POSIX npm paths, both pnpm paths.
+    expect(packageReplacement.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(2); // Both pnpm paths. npm does not run after the stop.
+    const npmInstaller = launcherSource.slice(launcherSource.indexOf("const installWithNpm = "), launcherSource.indexOf("const unconfirmedInstaller"));
+    expect(npmInstaller.match(/unprivilegedOwnershipMutationEnvironment/g)).toHaveLength(2); // Windows and POSIX.
   });
 
   test("replacement refusal reaches owner-aware recovery before releasing authority", () => {
-    const refusalAt = launcherSource.indexOf("replacementOwnership.subjectToken !== initialOwnership.subjectToken");
+    const refusalAt = launcherSource.indexOf("replacementOwnership.subjectToken !== admittedToken");
     const recoverAt = launcherSource.indexOf('recoverStoppedRuntimeAfterFailure("replacement was refused")', refusalAt);
     const releaseAt = launcherSource.indexOf("releaseUpdateLease()", recoverAt);
     expect(refusalAt).toBeGreaterThan(-1);

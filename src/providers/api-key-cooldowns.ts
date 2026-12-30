@@ -1,14 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ApiKeyCooldownHold, ApiKeyCooldownPersistence } from "./api-key-cooldown-store";
 
-/**
- * Cooldown state shared by selection validation and key failover.
- *
- * The map is the authority for every check. A running server attaches a persistence sink
- * (`api-key-cooldown-store.ts`) so a confirmed hold survives a restart until it expires; without
- * one (unit tests, detached tools) the state stays in memory. Expiry checks and sweeps only drop
- * local rows: an expired local copy must never erase a row another process sharing the home extended.
- */
+/** Cooldown state shared by selection validation and key failover. */
 type KeyCooldown = { cooldownUntil: number; generation?: string; quotaSpentUntil?: number };
 const keyCooldowns = new Map<string, KeyCooldown>();
 let persistence: ApiKeyCooldownPersistence | undefined;
@@ -18,10 +11,8 @@ function cooldownKey(providerName: string, keyId: string): string {
 }
 
 /**
- * The persisted generation of one pool entry: a truncated hash of the entry's key, so a key
- * replaced under the same id starts with no hold. It is unsalted on purpose; a per-file salt
- * would race between processes sharing a home. A key fingerprint is the only generation an API
- * key has (see `adapters/anthropic/per-message-effort.ts`).
+ * The persisted generation of one pool entry: a truncated hash of the entry's key, so a key replaced
+ * under the same id starts with no hold.
  */
 export function apiKeyCooldownGeneration(providerName: string, keyId: string, credential: string): string {
   return createHash("sha256")
@@ -31,9 +22,8 @@ export function apiKeyCooldownGeneration(providerName: string, keyId: string, cr
 }
 
 /**
- * `quotaSpent` marks a refusal that proved the key's quota or credit is spent. A rate limit leaves
- * it unset, because that key serves again once the window passes. `credential` is the key that
- * failed; it binds the hold to that key and lets a running server persist it.
+ * `quotaSpent` marks a refusal that proved the key's quota or credit is spent. `credential` is the
+ * key that failed; it binds the hold to that key and lets a running server persist it.
  */
 export function setKeyCooldown(providerName: string, keyId: string, cooldownUntil: number, quotaSpent = false, credential?: string): void {
   const key = cooldownKey(providerName, keyId);

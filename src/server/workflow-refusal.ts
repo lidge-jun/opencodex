@@ -1,18 +1,7 @@
 import { carryProxyError, isProxyError, markProxyError } from "../lib/client-error-body";
 import { sharedPoolContinuityDenial } from "../lib/spend-reservation-ledger";
 import { markLocalRefusalNonReplayable } from "../lib/upstream-retry";
-/**
- * The one place that knows how this proxy refuses a turn on its own workflow budget.
- *
- * It is a module rather than two inline blocks because the two call sites -- the HTTP admission
- * check in `src/server/index.ts` and the pre-dispatch ceiling check in
- * `src/server/responses/core.ts` -- had drifted into saying different things about the same
- * refusal, and because the non-obvious part below has to be stated once and not twice.
- *
- * The HTTP admission DECISION lives here too, for the same reason: the lane derivation and the
- * refusal it produces are two halves of one answer, and keeping them in one file is what stops
- * a denial from losing the detail that makes it legible on the way out.
- */
+/** The one place that knows how this proxy refuses a turn on its own workflow budget. */
 import { formatErrorResponse } from "../bridge";
 import {
   addFinalRequestLog,
@@ -33,15 +22,7 @@ import {
 import { currentWorkflowBudgetPolicy } from "../lib/workflow-budget-config";
 import { SEND_BUDGET_EXHAUSTED_CODE } from "../lib/errors";
 
-/**
- * What a caller needs to hand over for the refusal to become a row on `/api/logs`.
- *
- * The HTTP admission check refuses before the body is parsed, so its `logCtx` still carries the
- * `unknown` model and provider the caller seeded it with. That is the honest record -- this
- * request genuinely never resolved either -- and it is the same placeholder the native
- * passthrough path already writes. Skipping the row entirely was the worse option: an operator
- * reading the logs saw no trace at all of a request the proxy had refused.
- */
+/** What a caller needs to hand over for the refusal to become a row on `/api/logs`. */
 export interface WorkflowRefusalLog {
   readonly requestId: string;
   readonly start: number;
@@ -50,21 +31,6 @@ export interface WorkflowRefusalLog {
   readonly onLogged?: () => void;
 }
 
-/**
- * Build the 429 for a refusal this proxy made itself.
- *
- * The status and type arguments below do not reach the client: `classifyError` rewrites every
- * 429 to `rate_limit_error` / `rate_limit_exceeded`, so the body is shaped exactly like a
- * provider rate limit. That is a deliberate wire contract -- changing it would change how every
- * client retries -- which leaves two places to carry the truth. The message names the ceiling
- * that fired and distinguishes admission from refusing a later send, and the header carries
- * the machine-readable name. The in-process proxy marker establishes its local provenance.
- *
- * The row is where an operator actually looks, so it gets the same treatment #4639 established:
- * `terminalSource: "synthetic"`, a local reason, and an error code naming the ceiling. Pass
- * `logCtx` when the caller is inside a turn that will write its own row, or `refusalLog` when
- * the refusal happens before any row exists and this is the only chance to write one.
- */
 export function workflowRefusalResponse(
   reason: WorkflowDenial,
   logCtx?: RequestLogContext,
@@ -137,7 +103,6 @@ export function workflowSendCeilingRefusalResponse(
     recordedOn.localTerminalReason === "workflow_sends_exhausted" ? undefined : rootId);
 }
 
-/** Render the approved conservative-overlay explanation after a dispatch reservation refuses. */
 export function unboundPoolSpendRefusalMessage(
   logCtx: Pick<RequestLogContext, "spendRefusalDetail">,
 ): string | undefined {
@@ -160,15 +125,6 @@ export function adapterSendBudgetRefusal(logCtx: RequestLogContext, rootId: stri
     ?? markProxyError(formatErrorResponse(429, SEND_BUDGET_EXHAUSTED_CODE, message));
 }
 
-/**
- * Admit one HTTP turn against its root workflow budget.
- *
- * A fan-out shares the conversation it serves. Without a reserve, a worker burst takes every
- * slot under its own root and the interactive turn that started it waits behind its own
- * children. A request that names a parent is treated as that fan-out; a top-level request is
- * the conversation and may use the reserved slots.
- */
-/** Read-only alias validation: keep replay corruption distinct from conflicting pool owners. */
 export function poolContinuityRefusalReason(): WorkflowDenial | undefined {
   const denial = sharedPoolContinuityDenial();
   if (!denial) return undefined;
@@ -189,15 +145,7 @@ export function admitHttpWorkflowTurn(headers: Headers): WorkflowDecision | unde
   return admitWorkflowTurn(rootId, lane, currentWorkflowBudgetPolicy(), threadId);
 }
 
-/**
- * The refusal for a decision {@link admitHttpWorkflowTurn} declined.
- *
- * It exists so the denial's own detail survives the trip to the wire. A token-ceiling denial
- * arrives carrying the scope that refused and the number it refused against, and a caller that
- * forwarded only `reason` would answer with a 429 that names no ceiling -- which is the
- * illegible refusal this whole path is built to avoid. No root id is passed on: the admission
- * check already recorded its own event, and passing one would count the refusal twice.
- */
+/** The refusal for a decision {@link admitHttpWorkflowTurn} declined. */
 export function workflowDecisionRefusalResponse(
   decision: Extract<WorkflowDecision, { admitted: false }>,
   logCtx?: RequestLogContext,

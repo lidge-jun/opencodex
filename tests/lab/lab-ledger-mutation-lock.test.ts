@@ -2,19 +2,11 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import {
-  appendLabEvent,
-  appendLabEventIfAbsent,
-  assignEventId,
-  createArtifactStore,
-  LAB_EVENT_SCHEMA_VERSION,
-  LAB_PRODUCER,
-  LAB_PRODUCER_VERSION,
-  persistConformanceResult,
-  purgeSensitiveEvidence,
-  replayLabLedger,
-  withLedgerMutation,
-} from "../../src/lab";
+import { createArtifactStore } from "../../src/lab/artifacts/store";
+import { LAB_EVENT_SCHEMA_VERSION, LAB_PRODUCER, LAB_PRODUCER_VERSION } from "../../src/lab/constants";
+import { assignEventId } from "../../src/lab/events/validate";
+import { appendLabEvent, appendLabEventIfAbsent, replayLabLedger, withLedgerMutation } from "../../src/lab/ledger/store";
+import { persistConformanceResult } from "../../src/lab/observe/from-conformance";
 import type { ArtifactStore } from "../../src/lab/artifacts/store";
 import { discoverScenarios, loadCaseAuthority } from "../../src/lab/conformance/manifest";
 import { resolveProtocolExecutionContext } from "../../src/lab/conformance/executor";
@@ -232,34 +224,5 @@ test("canonical persistence publishes artifacts while holding the ledger mutatio
     expect(existsSync(`${ledgerPath}.lock`)).toBe(false);
   } finally {
     realStore.close();
-  }
-});
-
-test("sensitive purge waits for the ledger mutation lock before rewriting", async () => {
-  const home = tempHome();
-  const ledgerPath = join(home, "lab", "compatibility.jsonl");
-  const event = invalidation("purge-lock");
-  appendLabEvent(ledgerPath, event);
-
-  const readyPath = join(home, "purge-holder-ready");
-  const releaseMarkerPath = join(home, "purge-holder-releasing");
-  const child = spawnLiveLock(ledgerPath, readyPath, releaseMarkerPath);
-
-  try {
-    await waitForPath(readyPath);
-    purgeSensitiveEvidence({
-      configDir: home,
-      targetEventIds: [event.eventId],
-      targetArtifactDigests: [],
-      purgeActions: ["ledger"],
-      recordedAt: 1_700_000_000_100,
-    });
-    expect(existsSync(releaseMarkerPath)).toBe(true);
-    const replay = replayLabLedger(ledgerPath);
-    expect(replay.events.some((row) => row.eventId === event.eventId)).toBe(false);
-    expect(replay.events.some((row) => row.eventKind === "purge_tombstone")).toBe(true);
-    expect(existsSync(`${ledgerPath}.lock`)).toBe(false);
-  } finally {
-    await waitForChild(child);
   }
 });

@@ -12,10 +12,6 @@ type Settings = { extract?: PhaseSetting; consolidation?: PhaseSetting };
 
 const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
-/**
- * Read the persisted phases. A phase without a model is "Off", so it is dropped rather than kept
- * as an empty row: that is also the shape the PUT sends back for it.
- */
 function readSettings(payload: { memoryModels?: unknown }): Settings {
   const value = payload.memoryModels;
   if (value == null) return {};
@@ -34,10 +30,6 @@ function readSettings(payload: { memoryModels?: unknown }): Settings {
   return out;
 }
 
-/**
- * One phase's PUT payload. A phase with no model is "Off", which the route reads as an absent
- * key, so it must stay out of the object rather than travel as an empty string.
- */
 function phasePayload(model: string, effort: string): PhaseSetting | undefined {
   return model ? { model, ...(effort ? { reasoningEffort: effort } : {}) } : undefined;
 }
@@ -189,7 +181,7 @@ function MemoryModelsControls({ apiBase, models }: { apiBase: string; models: Mo
       {row("consolidation", consolidationModel, consolidationEffort, setConsolidationModel, setConsolidationEffort)}
       <div className="spread" style={{ alignItems: "center", flexWrap: "wrap", gap: 8, marginTop: 12 }}>
         <div className="muted setting-hint" style={{ flex: "1 1 18rem", minWidth: 0 }}>{t("memoryModels.dataNotice")}</div>
-        <button type="button" className="btn btn-primary btn-sm" disabled={disabled || !dirty} onClick={() => { void save(); }}>
+        <button type="button" className="btn btn-primary btn-sm" style={{ marginLeft: "auto" }} disabled={disabled || !dirty} onClick={() => { void save(); }}>
           {busy ? t("common.saving") : t("common.save")}
         </button>
       </div>

@@ -23,7 +23,6 @@ export interface ParsedSessionMeta {
   record: { type?: unknown; timestamp?: unknown; payload: { model_provider?: unknown; source?: unknown } & Record<string, unknown> };
 }
 
-/** Parse one JSONL line into a `session_meta` record, or null if it isn't one. */
 export function parseSessionMetaLine(line: string): ParsedSessionMeta | null {
   let parsed: unknown;
   try {
@@ -69,7 +68,6 @@ function textFromContentParts(content: unknown): string | null {
   return joined || null;
 }
 
-/** Extract the first user-message preview from a rollout line, or null. */
 function extractUserMessagePreview(line: string): string | null {
   let parsed: unknown;
   try {

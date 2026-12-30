@@ -18,7 +18,7 @@ import { useHelp } from "../components/v2-accounts/use-help";
 import { UnifiedProviderQuotasSection } from "../components/quota/UnifiedProviderQuotasSection";
 import { useLegacyTargetPreflightNotice } from "./use-legacy-target-preflight-notice";
 
-export type OpenAiAccountBannerState = CodexAccountModeState | "invalid" | null;
+type OpenAiAccountBannerState = CodexAccountModeState | "invalid" | null;
 
 export function OpenAiAccountModeBanner({
   state,
@@ -118,18 +118,6 @@ type CachedMode = {
   accountModeState: CodexAccountModeState | null;
 };
 
-/**
- * The Multi-auth panel of Codex Set — a thin wrapper around CodexAccountPool
- * (WP060 extraction). The panel owns the /api/config fetch feeding the
- * account-mode banner and passes the mode down so the pool renders mode-aware
- * copy.
- *
- * This is a MOVE, not a rewrite: every line below arrived here from
- * `CodexAuth.tsx` unchanged, including the session cache key
- * `ocx.codex-auth.config.v1`. Renaming that key would discard every user's warm
- * cache to gain nothing, and the backend namespace /api/codex-auth/* does not
- * move either (devlog 004 §C: a dozen test files bind to it).
- */
 export default function CodexSetMultiauth({ apiBase, targetKey }: { apiBase: string; targetKey?: string }) {
   // The controller, not just the setting, owns proxy-specific state and callbacks.
   // A relay keeps one apiBase across a re-pair, so the logical target is the frame key:
@@ -194,11 +182,6 @@ function CodexSetMultiauthForProxy({ apiBase, targetKey }: { apiBase: string; ta
   }, [apiBase, configCacheKey]);
 
   useEffect(() => {
-    // Deferred by a microtask, not a timer: a timer had to be cancelled in cleanup, so a quick hop
-    // away from this tab left the banner with no mode read until the next poll. A microtask keeps
-    // the state update out of the effect body while still guaranteeing the request goes out.
-    // Guarded per identity: StrictMode double-invokes this effect and the microtask cannot be
-    // cancelled, so without it the banner reads /api/config twice on every mount.
     if (initialModeKeyRef.current !== apiBase) {
       initialModeKeyRef.current = apiBase;
       void Promise.resolve().then(() => { void loadMode(); });

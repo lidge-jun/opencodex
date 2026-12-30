@@ -245,3 +245,106 @@ with the untouched and the completed one, with and without edits in between.
 `tests/integrations/pending-operation.test.ts` covers the format, versions, damage and failures inside the process.
 `tests/integrations/interrupted-integrations.test.ts` covers start, uninstall, profile stores, the Copilot database and Cline.
 `tests/cli/cli-client-command.test.ts` covers recovery from the terminal, and `tests/integrations/settle-interrupted.test.ts` and `gui/tests/integrations-recovery-retry.test.tsx` cover Retry.
+
+## Codex, Claude Code and Grok Build
+
+These clients have their own writers and ownership evidence, so they keep their records beside it instead of in the integration
+store. They follow the same rules: the record is written before the first client file changes, it is settled by the next writer
+under the [writer lock](integration-writer-lock.md) before anything is read, and settling never writes a file of the user.
+Settling can replace a journal or a receipt, so it runs behind the same ownership check as the write it precedes.
+A status is `recovering` only when the recorded process is proven gone or gave up and left something behind. It then says why in
+`recoveryReason`, in English, and as a code with its details in `recovery`. Both come from `src/integrations/native-recovery.ts`. The
+dashboard renders the code in its own language (`gui/src/pages/integrations/recovery-copy.ts`).
+
+| Client | Record | What an interruption can lose |
+| --- | --- | --- |
+| Codex, connecting | `opencodex-change.json` in the Codex home (`src/codex/change-record.ts`) | The journal's proof of what was injected |
+| Codex, restoring | `opencodex-restore.json` in the Codex home (`src/codex/restore-record.ts`) | Which steps of the restore are done |
+| Claude Code | `opencodex-settings-change.json` beside the `settings.json` it changes, through links (`src/claude/intercept/settings-change.ts`) | The receipt for `NO_PROXY` |
+| Grok Build | None | Nothing: one file, replaced in one step, is the old or the new one |
+
+**Claude Code.** Claude Code and editors save `settings.json` without the lock. A change is made from one text of the file, and
+the file is compared with that text right before the rename. When it differs, the change starts over from the new text. After
+three attempts in total it reports `busy`. What such a program saves between that comparison and the rename is still replaced.
+
+**Connecting Codex.** The finished journal text is computed before `config.toml` is replaced and kept in the record. The write is
+proven when it was confirmed after the rename, or when the file still has the recorded identity (device, inode, size and
+modification time) and text. A proven write gets the finished journal. A `config.toml` that still holds the text from before
+gets the earlier journal back. Anything else, and a record that cannot be read,
+stays as it is, is reported, and stops every connection, restore and disconnect until the evidence is set aside. A direct sync after an interrupted one first takes the
+routing out, as every start does (`finishInterruptedCodexWork` in `src/codex/journal.ts`), and does so before the preflight that
+writes nothing. It judges the evidence and takes the routing out under one hold of the config lock, so it never undoes a connection that
+went through while it waited. When the profile or a value cannot be put back and `config.toml` has no address of ours any more, a connection is
+refused, because it would take what is left for the original. When it cannot take it out and the coordinator has no row, the sync ends there, before the catalog. A linked client does the same, and so does `ocx connect`. With `--no-sync` it finishes nothing, so it is refused while a restore is unclear. When the process died before it replaced the profile of an earlier connection, the finished journal keeps the hash
+of that profile, so a restore still knows that it is not the user's. The dead process can leave the coordinator without a row,
+and none can be created over routing, so a restore then goes on under the config lock alone. OpenCodex's own edits of `config.toml`,
+such as the advisor, features and prompts, settle the change first, because they would destroy what proves the write. While the evidence
+cannot be read or settled now, they are refused. When it is already ambiguous they go on, because a person asked for them and no proof is left to lose. A process that is alive removes its own record, because it rolled its files back itself. When it could not put them back, or may not because nobody can tell who owns the
+home, the record and the journal stay, and the next writer takes out what is left.
+Switching Codex to the v1 agent surface comes before the record. It is a setting of its own that a restore does not take back, so a
+process that dies right after it leaves the same `config.toml` as a connection and a restore.
+
+A change belongs to nobody any more when its process is gone, or when its lock is free and the record is still there: a connection of
+Codex and a change to Claude Code's settings hold the lock from start to end. A restore waits without the lock, so one that gave up
+says so in its record, or in its own `opencodex-restore-failed-<id>.json` when the lock is not to be had. One that finished then leaves `opencodex-restore-done-<id>.json`,
+and `opencodex-change-done-<digest>.json` for a connection it took out.
+
+**Restoring Codex.** Nothing resumes an interrupted restore by itself. Once `config.toml` may have been replaced, a start with
+its cache refresh and its sync, `reconcileJournal`, the periodic catalog refresh and repair, the catalog refresh after a change
+in the dashboard, the background sync of a connected client and a route from Home write nothing, and report the reason. A signal that stops the proxy or a linked client does not finish it
+either. The same holds for a connection whose files do not say what was written (`automaticCodexWriteSkip` in
+`src/codex/change-record.ts`). Before that,
+a start restores as always. `ocx restore`, `ocx stop`, the switch, `ocx sync`, a disconnect and a new connection finish it: a
+person's own connection passes `explicitConnect`. A restore that fails after `config.toml`, profile and journal are done keeps its
+record until the catalog and history are done too. Nothing is unclear then, so a start with the switch on connects again as it does
+after any stop. Whatever runs by itself asks again under the lock, or right before it writes, because a restore can die while it waits or downloads.
+Such a sync ends as skipped, with `recovery-pending`, and the proxy is ready. An unsafe lock, a home of another owner or an edit in between is a
+failure as always. Nothing in a server blocks while it waits for the config lock or for the lock of Claude Code's settings: connections, syncs and
+switches wait asynchronously, and a record that cannot be closed at once gets its note. A restore waits the same way, also under another
+provider. It reads which catalog to put back only after the interrupted connection is settled, because only then the journal names it. A start or a connection that carries an interrupted restore on
+notes in the same record when it replaces `config.toml` and when the files are done, so it can die there too. A record that is damaged or of a
+newer version stops connections and restores as well, until it is set aside.
+A sync that does not connect Codex, because it is off, not selected or owned by another provider, finishes an interrupted
+connection but no restore: while that is unclear it is refused before it writes the catalog (`finishInterruptedCodexConnection` in
+`src/codex/journal.ts`). Settling a connection keeps its record, marked as settled, for as long as the journal it decided on is
+there, whoever owns it. So the client stays recovering after an edit of our own, a refused restore, or a sync that could not take the routing out, for example
+because of a linked profile or a gateway the person set since. A finished restore or connection drops the record. The journal goes last, and a journal that stays would be replayed over later edits. So a restore first checks that it can be removed
+(`journalCanBeRemoved` in `src/codex/journal-file.ts`), and otherwise writes nothing and stays incomplete. If the removal fails after all, the files go back to what the journal describes, and a later try does all of it. An empty journal, or one of zeros only, is what a crash of the machine leaves, and counts as none (`journalText`). Nobody removed it, though: while the record of an interrupted connection still has its text, the next writer puts it back first, and otherwise removes the file. The three records of this section name the machine of their process like the lock does. A process on another machine is not judged to be gone, because its PID says nothing here. Under another provider the journal goes in one place only (`removeJournalUnderOtherProvider` in
+`src/codex/inject/config-write-section.ts`), and only once the interrupted connection or restore is taken out, because it can hold the only copy
+of the profile and values that were replaced. Until then a connection and `ocx restore` are refused, and a stop leaves the evidence. A start that leaves the routing
+to its owner does not, and neither does a restore that finishes after a later connection died. Connecting again closes the record: the connection writes the catalog anew, and pending history stays in its own manifest
+(`src/codex/history-manifest.ts`), which the next restore reads. Every restore closes only the record it opened, because an async one waits for
+those steps without the config lock. A disconnect finishes everything but the catalog, which it replaces itself. The record names the journal the restore began with:
+
+| Journal now | Meaning for an explicit restore |
+| --- | --- |
+| The same evidence, whoever owns it | The restore runs again from it |
+| None, and there was one | Config and profile were done, because the journal goes last. The profile is not touched |
+| None, and there was none | Marked routing is removed. The profile goes only when it is unchanged and generated |
+| Another one | Something connected since. The record is dropped |
+
+Without a journal, a restore removes `opencodex.config.toml` only when the whole file is one OpenCodex writes
+(`src/codex/inject/profile-ownership.ts`), and says so when it keeps one. A person can have a profile of that name, and it can point
+at a local server too.
+
+An interrupted restore proves nothing about a `[model_providers.opencodex]` without the OpenCodex marker, so the restore that finishes
+it keeps that table unless `--remove-codex-provider-table` asks for its removal. One that tagged conversations need and that is missing is printed, not added.
+
+**Setting evidence aside.** `ocx restore --set-aside-interrupted` (`src/codex/set-aside.ts`) is the way out when evidence stays
+ambiguous, which includes a journal of 2.100.38 without hashes. It backs up config, profile, journal and records privately, replaces
+the change record by one that names the journal, and removes the journal. The first of these two outlives the second, so the
+journal is never replayed when the command dies. It writes no client file. Only a person runs it.
+
+The dashboard shows the reason on the card. The switches of Codex and Claude Code stay usable while the state is `recovering`,
+`conflict` or `unavailable`, because the request that switches them settles it. Switching Claude Code on settles it before the choice is saved, so a refusal leaves nothing half done. The other clients stay locked.
+
+**Claude Code.** `settings.json` holds the proxy token, so the record keeps digests of it. An interrupted connect whose write is
+proven gets its receipt. An earlier receipt comes back only for a disconnect whose write is not proven, and only when it described the
+`NO_PROXY` of that time and `NO_PROXY` still holds that value. Other settings may have changed since. A connect drops an earlier receipt because it may describe another value.
+A step that fails after `settings.json` was replaced is settled the same way before the error is reported. A receipt that could not be
+written is tried once more, and then the record stays for the next writer. In a directory that never lets us write one
+(`EACCES`, `EPERM` or `EROFS`), no record stays, and a disconnect leaves our entries in `NO_PROXY`. An outdated receipt that cannot be
+removed keeps the record, because it would claim entries that are not ours. A disconnect that finds nothing of ours needs no lock, unless somebody holds it at that moment.
+
+These records hold no answer after a power loss that kept the record and lost the file it describes: the confirmation is written after the
+directory was synced only where the system can do that.

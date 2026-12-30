@@ -142,12 +142,6 @@ describe("kiro redacted-reasoning round-trip (bridge → parse)", () => {
   });
 });
 
-// The blob has two possible homes on a replayed `assistantResponseMessage`, and the wire validates
-// the SHAPE of each: `signature` takes the emitted string verbatim, while `redactedContent` is a
-// base64 member. The ".KTR~~…" value the GPT-5.6 family returns is not base64, which is why
-// replaying it as `redactedContent` — what the proxy did before the field was measured — came back
-// as REQUEST_BODY_INVALID. Which field a blob arrived on therefore has to survive the whole
-// round-trip, not just the parse.
 describe("kiro reasoning blob — the wire field it replays on", () => {
   const SIGNATURE = ".KTR~~eyJlbmNyeXB0aW9uUmVnaW9uIjoidXMtZWFzdC0xIiwic2xvdHMiOltdfQ==";
 
@@ -229,10 +223,6 @@ describe("kiro reasoning blob — the stream records the field it arrived on", (
   }
 
   test("a signature blob is tagged with the field it must be replayed on", async () => {
-    // Every capture of the GPT-5.6 family put the blob on `signature` and left `text` as a "..."
-    // placeholder. That value starts with ".KTR~~", which is NOT base64, so replaying it as
-    // `redactedContent` — what the proxy used to send — is rejected as REQUEST_BODY_INVALID. A
-    // `redactedContent` event stays untagged; the untagged shape is covered above.
     const signature = ".KTR~~eyJ2IjoxfQ==";
     expect(await parse(signatureFrame({ signature, text: "..." }))).toEqual([
       { type: "reasoning_raw_delta", text: "..." },
@@ -250,11 +240,6 @@ describe("kiro reasoning blob — the stream records the field it arrived on", (
   });
 });
 
-// The request side of the same story. luna and terra used to fall through to the emulated
-// <thinking_mode> block, a strictly weaker signal: on one fixed hard prompt that channel landed
-// between the model's native medium and high (21,202 / 28,302 chars) and never reached native max
-// (48,594), while the native ladder itself ran 5,130 -> 48,594 from low to max. The whole GPT-5.6
-// family shares the field name, but luna/terra keep xhigh emulated until verified.
 describe("kiro native reasoning effort — the GPT-5.6 family", () => {
   function wireBody(modelId: string, effort = "max"): Record<string, unknown> {
     const parsed = {
@@ -301,8 +286,6 @@ describe("kiro native reasoning effort — the GPT-5.6 family", () => {
   });
 });
 
-// Live probe on 2026-11-07: Kiro accepted output_config.effort at every rung for these Claude
-// models except xhigh on the 4.6 pair, and rejected it (HTTP 400) for Haiku 4.5, Opus 4.5 and Sonnet 4.5.
 describe("kiro native reasoning effort — probed Claude models", () => {
   function wireBody(modelId: string, effort: string): Record<string, unknown> {
     const parsed = {

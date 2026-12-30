@@ -5,18 +5,6 @@ import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
 import { isInjectionRequest } from "./native-injection-protocol";
 import type { NativeResponseControl } from "./native-response-control";
 // Upstream WebSocket transport for the ChatGPT Codex backend.
-//
-// Why this exists: the Codex backend serves the responses_websockets path from
-// a measurably faster queue than the plain SSE POST path. Measured 2026-08-12
-// KST (same account, same payload, strictly sequential): gpt-5.6-luna TTFT p50
-// ~1.0s over WS vs ~3.9s over SSE. Codex CLI itself defaults to the WS
-// transport; opencodex previously always POSTed SSE, which is where its extra
-// 2-3s of TTFT came from.
-//
-// The wrapper only swaps the transport. It dials wss:// with the same headers,
-// sends the JSON body as a single `response.create` frame, and re-encodes the
-// returned event frames as an SSE byte stream, so every downstream consumer
-// (passthrough relay, adapter parsers, usage sniffing) is unchanged.
 
 import { codexWsReuseAcrossTurnsEnabled } from "../../config/codex-ws-reuse-setting";
 import { compareBunVersions } from "../../lib/bun-stream-caps";
@@ -182,10 +170,6 @@ export interface CodexWsCooldownOptions {
   turn: CodexWsCooldownTurn;
 }
 
-/**
- * Codex's forwarded conversation-window id is the only durable client generation here. It is
- * optional and unauthenticated input, so invalid values simply keep the account-scoped lane.
- */
 function codexWsConversationWindow(headers: Record<string, string>): string | undefined {
   const entry = Object.entries(headers).find(([name]) => name.toLowerCase() === "x-codex-window-id");
   if (!entry) return undefined;
@@ -193,7 +177,6 @@ function codexWsConversationWindow(headers: Record<string, string>): string | un
   return value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
 }
 
-/** Select the bounded WS lane or HTTP fallback, forwarding receipts at physical dispatch. */
 export async function codexWsUpstreamFetch(
   url: string,
   init: RequestInit,

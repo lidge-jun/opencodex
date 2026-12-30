@@ -30,6 +30,11 @@ A server takes `home-lease.sqlite` first and `spend-ledger-owner.sqlite` second
 Releases up to 2.100.38 know only the second one, so an old and a new server refuse each other in either
 start order. If the second lock is refused, the first is released again.
 
+The container image takes both locks before the CLI entry runs and passes them on with
+`handOverServerOwnership`. The server releases them as soon as it holds its own references. A hook for the
+second lock that is registered while the process already holds it runs at once, so stores that open with
+the lock open when the server loads them.
+
 A start against a running server fails at once. A restart replacement waits up to five seconds for its
 own parent. A start against a CLI command, or against a holder the descriptor does not identify, retries
 for up to five seconds and then exits with code 1. It must not exit 0, which service managers
@@ -50,14 +55,12 @@ the holder can read `home-lease.sqlite`. It is raised first, so a crash in betwe
 never reuses one. A start that cannot raise it fails and gives the lock back. SQLite's `SQLITE_NOTADB` result preserves legacy startup, OAuth saves and spend compaction beside
 a damaged database. Other nonbusy open and read failures on a lock-capable home refuse the write
 with `HOME_LEASE_UNAVAILABLE`. Codex and the generic, xAI and Anthropic OAuth refresh paths
-check the original home and epoch and probe fresh write authority before exchanging a grant.
-Anthropic does this before recording the dispatch intent. A refusal stops the exchange.
+check the original home and epoch and probe fresh write authority before exchanging a grant. A refusal stops the exchange.
 The probe holds no lock over network I/O, so publication checks the fence again. If upstream
-has already rotated the grant when the fence refuses publication, the caller sees the refusal.
-The refresh retains the successor in memory and holds the grant lock while retrying the
-generation-checked save with backoff. A
-changed home, lease epoch or credential generation ends that attempt. The [account store](providers/openai-accounts.md)
-defines refresh settlement and the limits of in-memory recovery. Every engine raises both the fence and its own record.
+has already rotated the grant when the fence refuses publication, the successor is in its
+[recovery record](providers/credential-refresh.md#home-lease). The refresh keeps its locks and repeats the
+generation-checked save with backoff. A changed home or lease epoch ends that attempt, and the record stays for the
+process that owns the home. Every engine raises both the fence and its own record.
 
 Authoritative writes check the epoch right before they commit. A higher fence, or a descriptor that names
 another process with a higher epoch, refuses the write, and the process stays refused until it restarts.
@@ -67,8 +70,8 @@ another process with a higher epoch, refuses the write, and the process stays re
 - `src/codex/account-store.ts` checks before the rename that publishes `codex-accounts.json`. A rotated token
   that waits for a busy config lock stops waiting once the home was taken over.
 - `src/oauth/store.ts` checks before the write and again before the rename that publishes `auth.json`.
-  A fence refusal after OAuth rotation ends the caller's wait. The [refresh owner](providers/generic-account-pool.md)
-  retains the successor in memory and retries the guarded save without another token exchange.
+  After OAuth rotation a refused save is repeated without another token exchange, and the successor waits in its
+  [recovery record](providers/credential-refresh.md#home-lease).
 - `src/lib/spend-ledger-owner.ts` checks on every access to the spend journal, its salt and the affinity store, and again before the rename that ends a journal compaction.
 
 A takeover commits its epoch to `config-mutation.sqlite`, so it waits for a config transaction that is

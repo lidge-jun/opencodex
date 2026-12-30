@@ -299,8 +299,6 @@ describe("Reserve owned auth admission", () => {
       await older;
     }
     if (kind === "contradiction") expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeUndefined();
-    // A topology-only contradiction withdraws short-only proof but does not fence out the older
-    // measurement: that reading still reaches admission. A newer measurement does fence it out.
     expect(getMainPolicyQuota()?.shortPercent).toBe(kind === "quota" ? 45 : 30);
   });
 

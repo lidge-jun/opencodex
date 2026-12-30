@@ -36,15 +36,7 @@ function normalizeFunctionToolSchema(tool: unknown, xaiTarget: boolean, chatDefa
   };
 }
 
-/**
- * Re-point `tool_choice` after an incompatible function was dropped from the catalog. Names here
- * are already wire names, because namespace lowering rewrote the declarations and the selector
- * together before this runs. A selector left naming an omitted tool reaches Grok as a dangling
- * reference it rejects, and silently relaxing it to `auto` is worse: the turn would quietly
- * proceed without the tool the caller required. So an `allowed_tools` list drops the omitted
- * entries while any remain, and a selection with nothing left to point at fails locally with the
- * same 400 the caller gets for a tool catalog this proxy cannot lower.
- */
+/** Re-point `tool_choice` after an incompatible function was dropped from the catalog. */
 function reconcileToolChoiceForOmittedTools(
   body: Record<string, unknown>,
   omittedFunctionNames: ReadonlySet<string>,
@@ -200,11 +192,7 @@ function mergeLoadedTools(declaredTools: unknown[], loadedTools: unknown[]): unk
   return changed ? merged : declaredTools;
 }
 
-/**
- * Client-executed tool search only changes Codex's parsed tool context. Routed passthrough keeps
- * serializing the raw request, so activate those returned definitions for upstreams that do not
- * implement the native deferred-loading handshake themselves.
- */
+/** Client-executed tool search only changes Codex's parsed tool context. */
 export function promoteClientLoadedTools(body: unknown, replayPrefixLength?: number): unknown {
   if (!isPlainObject(body) || !Array.isArray(body.input)) return body;
 
@@ -246,20 +234,8 @@ export function promoteClientLoadedTools(body: unknown, replayPrefixLength?: num
 }
 
 /**
- * Remove hosted tool entries the destination rejects, so the OAuth-passthrough body never
- * carries a tool the upstream 400s on. Two sources of truth are consulted: the built-in
- * table of known-broken native slugs and destinations, and the routed provider's own
- * `unsupportedHostedTools` declaration. The declaration is what lets an OpenAI-compatible
- * Responses gateway with a narrower capability set be described in config instead of
- * requiring a hard-coded destination rule per vendor (#5002).
- *
- * `unsupportedHostedToolsWithClientTools` joins that declaration only when this request also
- * declares client tools (#8204), for a gateway that serves a hosted tool alone but rejects it
- * next to function calling. It feeds the same set, so every filter and selector
- * reconciliation below treats a conditional denial exactly like an unconditional one.
- *
- * No-op (returns the original reference) when nothing matches, keeping the common path
- * allocation-free.
+ * Remove hosted tool entries the destination rejects, so the OAuth-passthrough body never carries a
+ * tool the upstream 400s on.
  */
 export function stripUnsupportedHostedTools(
   body: unknown,

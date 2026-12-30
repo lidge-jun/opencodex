@@ -38,7 +38,6 @@ describe("ocx sync fans out to enabled native clients and owned file integration
   test("an explicit false is the only thing that takes a client out of the fan-out", () => {
     const grokOff = { ...base, clientIntegrations: { grok: false } } as OcxConfig;
     expect(grokIntegrationEnabled(grokOff)).toBe(false);
-    // Turning one client off must not take the other with it.
     expect(claudeDesktopIntegrationEnabled(grokOff)).toBe(true);
 
     const desktopOff = { ...base, clientIntegrations: { "claude-desktop": false } } as OcxConfig;
@@ -72,7 +71,6 @@ describe("ocx sync fans out to enabled native clients and owned file integration
     expect(fn).toContain('catalogRefreshClientIds(unattended ? "unattended" : "serverSync")');
     expect(catalogRefreshClientIds("serverSync")).toEqual(["mcode", "pi", "aside", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
     expect(fn).toContain("refreshOwnedCatalogIntegrations");
-    // Native clients keep their catches; the owned catalog helper isolates file clients.
     expect(fn.match(/catch \(error\)/g)?.length).toBe(2);
     expect(fn).toContain("nativeContextLimits(latest)");
     // Cleanup accepts only the fingerprint of the exact credential-bearing profile we wrote.
@@ -921,8 +919,6 @@ test("the direct ocx sync command refreshes owned clients including OpenCode and
   // provider block too, or the client keeps a stale catalog until the next apply.
   expect(command).toContain('catalogRefreshClientIds("cliSync")');
   expect(catalogRefreshClientIds("cliSync")).toEqual(["mcode", "raycast", "omo", "cline", "commandcode", "dsh", "droid", "opencode", "kilo", "qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "hermes", "t3code", "github-copilot-app", "github-copilot", "gemini-cli"]);
-  // #8287: Pi's nested selectors are proven by the serving proxy, so its refresh is server-owned
-  // like Aside's and never runs through the local fan-out.
   expect(command).toContain("refreshPiThroughServer");
   expect(command).toContain("refreshAsideProfilesThroughServer");
   expect(command.indexOf("syncModelsToCodex")).toBeLessThan(command.indexOf("refreshOwnedCatalogIntegrations"));

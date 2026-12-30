@@ -4,7 +4,8 @@
  * use and that it is not the limit in effect, so a reader does not mistake it for the binding one.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import QuotaBars from "../src/components/QuotaBars";
@@ -13,28 +14,20 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { interpolate, type TFn } from "../src/i18n/shared";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
 
-const domGlobals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof domGlobals)[number], unknown>;
 let testWindow: Window;
 let root: Root | undefined;
 const t: TFn = (key, vars) => interpolate(en[key] ?? key, vars);
 
+let dom: DomHarness;
+
 beforeEach(() => {
-  previous = Object.fromEntries(domGlobals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ omit: ["localStorage"] });
+  testWindow = dom.window;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  for (const key of domGlobals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await testWindow.happyDOM?.close?.();
 });
 
 async function mount(quota: unknown, layout: "stacked" | "compact"): Promise<HTMLElement> {
@@ -43,7 +36,7 @@ async function mount(quota: unknown, layout: "stacked" | "compact"): Promise<HTM
   root = createRoot(host as unknown as HTMLElement);
   await act(async () => {
     root!.render(<LanguageProvider>
-      <QuotaBars quota={accountQuotaFromReport({ quota })} threshold={80} t={t} layout={layout} />
+      <QuotaBars quota={accountQuotaFromReport({ quota })} t={t} layout={layout} />
     </LanguageProvider>);
   });
   return host as unknown as HTMLElement;
@@ -58,7 +51,7 @@ test("the stacked account bar shows Fable's own percent, its weekly share and th
   const rows = [...host.querySelectorAll(".quota-stacked-row")];
   expect(rows.map(row => row.querySelector(".quota-stacked-limit")?.textContent)).toEqual([en["quota.fiveHourLimit"], en["quota.weeklyLimit"], "Fable"]);
   const fable = rows[2]!;
-  expect(fable.querySelector(".quota-stacked-used")?.textContent).toBe("4% used");
+  expect(fable.querySelector(".quota-stacked-used")?.textContent).toBe("96% left");
   expect(fable.querySelector(".quota-window-share")?.textContent).toBe("Up to 50% of your weekly limit");
   const tag = fable.querySelector(".quota-window-inactive");
   expect(tag?.textContent).toBe(en["quota.notInEffect"]);
@@ -91,7 +84,7 @@ test("unknown budget rows retain identity when a different window disappears", a
   expect(previous?.textContent).toContain("Vibe budget");
   await act(async () => {
     root!.render(<LanguageProvider>
-      <QuotaBars quota={{ unknownBudgetWindows: [vibe], updatedAt: Date.now() }} threshold={80} t={t} layout="stacked" />
+      <QuotaBars quota={{ unknownBudgetWindows: [vibe], updatedAt: Date.now() }} t={t} layout="stacked" />
     </LanguageProvider>);
   });
   expect(host.querySelector(".quota-stacked-row")).toBe(previous!);

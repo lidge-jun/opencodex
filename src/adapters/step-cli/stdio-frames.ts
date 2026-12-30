@@ -1,14 +1,4 @@
-/**
- * Wire codec for the Step Agent SDK stdio protocol (`step --sdk-stdio`).
- *
- * The transport is deliberately separated from the session so both halves stay testable without a
- * process: this module owns framing and envelope validation, `session.ts` owns the process, request
- * correlation and reverse-request dispatch.
- *
- * Framing is a 4-byte big-endian length prefix followed by UTF-8 JSON. This is NOT the same protocol
- * as `step --mode rpc`, which is newline-delimited JSONL — mixing the two is the single easiest way
- * to build a host that writes frames nobody answers.
- */
+/** Wire codec for the Step Agent SDK stdio protocol (`step --sdk-stdio`). */
 
 export const STEP_PROTOCOL_NAME = "step-agent-sdk" as const;
 export const STEP_PROTOCOL_VERSION = 1 as const;
@@ -49,13 +39,7 @@ export type StepProtocolViolationCode =
   | "INVALID_UTF8"
   | "INVALID_JSON";
 
-/**
- * A framing or envelope failure the host must surface rather than swallow.
- *
- * The Step runtime answers a malformed frame with nothing at all, so a peer that keeps writing
- * after a decode failure waits forever. Callers turn this into a terminal error and tear the session
- * down instead of retrying into silence.
- */
+/** A framing or envelope failure the host must surface rather than swallow. */
 export class StepProtocolViolation extends Error {
   readonly code: StepProtocolViolationCode;
 
@@ -68,12 +52,7 @@ export class StepProtocolViolation extends Error {
 
 const FRAME_KINDS: ReadonlySet<string> = new Set(["request", "response", "event"]);
 
-/**
- * Runtime envelope guard.
- *
- * Unknown protocol versions pass deliberately: the runtime negotiates `initialize.protocolRange`,
- * so a newer peer has to be able to offer a range before this host learns what it speaks.
- */
+/** Runtime envelope guard. */
 export function isStepFrame(value: unknown): value is StepFrame {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const frame = value as Record<string, unknown>;
@@ -154,13 +133,7 @@ export function encodeStepFrame(frame: StepFrame, maxFrameBytes = STEP_MAX_FRAME
   return result;
 }
 
-/**
- * Incremental decoder for the peer side of the same protocol.
- *
- * Copies only the frame currently being assembled, so a caller may reuse or mutate the chunk it
- * passed in once `push` returns. A length prefix that cannot be trusted throws immediately instead of
- * allocating from an arbitrary 32-bit number.
- */
+/** Incremental decoder for the peer side of the same protocol. */
 export class StepFrameDecoder {
   readonly #maxFrameBytes: number;
   readonly #prefix = Buffer.alloc(STEP_LENGTH_PREFIX_BYTES);

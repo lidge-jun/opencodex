@@ -1,26 +1,7 @@
 import { configWriteLockFailureMessage, withConfigWriteLockHeld, publishConfigWrite, watchConfigWriteTargets, publishConfigWriteTarget, type LockHandle } from "./config-write-lock";
+import { settleCodexChangeBeforeEdit } from "./change-record";
 import { codexHomeIsAbsent } from "./codex-home-owner";
-/**
- * prompt-journal.ts — the write transaction behind the prompt-layer surface.
- *
- * Two files must move together: `opencodex-prompt.json` (the source of truth for
- * custom layers) and `config.toml` (which carries the generated projection).
- * Atomic rename makes each write individually torn-free; it does nothing about
- * a crash between them, or about another writer touching a file after we read
- * it. That is what this module is for.
- *
- * THE JOURNAL IS PREPARED INTENT, NOT A COMMIT. Commit is deleting the journal
- * after both targets verify against the post-image. So a journal found on disk
- * always means the transaction never committed, and recovery rolls BACK. An
- * earlier design rolled forward from the post-image while also claiming a failed
- * request changes nothing; an audit showed the two rules cannot both hold.
- *
- * RECOVERY NEVER WRITES A FILE IT DOES NOT RECOGNISE. Each target is classified
- * independently against the pre- and post-image hashes, and a single
- * unrecognised target aborts the whole recovery. The failure this prevents is
- * concrete: crash after writing config.toml, user or Codex then edits it,
- * recovery sees a mismatch and overwrites their work with a stale image.
- */
+/** prompt-journal.ts — the write transaction behind the prompt-layer surface. */
 import type { AtomicWriteHooks } from "../config/atomic-write";
 import { existsSync, mkdirSync, openSync, closeSync, fsyncSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -258,9 +239,11 @@ export function recoverIfNeeded(
 ): RecoveryOutcome {
   if (codexHomeIsAbsent(dirname(expectedTargets.configPath)) && !existsSync(journalPath)) return { ok: true, action: "none" };
   const locked = withConfigWriteLockHeld(expectedTargets.configPath, heldConfigWriteLock, held => {
+  const unsettled = settleCodexChangeBeforeEdit(held);
   watchConfigWriteTargets(held, [journalPath, expectedTargets.storePath]);
   const raw = readOrNull(journalPath);
   if (raw === null) return { ok: true, action: "none" };
+  if (unsettled) return { ok: false, error: "recovery_required", detail: unsettled };
 
   const record = decodeJournal(raw);
   if (record === null) {

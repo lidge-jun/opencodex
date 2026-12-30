@@ -13,6 +13,7 @@ import { packageVersion } from "../lib/package-version";
 import { startBackupConfirmation } from "../update/backup-confirmation";
 import { codexHomeIsAbsent } from "../codex/codex-home-owner";
 import { getCodexHome } from "../codex/paths";
+import { automaticCodexWriteSkip } from "../codex/change-record";
 import { admitUpdateRestartChild } from "./update-restart-child";
 import { HEALTH_SENTINEL_STANDALONE_ARG, startServiceHealthSentinel } from "../service/health-sentinel-launch";
 import { UpdateRestartRequired } from "./update-restart-candidate";
@@ -669,7 +670,10 @@ async function handleStart(options: { block?: boolean } = {}) {
     }
     removePid(process.pid);
     removeRuntimePort(process.pid);
-    if (teardown.restoreNativeCodex) {
+    // A signal is no decision about an interrupted write that may have changed config.toml. ocx stop decides itself.
+    const interrupted = teardown.restoreNativeCodex ? automaticCodexWriteSkip() : null;
+    if (interrupted) console.error(`⚠️  ${interrupted.message}`);
+    else if (teardown.restoreNativeCodex) {
       try {
         if (!codexHomeIsAbsent(getCodexHome())) {
           const restored = restoreNativeCodex({ stopping: true, withWriteGuard: restoreGuard.run });
@@ -774,8 +778,8 @@ async function handleStart(options: { block?: boolean } = {}) {
   // both would warn twice.
   const { consumeStartupCacheInvalidationWrite } = await import("../server");
   if (consumeStartupCacheInvalidationWrite() || startupSync.catalogWritten || startupSync.cacheSynced) {
-    const { warnIfStaleCodexAppServersAfterStartupWrite } = await import("../codex/app-server-processes");
-    warnIfStaleCodexAppServersAfterStartupWrite({ log: console });
+    const { warnIfStaleCodexAppServersAfterStartupWriteAsync } = await import("../codex/app-server-processes");
+    await warnIfStaleCodexAppServersAfterStartupWriteAsync({ log: console });
   }
   if (!siblingStart && !currentExternalCodexModelProvider() && !shouldInjectApiAuthHeader(config) && config.syncResumeHistory !== false) {
     historyGuardian = startHistoryMigrationGuardian();

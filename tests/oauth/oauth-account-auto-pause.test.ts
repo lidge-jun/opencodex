@@ -315,8 +315,6 @@ test("Google structured account refusals classify without accepting model permis
   expect(classifyPermanentAccountRefusal(403, { error: { code: 403, status: "PERMISSION_DENIED", message: "This model is not available in this project" } })).toBeUndefined();
 });
 
-// #7803: the Cloud Code Assist account-ban messages Google's backend returned in
-// google-gemini/gemini-cli #19501 (with its line wrap), #20813/#27388 and #27199.
 const ccaTosDisabled = "This service has been disabled in this account for violation of Terms of Service.";
 // Google's published feedback address, assembled so the privacy scan does not read it as personal data.
 const ccaFeedbackAddress = ["gemini-code-assist-user-feedback", "google.com"].join("@");
@@ -431,7 +429,6 @@ test("manual idempotent resume on an enabled key fences in-flight account auto-p
   expect(config.providers.fixture!.apiKey).toBe("synthetic-B");
 });
 
-// #8752: a Cloud Code Assist provider with no policy still pauses on Google's own permanent verdict.
 const ccaRow = { adapter: "google", googleMode: "cloud-code-assist", authMode: "oauth", baseUrl: "https://daily-cloudcode-pa.googleapis.com" };
 const relayBaseUrl = "https://cloudcode-relay.example.test";
 const ccaProvider = (config: OcxConfig, name: string, accountAutoPause?: OcxConfig["providers"][string]["accountAutoPause"], baseUrl = ccaRow.baseUrl) => {

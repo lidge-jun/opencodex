@@ -685,7 +685,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return new Response(resp.body, { status: 503, headers });
       }
 
-      // Checked synchronously: an await here would delay every later route's admission capture.
       if (isOllamaNativePath(url.pathname)) {
         const native = await dispatchOllamaRoute(req, url, { config, policy, requestServer, requestMetricsLogContext, drainingResponse, runAdmittedHttpTurn });
         if (native) return native;
@@ -787,15 +786,9 @@ export function createServeOptions(ctx: ServeOptionsContext) {
       }
 
       if (url.pathname === "/v1/catalog" && (req.method === "GET" || req.method === "HEAD")) {
-        // #809: remote Codex clients need the model catalog, and the only prior source was
-        // GET /api/catalog behind management auth — so operators had to hand out an admin
-        // token to read a list of models. This route fixes that on the data plane instead of
-        // widening /api/*, which stays exactly as restricted as before.
-        //
-        // resolveApiAuth (not resolveResponsesApiAuth) for the same reason /v1/models uses
-        // it: nothing here forwards a caller credential upstream, so accepting the dedicated
-        // header, a recognized bearer, or x-api-key is safe — and rejecting x-api-key would
-        // 401 Anthropic-SDK clients holding a perfectly valid data credential.
+        // Remote Codex clients need the model catalog, and the only prior source was GET
+        // /api/catalog behind management auth — so operators had to hand out an admin token to read
+        // a list of models.
         const admission = resolveApiAuth(req, policy);
         if (!admission) return withCors(formatErrorResponse(401, "authentication_error", "opencodex API key required"), req, policy);
         if (!isAllowedRequestOrigin(req, policy)) {
@@ -895,14 +888,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         if (!isAllowedRequestOrigin(req, policy)) {
           return withCors(formatErrorResponse(403, "origin_rejected", "cross-origin data-plane request blocked"), req, policy);
         }
-        // Role gate AFTER admission, deliberately: answering an unauthenticated caller would
-        // turn this into a free "is that machine a hub?" probe. A standalone or client install
-        // gains no public surface — only a hub or an active `hub-link` listener serves it.
-        //
-        // Built, not formatErrorResponse'd, for the same reason /v1/catalog builds its 404: the
-        // code has to distinguish "this route exists and this host is not a hub" from "this
-        // build has no such route", which is the difference between admission proof and a
-        // vacuous pass in tests/server/api-key-attribution.test.ts.
+        // Role gate AFTER admission, deliberately: answering an unauthenticated caller would turn
+        // this into a free "is that machine a hub?" probe.
         if (config.runtimeRole !== "hub" && ingress !== "hub-link") {
           return withCors(
             new Response(JSON.stringify({
@@ -1271,7 +1258,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return ownsRequestLog ? withMessagesRequestLogId(response, requestId) : response;
       }
 
-      // OpenAI Chat Completions inbound (GitHub Copilot App / OpenAI-compatible clients).
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") {
         disableResponsesRequestTimeout(req, requestServer);
         if (isDraining()) {
@@ -1403,11 +1389,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }, { requestId, start, logCtx });
       }
 
-      // Voice / Realtime WebSocket relay. Sideband joins: Frameless /v1/live/{callId};
-      // Realtime v1 /v1/realtime?call_id= (or /v1/realtime/calls/{callId}). Standalone
-      // sessions (codex-rs thread/realtime/start, WebSocket transport — the desktop voice
-      // path): /v1/realtime?intent=quicksilver&model= and /v1/live?model=.
-      // Transparent bidirectional relay.
       const liveSidebandTarget = req.headers.get("upgrade")?.toLowerCase() === "websocket"
         ? parseLiveSidebandTarget(url.pathname, url.searchParams, url.search.replace(/^\?/, ""))
         : null;
@@ -1615,16 +1596,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
             : withManagementCors(new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } }), req, config);
         }
         if (req.method === "POST") {
-          // This endpoint is reachable WITHOUT a credential — that is the point of a pairing
-          // exchange — so the body limit has to hold against a caller who controls the
-          // framing. A declared Content-Length is a claim, not a bound: omit the header and
-          // `Number(null ?? "0")` is 0, send `Transfer-Encoding: chunked` and there is no
-          // header at all. Both used to pass the pre-check and land in `req.text()`, which
-          // buffers whatever arrives. The post-check then measured a string the process had
-          // already been forced to hold.
-          //
-          // So the declared length is only a cheap early reject, and the real bound is
-          // applied while reading: stop at limit+1 bytes and never accumulate more.
           const declaredLength = Number(req.headers.get("content-length") ?? "0");
           if (!Number.isFinite(declaredLength) || declaredLength > GUI_PAIRING_EXCHANGE_BODY_LIMIT) {
             return withManagementCors(Response.json({ error: "pairing exchange body too large" }, { status: 413, headers: { "Cache-Control": "no-store" } }), req, config);
@@ -1687,10 +1658,6 @@ export function createServeOptions(ctx: ServeOptionsContext) {
     websocket: createWebsocketHandler(ctx, requestMetrics),
   } as const;
   const routeFetch = serveOptions.fetch;
-  // x-opencodex-served-by on GET /v1/models, whichever branch answered (src/remote/served-by.ts).
-  // Each request runs with its own caller slot, which admission fills for turn-state handle binding.
-  // Each request also carries its peer snapshot (listener + kernel-observed address), read by local-only providers,
-  // and the feature kill switches as they were when it arrived (src/features/kill-switches.ts).
   return { ...serveOptions, fetch: (req: Request, requestServer: Server<WsData>): Promise<Response> => runWithRequestPeer(
     classifyRequestPeer(ingressForServer(requestServer), requestServer.requestIP?.(req)?.address ?? interceptedRequestPeerAddress(req), config.dashboardTrustedProxy, req.headers), () => runWithFeatureSnapshot(() => runTurnStateCallerScope(async () => {
       const path = codexCompatibleUrl(req.url).pathname;

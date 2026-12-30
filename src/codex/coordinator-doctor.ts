@@ -239,7 +239,12 @@ export function inspectCodexCoordinator(): CodexCoordinatorDiagnostic {
   return inspectCodexCoordinatorPath(resolved.path);
 }
 
-/** Inspect one already-resolved coordinator path without creating SQLite state. */
+export function codexCoordinatorHasNoRow(): boolean {
+  const found = inspectCodexCoordinator();
+  if (["zero-byte", "unversioned-empty", "rowless"].includes(found.kind)) return true;
+  return found.kind === "unsafe" && found.path !== null && lstatSync(found.path, { throwIfNoEntry: false })?.size === 0;
+}
+
 export function inspectCodexCoordinatorPath(path: string): CodexCoordinatorDiagnostic {
   const target = inspectTarget(path);
   if (target.kind === "absent") return { kind: "absent", path };

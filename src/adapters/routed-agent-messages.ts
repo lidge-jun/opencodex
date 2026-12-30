@@ -1,15 +1,10 @@
 import { hasItemProvenance, isHistoricalItem, REPLAY_HISTORICAL_ITEM } from "../responses/item-provenance";
 
 /**
- * `agent_message` is Codex's private multi-agent input item: it exists only in the ChatGPT
- * Codex backend's schema. Codex replays every sub-agent reply in the history it sends, so
- * once a thread has used sub-agents, a routed Responses destination answers the whole body
- * with `422 unknown item type "agent_message"` and every later turn of that thread fails the
- * same way. Rewrite the item as the public user message it already is.
- *
- * Genuine ciphertext and unknown part types keep their existing fail-closed path: the
- * encrypted v2 task surface owns those, through `unreadable_encrypted_agent_task` and the
- * opt-in recovery route. Providers using `authMode: "forward"` never reach this function.
+ * `agent_message` is Codex's private multi-agent input item: it exists only in the ChatGPT Codex
+ * backend's schema. Genuine ciphertext and unknown part types keep their existing fail-closed path:
+ * the encrypted v2 task surface owns those, through `unreadable_encrypted_agent_task` and the opt-in
+ * recovery route.
  */
 export function normalizeRoutedAgentMessages(
   body: unknown,

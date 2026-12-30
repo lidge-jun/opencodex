@@ -27,7 +27,6 @@ describe("outbound body guard", () => {
   });
 
   test("measures UTF-8 bytes, not code units", () => {
-    // A 1-character string is 3 bytes here; measuring .length would wrongly admit it.
     const result = checkOutboundBodySize("界", 2);
     expect(result.admitted).toBe(false);
     expect(result.bytes).toBe(3);
@@ -62,7 +61,6 @@ describe("outbound body guard", () => {
   });
 
   test("finds images nested in function_call_output, not just message content", () => {
-    // Replayed tool results are a common place for accumulated screenshots to hide.
     const body = JSON.stringify({
       input: [{
         type: "function_call_output",

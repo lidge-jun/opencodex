@@ -809,7 +809,6 @@ export function nextNativeProfileLabel(vault: Pick<NativeMainProfileVaultV1, "pr
   }
 }
 
-/** Login address of an envelope, taken only from a token that may describe this workspace's member. */
 export function nativeEnvelopeEmail(envelope: Pick<NativeEnvelopeSnapshot, "text">): string | undefined {
   try {
     const { evidence } = resolveNativeWorkspace(JSON.parse(envelope.text.replace(/^\uFEFF/, "")).tokens);

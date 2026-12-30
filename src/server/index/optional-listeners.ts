@@ -86,7 +86,6 @@ export interface OptionalListenerSet<T> {
   linkTraffic(linkId: string): import("../../link/traffic").LinkTrafficCounters;
   /** The last relayed catalog pull of a link in this process; null before start or before any pull. */
   catalogPull(linkId: string): CatalogPull | null;
-  /** Write every catalog pull still held in memory; a failed write is logged and kept for the next attempt. */
   flushCatalogPulls(): void;
   status(): LinkListenerStatus;
   linkStatus(): LinkListenerStatus;
@@ -124,8 +123,6 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
   const localControl = createLocalControlListener<T>();
   let activeConfig: OcxConfig | undefined;
   let stopJevQuotaActivation: (() => void) | undefined;
-  // Readiness proofs of multi-route candidates: registered by the supervisor, admitted by the
-  // hub-link catalog admission below, valid only under the link's current tunnel generation.
   const routeProofs = createRouteProofRegistry({ generationOf: linkId => supervisor.connectionGeneration?.(linkId) });
   const leaseStorePath = linkDeps.storePath ?? linkStorePath();
   const readLeaseStore = () => (linkDeps.readStore ?? readLinkStore)(leaseStorePath);
@@ -215,10 +212,6 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
   let stopChildOps: (() => void) | undefined;
   // Bumped by stop() and by every "not owned" sync, so an import still in flight cannot start a host afterwards.
   let childOpsGeneration = 0;
-  /**
-   * The Child-ops host runs exactly while the link listener owns its socket, which it does only when links.json has
-   * links. start() stays synchronous: the import is not awaited (the startServer no-await window, AGENTS.md).
-   */
   const syncChildOpsHost = (): void => {
     if (!linkListenerOwnsTarget(linkListener.status())) {
       childOpsGeneration += 1;
@@ -320,7 +313,6 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
         maxRequestBodySize: ctx.maxRequestBodySize,
         dispatch: ctx.dispatch,
       });
-      // Sync reverse SSH tunnels only once the restricted CONNECT listener has a bound port.
       const supervisorRemote = createClaudeRemoteTunnelSupervisor();
       remoteTunnelSupervisor = supervisorRemote;
       setClaudeRemoteTunnelSupervisor(supervisorRemote);
@@ -354,14 +346,7 @@ export function createOptionalListenerSet<T>(linkDeps: LinkListenerDeps = {},
     async stop() {
       let failure: unknown;
       stopLeaseFallback();
-      // First, before any other await. The local control socket's ownership record is released
-      // synchronously inside this call, and the shutdown that follows can take a long time: a
-      // supervisor stop over SSH, a link drain, the intercept pair. The public listener is already
-      // closed by then, so an independent `ocx start` sees a free port and no runtime record; if
-      // the lease were still held by this live pid it would read as a live owner and that
-      // successor would refuse the port for good.
       try { await localControl.stop(); } catch (error) { failure = error; }
-      // Synchronous: no automatic Child job is submitted once the supervisor starts tearing tunnels down.
       childOpsGeneration += 1;
       stopChildOps?.();
       stopChildOps = undefined;

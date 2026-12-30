@@ -108,7 +108,6 @@ describe("1. Zero prompt-cache breakage: persistent SDK sessions, live reuse & -
     }
     expect(state.sends).toBe(1);
     expect(state.spawns).toBe(1);
-    // The same key on a different lifetime has no claim on these hashes.
     expect(getClaudeContinuityHistory(makeOwner("storage-continuity").owner)).toBeUndefined();
     const owner = follow._acpResumeOwner!;
     expect(getClaudeContinuityHistory(owner)?.expectedHashes).toHaveLength(2);

@@ -7,6 +7,7 @@
 //! `publicProviderBaseUrl` (`src/lib/provider-url.ts`).
 
 use hyper::{Response, StatusCode};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::config::{ComboConfig, ProviderConfig, ProviderModelSpec};
@@ -265,14 +266,27 @@ pub fn handle_models(state: &HostState) -> Response<RespBody> {
     json_response(StatusCode::OK, &Value::Array(rows))
 }
 
+/// A struct, because `json!` sorts its keys and TypeScript writes the fence first.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ComboList<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_fence: Option<&'a str>,
+    combos: Vec<Value>,
+}
+
 pub fn handle_combos(state: &HostState) -> Response<RespBody> {
-    let combos: Vec<Value> = state
+    let combos = state
         .config
         .combos
         .iter()
         .map(|(id, c)| Value::Object(combo_dto(id, c)))
         .collect();
-    json_response(StatusCode::OK, &json!({ "combos": combos }))
+    let body = ComboList {
+        write_fence: state.combo_write_fence(),
+        combos,
+    };
+    json_response(StatusCode::OK, &body)
 }
 
 pub fn handle_settings(state: &HostState) -> Response<RespBody> {

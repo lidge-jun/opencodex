@@ -1,16 +1,3 @@
-/**
- * Token Guardian — background proactive OAuth refresh.
- *
- * Keeps idle tokens from aging out server-side (the reported multi-account Codex-pool bug) by
- * refreshing them BEFORE a request needs them. It is a CALLER of the existing refresh machinery —
- * it adds no new refresh/locking logic:
- *   - single-account providers → getValidAccessToken() (in-memory dedup + persist)
- *   - multi-account Codex pool  → getValidCodexToken()  (file lock + generation CAS + grant fingerprint)
- *
- * Safety by construction: the guardian only touches a provider whose EFFECTIVE refreshPolicy is
- * "proactive", and the global switch (config.tokenGuardian.enabled) defaults OFF, so a default
- * install adds zero ToS-detection surface. See devlog 260703_oauth-multi-account-refresh-and-tos.
- */
 import { loadConfig } from "../config";
 import type { OcxConfig, OcxTokenGuardianConfig } from "../types";
 import { listAccounts } from "./store";
@@ -326,12 +313,6 @@ export function reconcileGuardianBackoff(context: GenerationContext): number {
   return removed;
 }
 
-/**
- * Start the background sweep loop. Returns a handle whose stop() clears the pending timer (in-flight
- * refreshes settle on their own). Schedules recursively so each interval gets fresh jitter. The loop
- * runs even when the guardian is disabled (each sweep is a cheap no-op) so toggling `enabled` in
- * config takes effect on the next tick without a restart.
- */
 export function startTokenGuardian(): TokenGuardianHandle {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

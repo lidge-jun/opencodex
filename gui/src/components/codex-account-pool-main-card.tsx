@@ -82,11 +82,6 @@ export function CodexAccountPoolMainCard({
   autoSwitchDisabled: boolean;
   /** In-flight manual switch, which writes the same pin an order write clears. */
   switchingId: string | null;
-  /**
-   * The account carrying the pin, which is not always the one routing is on: the pin caps
-   * selection at its own tier, and under round-robin or fill-first the cursor still moves
-   * within that tier. Badge the account the operator chose, not wherever routing landed.
-   */
   pinnedId?: string | null;
   /** Opens the release confirm when the pinned badge is selected again. */
   onUnpin: (account: CodexAccountEntry) => void;
@@ -220,10 +215,6 @@ export function CodexAccountPoolMainCard({
               // may legitimately be named `main` (the id pattern allows it), and that account's
               // control would then claim the same DOM id, pointing this label at its dropdown.
               selectId={`codex-account-priority-${mainSwitchEntry.id}`}
-              // Any in-flight order write, not just this card's: order writes share one mutation
-              // ref, so a pick made during another card's write returns "busy" and is dropped
-              // silently. Mirrors pauseBusy. A pending switch counts too — it writes the same
-              // pin this clears, so the controller refuses to overlap them, just as silently.
               disabled={priorityUpdatingId !== null || switchingId !== null}
               onChange={(priority) => onPriorityChange(mainSwitchEntry, priority)}
             />
@@ -317,8 +308,6 @@ export function CodexAccountPoolMainCard({
           <QuotaBars
             quota={main?.quota ?? null}
             plan={main?.plan}
-            threshold={mainSwitchEntry.autoSwitchThresholdOverride ?? threshold}
-            displayMode="remaining"
             t={t}
             pending={main != null && main.quota == null && (loading || !showCredits)}
             afterWeekly={showCredits && !loading ? <CodexCreditsRow credits={main?.credits} t={t} locale={locale} /> : undefined}
@@ -446,10 +435,6 @@ export function CodexAccountPoolActionButtons({
   );
 }
 
-/**
- * Standalone-page action row: the pause/refresh pair, moved out of the page head and
- * placed on the accounts panel they operate on.
- */
 export function CodexAccountPoolActions(props: {
   t: TFn;
   refreshingQuota: boolean;
@@ -490,7 +475,7 @@ export function CodexAccountPoolLoadStates({
             <span className="acc-skel h-4 w-16 rounded-full" />
           </div>
           <div className="acc-row__meters">
-            <QuotaBars quota={null} threshold={0} t={t} pending />
+            <QuotaBars quota={null} t={t} pending />
           </div>
         </div>
         <span className="sr-only">{t("pws.accountsLoading")}</span>

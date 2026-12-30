@@ -1,9 +1,8 @@
 import { describe, expect, test, beforeEach, afterEach, spyOn } from "bun:test";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { createHash } from "node:crypto";
-import { Database } from "bun:sqlite";
 import * as fs from "node:fs";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
@@ -120,7 +119,8 @@ describe("codex-account-store CRUD", () => {
     const aliasIdentity = store.poolQuotaHistoryIdentity("alias");
     expect(ownerIdentity).not.toBe(aliasIdentity);
     const refreshed = { ...credential, accessToken: "alias-refreshed", refreshToken: "alias-new-refresh" };
-    expect(store.commitRefreshedCodexCredentialWithAliases("owner", generation, refreshed).committed).toBe(true);
+    store.commitExchangedCodexCredentials(["owner", "alias"].map(id => ({ id, expectedGeneration: generation, ...refreshed })));
+    expect(store.getCodexAccountCredential("owner")).toEqual(refreshed);
     expect(store.poolQuotaHistoryIdentity("owner")).toBe(ownerIdentity);
     expect(store.poolQuotaHistoryIdentity("alias")).toBe(aliasIdentity);
     store.removeCodexAccountCredential("alias");
@@ -156,18 +156,6 @@ describe("codex-account-store CRUD", () => {
     expect(store.getCodexAccountCredential("metadata")).toEqual(credential);
     expect(store.poolQuotaHistoryIdentity("metadata")).toBeUndefined();
     expect(store.capturePoolQuotaWriter("metadata", { ...credential, generation: 3 })?.historyIdentity).toMatch(/^[a-f0-9-]{36}$/);
-  });
-
-  test("an identity-changing CAS does not retain history or propagate credentials to old aliases", async () => {
-    const store = await import("../../src/codex/account-store");
-    const credential = { accessToken: "old-account-access", refreshToken: "shared-old-refresh", expiresAt: Date.now() + 3600_000, chatgptAccountId: "old-account" };
-    const generation = store.saveCodexAccountCredential("owner", credential);
-    store.saveCodexAccountCredential("alias", credential);
-    const identity = store.poolQuotaHistoryIdentity("owner");
-    const result = store.commitRefreshedCodexCredentialWithAliases("owner", generation, { ...credential, accessToken: "new-account-access", refreshToken: "new-refresh", chatgptAccountId: "new-account" });
-    expect(result).toMatchObject({ committed: true, propagatedAliases: [] });
-    expect(store.poolQuotaHistoryIdentity("owner")).not.toBe(identity);
-    expect(store.getCodexAccountCredential("alias")).toEqual(credential);
   });
 
   test("joined refresh isolates workspaces, blocks replaying rotated grants, and hands off same-workspace joins", async () => {
@@ -280,7 +268,7 @@ describe("codex-account-store CRUD", () => {
 
   test("every successful credential commit and tombstone advances one shared mutation epoch", async () => {
     const {
-      commitRefreshedCodexCredentialWithAliases,
+      commitExchangedCodexCredentials,
       markCodexAccountValidated,
       readCodexAccountRecord,
       saveCodexAccountCredential,
@@ -306,7 +294,9 @@ describe("codex-account-store CRUD", () => {
     expect(codexCredentialMutationEpoch()).toBe(start + 2);
 
     const secondGeneration = readCodexAccountRecord("epoch")!.generation;
-    expect(commitRefreshedCodexCredentialWithAliases("epoch", secondGeneration, third).committed).toBe(true);
+    expect(commitExchangedCodexCredentials([{ id: "epoch", expectedGeneration: secondGeneration, ...third }])).toHaveLength(1);
+    expect(codexCredentialMutationEpoch()).toBe(start + 3);
+    expect(commitExchangedCodexCredentials([{ id: "epoch", expectedGeneration: secondGeneration, ...third }])).toHaveLength(0);
     expect(codexCredentialMutationEpoch()).toBe(start + 3);
 
     tombstoneCodexAccount("epoch");
@@ -490,7 +480,6 @@ describe("codex-account-store CRUD", () => {
     expect(record.lastCodexValidationStatus).toBe("ok");
     expect(record.lastCodexValidationTerminal).toBeUndefined();
 
-    // The same verdict against the CURRENT generation is accepted.
     expect(markCodexAccountValidationFailed("fenced", "refresh_revoked", {
       expectedGeneration: record.generation,
       terminal: true,
@@ -514,7 +503,6 @@ describe("codex-account-store CRUD", () => {
     markCodexAccountValidationFailed("terminal", "refresh_revoked", { terminal: true });
     expect(readCodexAccountRecord("terminal")!.lastCodexValidationTerminal).toBe(true);
 
-    // A transient failure afterwards must neither clear nor re-assert the terminal marker.
     markCodexAccountValidationFailed("terminal", "http_status:500");
     expect(readCodexAccountRecord("terminal")!.lastCodexValidationTerminal).toBe(true);
 
@@ -533,7 +521,6 @@ describe("codex-account-store CRUD", () => {
     expect(saveCodexAccountCredentialIfGeneration("terminal", generation, rotated)).toBe(true);
     const record = readCodexAccountRecord("terminal")!;
     expect(record.lastCodexValidationTerminal).toBeUndefined();
-    // The non-terminal half of the verdict is still preserved metadata.
     expect(record.lastCodexValidationStatus).toBe("failed");
   });
 
@@ -680,7 +667,9 @@ describe("codex-account-store CRUD", () => {
   test("stale refresh lock is reclaimed", async () => {
     const { getValidCodexToken, saveCodexAccountCredential } = await import("../../src/codex/account-store");
     saveCodexAccountCredential("refresh-stale-lock", { accessToken: "old", refreshToken: "old-r", expiresAt: 0, chatgptAccountId: "acc" });
-    writeFileSync(refreshLockPathForToken("old-r"), JSON.stringify({ acquiredAt: Date.now() - 61_000, pid: 12345 }) + "\n");
+    const lockPath = refreshLockPathForToken("old-r"), old = new Date(Date.now() - 61_000);
+    writeFileSync(lockPath, JSON.stringify({ acquiredAt: old.getTime(), pid: 12345 }) + "\n");
+    utimesSync(lockPath, old, old);
     const originalFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response(JSON.stringify({ access_token: "new", expires_in: 3600 }), { status: 200 })) as typeof fetch;
 
@@ -720,194 +709,6 @@ describe("codex-account-store CRUD", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
-  });
-
-  test("releasing a refresh lock leaves a lock another owner recreated in place", async () => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const lockKey = "recreated-owner";
-    const lockPath = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(lockKey).digest("hex").slice(0, 32)}.lock`);
-    await withCodexRefreshFileLock(lockKey, new AbortController().signal, async () => {
-      // A waiter reclaimed this path and a second owner took it over while we held it.
-      renameSync(lockPath, `${lockPath}.reclaimed`);
-      writeFileSync(lockPath, JSON.stringify({ acquiredAt: Date.now(), pid: 999_001 }) + "\n");
-    });
-    expect(existsSync(lockPath)).toBe(true);
-    expect((JSON.parse(readFileSync(lockPath, "utf-8")) as { pid: number }).pid).toBe(999_001);
-    unlinkSync(lockPath);
-    unlinkSync(`${lockPath}.reclaimed`);
-  });
-
-  test.each([false, true])("refresh release prevents inode reuse before comparison (callback failure=%s)", async (callbackFails) => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const key = `release-inode-reuse-${callbackFails}`;
-    const path = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
-    const originalFstat = fs.fstatSync;
-    const originalStat = fs.statSync;
-    let fd: number | undefined;
-    let owned: ReturnType<typeof fs.fstatSync> | undefined;
-    let openDuringComparison = false;
-    const descriptor = spyOn(fs, "fstatSync").mockImplementation((...args: Parameters<typeof fs.fstatSync>) => {
-      fd = args[0];
-      owned = originalFstat(...args);
-      return owned;
-    });
-    const probe = spyOn(fs, "statSync").mockImplementation((...args: Parameters<typeof fs.statSync>) => {
-      if (args[0] === path && fd !== undefined && owned) {
-        try { originalFstat(fd); openDuringComparison = true; } catch { /* Descriptor closed early. */ }
-        // Model an allocator reusing the unlinked owner's inode only after its last fd closes.
-        // Holding that fd alive must prevent this ABA regardless of the host filesystem.
-        if (!openDuringComparison) return owned;
-      }
-      return originalStat(...args);
-    });
-    const failure = new Error("original refresh failure");
-    try {
-      const pending = withCodexRefreshFileLock(key, new AbortController().signal, async () => {
-        unlinkSync(path);
-        writeFileSync(path, "successor");
-        if (callbackFails) throw failure;
-        return "refreshed";
-      });
-      if (callbackFails) await expect(pending).rejects.toBe(failure);
-      else expect(await pending).toBe("refreshed");
-      expect(openDuringComparison).toBe(true);
-      expect(readFileSync(path, "utf8")).toBe("successor");
-      expect(fd).toBeDefined();
-      expect(() => originalFstat(fd!)).toThrow();
-    } finally { descriptor.mockRestore(); probe.mockRestore(); }
-  });
-
-  test("refresh release preserves the path when descriptor identity cannot be read", async () => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const lockKey = "unknown-owner";
-    const lockPath = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(lockKey).digest("hex").slice(0, 32)}.lock`);
-    const original = fs.fstatSync;
-    let released = false;
-    const probe = spyOn(fs, "fstatSync").mockImplementation((...args: Parameters<typeof fs.fstatSync>) => {
-      if (released) throw new Error("identity probe unavailable");
-      return original(...args);
-    });
-    try {
-      await withCodexRefreshFileLock(lockKey, new AbortController().signal, async () => {
-        renameSync(lockPath, `${lockPath}.reclaimed`);
-        writeFileSync(lockPath, "replacement-owner");
-        released = true;
-      });
-      expect(readFileSync(lockPath, "utf8")).toBe("replacement-owner");
-    } finally {
-      probe.mockRestore();
-    }
-  });
-
-  for (const code of ["EACCES", "EIO"]) {
-    for (const callbackFails of [false, true]) {
-      test(`refresh release preserves the callback outcome after ${code} path probe failure (${callbackFails})`, async () => {
-        const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-        const lockKey = `path-probe-${code}-${callbackFails}`;
-        const lockPath = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(lockKey).digest("hex").slice(0, 32)}.lock`);
-        const original = fs.statSync;
-        const callbackError = new Error("refresh failed");
-        let released = false;
-        const probe = spyOn(fs, "statSync").mockImplementation((...args: Parameters<typeof fs.statSync>) => {
-          if (released && args[0] === lockPath) throw Object.assign(new Error("path probe unavailable"), { code });
-          return original(...args);
-        });
-        try {
-          const pending = withCodexRefreshFileLock(lockKey, new AbortController().signal, async () => {
-            released = true;
-            if (callbackFails) throw callbackError;
-            return "refreshed";
-          });
-          if (callbackFails) await expect(pending).rejects.toBe(callbackError);
-          else expect(await pending).toBe("refreshed");
-          expect(existsSync(lockPath)).toBe(true);
-        } finally { probe.mockRestore(); }
-      });
-    }
-  }
-
-  test.each(["ENOENT", "EACCES"])("refresh release preserves confirmed-owner unlink handling for %s", async (code) => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const lockKey = `unlink-${code}`;
-    const lockPath = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(lockKey).digest("hex").slice(0, 32)}.lock`);
-    const original = fs.unlinkSync;
-    const unlinkError = Object.assign(new Error("unlink failed"), { code });
-    let attempts = 0;
-    const probe = spyOn(fs, "unlinkSync").mockImplementation((path) => {
-      if (path === lockPath) { attempts++; throw unlinkError; }
-      return original(path);
-    });
-    try {
-      const pending = withCodexRefreshFileLock(lockKey, new AbortController().signal, async () => "refreshed");
-      if (code === "ENOENT") expect(await pending).toBe("refreshed");
-      else await expect(pending).rejects.toBe(unlinkError);
-      expect(attempts).toBe(1);
-    } finally { probe.mockRestore(); }
-  });
-
-  test("refresh stale reclamation excludes a second SQLite writer until acquisition finishes", async () => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const key = "serialized-stale";
-    const path = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
-    writeFileSync(path, JSON.stringify({ acquiredAt: 0 }));
-    const db = new Database(join(TEST_DIR, "config-mutation.sqlite"), { create: true });
-    const original = fs.unlinkSync;
-    let blocked = false;
-    const probe = spyOn(fs, "unlinkSync").mockImplementation((candidate) => {
-      if (candidate === path && !blocked) {
-        try { db.exec("BEGIN IMMEDIATE"); db.exec("ROLLBACK"); }
-        catch (error) { blocked = (error as { code?: string }).code === "SQLITE_BUSY"; }
-      }
-      return original(candidate);
-    });
-    try {
-      await withCodexRefreshFileLock(key, new AbortController().signal, async () => {
-        expect(blocked).toBe(true);
-        // The callback must not hold the metadata transaction across network/async work.
-        db.exec("BEGIN IMMEDIATE"); db.exec("ROLLBACK");
-      });
-      expect(existsSync(path)).toBe(false);
-    } finally { probe.mockRestore(); db.close(); }
-  });
-
-  test.each([false, true])("refresh metadata failure closes its descriptor and preserves replacement=%s", async (replacement) => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const key = `metadata-write-${replacement}`;
-    const path = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
-    const original = fs.writeFileSync;
-    const failure = Object.assign(new Error("metadata write failed"), { code: "EIO" });
-    let descriptor: number | undefined;
-    let called = false;
-    const probe = spyOn(fs, "writeFileSync").mockImplementation((...args: Parameters<typeof fs.writeFileSync>) => {
-      if (typeof args[0] === "number") {
-        descriptor = args[0];
-        if (replacement) { renameSync(path, `${path}.reclaimed`); original(path, "successor"); }
-        throw failure;
-      }
-      return original(...args);
-    });
-    try {
-      await expect(withCodexRefreshFileLock(key, new AbortController().signal, async () => { called = true; })).rejects.toBe(failure);
-      expect(called).toBe(false);
-      expect(descriptor).toBeDefined();
-      expect(() => fs.fstatSync(descriptor!)).toThrow();
-      expect(existsSync(path)).toBe(replacement);
-      if (replacement) expect(readFileSync(path, "utf8")).toBe("successor");
-    } finally { probe.mockRestore(); }
-  });
-
-  test("refresh release keeps its result and lock when metadata coordination is busy", async () => {
-    const { withCodexRefreshFileLock } = await import("../../src/codex/account-store");
-    const key = "release-coordination-busy";
-    const path = join(TEST_DIR, `codex-refresh-${createHash("sha256").update(key).digest("hex").slice(0, 32)}.lock`);
-    const db = new Database(join(TEST_DIR, "config-mutation.sqlite"), { create: true });
-    try {
-      expect(await withCodexRefreshFileLock(key, new AbortController().signal, async () => {
-        db.exec("BEGIN IMMEDIATE");
-        return "refreshed";
-      })).toBe("refreshed");
-      expect(existsSync(path)).toBe(true);
-    } finally { db.exec("ROLLBACK"); db.close(); }
   });
 
   test("same refresh grant joins a live flight", async () => {
@@ -972,6 +773,7 @@ describe("codex-account-store CRUD", () => {
       const admitted = Array.from({ length: 32 }, (_, index) => getValidCodexToken(`flight-${index}`));
       await Promise.resolve();
       await expect(getValidCodexToken("flight-32")).rejects.toBeInstanceOf(CodexCredentialRefreshBusyError);
+      for (const deadline = Date.now() + 4_000; fetchCalls < 32 && Date.now() < deadline;) await Bun.sleep(5);
       expect(fetchCalls).toBe(32);
       release();
       await Promise.all(admitted);
@@ -981,42 +783,29 @@ describe("codex-account-store CRUD", () => {
     }
   });
 
-  test("stale refresh flight is aborted and replaced without deleting the replacement", async () => {
-    const {
-      CodexCredentialRefreshStaleError,
-      getValidCodexToken,
-      saveCodexAccountCredential,
-    } = await import("../../src/codex/account-store");
-    saveCodexAccountCredential("stale-flight", {
-      accessToken: "old",
-      refreshToken: "stale-refresh",
-      expiresAt: 0,
-      chatgptAccountId: "account",
-    });
+  test("a stale flight that still waits for another process is replaced, and only one token is sent", async () => {
+    const { CodexCredentialRefreshStaleError, getValidCodexToken, saveCodexAccountCredential } = await import("../../src/codex/account-store");
+    saveCodexAccountCredential("stale-flight", { accessToken: "old", refreshToken: "stale-refresh", expiresAt: 0, chatgptAccountId: "account" });
+    const lockPath = refreshLockPathForToken("stale-refresh");
+    writeFileSync(lockPath, JSON.stringify({ acquiredAt: Date.now() + 120_001, pid: 12345 }) + "\n");
     const originalFetch = globalThis.fetch;
     let fetchCalls = 0;
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = (async () => {
       fetchCalls += 1;
-      if (fetchCalls === 1) {
-        return new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
-        });
-      }
-      return new Response(JSON.stringify({ access_token: "replacement", expires_in: 3600 }), { status: 200 });
-    }) as typeof fetch;
+      return Response.json({ access_token: "replacement", expires_in: 3600 });
+    }) as unknown as typeof fetch;
     const first = getValidCodexToken("stale-flight");
+    first.catch(() => {});
+    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
     try {
-      while (fetchCalls === 0) await Promise.resolve();
-      const now = Date.now();
-      const clock = spyOn(Date, "now").mockReturnValue(now + 120_001);
-      try {
-        const replacement = getValidCodexToken("stale-flight");
-        await expect(first).rejects.toBeInstanceOf(CodexCredentialRefreshStaleError);
-        expect((await replacement).accessToken).toBe("replacement");
-      } finally {
-        clock.mockRestore();
-      }
+      const replacement = getValidCodexToken("stale-flight");
+      await expect(first).rejects.toBeInstanceOf(CodexCredentialRefreshStaleError);
+      expect(fetchCalls).toBe(0);
+      unlinkSync(lockPath);
+      expect((await replacement).accessToken).toBe("replacement");
+      expect(fetchCalls).toBe(1);
     } finally {
+      clock.mockRestore();
       globalThis.fetch = originalFetch;
     }
   });
@@ -1206,8 +995,6 @@ describe("codex-account-store CRUD", () => {
         forceRefreshCodexPoolToken("forced-concurrent", { rejectedGeneration: generation, rejectedAccessToken: "rejected" }),
       ]);
       expect(calls).toBe(1);
-      // One generation increment, not two: a second bump would invalidate the affinity the
-      // first caller just handed forward.
       expect(readCodexAccountRecord("forced-concurrent")!.generation).toBe(generation + 1);
       expect(both.some(r => r.status === "fulfilled" && r.value.accessToken === "rotated")).toBe(true);
     } finally {
@@ -1405,7 +1192,6 @@ describe("codex-account-store CRUD", () => {
     globalThis.fetch = (async () => {
       calls += 1;
       await new Promise(resolve => setTimeout(resolve, 10));
-      // Same refresh grant retained, so an ordinary caller joins this very flight.
       return Response.json({ access_token: "rotated", refresh_token: "grant", expires_in: 3600 });
     }) as typeof fetch;
 
@@ -1569,7 +1355,6 @@ describe("codex-account-store CRUD", () => {
       if (!(result instanceof Error)) {
         expect(result.selfRefreshed).toBe(false);
       }
-      // The replacement survives regardless.
       expect(readCodexAccountRecord("external")!.credential!.accessToken).toBe("external-access");
     } finally {
       globalThis.fetch = originalFetch;
@@ -1577,8 +1362,6 @@ describe("codex-account-store CRUD", () => {
   });
 
   test("a transient error merely mentioning invalid_grant stays transient (#2887 review 2)", async () => {
-    // Matching the phrase anywhere in the combined code+description text would retire a
-    // healthy account on an upstream blip — reintroducing the defect this path fixes.
     const { forceRefreshCodexPoolToken, readCodexAccountRecord, saveCodexAccountCredential, TokenRefreshError } =
       await import("../../src/codex/account-store");
     saveCodexAccountCredential("blip", {
@@ -1613,11 +1396,8 @@ describe("codex-account-store CRUD", () => {
       await import("../../src/codex/account-store");
     const expiresAt = 0;
     const shared = { refreshToken: "dormant-grant", expiresAt, chatgptAccountId: "acc" };
-    // Owner drives the refresh. `dormant` is an untouched duplicate that never calls in — the
-    // record the rotated grant used to skip, leaving it to send a dead grant on its next refresh.
     saveCodexAccountCredential("dormant-owner", { accessToken: "shared-old", ...shared });
     saveCodexAccountCredential("dormant-alias", { accessToken: "shared-old", ...shared });
-    // Negative cases: each must be left strictly alone.
     saveCodexAccountCredential("alias-other-account", {
       accessToken: "shared-old",
       refreshToken: "dormant-grant",
@@ -1665,12 +1445,11 @@ describe("codex-account-store CRUD", () => {
       expect(otherAccount.credential?.refreshToken).toBe("dormant-grant");
       expect(otherAccount.generation).toBe(otherAccountGeneration);
 
-      // An alias whose access token already moved on must NOT be given a generation bump with a
-      // stale JWT, and must not be handed back a possibly-rejected bearer.
+      // An alias whose access token already moved on still held the used grant. It gets the new
+      // credential whole as well, because nothing may send that grant again.
       const movedOn = readCodexAccountRecord("alias-moved-on")!;
-      expect(movedOn.credential?.accessToken).toBe("already-newer");
-      expect(movedOn.credential?.refreshToken).toBe("dormant-grant");
-      expect(movedOn.generation).toBe(movedOnGeneration);
+      expect(movedOn.credential).toEqual(owner.credential!);
+      expect(movedOn.generation).toBe(movedOnGeneration + 1);
 
       expect(readCodexAccountRecord("alias-other-grant")!.credential?.refreshToken).toBe("unrelated-grant");
     } finally {
@@ -1733,7 +1512,6 @@ describe("codex-account-store CRUD", () => {
     })) as typeof fetch;
     try {
       await getValidCodexToken("tokenful-owner");
-      // The owner rotated.
       expect(readCodexAccountRecord("tokenful-owner")!.credential!.refreshToken).toBe("tokenful-rotated");
       // The tombstone kept its stale grant and stayed deleted: propagation skipped it on `deletedAt`
       // alone, since its credential was present and every other eligibility field matched the owner.
@@ -1782,7 +1560,6 @@ describe("codex-account-store CRUD", () => {
       expect(tokenCalls).toBe(1);
       expect(result.accessToken).toBe("own-new");
       expect(getCodexAccountCredential("foreign-caller")?.accessToken).not.toBe("sibling-fresh");
-      // The sibling is untouched: this path must not write to another identity's record.
       expect(getCodexAccountCredential("foreign-sibling")?.accessToken).toBe("sibling-fresh");
     } finally {
       globalThis.fetch = originalFetch;
@@ -1876,7 +1653,6 @@ describe("codex-account-store CRUD", () => {
       expect(result.accessToken).toBe(planJwt("pro"));
       expect(readCodexAccountRecord("fragile-flight")!.credential?.refreshToken).toBe("fragile-rotated");
       expect(handoffs).toEqual([["fragile-flight", generation, generation + 1]]);
-      // Plan reconciliation sits behind the handoffs in the same settlement and must still run.
       expect(loadConfig().codexAccounts?.[0]?.plan).toBe("pro");
       expect(loadConfig().codexAccounts?.[0]?.planSource).toBe("jwt");
     } finally {

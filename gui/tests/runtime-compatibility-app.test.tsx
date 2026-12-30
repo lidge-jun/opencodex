@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { afterEach, expect, test } from "bun:test";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
@@ -10,29 +11,28 @@ import { hasUnsavedInput, installUnsavedInputTracking, resetUnsavedInputForTests
 import { createFakeProxy, N, N_MINUS_1, N_PLUS_1, SHA_A, SHA_B, type FakeBuild } from "./helpers/runtime-server";
 
 /** The whole dashboard over a fake network: App, the auth wrapper, the guard, the banner. */
-const names = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "__APP_VERSION__", "__APP_BUILD_SHA__", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Map<string, PropertyDescriptor | undefined>;
+let dom: DomHarness | null = null;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
 let reloads: number;
 
-beforeEach(() => {
-  previous = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-});
-
 afterEach(async () => {
-  if (root) { const current = root; await act(async () => current.unmount()); root = null; }
-  const { resetApiAuthFetchForTests } = await import("../src/api");
-  resetApiAuthFetchForTests();
-  resetRuntimeCompatibilityForTests();
-  resetUnsavedInputForTests();
-  resetChunkRecoveryForTests();
-  clearClientResourceStoresForTests();
-  win.close();
-  for (const [name, descriptor] of previous) {
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor);
-    else Reflect.deleteProperty(globalThis, name);
+  try {
+    await dom?.unmount(root);
+  } finally {
+    try {
+      root = null;
+      const { resetApiAuthFetchForTests } = await import("../src/api");
+      resetApiAuthFetchForTests();
+      resetRuntimeCompatibilityForTests();
+      resetUnsavedInputForTests();
+      resetChunkRecoveryForTests();
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom?.teardown();
+      dom = null;
+    }
   }
 });
 
@@ -48,16 +48,18 @@ type FakeProxy = ReturnType<typeof createFakeProxy>;
 async function openDashboard(
   server: FakeBuild, hash: string, dashboard: { version: string; buildSha?: string } = { version: N }, prepare: (proxy: FakeProxy) => void = () => {},
 ): Promise<FakeProxy> {
-  win = new Window({ url: "http://localhost/" + hash });
+  dom?.restore();
+  dom = installDom({
+    url: "http://localhost/" + hash,
+    navigatorLanguage: "en-US",
+    windowGlobals: ["sessionStorage"],
+    globals: { __APP_VERSION__: dashboard.version, __APP_BUILD_SHA__: dashboard.buildSha ?? null },
+    saveGlobals: ["fetch"],
+    createHost: true,
+  });
+  win = dom.window;
   reloads = 0;
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   Object.defineProperty(win.location, "reload", { configurable: true, value: () => { reloads += 1; } });
-  for (const name of ["document", "window", "navigator", "localStorage", "sessionStorage"] as const) {
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value: name === "window" ? win : win[name] });
-  }
-  for (const [name, value] of [["IS_REACT_ACT_ENVIRONMENT", true], ["__APP_VERSION__", dashboard.version], ["__APP_BUILD_SHA__", dashboard.buildSha ?? null]] as const) {
-    Object.defineProperty(globalThis, name, { configurable: true, writable: true, value });
-  }
   const proxy = createFakeProxy(server);
   let current = server;
   const swap = proxy.swap;
@@ -79,8 +81,7 @@ async function openDashboard(
   api.installApiSessionFromHtml("shared", proxy.sessionHtml());
   Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: win.fetch });
   installUnsavedInputTracking();
-  host = document.createElement("div");
-  document.body.append(host);
+  host = dom.host;
   await act(async () => {
     root = createRoot(host);
     root.render(<LanguageProvider><App /></LanguageProvider>);

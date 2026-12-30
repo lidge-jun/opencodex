@@ -60,7 +60,7 @@ export const windowsStopClock: WindowsStopClock = {
 };
 
 export type WindowsStopReason = "access-denied" | "evidence-unreadable" | "unbound-wrapper" | "unverified-budget";
-export type WindowsCheckedStopOutcome = "absent" | "stopped" | "survived" | "denied" | "unknown" | "unverified-budget";
+type WindowsCheckedStopOutcome = "absent" | "stopped" | "survived" | "denied" | "unknown" | "unverified-budget";
 export type WindowsTaskEndResult = "ended" | "not-running" | "denied" | "timed-out" | "failed" | "unverified-registration";
 export type WindowsWinswStopResult = "sent" | "denied" | "failed";
 export type WindowsWinswScmState = "stopped" | "running" | "pending" | "nonexistent" | "unknown";
@@ -148,11 +148,6 @@ const TIMED_OUT = Symbol("timed-out");
 
 type Capped<T> = { ok: true; value: T } | { ok: false; timedOut: boolean; denied?: boolean };
 
-/**
- * Run one step under a cap. The race ends the wait for an asynchronous dependency; the
- * elapsed check catches one that blocked past the cap anyway. Either is an overrun.
- * A typed authorizer refusal propagates with the stop's partial result.
- */
 export async function runCapped<T>(
   clock: WindowsStopClock,
   capMs: number,
@@ -211,7 +206,6 @@ export async function stopWindowsServiceChecked(
   try {
     await authorize();
 
-    // Step 1: registration.
     const [scheduler, winsw] = await Promise.all([
       runCapped(clock, C.registrationProbe, deps.probeScheduler),
       runCapped(clock, C.registrationProbe, deps.probeWinsw),
@@ -288,7 +282,6 @@ export async function stopWindowsServiceChecked(
         return finish("unverified-budget", "unverified-budget", "the remaining time cannot hold the worst case of the stop");
       }
       if (taskRegistered && options.admission.schedulerRestart) {
-        // Count the bind only when it was in the budget. Reserve all steps after task end.
         const bindMs = options.bindSnapshot === undefined ? C.enumeration : 0;
         restartProofDeadline = options.admission.deadlineAt - budget.totalMs + bindMs + C.taskEnd;
         // WinSW may run between the two steps. Recompute room from the original deadline,
@@ -302,7 +295,6 @@ export async function stopWindowsServiceChecked(
       }
     }
 
-    // Step 2: bind.
     if (taskRegistered || winswRegistered) {
       let processes = options.bindSnapshot ?? null;
       if (processes === null) {
@@ -365,9 +357,7 @@ export async function stopWindowsServiceChecked(
       if (watch.status === "open") watches.set(entry.pid, watch);
     }
 
-    // Step 3: ask the manager.
     if (taskRegistered) {
-      // Check before launching the helper, then again at its mutation boundary.
       await authorize();
       let mutationKnown = false;
       // With no bound targets the terminate-and-wait loop cannot run. Charge all elapsed
@@ -485,7 +475,6 @@ export async function stopWindowsServiceChecked(
       else unreadable = true;
     }
 
-    // Step 5: the manager state, read once.
     let managerActive = false;
     if (taskRegistered) {
       const state = await runCapped(clock, C.managerState, deps.taskState);

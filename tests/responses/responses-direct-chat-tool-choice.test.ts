@@ -154,7 +154,6 @@ for (const type of ["additional_tools", "tool_search_output"]) for (const model 
         expect(sent[0]!.body.tool_choice).toBe("required");
         const forwarded = sent[0]!.body.input as Array<Record<string, unknown>>;
         if (type === "tool_search_output") {
-          // The native adapter lowers this carrier to its supported result envelope.
           expect(forwarded[0]!.type).toBe("function_call_output");
           expect(forwarded[0]!.call_id).toBe("search-fixture");
           expect(JSON.parse(String(forwarded[0]!.output))).toEqual({ tools: [{ type: "file_search" }], status: "completed" });

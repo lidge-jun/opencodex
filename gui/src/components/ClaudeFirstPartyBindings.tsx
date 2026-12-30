@@ -6,7 +6,7 @@ import { useI18n } from "../i18n/shared";
 import { readJsonOrThrow } from "../fetch-json";
 
 /** The slice of DesktopModel this card needs; the page's full model is compatible. */
-export interface FirstPartyBindingModel {
+interface FirstPartyBindingModel {
   route: string;
   label: string;
   available: boolean;
@@ -17,12 +17,6 @@ function routeOptionLabel(model: FirstPartyBindingModel): string {
   return model.label || model.route;
 }
 
-/**
- * First-party "Code tab model bindings" card. Claude Desktop keeps Anthropic's
- * picker ids; each binding maps one picker id to an OpenCodex route. Every edit
- * saves immediately through PUT /api/claude-desktop/first-party-bindings — there
- * is no draft, because the bindings live on the server, not in the profile.
- */
 export default function ClaudeFirstPartyBindings({
   apiBase,
   bindings,

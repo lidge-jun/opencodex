@@ -109,7 +109,6 @@ test.each(WIRES.flatMap(wire => (["served", "consent revoked", "scope narrowed",
     expect(text).not.toContain(details);
     if (scenario === "served") expect(response.status, text).toBe(200);
     else {
-      // No member is left to send to: the JEV ladder's own local refusal, on each wire's contract.
       expect(response.status, text).toBe(503);
       expect(JSON.parse(text).error).toMatchObject(UNAVAILABLE[endpoint]);
     }

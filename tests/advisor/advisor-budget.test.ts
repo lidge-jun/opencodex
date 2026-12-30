@@ -64,7 +64,6 @@ test("the read-only exhausted probe never creates or spends a budget", () => {
   budget.reserve("task-a", 2, 2);
   expect(budget.exhausted!("task-a", 2, 3)).toBe(true);
   expect(budget.exhausted!("task-b", 2, 3)).toBe(false);
-  // Probing repeatedly does not consume allowance for another task or extend an expiry.
   expect(budget.reserve("task-b", 2, 3)).toEqual({ ok: true, used: 1 });
   expect(budget.exhausted!("task-a", 2, 86_400_002)).toBe(false);
 });

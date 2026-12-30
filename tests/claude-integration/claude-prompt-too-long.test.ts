@@ -1,7 +1,3 @@
-/**
- * Oversized-input refusals reach Claude clients in Anthropic's wording, which is what Claude Code
- * keys its reactive compaction on (devlog/_plan/261009_claude_1m_default/010). Local fixtures only.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,9 +16,7 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-/** The parser Claude Code 2.1.288 applies to size the gap (binary function `fdt`). */
 const CLAUDE_CODE_GAP_RE = /prompt is too long[^0-9]*(\d+)\s*tokens?\s*>\s*(\d+)/i;
-/** Claude Code's prompt_too_long classifier (binary function `b4n`). */
 const claudeCodeSeesPromptTooLong = (message: string) => {
   const text = message.toLowerCase();
   return text.includes("prompt is too long") || text.includes("input is too long for requested model");
@@ -157,7 +151,6 @@ describe("native Messages lane", () => {
     if (testDir) removeTreeWithRetry(testDir);
   });
 
-  /** A configured Messages provider (not an Anthropic pool) on the managed native lane. */
   function nativeConfig(reply: (stream: boolean) => Response): OcxConfig {
     upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
       const body = await req.json() as { stream?: boolean };

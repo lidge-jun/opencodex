@@ -1,8 +1,6 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-#[cfg(target_os = "windows")]
-use std::path::PathBuf;
 
 pub const PROTOCOL_VERSION: u8 = 1;
 pub const MAX_REQUEST_BYTES: usize = 64 * 1024;
@@ -90,30 +88,6 @@ impl HelperRequest {
         }
         Ok(())
     }
-
-    // Staged for the Windows confinement backend, which still reports unavailable; nothing calls
-    // it yet, so the lint gate would otherwise fail every Windows build.
-    #[cfg(target_os = "windows")]
-    #[allow(dead_code)]
-    pub fn canonical_paths(&self) -> Result<CanonicalPaths, String> {
-        let root = canonical_directory(&self.root, "workspace root")?;
-        let cwd = canonical_directory(&self.cwd, "command cwd")?;
-        if !cwd.starts_with(&root) {
-            return Err("command cwd escaped its workspace root".to_owned());
-        }
-        let mut toolchain_roots = Vec::with_capacity(self.toolchain_roots.len());
-        for value in &self.toolchain_roots {
-            let canonical = canonical_directory(value, "toolchain root")?;
-            if !toolchain_roots.contains(&canonical) {
-                toolchain_roots.push(canonical);
-            }
-        }
-        Ok(CanonicalPaths {
-            root,
-            cwd,
-            toolchain_roots,
-        })
-    }
 }
 
 fn validate_path(value: &str, label: &str) -> Result<(), String> {
@@ -121,29 +95,6 @@ fn validate_path(value: &str, label: &str) -> Result<(), String> {
         return Err(format!("invalid {label}"));
     }
     Ok(())
-}
-
-#[cfg(target_os = "windows")]
-#[allow(dead_code)]
-fn canonical_directory(value: &str, label: &str) -> Result<PathBuf, String> {
-    let original = Path::new(value);
-    let metadata =
-        std::fs::symlink_metadata(original).map_err(|_| format!("{label} is unavailable"))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(format!("{label} must remain a real directory"));
-    }
-    original
-        .canonicalize()
-        .map_err(|_| format!("{label} is unavailable"))
-}
-
-#[cfg(target_os = "windows")]
-#[allow(dead_code)]
-#[derive(Debug)]
-pub struct CanonicalPaths {
-    pub root: PathBuf,
-    pub cwd: PathBuf,
-    pub toolchain_roots: Vec<PathBuf>,
 }
 
 #[derive(Debug)]

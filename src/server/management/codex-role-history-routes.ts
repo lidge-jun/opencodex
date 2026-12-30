@@ -1,8 +1,3 @@
-/**
- * The restore points of omo (Codex / LazyCodex) role models: list, preview, restore, delete.
- * The Pi-based omo's models.json has its own journal and restore under `/api/client-integrations`.
- * Loaded on demand by `codex-agent-role-routes.ts`.
- */
 import { detectLazyCodex } from "../../clients/lazycodex";
 import { omoJsoncPath, readOmoRoleModels } from "../../clients/omo-role-models";
 import { roleFile } from "../../codex/agent-role-models";

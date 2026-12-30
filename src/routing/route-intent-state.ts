@@ -13,10 +13,7 @@ export type { RouteIntentState } from "../link/route-intent";
 const MAX_STATE_BYTES = 1024 * 1024;
 export function routeIntentStatePath(): string { return join(getConfigDir(), "route-intent.json"); }
 
-/**
- * `route-intent.json` exists but cannot be read or parsed. Writers answer it with a typed refusal
- * that names the file, because only the operator can fix or remove it.
- */
+/** `route-intent.json` exists but cannot be read or parsed. */
 export class RouteIntentStateUnreadableError extends Error {
   readonly path: string;
   constructor(path: string, cause: unknown) {
@@ -118,10 +115,7 @@ export function clearRouteClientIntent(client: RouteClientId, deviceId: string):
   });
 }
 
-/**
- * Earlier versions recorded Home native decisions as `devices.home` entries. The Home's native
- * switches govern those clients now, so such an entry is dropped instead of pinning anything.
- */
+/** Earlier versions recorded Home native decisions as `devices.home` entries. */
 export function dropHomeNativeOverrides(state: RouteIntentState, clients: readonly HomeNativeRouteClientId[] = HOME_NATIVE_ROUTE_CLIENTS): void {
   const map = state.devices.home;
   if (!map) return;
@@ -138,11 +132,7 @@ export function dropLegacyHomeNativeOverrides(): void {
   });
 }
 
-/**
- * Bookkeeping for a Home decision about a native client, which itself is written to the Home's
- * native switch. No `devices.home` entry is kept. The caller has already captured the Children's
- * native defaults (src/routing/home-route-capture.ts), so the switch never becomes one.
- */
+/** Bookkeeping for a Home decision about a native client, which itself is written to the Home's native switch. */
 export function recordHomeNativeDecision(client: HomeNativeRouteClientId): RouteIntentState {
   return updateRouteIntentState(state => {
     dropHomeNativeOverrides(state, [client]);
@@ -157,9 +147,7 @@ export function homeRouteIntentInUse(state: RouteIntentState): boolean {
 
 /**
  * A file integration toggle on the Home (the dashboard, `PUT /api/client-integrations/<id>`) is the
- * Home's own decision for that client. Once the Home uses route intent, ocx sync applies it to every
- * client, so the toggle is recorded as a `devices.home` entry and Children keep their defaults.
- * Without route intent nothing is written. Returns whether a decision was recorded.
+ * Home's own decision for that client.
  */
 export function recordHomeFileIntegrationDecision(client: RouteClientId, intent: RouteClientIntent): boolean {
   if (isHomeNativeRouteClient(client) || client === "aside") return false;

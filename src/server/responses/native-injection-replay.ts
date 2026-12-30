@@ -4,7 +4,6 @@ import { injectionRecord as record, type InjectionFrame as Frame, type FunctionR
 import { nativeResultFingerprint } from "./native-tool-results";
 import { nativeResponseOutput } from "./native-response-output";
 
-/** A bounded journal of accepted tool results, independent of user steering history. */
 export class NativeInjectionReplay implements NativeSteeringReplayObserver {
   private prefix: unknown[];
   private bytes = 0;

@@ -25,14 +25,6 @@ import { startServer } from "../../src/server";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { remoteConfig } from "../helpers/management-auth-fixture";
 
-/**
- * `PUT /api/model-settings` writes per-model overrides onto a routed row.
- *
- * The tests below pin the two properties the dashboard depends on and that are easy to lose:
- * only the axes the caller sent are written (an omitted field must not be pinned as an override),
- * and `null` clears rather than defaulting. Everything else here is the ingress validation that
- * keeps a rejected value out of a config the catalog then has to special-case.
- */
 const PROVIDER = "model-settings-test";
 const MODEL = "vendor/model";
 
@@ -220,7 +212,6 @@ describe("per-model settings API", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ changed: true, saved: true, hasOverrides: false, inputModalities: null });
     expect(h.persisted).toHaveLength(1);
-    // Only the exact entry goes; another model's legacy declaration is not this request's to clear.
     expect(h.persisted[0]!.providers[PROVIDER]!.modelInputModalities).toEqual({ "vendor/other": ["text", "image"] });
     const noop = await h.call({ provider: PROVIDER, modelId: MODEL, inputModalities: null });
     expect(await noop.json()).toMatchObject({ changed: false, hasOverrides: false });
@@ -270,12 +261,6 @@ describe("per-model settings API", () => {
     expect(h.convergeCalls).toBe(1);
   });
 
-  /*
-   * The gather bakes resolved hints into the rows it caches, and a cache hit re-applies the config
-   * through `clampObservedModelLimits`, where a configured window may only lower the observed one.
-   * Without this clear, raising or clearing an override keeps reading back the previous answer for
-   * the whole TTL — so the clear is part of the write, not an optimisation.
-   */
   test("a real write drops the provider's discovery cache before converging", async () => {
     setCached(PROVIDER, [{ provider: PROVIDER, id: MODEL, contextWindow: 65_536 }]);
     let cacheWasClearAtConvergence = false;
@@ -371,7 +356,6 @@ describe("per-model settings API", () => {
     // "already the computed values" on this answer instead of reporting a restore.
     const again = await h.call({ provider: PROVIDER, modelId: MODEL, contextWindow: null, inputModalities: null });
     expect(await again.json()).toMatchObject({ changed: false, hasOverrides: false });
-    // The set and the clear each changed something; the repeated clear changed nothing.
     expect(h.persisted).toHaveLength(2);
     expect(h.convergeCalls).toBe(2);
   });
@@ -412,7 +396,6 @@ describe("per-model settings API", () => {
     expect(refused.status).toBe(400);
     expect((await refused.json() as { error: string }).error).toContain("2000");
     expect(JSON.stringify(h.config)).toBe(before);
-    // Repeated ids count once.
     h.config.providers[PROVIDER]!.userReasoningEffortModels = Array.from({ length: 2000 }, () => "chosen-0");
     expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
     expect(h.config.providers[PROVIDER]!.userReasoningEffortModels).toEqual(["chosen-0", MODEL]);
@@ -503,11 +486,6 @@ describe("per-model settings API", () => {
     expect(after.reasoningOverridden).toBe(true);
   });
 
-  /*
-   * "No rungs" is a declaration, not an absence. Reading an empty stored ladder as "inherit"
-   * hands the editor a ladder the row does not have, and the next save persists it as the
-   * operator's own edit — the exact drift this surface exists to prevent.
-   */
   test("an explicit empty ladder survives the projection instead of inheriting one", async () => {
     const h = harness();
     h.config.providers[PROVIDER]!.modelReasoningEfforts = { [MODEL]: [] };
@@ -555,10 +533,6 @@ describe("per-model settings API", () => {
     expect(after.capabilitySources?.inputModalities).toBe("manual");
   });
 
-  /*
-   * A ladder write can strand a stored default the model can no longer select. The caller said
-   * nothing about the default, so only one that cannot survive the new ladder is cleared.
-   */
   test("a shrunk ladder clears a stored default it can no longer select", async () => {
     const h = harness();
     h.config.providers[PROVIDER]!.modelReasoningEfforts = { [MODEL]: ["low", "medium", "high"] };

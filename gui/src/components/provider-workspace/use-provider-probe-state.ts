@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import type { CompletionProbeStatus, CompletionTestResult } from "./ProviderCompletionTest";
 
-export interface CompletionProbeSnapshot {
+interface CompletionProbeSnapshot {
   epoch: number;
   model: string;
   status: CompletionProbeStatus;
@@ -56,7 +56,7 @@ export function buildConnectionProbeKey(
   ]);
 }
 
-export function buildCompletionModels(item: WorkspaceItem, availableModels: readonly string[] = []): string[] {
+function buildCompletionModels(item: WorkspaceItem, availableModels: readonly string[] = []): string[] {
   return [
     ...new Set([
       ...(item.models ?? []),

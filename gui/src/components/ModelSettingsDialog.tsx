@@ -6,20 +6,6 @@ import { useT, type TKey } from "../i18n/shared";
 import { Notice, Select } from "../ui";
 import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, reasoningLevelChoices, reasoningLevelLabel, type ModelRow } from "../pages/models-shared";
 
-/**
- * The per-model overrides on ONE routed row, in the shape the row already reports them.
- *
- * Three axes, and no fourth. Display name is absent on purpose: the row has its own editor for
- * it, with its own provenance display, and a second control writing the same key is two
- * statements that can drift apart. This dialog owns what nothing else edits — the context
- * window, the modality declaration, and the reasoning ladder — so "restore" means "clear the
- * capability overrides", which is a promise it can keep.
- *
- * Every field is optional and clearing one is a distinct intent from writing a value: an empty
- * window sends `null`, which hands the fact back to the registry, the catalog and the provider
- * default instead of pinning today's answer as an override that outlives its source.
- */
-
 /** The modalities the API accepts. `video` is absent: the wire carries text and image parts. */
 const MODALITIES = ["text", "image", "audio"] as const;
 

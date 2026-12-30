@@ -37,7 +37,6 @@ export type MemorySampleBase = {
 export type MemorySample = MemorySampleBase & {
   /** Largest observed memory counter used for thresholding. */
   observedBytes: number;
-  /** Counter that produced observedBytes. */
   observedMetric: MemoryMetric;
 };
 
@@ -61,7 +60,6 @@ export type JscHeapReserveStats = {
 export type MemoryWatchdog = {
   stop(): void;
   snapshot(): MemoryWatchdogState;
-  /** Count request bytes that are no longer needed, and collect once there are enough of them. */
   noteSettledRequestBytes(bytes: number): void;
 };
 
@@ -125,7 +123,6 @@ export function getActiveMemoryWatchdog(): MemoryWatchdog | null {
   return active;
 }
 
-/** Report request bytes that are no longer needed to the running watchdog, if any. */
 export function noteSettledRequestBytes(bytes: number): void {
   active?.noteSettledRequestBytes(bytes);
 }

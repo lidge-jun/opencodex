@@ -1,7 +1,3 @@
-/**
- * ProviderUsage — the usage tab (WP090): 30-day cost/request/token metrics,
- * per-model cost breakdown table, and rate-limit windows on QuotaBars.
- */
 import { Fragment, useMemo, useState } from "react";
 import { useT, useI18n } from "../../i18n/shared";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";

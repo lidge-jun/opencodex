@@ -8,6 +8,7 @@ import { readConfigForAdmittedMutation } from "../config/persisted-mutation";
 import { commitClaudeCodeBlock } from "../claude/claude-code-block";
 import { localInferenceDestination } from "../lib/local-destinations";
 import { persistCommittedDesktopGateway } from "../claude/desktop-gateway-state";
+import { afterClaudeModeChange } from "../claude/mode-change-queue";
 import { captureDesktopAppliedMarker, commitDesktopAppliedMarker } from "../claude/desktop-applied-marker";
 import { localClientSyncAllowed } from "../codex/desired-state";
 import { clientWriteRefusal, desktopApplyStoppedMessage } from "../features/kill-switches";
@@ -164,21 +165,33 @@ async function applyNative(
     const target = CODEX_CONFIG_PATH;
     guard();
     if (!existsSync(getCodexHome())) return { client, target, outcome: intent.enabled ? "not_installed" : "current" };
-    if (intent.enabled && options.codexApplied) return { client, target, outcome: "current" };
+    const { automaticCodexWriteSkip, codexRecoveryReason } = await import("../codex/change-record");
+    // Another process can have started a restore since the injection, and died in it.
+    if (intent.enabled && options.codexApplied && codexRecoveryReason() === null) return { client, target, outcome: "current" };
     const externalProvider = currentExternalCodexModelProvider();
-    if (externalProvider) {
+    // Switching off still has to finish an interrupted change, whatever provider the person chose since.
+    if (externalProvider && (intent.enabled || codexRecoveryReason() === null)) {
       const { approvedCodexProviders } = await import("../codex/provider-routing");
       if (!approvedCodexProviders().includes(externalProvider)) return { client, target, outcome: intent.enabled ? "conflict" : "current", message: "Codex has an external provider" };
     }
-    if (!intent.enabled && !isCodexRoutingInjected()) return { client, target, outcome: "current" };
+    // A person who decides this one client finishes what is unclear. Everybody else's intent waits for them.
+    const decided = options.decidedClient === client;
+    const interrupted = decided ? null : automaticCodexWriteSkip();
+    if (interrupted) return { client, target, outcome: "failed", message: interrupted.message };
+    if (!intent.enabled && !isCodexRoutingInjected() && codexRecoveryReason() === null) return { client, target, outcome: "current" };
     const config = committedConfig;
     if (!intent.enabled) {
-      const result = await restoreNativeCodexAsync({ withWriteGuard: work => withConfigMutationLockSync(() => { guard(); return work(); }) });
+      const result = await restoreNativeCodexAsync({ withWriteGuard: work => withConfigMutationLockSync(() => {
+        guard();
+        const late = decided ? null : automaticCodexWriteSkip();
+        if (late) throw new Error(late.message);
+        return work();
+      }) });
       return { client, target, outcome: result.success ? "current" : "failed", message: result.message };
     }
     const state = readClientConnectionState();
     const result = await injectCodexConfig(input.config.port, { ...config, syncResumeHistory: false }, {
-      catalogPath: DEFAULT_CATALOG_PATH, beforeClientWrite: guard,
+      catalogPath: DEFAULT_CATALOG_PATH, beforeClientWrite: guard, ...(decided ? { explicitConnect: true } : {}),
       ...(state.kind === "connected" ? { journalOwner: { kind: "client" as const, apiKeyId: state.value.apiKeyId },
         routingTarget: { baseUrl: `http://127.0.0.1:${input.config.port}/v1`, requiresAdmissionToken: false, tokenEnv: "OPENCODEX_API_AUTH_TOKEN" as const } } : {}),
     });
@@ -208,6 +221,7 @@ async function applyNative(
       const state = inspectGrokConfig({ grokHome });
       if (state.kind === "not_installed") return { client, target, outcome: intent.enabled ? "not_installed" : "current" };
       if (state.kind === "orphaned_marker") return { client, target, outcome: "conflict", message: "Grok managed block is incomplete" };
+      if (state.kind === "unreadable") return { client, target, outcome: "failed", message: "Grok config could not be read" };
       if (!intent.enabled && state.kind === "absent") return { client, target, outcome: "current" };
       const destination = localInferenceDestination(input.config, input.config.port);
       if (intent.enabled && destination.requiresAdmissionToken) return { client, target, outcome: "failed", message: "Grok requires a credential-free local listener" };
@@ -323,5 +337,9 @@ export function materializeLocalRouteIntent(
     localOff: expected.kind === "connected" && expected.value.transport === "link" ? undefined : [] };
   return materializeRouteIntent({ ...input, withFileWrites: work => withClientLifecycle(work, options.lifecycleLockDeps),
     withReceiptWrite: write => withClientLifecycleSync(() => { beforeWrite(); write(); }, options.lifecycleLockDeps),
-    applyNative: (client, intent) => applyNative(input, { ...options, overwriteConflict: options.overwriteConflict === true && (options.overwriteClient === undefined || options.overwriteClient === client) }, client, intent) });
+    applyNative: (client, intent) => {
+      const apply = () => applyNative(input, { ...options, overwriteConflict: options.overwriteConflict === true && (options.overwriteClient === undefined || options.overwriteClient === client) }, client, intent);
+      // It reads and records Desktop's mode, like the switches in the dashboard.
+      return client === "claude-desktop" ? afterClaudeModeChange(apply) : apply();
+    } });
 }

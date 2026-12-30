@@ -130,12 +130,10 @@ function serve(handler: (request: Request) => Response | Promise<Response>) {
   return server;
 }
 
-/** Provider base URL for a fixture server, without the trailing slash. */
 function baseUrl(server: ReturnType<typeof Bun.serve>): string {
   return `${server.url.toString().replace(/\/$/, "")}/v1`;
 }
 
-/** Minimal completed Responses payload the backup target answers with. */
 function responsesSuccess(text: string, model = "responses-model"): Record<string, unknown> {
   return {
     id: `resp-${model}`,
@@ -153,7 +151,6 @@ function responsesSuccess(text: string, model = "responses-model"): Record<strin
   };
 }
 
-/** Failover combo over the supplied providers, one target per provider in order. */
 function comboConfig(
   providers: OcxConfig["providers"],
   targets = Object.keys(providers).map((name, index) => ({ provider: name, model: `m${index + 1}` })),
@@ -611,8 +608,6 @@ describe("combo zero-output bare Responses error failover", () => {
   });
 
   test("non-streaming openai-responses JSON is not inspected: its empty max_output_tokens limit reaches the client", async () => {
-    // Non-streaming native JSON stays outside the combo preflight; only SSE and runTurn children fail
-    // over on an empty max_output_tokens limit.
     const hits: string[] = [];
     const incomplete = {
       id: "resp_a",

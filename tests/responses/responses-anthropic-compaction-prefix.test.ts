@@ -565,7 +565,6 @@ describe("Anthropic compaction through Responses delivery", () => {
     expect(result.output[0].type).toBe("compaction");
     expect(wires).toHaveLength(2);
     const [ordinary, summary] = wires as [typeof wires[0], typeof wires[0]];
-    // The sidecar's synthetic web_search wins the name over the hosted declaration on both turns.
     expect(ordinary.tools).toContainEqual(expect.objectContaining({ name: "web_search", input_schema: expect.anything() }));
     expect(summary.tools).toEqual(ordinary.tools);
     expect(summary.system).toEqual(ordinary.system);

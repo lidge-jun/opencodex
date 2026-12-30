@@ -8,8 +8,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep, toNamespacedPath } from "node:path";
 import { homedir } from "node:os";
+import { icaclsNamesPath } from "../lib/icacls-output.mjs";
 import { trustedWindowsSystemDirectory } from "../service/desktop-supervision.mjs";
 import { ownerRecordIdentities, readDirectoryIdentities, sameDirectoryIdentity, withoutVerbatimPrefix } from "./directory-identity.mjs";
 import { PRE_CONTRACT_HOME } from "./pre-contract-stores.mjs";
@@ -113,6 +114,7 @@ function syncDirectoryChain(root, path) {
 
 function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
   if (process.platform !== "win32") return;
+  const targetPath = toNamespacedPath(resolve(path));
   const trustedSystem32 = realpathSync(resolve(trustedWindowsSystemDirectory()));
   if (basename(trustedSystem32).toLowerCase() !== "system32") fail("Windows system directory is not trusted", "EACL");
   const executable = name => {
@@ -122,32 +124,41 @@ function applyWindowsPrivateAcl(path, aclDeadline = Date.now() + 10_000) {
     if (!stat?.isFile() || stat.isSymbolicLink()) fail(`Windows ACL tool is not a regular file: ${name}`, "EACL");
     return target;
   };
-  const run = (name, args) => {
+  const statusDetail = result => {
+    const parts = [];
+    if (Number.isInteger(result.status)) parts.push(`exit ${result.status}`);
+    if (typeof result.signal === "string" && /^[A-Z0-9_]+$/.test(result.signal)) parts.push(`signal ${result.signal}`);
+    const code = typeof result.error?.code === "string" && /^[A-Z0-9_]+$/.test(result.error.code) ? result.error.code : null;
+    if (code) parts.push(`error ${code}`);
+    else if (result.error) parts.push("spawn error");
+    return parts.length ? ` (${parts.join(", ")})` : "";
+  };
+  const run = (name, args, label = name) => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
     const result = spawnSync(executable(name), args, { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status !== 0) fail(`Windows ACL command failed: ${name}`, "EACL");
+    if (result.error || result.status !== 0) fail(`Windows ACL command failed: ${label}${statusDetail(result)}`, "EACL");
     return String(result.stdout ?? "");
   };
   const findSid = sid => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
-    const result = spawnSync(executable("icacls.exe"), [path, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status !== 0) fail("Windows ACL SID verification failed", "EACL");
-    return String(result.stdout ?? "").includes(path);
+    const result = spawnSync(executable("icacls.exe"), [targetPath, "/findsid", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || result.status !== 0) fail(`Windows ACL SID verification failed${statusDetail(result)}`, "EACL");
+    return icaclsNamesPath(String(result.stdout ?? ""), targetPath);
   };
   const removeSid = sid => {
     const remaining = aclDeadline - Date.now();
     if (remaining <= 0) fail("Windows ACL operation exceeded its deadline", "EACL");
-    const result = spawnSync(executable("icacls.exe"), [path, "/remove:g", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    if (result.error || result.status === null) fail("Windows ACL removal failed", "EACL");
-    if (result.status !== 0 && findSid(sid)) fail("Windows ACL broad grant remains", "EACL");
+    const result = spawnSync(executable("icacls.exe"), [targetPath, "/remove:g", `*${sid}`], { encoding: "utf8", timeout: remaining, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    if (result.error || !Number.isInteger(result.status)) fail(`Windows ACL removal failed${statusDetail(result)}`, "EACL");
+    if (result.status !== 0 && findSid(sid)) fail(`Windows ACL broad grant remains${statusDetail(result)}`, "EACL");
   };
   const identity = run("whoami.exe", ["/user", "/fo", "csv", "/nh"]).match(/S-\d-\d+(?:-\d+)+/i)?.[0];
   if (!identity) fail("Windows user SID is unavailable", "EACL");
-  run("icacls.exe", [path, "/inheritance:r"]);
-  const grant = statSync(path).isDirectory() ? `*${identity}:(OI)(CI)(F)` : `*${identity}:(F)`;
-  run("icacls.exe", [path, "/grant:r", grant]);
+  run("icacls.exe", [targetPath, "/inheritance:r"], "icacls.exe /inheritance:r");
+  const grant = statSync(targetPath).isDirectory() ? `*${identity}:(OI)(CI)(F)` : `*${identity}:(F)`;
+  run("icacls.exe", [targetPath, "/grant:r", grant], "icacls.exe /grant:r");
   for (const sid of ["S-1-1-0", "S-1-5-32-545", "S-1-5-11"]) removeSid(sid);
   if (!findSid(identity)) fail("Windows ACL owner grant could not be verified", "EACL");
   if (["S-1-1-0", "S-1-5-32-545", "S-1-5-11"].some(findSid)) fail("Windows ACL broad grant remains", "EACL");
@@ -199,7 +210,7 @@ function sourceEntry(snapshotDir, entry) {
   return current.bytes;
 }
 
-function readCurrentManifest(root) {
+export function readCurrentManifest(root) {
   const path = join(root, "state-manifest.json");
   const current = readRegular(path);
   if (!current) return null;
@@ -939,11 +950,22 @@ function neverFinished(fencePath) {
   catch { return false; }
 }
 
-/** Check everything that a restore relies on, and decide per file what it does. Reads only. */
-function planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }) {
+/**
+ * Check everything that a restore relies on, and decide per file what it does. Reads only.
+ *
+ * The registered link records are checked and put back as one group. By default that happens whatever their
+ * format is. With `onlyIncompatible` they stay as they are unless the reader cannot read one of them.
+ * `currentFormats` names formats a caller found in the files themselves. A later one counts instead of the
+ * manifest's.
+ */
+function planRestore({ homePath, rootPaths, snapshotDir, manifest, onlyIncompatible = false, currentFormats = {}, deps }) {
   const currentManifest = readCurrentManifest(homePath);
   const compatibilityManifest = currentManifest ?? { stores: Object.fromEntries(Object.entries(PRE_CONTRACT_HOME).map(([id, row]) => [id, { format: row.format, kind: row.kind }])) };
   compatibilityManifest.__reader = manifest.reader;
+  for (const [id, format] of Object.entries(currentFormats)) {
+    const row = compatibilityManifest.stores[id];
+    if (row && format > row.format) compatibilityManifest.stores[id] = { ...row, format };
+  }
 
   let entries = manifest.entries.map(entry => ({ entry, bytes: sourceEntry(snapshotDir, entry) }));
   for (const storeId of ["config", "state-manifest"]) {
@@ -959,6 +981,9 @@ function planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }) {
   }
   if (!currentManifest && snapshotStateEntry.bytes !== null) fail("current state-manifest.json is missing, so snapshot home identity cannot be verified");
   if (currentManifest && snapshotStateManifest && currentManifest.homeId !== snapshotStateManifest.homeId) fail("current and snapshot state manifests belong to different homes");
+  if (onlyIncompatible && !RESTORABLE_STATE_STORES.some(({ id }) => currentStoreIsIncompatible(compatibilityManifest, id))) {
+    entries = entries.filter(({ entry }) => entry.storeId === "config" || entry.storeId === "state-manifest");
+  }
   validateChildGroup(homePath, rootPaths, entries, deps.readDirectoryIdentities ?? readDirectoryIdentities);
   if (!entries.some(({ entry }) => entry.storeId === "link-child-state" && entry.present !== false)) {
     entries = entries.filter(({ entry }) => entry.storeId !== "link-child-codex-owner");
@@ -1004,17 +1029,30 @@ function planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }) {
   return { currentManifest, compatibilityManifest, entries, plans };
 }
 
+/** The files that an earlier attempt of this restore created. Throws for a receipt that a restore cannot go on from. */
+function earlierCreations(snapshotDir) {
+  const receipt = readRegular(join(snapshotDir, SNAPSHOT_RECEIPT_FILENAME));
+  if (!receipt) return [];
+  let names;
+  try { names = JSON.parse(receipt.bytes)?.createdByRestore; } catch { /* invalid as well */ }
+  if (!Array.isArray(names)) fail("the receipt of an earlier restore attempt is invalid");
+  return names;
+}
+
 /**
  * Whether the version from before the update can read the state as it is now, so that a restore would change
- * no file. Read-only, and it throws when that cannot be told.
+ * no file. Read-only, and it throws when that cannot be told or when a restore would be refused. `roots` are the
+ * places a caller would restore to, by default those that the snapshot records.
  */
-export function previousVersionReadsState(snapshotDir, deps = {}) {
+export function previousVersionReadsState(snapshotDir, deps = {}, { roots, onlyIncompatible, currentFormats } = {}) {
   const manifest = readSnapshotManifest(snapshotDir);
-  const rootPaths = Object.fromEntries(Object.entries(manifest.roots).map(([root, path]) => [root, canonicalRoot(path)]));
-  const { plans } = planRestore({ homePath: rootPaths["opencodex-home"], rootPaths, snapshotDir, manifest, deps });
-  return plans.every(({ entry, bytes, target, contentNeeds, publishedBytes }) => !contentNeeds
+  const rootPaths = Object.fromEntries(Object.entries(roots ?? manifest.roots).map(([root, path]) => [root, canonicalRoot(path)]));
+  const { plans } = planRestore({ homePath: rootPaths["opencodex-home"], rootPaths, snapshotDir, manifest, onlyIncompatible, currentFormats, deps });
+  const readsState = plans.every(({ entry, bytes, target, contentNeeds, publishedBytes }) => !contentNeeds
     // As restoreState decides: nothing to remove, a manifest that the previous version ignores, or the same bytes.
     || (bytes === null ? !target || entry.storeId === "state-manifest" : target !== null && sha256(target.bytes) === sha256(publishedBytes)));
+  if (!readsState) earlierCreations(snapshotDir); // refuses what restoreState would only find after it has begun
+  return readsState;
 }
 
 /**
@@ -1024,7 +1062,7 @@ export function previousVersionReadsState(snapshotDir, deps = {}) {
  * an interruption at any point finishes the same restore.
  */
 export function restoreState(options) {
-  const { home, roots = {}, snapshot: relativeSnapshot, snapshotDir: explicitSnapshotDir, deps = {} } = options ?? {};
+  const { home, roots = {}, snapshot: relativeSnapshot, snapshotDir: explicitSnapshotDir, onlyIncompatible, currentFormats, deps = {} } = options ?? {};
   if (typeof home !== "string" || !isAbsolute(home)) fail("restore home must be absolute");
   const homePath = canonicalRoot(home);
   const rootPaths = {
@@ -1057,7 +1095,7 @@ export function restoreState(options) {
   }
   if (!own) writeJsonAtomic(fencePath, fence);
   let planned;
-  try { planned = planRestore({ homePath, rootPaths, snapshotDir, manifest, deps }); }
+  try { planned = planRestore({ homePath, rootPaths, snapshotDir, manifest, onlyIncompatible, currentFormats, deps }); }
   catch (error) { recordFailure(error); throw error; }
   const { currentManifest, compatibilityManifest, entries, plans } = planned;
   // Starts after validation, because the Windows identity query can take seconds of its own.
@@ -1067,9 +1105,7 @@ export function restoreState(options) {
   try {
     // "live" keeps what a restore replaces, but a file that the new version did not have leaves nothing there. So its
     // name is on disk before the first change, and a repeated restore keeps the names that an interrupted one wrote.
-    const earlier = readRegular(receiptPath);
-    const names = earlier ? JSON.parse(earlier.bytes).createdByRestore : [];
-    if (!Array.isArray(names)) fail("the receipt of an earlier restore attempt is invalid");
+    const names = earlierCreations(snapshotDir);
     receiptKnown = true;
     receipt.createdByRestore = [...new Set([...names, ...plans.filter(({ needs, bytes, target }) => needs && bytes !== null && !target).map(({ entry }) => entry.root + "/" + entry.source)])].sort();
     writeJsonAtomic(receiptPath, receipt);
@@ -1103,7 +1139,8 @@ export function restoreState(options) {
       }
       if (target && sha256(publishedBytes) === sha256(target.bytes)) {
         if (process.platform !== "win32" && (target.stat.mode & 0o7777) !== mode) {
-          preserveLive(snapshotDir, entry.root, entry.source, target.bytes, target.stat.mode & 0o7777, aclDeadline);
+          // The content stays, so a copy that an earlier restore kept of other content is no conflict.
+          if (!readRegular(safeJoin(snapshotDir, `live/${entry.root}/${entry.source}`))) preserveLive(snapshotDir, entry.root, entry.source, target.bytes, target.stat.mode & 0o7777, aclDeadline);
           writeAtomic(root, targetPath, target.bytes, entry.source === "config.json" ? 0o600 : mode, entry.source === "config.json", aclDeadline);
           receipt.entries[`${entry.root}:${entry.source}`] = { state: "published", reason: "mode-repaired", sha256: sha256(publishedBytes) };
           changed += 1;

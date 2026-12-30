@@ -62,62 +62,36 @@ Backup or registration failure stops replacement. See `tests/oauth/oauth-store-p
 
 ## Refresh token safety
 
-Providers may retire a refresh token as soon as they answer a refresh. A lost answer must not
-cause the old token to be sent again, and a received token must reach `auth.json`.
+Refreshes follow the [credential refresh protocol](credential-refresh.md). What this pool adds:
 
-- **One send after an unknown outcome.** `xai`, `grok-legacy-oauth` and `cursor` refreshes
-  retry only HTTP 429. A dropped connection, timeout, unreadable response or HTTP 5xx ends the
-  refresh with a retryable error and never sets `needsReauth`, even when a 5xx body names
-  `invalid_grant`. The next refresh may try again.
-- **Deadline owned by the refresh.** A Kimi refresh stops after 30 seconds, headers and body
-  together. Its signal comes from the shared refresh operation. A client that disconnects never
-  cancels a refresh.
+- **Retries inside one refresh.** `xai`, `grok-legacy-oauth` and `cursor` repeat a request only after HTTP 429.
+- **Deadline.** A Kimi refresh stops after 30 seconds, headers and body together.
 - **Missing refresh token.** A ChatGPT refresh response without a refresh token, or with an empty
   one, keeps the stored token.
-- **Rotation before a second request.** GitHub Copilot saves a new `ghr_` token before the Copilot
-  token exchange, with an empty access token and `expires: 0`. That save creates a new credential
-  generation, which the final save then expects. It keeps the account's host and does not clear a
-  reauthentication mark. If the save fails, it runs again when the exchange fails too. Account
-  health does not ask for a login while the saved token can still be refreshed. A caller holding a
-  rejected access token joins or runs a refresh when it finds the empty one.
-- **Two processes.** From the rotation until the refresh ends, the process renews its refresh lock
-  every 30 seconds, so a live owner is not taken for a dead one after 120 seconds. The GitHub grant
-  and the requests after it each have a 30-second deadline, so the lock is held for a limited time.
-  A process that loses the lock anyway, for example during system sleep, cannot discard a newer
-  token. A rotated token replaces a stored row that still holds the token it was issued for. An early
-  save over another process's finished refresh keeps that access token until it expires. When a
-  process sends the spent token again and is refused, the reauthentication mark it leaves on that row
-  is cleared by the next save of the rotated token. Marks from before the refresh stay until a refresh
-  finishes, and verification holds always stay.
-  A forced refresh does not take the access token that was just rejected from such a row.
+- **Copilot.** A new `ghr_` token is recorded before the Copilot token exchange. If that exchange fails, the
+  account is stored with an empty access token and `expires: 0`, and the next refresh completes it. Account
+  health does not ask for a login while the saved token can still be refreshed.
 - **Client answer.** A stale refresh, which lost its turn to another owner, answers HTTP 503 with
   `Retry-After: 1` when a Responses request resolves its first credential or refreshes after a 401,
   also when that 401 came from its first Copilot Auto negotiation. Later in the request, a stale
   refresh at dispatch answers 502. A failed account rotation usually keeps the original refusal, and
   a stream that has started ends with `response.failed`.
-  Anthropic instances answer 401 as before. They keep unknown refresh outcomes on disk, where only a
-  new login may help.
-- **Lock wait.** Saving a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
-  than the 30 seconds after which a dead process's lock is taken over. It also waits up to 35
-  seconds in the in-process queue. Other `auth.json` writes wait 5 seconds for the lock.
+- **Lock wait.** One attempt to save a refreshed token waits up to 35 seconds for the `auth.json` lock, longer
+  than the 30 seconds after which a dead process's lock is taken over, and the protocol repeats it. Other `auth.json` writes wait 5 seconds for the lock.
 
 `tests/oauth/oauth-refresh-token-loss.test.ts` covers these rules against a loopback token server.
 
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to
-generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. `src/oauth/refresh-lock.ts` owns locked refresh execution, re-exported by the OAuth runtime. After the account lock is acquired and newer credentials are adopted,
+generic refresh dispatch. `src/oauth/refresh-lock.ts` connects each provider to the protocol. `src/oauth/refresh-intent.ts` owns the `auth.json` file lock and reads the intent files of older releases. After the locks are acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
 
-For generic, xAI and Anthropic refreshes, `src/oauth/refresh-commit.ts` keeps the account lock
-and the bounded refresh slot when the [home fence](../home-lease.md#taking-over-and-the-writer-epoch)
-refuses a rotated credential. Callers see the refusal. The owner renews its lock and retries only
-the store mutation with backoff outside the store queue. A queue refusal or a timeout acquiring
-`auth.store.lock` during this retry leaves the successor pending. It rechecks the home, epoch, account
-login, credential generation, lock ownership and any Anthropic attempt before publication.
-A replacement wins. The pending credential exists only in memory, so process exit before repair
-can require a new login.
+When the [home fence](../home-lease.md#taking-over-and-the-writer-epoch) refuses a rotated credential, the successor
+stays in its [recovery record](credential-refresh.md#home-lease) and only the save is repeated.
+A replacement wins. The next start can finish the save from that record. Only if the record could not be written either
+does the credential exist in memory alone, and then the end of the process can require a new login.
 
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before
 one new resolution attempt. Callers carrying discovery authority keep the cancellation; unknown

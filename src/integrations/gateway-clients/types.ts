@@ -1,7 +1,7 @@
 /** Connectors that point a Google client at OpenCodex's gateway (Antigravity app, agy CLI). */
 import type { GatewayClientId, GatewaySafetyState } from "../client-contract";
 
-export type { GatewayClientId, GatewaySafetyState } from "../client-contract";
+export type { GatewayClientId } from "../client-contract";
 
 export interface GatewayClientContext {
   home: string;
@@ -67,7 +67,7 @@ export interface GatewayClientSafetyStatus extends Omit<GatewayClientStatus, "st
   state: GatewaySafetyState;
 }
 
-export type GatewayRefusalCode = "unsupported-file" | "agy-profile-restore-required" | "io-error";
+type GatewayRefusalCode = "unsupported-file" | "agy-profile-restore-required" | "io-error";
 
 export interface GatewayClientResult {
   ok: boolean;

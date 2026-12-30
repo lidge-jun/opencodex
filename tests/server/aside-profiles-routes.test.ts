@@ -70,7 +70,6 @@ afterEach(() => {
 
 function path(id: number): string { return join(home, ".aside", "u", String(id), "models.json"); }
 
-/** Whole-tree content, so an appended journal row or replaced snapshot cannot hide. */
 function treeWitness(dir: string): string {
   if (!existsSync(dir)) return "";
   return readdirSync(dir, { recursive: true })
@@ -84,7 +83,6 @@ function treeWitness(dir: string): string {
     .join("\u0000");
 }
 
-/** A preview only answers from a roster an authoritative load already finished. */
 async function seedRoster(): Promise<void> {
   resetExportSnapshotForTests();
   await loadExportModels(config, []);
@@ -235,7 +233,6 @@ test("profile zero can be planned; it is a real profile, not an absent one", asy
   const plan = await response.json() as { canApply: boolean; profileId?: number; fingerprint: string };
   expect(plan.canApply).toBe(true);
   expect(plan.profileId).toBe(0);
-  // A plan names places, never the profile's location.
   expect(JSON.stringify(plan)).not.toContain(home);
 });
 
@@ -253,18 +250,12 @@ test("a previewed profile change commits once and then has no roster to replay a
   expect(document(1).providers.opencodex).toBeDefined();
   const committed = readFileSync(path(1), "utf8");
 
-  // Replaying the same confirmation is refused before anything is written, and the reason is the
-  // earlier of the two: committing wrote the Aside preference into the configuration, so the
-  // roster this plan was bound to no longer describes the configuration in hand and there is
-  // nothing to replan against until the collection is read again. Production reaches the same
-  // point through the file, which the preference write also rewrites.
   const replay = await api("/api/client-integrations/aside/profiles/1", "PUT", {
     enabled: true, operation: "apply", planFingerprint: plan.fingerprint,
   });
   expect(replay.status).toBe(409);
   expect((await replay.json() as { code: string }).code).toBe("integration_preview_unavailable");
   expect(readFileSync(path(1), "utf8")).toBe(committed);
-  // The refusal must not touch a sibling profile either.
   expect(document(2).providers.opencodex).toBeUndefined();
 });
 
@@ -303,13 +294,6 @@ test("a bound undo follows the copy resolution actually chose", async () => {
   const opId = JSON.parse(rows.trim().split("\n")[0] ?? "{}").opId as string;
   expect(typeof opId).toBe("string");
 
-  /*
-   * The same operation can live in more than one store with different retention. Resolution
-   * prefers the copy whose snapshot still exists, so putting a stored copy in the root store and
-   * expiring the profile's own forces it to choose the alternate. If a preview and the mutation
-   * resolved independently they could pick different copies, and the confirmation would then
-   * describe an operation other than the one that runs.
-   */
   writeFileSync(join(root, "store", "journal.jsonl"), rows);
   const snapshotName = join("snapshots", "aside", opId);
   mkdirSync(join(root, "store", "snapshots", "aside"), { recursive: true });
@@ -343,7 +327,6 @@ test("a bound undo follows the copy resolution actually chose", async () => {
   expect(result).toMatchObject({ ok: true, changed: true, clientId: "aside", profileId: 1 });
   expect(typeof result.opId).toBe("string");
 
-  // Restored from the copy that was chosen, byte for byte.
   expect(readFileSync(path(1), "utf8")).toBe(original);
 
   // The undo is journalled in the profile's own store as a restore row, rather than inferred from
@@ -355,8 +338,6 @@ test("a bound undo follows the copy resolution actually chose", async () => {
   ]);
   expect(profileRows.some(row => row.opId === opId)).toBe(true);
 
-  // The copy resolution chose is not rewritten, and the sibling profile is untouched in both its
-  // document and its store.
   expect(readFileSync(join(root, "store", "journal.jsonl"), "utf8")).toBe(rows);
   expect(readFileSync(join(root, "store", snapshotName), "utf8")).toBe(original);
   expect(readFileSync(path(2), "utf8")).toBe(sibling2Before);
@@ -447,7 +428,6 @@ test("a bound confirmation is refused when the roster it was planned against has
   const capture: { plan: IntegrationMutationPlan | null } = { plan: null };
   const guard = asideGuardFor({ config }, identity!, 1, { operation: "apply", fingerprint: plan.fingerprint }, {}, capture);
 
-  // Current roster, matching fingerprint: the confirmation stands.
   expect(await guard(prepared)).toBeNull();
 
   // A discovery publishes while this change is in flight. The rows the guard holds are unchanged,
@@ -461,12 +441,6 @@ test("a bound confirmation is refused when the roster it was planned against has
 });
 
 test("a confirmed disable of a profile with nothing applied saves the preference and touches no file", async () => {
-  /*
-   * willChange: false is a statement about the managed client document, and the plan says so. The
-   * change still records the operator's desired sync preference for that profile, which happens
-   * before any client document is touched, so the document and its history stay exactly as they
-   * were while the preference is saved.
-   */
   await seedRoster();
   const before = readFileSync(path(1), "utf8");
   const profileStoreBefore = treeWitness(join(root, "store", "aside-profiles", "1"));
@@ -483,12 +457,10 @@ test("a confirmed disable of a profile with nothing applied saves the preference
   });
   expect(disabled.status).toBe(200);
 
-  // Nothing in the client's document or in either store moved.
   expect(readFileSync(path(1), "utf8")).toBe(before);
   expect(treeWitness(join(root, "store", "aside-profiles", "1"))).toBe(profileStoreBefore);
   expect(treeWitness(join(root, "store"))).toBe(rootStoreBefore);
 
-  // The preference is the one thing that was written, and it is what the operator asked for.
   expect(saved?.asideProfileSync?.profiles?.["1"]).toBe(false);
   expect(config.asideProfileSync?.profiles?.["1"]).toBe(false);
 });
@@ -517,12 +489,10 @@ test("a target edited while the preference is being saved is not overwritten by 
 
   expect(commit.status).toBe(409);
   expect((await commit.json() as { code: string }).code).toBe("integration_preview_stale");
-  // The file the editor wrote is the file that is still there.
   expect(readFileSync(path(1), "utf8")).toBe(edited);
 });
 
 test("an unchanged target still commits the same confirmed overwrite", async () => {
-  // The control for the case above: nothing moves in the window, and the confirmation stands.
   await seedRoster();
   writeFileSync(path(1), JSON.stringify({ theme: "keep", providers: { opencodex: { models: [{ id: "written-by-someone-else" }] } } }));
 
@@ -535,7 +505,6 @@ test("an unchanged target still commits the same confirmed overwrite", async () 
   });
 
   expect(commit.status).toBe(200);
-  // The block that was there is the one the overwrite was for, and it is gone.
   expect(JSON.stringify(document(1))).not.toContain("written-by-someone-else");
   expect(document(1).providers.opencodex).toBeDefined();
 });
@@ -583,7 +552,6 @@ test("a confirmed drift restore does not rewrite a target edited while preferenc
 
   expect(undo.status).toBe(409);
   expect((await undo.json() as { code: string }).code).toBe("integration_preview_stale");
-  // The editor's file is the one still there, and no history was written on the way to refusing.
   expect(readFileSync(path(1), "utf8")).toBe(edited);
   expect(treeWitness(profileStore)).toBe(profileStoreBefore);
   expect(treeWitness(join(root, "store"))).toBe(rootStoreBefore);
@@ -652,7 +620,6 @@ test("a target edited after the history copy is still not rewritten by the old c
   expect(saved?.asideProfileSync?.profiles?.["1"]).toBe(false);
   expect(undo.status).toBe(409);
   expect((await undo.json() as { code: string }).code).toBe("integration_preview_stale");
-  // The editor's file survives: no restore transaction ran.
   expect(readFileSync(path(1), "utf8")).toBe(edited);
   // The copied history and the saved preference may remain; what must not is a restore row.
   const profileRows = readFileSync(join(profileStore, "journal.jsonl"), "utf8")

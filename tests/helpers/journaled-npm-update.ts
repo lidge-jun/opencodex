@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openLauncherActivation } from "../../src/update/launcher-update-flow.mjs";
-import { installedPackageVersion, transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
+import { installedPackageVersion, transactionalNpmUpdate, transactionalNpmUpdateAsync } from "../../src/update/transactional-install.mjs";
 
 type Options = Parameters<typeof transactionalNpmUpdate>[0];
 
@@ -17,6 +17,18 @@ export function journaledNpmUpdate({ journalHome, ...options }: Omit<Options, "a
   });
   try {
     const result = transactionalNpmUpdate({ ...options, activation });
+    if (!result.ok) activation.abort();
+    return result;
+  } finally { activation.release(); }
+}
+
+/** The same for the prepared package, which the launcher swaps in with the asynchronous transaction. */
+export async function journaledNpmUpdateAsync(options: Omit<Parameters<typeof transactionalNpmUpdateAsync>[0], "activation"> & { stateHome: string }) {
+  const activation = openLauncherActivation({
+    home: options.stateHome, packageDir: options.packageDir, currentVersion: installedPackageVersion(options.packageDir), targetVersion: options.targetVersion, snapshotRequired: false,
+  });
+  try {
+    const result = await transactionalNpmUpdateAsync({ ...options, activation });
     if (!result.ok) activation.abort();
     return result;
   } finally { activation.release(); }

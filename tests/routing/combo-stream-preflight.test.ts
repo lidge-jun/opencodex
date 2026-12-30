@@ -786,9 +786,6 @@ describe("combo stream preflight", () => {
   });
 
   test("a root hop code leaves an opaque wrapper retryable, and a blank root code is no verdict", async () => {
-    // HTTP used to stop on any root code other than "400". The stream never did, so the carrier
-    // -- not the envelope -- decided. These four were the divergence: two hop signals, and the
-    // two ways a root states no code at all.
     for (const code of ["model_not_found", "input_admission_refused", "", "  "]) {
       const result = await preflightComboStreamResponse(sse({
         type: "error",
@@ -1106,15 +1103,6 @@ describe("combo stream preflight", () => {
     await expect(reader.read()).rejects.toBe(readError);
   });
 
-  /**
-   * The boundary that decides resend permission, asserted where it is actually enforced.
-   *
-   * The stage a read error is reported at is only half the guarantee. What matters is that a
-   * stream which committed output never gets a replacement offered at all, and the seam that
-   * decides it is the deferred wrapper, not the preflight. The commitment is read from
-   * `stageCommitment` rather than compared against a written-out stage name, so a stage added
-   * to the model later cannot pass this by being unlisted.
-   */
   test("a replacement is offered only for a stage the caller observed nothing at", async () => {
     const readError = new Error("preflight-read-reset");
     const logCtx: RequestLogContext = { model: "m1", provider: "a" };
@@ -1337,8 +1325,6 @@ describe("combo stream preflight", () => {
     expect(calls).toBe(1);
   });
 
-  // #8107: the Codex WebSocket writes its quota/metadata frames into the same body, usually before
-  // `response.created`. They must neither commit the child nor end the preflight.
   test("Codex metadata control frames neither commit nor terminate the preflight", async () => {
     expect(comboStreamPayloadCommitsOutput({ type: "codex.rate_limits" })).toBe(false);
     expect(comboStreamPayloadCommitsOutput({ type: "codex.response.metadata", headers: {} })).toBe(false);

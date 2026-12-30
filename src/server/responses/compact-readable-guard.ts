@@ -10,11 +10,6 @@ export function compactReplayInputSnapshot(parsed: Pick<OcxParsedRequest, "_rawB
   return Array.isArray(input) ? [...input] : undefined;
 }
 
-/**
- * True when the rejection memo stripped refused reasoning from a routed compact body and nothing
- * readable remains for the serving destination. Shared by the initial send and by key rotation,
- * which rebinds the replay scope and rebuilds the body without passing the initial check again.
- */
 export function routedCompactLacksReadableHistory(args: {
   parsed: OcxParsedRequest;
   provider: OcxProviderConfig;

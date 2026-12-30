@@ -1,24 +1,8 @@
 /**
- * Multi-account `CLAUDE_CONFIG_DIR` profile store and settings for `Claude Code (SDK)` (`claude-cli`).
- *
- * Strictly separate from OpenCodex's `anthropic` OAuth pool and `anthropic-apikey` accounts:
- * - `"default"` represents the operator's default OS Claude Code sign-in (no forced `CLAUDE_CONFIG_DIR`
- *   override unless inherited by the host process).
- * - Named profiles live in isolated `0o700` directories under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`
- *   (default `~/.opencodex/claude-cli-profiles/<slug>`) and run with `CLAUDE_CONFIG_DIR=<profileDir>`.
- *
- * Optional labels:
- * - Profile creation accepts an empty/omitted label or name and auto-assigns the next clean slug
- *   (`account-2`, `account-3`, ...).
- * - Once signed in or probed, the real account email / organization / subscription tier is extracted
- *   from `<configDir>/.claude.json` (never `../.claude.json`) or 0-turn status probes and exposed as
- *   the primary display label.
- *
- * Security invariants:
- * - Every filesystem access refuses symlinks via `lstatSync` and enforces private permissions.
- * - Named profiles are verified not to overlap `~/.claude` or inherited `CLAUDE_CONFIG_DIR`.
- * - Named profile credential reads NEVER fall back to the host's default macOS Keychain entry.
- * - OpenCodex never writes or persists OAuth access/refresh tokens into its own config or settings.
+ * Multi-account `CLAUDE_CONFIG_DIR` profile store and settings for `Claude Code (SDK)`
+ * (`claude-cli`). Named profiles live in isolated `0o700` directories under
+ * `<OPENCODEX_HOME>/claude-cli-profiles/<slug>` Named profile credential reads NEVER fall back to the
+ * host's default macOS Keychain entry.
  */
 import { randomUUID } from "node:crypto";
 import { spawn as nodeSpawn } from "node:child_process";
@@ -741,12 +725,7 @@ function slugifyOptionalLabel(raw: string): string | undefined {
   return validClaudeCliProfileName(slug) ? slug : undefined;
 }
 
-/**
- * Allocate a clean slug for a new Claude Code (SDK) profile:
- * - When `name` and `label` are omitted or empty, assigns the lowest unused `account-2`, `account-3`, ...
- * - When an explicit `name` is supplied, validates it strictly and rejects collisions.
- * - When only a free-form `label` is supplied, derives a clean slug (or falls back to `account-N`).
- */
+/** Allocate a clean slug for a new Claude Code (SDK) profile. */
 export function allocateClaudeCliProfileSlug(
   existing: ReadonlySet<string>,
   input: CreateClaudeCliProfileInput = {},
@@ -802,10 +781,7 @@ async function ensurePrivateDir(dir: string, platform: NodeJS.Platform): Promise
   assertPrivateDirectory(dir, platform);
 }
 
-/**
- * Create a new isolated `CLAUDE_CONFIG_DIR` profile under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`.
- * Supports zero-friction creation with empty/omitted label.
- */
+/** Create a new isolated `CLAUDE_CONFIG_DIR` profile under `<OPENCODEX_HOME>/claude-cli-profiles/<slug>`. */
 export async function createClaudeCliProfile(
   input: CreateClaudeCliProfileInput = {},
   options: ClaudeCliProfileStoreOptions = {},
@@ -906,11 +882,9 @@ function settingsWithoutProfile(settings: ClaudeCliSettings, name: string): Clau
 }
 
 /**
- * Remove a named Claude Code (SDK) profile. New turns stop using it at once. The directory goes
- * only after running turns and retained CLI processes have ended, and after its Keychain item is
- * deleted, so a later profile with the same name cannot inherit the sign-in. Throws
- * `ClaudeProfilePinnedError`, `ClaudeProfileInUseError` or `ClaudeKeychainRemovalError` with the profile
- * still in place.
+ * Remove a named Claude Code (SDK) profile. The directory goes only after running turns and retained
+ * CLI processes have ended, and after its Keychain item is deleted, so a later profile with the same
+ * name cannot inherit the sign-in.
  */
 export async function removeClaudeCliProfile(
   name: string,

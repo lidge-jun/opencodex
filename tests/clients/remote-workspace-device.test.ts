@@ -3,17 +3,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  RemoteWorkspaceHub,
-  connectRemoteWorkspaceAgent,
-  generateRemoteControlIdentityKeyPair,
-  pairRemoteWorkspaceDevice,
-  parseRemoteWorkspaceDeviceState,
-  type RemoteWorkspaceDeviceState,
-  type RemoteWorkspaceDeviceStateStore,
-  type RemoteWorkspaceHubState,
-  type RemoteWorkspaceHubStateStore,
-} from "../../src/remote-control";
+import { RemoteWorkspaceHub, type RemoteWorkspaceHubState, type RemoteWorkspaceHubStateStore } from "../../src/remote-control/workspace-hub";
+import { connectRemoteWorkspaceAgent, pairRemoteWorkspaceDevice, parseRemoteWorkspaceDeviceState, type RemoteWorkspaceDeviceState, type RemoteWorkspaceDeviceStateStore } from "../../src/remote-control/workspace-device";
+import { generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const roots: string[] = [];

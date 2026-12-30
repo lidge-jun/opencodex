@@ -481,7 +481,6 @@ describe("codex-app-server adapter & process lifecycle", () => {
       retryable: false,
     });
 
-    // Relative binary override is refused fail-closed
     expect(resolveCodexAppServerBinary({ OPENCODEX_CODEX_APP_SERVER_BIN: "./relative/codex" }, () => dummyBin)).toBeUndefined();
     expect(resolveCodexAppServerBinary({ OPENCODEX_CODEX_APP_SERVER_BIN: dummyBin }, () => null)).toBe(dummyBin);
     expect(readCodexAppServerExecutable(dummyBin)).toBeTruthy();
@@ -598,7 +597,6 @@ exec bun -e '${source}'
       symlinkSync(targetLauncher, launcher);
     }
 
-    // Must preserve symlink path, not resolve to fake-vp.sh
     expect(readCodexAppServerExecutable(launcher)).toBe(launcher);
 
     const events: AdapterEvent[] = [];
@@ -738,7 +736,6 @@ exec bun -e '${source}'
     }
     expect(alive).toBe(false);
 
-    // Post-shutdown spawns must be rejected immediately
     await expect(
       CodexAppServerClient.spawn({ binary: stubbornBin, profile, configDir }),
     ).rejects.toThrow(/shutdown/i);

@@ -1,11 +1,4 @@
-/**
- * Reads single ledger lines by the byte spans a derived index recorded.
- *
- * A span is only an address. The file must still be the one the spans came from, and the bytes on
- * both sides of each span must still be line ends, otherwise the read fails as a whole. The caller
- * compares the hash and request id it recorded on top, so an index can be stale but never answers
- * with another row or with a row that changed after it was indexed.
- */
+/** Reads single ledger lines by the byte spans a derived index recorded. */
 import { openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
 
 export interface UsageLedgerSpan {
@@ -38,10 +31,7 @@ const COALESCE_GAP_BYTES = 64 * 1024;
 const MAX_WINDOW_BYTES = 1024 * 1024;
 const MAX_SLICE_MS = 8;
 
-/**
- * Calls `onLine` once per span, in file order, with the span's position in `spans`. The buffer is
- * only valid during the call. Yields to the event loop, so a large selection does not block it.
- */
+/** Calls `onLine` once per span, in file order, with the span's position in `spans`. */
 export async function readUsageLedgerLines(
   source: UsageLedgerSource,
   spans: readonly UsageLedgerSpan[],

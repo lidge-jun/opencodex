@@ -69,11 +69,40 @@ fn update_pending(app: &AppHandle) -> bool {
         .is_some_and(|state| state.update_pending.load(Ordering::Acquire))
 }
 
-/// Build the tray.
-///
-/// The proxy is not passed in. The tray is installed before a runtime has been resolved, so every
-/// use reads the current client from the app instead of holding one that might not exist yet.
+struct MenuEventTargets {
+    preview_updates: CheckMenuItem<Wry>,
+    #[cfg(target_os = "macos")]
+    hide_dock: CheckMenuItem<Wry>,
+}
+
+struct BuiltMenu {
+    menu: Menu<Wry>,
+    targets: MenuEventTargets,
+}
+
+/// Build the tray icon, menu, event handlers, and periodic title/widget refresh loop.
 pub fn install(app: &AppHandle) -> tauri::Result<()> {
+    let BuiltMenu { menu, targets } = build_menu(app)?;
+
+    let builder = TrayIconBuilder::with_id("main")
+        .icon(icon())
+        .icon_as_template(true)
+        .menu(&menu);
+    // Keep left-click for the usage popup on macOS/Windows; Linux keeps menu-on-left-click.
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.show_menu_on_left_click(false);
+    let tray = builder
+        .on_tray_icon_event(handle_tray_icon_event)
+        .on_menu_event(move |app, event| handle_menu_event(app, event.id().as_ref(), &targets))
+        .build(app)?;
+
+    apply_update_indicator(app, update_pending(app));
+    refresh(app, &tray);
+    spawn_refresh_loop(app, &tray);
+    Ok(())
+}
+
+fn build_menu(app: &AppHandle) -> tauri::Result<BuiltMenu> {
     let open = MenuItem::with_id(app, "open-dashboard", "Open Dashboard", true, None::<&str>)?;
     let browser = MenuItem::with_id(app, "open-browser", "Open in Browser", true, None::<&str>)?;
     let cli_command = MenuItem::with_id(
@@ -83,7 +112,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    // macOS shows only what Startup safety would verify, and probes it off the main thread.
     #[cfg(target_os = "macos")]
     let login = crate::tray_login::item(app)?;
     #[cfg(not(target_os = "macos"))]
@@ -104,8 +132,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         app.state::<crate::dock::Preference>().enabled(),
         None::<&str>,
     )?;
-    // The tray is built before the startup sequence has decided anything, so nothing owns a
-    // runtime yet. Ownership arrives later and reaches this item through [`set_owned`].
     let owned = app
         .try_state::<crate::AppState>()
         .is_some_and(|state| state.owns_runtime());
@@ -127,13 +153,7 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         updater_channel::channel(app) == updater_channel::Channel::Preview,
         None::<&str>,
     )?;
-    // Every platform needs a menu path to the popup, not only Linux.
-    //
-    // On macOS the icon click cannot be the only way in: `tray-icon` assigns the menu to the
-    // NSStatusItem itself, so AppKit pops that menu on mouse-down before the crate's own click
-    // handler runs, and `show_menu_on_left_click(false)` cannot take it back. Linux tray hosts
-    // differ in whether a click reaches the application at all. That leaves Windows as the only
-    // platform where the icon alone would have worked.
+    // Always include a menu path to the usage popup on every platform.
     let show_usage = MenuItem::with_id(app, "show-usage", "Show Usage", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
@@ -168,142 +188,124 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     }
     #[cfg(target_os = "macos")]
     crate::tray_login::refresh(app);
-
-    let builder = TrayIconBuilder::with_id("main")
-        .icon(icon())
-        .icon_as_template(true)
-        .menu(&menu);
-    // Attaching a menu makes the left click open that menu by default, which swallows the click
-    // before `on_tray_icon_event` can do anything visible. On macOS and Windows that left the
-    // usage popup with no way to open at all: the icon showed the menu, and the menu item that
-    // opens the popup is Linux-only. Left click is the popup, right click is the menu.
-    //
-    // Linux keeps the default. Its StatusNotifier hosts deliver no usable click event, so the
-    // menu is the entire interaction there and turning it off would remove the only way in.
-    #[cfg(not(target_os = "linux"))]
-    let builder = builder.show_menu_on_left_click(false);
-    let tray = builder
-        .on_tray_icon_event(|tray, event| {
+    Ok(BuiltMenu {
+        menu,
+        targets: MenuEventTargets {
+            preview_updates,
             #[cfg(target_os = "macos")]
-            if let TrayIconEvent::Enter { .. } = event {
-                crate::tray_login::hover(tray.app_handle());
+            hide_dock,
+        },
+    })
+}
+
+fn handle_tray_icon_event(tray: &tauri::tray::TrayIcon<Wry>, event: TrayIconEvent) {
+    #[cfg(target_os = "macos")]
+    if let TrayIconEvent::Enter { .. } = event {
+        crate::tray_login::hover(tray.app_handle());
+        return;
+    }
+    if let TrayIconEvent::Click {
+        button: MouseButton::Left,
+        button_state: MouseButtonState::Up,
+        position,
+        ..
+    } = event
+    {
+        let app = tray.app_handle();
+        match app
+            .state::<crate::AppState>()
+            .proxy()
+            .map(|proxy| proxy.endpoint())
+        {
+            Some(endpoint) => {
+                let _ = popup::toggle(app, endpoint, position);
+            }
+            None => {
+                if let Some(window) = app.get_webview_window("main") {
+                    window::show(&window);
+                }
+            }
+        }
+    }
+}
+
+fn handle_menu_event(app: &AppHandle, id: &str, targets: &MenuEventTargets) {
+    match id {
+        "show-usage" => {
+            let Some(endpoint) = app
+                .state::<crate::AppState>()
+                .proxy()
+                .map(|proxy| proxy.endpoint())
+            else {
                 return;
-            }
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                position,
-                ..
-            } = event
-            {
-                // The icon opens the usage popup rather than the dashboard. Reading the
-                // current numbers is the reason to look at a tray icon at all, and the
-                // dashboard remains one menu item away. With no runtime resolved there is
-                // nothing to report, so the window stays the answer.
-                let app = tray.app_handle();
-                match app
-                    .state::<crate::AppState>()
-                    .proxy()
-                    .map(|proxy| proxy.endpoint())
-                {
-                    Some(endpoint) => {
-                        let _ = popup::toggle(app, endpoint, position);
-                    }
-                    None => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            window::show(&window);
-                        }
-                    }
-                }
-            }
-        })
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "show-usage" => {
-                let Some(endpoint) = app
-                    .state::<crate::AppState>()
-                    .proxy()
-                    .map(|proxy| proxy.endpoint())
-                else {
-                    return;
-                };
-                // Anchor on the icon the user just clicked. A zero anchor clamps the popup into
-                // the top-left corner of the work area, which reads as a misplaced window rather
-                // than a menu, and on macOS the menu is now the ordinary way in rather than a
-                // fallback. Hosts that cannot report a rect still get the clamped corner, which
-                // is the best available answer there.
-                let anchor = tray_anchor(app);
-                let _ = popup::show(app, endpoint, anchor);
-            }
-            "terminal-command" => crate::cli_command::show_page(app),
-            "open-dashboard" => {
-                crate::startup::open_dashboard(app);
-            }
-            "open-browser" => {
-                let Some(endpoint) = app
-                    .state::<crate::AppState>()
-                    .proxy()
-                    .map(|proxy| proxy.endpoint())
-                else {
-                    return;
-                };
-                let _ = crate::process_spawn::with_launcher(|| {
-                    app.opener()
-                        .open_url(format!("{}#/usage", endpoint.url("/")), None::<String>)
-                });
-            }
-            "start-at-login" => {
-                #[cfg(target_os = "macos")]
-                crate::tray_login::click(app);
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let enabled = app.autolaunch().is_enabled().unwrap_or(false);
-                    if enabled {
-                        let _ = app.autolaunch().disable();
-                    } else {
-                        let _ = crate::login_autostart::enable(app);
-                    }
-                }
-            }
+            };
+            let anchor = tray_anchor(app);
+            let _ = popup::show(app, endpoint, anchor);
+        }
+        "terminal-command" => crate::cli_command::show_page(app),
+        "open-dashboard" => {
+            crate::startup::open_dashboard(app);
+        }
+        "open-browser" => {
+            let Some(endpoint) = app
+                .state::<crate::AppState>()
+                .proxy()
+                .map(|proxy| proxy.endpoint())
+            else {
+                return;
+            };
+            let _ = crate::process_spawn::with_launcher(|| {
+                app.opener()
+                    .open_url(format!("{}#/usage", endpoint.url("/")), None::<String>)
+            });
+        }
+        "start-at-login" => {
             #[cfg(target_os = "macos")]
-            "hide-dock-icon" => crate::dock::toggle(app, &hide_dock),
-            "stop-proxy" => {
-                // Through the coordinator, not beside it: Stop pressed twice, Stop then Quit, and
-                // Stop during an update all have to be one execution over one child.
-                exit::request_stop(app);
+            crate::tray_login::click(app);
+            #[cfg(not(target_os = "macos"))]
+            {
+                let enabled = app.autolaunch().is_enabled().unwrap_or(false);
+                if enabled {
+                    let _ = app.autolaunch().disable();
+                } else {
+                    let _ = crate::login_autostart::enable(app);
+                }
             }
-            "check-updates" => {
-                let app = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    let _ = updater::check_and_show(&app).await;
-                });
-            }
-            "install-update" => {
-                let app = app.clone();
-                // The label is drawn on this thread too, so it still names the version that was clicked.
-                let label = menu_handles(&app).and_then(|menu| menu.install_update.text().ok());
-                let Some(version) = label
-                    .as_deref()
-                    .and_then(offered_version)
-                    .map(str::to_owned)
-                else {
-                    return;
-                };
-                tauri::async_runtime::spawn(async move {
-                    if let Err(error) = updater::install_pending(&app, &version).await {
-                        error.log();
-                    }
-                });
-            }
-            "preview-updates" => updater_channel::toggle(app, &preview_updates),
-            // The only gesture that ends the app. It does not call `exit` itself: the coordinator
-            // holds the exit, drains an app-owned runtime and only then lets the process end.
-            "quit" => exit::request(app, ExitReason::UserQuit),
-            _ => {}
-        })
-        .build(app)?;
+        }
+        #[cfg(target_os = "macos")]
+        "hide-dock-icon" => crate::dock::toggle(app, &targets.hide_dock),
+        "stop-proxy" => {
+            exit::request_stop(app);
+        }
+        "check-updates" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = updater::check_and_show(&app).await;
+            });
+        }
+        "install-update" => {
+            let app = app.clone();
+            let label = menu_handles(&app).and_then(|menu| menu.install_update.text().ok());
+            let Some(version) = label
+                .as_deref()
+                .and_then(offered_version)
+                .map(str::to_owned)
+            else {
+                return;
+            };
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) = updater::install_pending(&app, &version).await {
+                    error.log();
+                }
+            });
+        }
+        "preview-updates" => updater_channel::toggle(app, &targets.preview_updates),
+        "quit" => exit::request(app, ExitReason::UserQuit),
+        _ => {}
+    }
+}
 
-    apply_update_indicator(app, update_pending(app));
-    refresh(app, &tray);
+fn spawn_refresh_loop(app: &AppHandle, tray: &tauri::tray::TrayIcon<Wry>) {
     let tray = tray.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -325,7 +327,6 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
             }
         }
     });
-    Ok(())
 }
 
 fn refresh(app: &AppHandle, tray: &tauri::tray::TrayIcon<Wry>) {
@@ -440,9 +441,8 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
         .unwrap_or("tokens");
     let visible_summary = crate::companion_usage::filtered_summary(usage, settings);
     let summary = visible_summary.as_ref().unwrap_or(&Value::Null);
-    let limiting = limiting_quota(quotas, settings);
     // A template writes its own words around {quotaPercent}, so that stays the consumed share.
-    let quota = limiting.map(|(_, percent)| percent);
+    let quota = limiting_quota(quotas, settings);
     let template = settings
         .get("menuBarTemplate")
         .and_then(Value::as_str)
@@ -454,12 +454,9 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
                 .and_then(crate::companion_usage::integer),
         ),
         "cost" => formatting::cost(summary.get("estimatedCostUsd").and_then(Value::as_f64)),
-        "quota" => match limiting {
-            Some((provider, used)) if formatting::shows_quota_left(provider) => {
-                formatting::quota_left(used)
-            }
-            _ => format_percent(quota),
-        },
+        "quota" => quota
+            .map(formatting::quota_left)
+            .unwrap_or_else(|| "—".into()),
         "none" if template.is_none() => return None,
         "none" => String::new(),
         _ => formatting::tokens(
@@ -523,10 +520,10 @@ pub(crate) fn render_title(settings: &Value, usage: &Value, quotas: &Value) -> O
     }
 }
 
-/// The provider with the highest consumed share and that share, in report order on a tie.
-fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f64)> {
+/// The highest consumed share across visible providers, in report order on a tie.
+fn limiting_quota(value: &Value, settings: &Value) -> Option<f64> {
     let reports = value.get("reports")?.as_array()?;
-    let mut limiting: Option<(&str, f64)> = None;
+    let mut limiting: Option<f64> = None;
     for report in reports {
         let provider = crate::companion_usage::text(report, "provider");
         if crate::companion_usage::hidden(settings, provider) {
@@ -556,8 +553,8 @@ fn limiting_quota<'a>(value: &'a Value, settings: &Value) -> Option<(&'a str, f6
             .into_iter()
             .filter(|value| value.is_finite() && *value >= 0.0);
         if let Some(pressure) = measured.reduce(f64::max) {
-            if limiting.is_none_or(|(_, highest)| pressure > highest) {
-                limiting = Some((provider, pressure));
+            if limiting.is_none_or(|highest| pressure > highest) {
+                limiting = Some(pressure);
             }
         }
     }
@@ -660,7 +657,10 @@ mod tests {
         );
         let settings = json!({"settings":{"menuBarMetric":"quota","hiddenProviders":["hidden"]}});
         let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":99}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
-        assert_eq!(render_title(&settings, &usage, &quotas), Some("75%".into()));
+        assert_eq!(
+            render_title(&settings, &usage, &quotas),
+            Some("25% left".into())
+        );
     }
 
     #[test]
@@ -673,12 +673,12 @@ mod tests {
         ]});
         assert_eq!(
             render_title(&settings, &json!({}), &quotas),
-            Some("95%".into())
+            Some("5% left".into())
         );
     }
 
     #[test]
-    fn quota_title_shows_what_is_left_when_codex_is_the_limiting_provider() {
+    fn quota_title_shows_what_is_left_for_every_limiting_provider() {
         let quota = json!({"settings":{"menuBarMetric":"quota"}});
         let codex = |used: f64| {
             json!({"reports":[
@@ -690,12 +690,15 @@ mod tests {
         assert_eq!(title(0.0), "100% left");
         assert_eq!(title(90.0), "10% left");
         assert_eq!(title(100.0), "0% left");
-        // The most-used window still decides: another provider ahead of Codex reads as used.
+        // The most-used window still decides, and every provider reads as what is left.
         let other = json!({"reports":[
             {"provider":"openai","quota":{"weeklyPercent":90}},
             {"provider":"kimi","quota":{"weeklyPercent":95}}
         ]});
-        assert_eq!(render_title(&quota, &json!({}), &other), Some("95%".into()));
+        assert_eq!(
+            render_title(&quota, &json!({}), &other),
+            Some("5% left".into())
+        );
         // No reading is unknown, never "100% left".
         let missing = json!({"reports":[{"provider":"openai","quota":{"weeklyPercent":null}}]});
         assert_eq!(render_title(&quota, &json!({}), &missing), Some("—".into()));

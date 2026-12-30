@@ -31,7 +31,7 @@ import {
 } from "../server/proxy-liveness";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import type { RuntimePortState } from "../config/process-state";
-import { loopbackFamilyAvailability } from "./loopback-family";
+import { loopbackFamilyAvailability } from "../lib/loopback-family";
 
 const MAX_HINT_BYTES = 256 * 1024;
 // Far above any real Grok config; discovery must not stall startup when Grok sync is off.
@@ -89,7 +89,7 @@ function parseCandidateRecord(home: string, raw: string): CandidateRecord | null
  * transport - and a shared-write caller must fail closed on it. 'port' carries the
  * best location hint for the sibling marker.
  */
-export type CrossHomeOwnerVerdict =
+type CrossHomeOwnerVerdict =
   | { kind: "owner"; port: number }
   | { kind: "indeterminate"; port: number | null; reason: string }
   | { kind: "none" };

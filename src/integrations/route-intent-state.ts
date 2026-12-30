@@ -77,7 +77,7 @@ export function clearRouteIntentReceipt(statePath = routeIntentStatePath()): voi
  * reads a matching proof as evidence that a missing receipt was never written, so a `--no-sync`
  * enrollment over standalone integrations can still disconnect. Anything unreadable is no proof.
  */
-export interface RouteIntentUnappliedProof { version: 1; linkId: string; connectedAt: string }
+interface RouteIntentUnappliedProof { version: 1; linkId: string; connectedAt: string }
 const UNAPPLIED_PROOF = "unapplied.json";
 
 export function writeRouteIntentUnappliedProof(linkId: string, connectedAt: string, statePath = routeIntentStatePath()): void {

@@ -356,8 +356,6 @@ describe("uploaded-file detection answers before an alternate account is chosen 
   });
 
   test("the refusal message names the cause, the persistence, and both remedies", () => {
-    // This refusal does not clear itself: the reference stays in history, so every later turn is
-    // refused again. A caller told only that the reference is invalid would resend unchanged.
     expect(ACCOUNT_CHANGE_FILE_SCOPE_MESSAGE).toContain("later turns will be refused");
     expect(ACCOUNT_CHANGE_FILE_SCOPE_MESSAGE).toContain("re-upload the files");
     expect(ACCOUNT_CHANGE_FILE_SCOPE_MESSAGE).toContain("start a new conversation");
@@ -386,11 +384,9 @@ describe("uploaded-file detection answers before an alternate account is chosen 
 describe("uploaded-file retention reaches every account resolution (#4778)", () => {
   const source = (...relative: string[]): string => readFileSync(repoPath(...relative), "utf8");
 
-  /** The argument list of the single call whose head is `marker` (which must end at its own `(`). */
   function callArguments(src: string, marker: string): string {
     const at = src.indexOf(marker);
     expect(at).toBeGreaterThan(-1);
-    // A second occurrence would make the assertion below ambiguous about which call it read.
     expect(src.indexOf(marker, at + 1)).toBe(-1);
     const open = at + marker.length - 1;
     let depth = 0;
@@ -401,7 +397,6 @@ describe("uploaded-file retention reaches every account resolution (#4778)", () 
     throw new Error("unbalanced call arguments for: " + marker);
   }
 
-  /** The object literal opened by `marker` (which must end at its own `{`). */
   function objectLiteral(src: string, marker: string): string {
     const at = src.indexOf(marker);
     expect(at).toBeGreaterThan(-1);
@@ -428,9 +423,6 @@ describe("uploaded-file retention reaches every account resolution (#4778)", () 
   });
 
   test("the post-429 compact guard stays, because it answers a different question", () => {
-    // The guard is not redundant with the retention above: retention declines a VOLUNTARY quota
-    // move, while this refuses an alternate account after the issuing one has already rejected
-    // the send. Removing either one reopens half of #4778.
     const compact = source("src", "server", "responses", "compact.ts");
 
     expect(compact).toContain("const alternate = conversationCarriesUploadedFiles(raw)");

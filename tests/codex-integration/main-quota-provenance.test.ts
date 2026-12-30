@@ -347,7 +347,6 @@ test("a weekly-only Main observation pauses a saved short activation until the c
 test("window replacement persists without carrying its proof into later partial updates", async () => {
   const cfg = { codexMainAccountHardLock: true };
   const writer = writerFor();
-  /** Publish both parsed projections with the captured writer throughout the simulated restart. */
   const publish = (data: WhamUsageResponse) => setAccountQuotaFromParsed(
     MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data),
   );
@@ -692,7 +691,6 @@ describe("main policy quota durability and lifecycle", () => {
     setAccountQuotaFromParsed(MAIN, unavailable, undefined, newA);
     const before = getMainPolicyQuota();
     expect(before).toMatchObject({ credits: null, creditObservationUnavailable: true });
-    // Returning to A does not revive a writer captured before the A → B → A transition.
     setAccountQuotaFromParsed(MAIN, { credits: positive }, undefined, oldA);
     expect(isMainQuotaWriterLive(oldA)).toBe(false);
     expect(getMainPolicyQuota()).toEqual(before);

@@ -1229,8 +1229,6 @@ describe("codex-rs compat surface (260707)", () => {
 });
 
 describe("unpaired tool result boundary (#3259)", () => {
-  // The real delegation-history shape that produced the defect: a subagent bootstrap turn
-  // whose FIRST tool result has no originating call in the same request.
   const delegationHistory = (toolItem: Record<string, unknown>) => ({
     model: "test-model",
     input: [
@@ -1246,17 +1244,12 @@ describe("unpaired tool result boundary (#3259)", () => {
       | undefined;
 
   test("a function_call_output with no call_id still parses, and yields an unusable toolCallId", () => {
-    // This is the state src/server/responses/core.ts guards on. `toolCallId` is declared
-    // `string` (src/types/request.ts:168) but is undefined here — the schema catch-all
-    // (schema.ts:106) accepted the item and parser.ts:738 assigned it unchecked.
     const result = toolResultOf({ type: "function_call_output", output: "bootstrap result" });
     expect(result).toBeDefined();
     expect(typeof result?.toolCallId).not.toBe("string");
   });
 
   test("an empty-string call_id is equally unusable", () => {
-    // findToolById (parser.ts:328) matches by identity, so "" can never pair. The guard
-    // must treat it exactly like undefined.
     const result = toolResultOf({ type: "function_call_output", call_id: "", output: "x" });
     expect(result?.toolCallId).toBe("");
   });
@@ -1277,7 +1270,6 @@ describe("unpaired tool result boundary (#3259)", () => {
     expect(() => parseRequest(delegationHistory({
       type: "function_call", call_id: "c1", name: "shell", arguments: "not json",
     }))).not.toThrow();
-    // Unknown future item types must keep flowing through the catch-all untouched.
     expect(() => parseRequest(delegationHistory({
       type: "brand_new_item_2027", foo: 1,
     }))).not.toThrow();
@@ -1445,15 +1437,6 @@ describe("external task-input envelopes (#3735)", () => {
     { name: "empty call_id", callId: "" },
     { name: "null call_id", callId: null },
   ])("$name is a seed on the user path, not a tool result (#3807 supersedes)", ({ callId }) => {
-    // These rows asserted a toolResult until #3807: neither value can pair with a
-    // `function_call`, so a client that emits the field explicitly was carrying the same
-    // seed as the absent-field form and had it answered 400 downstream. A wrong-TYPED
-    // key ("number call_id" above) is malformed input and keeps its rejection.
-    //
-    // A whitespace-only `call_id` is deliberately absent from this table: it satisfies the
-    // schema's `z.string().min(1)`, so functionCallOutputItemSchema claims the item and
-    // strips id/name/namespace before the parser runs. The helper admits it (covered in
-    // responses-compaction-routing), but the envelope never survives to reach it here.
     const parsed = parseFrozen([{
       type: "function_call_output", call_id: callId,
       id: "i", name: "n", namespace: "ns", output: "ok",

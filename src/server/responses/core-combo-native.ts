@@ -1,23 +1,7 @@
 import type { JevQuotaPacingReport } from "../../lib/jev-quota-pacing-report";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "../native-auto-speed";
 import { clientFacingModelLabel } from "../../lib/error-destination";
-/**
- * Native Chat and Messages candidates inside the combo loop.
- *
- * Each opted-in ingress hands the combo its `ComboProtocolSource`; without one nothing here
- * runs. Messages supports canonical strict failover children without effort rewriting.
- * For the candidate the
- * combo is about to dispatch, the concrete route is settled the way the Chat ingress settles a
- * single route, and the native Chat lane's own eligibility rule decides whether the child goes
- * native. A native child runs `runNativeChatAttempt` (through the source) on the attempt the combo
- * already opened, with the combo's per-target budget, the client's abort signal and the turn
- * lease, built from a fresh copy of the source body; every other candidate keeps the bridge.
- * Under `unrepresentable: "reject"` a candidate whose path would drop a requested feature is never
- * picked, and a combo whose every enabled candidate is skipped answers the ingress refusal.
- *
- * No `./` sibling import on purpose: `core-options.ts` names this module's types, so an edge back
- * into the owner graph would close a cycle.
- */
+/** Native Chat and Messages candidates inside the combo loop. */
 import type { OcxComboSpeedTier, OcxConfig } from "../../types";
 import type { RouteResult } from "../../router";
 import type { AdmissionModelScope } from "../admission-model-scope";
@@ -146,15 +130,9 @@ export interface NativeComboChildPlan {
 }
 
 export interface ComboProtocolLanes {
-  /** Pick predicate. False for a candidate the `reject` policy skips or a translated child of a native-only tool. */
   pickable(target: ComboTarget): boolean;
   /** The ingress refusal when every enabled candidate was skipped; otherwise undefined. */
   refusal(): Response | undefined;
-  /**
-   * The native plan for the candidate about to dispatch, or undefined to keep the bridge.
-   * `decisionOwnsEffort` is the caller's pre-decision reading of `jevEffortMode`: re-reading a
-   * combo the management API can replace mid-decision would split this lane from its log label.
-   */
   nativeChild(
     target: ComboTarget,
     targetRoute: RouteResult,
@@ -172,13 +150,11 @@ interface CandidateVerdict {
   nativeOnly?: true;
 }
 
-/** Build opt-in native eligibility and child plans; only the initial plan applies a JEV choice. */
 export function createComboProtocolLanes(input: {
   source: ComboProtocolSource | undefined;
   req: Request;
   config: OcxConfig;
   logCtx: RequestLogContext;
-  /** The request's resolved model-scope snapshot; internal callers carry the caller's scope. */
   admissionScope: AdmissionModelScope | undefined;
   droidDefaultEffort?: string;
   comboId: string;
@@ -422,15 +398,7 @@ export interface ComboChildCallbacks {
   onResponseComplete(model: string): void;
 }
 
-/**
- * Run one native child on the attempt the combo opened, and mark its client wire.
- *
- * The child's outcomes map onto the combo's existing child callbacks: a terminal or cancellation
- * after the response was handed over publishes through the gate (and so reaches the parent's
- * final-row owner only once the combo commits), while a failure answered before that is left to
- * the combo's ordinary failure path. A non-OK answer produced after output was observed is marked
- * non-replayable, so the combo stops instead of re-running a turn that already ran upstream.
- */
+/** Run one native child on the attempt the combo opened, and mark its client wire. */
 export async function dispatchNativeComboChild(input: {
   source: ComboProtocolSource;
   plan: NativeComboChildPlan;

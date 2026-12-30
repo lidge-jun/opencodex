@@ -288,7 +288,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "pago por uso",
   "comboSuggest.draft.id": "ID del combo",
   "comboSuggest.draft.orderHint": "Se prueban de arriba abajo: primero las suscripciones, luego el crédito de Vertex, y al final las claves de pago por uso y los relays. Reordena o quita antes de guardar.",
-  "comboSuggest.draft.left": "Queda {percent}%",
   "comboSuggest.draft.strategy": "Estrategia: failover. Cámbiala en la fila después de guardar.",
   "comboSuggest.allowPaid": "Permitir destinos de pago (obligatorio para guardar). Estos destinos pueden facturar créditos de pago o uso.",
   "comboSuggest.enablePaid": "Ejecuta {command} para permitir destinos de pago. Las sugerencias recogen el cambio en la siguiente actualización de combos.",

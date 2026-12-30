@@ -174,7 +174,6 @@ describe("frames", () => {
   });
 
   test("retains paired results for a priority assistant reply and rejects prefixes that leave no room under the byte ceiling", () => {
-    // CodeRabbit trigger: priority priorReply (text + call a) + 20KB result + large latestUser.
     const priorityCall = {
       context: {
         messages: [

@@ -10,13 +10,13 @@ import {
   type ProxyEnvMap,
 } from "./proxy-env";
 
-export type ProviderTlsProfile = "antigravity-browser";
+type ProviderTlsProfile = "antigravity-browser";
 /**
  * `pending` means the profile is configured and valid but no request has used it yet; the
  * dashboard must not report a configured profile as `disabled` before its first send.
  */
-export type ProviderTlsProfileStatus = "disabled" | "pending" | "active" | "failed";
-export const ANTIGRAVITY_TLS_HOSTS = new Set([
+type ProviderTlsProfileStatus = "disabled" | "pending" | "active" | "failed";
+const ANTIGRAVITY_TLS_HOSTS = new Set([
   "daily-cloudcode-pa.googleapis.com",
   "cloudcode-pa.googleapis.com",
 ]);
@@ -123,13 +123,6 @@ function requireDirect(env: ProxyEnvMap): Record<string, never> {
   return {};
 }
 
-/**
- * The proxy option expressing this send's route on the native transport, or a refusal.
- *
- * `sendWithConnectionPolicy` resolves the per-provider egress (`providers.<name>.proxy` /
- * `noProxy`) and passes it as `init.proxy`: a URL, `false` for direct, or absent when the
- * provider inherits the global environment route.
- */
 function tlsProxyOption(init: RequestInit | undefined, destination: string | URL): { proxy?: string } {
   const env = runtime?.env ?? process.env;
   const decided = init !== undefined && Object.hasOwn(init, "proxy")

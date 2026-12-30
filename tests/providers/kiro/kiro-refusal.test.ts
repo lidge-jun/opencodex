@@ -73,7 +73,6 @@ describe("Kiro refusal classification", () => {
     expect(classified(400, JSON.parse(split)).kind).toBe("other");
     expect(isKiroAccountProfileRefusal(400, split)).toBe(false);
     expect(isKiroAccountProfileRefusal(400, `Provider error 400: ${split}`)).toBe(false);
-    // Unparseable prose that merely contains both tokens is not the vendor's body.
     expect(isKiroAccountProfileRefusal(400, "upstream said ValidationException: Improperly formed request")).toBe(false);
   });
 

@@ -1,4 +1,3 @@
-/** A config write that reached the file but not its bookkeeping answers the same way on every management route. */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -137,7 +136,6 @@ test.each([1, 2])("an unrelated save after a published pool login keeps an accou
   armClaudeCodeBaseline(live);
   const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "acct-a" };
   const fault = spyOn(derivedRegistries, "refreshConfigDerivedRegistries");
-  // The second failure is the one of the recovery itself.
   for (let index = 0; index < failures; index += 1) fault.mockImplementationOnce(() => { throw new Error("fixture cause"); });
   try {
     expect(persistNewCodexAccount(live, live, { id: "pool-a", email: "a@example.com", isMain: false }, { credential, validatedAt: Date.now() }).status).toBe("committed");
@@ -183,7 +181,6 @@ test.each([
   expect(loadConfig()[key]).toEqual(value);
 });
 
-/** The bookkeeping fails after the file was replaced, and somebody edits the file before the recovery reads it. */
 function failAfterExternalEdit(step: "registries" | "generation", failures: number, edit: (disk: OcxConfig) => void) {
   let failed = 0;
   const fail = () => {

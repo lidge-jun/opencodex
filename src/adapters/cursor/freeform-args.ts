@@ -1,27 +1,15 @@
 import { freeformFallbackKeys } from "../../responses/apply-patch-envelope";
 
 /**
- * Pre-emission gate for Cursor calls to request-declared freeform tools (#7049).
- *
- * Cursor carries a freeform body as a JSON object, and the canonical shape is `{input:string}`.
- * Claude models routed through Cursor also name the body after its content — `{"code": "..."}`
- * for the code-mode `exec` cell — and the shared Responses repair downstream already unwraps
- * exactly that (`unwrapFreeformToolInput`: no `input` key, ONE string-valued fallback key).
- * This gate used to accept only `input`, so it turned a payload the bridge knows how to read
- * into a fatal adapter error before any host execution. It now applies the same single faithful
- * reading and re-emits it canonically; anything ambiguous or non-string still fails closed.
- *
- * A canonical wrapper is returned byte-identical. Only the repaired shape is re-serialized.
+ * Pre-emission gate for Cursor calls to request-declared freeform tools. It now applies the same
+ * single faithful reading and re-emits it canonically; anything ambiguous or non-string still fails
+ * closed.
  */
 export type CursorFreeformArgs =
   | { ok: true; args: string }
   | { ok: false; reason: string };
 
-/**
- * The only key names a diagnostic may print. They are constants written here, so the error can
- * never carry request-derived text: a model can put body text or an identifier in key position,
- * and the message is persisted to request logs. Every other key is counted, not named.
- */
+/** The only key names a diagnostic may print. */
 const NAMEABLE_KEYS: ReadonlySet<string> = new Set([
   "input",
   "code", "script", "js", "javascript", "command", "cmd", "content", "patch",
@@ -35,10 +23,8 @@ function valueKind(value: unknown): string {
   return typeof value;
 }
 
-/**
- * Shape-only description of a rejected wrapper: allowlisted key names with their value kinds,
- * then a count of every other key. Never values, never an unlisted key name.
- */
+// Shape-only description of a rejected wrapper: allowlisted key names with their value kinds, then a
+// count of every other key.
 function describeKeys(record: Record<string, unknown>): string {
   const keys = Object.keys(record);
   if (keys.length === 0) return "received an empty object";

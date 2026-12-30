@@ -1,9 +1,3 @@
-/**
- * Native `turn/start` input, turn options and refusals of the `codex-app-server` provider.
- *
- * A fake app-server records the exact `turn/start` line it receives, so these tests read the bytes that
- * crossed the pipe. Refusals are paired with a spawn marker: the file exists only if a child ran.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -392,7 +386,6 @@ describe("codex-app-server native media over HTTP", () => {
           expect(text).not.toContain("secret");
         }
       });
-      // One turn per request: no surface sent the turn again.
       expect(server.turnLines()).toHaveLength(surfaces.length);
       rmSync(join(root, "turns.jsonl"));
     }
@@ -750,7 +743,6 @@ describe("codex-app-server 8 MiB frame guard", () => {
       expect(server.spawned()).toBe(true);
       expect(server.turnLines()).toHaveLength(0);
       expect(sends).toEqual([]);
-      // The refusal still tears the child and its workspace down.
       expect(readdirSync(join(root, "workspaces"))).toEqual([]);
       const pid = Number(readFileSync(join(root, "spawned"), "utf8"));
       expect(() => process.kill(pid, 0)).toThrow();
@@ -785,7 +777,6 @@ describe("codex-app-server turn options and tools", () => {
     for (const tier of ["fast", "flex", "default", "priority"]) {
       expect(tierValueAfterDecision(decideTier(policy, undefined, tier), tier)).toBe(tier);
     }
-    // The operator's global Fast switch must not invent a tier the caller did not send.
     expect(tierValueAfterDecision(decideTier(policy, true, undefined), undefined)).toBeUndefined();
     expect(serviceTierSupportForModel(provider, "gpt-5.4", "codex-app-server")).toBe(false);
   });
@@ -812,7 +803,6 @@ describe("codex-app-server turn options and tools", () => {
     expect(codexTurnDeclaresTools({ functions: [{ name: "f" }] })).toBe(true);
     expect(codexTurnDeclaresTools({ functions: [{ name: "f" }], function_call: "none" })).toBe(false);
     expect(codexTurnDeclaresTools({ tools: [] })).toBe(false);
-    // A compaction summary is sent with the conversation's tools and never runs them.
     expect(() => buildCodexTurnPlan(request("hi", { _rawBody: { tools: [tool] }, _compactionRequest: true }))).not.toThrow();
     // Caller-restricted tools keep the shared declaration refusal, which runs before the adapter.
     const events: AdapterEvent[] = [];

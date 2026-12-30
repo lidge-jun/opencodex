@@ -1,10 +1,3 @@
-/**
- * A new home can only be claimed while it is empty, and the first thing `ocx start` and `ocx sync`
- * created there was a lock, so homes made by OpenCodex 2.100.30 and earlier stayed unowned and
- * `ocx uninstall` refused them. These commands now claim the home first. Homes already in that state
- * cannot be told apart from a directory holding someone's own files, so they are never adopted: the
- * refusal explains the cause and prints a command that moves it aside.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";

@@ -2,14 +2,13 @@ import { execFileSync } from "node:child_process";
 import { isIP } from "node:net";
 
 export type MacOSProxyReader = () => string | null;
-export type UnrepresentableCounts = { cidr: number; hostname: number; wildcard: number; other: number };
+type UnrepresentableCounts = { cidr: number; hostname: number; wildcard: number; other: number };
 export type MacOSSystemProxyResult =
   | { kind: "proxy"; httpUrl?: string; httpsUrl?: string; exceptions: string[]; droppedLinkLocal: boolean }
   | { kind: "unsafe-exceptions"; unrepresentable?: UnrepresentableCounts; setting?: string }
   | { kind: "socks-only" }
   | { kind: "disabled" | "unreadable" };
 
-/** Reads the global proxy dictionary from /usr/sbin/scutil with tight time and size limits. */
 function readScutilProxy(): string {
   return execFileSync("/usr/sbin/scutil", ["--proxy"], {
     encoding: "utf8",
@@ -19,7 +18,6 @@ function readScutilProxy(): string {
   });
 }
 
-/** Normalizes an enabled host/port pair into an origin URL, or undefined when unusable. */
 function proxyUrl(host: string | undefined, port: string | undefined): string | undefined {
   if (!host || !port || !/^\d+$/.test(port) || +port < 1 || +port > 65535) return undefined;
   const bareHost = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
@@ -31,17 +29,7 @@ function proxyUrl(host: string | undefined, port: string | undefined): string | 
   }
 }
 
-/**
- * Bun matches a leading-dot entry at DNS-label boundaries and also bypasses the
- * bare apex. Translating "*.local" to ".local" therefore widens only to "local";
- * other glob shapes are refused. Bun cannot represent the default link-local
- * CIDRs, so they are dropped with a diagnostic instead of blocking discovery.
- * Returns the translated entry, null when one of those exact ranges was dropped,
- * or undefined when the shape cannot be represented and refuses discovery.
- * Non-canonical IPv4 literals (e.g. leading-zero octets) return undefined; the
- * refusal counter then reports them in the "other" shape bucket (see
- * unrepresentableCategory) so shape counts stay interpretable.
- */
+/** Bun matches a leading-dot entry at DNS-label boundaries and also bypasses the bare apex. */
 function translateException(value: string): string | null | undefined {
   if (value === "*") return value;
   if (value === "169.254/16" || value === "169.254.0.0/16") return null;
@@ -63,15 +51,8 @@ function translateException(value: string): string | null | undefined {
   return isIP(bare) === 6 ? new URL(`http://[${bare}]`).hostname : undefined;
 }
 
-/**
- * Classifies an unrepresentable entry for refusal diagnostics. Refusals must not echo
- * the offending entries (a system bypass list can name internal hosts), so discovery
- * reports only how many entries fall into each shape: CIDR ranges, syntactically
- * valid bare hostnames Bun would widen to subdomains (validated per DNS label, so
- * malformed structures like "foo..bar" do not count), malformed wildcard shapes,
- * and anything else. Non-canonical IPv4 literals (digit-dotted strings that fail
- * canonicalization) are IP-shaped rather than hostnames and count as "other".
- */
+// Non-canonical IPv4 literals (digit-dotted strings that fail canonicalization) are IP-shaped rather
+// than hostnames and count as "other".
 function unrepresentableCategory(value: string): "cidr" | "hostname" | "wildcard" | "other" {
   if (value.includes("/")) return "cidr";
   if (value.includes("*")) return "wildcard";
@@ -82,14 +63,12 @@ function unrepresentableCategory(value: string): "cidr" | "hostname" | "wildcard
   return validLabels ? "hostname" : "other";
 }
 
-/** Counts unrepresentable entries by shape for the refusal diagnostic. */
 function countUnrepresentable(values: string[]): UnrepresentableCounts {
   const counts: UnrepresentableCounts = { cidr: 0, hostname: 0, wildcard: 0, other: 0 };
   for (const value of values) counts[unrepresentableCategory(value)]++;
   return counts;
 }
 
-/** Read only the global dictionary; scoped service dictionaries do not apply globally. */
 export function readMacOSSystemProxy(reader: MacOSProxyReader = readScutilProxy): MacOSSystemProxyResult {
   try {
     const output = reader();

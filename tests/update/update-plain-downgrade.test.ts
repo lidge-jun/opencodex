@@ -1,15 +1,17 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { emptyChildObservations, patchChildObservation } from "../../src/link/child-observations";
 import { writeLinkStore, type LinkRecord } from "../../src/link/store";
 import { mayLowerVersion } from "../../src/update/plain-downgrade-guard.mjs";
 import { probeUpdateServiceHome } from "../../src/update/service-home-probe.mjs";
+import { credentialGrant } from "../../src/oauth/credential-protocol/grant";
 
 const PKG = "@bitkyc08/opencodex";
 const LINK = "lnk_0123456789abcdef";
@@ -18,7 +20,7 @@ const link: LinkRecord = { id: LINK, alias: "pen-child", direction: "hub-initiat
 
 // One fake for npm, pnpm and bun. The registry answers every version question with OCX_FIXTURE_TARGET, or fails when it is empty.
 const FAKE_MANAGER = `#!@@NODE@@
-const fs = require("node:fs"), p = require("node:path"), a = process.argv.slice(2), e = process.env, name = p.basename(process.argv[1]);
+${NPM_STUB_SOURCE}const fs = require("node:fs"), p = require("node:path"), a = process.argv.slice(2), e = process.env, name = p.basename(process.argv[1]);
 fs.appendFileSync(e.OCX_FIXTURE_LOG, JSON.stringify([name, ...a]) + "\\n");
 const manifest = p.join(e.OCX_FIXTURE_PKG, "package.json"), target = e.OCX_FIXTURE_TARGET || "2.100.40";
 const write = file => {
@@ -29,11 +31,12 @@ const write = file => {
     fs.unlinkSync(p.join(update, "bun-probe.toml"));
   }
 };
+if (name === "npm" && e.OCX_FIXTURE_TARGET && stubRegistry(a, target)) process.exit(0);
 if (a[0] === "view") { if (!e.OCX_FIXTURE_TARGET) process.exit(1); console.log(a.includes("dist.integrity") ? "sha512-YWJj" : target); }
 else if (name === "npm" && a[0] === "config") console.log(e.OCX_FIXTURE_CACHE);
 else if (name === "npm" && a[0] === "install") {
-  const stage = p.join(a[a.indexOf("--prefix") + 1], "lib/node_modules/${PKG}");
-  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true }); write(p.join(stage, "package.json"));
+  const stage = p.join(stubPrefix(a), "node_modules/${PKG}");
+  fs.cpSync(e.OCX_FIXTURE_PKG, stage, { recursive: true, mode: fs.constants.COPYFILE_FICLONE }); write(p.join(stage, "package.json")); stubCommitLock(a);
 }
 else if (name === "pnpm" && a[0] === "list") console.log(JSON.stringify([{ path: e.OCX_FIXTURE_GROUP,
   dependencies: { "${PKG}": { version: JSON.parse(fs.readFileSync(manifest)).version, path: e.OCX_FIXTURE_PKG } } }]));
@@ -53,7 +56,8 @@ function install(installer: Installer, registered = false) {
   const pkg = join(modules, PKG);
   for (const dir of [bin, join(root, "cache"), join(root, "store/v11"), pkg]) mkdirSync(dir, { recursive: true });
   copyUpdateRuntime(pkg);
-  symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
+  if (installer === "npm") copyRuntimeDependencies(pkg);
+  else symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
   if (installer === "pnpm") writeFileSync(join(modules, ".modules.yaml"), "layoutVersion: 5\n");
   const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
   const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
@@ -77,7 +81,7 @@ function install(installer: Installer, registered = false) {
     // Exercise the production update transaction but keep every service action inside the fixture.
     const launcher = join(pkg, "bin/ocx.mjs");
     writeFileSync(launcher, readFileSync(launcher, "utf8").replace("const here =", `
-      if (process.argv[2] !== "update") {
+      if (!["update", "--version"].includes(process.argv[2])) {
         const fs = await import("node:fs");
         fs.appendFileSync(process.env.OCX_FIXTURE_LOG, JSON.stringify(["ocx", ...process.argv.slice(2)]) + "\\n");
         if (process.argv[2] === "stop" && fs.existsSync(process.env.HOME + "/change-on-stop")) {
@@ -149,8 +153,11 @@ test.skipIf(process.platform === "win32").each(["npm", "pnpm", "bun"] as const)(
     // Up to npm's own limit of 256 characters.
     applied({ from: OLDER, target: `2.101.0-${"a".repeat(248)}`, prepare: damaged });
     // No answer from the registry does not stop a Home without links.
-    applied({ from: PREVIEW, target: "", args: ["--tag", "latest"], linked: false });
-    applied({ from: "2.101.0", target: "", linked: false });
+    for (const unanswered of [{ from: PREVIEW, target: "", args: ["--tag", "latest"], linked: false }, { from: "2.101.0", target: "", linked: false }]) {
+      // npm needs the published checksum for the download that it checks before the proxy stops.
+      if (installer === "npm") refused(unanswered, "the registry did not answer");
+      else applied(unanswered);
+    }
     refused({ ...toLatest, prepare: damaged }, "its record of linked Children was damaged");
     refused({ ...toLatest, prepare: unsettled }, "Check these Children with ocx link check");
     refused({ ...toLatest, prepare: observed(PREVIEW) }, `${LINK} (pen-child) runs ${PREVIEW}`);
@@ -161,6 +168,40 @@ test.skipIf(process.platform === "win32").each(["npm", "pnpm", "bun"] as const)(
     // The same channel too: its tag can have been moved back.
     refused({ from: "2.101.0", target: "", prepare: damaged }, "could not tell whether this update installs an older version");
     refused({ ...toLatest, prepare: () => writeFileSync(join(dirname(box.observations), "links.json"), "{broken") }, "could not be read");
+  } finally { box.remove(); }
+}, 240_000);
+
+test.skipIf(process.platform === "win32").each(["npm", "pnpm", "bun"] as const)("a plain %s update to an older version first finishes interrupted login refreshes", installer => {
+  const box = install(installer);
+  const home = dirname(dirname(box.observations)), issuer = "https://auth.x.ai", grant = credentialGrant(issuer, "rt-a");
+  const recordPath = join(home, "credential-wal", grant + ".json");
+  const interrupted = (state: "dispatched" | "rotated" | "damaged") => () => {
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ xai: { activeAccountId: "a", accounts: [{ id: "a", credential: { access: "at-a", refresh: "rt-a", expires: 1 } }] } }));
+    mkdirSync(dirname(recordPath), { recursive: true });
+    writeFileSync(recordPath, state === "damaged" ? "{" : JSON.stringify({ v: 1, state, attempt: "1", engine: "ts", epoch: 0, issuer, baseGrant: grant, startedAt: 1,
+      targets: [{ store: "auth", provider: "xai", account: "a", baseGen: "g" }], next: state === "rotated" ? { refresh: "rt-b", access: "at-b", expires: 9, partial: false } : null }));
+  };
+  const login = () => JSON.parse(readFileSync(join(home, "auth.json"), "utf8")).xai.accounts[0];
+  const down = { from: PREVIEW, target: OLDER, args: ["--tag", "latest"], linked: false };
+  try {
+    let run = box.update({ ...down, prepare: interrupted("rotated") });
+    expect({ installed: run.installed, version: run.version }, run.output).toEqual({ installed: true, version: OLDER });
+    expect(login()).toMatchObject({ credential: { refresh: "rt-b", access: "at-b", expires: 9 } });
+    expect(existsSync(recordPath)).toBe(false);
+    run = box.update({ ...down, prepare: interrupted("dispatched") });
+    expect({ installed: run.installed, version: run.version }, run.output).toEqual({ installed: true, version: OLDER });
+    expect(login()).toMatchObject({ needsReauth: true, paused: true, credential: { refresh: "rt-a" } });
+    expect(run.output).toContain("these logins were paused");
+    // The older version is not put in place when a login cannot be protected. npm has downloaded it beside the installed one by then.
+    run = box.update({ ...down, prepare: interrupted("damaged") });
+    expect({ status: run.status, installed: run.installed, version: run.version }, run.output).toEqual({ status: 1, installed: installer === "npm", version: PREVIEW });
+    expect(readdirSync(dirname(box.pkg)).filter(name => name.startsWith(".ocx-staging"))).toEqual([]);
+    expect(run.output).toContain("recovery_required");
+    expect(existsSync(recordPath)).toBe(true);
+    // An update to a newer version keeps the records for it.
+    run = box.update({ from: OLDER, target: "2.101.0", linked: false, prepare: interrupted("dispatched") });
+    expect({ installed: run.installed, version: run.version }, run.output).toEqual({ installed: true, version: "2.101.0" });
+    expect(login().paused).toBeUndefined();
   } finally { box.remove(); }
 }, 240_000);
 

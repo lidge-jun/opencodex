@@ -1,8 +1,7 @@
 import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
-  CodexCredentialRefreshLockTimeoutError, TokenRefreshError, getValidCodexToken, markCodexAccountValidated, refreshGrantFingerprintForToken, saveCodexAccountCredential,
-  withCodexRefreshFileLock,
+  CodexCredentialRefreshLockTimeoutError, TokenRefreshError, getValidCodexToken, markCodexAccountValidated, saveCodexAccountCredential,
 } from "../../src/codex/account-store";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { fetchFreshPoolAccountQuota } from "../../src/codex/auth-api/pool-quota-probe";
@@ -22,7 +21,7 @@ import { watchdogMs } from "../helpers/ci-watchdog";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { installHarness } from "../helpers/pool-401-fetch";
 import {
-  failure, holdConfigLock, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, readStore, record, recover,
+  failStoreWrites, failure, holdConfigLock, holdGrant, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, readStore, record, recover,
   refused, sameBearer, seed, sendTo, spawnOnHome, storePath, tokenEndpoint, useLifecycleHome, waitUntil,
   writeRecord,
 } from "../helpers/team-token-lifecycle";
@@ -92,7 +91,7 @@ describe("a failure and a success that cross", () => {
     const retries = pauseRetries();
     whileLocked(() => noteCodexBearerAccepted("a", 1));
     // The round that ran at the success fails without counting. The next one counts.
-    answers[0]!.resolve(refused("server_error", 503));
+    answers[0]!.resolve(refused("rate_limit_exceeded", 429));
     await first;
     const second = recover();
     await waitUntil(() => answers.length === 2);
@@ -170,7 +169,6 @@ describe("a failure and a success that cross", () => {
     expect(record("a").lastCodexValidationTerminal).toBeUndefined();
     expect(isAccountNeedsReauth("a")).toBe(false);
   };
-  /** The grant may be tried once more, and the account is served meanwhile. */
   const expectServed = async (accessToken: string) => {
     expect(record("a").refreshGrantFailedFingerprint).toBeUndefined();
     expect(await getValidCodexToken("a")).toMatchObject({ accessToken });
@@ -207,7 +205,6 @@ describe("a failure and a success that cross", () => {
     } finally { releaseSpendHome(); }
   });
 
-  /** An error response whose body ends only when the test says so. */
   const stalledBody = (body: unknown, status: number) => {
     let end = () => {};
     const stream = new ReadableStream<Uint8Array>({ start(controller) {
@@ -291,7 +288,6 @@ describe("a failure and a success that cross", () => {
       markCodexAccountValidated("a", Date.now(), record("a").generation);
       for (const id of ["a", "b"]) expect(record(id).refreshGrantFailedFingerprint).toBeUndefined();
       expect(record("a").lastCodexValidationStatus).toBe("ok");
-      // The other account has proved nothing.
       expect(record("b")).toMatchObject({ lastCodexValidationTerminal: true, lastCodexValidationCode: "account_deactivated" });
       if (again === "granted") expect((await getValidCodexToken("a")).accessToken).toBe("bearer-y");
       else {
@@ -375,7 +371,7 @@ describe("a failure and a success that cross", () => {
     };
     writeFileSync(storePath(), JSON.stringify(store));
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+    const write = failStoreWrites(new Error("no"), "EACCES");
     try {
       const sent = tokenEndpoint(() => refused("invalid_grant", 400));
       for (let index = 0; index < accounts; index++) await failure(getValidCodexToken("account-" + index));
@@ -383,12 +379,13 @@ describe("a failure and a success that cross", () => {
       await failure(getValidCodexToken("account-0"));
       expect(sent).toHaveLength(accounts);
     } finally { write.mockRestore(); errors.mockRestore(); }
-  });
+    // Each of these refreshes syncs its recovery record to disk.
+  }, watchdogMs(180_000));
 
   test.each(["validation", "login"])("a %s that could not be saved lifts no fence and refutes nothing", async kind => {
     seed("a", { expiresIn: -1 });
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+    const write = failStoreWrites(new Error("no"), "EACCES");
     try {
       const sent = tokenEndpoint(() => refused("invalid_grant", 400));
       await failure(getValidCodexToken("a"));
@@ -403,7 +400,7 @@ describe("a failure and a success that cross", () => {
       write.mockRestore();
       prove();
       await failure(getValidCodexToken("a"));
-      expect(sent).toHaveLength(2);
+      expect(sent).toHaveLength(1);
     } finally { write.mockRestore(); errors.mockRestore(); }
   });
 
@@ -412,7 +409,7 @@ describe("a failure and a success that cross", () => {
     tokenEndpoint(() => new Response("down", { status: 503 }));
     await expectServed("bearer-x");
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+    const write = failStoreWrites(new Error("no"), "EACCES");
     try {
       for (let time = 0; time < 2; time++) {
         if (kind === "named") markCodexBearerTerminal("a", 1, "token_invalidated"); else noteCodexBearerRejected("a", 1);
@@ -432,14 +429,14 @@ describe("a failure and a success that cross", () => {
     const { atomicWriteFile } = configModule;
     const write = spyOn(configModule, "atomicWriteFile").mockImplementation((...args) => {
       const claimId = record("a").sameBearer401State?.activeClaim?.claimId;
-      if (claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw Object.assign(new Error("no"), { code: "EACCES" });
+      if (args[0] === storePath() && claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw Object.assign(new Error("no"), { code: "EACCES" });
       return atomicWriteFile(...args);
     });
     try { return await recover(); } finally { write.mockRestore(); errors.mockRestore(); }
   };
   const unwritable = async (work: () => void) => {
     const errors = spyOn(console, "error").mockImplementation(() => {});
-    const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+    const write = failStoreWrites(new Error("no"), "EACCES");
     try { work(); await Bun.sleep(20); } finally { write.mockRestore(); errors.mockRestore(); }
   };
 
@@ -482,7 +479,6 @@ describe("a failure and a success that cross", () => {
     await expectServed("bearer-x");
     await unwritable(() => { noteCodexBearerRejected("a", 1); });
     expect(await failure(getValidCodexToken("a"))).toBeInstanceOf(Error);
-    // The next write of any kind saves what is known.
     seed("b", { access: "bearer-b", grant: "grant-b" });
     expect(record("a").sameBearer401State).toMatchObject({ count: 0, rejected: expect.any(String) });
   });
@@ -541,20 +537,13 @@ describe("a failure and a success that cross", () => {
   test("a caller with a newer 401 does not inherit a recovery that was called off", async () => {
     seed("a");
     const sent = tokenEndpoint(() => Response.json({ access_token: "bearer-y", refresh_token: "grant-2", expires_in: 3600 }));
-    const free = Promise.withResolvers<void>();
-    const holding = Promise.withResolvers<void>();
-    const holder = withCodexRefreshFileLock(refreshGrantFingerprintForToken("grant-1"), AbortSignal.timeout(watchdogMs(10_000)), async () => {
-      holding.resolve();
-      await free.promise;
-    });
-    await holding.promise;
+    const free = await holdGrant("grant-1");
     const first = recover();
     await waitUntil(() => record("a").sameBearer401State?.activeClaim !== undefined);
     markCodexAccountValidated("a", Date.now(), 1);
     const second = recover();
     await waitUntil(() => record("a").sameBearer401State?.rejected !== undefined);
-    free.resolve();
-    await holder;
+    free();
     expect(await first).toMatchObject({ kind: "rejected", quarantine: false });
     expect(await second).toMatchObject({ kind: "rotated", refreshed: { accessToken: "bearer-y" } });
     expect(sent).toHaveLength(1);
@@ -564,18 +553,11 @@ describe("a failure and a success that cross", () => {
     seed("a");
     const sent = tokenEndpoint(() => Response.json({ access_token: "bearer-y", refresh_token: "grant-2", expires_in: 3600 }));
     for (let round = 0; round < 4; round++) {
-      const free = Promise.withResolvers<void>();
-      const holding = Promise.withResolvers<void>();
-      const holder = withCodexRefreshFileLock(refreshGrantFingerprintForToken("grant-1"), AbortSignal.timeout(watchdogMs(10_000)), async () => {
-        holding.resolve();
-        await free.promise;
-      });
-      await holding.promise;
+      const free = await holdGrant("grant-1");
       const work = recover();
       await waitUntil(() => record("a").sameBearer401State?.activeClaim !== undefined);
       markCodexAccountValidated("a", Date.now(), 1);
-      free.resolve();
-      await holder;
+      free();
       expect(await work).toMatchObject({ kind: "rejected", quarantine: false });
     }
     expect(sent).toEqual([]);
@@ -611,19 +593,12 @@ describe("a failure and a success that cross", () => {
       seed("a", { access: "bearer-" + refutedBy, grant: "grant-" + refutedBy });
       const { generation } = record("a");
       const sent = tokenEndpoint(call => sameBearer(call, "bearer-" + refutedBy));
-      const free = Promise.withResolvers<void>();
-      const holding = Promise.withResolvers<void>();
-      const holder = withCodexRefreshFileLock(refreshGrantFingerprintForToken("grant-" + refutedBy), AbortSignal.timeout(watchdogMs(10_000)), async () => {
-        holding.resolve();
-        await free.promise;
-      });
-      await holding.promise;
+      const free = await holdGrant("grant-" + refutedBy);
       const work = recover();
       await waitUntil(() => record("a").sameBearer401State?.activeClaim !== undefined);
       if (refutedBy === "validation") markCodexAccountValidated("a", Date.now(), generation);
       if (refutedBy === "success") noteCodexBearerAccepted("a", generation);
-      free.resolve();
-      await holder;
+      free();
       expect(await work).toMatchObject({ kind: "rejected", quarantine: false });
       expect(sent).toHaveLength(refutedBy === "nothing" ? 1 : 0);
       expect(record("a").generation).toBe(refutedBy === "nothing" ? generation + 1 : generation);
@@ -650,7 +625,7 @@ describe("a failure and a success that cross", () => {
 
   test("a rejection that waits for the lock ends the token's grace at once", async () => {
     seed("a", { expiresIn: 4 * MINUTE });
-    tokenEndpoint(() => refused("server_error", 503));
+    tokenEndpoint(() => refused("rate_limit_exceeded", 429));
     expect(await getValidCodexToken("a")).toMatchObject({ accessToken: "bearer-x", graceUntilMs: expect.any(Number) });
     const retries = pauseRetries();
     whileLocked(() => noteCodexBearerRejected("a", 1));

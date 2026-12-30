@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, StrictMode } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -9,21 +10,27 @@ import { type CompatibilityApiError, runCompatibilitySetup, syncRoutedRuntime } 
 import { configureApiTargets, installApiAuthFetch, installApiSessionFromHtml, resetApiAuthFetchForTests, SESSION_CHANGED_EVENT, setManagementWriteGuard } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const keys = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>, page: Window, root: Root | undefined;
+let dom: DomHarness;
+let page: Window, root: Root | undefined;
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
-  clearClientResourceStoresForTests(); resetApiAuthFetchForTests();
-  previous = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)]));
-  page = new Window({ url: "http://localhost/#codex-set/desktop" });
-  page.localStorage.setItem("ocx-lang", "en");
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: key === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(page, key) });
+  clearClientResourceStoresForTests();
+  resetApiAuthFetchForTests();
+  dom = installDom({ url: "http://localhost/#codex-set/desktop", lang: "en", windowGlobals: ["sessionStorage"] });
+  page = dom.window;
 });
 afterEach(async () => {
-  if (root) await act(async () => root!.unmount()); root = undefined;
-  resetApiAuthFetchForTests();
-  globalThis.fetch = originalFetch; page.close();
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      resetApiAuthFetchForTests();
+      globalThis.fetch = originalFetch;
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 const requests: { url: string; method: string; body?: unknown }[] = [];
 function server(uncertain = false, certificateState?: string, usagePhase?: string, observation?: Record<string, unknown>, buildAssessment?: unknown, mutationAuthorized = true) {

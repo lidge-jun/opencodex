@@ -1,34 +1,18 @@
-/**
- * quota-summary.ts — pure derivation for the header quota summary bar.
- *
- * Reads only what `/api/provider-quotas` already reports (each provider's own quota
- * endpoint, cached server-side). No usage estimation happens here: a provider without a
- * reported window simply has no row.
- *
- * Every severity cutoff (70% warn, 90% critical, 99.5% exhausted), floor rounding rule,
- * and reset timestamp normalization delegates directly to `./quota/unified-model`.
- * Every configured provider stays its own separate row (e.g. `google-antigravity` OAuth
- * and `agy-acp` CLI are never merged).
- */
 import type { AccountQuota } from "./codex-quota-utils";
-import type { TKey } from "./i18n/en";
+import type { TFn, TKey } from "./i18n/shared";
 import type { PassiveQuotaRow } from "./passive-quota-summary";
 import { quotaWindows } from "./pages/tray-data";
 import { accountQuotaFromReport, type ProviderQuotaReportView } from "./provider-workspace/report";
 import { workBuddyExactRatio, type WorkBuddyCreditBalance } from "../../src/providers/workbuddy-credit-balance";
 import {
   classifyQuotaTier,
-  formatQuotaSharePercent,
+  remainingPercentFromUsed,
   isModelQuotaWindow,
   isQuotaPercentExhausted,
   normalizeResetEpochMs,
-  UNIFIED_QUOTA_CRITICAL_PERCENT,
-  UNIFIED_QUOTA_WARN_PERCENT,
+  UNIFIED_QUOTA_EXHAUSTED_PERCENT,
   type UnifiedQuotaTier,
 } from "./quota/unified-model";
-
-export const QUOTA_SUMMARY_WARN_PERCENT = UNIFIED_QUOTA_WARN_PERCENT;
-export const QUOTA_SUMMARY_CRITICAL_PERCENT = UNIFIED_QUOTA_CRITICAL_PERCENT;
 
 export type QuotaSummarySeverity = "normal" | "warn" | "critical";
 
@@ -43,6 +27,8 @@ export interface QuotaSummaryWindow {
   /** Presentation text only (for example a measured amount and plan); identity stays in `label`. */
   displayLabel?: string;
   percent?: number;
+  /** WorkBuddy suggestions rank by nearest unavailable share, independently of meter rounding. */
+  suggestionPercent?: number;
   /** Entitlement was not reported; no percentage may be inferred. */
   unknownBudget?: true;
   resetAt?: number;
@@ -57,11 +43,6 @@ export interface QuotaSummaryRow {
   label: string;
   headline: QuotaSummaryWindow;
   windows: QuotaSummaryWindow[];
-  /**
-   * Compact summary windows rendered directly on the chip when `showAllWindows` is true.
-   * For multi-family providers (Antigravity OAuth / ACP), this holds one worst-case window
-   * per model family while `windows` retains the full breakdown (5h, weekly, model diagnostics).
-   */
   chipWindows?: QuotaSummaryWindow[];
   updatedAt?: number;
   observed: boolean;
@@ -101,11 +82,9 @@ export function quotaSeverity(percent: number | undefined): QuotaSummarySeverity
   return tierToSeverity(classifyQuotaTier(percent));
 }
 
-// Aligned with unified-model: floors below 99.5% so displayed integers stay on the same side
-// of the 70/90 severity thresholds as the color, and promotes >= 99.5% exhausted readings to 100%.
-export function formatQuotaPercent(percent: number | undefined): string {
-  const formatted = formatQuotaSharePercent(percent, { mode: "used", rounding: "floor" });
-  return formatted !== null ? `${formatted}%` : "-";
+export function formatQuotaPercent(percent: number | undefined, t: TFn): string {
+  const pct = remainingPercentFromUsed(percent);
+  return pct === null ? "-" : t("quota.remainingPercent", { pct });
 }
 
 /** Interpret the reported decimal numbers exactly when rounding an informational balance. */
@@ -117,37 +96,34 @@ function decimalRatio(value: number): [bigint, bigint] {
   return scale >= 0 ? [digits, 10n ** BigInt(scale)] : [digits * 10n ** BigInt(-scale), 1n];
 }
 
-/** Unavailable share as a whole percent, rounding an exact half up, from exact ratios. */
-function roundedUnavailablePercent([totalNumerator, totalDenominator]: [bigint, bigint], [remainingNumerator, remainingDenominator]: [bigint, bigint]): number {
+function unavailableShare([totalNumerator, totalDenominator]: [bigint, bigint], [remainingNumerator, remainingDenominator]: [bigint, bigint]) {
   const denominator = totalNumerator * remainingDenominator;
   const numerator = (denominator - remainingNumerator * totalDenominator) * 100n;
-  return Number((2n * numerator + denominator) / (2n * denominator));
+  // Compare before integer division so exact decimal balances survive the half-point cutoff.
+  const exhausted = 2n * numerator >= BigInt(2 * UNIFIED_QUOTA_EXHAUSTED_PERCENT) * denominator;
+  return {
+    percent: exhausted ? 100 : Number(numerator / denominator),
+    suggestionPercent: Number((2n * numerator + denominator) / (2n * denominator)),
+  };
 }
 
-/** Unavailable share of a WorkBuddy balance, or undefined when it cannot be shown. */
-function workBuddyUnavailablePercent(credits: WorkBuddyCreditBalance): number | undefined {
+export function workBuddyUnavailableShare(credits: WorkBuddyCreditBalance) {
   const total = credits.exact && workBuddyExactRatio(credits.exact.total);
   const remaining = credits.exact && workBuddyExactRatio(credits.exact.remaining);
   if (total && remaining) {
     // Exact sums carry no roundoff, so a remaining balance above the total is contradictory.
     if (total[0] <= 0n || remaining[0] * total[1] > total[0] * remaining[1]) return undefined;
-    return roundedUnavailablePercent(total, remaining);
+    return unavailableShare(total, remaining);
   }
   // The provider can sum up to 512 packages; tolerate only their accumulated roundoff.
   if (!(credits.total > 0 && credits.remaining / credits.total <= 1 + Number.EPSILON * 1024)) return undefined;
-  return roundedUnavailablePercent(decimalRatio(credits.total), decimalRatio(Math.min(credits.remaining, credits.total)));
+  return unavailableShare(decimalRatio(credits.total), decimalRatio(Math.min(credits.remaining, credits.total)));
 }
 
 /** Long windows first: weekly is the default headline, then monthly, then 5h, then custom. */
 const HEADLINE_ORDER: TKey[] = ["quota.weeklyLimit", "quota.monthlyLimit", "quota.fiveHourLimit"];
 
-/**
- * True for an Antigravity summary pool family window that carries a representative `modelId`
- * solely to exclude it from routing (`Argon` / `Argon (Weekly)` tagged with `gemini-4-argon`
- * by `retrieveUserQuotaSummary`), as opposed to per-model diagnostic rows from
- * `fetchAvailableModels` whose labels carry the model id itself.
- */
-export function isAntigravityPoolFamilyWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">): boolean {
+function isAntigravityPoolFamilyWindow(window: Pick<QuotaSummaryWindow, "modelId" | "scope" | "label">): boolean {
   if (window.scope === "model" || window.modelId !== "gemini-4-argon") return false;
   const label = window.label?.trim() ?? "";
   return /^argon(?:\s*\((?:weekly|5h|five[- ]?hour)\))?$/i.test(label);
@@ -200,12 +176,12 @@ function summaryWindows(quota: AccountQuota, options: { antigravity?: boolean } 
   }
   const workbuddy = quota.workbuddyCredits;
   // Remaining is authoritative and includes frozen credits; the meter is informational.
-  const percent = workbuddy && workBuddyUnavailablePercent(workbuddy);
-  if (percent !== undefined) {
+  const share = workbuddy && workBuddyUnavailableShare(workbuddy);
+  if (share) {
     windows.push({
-      id: "quotaSummary.creditsUnavailable",
-      labelKey: "quotaSummary.creditsUnavailable",
-      percent,
+      id: "quota.creditsBalance",
+      labelKey: "quota.creditsBalance",
+      ...share,
       severity: "normal",
       tier: "normal",
     });
@@ -232,12 +208,6 @@ function isExpiredWindow(window: QuotaSummaryWindow, now: number): boolean {
   return window.resetAt !== undefined && window.resetAt <= now;
 }
 
-/**
- * Whether a standard provider-wide window (5-hour, weekly, or 30-day monthly) is currently exhausted
- * (>= 99.5% per unified-model) and its reset time has not already passed. Vendor-specific custom
- * windows, per-model diagnostics, and credit balances are explicitly excluded so partial model/pool
- * limits never displace standard provider-wide headlines.
- */
 export function isActiveFullStandardWindow(window: QuotaSummaryWindow, now: number): boolean {
   return !isModelQuotaWindow(window)
     && window.labelKey !== undefined
@@ -254,7 +224,7 @@ export function isActiveExhaustedFamilyWindow(window: QuotaSummaryWindow, now: n
 }
 
 /** True for Antigravity OAuth (`google-antigravity`) and Antigravity ACP CLI (`agy-acp`) reports. */
-export function isAntigravityQuotaReport(provider: string, report: ProviderQuotaReportView): boolean {
+function isAntigravityQuotaReport(provider: string, report: ProviderQuotaReportView): boolean {
   if (provider === "google-antigravity" || provider === "agy-acp") return true;
   const source = report.source ?? "";
   return source.startsWith("google-antigravity:") || source === "agy-acp:usage";
@@ -266,11 +236,6 @@ function antigravityFamilyKey(window: QuotaSummaryWindow): string {
   return base || raw;
 }
 
-/**
- * Select the most urgent active window within a pool.
- * When multiple windows are simultaneously exhausted (>= 99.5% per unified-model), prefer the
- * one with the latest `resetAt` so the user sees the blocking reset (e.g. weekly over 5h).
- */
 function pickWorstWindow(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
   if (windows.length === 0) return undefined;
   const active = windows.filter(window => !isExpiredWindow(window, now));
@@ -305,16 +270,11 @@ function effectiveChipWindow(window: QuotaSummaryWindow, now: number): QuotaSumm
   return { ...window, severity: "normal", tier: "normal" };
 }
 
-/**
- * Collapse Antigravity family buckets (e.g. `Gem`, `Gem (Weekly)`, `Cla`, `Cla (Weekly)`,
- * `Argon`, `Argon (Weekly)`) into one worst-case active window per model family so an exhausted
- * sibling family is never hidden behind a healthy sibling or drowned out by per-model diagnostics.
- */
 function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow[], now: number): QuotaSummaryWindow[] {
   const familyBuckets = new Map<string, QuotaSummaryWindow[]>();
   for (const window of windows) {
     if (!isSummaryPoolWindow(window, true) || window.percent === undefined) continue;
-    if (window.labelKey === "quotaSummary.credits" || window.labelKey === "quotaSummary.creditsUnavailable") continue;
+    if (window.labelKey === "quotaSummary.credits" || window.labelKey === "quota.creditsBalance") continue;
     const family = antigravityFamilyKey(window);
     const list = familyBuckets.get(family);
     if (list) list.push(window);
@@ -334,7 +294,7 @@ function selectAntigravityFamilyChipWindows(windows: readonly QuotaSummaryWindow
 function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryWindow | undefined {
   const measured = windows.filter(window => !isModelQuotaWindow(window) && window.percent !== undefined);
   const regularMeasured = measured.filter(
-    window => window.labelKey !== "quotaSummary.credits" && window.labelKey !== "quotaSummary.creditsUnavailable",
+    window => window.labelKey !== "quotaSummary.credits" && window.labelKey !== "quota.creditsBalance",
   );
   const pickOrdered = (pool: QuotaSummaryWindow[]): QuotaSummaryWindow | undefined => {
     const byKey = new Map<string, QuotaSummaryWindow>();
@@ -357,11 +317,6 @@ function pickHeadline(windows: QuotaSummaryWindow[], now: number): QuotaSummaryW
   return regular ?? measured[0] ?? windows.find(window => window.unknownBudget);
 }
 
-/**
- * Build one summary row per provider that reported at least one measured window.
- * `reports` is the map produced by `freshQuotaReportsFromResponse`, so stale probes are
- * already dropped and response order is preserved.
- */
 export function buildQuotaSummary(
   reports: Record<string, ProviderQuotaReportView>,
   displayName: (provider: string) => string,

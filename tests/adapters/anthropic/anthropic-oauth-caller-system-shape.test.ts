@@ -1,8 +1,3 @@
-/**
- * Claude OAuth (Pro/Max) requests carry the caller's own system prompt as the first block of the
- * first user turn. A captured OpenCode request was rejected with instructions in top-level
- * system and accepted after relocation. Proxy-owned tool guidance stays in system.
- */
 import { describe, expect, test } from "bun:test";
 import legacyRequest from "../../fixtures/advisor-legacy-anthropic.json";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
@@ -211,7 +206,6 @@ describe("anthropic oauth caller system shape", () => {
 
     expect(texts(body.system)).toEqual([CLAUDE_CODE_SYSTEM_INSTRUCTION]);
     expect(JSON.stringify(body.system)).not.toContain("OpenCode");
-    // Roles and content survive the move; only the first user turn gained a leading block.
     expect(body.messages.map(message => message.role)).toEqual(["user", "assistant", "user"]);
     expect(body.messages.map(message => texts(message.content))).toEqual([
       [CALLER_SYSTEM, "hello"],

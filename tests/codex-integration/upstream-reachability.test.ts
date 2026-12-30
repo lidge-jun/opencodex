@@ -49,7 +49,6 @@ describe("isPreConnectReachabilityError", () => {
   });
 
   test("rejects at the bounded depth, on cycles, non-Errors, and message-only text", () => {
-    // depth-3 chain: beyond MAX_REACHABILITY_CAUSE_DEPTH.
     let deep: unknown = coded("inner", "ECONNREFUSED");
     for (let i = 0; i < MAX_REACHABILITY_CAUSE_DEPTH; i++) deep = new Error(`wrap${i}`, { cause: deep });
     expect(isPreConnectReachabilityError(deep)).toBe(false);
@@ -211,7 +210,6 @@ describe("opt-in upstream host circuit", () => {
     await maybePrimeSubagentQuota(config, openedAt + UPSTREAM_HOST_CIRCUIT_COOLDOWN_MS + 1);
     expect(primeCalls).toBe(0);
 
-    // Positive control: with no host circuit, the same config primes exactly once.
     clearUpstreamHostHealth();
     await maybePrimeSubagentQuota(config, openedAt + UPSTREAM_HOST_CIRCUIT_COOLDOWN_MS + 2);
     expect(primeCalls).toBe(1);

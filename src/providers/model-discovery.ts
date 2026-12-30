@@ -11,7 +11,6 @@ export {
   isValidModelDiscoveryModelId,
   MODEL_DISCOVERY_MAX_MODEL_ID_LENGTH,
   MODEL_DISCOVERY_MAX_MODELS,
-  MODEL_DISCOVERY_MAX_RESPONSE_BYTES,
 } from "./model-discovery-limits";
 import {
   getProviderRegistryEntry,
@@ -32,7 +31,7 @@ export interface ResolvedProviderModelDiscovery {
   spec?: ProviderModelDiscoverySpec;
   maxResponseBytes: number;
   maxModels: number;
-  /** Operator opt-in `providers.<name>.modelDiscovery.skipInvalidRows` (#7910); absent means strict. */
+  /** Operator opt-in `providers.<name>.modelDiscovery.skipInvalidRows`; absent means strict. */
   skipInvalidRows?: true;
 }
 
@@ -44,7 +43,7 @@ export type ModelDiscoveryResponseFailure =
   | "invalid_shape"
   | "too_many_models";
 
-export type BoundedDiscoveryJsonResult =
+type BoundedDiscoveryJsonResult =
   | { ok: true; value: unknown }
   | { ok: false; reason: "response_too_large" | "invalid_json" };
 
@@ -52,18 +51,11 @@ export type ProviderModelItemsResult =
   | { ok: true; items: ProviderModelsApiItem[]; rawCount: number; skippedInvalidRows?: number }
   | { ok: false; reason: "invalid_shape" | "too_many_models"; diagnostic?: string };
 
-export type ModelEnvelopeRowsResult =
+type ModelEnvelopeRowsResult =
   | { ok: true; rows: unknown[] }
   | { ok: false; reason: "invalid_shape" | "too_many_models" };
 
-/**
- * Build the default OpenAI-compatible model-discovery URL from a configured baseUrl.
- *
- * `baseUrl` is required on both `OcxProviderConfig` and the persisted-config schema, so a row
- * without one is not a state configuration loading can produce. It is deliberately not tolerated
- * here: the old template-literal join silently produced `"undefined/models"`, which is not a usable
- * fallback either — it only ever survived because a static row returns before the URL is parsed.
- */
+/** Build the default OpenAI-compatible model-discovery URL from a configured baseUrl. */
 export function providerModelsUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim().replace(TRAILING_SLASHES, "");
   const withoutEndpoint = trimmed.replace(TRAILING_MODELS, "");
@@ -167,10 +159,7 @@ export function resolveProviderModelDiscovery(
   providerName: string,
   provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode" | "modelDiscovery">>,
 ): ResolvedProviderModelDiscovery {
-  // The dashboard permits a canonical preset to be saved under a different name. Recover its
-  // registry-owned discovery policy by transport in that case. The destination helper is limited
-  // to exact fixed-key baseUrl + adapter matches, so custom endpoints, OAuth rows, templates, and
-  // overridable destinations cannot acquire another provider's discovery URL or filter.
+  // The dashboard permits a canonical preset to be saved under a different name.
   const namedEntry = getProviderRegistryEntry(providerName);
   const entry = namedEntry
     ? (providerMatchesRegistryTransport(providerName, provider) ? namedEntry : undefined)
@@ -191,30 +180,8 @@ function appendDiscoveryQuery(url: URL, query: Readonly<Record<string, string>> 
 }
 
 /**
- * Whether a model-discovery request URL is a registry-owned fixed discovery
- * URL — the canonical-URL proof for the transparent fake-IP (Clash/Surge/
- * Mihomo TUN) exception in provider-outbound.
- *
- * The proof is on the FINAL URL, not the provider name: an OAuth/forward name
- * matches any baseUrl by design (`providerMatchesRegistryTransport` returns
- * true regardless of destination), while the bearer is pinned to the registry
- * destination independently in `buildModelsRequest`. Comparing the fetched URL
- * against registry spec URLs keeps a renamed custom row fetching an
- * attacker-controlled URL from gaining the exception.
- *
- * Both spec shapes are covered: an absolute `url` spec matches its own URL
- * (plus the spec's fixed query), and a `path` spec matches the URL it resolves
- * to against the registry's own baseUrl (plus the spec's fixed query) — so the
- * `commandcode` key preset's `path: "models"` proves the same
- * `https://api.commandcode.ai/provider/v1/models` string the `command-code`
- * OAuth `url` spec proves, and the `nebius` `path: "models"` plus
- * `query: { verbose: "true" }` proves
- * `https://api.tokenfactory.nebius.com/v1/models?verbose=true`.
- *
- * Registry-owned fixed query parameters are canonical only on EXACT match:
- * a missing, changed, or additional parameter is not canonical, so `?token=`
- * smuggling on the right origin+path stays rejected. Fragments are never
- * canonical.
+ * Whether a model-discovery request URL is a registry-owned fixed discovery URL — the canonical-URL
+ * proof for the transparent fake-IP (Clash/Surge/ Mihomo TUN) exception in provider-outbound.
  */
 export function isRegistryModelDiscoveryUrl(providerName: string, url: string): boolean {
   const entry = getProviderRegistryEntry(providerName);
@@ -240,11 +207,9 @@ export function isRegistryModelDiscoveryUrl(providerName: string, url: string): 
       && candidate.pathname.replace(/\/+$/, "") === expected.pathname.replace(/\/+$/, "")
       && candidate.search === expected.search;
   };
-  // One shared construction with `resolveProviderModelDiscoveryUrl` below: the
-  // absolute `url` form carries the spec's fixed query (if any), and the `path`
-  // form resolves against the REGISTRY's own baseUrl (never a configured one)
-  // before appending the spec's fixed query. The candidate's own query must
-  // equal the registry-owned query exactly — no subset/superset matching.
+  // One shared construction with `resolveProviderModelDiscoveryUrl` below: the absolute `url` form
+  // carries the spec's fixed query (if any), and the `path` form resolves against the REGISTRY's own
+  // baseUrl (never a configured one) before appending the spec's fixed query.
   if ("url" in spec && spec.url) {
     try {
       return sameUrl(appendDiscoveryQuery(new URL(spec.url), spec.query).toString());
@@ -415,7 +380,7 @@ function predicateMatches(item: ProviderModelsApiItem, predicate: ProviderModelD
   )));
 }
 
-export function providerModelMatchesDiscoveryFilter(
+function providerModelMatchesDiscoveryFilter(
   item: ProviderModelsApiItem,
   filter: ProviderModelDiscoveryFilter | undefined,
 ): boolean {
@@ -444,35 +409,7 @@ export function extractModelEnvelopeRows(
 }
 
 /** Validate, bound, deduplicate, and filter the declared envelope or a top-level array (Together `#617`). */
-/**
- * Metadata a sibling `models[]` array may contribute to an ALREADY-ADMITTED
- * `data[]` row (#1797).
- *
- * llama.cpp serves a dual-envelope body: an Ollama-style `models[]` array
- * carrying `capabilities` alongside the OpenAI-style `data[]` array carrying
- * `meta`, so the two halves of one model's metadata never meet and a server
- * that truthfully advertises "multimodal" produced an image-blind row.
- *
- * Two boundaries make this safe, and both were added after review found the
- * first attempt unsound:
- *
- * 1. It runs AFTER admission filtering. Enriching first let a sibling supply
- *    the exact field a provider filter requires — reproduced against the real
- *    Chutes policy, where a row lacking `supported_features: ["tools"]` was
- *    admitted once a same-id sibling provided it. Enrichment may change what is
- *    KNOWN about a model, never WHICH models are published.
- * 2. Only the capability keys #1797 needs are copied. A blanket "fill every
- *    absent key" made the untrusted `models[]` array a way into any field the
- *    pipeline consumes.
- *
- *    The list deliberately EXCLUDES `supported_features` and `features`, even
- *    though both are capability-shaped: they are the two keys real provider
- *    filters test (`registry.ts:1591` requires `supported_features` to contain
- *    "tools"; `registry.ts:1883` tests `features.tool_use`). Ordering already
- *    prevents a sibling from flipping an admission verdict, but a key that is
- *    both enrichable and filter-relevant is one refactor away from becoming a
- *    bypass again. #1797 does not need them.
- */
+/** Metadata a sibling `models[]` array may contribute to an ALREADY-ADMITTED `data[]` row. */
 const SIBLING_ENRICHABLE_KEYS = new Set(["capabilities", "modalities", "input_modalities"]);
 
 type SiblingIndex = Map<string, Record<string, unknown> | null>;
@@ -524,12 +461,7 @@ function invalidRowReason(raw: unknown, idField: string): string | undefined {
   return typeof id !== "string" ? "has a non-string id" : !id.trim() ? "has an empty id" : "has an invalid id";
 }
 
-/**
- * Strict discovery rejects a listing with any invalid row; `skipInvalidRows` (#7910) drops those rows
- * instead. Every row is still counted against the raw-row ceiling before this runs, and a listing
- * where invalid rows were skipped but nothing was admitted stays malformed: skipping must never turn
- * a broken listing into an authoritative empty roster.
- */
+/** Strict discovery rejects a listing with any invalid row; `skipInvalidRows` drops those rows instead. */
 export function extractProviderModelItems(
   value: unknown,
   discovery: ResolvedProviderModelDiscovery,
@@ -577,12 +509,7 @@ export function extractProviderModelItems(
     const item = finalId === id && idField === "id"
       ? raw as ProviderModelsApiItem
       : { ...(raw as Record<string, unknown>), id: finalId };
-    // Admission is decided on the ORIGINAL `data[]` row, before any sibling
-    // enrichment. Merging first let a `models[]` entry supply the very field a
-    // provider filter requires — reproduced against the real Chutes policy,
-    // where a row lacking `supported_features: ["tools"]` was admitted once a
-    // same-id sibling provided it. Enrichment must never change WHICH models
-    // are published, only what is known about an already-admitted one.
+    // Admission is decided on the ORIGINAL `data[]` row, before any sibling enrichment.
     if (!providerModelMatchesDiscoveryFilter(item, discovery.spec?.filter) || seen.has(finalId)) continue;
     seen.add(finalId);
     // Preference, like admission, must not be supplied by sibling enrichment.

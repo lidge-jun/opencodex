@@ -1078,14 +1078,6 @@ describe("ensureCodexEntitlementFreshness", () => {
 });
 
 describe("entitlement client version (#2886)", () => {
-  /**
-   * Upstream filters this roster by the client version it is told, and `client_version` is a
-   * required parameter — a measured 0.60.0 returns zero models where 0.142.2 returns five
-   * (devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md). Asking as
-   * 0.0.0 therefore describes what a prehistoric client may use, and the fail-closed gate
-   * added by #2550 turned that into "this account cannot use GPT-5.6" for an account that
-   * demonstrably can.
-   */
   function versionFilteredBackend(seen: string[]): typeof fetch {
     return (async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
@@ -1148,11 +1140,9 @@ describe("entitlement client version (#2886)", () => {
       }) as typeof fetch,
       now: 1_000,
       clientVersion: null,
-      // Both of the first two tiers unusable: no inbound version, no selected runtime.
       loadPersistedRuntime: () => null,
     });
 
-    // The floor is asked verbatim — not `0.0.0`, and not skipped.
     expect(seen).toEqual([GATED_MODEL_CLIENT_VERSION_FLOOR]);
     expect(snapshot.confirmedAccountIds.has("main")).toBe(true);
     // Read the SNAPSHOT, not the process-wide cache: another suite in the same run can leave
@@ -1165,14 +1155,6 @@ describe("entitlement client version (#2886)", () => {
   });
 
   test("a persisted runtime BELOW the gated floor still asks under the floor", async () => {
-    // #3022 restored the floor for a host with NO runtime. A host with an OLD one stayed
-    // broken, and ended up worse off than a host with none: tier 2 returned its honest
-    // 0.141.0, upstream truthfully answered without gpt-5.6, and the rows vanished. Having
-    // an outdated Codex CLI must not be worse than having no Codex CLI at all.
-    //
-    // A caller that supplies no client version is asking whether the ACCOUNT owns the model.
-    // Upstream only incidentally filters that answer by version, so the question is asked at
-    // no less than the version this build has measured upstream to honour.
     const stale = () => ({ selectedVersion: "0.141.0" });
     expect(resolveCodexEntitlementClientVersion(null, stale, { bypassRuntimeMemo: true }))
       .toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
@@ -1196,7 +1178,6 @@ describe("entitlement client version (#2886)", () => {
       loadPersistedRuntime: stale,
     });
 
-    // The stale version is never what upstream is asked.
     expect(seen).toEqual([GATED_MODEL_CLIENT_VERSION_FLOOR]);
     expect(projectedEntitlementState(snapshot, "main", SOL)).toBe("granted");
     expect([...availableAccountGatedNativeModels(snapshot)]).toEqual([DAYBREAK]);
@@ -1208,17 +1189,13 @@ describe("entitlement client version (#2886)", () => {
       () => (runtime === null ? null : { selectedVersion: runtime }),
       { bypassRuntimeMemo: true },
     );
-    // Below the floor: clamped up.
     expect(ask("0.141.0")).toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
     expect(ask("0.100.0")).toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
-    // At the floor: itself, which is also the floor.
     expect(ask(GATED_MODEL_CLIENT_VERSION_FLOOR)).toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
     // Above the floor: preserved exactly. The clamp raises; it must never lower, or a newer
     // runtime would be under-reported and lose the models only it can drive.
     expect(ask("0.145.1")).toBe("0.145.1");
     expect(ask("0.153.2")).toBe("0.153.2");
-    // An inbound version still wins outright, stale or not — that caller is asking what IT
-    // may use, and answering for a different version is #2548 in one direction or the other.
     expect(resolveCodexEntitlementClientVersion("0.140.0", () => ({ selectedVersion: "0.150.0" }), { bypassRuntimeMemo: true }))
       .toBe("0.140.0");
     expect(resolveCodexEntitlementClientVersion("0.150.0", () => ({ selectedVersion: "0.141.0" }), { bypassRuntimeMemo: true }))
@@ -1241,7 +1218,6 @@ describe("entitlement client version (#2886)", () => {
       loadPersistedRuntime: () => ({ selectedVersion: "0.141.0" }),
     });
     expect(seen).toEqual([GATED_MODEL_CLIENT_VERSION_FLOOR]);
-    // Asked at an adequate version and still absent: that is a real denial, not doubt.
     expect(projectedEntitlementState(snapshot, "main", SOL)).toBe("denied");
     expect(availableAccountGatedNativeModels(snapshot).has(SOL)).toBe(false);
   });
@@ -1254,7 +1230,6 @@ describe("entitlement client version (#2886)", () => {
     const gated = new Set(["a", "b", "c"]);
     const derive = (rows: Array<Record<string, unknown>>) => deriveGatedClientVersionFloor(rows, gated);
 
-    // Highest wins, and ordering in the input does not matter.
     expect(derive([
       { slug: "a", minimal_client_version: "0.98.0" },
       { slug: "b", minimal_client_version: "0.142.2" },
@@ -1264,7 +1239,6 @@ describe("entitlement client version (#2886)", () => {
       { slug: "b", minimal_client_version: "0.142.2" },
       { slug: "a", minimal_client_version: "0.98.0" },
     ])).toBe("0.142.2");
-    // Numeric comparison, not lexicographic: "0.98.0" must not beat "0.142.2".
     expect(derive([
       { slug: "a", minimal_client_version: "0.9.0" },
       { slug: "b", minimal_client_version: "0.10.0" },
@@ -1276,7 +1250,6 @@ describe("entitlement client version (#2886)", () => {
       { slug: "unrelated", minimal_client_version: "9.9.9" },
     ])).toBe("0.100.0");
 
-    // Unusable and missing values are skipped rather than selected.
     expect(derive([
       { slug: "a", minimal_client_version: "0.0.0" },
       { slug: "b", minimal_client_version: "" },
@@ -1285,7 +1258,6 @@ describe("entitlement client version (#2886)", () => {
     expect(derive([{ slug: "a" }, { slug: "b", minimal_client_version: 5 }])).toBeNull();
     expect(derive([])).toBeNull();
 
-    // And the shipped constant is a real, filterable version — never the #2886 placeholder.
     expect(isUsableCodexClientVersion(GATED_MODEL_CLIENT_VERSION_FLOOR)).toBe(true);
     expect(GATED_MODEL_CLIENT_VERSION_FLOOR).not.toBe("0.0.0");
   });
@@ -1314,7 +1286,6 @@ describe("entitlement client version (#2886)", () => {
     for (const release of gate) release();
     const results = await Promise.all(asks);
 
-    // At most the bound reached upstream; the rest were refused without a request.
     expect(opened).toBeLessThanOrEqual(4);
     // The refused ones are unconfirmed, not confirmed-denied by a bad roster.
     expect(results.filter(Boolean).length).toBeGreaterThan(0);
@@ -1337,16 +1308,12 @@ describe("entitlement client version (#2886)", () => {
     expect(ask(null, () => null))
       .toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
     expect(ask("0.146.0", () => null)).toBe("0.146.0");
-    // The inbound value wins over the persisted runtime; the runtime is the sync fallback.
     expect(ask("0.146.0", () => ({ selectedVersion: "0.120.0" }))).toBe("0.146.0");
     expect(ask(null, () => ({ selectedVersion: "0.145.1" }))).toBe("0.145.1");
-    // A persisted `0.0.0` is the same placeholder and must not be preferred over the floor.
     expect(ask(null, () => ({ selectedVersion: "0.0.0" })))
       .toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
-    // A persisted-state read that throws must not take entitlement down with it.
     expect(ask(null, () => { throw new Error("unreadable"); }))
       .toBe(GATED_MODEL_CLIENT_VERSION_FLOOR);
-    // isUsableCodexClientVersion is the by-value guard the chain relies on.
     expect(isUsableCodexClientVersion("0.0.0")).toBe(false);
     expect(isUsableCodexClientVersion("0.142.2")).toBe(true);
     // Every spelling of an all-zero core makes the same claim `0.0.0` does, so rejecting only
@@ -1357,7 +1324,6 @@ describe("entitlement client version (#2886)", () => {
     }
     // Bounded, because the value is interpolated into an outbound URL.
     expect(isUsableCodexClientVersion(`0.${"9".repeat(120)}`)).toBe(false);
-    // A leading-zero segment with a nonzero core is still a real version.
     expect(isUsableCodexClientVersion("00.142.2")).toBe(true);
   });
 
@@ -1383,7 +1349,6 @@ describe("entitlement client version (#2886)", () => {
       defaultReads += 1;
       return loadPersistedCodexRuntime();
     };
-    // Establish the memo, then assert three further resolutions inside the window are free.
     memoizeRuntimeVersionForTests(countingDefault, 1_000);
     expect(defaultReads).toBe(1);
     memoizeRuntimeVersionForTests(countingDefault, 1_200);
@@ -1413,7 +1378,6 @@ describe("entitlement client version (#2886)", () => {
 
     expect(memoizeRuntimeVersionForTests(loader, 1_000)).toBe("0.147.3");
     expect(reads).toBe(1);
-    // Same epoch, inside the window: memoized.
     expect(memoizeRuntimeVersionForTests(loader, 1_100)).toBe("0.147.3");
     expect(reads).toBe(1);
 
@@ -1434,7 +1398,6 @@ describe("entitlement client version (#2886)", () => {
 
     expect([...cachedAvailableAccountGatedNativeModels(1_100, undefined, "0.146.0")])
       .toEqual([DAYBREAK]);
-    // A caller asking about an older client must not be handed the newer client's roster.
     expect([...cachedAvailableAccountGatedNativeModels(1_100, undefined, "0.140.0")]).toEqual([]);
     // An unusable version cannot select an entry at all, so it degrades to the unfiltered
     // read rather than silently matching one.
@@ -1463,14 +1426,11 @@ describe("entitlement client version (#2886)", () => {
     expect(await isDirectCallerEntitledToCodexModel(directHeaders("tok-refetch"), DAYBREAK, {
       fetcher: backend, now: 1_000, clientVersion: "0.146.0",
     })).toBe(true);
-    // Second ask under the SAME version is served from cache: no new request.
     expect(await isDirectCallerEntitledToCodexModel(directHeaders("tok-refetch"), DAYBREAK, {
       fetcher: backend, now: 1_000, clientVersion: "0.146.0",
     })).toBe(true);
     expect(asked).toEqual(["0.146.0"]);
 
-    // A different version is a different question and must reach upstream again, even though
-    // the entry is still well within its TTL.
     expect(await isDirectCallerEntitledToCodexModel(directHeaders("tok-refetch"), DAYBREAK, {
       fetcher: backend, now: 1_000, clientVersion: "0.150.0",
     })).toBe(true);
@@ -1506,14 +1466,7 @@ describe("entitlement client version (#2886)", () => {
     expect(await newer).toBe(true);
     expect(await older).toBe(false);
 
-    // Each version's evidence survives independently: the late, empty roster did not erase
-    // the newer client's confirmation.
     expect([...cachedAvailableAccountGatedNativeModels(1_100, undefined, "0.150.0")]).toEqual([]);
-    // Direct entries are excluded from the CATALOG projection by design, so assert through the
-    // entitlement check itself. A THROWING fetcher would be useless for the negative case:
-    // production converts a failed fetch into an unconfirmed roster, which is also `false`, so it
-    // could not tell a cache hit from a refetch. Count requests, and have any refetch return the
-    // OPPOSITE answer, so serving from cache is the only way each assertion can hold.
     let refetches = 0;
     const inverted = (async (input: RequestInfo | URL) => {
       refetches += 1;
@@ -1549,13 +1502,11 @@ describe("entitlement client version (#2886)", () => {
       { fetcher: backend, now: 1_000, clientVersion: version },
     );
 
-    // The victim's entry is genuinely cached: a second identical ask does not refetch.
     expect(await ask("tok-victim", "0.146.0")).toBe(true);
     const afterVictim = fetches;
     expect(await ask("tok-victim", "0.146.0")).toBe(true);
     expect(fetches).toBe(afterVictim);
 
-    // One noisy caller, far more distinct versions than the per-class account budget.
     for (let i = 0; i < 90; i += 1) await ask("tok-noisy", `0.${150 + i}.0`);
 
     // The victim is still inside its TTL, so this must be a cache hit, not a refetch.
@@ -1565,8 +1516,6 @@ describe("entitlement client version (#2886)", () => {
   });
 
   test("a single account retains only a bounded number of versions", async () => {
-    // The per-account bound is what makes the class budget safe. Without it, one account's
-    // versions grow without limit inside its own class.
     let fetches = 0;
     const backend = (async () => { fetches += 1; return roster(DAYBREAK); }) as typeof fetch;
     const ask = (version: string) => isDirectCallerEntitledToCodexModel(
@@ -1616,8 +1565,6 @@ describe("entitlement client version (#2886)", () => {
       for (const resolve of release) resolve();
       await Promise.all(pending);
     }
-    // Only three caller-selected versions opened a flight. A different fourth version
-    // must still be admitted once capacity is free; the rejected attempt spent nothing.
     const admitted = await ask("0.404.0");
     expect(fetches).toBe(5);
     expect(admitted.confirmedAccountIds.has("pool-capacity-budget")).toBe(true);
@@ -1690,13 +1637,6 @@ describe("entitlement client version (#2886)", () => {
   });
 
   test("the gated floor never falls below the measured upstream minimum (#3022)", () => {
-    // 2.36.0 regressed exactly here: the floor is DERIVED from the bundled snapshot, and the
-    // snapshot records 0.142.2 for the gpt-5.6 rows. Upstream does not return those rows until
-    // 0.144.0 (devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md: 0.142.2
-    // answers 200 with five rows and no gpt-5.6; >= 0.144.0 answers with eight including them,
-    // independently reproduced by the #2886 and #3022 reporters). So background sync asked a
-    // question upstream answers with an empty gated set, and the fail-closed gate read that as
-    // a confirmed denial — entitled Plus accounts lost sol/terra/luna.
     expect(compareClientVersionsForTests(GATED_MODEL_CLIENT_VERSION_FLOOR, "0.144.0"))
       .toBeGreaterThanOrEqual(0);
   });
@@ -1743,16 +1683,12 @@ describe("entitlement client version (#2886)", () => {
     const compose = (rows: Array<Record<string, unknown>>) =>
       composeGatedClientVersionFloorForTests(rows, gated);
 
-    // Snapshot below the measurement: the measurement wins. This is today's shipped state.
     expect(compose([{ slug: "a", minimal_client_version: "0.142.2" }])).toBe("0.144.0");
-    // Snapshot above the measurement: the snapshot wins, and the constant is inert.
     expect(compose([{ slug: "a", minimal_client_version: "0.151.0" }])).toBe("0.151.0");
-    // Equal: either answer is the same value.
     expect(compose([{ slug: "a", minimal_client_version: "0.144.0" }])).toBe("0.144.0");
     // Derivation empty — no gated row carries a usable version — still never below measured.
     expect(compose([])).toBe("0.144.0");
     expect(compose([{ slug: "a", minimal_client_version: "0.0.0" }])).toBe("0.144.0");
-    // Numeric, not lexicographic: "0.99.0" must not beat "0.144.0".
     expect(compose([{ slug: "a", minimal_client_version: "0.99.0" }])).toBe("0.144.0");
   });
 
@@ -1778,7 +1714,6 @@ describe("entitlement client version (#2886)", () => {
     expect(await ask(1_000)).toBe(false);
     expect(fetches).toBe(1);
 
-    // Still inside the 15s failure window: served from the cached unconfirmed entry.
     expect(await ask(1_000 + 14_999)).toBe(false);
     expect(fetches).toBe(1);
 
@@ -1801,7 +1736,6 @@ describe("entitlement client version (#2886)", () => {
     );
 
     expect(await ask(1_000)).toBe(true);
-    // And it keeps the five-minute success TTL: no refetch just past the failure window.
     expect(await ask(1_000 + 15_001)).toBe(true);
     expect(fetches).toBe(1);
   });
@@ -1830,8 +1764,6 @@ describe("entitlement client version (#2886)", () => {
     expect(fetches).toBe(1);
     expect(await ask(1_000 + 14_999)).toBe(false);
     expect(fetches).toBe(1);
-    // The TTL half is asserted separately from the flag: flipping `confirmed` while leaving the
-    // success TTL in place would pass an assertion about the flag alone.
     expect(await ask(1_000 + 15_001)).toBe(false);
     expect(fetches).toBe(2);
   });
@@ -1854,7 +1786,6 @@ describe("cached per-account denials for always-visible natives", () => {
 
   test("no evidence and no denial both answer undefined, never an empty set", () => {
     const now = 1_800_000_000_000;
-    // Nothing cached at all.
     expect(cachedDeniedCodexAccountIdsForModel(ASTRA, now)).toBeUndefined();
 
     // Cached, confirmed, and granting: still undefined, so a caller cannot read "no denials"
@@ -1868,15 +1799,9 @@ describe("cached per-account denials for always-visible natives", () => {
     seedCodexModelEntitlementsForTests("free", ["gpt-5.5"], now, TEST_CLIENT_VERSION);
 
     expect([...(cachedDeniedCodexAccountIdsForModel(ASTRA, now) ?? [])]).toEqual(["free"]);
-    // Five-minute roster TTL. Past it the entry answers for a window that has closed.
     expect(cachedDeniedCodexAccountIdsForModel(ASTRA, now + 5 * 60_000 + 1)).toBeUndefined();
   });
 
-  /**
-   * Sol carries a measured minimum client version, so a roster fetched under an older client
-   * legitimately omits it without that being a denial. This is the #3022 guard, reached through
-   * the new reader: it must inherit the tri-state rule rather than restate a simpler one.
-   */
   test("a roster fetched under too old a client is unknown, not denied", () => {
     const now = 1_800_000_000_000;
     seedCodexModelEntitlementsForTests("free", ["gpt-5.5"], now, "0.143.0");
@@ -1933,8 +1858,6 @@ describe("the denial reader honours a caller's account read fence", () => {
   });
 
   test("excluding the only denied account answers undefined, never an empty set", () => {
-    // Same contract the unexcluded reader keeps: a caller must not be able to read "everything I
-    // was allowed to look at grants the model" as "no candidates exist".
     const now = 1_800_000_000_000;
     seedCodexModelEntitlementsForTests("free", ["gpt-5.5"], now, TEST_CLIENT_VERSION);
 

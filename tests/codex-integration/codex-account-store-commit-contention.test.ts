@@ -11,6 +11,7 @@ import { resetOptionalShutdownHooksForTests, runOptionalShutdownHooks } from "..
 import { loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { reconcileCodexPlansFromTokens, resetJwtPlanNotesForTests } from "../../src/codex/plan-from-token";
+import { resetRefreshGrantStateForTests } from "../../src/codex/refresh-grant-state";
 import {
   CodexCredentialGenerationConflictError,
   CodexCredentialRefreshBusyError,
@@ -31,22 +32,18 @@ import {
   settleQuotaRecovery,
   sweepExpiredQuotaRecovery,
 } from "../../src/codex/quota-401-recovery";
-import {
-  CODEX_REFRESH_COMMIT_WAIT_MS,
-  CODEX_REFRESH_FLIGHT_CEILING_MS,
-  CODEX_REFRESH_LOCK_STALE_MS,
-  QUOTA_RECOVERY_LEASE_MS,
-} from "../../src/codex/quota-recovery-timing";
-import { credentialRefreshCallerWaitMs, setCredentialCommitTimingForTests } from "../../src/codex/rotated-credential-commit";
+import { QUOTA_RECOVERY_LEASE_MS } from "../../src/codex/quota-recovery-timing";
+import { CREDENTIAL_SAVE_WAIT_MS, CREDENTIAL_SEND_TIMEOUT_MS, credentialWaits, setCredentialWaitsForTests } from "../../src/oauth/credential-protocol/timing";
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { watchdogMs } from "../helpers/ci-watchdog";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 /**
  * A refresh spends a single-use refresh token before it can store the successor. If another
- * process holds the config mutation lock at that moment, the successor exists only in memory:
- * giving up on the first busy answer leaves the store holding a token upstream already retired.
+ * process holds the config mutation lock at that moment, the successor waits in its recovery record:
+ * giving up on the first busy answer would leave the store holding a token upstream already retired.
  */
 
 let home = "";
@@ -108,14 +105,9 @@ function singleUseTokenEndpoint(onExchange: (call: number) => unknown = () => {}
   return sent;
 }
 
-/** Make the wait budget pass in milliseconds while the retry loop keeps its real decisions. */
-function shortenWaits(callerWaitMs = 60, sleep?: (ms: number) => Promise<void>): void {
-  let clock = 0;
-  setCredentialCommitTimingForTests({
-    now: () => clock,
-    sleep: async ms => { clock += ms * 20; await (sleep?.(ms) ?? Bun.sleep(1)); },
-    callerWaitMs,
-  });
+/** Let a save that cannot finish become a background save after milliseconds. */
+function shortenWaits(callerWaitMs = credentialWaits().callerWaitMs): void {
+  setCredentialWaitsForTests({ callerWaitMs, saveWaitMs: 60 });
 }
 
 async function waitUntil(condition: () => boolean): Promise<void> {
@@ -140,7 +132,8 @@ afterEach(async () => {
   for (const release of releases.splice(0)) release();
   globalThis.fetch = originalFetch;
   setSystemTime();
-  setCredentialCommitTimingForTests(null);
+  setCredentialWaitsForTests(null);
+  resetRefreshGrantStateForTests();
   resetOptionalShutdownHooksForTests();
   resetQuotaRecoveryForTests();
   await flushConfigDirHardeningForTests();
@@ -148,7 +141,7 @@ afterEach(async () => {
   setAsyncIcaclsRunnerForTests(null);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
-  if (home) removeTreeWithRetry(home);
+  if (home) await removeTreeAfterBackgroundWork(home);
   home = "";
 });
 
@@ -164,12 +157,14 @@ describe("rotated Codex credential under config lock contention", () => {
     try {
       saveCodexAccountCredential("fenced", credential("fenced"));
       const sent = singleUseTokenEndpoint(() => { unavailable = true; });
-      const expected = { cause: { code: "HOME_LEASE_UNAVAILABLE" } };
-      expect(await failure(getValidCodexToken("fenced"))).toMatchObject(expected);
+      shortenWaits();
+      // The successor is in its recovery record, so callers can use it while the store refuses the write.
+      const renewed = { accessToken: "fenced-access-2", generation: 2 };
+      expect(await getValidCodexToken("fenced")).toMatchObject(renewed);
       expect(storedRefreshToken("fenced")).toBe("fenced-grant-1");
-      const second = await failure(getValidCodexToken("fenced", { signal: AbortSignal.timeout(500) }));
+      expect(await getValidCodexToken("fenced", { signal: AbortSignal.timeout(500) })).toMatchObject(renewed);
       unavailable = false;
-      expect(second).toMatchObject(expected);
+      await waitUntil(() => storedRefreshToken("fenced") === "fenced-grant-2");
       const result = await getValidCodexToken("fenced", { signal: AbortSignal.timeout(2_000) });
       expect(result).toMatchObject({ accessToken: "fenced-access-2", generation: 2 });
       expect(storedRefreshToken("fenced")).toBe("fenced-grant-2");
@@ -181,7 +176,7 @@ describe("rotated Codex credential under config lock contention", () => {
   });
 
   for (const takeover of [false, true]) {
-    test(`a refused forced refresh settles only after repair or takeover (takeover=${takeover})`, async () => {
+    test(`a forced refresh whose save is refused keeps its successor for repair or takeover (takeover=${takeover})`, async () => {
       const lease = acquireHomeLease({ role: "server" });
       const path = join(home, "config-mutation.sqlite");
       const outcomes: ForcedRefreshOutcome[] = [];
@@ -191,24 +186,25 @@ describe("rotated Codex credential under config lock contention", () => {
           renameSync(path, path + ".saved");
           mkdirSync(path);
         });
-        const error = await failure(forceRefreshCodexPoolToken("guarded", {
+        shortenWaits();
+        const refreshed = await forceRefreshCodexPoolToken("guarded", {
           rejectedGeneration: 1,
           rejectedAccessToken: "guarded-access-1",
           onSettled: outcome => { outcomes.push(outcome); },
-        }));
-        expect(error).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
-        expect(outcomes).toEqual([]);
-        expect(isForcedCodexRefreshRunning("guarded")).toBe(true);
+        });
+        expect(refreshed).toMatchObject({ accessToken: "guarded-access-2", rotated: true });
+        expect(outcomes).toMatchObject([{ kind: "resolved", generation: 2, rotated: true }]);
+        expect(storedRefreshToken("guarded")).toBe("guarded-grant-1");
         rmSync(path, { recursive: true });
         renameSync(path + ".saved", path);
         if (takeover) {
           const db = new Database(path);
           try { db.exec("UPDATE home_writer_epoch SET value = value + 1"); } finally { db.close(); }
         }
-        await waitUntil(() => outcomes.length === 1 && !isForcedCodexRefreshRunning("guarded"));
-        expect(outcomes[0]).toMatchObject(takeover
-          ? { kind: "failed", error: { cause: { code: "HOME_LEASE_STALE_EPOCH" } } }
-          : { kind: "resolved", generation: 2, rotated: true });
+        // The new owner of the home finishes the save from the record. This process no longer writes there.
+        if (takeover) await Bun.sleep(300);
+        else await waitUntil(() => storedRefreshToken("guarded") === "guarded-grant-2" && listCredentialRecords().length === 0);
+        expect(listCredentialRecords()).toMatchObject(takeover ? [{ record: { state: "rotated", next: { refresh: "guarded-grant-2" } } }] : []);
         expect(storedRefreshToken("guarded")).toBe(takeover ? "guarded-grant-1" : "guarded-grant-2");
         expect(sent).toEqual(["guarded-grant-1"]);
       } finally { lease.release(); }
@@ -275,7 +271,7 @@ describe("rotated Codex credential under config lock contention", () => {
           try { db.exec("UPDATE home_writer_epoch SET value = value + 1"); } finally { db.close(); }
         }
         const error = await failure(getValidCodexToken("admission", { signal: AbortSignal.timeout(500) }));
-        expect(error).toMatchObject({ cause: { code } });
+        expect(error).toMatchObject({ code });
         expect(sent).toEqual([]);
         expect(storedRefreshToken("admission")).toBe("admission-grant-1");
       } finally { lease.release(); }
@@ -297,31 +293,8 @@ describe("rotated Codex credential under config lock contention", () => {
     expect(readCodexAccountRecord("solo")).toMatchObject({ generation: 2 });
   });
 
-  test("a lock held for 20 seconds is waited out inside the normal budget", async () => {
-    const warn = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      saveCodexAccountCredential("solo", credential("solo"));
-      let clock = 0;
-      let release = () => {};
-      setCredentialCommitTimingForTests({
-        now: () => clock,
-        sleep: async ms => { clock += ms; if (clock >= 20_000) release(); },
-      });
-      const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
-      expect((await getValidCodexToken("solo")).accessToken).toBe("solo-access-2");
-      expect(storedRefreshToken("solo")).toBe("solo-grant-2");
-      expect(clock).toBeGreaterThanOrEqual(20_000);
-      expect(clock).toBeLessThan(CODEX_REFRESH_COMMIT_WAIT_MS);
-      expect(sent).toEqual(["solo-grant-1"]);
-      expect(warn).not.toHaveBeenCalled();
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
-  test("the request and save budgets fit into the life of the grant lock", () => {
-    expect(credentialRefreshCallerWaitMs()).toBe(CODEX_REFRESH_FLIGHT_CEILING_MS + CODEX_REFRESH_COMMIT_WAIT_MS);
-    expect(credentialRefreshCallerWaitMs()).toBeLessThan(CODEX_REFRESH_LOCK_STALE_MS);
+  test("one caller waits longer than the send and the save together", () => {
+    expect(credentialWaits().callerWaitMs).toBeGreaterThan(CREDENTIAL_SEND_TIMEOUT_MS + CREDENTIAL_SAVE_WAIT_MS);
   });
 
   test("a lock held by another process does not cost the rotated token", async () => {
@@ -357,26 +330,16 @@ describe("rotated Codex credential under config lock contention", () => {
     saveCodexAccountCredential("one", credential("one"));
     saveCodexAccountCredential("two", credential("two"));
     let release: (() => void) | undefined;
-    let waiting = 0;
-    let mostWaiting = 0;
-    setCredentialCommitTimingForTests({
-      sleep: async ms => {
-        mostWaiting = Math.max(mostWaiting, ++waiting);
-        await Bun.sleep(ms);
-        waiting -= 1;
-      },
-    });
     const sent = singleUseTokenEndpoint(async () => {
-      // Both tokens are spent before the lock is taken, so both successors exist only in memory.
+      // Both tokens are spent before the lock is taken, so both successors exist only in their records.
       await waitUntil(() => sent.length === 2);
       release ??= holdConfigLock();
     });
     const one = getValidCodexToken("one");
     const two = getValidCodexToken("two");
-    await waitUntil(() => mostWaiting === 2);
+    await waitUntil(() => listCredentialRecords().filter(read => read.kind === "record" && read.record.state === "rotated").length === 2);
     expect(["one", "two"].map(storedRefreshToken)).toEqual(["one-grant-1", "two-grant-1"]);
     release!();
-    // An unrelated writer gets in before either retry; each commit must reload the store after it.
     saveCodexAccountCredential("bystander", credential("bystander", { expiresAt: Date.now() + HOUR }));
     await Promise.all([one, two]);
     expect(["one", "two", "bystander"].map(storedRefreshToken)).toEqual(["one-grant-2", "two-grant-2", "bystander-grant-1"]);
@@ -396,40 +359,101 @@ describe("rotated Codex credential under config lock contention", () => {
     expect(storedRefreshToken("solo")).toBe("login-grant-1");
   });
 
-  test("callers time out, the spent token is never resent, and the commit still lands", async () => {
+  test("callers get the new token while its save waits, the spent token is never resent, and the save lands", async () => {
     shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       saveCodexAccountCredential("solo", credential("solo"));
       let release = () => {};
       const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
-      const first = await failure(getValidCodexToken("solo"));
-      expect(first).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
+      // This process shows the account as it will be stored, so work tied to the new generation stays valid.
+      expect(await getValidCodexToken("solo")).toMatchObject({ accessToken: "solo-access-2", generation: 2 });
       expect(storedRefreshToken("solo")).toBe("solo-grant-1");
 
-      // Older than the eviction threshold: replacing this flight would send the spent token.
+      // Older than the eviction threshold: replacing this flight would leave the save unowned.
       setSystemTime(new Date(Date.now() + 10 * 60_000));
-      expect(await failure(getValidCodexToken("solo"))).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
+      expect((await getValidCodexToken("solo")).accessToken).toBe("solo-access-2");
       setSystemTime();
       expect(sent).toEqual(["solo-grant-1"]);
-      const overdue = () => warn.mock.calls.flat().filter(line => String(line).includes("waiting to be saved"));
-      await waitUntil(() => overdue().length > 0);
-      // Once overdue, a new caller is refused at once and leaves nothing waiting on the flight.
-      // The deadline is out of reach here, so only the immediate refusal can end this wait.
-      shortenWaits(10 * 60_000);
-      expect(await failure(getValidCodexToken("solo"))).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
 
       release();
       await waitUntil(() => storedRefreshToken("solo") === "solo-grant-2");
-      expect((await getValidCodexToken("solo")).accessToken).toBe("solo-access-2");
+      expect(await getValidCodexToken("solo")).toMatchObject({ accessToken: "solo-access-2", generation: 2 });
       expect(sent).toEqual(["solo-grant-1"]);
 
       const output = warn.mock.calls.flat().map(String);
-      expect(overdue()).toHaveLength(1);
-      expect([...output, String(first), String((first as Error).stack)].join("\n")).not.toMatch(/solo-(grant|access)-/);
+      expect(output.filter(line => line.includes("waiting to be saved"))).toHaveLength(1);
+      expect(output.join("\n")).not.toMatch(/solo-(grant|access)-/);
     } finally {
       warn.mockRestore();
     }
+  });
+
+  test("a login during a waiting save wins over the credential in memory", async () => {
+    shortenWaits();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      saveCodexAccountCredential("solo", credential("solo"));
+      let release = () => {};
+      singleUseTokenEndpoint(() => { release = holdConfigLock(); });
+      await getValidCodexToken("solo");
+      release();
+      saveCodexAccountCredential("solo", credential("solo", { access: "login-access", grant: "login-grant-1", expiresAt: Date.now() + HOUR }));
+      expect((await getValidCodexToken("solo")).accessToken).toBe("login-access");
+      await waitUntil(() => listCredentialRecords().length === 0);
+      expect(storedRefreshToken("solo")).toBe("login-grant-1");
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a caller that comes after minutes, right before the save counts as late, gets the result as well", async () => {
+    setCredentialWaitsForTests({ saveWaitMs: 1_000 });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    let clock: { mockRestore(): void } | undefined;
+    try {
+      saveCodexAccountCredential("solo", credential("solo"));
+      let release = () => {};
+      const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
+      const first = getValidCodexToken("solo");
+      await waitUntil(() => sent.length === 1);
+      await Bun.sleep(100);
+      const later = Date.now() + 121_000;
+      clock = spyOn(Date, "now").mockReturnValue(later);
+      const soon = () => Promise.race([getValidCodexToken("solo").then(result => result.accessToken, (error: unknown) => error), Bun.sleep(3_000).then(() => "blocked")]);
+      const second = soon();
+      expect([(await first).accessToken, await second, await soon(), sent.length]).toEqual(["solo-access-2", "solo-access-2", "solo-access-2", 1]);
+      // An expired result helps nobody, and only the save can bring one that can be renewed.
+      clock.mockRestore();
+      clock = spyOn(Date, "now").mockReturnValue(later + 2 * HOUR);
+      expect(await soon()).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
+      clock.mockRestore();
+      release();
+      await waitUntil(() => storedRefreshToken("solo") === "solo-grant-2");
+    } finally { clock?.mockRestore(); warn.mockRestore(); }
+  });
+
+  test("a joined caller leaves no unhandled failure when the owner is replaced before the save", async () => {
+    shortenWaits();
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const unhandled: unknown[] = [];
+    const listen = (reason: unknown) => { unhandled.push(reason); };
+    process.on("unhandledRejection", listen);
+    try {
+      saveCodexAccountCredential("owner", credential("owner", { grant: "solo-grant-1", workspace: "w" }));
+      saveCodexAccountCredential("alias", credential("alias", { grant: "solo-grant-1", workspace: "w" }));
+      let release = () => {};
+      singleUseTokenEndpoint(() => { release = holdConfigLock(); });
+      expect((await getValidCodexToken("owner")).accessToken).toBe("solo-access-2");
+      expect((await getValidCodexToken("alias")).accessToken).toBe("solo-access-2");
+      const path = join(home, "codex-accounts.json"), file = JSON.parse(readFileSync(path, "utf8"));
+      file.owner = { ...file.owner, generation: file.owner.generation + 1, credential: credential("owner", { grant: "login-grant-1", workspace: "w" }) };
+      writeFileSync(path, JSON.stringify(file));
+      release();
+      await waitUntil(() => storedRefreshToken("alias") === "solo-grant-2");
+      await Bun.sleep(50);
+      expect([unhandled, storedRefreshToken("owner")]).toEqual([[], "login-grant-1"]);
+    } finally { process.off("unhandledRejection", listen); warn.mockRestore(); }
   });
 
   test("a cancelled caller stops waiting while the commit lands", async () => {
@@ -456,9 +480,10 @@ describe("rotated Codex credential under config lock contention", () => {
       saveCodexAccountCredential("solo", credential("solo"));
       let release = () => {};
       const sent = singleUseTokenEndpoint(call => { if (call === 1) release = holdConfigLock(); });
-      expect(await failure(getValidCodexToken("solo"))).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
+      expect((await getValidCodexToken("solo")).accessToken).toBe("solo-access-2");
       release();
       saveCodexAccountCredential("solo", credential("solo", { grant: "login-grant-1" }));
+      await waitUntil(() => listCredentialRecords().length === 0);
       await Bun.sleep(30);
       expect(unhandled).toEqual([]);
       expect((await getValidCodexToken("solo")).accessToken).toBe("login-access-2");
@@ -489,7 +514,6 @@ describe("rotated Codex credential under config lock contention", () => {
   test("a failed COMMIT after the credential was written is not reported as a failed refresh", async () => {
     saveCodexAccountCredential("solo", credential("solo"));
     singleUseTokenEndpoint(() => {
-      // A fresh database makes this commit write a page, so a reader that never leaves blocks COMMIT.
       rmSync(join(home, "config-mutation.sqlite"));
       hold("config-mutation.sqlite", "CREATE TABLE reader (id INTEGER); BEGIN; SELECT * FROM reader");
     });
@@ -561,7 +585,6 @@ describe("accounts joined to a contended refresh", () => {
     const plans = () => loadConfig().codexAccounts!.map(({ plan, planSource, planCredentialGeneration }) =>
       [plan, planSource, planCredentialGeneration]);
     expect(plans()).toEqual([["plus", "jwt", 2], ["pro", "wham", 1]]);
-    // The same holds for the account that runs the refresh itself.
     await forceRefreshCodexPoolToken("alias", { rejectedGeneration: 2, rejectedAccessToken: jwt("plus") });
     expect(plans()[1]).toEqual(["pro", "wham", 1]);
     expect(readCodexAccountRecord("alias")).toMatchObject({ generation: 3, accessTokenGeneration: 1 });
@@ -590,12 +613,12 @@ describe("accounts joined to a contended refresh", () => {
   });
 
   test("one caller deadline covers a second refresh", async () => {
-    setCredentialCommitTimingForTests({ callerWaitMs: 150 });
+    setCredentialWaitsForTests({ callerWaitMs: 1_500 });
     saveCodexAccountCredential("owner", credential("owner", shared));
     saveCodexAccountCredential("alias", credential("alias", { ...shared, workspace: "other-workspace" }));
     // The grant does not rotate, so the other workspace has to run its own refresh afterwards.
     globalThis.fetch = (async () => {
-      await Bun.sleep(100);
+      await Bun.sleep(1_000);
       return Response.json({ access_token: "same-grant-access", expires_in: 3600 });
     }) as unknown as typeof fetch;
     const owner = getValidCodexToken("owner");
@@ -606,7 +629,7 @@ describe("accounts joined to a contended refresh", () => {
     expect(readCodexAccountRecord("alias")).toMatchObject({ generation: 2 });
   });
 
-  test("an account that joins after an overdue commit landed still leaves the spent grant", async () => {
+  test("an account that asks after a late save landed already has the new credential", async () => {
     shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     let late: Promise<unknown> | undefined;
@@ -616,12 +639,12 @@ describe("accounts joined to a contended refresh", () => {
       ownerAndAlias();
       let release = () => {};
       const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
-      await failure(getValidCodexToken("owner"));
-      await waitUntil(() => warn.mock.calls.length > 0);
-      release();
+      expect((await getValidCodexToken("owner")).accessToken).toBe("shared-access-2");
+      expect((await getValidCodexToken("alias")).accessToken).toBe("shared-access-2");
       await waitUntil(() => late !== undefined);
       expect(await late).toMatchObject({ accessToken: "shared-access-2" });
-      expect(storedRefreshToken("alias")).toBe("shared-grant-2");
+      release();
+      await waitUntil(() => storedRefreshToken("alias") === "shared-grant-2");
       expect(sent).toEqual(["shared-grant-1"]);
     } finally {
       unregister();
@@ -629,63 +652,7 @@ describe("accounts joined to a contended refresh", () => {
     }
   });
 
-  /** Refresh "owner", then let "alias" join while the stored result is still being settled. */
-  async function joinAfterCommit(contend: () => () => void, join = () => getValidCodexToken("alias")) {
-    ownerAndAlias();
-    const sent = singleUseTokenEndpoint();
-    let release = () => {};
-    let alias: Promise<unknown> | undefined;
-    const unregister = registerCodexRefreshGenerationHandoff(id => {
-      if (id !== "owner") return;
-      release = contend();
-      alias = join();
-      alias.catch(() => {});
-    });
-    const owner = getValidCodexToken("owner");
-    try {
-      await waitUntil(() => alias !== undefined);
-    } finally {
-      unregister();
-    }
-    // The refresh itself is stored, so its caller never waits for somebody else's copy.
-    expect(await owner).toMatchObject({ accessToken: "shared-access-2", generation: 2 });
-    expect(storedRefreshToken("alias")).toBe("shared-grant-1");
-    return { alias: alias!, release, sent };
-  }
-
-  test("late joiners wait out a busy publication fence without blocking or resending", async () => {
-    saveCodexAccountCredential("third", credential("third", shared));
-    const { alias, release, sent } = await joinAfterCommit(() => hold("local-credential-publication.sqlite", "BEGIN EXCLUSIVE"));
-    // The spent grant stays owned while the copy is pending, in this process and by its file lock.
-    const second = getValidCodexToken("alias");
-    const third = getValidCodexToken("third");
-    expect(readdirSync(home).filter(name => /^codex-refresh-.*\.lock$/.test(name))).toHaveLength(1);
-    const moved: unknown[] = [];
-    const unregister = registerCodexRefreshGenerationHandoff((...handoff) => { moved.push(handoff); });
-    try {
-      release();
-      for (const joined of await Promise.all([alias, second, third])) {
-        expect(joined).toMatchObject({ accessToken: "shared-access-2", generation: 2 });
-      }
-    } finally {
-      unregister();
-    }
-    expect(moved).toEqual([["alias", 1, 2], ["third", 1, 2]]);
-    expect(["alias", "third"].map(storedRefreshToken)).toEqual(["shared-grant-2", "shared-grant-2"]);
-    expect(sent).toEqual(["shared-grant-1"]);
-  });
-
-  test("a late forced caller reports the shared refresh as its own lineage", async () => {
-    const { alias, release, sent } = await joinAfterCommit(holdConfigLock, () =>
-      forceRefreshCodexPoolToken("alias", { rejectedGeneration: 1, rejectedAccessToken: "alias-access-1" }));
-    release();
-    expect(await alias).toMatchObject({ rotated: true, generation: 2, provenance: "joined-lineage" });
-    expect(sent).toEqual(["shared-grant-1"]);
-  });
-
   test("a caller that still finds the refresh is always served by it", async () => {
-    // Join at every step between the store write and the end of the refresh.
-    const outcomes = { served: 0, foundNoRefresh: 0 };
     for (let step = 0; step < 40; step += 1) {
       const grant = `step${step}-grant-1`;
       saveCodexAccountCredential("owner", credential("owner", { ...shared, grant }));
@@ -702,35 +669,9 @@ describe("accounts joined to a contended refresh", () => {
       });
       await getValidCodexToken("owner");
       unregister();
-      const error = await failure(alias!);
-      // Too late means it found no refresh and asked upstream itself. A conflict would mean it
-      // joined one that no longer served it.
-      if (error) expect({ step, name: (error as Error).name, sent: sent.length }).toEqual({ step, name: "TokenRefreshError", sent: 2 });
-      else expect(storedRefreshToken("alias")).toBe(`step${step}-grant-2`);
-      outcomes[error ? "foundNoRefresh" : "served"] += 1;
+      expect({ step, error: await failure(alias!), sent }).toEqual({ step, error: undefined, sent: [grant] });
+      expect(storedRefreshToken("alias")).toBe(`step${step}-grant-2`);
     }
-    // Both sides were reached, so the steps really crossed the end of the refresh.
-    expect(outcomes.served).toBeGreaterThan(0);
-    expect(outcomes.foundNoRefresh).toBeGreaterThan(0);
-  });
-
-  test("a late joiner is stored even when its caller reached the deadline first", async () => {
-    setCredentialCommitTimingForTests({ callerWaitMs: 60 });
-    const { alias, release, sent } = await joinAfterCommit(holdConfigLock);
-    expect(await failure(alias)).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
-    release();
-    await waitUntil(() => storedRefreshToken("alias") === "shared-grant-2");
-    expect(sent).toEqual(["shared-grant-1"]);
-  });
-
-  test("a late joiner keeps the refreshed credential when its owner logs in again meanwhile", async () => {
-    const { alias, release, sent } = await joinAfterCommit(holdConfigLock);
-    await Bun.sleep(40);
-    release();
-    saveCodexAccountCredential("owner", credential("owner", { ...shared, grant: "login-grant-1", expiresAt: Date.now() + HOUR }));
-    expect(await alias).toMatchObject({ accessToken: "shared-access-2" });
-    expect(["owner", "alias"].map(storedRefreshToken)).toEqual(["login-grant-1", "shared-grant-2"]);
-    expect(sent).toEqual(["shared-grant-1"]);
   });
 
   test("copying a sibling's fresh credential waits out a busy fence without blocking", async () => {
@@ -743,7 +684,7 @@ describe("accounts joined to a contended refresh", () => {
     expect(sent).toEqual([]);
   });
 
-  test("an account that joins in the same turn as an overdue commit is not refused", async () => {
+  test("an account that asks in the same turn as a late save is served", async () => {
     shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     let late: Promise<unknown> | undefined;
@@ -758,8 +699,8 @@ describe("accounts joined to a contended refresh", () => {
       ownerAndAlias();
       let release = () => {};
       const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
-      await failure(getValidCodexToken("owner"));
-      await waitUntil(() => warn.mock.calls.length > 0);
+      expect((await getValidCodexToken("owner")).accessToken).toBe("shared-access-2");
+      expect((await getValidCodexToken("alias")).accessToken).toBe("shared-access-2");
       release();
       await waitUntil(() => late !== undefined);
       expect(await late).toMatchObject({ accessToken: "shared-access-2" });
@@ -779,15 +720,15 @@ describe("accounts joined to a contended refresh", () => {
     await waitUntil(() => sent.length === 1);
     await Bun.sleep(40);
     release();
-    saveCodexAccountCredential("alias", credential("alias", { ...shared, access: "replacement" }));
+    saveCodexAccountCredential("alias", credential("alias", { ...shared, grant: "login-grant-1", access: "replacement", expiresAt: Date.now() + HOUR }));
     await owner;
-    expect(await alias).toBeInstanceOf(CodexCredentialGenerationConflictError);
+    expect(await alias).toBeUndefined();
     expect(readCodexAccountRecord("alias")).toMatchObject({ generation: 2, credential: { accessToken: "replacement" } });
   });
 });
 
 describe("work that outlives a contended refresh", () => {
-  test("a quota claim stays held until the late commit settles it", async () => {
+  test("a quota claim is settled with the generation that a late save will store", async () => {
     shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -805,24 +746,21 @@ describe("work that outlives a contended refresh", () => {
           if (outcome.kind === "resolved") settleQuotaRecovery("solo", claim.claimId, outcome);
         },
       }));
-      expect(forced).toBeInstanceOf(CodexCredentialRefreshLockTimeoutError);
-      expect(outcomes).toEqual([]);
-
-      const expired = Date.now() + QUOTA_RECOVERY_LEASE_MS + 1;
-      expect(sweepExpiredQuotaRecovery(expired)).toBe(0);
-      expect(reconcileQuotaRecovery(new Set(["solo"]), expired)).toBe(0);
-      expect(claimQuotaRecovery("solo", 2, expired)).toEqual({ granted: false, reason: "in-flight" });
-
+      expect(forced).toBeUndefined();
+      expect(outcomes).toMatchObject([{ kind: "resolved", generation: 2, rotated: true }]);
+      expect(isForcedCodexRefreshRunning("solo")).toBe(false);
+      expect(storedRefreshToken("solo")).toBe("solo-grant-1");
+      expect(quotaRecoveryRecordForTests("solo")).toEqual({ state: "spent", lineage: 2 });
       release();
-      await waitUntil(() => outcomes.length === 1 && !isForcedCodexRefreshRunning("solo"));
-      expect(outcomes[0]).toMatchObject({ kind: "resolved", generation: 2, rotated: true });
+      await waitUntil(() => storedRefreshToken("solo") === "solo-grant-2");
+      expect(readCodexAccountRecord("solo")).toMatchObject({ generation: 2 });
       expect(quotaRecoveryRecordForTests("solo")).toEqual({ state: "spent", lineage: 2 });
     } finally {
       warn.mockRestore();
     }
   });
 
-  test("a claim taken while another refresh is overdue settles on that commit", async () => {
+  test("a claim taken while a save is late sends nothing and gets the new token", async () => {
     shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -831,7 +769,6 @@ describe("work that outlives a contended refresh", () => {
       const sent = singleUseTokenEndpoint(() => { release = holdConfigLock(); });
       const rejected = { rejectedGeneration: 1, rejectedAccessToken: "solo-access-1" };
       await failure(forceRefreshCodexPoolToken("solo", rejected));
-      await waitUntil(() => warn.mock.calls.length > 0);
       const claim = claimQuotaRecovery("solo", 1);
       if (!claim.granted) throw new Error("expected a claim");
       const outcomes: ForcedRefreshOutcome[] = [];
@@ -842,10 +779,9 @@ describe("work that outlives a contended refresh", () => {
           if (outcome.kind === "resolved") settleQuotaRecovery("solo", claim.claimId, outcome);
         },
       }));
-      expect(outcomes).toEqual([]);
+      expect(outcomes).toMatchObject([{ kind: "resolved", generation: 2, rotated: true, provenance: "external-replacement" }]);
       release();
-      await waitUntil(() => outcomes.length === 1);
-      expect(quotaRecoveryRecordForTests("solo")).toEqual({ state: "spent", lineage: 2 });
+      await waitUntil(() => storedRefreshToken("solo") === "solo-grant-2");
       expect(sent).toEqual(["solo-grant-1"]);
     } finally {
       warn.mockRestore();
@@ -862,19 +798,21 @@ describe("work that outlives a contended refresh", () => {
     await refresh;
   }, watchdogMs(15_000));
 
-  test("shutdown wakes an overdue commit instead of waiting out its slow retry", async () => {
-    // Real pauses once overdue, so only the wake-up and the short interval can finish in time.
-    shortenWaits(60, ms => Bun.sleep(ms >= 2_500 ? ms : 1));
+  test("shutdown wakes a late save instead of waiting out its slow retry", async () => {
+    shortenWaits();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       saveCodexAccountCredential("solo", credential("solo"));
       let release = () => {};
       singleUseTokenEndpoint(() => { release = holdConfigLock(); });
-      await failure(getValidCodexToken("solo"));
-      await waitUntil(() => warn.mock.calls.length > 0);
+      await getValidCodexToken("solo");
+      // By now the pauses are at their maximum of a second.
+      await Bun.sleep(1_500);
       // Freed only after the wake-up attempt, so the retry after that one must be quick as well.
       setTimeout(release, 100);
-      expect(await runOptionalShutdownHooks({ deadlineMs: Date.now() + 2_000 })).toBe(true);
+      const started = performance.now();
+      expect(await runOptionalShutdownHooks({ deadlineMs: Date.now() + 5_000 })).toBe(true);
+      expect(performance.now() - started).toBeLessThan(700);
       expect(storedRefreshToken("solo")).toBe("solo-grant-2");
     } finally {
       warn.mockRestore();

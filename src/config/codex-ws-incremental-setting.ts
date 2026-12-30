@@ -1,8 +1,3 @@
-/**
- * Process-local opt-in for incremental Codex WebSocket uploads. Default off.
- * Lives in the config layer so config loading never pulls the Responses transport into a
- * Child or Hub client's load graph; the transport subscribes to drop retained state on disable.
- */
 import type { OcxConfig } from "../types";
 import { setCodexWsReuseAcrossTurns } from "./codex-ws-reuse-setting";
 

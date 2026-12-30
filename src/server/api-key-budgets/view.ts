@@ -1,7 +1,3 @@
-/**
- * The policy part of an API key as management and the key holder read it: status, scope,
- * lifecycle and live budget state. Never includes key material.
- */
 import type { OcxApiKeyEntry } from "../../types";
 import { apiKeyStatus, type ApiKeyStatus } from "./policy";
 import { apiKeyBudgetStatuses, type ApiKeyBudgetStatus } from "./runtime";

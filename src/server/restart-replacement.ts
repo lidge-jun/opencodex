@@ -38,11 +38,6 @@ import { findLiveProxy } from "./proxy-liveness";
 
 export const RESTART_HANDOFF_LOG_FILENAME = "restart-handoff.log";
 export const RESTART_HANDOFF_LOG_MAX_BYTES = 256 * 1024;
-/**
- * Set to `1` on a replacement whose stdout and stderr are the handoff log. `handleStart` consumes it
- * and arms {@link armRestartHandoffLogCap}, so the file stays bounded after the parent that opened it
- * is gone. A hand-set value only makes that start cap the private handoff log.
- */
 export const RESTART_HANDOFF_LOG_ENV = "OCX_RESTART_HANDOFF_LOG";
 /** How often a replacement writing into the handoff log checks its size: one lstat per tick. */
 export const RESTART_HANDOFF_LOG_CHECK_MS = 60_000;
@@ -55,9 +50,7 @@ export interface ReplacementReadinessIo {
   findLive?: typeof findLiveProxy;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
-  /** One absolute deadline for every attempt of a handoff; defaults to now + the readiness budget. */
   deadlineAt?: number;
-  /** Stops polling once the attempt it serves has already settled (the replacement exited). */
   cancelled?: () => boolean;
 }
 
@@ -178,13 +171,6 @@ export interface RestartHandoffLogCapIo {
   intervalMs?: number;
 }
 
-/**
- * The replacement side of the log bound. A replacement whose parent sent its output to the handoff
- * log keeps writing there for its whole life, long after that parent exited, so it checks the file
- * itself from one low-frequency, unref'd timer and empties it at the cap. Consumes
- * {@link RESTART_HANDOFF_LOG_ENV} so no later child inherits it; a start without the flag (every
- * ordinary start) arms nothing. Returns a stop function, or null when nothing was armed.
- */
 export function armRestartHandoffLogCap(
   env: Record<string, string | undefined>,
   io: RestartHandoffLogCapIo = {},
@@ -224,11 +210,6 @@ export interface ReplacementStartIo extends ReplacementReadinessIo {
 export interface ReplacementStartRequest {
   /** The port the replacement must bind; anything that is not a TCP port starts it unpinned. */
   port?: number;
-  /**
-   * Wait until the replacement answers before resolving, retrying an early exit. Without it the
-   * promise resolves once the child spawned, so the parent can exit and release what the
-   * replacement is waiting for.
-   */
   waitForHealth: boolean;
   /** The replacement's environment, already prepared by the caller; the parent marker is added here. */
   env: NodeJS.ProcessEnv;
@@ -342,10 +323,6 @@ function runReplacementAttempt(
   });
 }
 
-/**
- * Spawn this process's replacement `ocx start` and, when asked, wait until it answers. Rejects with
- * the spawn error, or with code `child_exit` once every attempt exited before it was ready.
- */
 export async function spawnReplacementStart(
   request: ReplacementStartRequest,
   io: ReplacementStartIo = {},

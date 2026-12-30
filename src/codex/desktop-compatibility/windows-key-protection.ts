@@ -101,8 +101,6 @@ function loadNativeDpapi(): NativeDpapi | null {
     } finally { for (const bytes of used) usedByWindows.delete(bytes); }
     const length = output.readUInt32LE(0);
     const address = Number(output.readBigUInt64LE(8)) as Pointer;
-    // Every step after a successful call sits inside try so the native buffer is always
-    // released, even if creating the view over it throws.
     let view: Uint8Array | null = null;
     try {
       view = length > 0 ? new Uint8Array(toArrayBuffer(address, 0, length)) : null;

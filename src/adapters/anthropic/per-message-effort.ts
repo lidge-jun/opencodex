@@ -1,21 +1,4 @@
-/**
- * Production seam for the Anthropic adapter's experimental `perMessageEffort` option (#6895).
- *
- * Off by default. With `providers.<name>.perMessageEffort: true` on an `anthropic`-adapter provider
- * that sends to `api.anthropic.com` with an API key, a Codex conversation that changes reasoning
- * effort keeps its top-level `output_config.effort` at the conversation's first value and carries
- * each change as an effort-only system message, `{role: "system", content: [], output_config: {effort}}`,
- * right before the user message of the turn that changed it, with the
- * `mid-conversation-output-config-2026-07-01` beta. Earlier change points are re-sent at the same
- * message index on every later turn, so the cached prefix stays byte-identical.
- *
- * The decision itself lives in `src/responses/effort-history.ts`. This file maps one request onto
- * it (scope, lineage, receipt, emitted fields), applies a "send" decision to the wire body, and
- * settles the pending slot when the turn completes or fails. Every request the module answers
- * "off" is sent byte-for-byte as it would be without the option.
- *
- * Owner: structure/providers/anthropic-per-message-effort.md.
- */
+/** Production seam for the Anthropic adapter's experimental `perMessageEffort` option. */
 import { codexLineageScopeKey } from "../../codex/lineage";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
@@ -56,12 +39,7 @@ export function resetPerMessageEffortStoreForTests(): void {
   store = createStore();
 }
 
-/**
- * Whether Codex's own turn metadata for THIS request says the conversation is new
- * (`history_initialization: "New"`). Over HTTP that is the request's `x-codex-turn-metadata` header.
- * Over WebSocket only the frame's own `client_metadata` copy counts: the upgrade header describes
- * the turn that opened the socket, not this one.
- */
+/** Whether Codex's own turn metadata for THIS request says the conversation is new (`history_initialization: "New"`). */
 export function codexTurnStartsNewHistory(body: unknown, headers: Headers, transport?: "websocket"): boolean {
   if (transport === "websocket") {
     const client = isRec(body) && isRec(body.client_metadata) ? body.client_metadata : undefined;
@@ -93,10 +71,8 @@ function firstWireText(message: Rec): string | undefined {
 }
 
 /**
- * The Anthropic `messages` index where this turn's effort message goes: the wire message that
- * starts with this turn's user text. Only the trailing user-role run is searched, since this turn's
- * input is user, tool-result and developer items. A user message merged behind other content, or
- * one that starts with an image, has no such index and the change point is not placed.
+ * The Anthropic `messages` index where this turn's effort message goes: the wire message that starts
+ * with this turn's user text.
  */
 export function userMessageWireIndex(messages: readonly unknown[], suffix: readonly unknown[]): number | undefined {
   const text = firstInputText(suffix.find(item => kindOf(item) === "user"));
@@ -132,12 +108,7 @@ function outsideOption(parsed: OcxParsedRequest): boolean {
     || parsed._memoryModelPhase !== undefined;
 }
 
-/**
- * Share one turn record across a hosted sidecar loop (web search, images, video) before its first
- * build. Each iteration builds from a spread copy of the parsed request, so the copies hold this
- * same record: the first build decides, a later iteration abandons the decision and is sent as
- * today, and the loop's completion settles it.
- */
+/** Share one turn record across a hosted sidecar loop (web search, images, video) before its first build. */
 export function shareAnthropicPerMessageEffortTurn(parsed: OcxParsedRequest): void {
   parsed._perMessageEffort ??= { builds: 0, generation: KEY_GENERATION };
 }
@@ -206,10 +177,7 @@ function applySend(build: PerMessageEffortBuild, decision: Extract<EffortHistory
   return true;
 }
 
-/**
- * Decide this build and apply a "send" decision to `body` and `headers`. A second build of the same
- * turn (a retry, rebuild or failover) abandons the first decision and is sent as today.
- */
+/** Decide this build and apply a "send" decision to `body` and `headers`. */
 export function applyAnthropicPerMessageEffort(build: PerMessageEffortBuild): void {
   const { provider, parsed } = build;
   const existing = parsed._perMessageEffort;

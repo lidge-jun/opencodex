@@ -11,28 +11,19 @@ import { generationAlreadyReconciled } from "../lib/generation-fence";
 export const REQUEST_PACING_MAX_QUEUE_DEPTH = 256;
 export const REQUEST_PACING_MAX_QUEUE_AGE_MS = 60_000;
 /**
- * A leased response body that is neither read nor cancelled for this long releases its
- * lease and cancels the body: a caller that dropped a Response without touching its body
- * must not hold a concurrency slot until process restart. The first pull or cancel swaps
- * this deadline for the longer inactivity window below.
+ * A leased response body that is neither read nor cancelled for this long releases its lease and
+ * cancels the body: a caller that dropped a Response without touching its body must not hold a
+ * concurrency slot until process restart.
  */
 export const REQUEST_PACING_UNCONSUMED_BODY_MS = 30_000;
 /**
- * Once a tracked body has been pulled at least once, this much silence reclaims its lease
- * and cancels the body: a consumer that reads part of a response and then abandons it
- * without cancel() (a clone-based peek that cancels only its own tee branch) must not
- * hold a concurrency slot forever either. The window is far longer than the unconsumed
- * deadline because a live consumer waiting on a slow upstream is indistinguishable from
- * an abandoned one at this layer; providers keep SSE connections alive with keep-alives
- * well inside this window.
+ * Once a tracked body has been pulled at least once, this much silence reclaims its lease and cancels
+ * the body: a consumer that reads part of a response and then abandons it without cancel() (a
+ * clone-based peek that cancels only its own tee branch) must not hold a concurrency slot forever
+ * either.
  */
 export const REQUEST_PACING_BODY_INACTIVITY_MS = 300_000;
-/**
- * Retry-After floor for a waiter refused while blocked by a concurrency cap rather than
- * by a spacing interval. Interval readiness computes to zero under a pure cap, and the
- * 1s minimum would invite clients to re-hit a saturated provider every second, which is
- * the shared-account 429 churn this feature exists to prevent.
- */
+/** Retry-After floor for a waiter refused while blocked by a concurrency cap rather than by a spacing interval. */
 export const REQUEST_PACING_CONCURRENCY_RETRY_AFTER_SECONDS = 5;
 
 let maxQueueDepth = REQUEST_PACING_MAX_QUEUE_DEPTH;
@@ -103,37 +94,20 @@ interface ProviderPacer {
   lastModelId?: string;
 }
 
-/**
- * Lease returned by waitForProviderRequestSlot. Inert unless the provider (or the
- * request model override) sets maxConcurrentRequests; then release() returns the
- * concurrency slot when the upstream request finishes, whether that is body completion,
- * body cancellation, or a send that never produced a response.
- */
+/** Lease returned by waitForProviderRequestSlot. */
 export interface ProviderRequestSlot {
   /** Provider identity for operator diagnostics: names the lease holder in deadline warnings. */
   readonly providerName?: string;
-  /**
-   * True only when this slot holds a concurrency lease whose release must follow the
-   * upstream body lifecycle. Interval-only slots stay inert so response objects keep
-   * their identity through the fetch path.
-   */
+  /** True only when this slot holds a concurrency lease whose release must follow the upstream body lifecycle. */
   readonly leased: boolean;
   /**
-   * True once a tracked response body owns this lease, meaning body completion, body
-   * cancellation, or the unconsumed-body deadline will release it. Turn-end cleanup must
-   * then leave the release to that lifecycle instead of returning the lease early.
+   * True once a tracked response body owns this lease, meaning body completion, body cancellation, or
+   * the unconsumed-body deadline will release it.
    */
   readonly bodyTracked: boolean;
-  /**
-   * True once release() has run. A turn-scoped transport uses this to stop pacing by
-   * interval after the lease it relied on is gone (a send that threw, a body that
-   * closed) and re-acquire with concurrency, so the cap keeps counting its follow-ups.
-   */
+  /** True once release() has run. */
   readonly released: boolean;
-  /**
-   * Milliseconds this slot waited in the provider's pacing queue before it was granted (#9434).
-   * Absent on the inert slot an unpaced provider gets, which never queues.
-   */
+  /** Milliseconds this slot waited in the provider's pacing queue before it was granted. */
   readonly queuedMs?: number;
   /** Idempotent. Safe to call from body completion, cancellation, and error paths alike. */
   release(): void;
@@ -239,14 +213,7 @@ function requestPacingIntervals(provider: OcxProviderConfig, modelId?: string): 
   };
 }
 
-/**
- * Whether a concurrency cap applies to this provider/model, expressed as the looser of
- * the two configured bounds. Enforcement gates the provider cap and the model cap
- * independently (a model override of 1 inside a provider cap of 5 admits one), so the
- * return value is a cap-presence signal — every current caller tests it for > 0 — and
- * NOT an effective ceiling. A caller that needs the true ceiling must compute
- * min(provider, model || Infinity) itself.
- */
+/** Whether a concurrency cap applies to this provider/model, expressed as the looser of the two configured bounds. */
 export function requestPacingMaxConcurrentRequests(provider: OcxProviderConfig, modelId?: string): number {
   const limits = requestPacingIntervals(provider, modelId);
   return Math.max(limits.providerMaxConcurrent, limits.modelMaxConcurrent, limits.keyMaxConcurrent);
@@ -535,12 +502,8 @@ async function readPacedRetryErrorBytes(response: Response, signal?: AbortSignal
 }
 
 /**
- * Tie a pacing slot lease to an upstream response body: the lease is released when the
- * body completes, errors, or is cancelled by the consumer. A null body (204/304/HEAD)
- * means the exchange is already finished, so the lease returns immediately. A body that
- * is neither read nor cancelled for REQUEST_PACING_UNCONSUMED_BODY_MS releases its lease
- * and cancels the body, so a dropped Response cannot hold a slot forever. The returned
- * Response preserves status, statusText, headers, replay markers, and registered provenance.
+ * Tie a pacing slot lease to an upstream response body: the lease is released when the body
+ * completes, errors, or is cancelled by the consumer.
  */
 export function trackProviderRequestSlotBody(
   slot: ProviderRequestSlot | undefined,
@@ -602,10 +565,8 @@ export function trackProviderRequestSlotBody(
   let cancelled = false;
   const tracked = new ReadableStream<Uint8Array>({
     pull: async controller => {
-      // A pull proves a consumer is attached, not that it will keep reading: re-arm a
-      // longer inactivity deadline instead of disarming. A body read once and then
-      // abandoned (a clone-based peek that cancels only its own tee branch) must still
-      // return its lease, while a live stream keeps pushing the deadline back per pull.
+      // A pull proves a consumer is attached, not that it will keep reading: re-arm a longer inactivity
+      // deadline instead of disarming.
       if (!released) armExpiryTimer(REQUEST_PACING_BODY_INACTIVITY_MS, "inactive");
       try {
         // Inside the try: a source another reader already locked makes getReader()
@@ -643,10 +604,8 @@ export function trackProviderRequestSlotBody(
       return (reader ?? source).cancel(reason);
     },
   }, {
-    // A default-count stream pulls once at construction with no reader attached, which
-    // would mark the body consumed and disarm the deadline before any real consumer
-    // arrives. Zero capacity keeps pull consumer-driven: the first read arms nothing
-    // until a reader actually asks for bytes.
+    // A default-count stream pulls once at construction with no reader attached, which would mark the
+    // body consumed and disarm the deadline before any real consumer arrives.
     highWaterMark: 0,
   });
   let wrapped: Response;
@@ -657,12 +616,9 @@ export function trackProviderRequestSlotBody(
       headers: response.headers,
     });
   } catch {
-    // A non-conforming status (a proxy passing a raw 6xx through) or a body on a
-    // null-body status throws here after markBodyTracked, and boundary cleanup skips
-    // body-tracked slots: return the lease now instead of waiting out the deadline.
-    // The abandoned rewrap never locked the source (no pull ran), so hand back the
-    // ORIGINAL response with its body intact: rethrowing would make the google-http,
-    // command-code and mimo retry ladders replay a request whose response did arrive.
+    // A non-conforming status (a proxy passing a raw 6xx through) or a body on a null-body status throws
+    // here after markBodyTracked, and boundary cleanup skips body-tracked slots: return the lease now
+    // instead of waiting out the deadline.
     release();
     return response;
   }
@@ -691,9 +647,8 @@ export function trackProviderRequestSlotBody(
 }
 
 /**
- * Return a lease at a turn or attempt boundary: a lease a tracked response body now owns
- * is left to that body's lifecycle, and any other unconsumed lease is released. Idempotent,
- * and a no-op for interval-only slots, so every boundary can call it unconditionally.
+ * Return a lease at a turn or attempt boundary: a lease a tracked response body now owns is left to
+ * that body's lifecycle, and any other unconsumed lease is released.
  */
 export function releaseProviderRequestSlot(slot: ProviderRequestSlot | undefined): void {
   if (!slot || slot.bodyTracked || slot.released) return;
@@ -713,15 +668,7 @@ export async function sendTrackingRequestSlot(
   }
 }
 
-/**
- * Acquire one pacing lease and return it at the boundary. The send callback runs with
- * the lease; this helper releases it unless a tracked response body has taken ownership.
- * A send that throws (an abort, a send-budget refusal, a build failure) or returns
- * without ever dispatching through the executor would otherwise strand the lease for
- * the process lifetime, and a dispatched send's tracked body keeps its own release.
- * Centralized so every dispatch boundary shares one copy of the acquire/release pairing
- * and a future edit cannot fork the lease lifecycle.
- */
+/** Acquire one pacing lease and return it at the boundary. */
 export async function withProviderRequestSlot<T>(
   providerName: string,
   provider: OcxProviderConfig,

@@ -25,7 +25,6 @@ import {
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/** Near-budget trace: 8 candidates x 16 exclusions with max-length strings. */
 function oversizedTrace(): RouteDecisionTraceV1 {
   const longCode = "x".repeat(MAX_TRACE_STRING);
   const candidates = Array.from({ length: MAX_TRACE_CANDIDATES }, (_, index) => ({
@@ -120,7 +119,6 @@ describe("route decision traces (RI-01)", () => {
     expect(route.routeDecision!.selected.accountRef).toBe("work");
     expect(route.routeDecision!.selected.provider).toBe("openai");
     expect(route.codexAccountId).toBe("acct-1");
-    // The opaque account id is never needed in the trace; the namespace handle is enough.
     expect(JSON.stringify(route.routeDecision)).not.toContain("acct-1");
   });
 
@@ -135,7 +133,6 @@ describe("route decision traces (RI-01)", () => {
     expect(selected.eligible).toBe(true);
     for (const candidate of trace.candidates) {
       if (candidate === selected) continue;
-      // Failover: the not-selected target is eligible but skipped.
       expect(candidate.eligible).toBe(true);
       expect(candidate.exclusions.map(exclusion => exclusion.code)).toContain("not-selected");
     }
@@ -189,7 +186,6 @@ describe("route decision traces (RI-01)", () => {
     expect(trace.selected.candidateIndex).toBe(MAX_TRACE_CANDIDATES / 2 - 1);
     expect(trace.candidates[trace.selected.candidateIndex]?.model)
       .toBe(`m${MAX_TRACE_CANDIDATES - 1}`.padEnd(MAX_TRACE_STRING, "y"));
-    // The serialized trace respects the byte budget.
     expect(Buffer.byteLength(JSON.stringify(trace), "utf8")).toBeLessThanOrEqual(MAX_TRACE_BYTES);
   });
 
@@ -444,7 +440,6 @@ describe("route decision traces (RI-01)", () => {
       status: 200,
       durationMs: 7,
       usageStatus: "reported",
-      // Empty candidates: normalizeRouteDecisionTrace rejects this row.
       routeDecision: {
         version: 1, decisionId: "d", createdAt: 1, requestedModel: "x",
         routeKind: "native", requirements: [], candidates: [],

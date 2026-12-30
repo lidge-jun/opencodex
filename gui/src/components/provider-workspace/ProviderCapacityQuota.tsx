@@ -1,10 +1,5 @@
-/**
- * ProviderCapacityQuota — per-provider quota bars plus the aggregation context the
- * quota API attaches for pooled Codex providers (estimate, excluded accounts, recovery
- * rows, current-account breakdown). Shared by the aggregate dashboard and the
- * single-provider Overview so both surfaces present the same capacity semantics.
- */
 import { useT, useI18n } from "../../i18n/shared";
+import { cachedDateFormatter, cachedNumberFormat, formatMediumDateTime } from "../../intl-formatters";
 import {
   accountQuotaFromReport,
   capacityAggregationFromReport,
@@ -47,22 +42,16 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
     ...(aggregation.monthly ? [{ key: 2, label: t("codexAuth.monthly"), window: aggregation.monthly }] : []),
     ...(aggregation.customWindows ?? []).map((window, index) => ({ key: index + 3, label: window.label, window })),
   ] : [];
-  const formatPercent = (value: number) => new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
+  const formatPercent = (value: number) => cachedNumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
   const formatRecoveryAt = (value: number) => {
     const date = asDate(value);
-    return date === null ? null : new Intl.DateTimeFormat(locale, {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(date);
+    return date === null ? null : formatMediumDateTime(date, locale);
   };
   const localeTag = bcp47ForLocale(locale);
-  const formatCredits = (value: number) => new Intl.NumberFormat(localeTag, {
-    style: "currency",
-    currency: "USD",
-  }).format(value);
+  const formatCredits = (value: number) => cachedNumberFormat(localeTag, { style: "currency", currency: "USD" }).format(value);
   const formatPeriodEnd = (value: number) => {
     const date = asDate(value);
-    return date === null ? null : new Intl.DateTimeFormat(localeTag, { dateStyle: "medium" }).format(date);
+    return date === null ? null : cachedDateFormatter(localeTag, { dateStyle: "medium" }).format(date);
   };
   const periodEnd = credits?.expiresAt === undefined ? null : formatPeriodEnd(credits.expiresAt);
 
@@ -73,7 +62,6 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
       {(primaryQuota || pending) && (
         <QuotaBars
           quota={primaryQuota}
-          threshold={80}
           t={t}
           layout="stacked"
           pending={pending}
@@ -110,7 +98,7 @@ export function ProviderCapacityQuota({ report, pending }: { report: ProviderQuo
                 {t("pws.capacity.currentAccount")}
                 {aggregation.currentAccount.plan ? ` · ${aggregation.currentAccount.plan}` : ""}
               </span>
-              <QuotaBars quota={aggregation.currentAccount.quota} threshold={80} t={t} layout="stacked" />
+              <QuotaBars quota={aggregation.currentAccount.quota} t={t} layout="stacked" />
             </div>
           )}
           {aggregation && aggregation.incomplete && aggregation.excludedAccounts > 0 && (

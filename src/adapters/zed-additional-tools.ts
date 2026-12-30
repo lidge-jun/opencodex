@@ -7,13 +7,7 @@ function toolKey(tool: Record<string, unknown>): string | undefined {
   return tool.type + "\0" + name;
 }
 
-/**
- * Zed's OpenAI Responses schema accepts message and call items, not Codex's private
- * additional_tools wrapper. Drop every wrapper. Item provenance owns current-turn
- * membership; a numeric prefix is accepted only for input not yet tagged.
- * A non-array tools field is left untouched so a malformed catalog is not replaced
- * by a partial promotion.
- */
+/** Zed's OpenAI Responses schema accepts message and call items, not Codex's private additional_tools wrapper. */
 export function liftZedAdditionalTools(providerRequest: Record<string, unknown>, replayPrefixLength: number): void {
   if (!Array.isArray(providerRequest.input)) return;
   if (providerRequest.tools !== undefined && !Array.isArray(providerRequest.tools)) return;

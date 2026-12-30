@@ -1,8 +1,3 @@
-/**
- * PATCH /api/protocols/settings (src/server/management/protocol-routes.ts): strict body, the
- * Messages close writes both keys in one save, the open writes only the surface, a failed save
- * leaves the live config as it was, and the answer is the fresh GET /api/protocols shape.
- */
 import { describe, expect, test } from "bun:test";
 import type { ManagementContext } from "../../src/server/management/context";
 import { handleProtocolRoutes } from "../../src/server/management/protocol-routes";
@@ -11,7 +6,6 @@ import type { OcxConfig } from "../../src/types";
 
 interface Harness {
   config: OcxConfig;
-  /** Snapshots of every persisted config; the real save is never reached. */
   saves: OcxConfig[];
   syncs: number;
   ctx: (body: unknown, method?: string) => ManagementContext;

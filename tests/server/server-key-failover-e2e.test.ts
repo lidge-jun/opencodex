@@ -46,7 +46,6 @@ let upstream: ReturnType<typeof Bun.serve> | null = null;
 // started here would outlive the test still holding the process-wide spend-ledger lease — every
 // later file in the same process then fails to start its own server. Track them for the sweep.
 const trackedServers = new Set<ReturnType<typeof startServer>>();
-// Same reason for fetch: several cases stub it and restore it only in their own `finally`.
 const REAL_FETCH = globalThis.fetch;
 
 function startTrackedServer(port = 0): ReturnType<typeof startServer> {
@@ -104,7 +103,6 @@ describe("server 429 key failover (end-to-end)", () => {
     const config = { providers: { current: { ...provider } } } as unknown as OcxConfig;
     const routed = routedProviderConfig("current", config.providers.current);
     expect(providerApiKeySelectionIsCurrent(config, "current", routed)).toBe(true);
-    // A model-level wire override does not change which key was selected.
     expect(providerApiKeySelectionIsCurrent(config, "current", { ...routed, adapter: "openai-responses" })).toBe(true);
     for (const replacement of [{ ...provider, disabled: true }, { ...provider, authMode: "oauth" }, { ...provider, apiKey: undefined }]) {
       config.providers.current = replacement as OcxConfig["providers"][string];
@@ -361,10 +359,6 @@ describe("server 429 key failover (end-to-end)", () => {
   });
 
   test("key rotation keeps registry-backfilled prompt_cache_key on the retried request", async () => {
-    // Regression: the persisted kimi-code config predates the registry `promptCacheKey`
-    // scalar, so routedProviderConfig backfills it at request time. The 429 retry used to
-    // rebuild route.provider from the raw persisted config, silently dropping the backfill
-    // (and every other registry merge) — the rotated attempt then omitted prompt_cache_key.
     const originalFetch = globalThis.fetch;
     const promptCacheKey = "kimi-session-high-entropy-429-e2e";
     const seen: { auth: string | null; body: { prompt_cache_key?: string } }[] = [];
@@ -431,7 +425,6 @@ describe("server 429 key failover (end-to-end)", () => {
         "Bearer key-alpha-000111222333",
         "Bearer key-beta-444555666777",
       ]);
-      // Both attempts — the rotated retry especially — must carry the cache key.
       expect(seen.map(s => s.body.prompt_cache_key)).toEqual([promptCacheKey, promptCacheKey]);
     } finally {
       await server?.stop(true);
@@ -594,12 +587,6 @@ describe("server 429 key failover (end-to-end)", () => {
   }
 
   test("a 429 dated in the body parks the failed key until that instant, outranking Retry-After", async () => {
-    // #4024 regression, through the real dispatch path. The unit tests cover
-    // parseQuotaResetAt/readQuotaResetAt in isolation; nothing exercised
-    // adapter-dispatch actually READING the body and handing quotaResetAt to
-    // rotateProviderTransportOn429. Dropping it there would leave every unit
-    // test green while the key came back after the header's 30s and took the
-    // same 429 again — which is the bug.
     const resetAt = new Date(Date.now() + 6 * 60 * 60_000);
     const stamp = resetAt.toISOString().replace("T", " ").slice(0, 19); // bare form, read as UTC
     const seenAuth: string[] = [];
@@ -913,7 +900,6 @@ describe("server 429 key failover (end-to-end)", () => {
           apiKey: "key-alpha-000111222333",
           noVisionModels: ["blind-model"],
         },
-        // No forward provider in config → planVisionSidecar cannot run.
       },
     } as OcxConfig;
     saveConfig(config);
@@ -1313,7 +1299,6 @@ function bridgeCallerPrincipal(config: OcxConfig): string {
   return principal;
 }
 
-/** Record one executed bridged search as the FIRST pool key would have served it. */
 function seedBridgedSearch(baseUrl: string, clientPrincipalId: string): void {
   rememberBridgeSearchReplay(
     bridgeSearchReplayScope({
@@ -1403,8 +1388,6 @@ test("a keyed caller's bridged search is restored on its next turn", async () =>
 });
 
 test("a keyless loopback caller neither restores nor shares a bridged search", async () => {
-  // A caller that presents no opencodex key has no principal. It must not fall into a shared
-  // bucket: seed both the keyed caller's cell and the literal bucket a fallback would have used.
   const seen: SeenUpstreamTurn[] = [];
   const baseUrl = serveBridgedUpstream(seen);
   const config = bridgedReplayConfig(baseUrl, false);
@@ -1754,7 +1737,6 @@ describe("runTurn API-key recovery", () => {
         refreshEntered.resolve();
         await resumeRefresh.promise;
         const adapter = await refresh(parsed);
-        // Assert outside recovery: its catch must not swallow a failed test assertion.
         refreshed = { key: args[2].route.provider.apiKey, runnable: !!adapter.runTurn,
           binding: transport.adapterBindings.get(adapter) };
         return adapter;
@@ -1767,7 +1749,6 @@ describe("runTurn API-key recovery", () => {
         refreshEntered.promise,
         pending.then(() => { throw new Error("recovery completed without entering adapter refresh"); }),
       ]);
-      // Rotation passed the first guard; publish the manual selection to this request and disk.
       expect(refreshConfig!.providers["cli-pool"]!.apiKey).toBe("synthetic-cli-b");
       expect(loadConfig().providers["cli-pool"]!.apiKey).toBe("synthetic-cli-b");
       expect(commitProviderApiKeySelection(refreshConfig!, "cli-pool", row => {
@@ -1783,7 +1764,6 @@ describe("runTurn API-key recovery", () => {
       expect(result.active).toBe("synthetic-cli-a");
       expect(result.bCooldown).toBeNull();
       expect(result.body).toContain("invalid_api_key");
-      // The later attempt guard also prevents sending A; only this guard refunds the unused hop.
       expect(result.budgetUsed).toBe(1);
     } finally {
       resumeRefresh.resolve();

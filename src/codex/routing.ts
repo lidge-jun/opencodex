@@ -273,10 +273,6 @@ export function clearCodexUpstreamHealth(): void {
 export function clearCodexUpstreamHealthForAccount(accountId: string): void {
   deleteAllHealthForAccount(accountId);
   forgetCodexFailureWindow(accountId);
-  // Deletion is the third operator exit, next to pause and exclusion, and it is the one
-  // with no reconcile path behind it: once the account is gone nothing can succeed on it,
-  // so an unspent preference naming it would suppress the automatic cursor for every other
-  // account until the process restarts.
   forgetManualPreference(accountId);
 }
 
@@ -334,22 +330,7 @@ function transientDetourAccount(
     : pickAlternateCodexAccount(config, entry.accountId, now, quotaScope, selectionOptions);
 }
 
-/**
- * Which account is ACTUALLY answering for one conversation key right now (#4546, wp8).
- *
- * First placement reads this, not the binding alone: a parent parked on a transient detour
- * is being served by the detour, so a new child placed "where the parent lives" would miss
- * the warm account by one hop. A dead binding, an expired hold, and an ineligible serving
- * account all answer null -- the caller then tries a sibling, then falls back to cold
- * placement, which is the correct order because a stale home is worse than no hint.
- *
- * "Right now" includes the MODEL lane. A parent whose home account is not entitled to this
- * model is being served through a model-scoped detour, which is the same "serving, not stale
- * home" case one level further in: reading only the ordinary binding would hand the child an
- * account this request cannot use, and it would then start cold on the very model whose
- * warm account the family already found. The detour scope embeds the model and the quota
- * scope, so the entry consulted here is compatible by construction.
- */
+/** Which account is ACTUALLY answering for one conversation key right now (#4546, wp8). */
 function lineageServingAccountId(
   conversationKey: string,
   config: OcxConfig,
@@ -381,12 +362,6 @@ function lineageServingAccountId(
     : null;
 }
 
-/**
- * First placement only: where a child with NO binding of its own should start. Parent's
- * current serving account first, then a compatible sibling's -- "compatible" meaning the
- * same quota-scope slot, since a Reserve sibling says nothing about the shared lane. The
- * child still binds under its own key; this is a hint for turn one, not a root-wide pin.
- */
 function pickLineageServingAccount(
   config: OcxConfig,
   lineage: CodexThreadLineage,
@@ -417,12 +392,6 @@ function pickLineageServingAccount(
   return null;
 }
 
-/**
- * Reconcile the effective active account after an administrative exclusion such as pause.
- * The operator's persisted selection is cleared when it names the excluded account; quota
- * keeps its historical persisted promotion, while rotating strategies retain the replacement
- * only in the process-local cursor.
- */
 export function reconcileCodexActiveAfterExclusion(
   config: OcxConfig,
   excludedAccountId: string,
@@ -566,7 +535,6 @@ function previewReusableAffinityAccount(
   return entry.accountId;
 }
 
-/** Reset ordering may move a binding only under the existing cache-affinity release policy. */
 function resetFirstAffinityReplacement(
   entry: ThreadAffinityEntry,
   config: OcxConfig,
@@ -584,35 +552,12 @@ function resetFirstAffinityReplacement(
   if (strategy === "preserve-long-quota") {
     return pickPreserveLongQuotaCodexAccount(config, candidates, now, selectionOptions, usage);
   }
-  // Reset-first has no strictly-cooler comparison. Headroom alone admits unmeasured accounts,
-  // which are fine for new work but not a reason to discard a warm binding.
   const measured = candidates.filter(id => hasCodexQuotaHeadroom(config, id, selectionOptions, now)
     && !isUnknownUsage(codexSelectionUsage(config, id, selectionOptions, now)));
   return pickResetFirstCodexAccount(config, measured, now, selectionOptions);
 }
 
-/**
- * Quota-strategy replacement for a LIVE binding (#4546).
- *
- * "Strictly cooler by any margin" — what {@link pickLowerUsageAccount} answers — is the
- * right rule for an unbound request and the wrong one for a bound thread. Once every
- * account sits in the threshold band the coolest is still over it, so a long-running
- * conversation was handed from account to account on consecutive turns. Codex prompt
- * caches are account-isolated, so each hop restarted from a cold prefix; the reporter
- * measured 7k-token turns becoming 150k-token turns.
- *
- * The destination must clear the same bar {@link resetFirstAffinityReplacement} already
- * applies — genuine headroom via {@link hasCodexQuotaHeadroom} — AND be strictly cooler
- * than the bound account. Headroom alone is not sufficient: that predicate deliberately
- * answers true for unknown usage, which is the right default for an unbound pick but a
- * guess when a warm prefix is at stake. `CODEX_UNKNOWN_USAGE_SCORE` is 101, so an
- * unobserved account can never be strictly cooler than a known over-threshold score and
- * the second bar excludes it without a special case.
- *
- * This narrows a preference, never a refusal: callers release the binding on a 429/402,
- * failover, or exhaustion before this helper is consulted, so a thread cannot be wedged
- * on an account that cannot serve.
- */
+/** Quota-strategy replacement for a LIVE binding. */
 function pickCacheSafeQuotaReplacement(
   config: OcxConfig,
   boundAccountId: string,
@@ -639,11 +584,6 @@ function pickCacheSafeQuotaReplacement(
   return bestUsage < boundUsage ? best : null;
 }
 
-/**
- * Re-evaluate an affined account under the quota strategy. Returns a replacement
- * that has genuine quota headroom and is strictly cooler than the bound account,
- * or null when the current binding should remain (#4546).
- */
 function reevaluateAffinityQuota(
   entry: ThreadAffinityEntry,
   config: OcxConfig,
@@ -692,14 +632,6 @@ function reevaluateAffinityQuota(
   );
 }
 
-/**
- * Side-effect-free preview of the Codex pool account native routing would prefer.
- * Used for subagent fallback quota decisions before final auth.
- *
- * Does not mutate activeCodexAccountId, thread affinity, config on disk, or probe leases.
- * Mirrors {@link resolveCodexAccountForThreadDetailed} account choice, including returning a
- * configured cooled account so callers can evaluate probe/quota availability.
- */
 export function previewCodexAccountForRequest(
   threadId: string | null,
   config: OcxConfig,
@@ -814,7 +746,6 @@ export function previewCodexAccountForRequest(
   return active;
 }
 
-/** Read-only Pool choice for fallback authorization. Undefined means a mutable decision would be required. */
 export function previewCodexHardLockSelection(
   threadId: string | null, config: OcxConfig, now: number, quotaScope: CodexQuotaScope | undefined,
   options: CodexAccountUsabilityOptions, lineage?: CodexThreadLineage,
@@ -983,10 +914,6 @@ export function resolveCodexAccountForThreadDetailed(
       const detour = transientDetourAccount(config, entry, now, quotaScope, selectionOptions);
       entry.transientHoldSince ??= now;
       entry.lastUsedAt = now;
-      // No sibling can take it either -- the usual shape of a provider-wide 503. The binding
-      // survives: "cannot send right now" and "forget which account owns this conversation"
-      // are different answers. So is the third answer this used to give -- "send at the
-      // failing account" -- now a bounded probe or a typed refusal (#4701).
       return resolveTransientHoldDispatch(entry, detour, now);
     }
     // A model-only exclusion does not invalidate the shared task binding. Health,
@@ -1040,18 +967,7 @@ export function resolveCodexAccountForThreadDetailed(
   // arrives) is the reason this request is starting cold, so it outranks having found nothing.
   releaseReason ??= peekPendingReleaseReason(threadId);
 
-  // FIRST PLACEMENT for a child thread (#4546, wp8). A child with no binding of its own used
-  // to bind under the raw parent id -- an entry unrelated to the root's real binding -- or
-  // land cold while its parent was being served warm somewhere. Consult the family's CURRENT
-  // serving account first (detour included), then a compatible sibling's, and only then fall
-  // through to cold placement. The child binds under its OWN key below: this is a warm start,
-  // not a root-wide pin, so a later move of the parent never drags the child with it.
-  //
-  // Guarded on `entry === undefined`, which is strictly narrower than "has no usable binding":
-  // a thread whose binding was just released above still holds its own history and re-decides
-  // through the ordinary path. Only a thread that has never bound takes a family hint. That
-  // also makes `preserveExistingModelScopedAffinity` unreachable here -- it is only ever set
-  // while reusing an existing model-detour entry -- so this binds through the ordinary lane.
+  // FIRST PLACEMENT for a child thread (#4546, wp8).
   if (threadId && entry === undefined && lineage) {
     const lineagePick = pickLineageServingAccount(
       config, lineage, now, quotaScope, selectionOptions, modelId,

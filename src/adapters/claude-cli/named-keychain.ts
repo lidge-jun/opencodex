@@ -1,9 +1,7 @@
 /**
- * The macOS Keychain item Claude Code keeps for one isolated `CLAUDE_CONFIG_DIR`.
- *
- * Its service name is derived from the directory path alone, so it outlives the directory: a new
- * profile at the same path would read the previous account's credential. Profile creation and
- * removal both delete it.
+ * The macOS Keychain item Claude Code keeps for one isolated `CLAUDE_CONFIG_DIR`. Its service name is
+ * derived from the directory path alone, so it outlives the directory: a new profile at the same path
+ * would read the previous account's credential.
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";

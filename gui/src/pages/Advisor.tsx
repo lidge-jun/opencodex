@@ -15,13 +15,6 @@ import {
 } from "./advisor/AdvisorClientMcpPanel";
 import "./advisor/advisor.css";
 
-/**
- * Advisor sidecar configuration (PR1: minimal but real). Reads and writes the RESOLVED
- * runtime state through GET/PUT /api/advisor/settings — the same view the CLI sees.
- * Loading follows the shared data-surface contract; the editor remounts when the first
- * load settles so its draft always starts from real runtime state.
- */
-
 export interface AdvisorSettings {
   enabled: boolean;
   model: string;
@@ -36,12 +29,12 @@ export interface AdvisorSettings {
   mcpClients?: AdvisorMcpClientId[] | null;
 }
 
-export interface AdvisorMcpSyncErrorDto {
+interface AdvisorMcpSyncErrorDto {
   clientId: AdvisorMcpClientId;
   message: string;
 }
 
-export interface AdvisorMcpSyncDto {
+interface AdvisorMcpSyncDto {
   mounted?: AdvisorMcpClientId[];
   unmounted?: AdvisorMcpClientId[];
   errors?: AdvisorMcpSyncErrorDto[];

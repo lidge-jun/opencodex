@@ -1,13 +1,5 @@
-/**
- * Unified multi-account pool contract across Codex, Anthropic OAuth, Generic OAuth,
- * API-key pools, and Mistral Vibe ACP profiles.
- *
- * Each provider keeps its own distinct identity, storage, and provider-specific hooks
- * (SIWC no-rotation, Anthropic digest affinity / reset-grant ledger / anthropic2 ban,
- * Codex direct/hard-lock/credits, inbound ocx_data_* key budgets). This module exposes
- * shared circuit-breaker state derivation, API-key pool strategy/affinity validation,
- * and cross-provider live cooldown evidence for routing health.
- */
+// Unified multi-account pool contract across Codex, Anthropic OAuth, Generic OAuth, API-key pools, and
+// Mistral Vibe ACP profiles.
 import type { CacheAffinityMode, OcxConfig, OcxProviderConfig } from "../../types";
 import {
   getEffectiveActiveCodexAccountId,
@@ -17,7 +9,8 @@ import { runPassiveReadSync } from "../../lib/passive-read";
 import { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
 import { resolveAnthropicModelRouteForInstance } from "../../oauth/anthropic-model-routes";
 import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy";
-import { anthropicRoutingFor, isAnthropicPoolCredentialUsable } from "../../oauth/anthropic-routing";
+import { anthropicRoutingFor } from "../../oauth/anthropic-routing";
+import { isAnthropicPoolCredentialUsable } from "../../oauth/anthropic-routing-health";
 import { isGenericFailoverProvider } from "../../oauth/generic-account-failover";
 import { genericAccountEffectiveCooldownSnapshot } from "../../oauth/generic-account-health-store";
 import { isPoolKernelActive } from "../../oauth/pool-kernel";
@@ -34,13 +27,12 @@ import {
 } from "../quota-unified/muse-observation";
 import { getVibeProfileCooldownUntil, listEligibleVibePoolProfiles } from "../../adapters/vibe-acp/pool";
 
-export { isPoolKernelActive, codexAccountCircuitState, deriveAccountCircuitState };
+export { isPoolKernelActive, deriveAccountCircuitState };
 export type { PoolCircuitState };
 
-export const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
-export type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
+const API_KEY_POOL_STRATEGIES = ["round-robin", "fill-first", "quota"] as const;
+type ApiKeyPoolStrategy = typeof API_KEY_POOL_STRATEGIES[number];
 
-export const API_KEY_CACHE_AFFINITY_MODES = ["auto", "session", "turn", "off"] as const;
 export type ApiKeyCacheAffinityMode = CacheAffinityMode;
 
 export type UnifiedPoolKind = "codex" | "anthropic" | "generic" | "api-key" | "vibe-acp";
@@ -53,12 +45,8 @@ export function parseApiKeyCacheAffinity(value: unknown): ApiKeyCacheAffinityMod
   return value === "auto" || value === "session" || value === "turn" || value === "off" ? value : null;
 }
 
-/**
- * Single-account ACP, subscription-CLI, and keyless free adapters that carry `authKind: "key"`
- * + `keyOptional: true` in the registry only so they are not classified as local servers.
- * They own their own external sign-in (or no key at all) and must never be treated as
- * multi-API-key pools or live key-pool cooldown targets.
- */
+// Single-account ACP, subscription-CLI, and keyless free adapters that carry `authKind: "key"` +
+// `keyOptional: true` in the registry only so they are not classified as local servers.
 const NON_KEY_POOL_ADAPTERS = new Set([
   "agy-acp",
   "codex-app-server",
@@ -116,13 +104,7 @@ export function isApiKeyPoolProvider(name: string, provider: OcxProviderConfig |
   return true;
 }
 
-/**
- * Roll up per-account circuit states into one provider-level circuit state.
- *
- * - All accounts open -> `open`
- * - Mix of open/half-open and closed, or any half-open -> `half-open`
- * - Empty or all closed -> `closed`
- */
+/** Roll up per-account circuit states into one provider-level circuit state. */
 export function aggregateProviderCircuitState(states: readonly PoolCircuitState[]): PoolCircuitState {
   if (states.length === 0) return "closed";
   let openCount = 0;
@@ -179,10 +161,7 @@ function genericPoolCooldowns(
   return cooldowns;
 }
 
-/**
- * Read live per-account and provider-aggregate circuit states across every pool kind.
- * Uses passive store reads so management GETs never rewrite credentials or permissions.
- */
+/** Read live per-account and provider-aggregate circuit states across every pool kind. */
 export function collectProviderCircuitStates(
   config: OcxConfig,
   provider: string,
@@ -255,18 +234,7 @@ export function collectProviderCircuitStates(
   };
 }
 
-/**
- * Live cooldown evidence for non-Codex providers consumed by `src/routing/health.ts`.
- *
- * Mirrors Codex pool semantics conservatively:
- * - A provider target is hard-cooled (`cooldownUntilMs`) only when every usable
- *   (non-paused, non-reauth / enabled) account or API key currently has an active
- *   account-wide cooldown.
- * - For Anthropic or Generic OAuth, when every usable account carries an active
- *   hold and a family exclusion or transient rate pause is needed for coverage,
- *   the target degrades to `softAvoidUntilMs` so policy scoring penalizes it without
- *   blocking healthy sibling families.
- */
+/** Live cooldown evidence for non-Codex providers consumed by `src/routing/health.ts`. */
 export function nonCodexLivePoolHealthEvidence(
   config: Partial<OcxConfig> | undefined,
   provider: string,
@@ -290,7 +258,6 @@ export function nonCodexLivePoolHealthEvidence(
       let soft = false;
       for (const account of set.accounts) {
         if (account.paused || account.needsReauth) continue;
-        // With fallback, any eligible account defeats an all-held result.
         if (decision && !decision.fallback && !decision.accounts.includes(account.id)) continue;
         if (!isAnthropicPoolCredentialUsable(provider, account.credential, now, () => account.id === set.activeAccountId)) continue;
         const cooldown = routing.getAnthropicAccountHealthSnapshot(account.id, now)?.cooldownUntil;

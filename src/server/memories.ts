@@ -117,7 +117,6 @@ async function relay(
     }
     dispatchAdmission = current;
   }
-  // The key can retain its identity while its policy changes during account selection.
   const dispatchDenied = admissionScopeDenial(config, dispatchAdmission, undefined, {
     providerName: candidate.providerName, modelId: undefined,
   });

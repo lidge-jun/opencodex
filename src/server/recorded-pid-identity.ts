@@ -55,7 +55,6 @@ const WIN32_START = /^win32:([1-9]\d{0,18})$/;
 /** .NET ticks (100 ns since 0001-01-01) at the Unix epoch. */
 const DOTNET_UNIX_EPOCH_TICKS = 621_355_968_000_000_000n;
 const execFileAsync = promisify(execFile);
-/** Get-CimInstance has been measured at 3.6-5.3 s on a busy machine (src/config/process-state.ts). */
 const WINDOWS_CIM_TIMEOUT_MS = 8_000;
 /** Native and CIM reads both truncate to the millisecond; allow one for rounding at the boundary. */
 const WINDOWS_CREATION_TOLERANCE_MS = 1;

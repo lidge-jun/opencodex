@@ -95,6 +95,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Restore native Codex config without stopping the proxy; `restore back` re-points codex at the running proxy.",
     details: [
       "--remove-codex-provider-table  Also remove [model_providers.opencodex] when a paginated home made restore keep it. Conversations tagged opencodex stop opening.",
+      "--set-aside-interrupted  Back up and clear the evidence of an interrupted Codex change that OpenCodex cannot finish. config.toml stays as it is.",
     ],
   },
   {
@@ -104,6 +105,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Restore native Codex config without stopping the proxy; `eject back` re-points codex at the running proxy.",
     details: [
       "--remove-codex-provider-table  Also remove [model_providers.opencodex] when a paginated home made restore keep it. Conversations tagged opencodex stop opening.",
+      "--set-aside-interrupted  Back up and clear the evidence of an interrupted Codex change that OpenCodex cannot finish. config.toml stays as it is.",
     ],
   },
   {

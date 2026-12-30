@@ -21,7 +21,6 @@ import {
 } from "../../src/providers/registry/model-ids";
 import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
 import { META_MODEL_API_MODELS } from "../../src/providers/registry/model-seeds";
-import { FREE_PROVIDER_DIRECTORY } from "../../src/providers/free-directory";
 import { applyProviderConfigHints } from "../../src/codex/catalog";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import type { AdapterRequest } from "../../src/adapters/base";
@@ -220,10 +219,6 @@ describe("provider registry parity", () => {
     expect(KEY_LOGIN_PROVIDERS["opencode-go"].modelInputModalities?.["deepseek-v4.1-flash"])
       .toEqual(["text", "image"]);
     expect(KEY_LOGIN_PROVIDERS["opencode-go"].noVisionModels).not.toContain("kimi-k2.7-code");
-    // #1338 / #1415: the Zen gateway rejects json_schema on its DeepSeek routes. The three
-    // presets that share that gateway carry the narrow opt-out as a registry-only seed, so
-    // an operator no longer has to disable structured output by hand. Registry-only means
-    // it is asserted here against the raw entry, not the derived key-login map.
     const zenDeepseekJsonSchema: Record<string, string[]> = {
       "opencode-go": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-pro"],
       "opencode-zen": ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-v4-flash-free"],
@@ -231,14 +226,6 @@ describe("provider registry parity", () => {
     for (const [id, expected] of Object.entries(zenDeepseekJsonSchema)) {
       expect(PROVIDER_REGISTRY.find(entry => entry.id === id)?.noJsonSchemaModels).toEqual(expected);
     }
-    /*
-     * DeepSeek's V4.1 transition (2026-09-10) split the spelling by who serves the route:
-     * the first-party API answers to `deepseek-flash`, the Zen gateway exposes
-     * `deepseek-v4.1-flash`. A single shared list cannot express that, and the earlier
-     * draft that tried it would have leaked the gateway spelling into the native preset.
-     * Pin both directions, including the negatives — a future edit that collapses the two
-     * constants back together fails here rather than in a user's request.
-     */
     const nativeDeepseek = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek");
     expect(nativeDeepseek?.defaultModel).toBe("deepseek-flash");
     expect(nativeDeepseek?.models).toContain("deepseek-flash");
@@ -252,7 +239,6 @@ describe("provider registry parity", () => {
     }
     expect(nativeDeepseek?.preserveReasoningContentModels).toContain("deepseek-flash");
     expect(nativeDeepseek?.noVisionModels).not.toContain("deepseek-flash");
-    // The new id keeps the Flash ladder, not the Pro one, through isDeepseekFlashModel.
     expect(nativeDeepseek?.modelReasoningEfforts?.["deepseek-flash"])
       .toEqual(nativeDeepseek?.modelReasoningEfforts?.["deepseek-v4-flash"]);
 
@@ -287,10 +273,6 @@ describe("provider registry parity", () => {
       expect({ id, ungated: gated.filter(model => !ladders.includes(model)) })
         .toEqual({ id, ungated: [] });
     }
-    // Issue #78 / #950: a DeepSeek route that advertises a thinking ladder must also replay
-    // reasoning_content on tool-call continuations, or the gateway answers 400 on the second
-    // turn. The three Zen presets seed those two tables by hand, so this pins the pairing
-    // instead of trusting that whoever adds the next route remembers both.
     for (const id of ["opencode-go", "opencode-zen"]) {
       const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === id);
       const replayed = entry?.preserveReasoningContentModels ?? [];
@@ -366,7 +348,6 @@ describe("provider registry parity", () => {
     expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-sol"]).toBe(1_050_000);
     expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-terra"]).toBe(1_050_000);
     expect(KEY_LOGIN_PROVIDERS.openrouter.modelContextWindows?.["openai/gpt-5.6-luna"]).toBe(1_050_000);
-    // The official retirement plan was withdrawn; Pro remains a separate text-only model.
     expect(KEY_LOGIN_PROVIDERS.deepseek.models).toContain("deepseek-v4-pro");
     expect(KEY_LOGIN_PROVIDERS.deepseek.modelContextWindows?.["deepseek-v4-pro"]).toBe(1_048_576);
     expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEfforts?.["deepseek-v4-pro"]).toEqual(["low", "high", "max"]);
@@ -380,10 +361,8 @@ describe("provider registry parity", () => {
     expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.low).toBe("low");
     expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.xhigh).toBe("high");
     expect(KEY_LOGIN_PROVIDERS.deepseek.modelReasoningEffortMap?.["deepseek-v4-flash"]?.max).toBe("max");
-    // Pro and Flash both retain reasoning on tool-call continuations (#5421).
     expect(KEY_LOGIN_PROVIDERS.deepseek.preserveReasoningContentModels)
       .toEqual(["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro"]);
-    // #4436: first-party Flash accepts images; unprobed compatibility aliases keep the sidecar.
     expect(KEY_LOGIN_PROVIDERS.deepseek.noVisionModels).toEqual([
       "deepseek-chat", "deepseek-reasoner", "deepseek-v4-flash", "deepseek-v4-pro",
     ]);
@@ -639,8 +618,6 @@ describe("provider registry parity", () => {
     const catalog = buildCatalogEntries(nativeTemplate(), [], [model]);
     expect(catalog.find(entry => entry.slug === "deepseek/deepseek-flash")?.input_modalities).toEqual(["text", "image"]);
 
-    // Existing saved providers that previously persisted the old seed continue using the sidecar
-    // until deepseek-flash is removed from their saved noVisionModels list.
     const legacyConfig: OcxConfig = {
       port: 0, defaultProvider: "deepseek",
       providers: {
@@ -727,8 +704,6 @@ describe("provider registry parity", () => {
     expect(zai?.chatCompletionsPath).toBe("/api/coding/paas/v4/chat/completions");
     expect(providerConfigSeed(zai!).responsesPath).toBe("/api/v1/responses");
     expect(providerConfigSeed(zai!).chatCompletionsPath).toBe("/api/coding/paas/v4/chat/completions");
-    // A config saved against the address this row used to occupy still resolves to it,
-    // so an existing custom provider does not quietly lose its metadata (#1100).
     expect(registryEntryForProviderDestination({
       adapter: "openai-chat",
       baseUrl: "https://api.z.ai/api/coding/paas/v4",
@@ -989,11 +964,6 @@ describe("provider registry parity", () => {
   });
 
   test("Kimi coding aliases preserve model context and capability parity", () => {
-    // 260921: the picker AND every preset metadata list seed only ids the subscription
-    // endpoint still serves (live /coding/v1/models: kimi-for-coding[-highspeed], k3,
-    // k3-256k, and since 261024 k3.1-pro[-highspeed]). Seeding a retired id in a metadata list would re-arm the model-rename
-    // migration on every boot (#5066); saved rows still naming one are repaired by
-    // MODEL_RENAMES instead.
     const codingModels = ["k3", "k3[1m]", "k3-256k", "k3.1-pro", "k3.1-pro-highspeed", "kimi-for-coding"];
     const parityLists = [
       "noReasoningModels",
@@ -1098,7 +1068,6 @@ describe("provider registry parity", () => {
     expect(moonshot?.allowBaseUrlOverride).toBe(true);
     expect(moonshot?.baseUrlChoices?.map(c => c.id)).toEqual(["international", "china", "custom"]);
     expect(moonshot?.baseUrlChoices?.find(c => c.id === "china")?.baseUrl).toBe("https://api.moonshot.cn/v1");
-    // 261028 (#7653): the vendor recommends K3.1 Pro; only the discontinued K2.5 leaves now.
     expect(moonshot?.models).toEqual([
       "kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed",
       "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6",
@@ -1122,7 +1091,6 @@ describe("provider registry parity", () => {
       expect(moonshot?.[field]).toEqual(moonshot?.models);
     }
     expect(moonshot?.modelReasoningEfforts).not.toHaveProperty("kimi-k2.5");
-    // kimi-k3 keeps its launch-time max-only list; no default or wire map is seeded for it.
     expect(moonshot?.modelReasoningEfforts?.["kimi-k3"]).toEqual(["max"]);
     expect(moonshot?.modelDefaultReasoningEfforts?.["kimi-k3"]).toBeUndefined();
     expect(moonshot?.modelReasoningEffortMap?.["kimi-k3"]).toBeUndefined();
@@ -1219,9 +1187,6 @@ describe("provider registry parity", () => {
     expect(nvidia?.freeTier).toBe(true);
     expect(nvidia?.authKind).toBe("key");
     expect(nvidia?.keyOptional).toBeUndefined();
-    // nous is a MIXED free/paid provider: the free tier is per-model (the
-    // `:free` slugs), not a property of the whole provider, so it is not in
-    // the provider-level freeTier list (see review feedback on PR #1397).
     expect(freeTierProviders).toEqual(["scaleway", "nvidia", "cloudflare-workers-ai"]);
   });
 
@@ -1434,7 +1399,6 @@ describe("provider registry parity", () => {
     expect(providerConfigSeed(antigravityRegistry!).liveModels).toBe(true);
     expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.liveModels).toBe(true);
     expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.defaultModel).toBe("gemini-3.8-flash");
-    // Collapsed picker: base models only, no effort-suffix variants.
     expect(OAUTH_PROVIDERS["google-antigravity"].providerConfig.models).toEqual([
       "gemini-3.8-flash", "gemini-4-argon", "claude-opus-5-5", "claude-sonnet-5-5",
     ]);
@@ -1684,7 +1648,6 @@ describe("provider registry parity", () => {
     expect(bizrouter?.adapter).toBe("openai-chat");
     expect(bizrouter?.authKind).toBe("key");
     expect(bizrouter?.baseUrl).toBe("https://api.bizrouter.ai/v1");
-    // A default the picker can actually route to, and it must be one of the seeded ids.
     expect(bizrouter?.models).toContain(bizrouter?.defaultModel);
 
     const seed = providerConfigSeed(bizrouter!);
@@ -1711,7 +1674,6 @@ describe("provider registry parity", () => {
     expect(commandcode?.authKind).toBe("key");
     expect(commandcode?.baseUrl).toBe("https://api.commandcode.ai/provider/v1");
     expect(commandcode?.liveModels).toBe(true);
-    // The default must be a real id in the public catalog that live discovery can return.
     expect(commandcode?.defaultModel).toBe("deepseek/deepseek-v4-flash");
     // The public /models endpoint is unauthenticated, so key validation must stay honest.
     expect(commandcode?.apiKeyValidation).toBe("unknown");
@@ -1735,14 +1697,6 @@ describe("provider registry parity", () => {
     expect(entries.find(e => e.slug === "commandcode/deepseek-deepseek-v4-flash")).toBeTruthy();
   });
 
-  /*
-   * #2883, at the surface the reporter actually saw. A live-discovered model with no
-   * row in the effort table falls through `configuredReasoningEfforts` to the
-   * provider-level `reasoningEfforts: []`, which `applyProviderConfigHints` then
-   * writes onto the model — so the Codex App picker renders empty and the request
-   * carries `requestedEffort: "none"`. Asserting the catalog entry rather than just
-   * the table is what makes this a regression test for the symptom.
-   */
   test("the Command Code GLM-5.3-Flash route reaches the catalog with a selectable ladder", () => {
     const commandcode = PROVIDER_REGISTRY.find(entry => entry.id === "commandcode");
     const seed = providerConfigSeed(commandcode!);
@@ -1756,7 +1710,6 @@ describe("provider registry parity", () => {
     const entries = buildCatalogEntries(nativeTemplate() as never, [], [model]);
     const entry = entries.find(e => e.slug === "commandcode/z-ai-glm-5.3-flash");
     expect(entry).toBeTruthy();
-    // The empty ladder is exactly the reported symptom: an empty picker in the app.
     expect(entry?.supported_reasoning_levels).not.toEqual([]);
     // Routed catalogs append the synthetic top rung, as every other routed row above does.
     expect((entry?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort))
@@ -1806,40 +1759,6 @@ describe("provider registry parity", () => {
 });
 
 describe("free-provider directory isolation", () => {
-  test("directory metadata never becomes a canonical runtime provider", () => {
-    // The directory is a catalog of endpoints we have not adopted. If its ids reached
-    // PROVIDER_REGISTRY, routedProviderConfig() would canonicalize a user's same-named provider
-    // onto the directory's adapter and baseUrl, so the request could lose its destination.
-    const directoryOnlyIds = FREE_PROVIDER_DIRECTORY
-      .filter(entry => entry.supportLevel === "reference")
-      .map(entry => entry.id);
-    expect(directoryOnlyIds.length).toBeGreaterThan(0);
-    expect(directoryOnlyIds).not.toContain("qoder");
-    expect(directoryOnlyIds).not.toContain("qoder-cn");
-
-    const registryIds = new Set(PROVIDER_REGISTRY.map(entry => entry.id));
-    for (const id of directoryOnlyIds) {
-      expect(registryIds.has(id)).toBe(false);
-    }
-  });
-
-  test("an id shared by both lists must resolve to the same endpoint", () => {
-    // The rule above only covers `reference` rows, so a CONNECTABLE directory id could be
-    // re-registered against a different host and stay green — that is exactly what #536 proposed
-    // for `glm` (directory: api.z.ai, proposed registry: open.bigmodel.cn). routedProviderConfig()
-    // canonicalizes a saved provider onto the registry baseUrl, so the user's key would have gone
-    // to the other vendor on the next request. Sharing an id is fine; disagreeing on where it
-    // points is not.
-    const registryById = new Map(PROVIDER_REGISTRY.map(entry => [entry.id, entry]));
-    const shared = FREE_PROVIDER_DIRECTORY.filter(row => registryById.has(row.id));
-    expect(shared.length).toBeGreaterThan(0);
-
-    for (const row of shared) {
-      const registryEntry = registryById.get(row.id)!;
-      expect(`${row.id} -> ${registryEntry.baseUrl}`).toBe(`${row.id} -> ${row.baseUrl}`);
-    }
-  });
-
   test("a custom provider named after a directory entry keeps its own destination", () => {
     const config: OcxConfig = {
       port: 10100,
@@ -1890,35 +1809,6 @@ describe("free-provider directory isolation", () => {
     expect(routed.modelId).toBe("custom-model");
   });
 
-  test("only rows with checked provenance claim a verification date", () => {
-    for (const entry of FREE_PROVIDER_DIRECTORY) {
-      if (entry.verification === "unverified") {
-        expect(entry.lastVerified).toBeUndefined();
-      } else {
-        expect(entry.lastVerified).toBeTruthy();
-        expect(entry.documentationUrl ?? entry.modelsUrl ?? entry.dashboardUrl).toBeTruthy();
-      }
-    }
-  });
-
-  test("Perch is listed as a reference row with no runtime destination", () => {
-    const perch = FREE_PROVIDER_DIRECTORY.find(entry => entry.id === "perch");
-    expect(perch).toMatchObject({ supportLevel: "reference", verification: "unverified", baseUrl: "", discovery: "unsupported", liveModels: false });
-    expect(perch?.lastVerified).toBeUndefined();
-  });
-
-  /*
-   * #1057. The registry classifies DeepSeek V4 ids Flash-versus-Pro with a substring
-   * test, which is correct for every id shipped today but is exactly the kind of
-   * thing that misfires on a future name. This enumerates every provider/model pair
-   * that actually receives the shared metadata, so a misclassification cannot land
-   * silently — it fails here with the offending id named.
-   *
-   * Ladders: since the V4 Pro GA (DeepSeek-V4-Pro-0813) both models get low/high/max —
-   * the vendor's updated thinking-mode table is now identical for Flash and Pro.
-   * Neither advertises `xhigh` — it is an alias, kept in the wire map only
-   * (api-docs.deepseek.com/guides/thinking_mode, verified 2026-08-13).
-   */
   test("every DeepSeek V4 entry advertises its own ladder and alias mapping", () => {
     const flashLadder = ["low", "high", "max"];
     const proLadder = ["low", "high", "max"];

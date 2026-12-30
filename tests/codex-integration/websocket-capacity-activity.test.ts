@@ -438,7 +438,6 @@ describe("Responses WebSocket capacity reclamation", () => {
     expect(victim.activity.closing).toBe(mode === "delayed");
     expect(codexWebSocketAdmissionMetrics().active).toBe(MAX_TRACKED_CODEX_WEBSOCKETS);
     handler.message(victim.ws, JSON.stringify({ type: "response.create", generate: false }));
-    // A closer that throws while still OPEN must not silently disable the old client.
     expect(victim.sent).toHaveLength(mode === "delayed" ? 0 : 2);
     expect(victim.ws.data.turnId).toBe(mode === "delayed" ? undefined : 1);
     expect(reserve()).toBeNull();

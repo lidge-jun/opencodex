@@ -1,15 +1,8 @@
 /**
- * Platform adapters for the installed-artifact gate (D9, part two).
+ * Platform adapters for the installed-artifact gate.
  *
- * Adapters turn platform actions into command specs the gate engine runs and records;
- * they never hardcode machine detail. Artifact paths, homes and ports arrive as
- * arguments. GUI automation the OS cannot reach (the in-page consent dialog, tray
- * clicks on some desktops) is supplied by the operator as pre-installed hook files,
- * never as dispatch-provided command text — a persistent self-hosted runner must not
- * become an arbitrary-execution surface.
- *
- * The external commands each adapter needs are declared in dependencies() so a runner
- * can be audited for readiness before an artifact is ever installed on it.
+ * Adapters emit bounded command specs and declare their external dependencies for preflight checks.
+ * Unreachable GUI actions are supplied via pre-installed hook files rather than dispatch command text.
  */
 
 export type GatePlatform = "macos" | "windows" | "linux";
@@ -143,8 +136,7 @@ export function macosAdapter(runtime: AdapterRuntime): PlatformAdapter {
       } finally {
         await run({ file: "hdiutil", args: ["detach", mount] });
       }
-      // The executable name is the bundle's own declaration, not a guess: a rename in
-      // packaging lands here without a driver change (#5351 removed this hardcode once).
+      // Read CFBundleExecutable from Info.plist instead of hardcoding the binary name.
       const plist = await run({
         file: "/usr/libexec/PlistBuddy",
         args: ["-c", "Print :CFBundleExecutable", `${apps}/OpenCodex.app/Contents/Info.plist`],
@@ -165,8 +157,7 @@ export function macosAdapter(runtime: AdapterRuntime): PlatformAdapter {
       'tell application "OpenCodex" to activate',
       'tell application "System Events" to keystroke "q" using command down',
     ),
-    // Menu bar items belong to their owning process; clicking by global index can hit an
-    // unrelated tray, so every tray action is scoped to the OpenCodex process.
+    // Scope tray actions to the OpenCodex process rather than a global menu bar index.
     trayClick: () => appleScript(
       'tell application "System Events" to tell process "OpenCodex" to click menu bar item 1 of menu bar 2',
     ),
@@ -387,11 +378,7 @@ export function linuxAdapter(runtime: AdapterRuntime): PlatformAdapter {
     // Scoped to the pids the elevation monitor sighted — never a blanket pkill.
     cancelElevation: pids =>
       pids.length > 0 ? { file: "kill", args: pids.map(String) } : null,
-    // pkexec is the first elevation surface; the updater plugin then falls back to a
-    // zenity or kdialog password dialog, and a cancel must produce NEITHER.
-    // The updater's full elevation chain is pkexec -> zenity/kdialog -> terminal sudo.
-    // The gate never invokes sudo during the monitored update windows, so any sighting
-    // there is attributable to the updater.
+    // Watch the updater's full elevation fallback chain (pkexec -> zenity/kdialog -> sudo).
     elevationProbe: () => ({ file: "pgrep", args: ["-x", "pkexec|zenity|kdialog|sudo"] }),
     appProcessProbe: scope => ({ file: "pgrep", args: ["-f", scope] }),
     appNameProbe: () => ({ file: "pgrep", args: ["-f", "opencodex-desktop"] }),

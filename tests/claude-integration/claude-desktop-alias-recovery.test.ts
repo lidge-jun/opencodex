@@ -166,11 +166,9 @@ test("#9369: Messages ingress recovers missing configured profile alias and refu
 
   const server = startServer(0);
   try {
-    // Simulate a partial in-memory registry that has B but lost A.
     buildDesktop3pRegistry([], [{ provider: "provider-b", id: "model-b" }], PROFILE);
     expect(resolveDesktop3pAlias(ALIAS_A)).toBeNull();
 
-    // 1) count_tokens recovers missing configured aliasA.
     const countRes = await fetch(new URL("/v1/messages/count_tokens", server.url), {
       method: "POST",
       headers: DESKTOP_HEADERS,
@@ -179,7 +177,6 @@ test("#9369: Messages ingress recovers missing configured profile alias and refu
     expect(countRes.status).toBe(200);
     expect(resolveDesktop3pAlias(ALIAS_A)).toBe("provider-a/model-a");
 
-    // 2) Simulate partial registry again and test /v1/messages recovery routes strictly to provider-a.
     buildDesktop3pRegistry([], [{ provider: "provider-b", id: "model-b" }], PROFILE);
     expect(resolveDesktop3pAlias(ALIAS_A)).toBeNull();
     const msgRes = await fetch(new URL("/v1/messages", server.url), {
@@ -192,7 +189,6 @@ test("#9369: Messages ingress recovers missing configured profile alias and refu
     expect(upstreamA.captured.map(c => c.model)).toEqual(["model-a"]);
     expect(upstreamB.captured).toEqual([]);
 
-    // 3) Unknown wire alias not in desktopProfile stays HTTP 400 and never routes to any provider.
     const unknownRes = await fetch(new URL("/v1/messages", server.url), {
       method: "POST",
       headers: DESKTOP_HEADERS,

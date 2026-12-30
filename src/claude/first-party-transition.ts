@@ -16,14 +16,7 @@ export interface ClaudeFirstPartyTransition {
   retainedAmbiguous: boolean;
 }
 
-/**
- * The persisted-config transition of `PUT /api/claude-code { cliFirstParty }`.
- *
- * One function so the switch and its preview cannot disagree about what the switch does: the
- * route runs it inside the locked persisted mutation, and the first-party preview runs it on
- * the same persisted snapshot before reconciling nothing. It reads Desktop evidence through
- * `observeClaudeDesktopMode` and never writes.
- */
+/** The persisted-config transition of `PUT /api/claude-code { cliFirstParty }`. */
 export function claudeFirstPartyTransition(
   persisted: OcxConfig,
   requested: boolean,

@@ -742,7 +742,6 @@ describe("Cursor code mode tool guidance", () => {
     expect(cursorRequestUsesCodeMode([codeModeExec()])).toBe(true);
     expect(isCursorCodeModeExecTool(codeModeExec())).toBe(true);
 
-    // A non-freeform `exec` is not code mode.
     expect(cursorRequestUsesCodeMode([{ name: "exec", description: "Run", parameters: {} }])).toBe(false);
     // A bare shell bridge alongside it means the flat-catalog guidance still applies.
     expect(cursorRequestUsesCodeMode([codeModeExec(), { name: "exec_command", description: "Run", parameters: {} }])).toBe(false);
@@ -768,7 +767,6 @@ describe("Cursor code mode tool guidance", () => {
     expect(note).toContain("absence from the top-level catalog");
     expect(note).toContain("`*** Begin Patch`");
     expect(note).toContain("`*** End Patch`");
-    // The injected text must never display the decorated form as a copyable literal.
     expect(note).toContain("no further asterisks");
     expect(note).not.toContain("*** Begin Patch ***");
     expect(note).toContain("OpenCodex does not rewrite JavaScript inside exec");
@@ -918,6 +916,5 @@ test("tool-definitions preserves leaf identities and naming stays the dependency
   expect(cursorToolWireName).toBe(leafWireName);
   expect(cursorToolInputSchema).toBe(leafInputSchema);
   expect(buildCursorToolGuidanceSystemNote).toBe(leafGuidance);
-  // Quote-agnostic: the naming leaf is the DAG root and must not import any sibling tool-* leaf.
   expect(readFileSync(repoPath("src/adapters/cursor/tool-naming.ts"), "utf8")).not.toMatch(/from\s+["']\.\/tool-/);
 });

@@ -230,7 +230,6 @@ test("disabled native requests still use the same direct routing decision", () =
 });
 
 test("a retained template must pass exactly the existing supported native validation", () => {
-  // Retained root validation must not soften malformed source-row failure behavior.
   expect(() => findSupportedNativeTemplate({ models: [null] as unknown as RawEntry[] })).toThrow();
   expect(findSupportedNativeTemplate({ models: [], [SOURCE_FIELD]: native() })).toEqual(native());
   for (const bad of [null, [], 5, { slug: "gpt-5.5" },
@@ -298,7 +297,6 @@ for (const model of ["gpt-6-astra", "gpt-6-luna"]) {
     for (const passCount of [1, 2]) {
       describe(`upgraded ${model} after ${passCount} ${method} passes`, () => {
         let off: Awaited<ReturnType<typeof upgradedOutputs>>;
-        // Keep each independent server lifecycle within the unchanged default test budget.
         beforeEach(async () => {
           off = await upgradedOutputs(false, model, method, passCount);
           expect(createHash("sha256").update(JSON.stringify(off)).digest("hex")).toMatchSnapshot();

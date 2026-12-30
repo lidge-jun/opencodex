@@ -176,7 +176,6 @@ describe("sidecar abort propagation", () => {
     expect(signal.aborted).toBe(false);
     turn.abort("replacement turn");
     expect(signal.aborted).toBe(true);
-    // The eager first iteration's fetch rejects on abort → explicit client-close status.
     expect((await response).status).toBe(499);
   });
 

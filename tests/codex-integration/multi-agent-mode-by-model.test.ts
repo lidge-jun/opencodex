@@ -67,7 +67,6 @@ describe("multiAgentModeByModel catalog pins (#8953)", () => {
     const pinned: RawEntry[] = [{ slug: "gpt-5.6-luna", multi_agent_version: "v1" }, { slug: "xai/grok-4.7" }];
     const modelModes = modes({ "gpt-5.6-luna": "v2", "xai/grok-4.7": "v2" });
     applyMultiAgentMode(pinned, "default", false, { modelModes });
-    // A second sync with the entry still present must not lose the original.
     applyMultiAgentMode(pinned, "default", false, { modelModes });
     expect(pins(pinned)).toEqual({ "gpt-5.6-luna": "v2", "xai/grok-4.7": "v2" });
     applyMultiAgentMode(pinned, "default", false, {});
@@ -168,7 +167,6 @@ describe("/api/v2 multiAgentModeByModel", () => {
   const liveConfig = (extra: Partial<OcxConfig> = {}) =>
     ({ providers: {}, hostname: "127.0.0.1", port: 10100, defaultProvider: "openai", ...extra }) as OcxConfig;
 
-  /** A Codex home whose global override starts in the given state, and a toggle that flips it. */
   function codexHome(enabled: boolean) {
     home = createTempHome("ocx-mode-by-model-");
     mkdirSync(home.codexHome, { recursive: true });
