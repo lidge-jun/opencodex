@@ -934,9 +934,11 @@ En Windows, un comando desnudo capturado como `CODEX_CLI_PATH=codex`, una ruta r
 ocx system codex-cli-update plan --channel latest --json
 ```
 
+En **Codex → Codex CLI** en Windows x64, busca actualizaciones. La aplicación de escritorio puede actualizar la instalación npm estándar del usuario si esta copia de OpenCodex creó los tres lanzadores de inicio automático y los originales de npm siguen intactos. Usa la ubicación predeterminada de Node.js. Cierra las sesiones activas de Codex antes de confirmar. Se conservan los lanzadores y se verifica la versión instalada. La CLI incluida en la aplicación Codex se actualiza por separado.
+
 Ejecuta el comando mediante el lanzador Node publicado con el `CODEX_CLI_PATH` deseado en el entorno
 del shell. El plan requiere una instalación npm-global certificada y una versión vinculada del
-manifiesto del paquete. Windows solo admite un `codex.cmd` npm estándar indicado mediante una ruta
+manifiesto del paquete. En Windows, este comando solo admite un `codex.cmd` npm estándar con ruta
 absoluta explícita, con las herramientas Node/npm vinculadas mediante handles mantenidos abiertos:
 se usa el par del prefijo cuando existe y, en caso contrario, el par del PATH capturado ligado a la
 arquitectura del lanzador. La selección solo por PATH, los envoltorios de arranque automático de
@@ -990,7 +992,7 @@ conoce su estado, rechaza la actualización.
 
 Windows admite prefijos compartidos con ACL verificadas y sin rutas con puntos de reanálisis.
 La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 512 MiB en total
-y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
+y 384 MiB por archivo (416 MiB solo para el ejecutable de Codex para Windows x64). Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
 se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo

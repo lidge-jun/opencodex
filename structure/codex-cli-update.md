@@ -70,7 +70,7 @@ an existing Codex session. Windows enumeration/installation limits remain unchan
 
 ## Windows read-only plan predicate
 
-`src/codex/cli-windows-plan-provenance.ts` admits only a proof-captured, drive-absolute
+For the terminal, `src/codex/cli-windows-plan-provenance.ts` requires a proof-captured, drive-absolute
 `CODEX_CLI_PATH` naming the exact standard npm `codex.cmd` grammar. The global npm
 package prefix comes from the shim directory and its `node_modules` tree. A prefix-local
 `node.exe` and npm bind as the shim's own interpreter toolchain. When the local probe
@@ -97,8 +97,10 @@ plan path sets it, so the plan-bound `installContentDigest` is preserved; a bare
 same files open and identity-checked, reading only bounded manifests, shim bytes and the Node PE header;
 entrypoint, npm CLI, native and full Node digest streams stay unread, with a null `installContentDigest`.
 
-PATH-only candidate selection, autostart wrappers, global/vendor fallback,
+PATH-only candidates, unverified wrappers, global/vendor fallback,
 app/Store/MSIX bundles and version-manager ownership remain unverified and unmanaged.
+With no launcher snapshot, only the packaged x64 dashboard can ask `src/codex/cli-update-windows-desktop.ts` to bind the default local Windows npm and Node folders, pinned autostart record, current sidecar's exact three shims and three standard npm originals. A byte or path mismatch stops selection. Only the held callback admits that selection. For the record JSON, bind the handle's identity, creation and write times, attributes, single unnamed stream, bytes, owner, group and DACL. Reapplying identical metadata can advance ChangeTime alone. A late version child keeps the original callback and all seven file pins through both final observations. A failed read-only preflight can be repeated. Consume reversal authority before releasing the image and never repeat any move. An unmodified publication or a complete reversal retains only the readback of the original packages. An incomplete reversal stays blocked.
+`src/codex/cli-update-windows-publish.ts` publishes the two verified package trees from private staging after repeating the selection and process checks. npm cannot retire the live shims. A failed move or a definite failed version check reverses only the recorded moves, once, while the staging and prefix locks remain held. The worker checks for intervening sessions and changed directories or package contents before reversal. It reopens selection only after the original installation and command selection match. Ambiguous lifetimes and incomplete reversals keep the owner and recovery evidence.
 
 `src/codex/cli-windows-standalone-provenance.ts` recognizes OpenAI's standalone installer
 before that predicate runs, when no candidate is configured or `CODEX_CLI_PATH` names that
@@ -216,7 +218,7 @@ archives and captured shim bytes, with no npm installation or native executable 
 
 ## Explicit Windows x64 apply
 
-`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
+`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Only the exact x64 `codex.exe` in the Windows backing package may reach 416 MiB during archive verification and prefix observation. The 512 MiB total still applies. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
 Actual ACL evidence decides profile-path support; an unsafe AppData ancestor on one host does
 not establish that every profile is unsafe. No existing ancestor is rehardened.
 The job-store native primitives provide a separate `.ocx-codex-cli-apply.lock` lease. Prefix,
@@ -241,8 +243,9 @@ the default. `not_applied` requires identical scoped preimage and selection, not
 version; it is not a claim that npm performed no I/O. A complete target is classified by readback,
 not npm's exit code. Version uses the pinned Node with the verified JS entrypoint in private cwd,
 then repeats selection/content observation; it does not attest arbitrary future CMD lookup.
+On Windows, hold the verified native image against writes and replacement across the version probe. If its first launch advances only its NTFS ChangeTime, repeat just the version probe once. Require the original file ID, volume, byte digest, size, write time, single link, default stream, attributes, owner/group/DACL, the complete sibling inventory and the same selection and toolchain evidence. The second read must be fully stable. Never repeat npm or normalize a pre-install plan digest.
 Cleanup errors remain separate from the result. The existing job execution layer retries result
-persistence without repeating installation. No automatic rollback or stale-lock recovery exists.
+persistence without repeating installation. Only staged Desktop publication can reverse its own moves. No stale-lock recovery exists.
 `tests/codex-integration/codex-cli-update-windows-apply.test.ts` covers authority and toolchain pins.
 Its siblings `tests/codex-integration/codex-cli-update-windows-apply-install.test.ts`,
 `tests/codex-integration/codex-cli-update-windows-apply-outcomes.test.ts` and
@@ -323,7 +326,7 @@ The plan and apply bodies execute inside a dedicated Worker realm so their synch
 directory walks never occupy the parent's HTTP/event loop. `src/codex/cli-update-worker.ts` is the
 per-job worker entrypoint, registered as `cli-update-worker` in the standalone build's
 `WORKER_ENTRIES` (`scripts/build-standalone.ts`); `src/codex/cli-update-job-worker.ts` is the
-parent-side dispatch the CLI and the management route call. The run message carries the allowlisted
+parent-side dispatch the CLI and management route call. The desktop eligibility flag comes from the packaged parent only and cannot accompany a launcher snapshot. The run message carries the allowlisted
 frozen launcher snapshot — never the parent's trustedContext and never supplemented from ambient
 environment — plus two shared-memory cells from `src/codex/cli-update-selection-gate.ts` and at most
 the two home overrides as transport. `src/codex/cli-update-inspection-context.ts` exposes the shared
