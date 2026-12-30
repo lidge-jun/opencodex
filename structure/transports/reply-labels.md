@@ -87,12 +87,9 @@ these events are forwarded unchanged apart from consistent sequence numbers.
 messages in local Responses and compact requests, including after disabling or changing languages.
 Identical assistant-authored endings match the same grammar.
 
-`tests/server/served-by-header.test.ts` covers attribution, history cleaning, and HTTP ingress with
-fallback and replay. `tests/routing/combo-write-fence.test.ts` covers the dashboard setting routes, and
-`tests/responses/responses-new-reasoning-level.test.ts` covers effort text and omitted efforts.
-`tests/responses/sse-payload-rewrite.test.ts` and `tests/responses/sse-client-frame-bounds.test.ts` cover
-wire consistency and closing events, with frames from `tests/fixtures/reply-label-wire.json`.
-`gui/tests/combo-save-reconcile.test.tsx` covers the dashboard setting.
+The permanent tests verify attribution from the final successful send, history cleaning, HTTP ingress
+with fallback and replay, the dashboard setting routes and their reconciliation on the Combos page,
+effort text and omitted efforts, and the consistency of the SSE wire and its closing events.
 
 ## Behavioral invariants
 
@@ -115,10 +112,12 @@ wire consistency and closing events, with frames from `tests/fixtures/reply-labe
 - Effort. Normalization records an omission on the request context for the whole target. A send that
   carries reasoning clears only its own attempt's marker, so a later rebuilt send without a reasoning
   control, such as an account-change recovery, is reported as omitted again.
-- Replay. Only a previously labeled final assistant message changes, parsed by OCX itself. Prompts,
-  nested tool values and commentary never match. Image redaction runs on every request, while labels
-  are removed only from original Responses requests and compact requests. A label is recognized
-  only as the complete grammar of one language catalog, including the effort value.
+- Replay. OCX parses the request itself and changes only a final assistant message whose ending matches
+  the label grammar. A match does not prove that OCX added the ending, so it also removes an identical
+  assistant-authored ending. Prompts, nested tool values and commentary never match. Image redaction
+  runs on every request, while labels are removed only from original Responses requests and compact
+  requests. A label is recognized only as the complete grammar of one language catalog, including the
+  effort value.
 - Streams. A payload cannot hide a conflicting SSE event name such as `error`, and an event with
   empty data keeps the original bytes. Comment keepalives and data-less pings keep the label.
   Heartbeats cannot hold the final item past the deadline, and only this response's terminal starts
@@ -126,10 +125,16 @@ wire consistency and closing events, with frames from `tests/fixtures/reply-labe
   fragmented event grows its buffer geometrically. If an optional rewrite fails, the original frames
   are still delivered. Codex can ask OCX to omit some fields from deltas, and the final copies carry
   them anyway.
-- Closing and notices. A lane counts only when both ends bind it and every occurrence agrees. Names
-  that OCX itself writes as `response.model` say nothing about the answer. Only quota windows and a
-  repeat of the HTTP model header are output-free. Output, tool data or an identity change inside a
-  notice is never neutral, and display counts as visible only for an explicit `show`. A string such as
-  `"false"` is never the neutral value, an empty classifier pair is unused, and per-input results refer
-  to other items. Before the closing frames, a decision that names no item counts against any reply,
-  and active, non-record or string-valued category flags on the inherited item do too.
+- Closing and notices. A lane counts only when both ends bind it and every occurrence agrees. Names that
+  OCX itself writes as `response.model` say nothing about the answer. Before the terminal, the held
+  closing frames may include the output-free events `keepalive`, a replay-safe `response.heartbeat`
+  without a lane or on the confirmed lane, `response.metadata` that is empty or marks safety buffering,
+  `codex.rate_limits` with valid quota windows, and `codex.response.metadata` whose headers pass
+  validation. Those headers are the `x-reasoning-included`, credit and safety-buffering flags with the
+  string `"true"` or `"false"`, the active limit, the credit balance, quota windows and a repeat of the
+  HTTP model header. After the terminal, only SSE comments and the `[DONE]` marker may follow. Output,
+  tool data or an identity change inside a notice is never neutral, and display counts as visible only
+  for an explicit `show`. In a notice decision or category flag, a string such as `"false"` is never the
+  neutral value, an empty classifier pair is unused, and per-input results refer to other items. Before
+  the closing frames, a decision that names no item counts against any reply, and active, non-record or
+  string-valued category flags on the inherited item do too.
