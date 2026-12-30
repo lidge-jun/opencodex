@@ -11,7 +11,7 @@ import { EMPTY_TOOL_OUTPUT_ANNOTATION, isWhitespaceOnlyTextPartArray } from "../
 import { identifyRoutedModel } from "../identity";
 import { buildNonOpenAIToolCatalogNudgeForTools, shouldInjectNonOpenAIToolCatalogNudge } from "../tool-catalog-nudge";
 import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
-import { chatReasoningReplayPolicy, isReflectionThinkingModel } from "./reasoning-replay";
+import { chatReasoningReplayPolicy, createReasoningReplayBudget, isReflectionThinkingModel } from "./reasoning-replay";
 import type { ClaudeThinkingProjection } from "../../lib/claude-request-projection";
 import { inlineDocumentDataUrl } from "../../responses/inline-document";
 import { inlineVideoRefusal, parseInlineVideo } from "../../responses/video-input";
@@ -194,6 +194,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
 
   const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
     ? qwenExecPollHint(parsed) : undefined;
+  const cachedReplayBudget = createReasoningReplayBudget();
   for (const msg of context.messages) {
     switch (msg.role) {
       case "user":
@@ -290,17 +291,12 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           && (toolCalls.length > 0 || thinkingParts.length > 0 || reflectionPlaceholder)
           && wireSerializesThinking
         ) {
-          const cached = toolCalls
-            .map(tc => (tc.id ? peekReasoningForCall(tc.id, replayCacheScope) : undefined))
-            .filter((text): text is string => typeof text === "string" && text.length > 0);
-          // Parallel calls share one preceding reasoning block, which is
-          // recorded under every call id — join unique texts only.
-          if (cached.length > 0) {
-            reasoningContent = [...new Set(cached)].join("\n");
+          const replayed = cachedReplayBudget.take(
+            toolCalls.map(tc => peekReasoningForCall(tc.id, replayCacheScope)),
+          );
+          if (replayed) {
+            reasoningContent = replayed.join("\n");
           } else if (!mistralThinking && chatReasoningReplayPolicy(provider, parsed.modelId).placeholder) {
-            // Fallback (extends #950 and #1193; fixes #5421): the replay cache is bounded (64 entries /
-            // 256 KiB / 1 h TTL) and always misses on long sessions, and some thinking/tool rounds carry
-            // no recorded reasoning at all.
             reasoningContent = " ";
           }
         }
@@ -396,10 +392,9 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           if (!toolCallId) toolCallId = `call_orphan_${out.length}`;
           flushPendingToolCalls();
           const name = safeToolName(msg.toolName);
-          const cachedReasoning =
-            toolCallId && wireSerializesThinking
-              ? peekReasoningForCall(toolCallId, replayCacheScope)
-              : undefined;
+          const cachedReasoning = wireSerializesThinking
+            ? cachedReplayBudget.take([peekReasoningForCall(toolCallId, replayCacheScope)])?.[0]
+            : undefined;
           // Same fallback as the main-assistant path: never emit a bare orphan tool_call continuation on
           // a thinking-mode provider — inject a placeholder when the replay cache missed (the bounded
           // cache can always miss on long sessions), or DeepSeek thinking mode 400s.
