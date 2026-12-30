@@ -13,9 +13,10 @@ import { startServer } from "../../src/server";
 import { serveGuiFile } from "../../src/server/gui-static";
 import { createManagementSessionControl, initializeManagementAuthState, issueGuiSession, requireManagementAuth } from "../../src/server/management-auth";
 import type { ManagementContext } from "../../src/server/management/context";
+import type { ServerIngress } from "../../src/server/index/serve-contract";
 import { hasHumanDashboardSession } from "../../src/server/management/consent-session";
 import { handleSessionRoutes } from "../../src/server/management/session-routes";
-import { rememberOverHttpOffered } from "../../src/server/persistent-gui-session";
+import { dashboardPageAccess } from "../../src/server/persistent-gui-session";
 import type { OcxConfig } from "../../src/types";
 import { hubConfig, remoteConfig } from "../helpers/management-auth-fixture";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
@@ -151,12 +152,18 @@ describe("everywhere else", () => {
 
 describe("the dashboard page", () => {
   test("is told only at a listed origin", () => {
-    const page = (origin: string) => request("/", { origin, method: "GET" });
-    expect(rememberOverHttpOffered(page(LAN), listed())).toBe(true);
-    expect(rememberOverHttpOffered(page("http://192.168.1.21:10100"), listed())).toBe(false);
-    expect(rememberOverHttpOffered(page(LAN), remoteConfig())).toBe(false);
+    const told = (origin: string, config: OcxConfig, ingress: ServerIngress = "public") => {
+      const [managementAuthRequired, rememberOverHttp] = dashboardPageAccess(request("/", { origin, method: "GET" }), config, config, ingress);
+      expect(managementAuthRequired).toBe(true);
+      return rememberOverHttp;
+    };
+    expect(told(LAN, listed())).toBe(true);
+    expect(told("http://192.168.1.21:10100", listed())).toBe(false);
+    expect(told(LAN, remoteConfig())).toBe(false);
     // HTTPS and loopback never needed the setting, so the tag stays off there.
-    expect(rememberOverHttpOffered(page("https://dashboard.example.test"), listed())).toBe(false);
+    expect(told("https://dashboard.example.test", listed())).toBe(false);
+    // Only the public listener serves this dashboard.
+    expect(told(LAN, listed(), "hub-management")).toBe(false);
   });
 
   test("carries the tag in the served document", async () => {
