@@ -116,8 +116,9 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
   `muse-observation.ts` populates `/api/provider-quotas` and `/api/unified-quotas`.
 - `gui/src/i18n/unified-quota-copy.ts` carries all 12 locales in one self-contained module without
   modifying the per-locale catalog files.
-- `gui/src/components/QuotaBars.tsx` stays a legacy-compatible wrapper delegating core formatting,
-  thresholds, and timestamp normalization to `gui/src/quota/unified-model.ts`.
+- `gui/src/components/QuotaBars.tsx` renders the rows from `gui/src/quota/bar-model.ts`, which also
+  formats observation ages and reset times. `gui/src/quota/unified-model.ts` owns the shared
+  thresholds and timestamp normalization.
 
 ## Remaining quota
 
