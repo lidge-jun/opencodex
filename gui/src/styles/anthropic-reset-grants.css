@@ -1,5 +1,3 @@
-/* Claude usage-reset grant rows inside the shared credit-list dialog
-   (gui/src/components/provider-workspace/AnthropicResetGrants.tsx). */
 .anthropic-grant-count { margin-left: auto; padding: 1px 6px; font-family: var(--font-code); white-space: nowrap; flex-shrink: 0; }
 .anthropic-grant-windows { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .anthropic-grant-window {
@@ -12,7 +10,6 @@
 }
 .anthropic-grant-note { margin-top: 4px; }
 
-/* Grant picker: each grant is a radio option (role="radio"). */
 .anthropic-grant-option { cursor: pointer; }
 .anthropic-grant-option:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .anthropic-grant-option[aria-disabled="true"] { cursor: default; opacity: 0.6; }

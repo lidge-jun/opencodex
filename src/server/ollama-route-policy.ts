@@ -20,7 +20,6 @@ export type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: fals
 function fail(error: OllamaRouteError): OllamaRoutePreflight { return { ok: false, error }; }
 const credentialError = (): OllamaRoutePreflight => fail({ status: 403, code: "unsupported_credential_domain", message: "This model requires an unsupported credential domain" });
 
-/** Resolve exactly the Chat transport before admitting a native request. No send occurs here. */
 export function preflightOllamaRoute(config: OcxConfig, selector: string, req: Request): OllamaRoutePreflight {
   const { fastRow, effortRow } = parseSyntheticRowId(selector, config);
   if (fastRow || effortRow) return fail({ status: 400, code: "unsupported_synthetic_selector", message: "Synthetic model selectors are unsupported" });
@@ -45,7 +44,6 @@ export function preflightOllamaRoute(config: OcxConfig, selector: string, req: R
   return { ok: true, route };
 }
 
-/** The configured models one enabled provider offers here; shared by the list and the point lookup. */
 function providerCatalogModels(config: OcxConfig, name: string): string[] {
   const provider = Object.hasOwn(config.providers, name) ? config.providers[name] : undefined;
   if (!provider || provider.disabled === true) return [];

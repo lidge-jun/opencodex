@@ -522,7 +522,7 @@ El acceso remoto es una opción explícita. Configure `OPENCODEX_BIND_ADDRESS` e
 OPENCODEX_PORT=10190 OPENCODEX_BIND_ADDRESS=0.0.0.0 docker compose up -d
 ```
 
-Utiliza un firewall y un frontend TLS /tailnet autenticado antes de exponer el puerto. La anulación de enlace cambia solo la publicación del host; el oyente del contenedor sigue siendo `0.0.0.0:10100`. Cada una de estas variables se aplica solo al comando que la lleva, así que mantén ambas anulaciones en cada invocación posterior de Compose que recree el concentrador —o persístelas en el entorno de Compose— para que el servicio recreado no vuelva al puerto predeterminado. Para actualizar una implementación existente, ejecute `docker compose build` y vuelva a crear el concentrador con `docker compose up -d`; no repita la inicialización de token de una sola vez.
+Utiliza un firewall y un frontend TLS /tailnet autenticado antes de exponer el puerto. La anulación de enlace cambia solo la publicación del host; el oyente del contenedor sigue siendo `0.0.0.0:10100`. Cada una de estas variables se aplica solo al comando que la lleva, así que mantén ambas anulaciones en cada invocación posterior de Compose que recree el concentrador —o persístelas en el entorno de Compose— para que el servicio recreado no vuelva al puerto predeterminado. Para actualizar una implementación existente, copia primero los dos volúmenes y sigue [Actualizar el contenedor y volver atrás](#upgrade-and-roll-back-the-container); no repita la inicialización de token de una sola vez.
 
 Configure los proveedores con el panel de control a través de un frontend de administración propiedad del operador o con comandos CLI de un solo disparo que comparten el volumen de estado. Los siguientes comandos distinguen la inicialización de una instalación nueva de las actualizaciones posteriores de campos. Sustituye los orígenes y la identidad del ejemplo antes de habilitarlos:
 
@@ -563,6 +563,130 @@ A continuación, realiza una solicitud enrutada autenticada real con un modelo c
 `docker compose down --volumes` elimina los volúmenes, incluida la configuración, las credenciales OAuth, el historial de uso, el token del plano de datos y el estado persistente de Codex. Usa `docker compose down` sin `--volumes` para conservar esos datos.
 
 CI multiplataforma construye la imagen de origen y comprueba el inicio, la admisión de tokens de plano de datos y la recreación de contenedores utilizando un proyecto de Compose aislado con credenciales desechables. Verifica que tanto los volúmenes con nombre como un catálogo sintético sobrevivan al reemplazo. Esta comprobación no valida una cuenta de proveedor real, devolución de llamada OAuth, migración de montaje personalizada o cada arquitectura de CPU; realice la comprobación de respuesta enrutada autenticada anterior para su implementación.
+
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### Actualizar el contenedor y volver atrás
+
+**Antes de cada actualización**, detén el hub, conserva la imagen actual con una segunda etiqueta y copia los dos volúmenes en un archivo:
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+Continúa solo después de ver `backup complete`. Si `ocx-before-upgrade.tar` ya existe, el comando no hace nada, así que mueve antes los dos archivos de una actualización anterior. El archivo `.tar` contiene tus inicios de sesión, las claves de API y el token del plano de datos. Mantenlo privado y elimínalo cuando ya no lo necesites. El archivo `.sha256` guarda su suma de comprobación, que se comprueba antes de que la copia sustituya nada. Si tu sistema no tiene `sha256sum`, usa `shasum -a 256` en su lugar en los dos comandos.
+
+Después actualiza el código fuente e inicia la imagen nueva:
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait` solo termina bien si pasa el healthcheck, es decir, si `/healthz` respondió con el estado `ok`. Haz también las comprobaciones de disponibilidad y de catálogo anteriores.
+
+En su primer inicio, la imagen nueva guarda una copia del estado en `backups/`, dentro de `ocx-state`, antes de que el servidor abra nada. La copia incluye `config.json`, el manifiesto de estado y los registros de enlace entre equipos. `config.json` puede contener claves de API de proveedores y su copia conserva los mismos permisos privados. Nunca se copian `auth.json`, `codex-accounts.json` ni los archivos de tokens. Si la copia no se puede escribir y volver a leer, el servidor no se inicia y tu estado queda como estaba. Reiniciar la misma imagen no crea otra copia. Un comando propio que sustituya al comando predeterminado del contenedor omite este paso.
+
+:::caution[Un reinicio no es una reversión]
+`restart: unless-stopped` vuelve a iniciar la misma imagen con los mismos volúmenes. Por muchas veces que falle el contenedor, Docker no vuelve a una imagen ni a un estado anteriores. El healthcheck solo informa del fallo. Para volver atrás, ejecuta el comando de reversión siguiente.
+:::
+
+**Vuelve a la imagen y al estado anteriores** con un solo comando. Usa la imagen nueva para restaurar lo que la anterior no puede leer y después inicia la anterior. Se detiene en el primer paso que falle y puedes ejecutarlo de nuevo desde el principio:
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+No se restaura nada si la imagen anterior puede leerlo todo o si la imagen nueva no llegó a construirse o a iniciarse. En caso contrario, solo salen de la copia los ajustes que no puede leer. Se conservan los inicios de sesión, las claves de API y el historial de uso actuales, y cada archivo reemplazado queda en `backups/update-…/live/`.
+
+**Para retroceder más de una actualización** necesitas la imagen de ese momento. Cada comando de copia de seguridad mueve la etiqueta `opencodex:before-upgrade` a la imagen actual, así que antes de cada actualización da también a la imagen una etiqueta propia, por ejemplo `docker image tag opencodex:local opencodex:before-2027-01-15`. Lista las copias con la imagen nueva, que es la que tiene ese comando:
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+En el comando de reversión, añade el nombre de la copia después de `restore` y usa tu propia etiqueta en lugar de `opencodex:before-upgrade`. Una copia antigua se elimina en algún momento después de que su imagen también haya podido leer el estado de una copia posterior. Si la que necesitas ya no aparece, solo la copia de seguridad de los volúmenes de esa actualización permite volver a su imagen, como se describe al final de esta sección.
+
+| Estado del volumen | Resultado con la imagen anterior |
+| --- | --- |
+| Escrito por la imagen nueva en formatos que la anterior lee | Se inicia y conserva los campos que no conoce. |
+| Un archivo incluido en la copia tiene un formato más nuevo | Debe iniciarse después de la restauración. Una imagen con esta comprobación se niega a iniciarse antes. Una más antigua no comprueba nada, así que usa siempre el comando anterior. |
+| Otro archivo, como el de inicios de sesión, tiene un formato más nuevo | La restauración se niega y no cambia nada. Más abajo se explica qué hacer entonces. |
+
+Una imagen también rechaza un estado que solo puede leer una imagen posterior. En ese caso termina antes de iniciar el servidor y deja todos los archivos como están.
+
+**Si la restauración se niega**, lee primero su mensaje. Si una restauración no terminó, no inicies todavía ninguna imagen. Termina la restauración de la copia que indica el mensaje y ejecuta después otra vez el comando para volver atrás:
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+Si el mensaje dice que una imagen no puede leer el estado actual, ninguna copia cubre el formato más nuevo. La imagen anterior no debe iniciarse con este estado. Sigue usando la imagen nueva, que sí puede leerlo:
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+Como último recurso, puedes sustituir los dos volúmenes por la copia hecha antes de actualizar.
+
+:::danger[Vuelven los inicios de sesión y los registros de uso antiguos]
+Todo lo escrito después de la copia desaparece de los volúmenes. Un proveedor puede rechazar un inicio de sesión renovado desde entonces, y tendrás que iniciar sesión de nuevo. Los presupuestos y los créditos de reinicio usados desde entonces vuelven a contar como no usados y se pueden gastar dos veces.
+:::
+
+Guarda primero los volúmenes actuales y continúa solo después de ver `current state saved`:
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+Después sustitúyelos. Las dos primeras líneas comparan la copia con su suma de comprobación. Si fallan, no se sustituye nada y no debes usar esta copia. Si falla un paso posterior, ejecuta este comando otra vez:
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+Tres detalles valen para todos estos comandos:
+
+- Con `pull_policy: build`, como en el ejemplo de Git remoto, cambia antes a `pull_policy: never`. Si no, Compose vuelve a construir la versión nueva y no inicia la imagen etiquetada.
+- Las etiquetas son nombres locales. `docker image inspect --format '{{.Id}}' opencodex:before-upgrade` muestra la imagen exacta, y puedes usar ese ID en lugar de la etiqueta.
+- Los comandos tar usan las rutas predeterminadas. Si cambiaste `CODEX_HOME`, copia y restaura también esa ruta.
+
+Si el contenedor informa después `Proxy ownership is unverified`, sigue [los pasos de la guía en inglés](/guides/remote-hub/#restarts-after-an-unclean-exit).
 
 <a id="rollback"></a>
 

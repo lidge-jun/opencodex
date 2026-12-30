@@ -248,7 +248,6 @@ describe("modelCosts config persistence and registry refresh", () => {
     }));
 
     const config = loadConfig();
-    // The provider and the valid row survive; only the malformed row is dropped.
     expect(config.providers.blsc).toBeDefined();
     expect(config.providers.blsc.modelCosts).toEqual({
       "deepseek-v4-flash": VALID_COSTS["deepseek-v4-flash"],

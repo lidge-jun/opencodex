@@ -268,7 +268,6 @@ describe("Codex shim install readiness", () => {
       expect(repeat.status).toBe(0);
       expect(repeat.stdout).toContain("already installed");
       expect(repeat.stderr).toContain("Codex routing could not be verified");
-      // Keep the marker and backing file, but break the launch-time ensure contract.
       const wrapper = process.platform === "win32" ? codex : join(opencodexHome, "bin", "codex");
       writeFileSync(wrapper, readFileSync(wrapper, "utf8").replaceAll("ensure", "broken"));
       const diagnosis = spawnSync(process.execPath, [cliPath, "codex-shim", "status"], {

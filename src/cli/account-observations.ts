@@ -1,6 +1,7 @@
 import { isValidProviderName } from "../config/provider-name";
 import { z } from "zod";
 import { MAIN_CODEX_ACCOUNT_ID } from "../codex/account-id";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { accountId, parseDto } from "./account-policy-dto";
 import { formatColumns, isoTime } from "./account-table";
 import { runAccountAction } from "./account-usage";
@@ -39,8 +40,8 @@ export function cmdAccountObservation(command: "quota" | "diagnostics" | "low-qu
     const { events } = parseDto(z.object({ events: z.array(event).max(Math.min(100, Number(limit ?? 20))) }), response);
     if (json) console.log(JSON.stringify({ events }, null, 2));
     else if (!events.length) console.log("openai: no low-quota events returned");
-    else console.log(formatColumns(["TIME", "ACCOUNT", "WINDOW", "USED", "RESET", "DELIVERY", "STATUS"],
+    else console.log(formatColumns(["TIME", "ACCOUNT", "WINDOW", "LEFT", "RESET", "DELIVERY", "STATUS"],
       events.map(e => [isoTime(e.timestamp), e.accountId === MAIN_CODEX_ACCOUNT_ID ? "main" : e.accountId,
-        e.window, `${e.percentUsed}%`, isoTime(e.resetAt), e.delivery, e.status])));
+        e.window, `${remainingPercentFromUsed(e.percentUsed) ?? 0}%`, isoTime(e.resetAt), e.delivery, e.status])));
   }, runCatalogAction);
 }

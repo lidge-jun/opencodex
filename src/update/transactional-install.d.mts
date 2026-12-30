@@ -5,12 +5,17 @@ export function verifyPnpmInstallTree(packageDir: string, expectedVersion?: stri
 export function pnpmPackageUsesGlobalStoreLinks(packageDir: string): boolean;
 export function bootRestoreProbe(
   packageDir: string,
-  deps?: { rename?: (from: string, to: string) => void },
-): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** A backup whose record this version cannot read, kept beside a broken tree. */ unreadable?: string };
+  deps?: {
+    rename?: (from: string, to: string) => void;
+    mayReturn?: (snapshotDir: string) => boolean;
+    /** Asked before anything moves. A returned reason keeps the broken install. */
+    beforeRestore?: (backup: string, version: string | undefined, installed: string | undefined) => string | null | undefined;
+  },
+): { action: "none" | "retained" | "restored" | "failed"; count?: number; from?: string; error?: string; /** Where the broken tree is kept that a restore replaced. */ replaced?: string; /** A backup kept beside a broken tree: this version cannot read its record, or `reason` says why it did not return. */ unreadable?: string; reason?: string };
 /** Backup container names next to the package, oldest first. */
 export function listUpdateBackups(packageDir: string): string[];
 export function installedPackageVersion(packageDir: string): string | undefined;
-export type SwapState = { kind: "open"; installed: string } | { kind: "closed" | "legacy" | "unknown" };
+export type SwapState = { kind: "open"; installed: string; /** The snapshot of the state that the previous version used. */ snapshot?: string } | { kind: "closed" | "legacy" | "unknown" };
 export function readSwapState(container: string): SwapState;
 /** False when the settlement could not be recorded. */
 export function closeSwap(container: string, reason: "committed" | "cancelled"): boolean;
@@ -21,9 +26,10 @@ export function renameWithRetry(rename: ((from: string, to: string) => void) | u
 export type UpdateFsDeps = {
   rename?: (from: string, to: string) => void;
   mkdir?: (path: string) => void;
+  /** Asked before the staged package is placed as the last way out. Only true allows it. Without it, it may be placed. */
+  stagedIsCurrent?: () => boolean;
   rm?: (path: string, options: { recursive: true; force: true }) => void;
   now?: () => number;
-  writeRecord?: (path: string, text: string) => void;
 };
 export const UPDATE_OWNER_MARKER: string;
 export const STALE_STAGE_MIN_AGE_MS: number;
@@ -55,20 +61,38 @@ type NpmUpdateOptions = {
   cachePath?: string;
   /** The OpenCodex home whose recorded formats the staged package has to read. */
   stateHome: string;
+  /** The admitted attempt of the activation journal, which owns the swap (openLauncherActivation in launcher-update-flow.mjs). */
+  activation: {
+    beforeSpawn: () => void;
+    swap: (options: Pick<NpmUpdateOptions, "beforeActivate"> & {
+      stagedPackage: string; snapshot?: { relativePath?: string; path?: string }; mayReplacePackage: () => boolean;
+      rename?: (from: string, to: string) => void; sleep?: (ms: number) => void; stagedIsCurrent?: () => boolean;
+    }) => NpmUpdateResult;
+  };
   /** Synchronous authorization after staging/verification, immediately before the live swap. */
   mayReplacePackage?: () => boolean;
   /** Asks the verified staged package to prove it can run; a returned reason aborts before the swap. */
   checkStagedPackage?: (stagedPackage: string) => string | undefined;
+  /** Captures rollback-eligible state immediately before the first live-tree rename. */
+  beforeSwap?: () => { relativePath?: string; path?: string } | undefined;
+  /** Runs synchronously before the first rename. A throw leaves the previous package in place. */
+  beforeActivate?: (snapshot?: { relativePath?: string; path?: string }) => void;
   log?: (line: string) => void;
   deps?: UpdateFsDeps;
 };
 type NpmUpdateResult = {
   ok: boolean;
-  phase: "stage" | "verify" | "compatibility" | "authorize" | "swap-backup" | "swap-live" | "post-verify" | "double-fault" | "done";
+  phase: "stage" | "verify" | "compatibility" | "authorize" | "snapshot" | "swap-backup" | "swap-live" | "post-verify" | "swap" | "journal" | "external-install" | "state-restore" | "double-fault" | "done";
   error?: string;
   rolledBack?: boolean;
   code?: string;
+  /** A partial staging folder that could not be removed. */
+  stageRetained?: string;
   backup?: string;
+  snapshot?: string;
+  /** With phase "state-restore": the folder that holds the state from before the update. */
+  snapshotDir?: string;
+  snapshotFailed?: boolean;
 };
 export function transactionalNpmUpdate(args: NpmUpdateOptions): NpmUpdateResult;
 export function transactionalNpmUpdateAsync(args: Omit<NpmUpdateOptions, "runNpm"> & {

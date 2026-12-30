@@ -1,19 +1,4 @@
-/**
- * The last step of a plain ledger file: move the rows that still reached it, then delete it.
- *
- * Such a file is called `<name>.<covered>.retired`. Its first `<covered>` bytes are stored elsewhere, and
- * readers ignore it. A program that opened it under its old name can still append. Rows after
- * `<covered>` move to usage.jsonl in rounds, and the file name is the record of each round:
- *
- *   1. `<name>.<covered>@<position>.retired` says that a move has begun, and how long usage.jsonl was
- *      before it.
- *   2. The rows up to a fixed end are appended to usage.jsonl and flushed.
- *   3. `<name>.<that end>.retired` says that they arrived.
- *
- * Only the end that was really moved counts as covered. A round that was cut off after 1 is repeated, and
- * only then are the rows behind `<position>` compared, because some may have arrived. The file is deleted
- * when it holds nothing after `<covered>`.
- */
+/** The last step of a plain ledger file: move the rows that still reached it, then delete it. */
 import { closeSync, fstatSync, ftruncateSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../lib/durable-sync";
@@ -60,10 +45,7 @@ function readExactly(fd: number, position: number, length: number): Buffer {
   return bytes;
 }
 
-/**
- * Where the complete rows of an open file end, not before `from`. The size alone is not enough: while a
- * long row is written, it can show a part of it.
- */
+/** Where the complete rows of an open file end, not before `from`. */
 export function completeRowsEnd(fd: number, from: number, now: number, cutOffMs = CUT_OFF_ROW_MS): number {
   const { size, mtimeMs } = fstatSync(fd);
   if (size <= from) return from;
@@ -91,12 +73,7 @@ const isRow = (bytes: Buffer): boolean => {
   }
 };
 
-/**
- * Where to go on copying a file whose first `from` bytes were copied before. They can end inside a row that
- * counted as cut off, and its program can still have written the rest. Then the whole row is copied once more,
- * from its start. The piece that was copied is not a row, so nothing is there twice. What follows can also be
- * another program's row, or only the line feed that a whole row lacked: then copying goes on at `from`.
- */
+/** Where to go on copying a file whose first `from` bytes were copied before. */
 export function continuedRowStart(read: LedgerRead, from: number, to: number): number {
   if (from <= 0 || from >= to) return from;
   const bytesAt = (position: number, length: number): Buffer => {
@@ -124,11 +101,7 @@ export function continuedRowStart(read: LedgerRead, from: number, to: number): n
   return from - started.length;
 }
 
-/**
- * How many of the rows, which were appended in order, the ledger already holds after `from`. Only a line of its
- * own counts: if another program's row was glued to a row that was cut off right before its line feed, nobody
- * can read either. The ledger can have grown by a lot since, so it is read in chunks.
- */
+/** How many of the rows, which were appended in order, the ledger already holds after `from`. */
 function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
   if (rows.length === 0) return 0;
   let fd: number;
@@ -168,10 +141,8 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
 interface OwnEnd { written: Buffer; removable: boolean }
 const NOT_OURS: OwnEnd = { written: Buffer.alloc(0), removable: false };
 
-/**
- * What an earlier try left at the end of the ledger: a whole late row without its line feed, or the beginning of
- * the next one. Every row begins alike, so such a beginning can be another program's and must not be removed.
- */
+// What an earlier try left at the end of the ledger: a whole late row without its line feed, or the
+// beginning of the next one.
 function endOfEarlierTry(fd: number, from: number, to: number, last: Buffer | undefined, next: Buffer | undefined): OwnEnd {
   const start = Math.max(from, to - Math.max(last?.length ?? 0, next?.length ?? 0) - 1);
   const bytes = readExactly(fd, start, to - start);
@@ -192,13 +163,8 @@ function fileEndsWith(fd: number, end: number, expected: Buffer): boolean {
   return filled === expected.length && bytes.subarray(0, filled).equals(expected);
 }
 
-/**
- * After a failed append, usually on a full disk: the ledger must not end inside a row, because the next
- * program's row would continue it and be lost with it. It can also end inside a row that another program is
- * still writing, so nothing happens unless the file ends with `written`. Without room for a line feed it takes
- * the started row back, which the old file has. `removable` says that those bytes are certainly not another
- * program's.
- */
+// After a failed append, usually on a full disk: the ledger must not end inside a row, because the next
+// program's row would continue it and be lost with it.
 function endCutOffRow(fd: number, ledgerPath: string, before: number, { written, removable }: OwnEnd): void {
   const { size, dev, ino } = fstatSync(fd, { bigint: true });
   const end = Number(size);
@@ -222,15 +188,7 @@ function endCutOffRow(fd: number, ledgerPath: string, before: number, { written,
   }
 }
 
-/**
- * Appends rows to a file that other programs append to as well. The file may end in a cut-off row, and that
- * can change until the very moment of the write. So the line feed that ends it is part of the same write,
- * needed or not: readers skip an empty line. The same after a write that stored only a part: the row it cut
- * off is written again, on a line of its own. `openRow` is a whole late row already at the end of the file
- * without its line feed: its line feed is only written if the file still ends with that row, so it never splits
- * a row another program started since. `stored` gets what each write stored and whether those bytes are
- * certainly ours to remove on failure.
- */
+/** Appends rows to a file that other programs append to as well. */
 function appendRows(fd: number, rows: Buffer[], openRow: Buffer | undefined, stored: (bytes: Buffer, removable: boolean) => void): void {
   const lineFeed = Buffer.from("\n");
   for (let first = 0; first < rows.length || openRow !== undefined;) {
@@ -277,10 +235,7 @@ function appendRows(fd: number, rows: Buffer[], openRow: Buffer | undefined, sto
   }
 }
 
-/**
- * Appends the rows between two offsets to the ledger and flushes. `resumed` says that an earlier try may
- * have written some of them after `movingTo`. Otherwise an equal row there is another program's.
- */
+/** Appends the rows between two offsets to the ledger and flushes. */
 export function moveRows(fd: number, from: number, to: number, ledgerPath: string, movingTo: number, resumed: boolean): void {
   if (to <= from) return;
   const begin = continuedRowStart((target, offset, length, position) => readSync(fd, target, offset, length, position), from, to);
@@ -322,11 +277,7 @@ export function isInUse(error: unknown): boolean {
   return process.platform === "win32" && ["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
 }
 
-/**
- * Moves what is left and deletes the file. False when that has to wait, because a row is still being
- * written to it or another program holds it: the file stays and this has to be called again later.
- * Nothing else may rename or replace usage.jsonl until then.
- */
+/** Moves what is left and deletes the file. */
 export function deleteOutgoingFile(path: string, options: OutgoingOptions): boolean {
   try {
     return moveAndDelete(path, options);

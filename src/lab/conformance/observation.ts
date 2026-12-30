@@ -96,11 +96,6 @@ function projectToolCallsDetailed(output: unknown[]): ToolCallProjectionResult {
   return { calls: duplicateIds ? [] : calls, sawCallItems, duplicateIds };
 }
 
-/** Build toolCalls projection from Responses output items or SSE events (manifest §5). */
-export function projectToolCallsFromOutput(output: unknown[]): ToolCallProjection[] {
-  return projectToolCallsDetailed(output).calls;
-}
-
 function projectToolCallsFromEventsDetailed(events: NormalizedEvent[]): ToolCallProjectionResult {
   const output: unknown[] = [];
   for (const ev of events) {
@@ -111,10 +106,6 @@ function projectToolCallsFromEventsDetailed(events: NormalizedEvent[]): ToolCall
     }
   }
   return projectToolCallsDetailed(output);
-}
-
-export function projectToolCallsFromEvents(events: NormalizedEvent[]): ToolCallProjection[] {
-  return projectToolCallsFromEventsDetailed(events).calls;
 }
 
 export function projectMcpCalls(toolCalls: ToolCallProjection[]): Array<{ namespace: string; name: string }> {
@@ -162,7 +153,7 @@ function extractOutputText(json: Record<string, unknown>): string {
   return text;
 }
 
-export function deriveNormalizedText(events: NormalizedEvent[], json: unknown): string {
+function deriveNormalizedText(events: NormalizedEvent[], json: unknown): string {
   if (json && typeof json === "object" && !Array.isArray(json)) {
     const text = extractOutputText(json as Record<string, unknown>);
     if (text) return text;

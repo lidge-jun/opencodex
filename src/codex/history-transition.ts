@@ -1,15 +1,3 @@
-/**
- * Resolve the transition a history job belongs to.
- *
- * `updateCodexHistoryTransition` had no production caller, so every completed or
- * skipped job left the coordinator row permanently `pending` — a transition was
- * published and never resolved. This is that caller.
- *
- * The classification is `020_history_isolation.md:564-572`, applied rather than
- * reinvented. The two unions do not line up one-to-one, so each outcome is
- * mapped by hand: a cast across them would compile on the words they share and
- * lie about the rest.
- */
 import type { CodexHistoryJobOutcome } from "./history-job";
 import type { CodexHistoryState, CodexTransitionVersion } from "./convergence-types";
 import { updateCodexHistoryTransition } from "./transition-state";
@@ -73,15 +61,8 @@ function classify(outcome: CodexHistoryJobOutcome, txId: string | null): CodexHi
   }
 }
 
-/**
- * Publish the terminal state of a history job against the transition it belongs
- * to. A `conflict` means a newer transition won and is deliberately left alone.
- * A `busy` terminal CAS retries a bounded number of times; when that exhausts,
- * the previously persisted `pending` schedule is left intact — the same update
- * needs the lock that was busy, so it cannot record its own failure
- * (`005_contract.md:277`), and the retry being out of attempts is itself a
- * terminal observation.
- */
+// Publish the terminal state of a history job against the transition it belongs to. A `conflict`
+// means a newer transition won and is deliberately left alone.
 export function resolveCodexHistoryTransition(
   receipt: CodexTransitionVersion,
   outcome: CodexHistoryJobOutcome,

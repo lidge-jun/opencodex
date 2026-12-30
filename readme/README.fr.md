@@ -154,18 +154,6 @@ Voir [SPONSORS.md](../SPONSORS.md).
 <table>
 <tbody>
 <tr>
-<td width="180"><a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"><img src="../assets/sponsors/orcarouter.png" alt="OrcaRouter" width="150"></a></td>
-<td>Merci à <a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme">OrcaRouter</a> pour son soutien à ce projet ! OrcaRouter est une passerelle d'IA compatible OpenAI pour la production : un routage adaptatif qui évalue chaque prompt et l'envoie au modèle qui atteint votre seuil, un basculement automatique, des règles de routage sous forme de code, une tarification fournisseur sans marge avec mise en cache des prompts, ainsi que des garde-fous, un pare-feu d'agents et des journaux de requêtes sur chaque appel, parmi plus de 200 modèles. Choisissez <code>OrcaRouter</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add orcarouter</code> ; <code>orcarouter/auto</code> est le routeur adaptatif.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
-<td>Merci à <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> pour son soutien à ce projet ! TokenLab donne aux agents de code une seule clé API pour les principaux modèles, avec les formats OpenAI Responses et Chat Completions, Anthropic Messages et l'API native de Gemini, streaming et appel d'outils compris. Il fournit aussi un serveur MCP et des Skills pour agents afin de faciliter l'intégration. Choisissez votre mode de livraison et payez à l'usage. Choisissez <code>TokenLab</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add tokenlab</code>.<br><sub>TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。</sub></td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
-<td>Merci à <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> de sponsoriser ce projet ! RunAPI est une passerelle d'API d'IA unifiée : une seule clé d'API ouvre un catalogue de plus de 200 modèles d'OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot et d'autres. Elle prend en charge les formats OpenAI Chat Completions et Responses, Anthropic Messages et l'API native de Gemini, selon le modèle. Le routage intelligent garantit un accès rapide et stable, avec basculement automatique. La facturation se fait à l'usage, avec des prix descendant jusqu'à 10 % des tarifs officiels de l'API. Choisissez <code>RunAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add runapi</code>.</td>
-</tr>
-<tr>
 <td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
 <td>Merci à <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> de sponsoriser ce projet ! CometAPI est une passerelle d'API multimodèle compatible avec OpenAI qui donne aux développeurs accès à plus de 480 modèles d'IA, dont GPT, Grok, Gemini et DeepSeek, via un seul point d'accès et une seule clé d'API. Changez de modèle dans vos flux de développement sans jongler avec des clés ou des facturations distinctes par fournisseur, avec une tarification à l'usage transparente. Choisissez <code>CometAPI</code> dans le sélecteur Add provider ou exécutez <code>ocx provider add cometapi</code>.</td>
 </tr>
@@ -322,7 +310,7 @@ OpenCodex suit l'état conservé par le processus dans les catégories ci-dessou
   rejeu des contrôles natifs, épinglé et jamais évincé.
 - **4 tampons observés** (accumulateurs de traduction, segments finaux d'images/OAuth/Grok) sont
   surveillés pour détecter la pression des octets en cours de traitement, sans éviction.
-- **32 enregistrements de stockages d'état** gèrent les balayages d'expiration (intervalle de 60 s) et la
+- **31 enregistrements de stockages d'état** gèrent les balayages d'expiration (intervalle de 60 s) et la
   réconciliation des générations de configuration afin de supprimer les clés obsolètes des fournisseurs et des comptes.
 - **Les mémos de chemins et d'empreintes** (métadonnées de l'espace de travail, identités renforcées, sels
   d'installation, capacités indiquées par le mode) utilisent des limites LRU selon l'ordre d'insertion (8 à 128 entrées).

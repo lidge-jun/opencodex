@@ -23,12 +23,22 @@ providers guide.
   the account quota probe (`probeAntigravityUsageQuota`) with that account's own access token
   against that project and gets a parsed quota answer. Denial, rate limiting, transport failure, an
   unusable body or a thrown probe all end as `missing_project`. There is no shared default project.
-- **No write on failure.** Every failed record and a cancelled request persist nothing. Cancellation
-  is checked after the probe as well, so a probe that admits after the request was cancelled still
-  returns `import_cancelled` without a write.
+- **No account write on failure.** A failed record and a cancelled request write no account, login or
+  setting. Cancellation is checked after the probe as well, so a probe that admits after the request
+  was cancelled still returns `import_cancelled` without a write.
+- **Recovery data.** The import sends a refresh token, so it runs through the credential protocol
+  (`src/oauth/credential-protocol/`). When Google answered with a new refresh token and a later check
+  failed, `credential-wal/` keeps that token until the next import of the same file claims it. When the
+  outcome of the request is unknown, only the hash of the sent token is kept, in
+  `credential-retired.sqlite`, and importing that token again is refused: the user signs in through the
+  browser. Neither is account state.
+- **Exception: a token that an account already uses.** If a stored account holds the same refresh token, the request
+  uses that token up. The account then gets the new token even if a later check refuses the record or the import is
+  cancelled, because it would lose its login otherwise. It is saved like the result of any refresh of that account.
+  Its identity, login and selection stay, and no account is added.
 - **Persistence.** An admitted record is upserted by identity with the resolved `projectId` and
   `source: "credential-file"`. A later token refresh that discovers no project keeps the stored
-  one (`merged` in `src/oauth/index.ts`).
+  one (`mergeRefreshedCredential` in `src/oauth/merge-refreshed.ts`).
 - **Output.** Results carry only fixed codes and counts; no token, email or upstream text.
 - **Risk acknowledgement.** An imported Antigravity credential carries the same Google
   account-ban risk as a login (`src/oauth/antigravity-risk.ts`). `POST /api/oauth/accounts/import`

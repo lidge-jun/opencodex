@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { consultAdvisor, ADVISOR_INTERNAL_HEADER, advisorDestinationOrigin } from "../../src/advisor/consult";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
-import type { OcxParsedRequest } from "../../src/types";
+import { runExternalAdvisorConsult } from "../../src/advisor/external-consult";
+import { aliasForRoute } from "../../src/claude/alias";
+import { desktop3pAlias } from "../../src/claude/desktop-3p";
+import { resolveAdvisorModelForReportedWorker } from "../../src/server/advisor-destination";
+import type { OcxConfig, OcxParsedRequest } from "../../src/types";
 import { parseRequest } from "../../src/responses/parser";
 import { ADVISOR_ADMISSION_SCOPE_HEADER, decodeAdvisorAdmissionScope } from "../../src/server/advisor-admission-scope";
 
@@ -23,10 +27,24 @@ const baseInput = {
   reason: "manual" as const,
 };
 
+const RATE_LIMIT = 'data: {"error":{"type":"rate_limit_error"}}\n\n';
+const EVENT_STREAM = { "content-type": "text/event-stream" };
+
+function answerWith(parts: string[], { headers, close = true, cancel }: { headers?: Record<string, string>; close?: boolean; cancel?: () => void } = {}): void {
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const part of parts) controller.enqueue(new TextEncoder().encode(part));
+      if (close) controller.close();
+    },
+    cancel,
+  });
+  globalThis.fetch = (async () => new Response(stream, { headers })) as typeof fetch;
+}
+
 describe("consultAdvisor", () => {
   test("only typed stream or model rejections pause optional calls", async () => {
     for (const [response, expected] of [
-      [new Response('data: {"error":{"type":"rate_limit_error"}}\n\n'), true],
+      [new Response(RATE_LIMIT), true],
       [Response.json({ error: { code: "model_not_found" } }, { status: 400 }), true],
       [Response.json({ error: { message: "model_not_found" } }, { status: 400 }), false],
       [new Response('data: {"error":{"type":"server_error","message":"429"}}\n\n'), false],
@@ -42,18 +60,13 @@ describe("consultAdvisor", () => {
     test(`a complete rate-limit event starts backoff before a trailing ${tail}`, async () => {
       let cancelled = false;
       const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode('data: {"error":{"type":"rate_limit_error"}}\n\n'));
-        },
+        start(controller) { controller.enqueue(new TextEncoder().encode(RATE_LIMIT)); },
         pull(controller) {
           if (tail === "read error") controller.error(new Error("upstream disconnected"));
         },
         cancel() { cancelled = true; },
       });
-      globalThis.fetch = (async () => new Response(stream, {
-        headers: { "content-type": "text/event-stream", "retry-after": "7200" },
-      })) as typeof fetch;
-
+      globalThis.fetch = (async () => new Response(stream, { headers: { ...EVENT_STREAM, "retry-after": "7200" } })) as typeof fetch;
       const result = await consultAdvisor(baseInput, {}, "max", 100, undefined, "http://advisor.test");
       expect(result).toMatchObject({ ok: false, advice: "", error: "advisor stream rejected", backoffMs: 7_200_000 });
       if (tail === "stall") expect(cancelled).toBe(true);
@@ -62,27 +75,14 @@ describe("consultAdvisor", () => {
 
   test("caller cancellation while closing a rejected SSE body avoids backoff", async () => {
     const caller = new AbortController();
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('data: {"error":{"type":"rate_limit_error"}}\n\n'));
-      },
-      cancel() { caller.abort(); },
-    });
-    globalThis.fetch = (async () => new Response(stream)) as typeof fetch;
+    answerWith([RATE_LIMIT], { close: false, cancel: () => caller.abort() });
     const result = await consultAdvisor(baseInput, {}, "max", 100, caller.signal, "http://advisor.test");
     expect(result).toMatchObject({ ok: false, cancelled: true, error: "advisor cancelled by the caller" });
     expect(result.backoffMs).toBeUndefined();
   });
 
   test("parses multiline SSE events and headerless event fields split across chunks", async () => {
-    const encoder = new TextEncoder();
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const part of ['eve', 'nt: message\ndata: {"choices":\n', 'data: [{"delta":{"content":"Advice"}}]}\n\ndata: [DONE]\n\n']) controller.enqueue(encoder.encode(part));
-        controller.close();
-      },
-    });
-    globalThis.fetch = (async () => new Response(stream)) as typeof fetch;
+    answerWith(['eve', 'nt: message\ndata: {"choices":\n', 'data: [{"delta":{"content":"Advice"}}]}\n\ndata: [DONE]\n\n']);
     const result = await consultAdvisor(baseInput, {}, "max", 500, undefined, "http://advisor.test");
     expect(result.ok).toBe(true);
     expect(result.advice).toBe("Advice");
@@ -90,13 +90,8 @@ describe("consultAdvisor", () => {
 
   test("stops reading at DONE even when the upstream leaves the body open", async () => {
     let cancelled = false;
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"Advice"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n'));
-      },
-      cancel() { cancelled = true; },
-    });
-    globalThis.fetch = (async () => new Response(stream, { headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+    answerWith(['data: {"choices":[{"delta":{"content":"Advice"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}\n\ndata: [DONE]\n\n'],
+      { headers: EVENT_STREAM, close: false, cancel: () => { cancelled = true; } });
     const result = await consultAdvisor(baseInput, {}, "max", 80, undefined, "http://advisor.test");
     expect(result.ok).toBe(true);
     expect(result.advice).toBe("Advice");
@@ -107,14 +102,7 @@ describe("consultAdvisor", () => {
     test(`ignores events after DONE whether they share its chunk or not (split=${split})`, async () => {
       const head = 'data: {"choices":[{"delta":{"content":"Advice"}}]}\n\ndata: [DONE]\n\n';
       const tail = 'data: {"choices":[{"delta":{"content":" extra"}}]}\n\ndata: {"error":{"message":"late"}}\n\n';
-      const encoder = new TextEncoder();
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          for (const part of split ? [head, tail] : [head + tail]) controller.enqueue(encoder.encode(part));
-          controller.close();
-        },
-      });
-      globalThis.fetch = (async () => new Response(stream, { headers: { "content-type": "text/event-stream" } })) as typeof fetch;
+      answerWith(split ? [head, tail] : [head + tail], { headers: EVENT_STREAM });
       const result = await consultAdvisor(baseInput, {}, "max", 500, undefined, "http://advisor.test");
       expect(result.ok).toBe(true);
       expect(result.advice).toBe("Advice");
@@ -161,10 +149,7 @@ describe("consultAdvisor", () => {
       seenUrl = String(input);
       seenHeaders = Object.fromEntries(new Headers(init?.headers).entries());
       seenBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-      return new Response(JSON.stringify({
-        choices: [{ message: { content: "Check the token refresh window first." } }],
-        usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160 },
-      }), { headers: { "Content-Type": "application/json" } });
+      return Response.json({ choices: [{ message: { content: "Check the token refresh window first." } }], usage: { prompt_tokens: 120, completion_tokens: 40, total_tokens: 160 } });
     }) as typeof fetch;
 
     const scope = { providers: ["deepseek"], models: ["deepseek/deepseek-v4"] };
@@ -175,7 +160,6 @@ describe("consultAdvisor", () => {
     expect(result.usage?.inputTokens).toBe(120);
     expect(result.usage?.outputTokens).toBe(40);
     expect(seenUrl).toBe("http://advisor.test/v1/chat/completions");
-    // The fence header carries this process's server-owned capability, never a literal.
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).toBe(internalCallCapability());
     expect(seenHeaders[ADVISOR_INTERNAL_HEADER]).not.toBe("1");
     expect(decodeAdvisorAdmissionScope(seenHeaders[ADVISOR_ADMISSION_SCOPE_HEADER] ?? null)).toEqual(scope);
@@ -193,8 +177,7 @@ describe("consultAdvisor", () => {
   });
 
   test("upstream HTTP failure fails open with a bounded, redacted error", async () => {
-    globalThis.fetch = (async () =>
-      new Response("upstream exploded with secret sk-abc123456", { status: 502 })) as typeof fetch;
+    globalThis.fetch = (async () => new Response("upstream exploded with secret sk-abc123456", { status: 502 })) as typeof fetch;
     const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test");
     expect(result.ok).toBe(false);
     expect(result.advice).toBe("");
@@ -204,9 +187,7 @@ describe("consultAdvisor", () => {
   });
 
   test("connection refused fails open with a connect error", async () => {
-    globalThis.fetch = (async () => {
-      throw new Error("connect ECONNREFUSED 127.0.0.1:10100");
-    }) as typeof fetch;
+    globalThis.fetch = (async () => { throw new Error("connect ECONNREFUSED 127.0.0.1:10100"); }) as typeof fetch;
     const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test");
     expect(result.ok).toBe(false);
     expect(result.error).toContain("connect_error");
@@ -237,10 +218,7 @@ describe("consultAdvisor", () => {
 
   test("an over-bound admission scope fails before any fetch, with nothing sent", async () => {
     let fetchCount = 0;
-    globalThis.fetch = (async () => {
-      fetchCount += 1;
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
+    globalThis.fetch = (async () => { fetchCount += 1; return Response.json({}); }) as typeof fetch;
     const oversized = { providers: ["deepseek"], models: ["deepseek/" + "m".repeat(20_000)] };
     const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test", oversized);
     expect(result.ok).toBe(false);
@@ -262,11 +240,7 @@ describe("consultAdvisor", () => {
         controller.close();
       },
     });
-    globalThis.fetch = (async () => new Response(stream, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream; charset=utf-8" },
-    })) as typeof fetch;
-
+    globalThis.fetch = (async () => new Response(stream, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } })) as typeof fetch;
     const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test");
     expect(result.ok).toBe(true);
     expect(result.advice).toBe("First second");
@@ -286,11 +260,7 @@ describe("consultAdvisor", () => {
         controller.close();
       },
     });
-    globalThis.fetch = (async () => new Response(activeStream, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-    })) as typeof fetch;
-
+    globalThis.fetch = (async () => new Response(activeStream, { headers: EVENT_STREAM })) as typeof fetch;
     const okResult = await consultAdvisor(baseInput, {}, "max", 45, undefined, "http://advisor.test");
     expect(okResult.ok).toBe(true);
     expect(okResult.advice).toBe("Step 1 Step 2 Step 3");
@@ -303,16 +273,11 @@ describe("consultAdvisor", () => {
           try { controller.enqueue(encoder.encode(": opencodex heartbeat\n\n")); } catch { if (iv !== undefined) clearInterval(iv); }
         }, 12);
       },
-      cancel() {
-        if (iv !== undefined) clearInterval(iv);
-      },
+      cancel() { if (iv !== undefined) clearInterval(iv); },
     });
     globalThis.fetch = (async (_url, init) => {
       init?.signal?.addEventListener("abort", () => {}, { once: true });
-      return new Response(heartbeatOnlyStream, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      });
+      return new Response(heartbeatOnlyStream, { headers: EVENT_STREAM });
     }) as typeof fetch;
 
     const timedOut = await consultAdvisor(baseInput, {}, "max", 40, undefined, "http://advisor.test");
@@ -321,12 +286,7 @@ describe("consultAdvisor", () => {
   });
 
   test("in-stream SSE error returns bounded advisor HTTP 502", async () => {
-    const body = 'data: {"error":{"message":"sensitive prompt echo"}}\n\n';
-    globalThis.fetch = (async () => new Response(body, {
-      status: 200,
-      headers: { "Content-Type": "text/event-stream" },
-    })) as typeof fetch;
-
+    answerWith(['data: {"error":{"message":"sensitive prompt echo"}}\n\n'], { headers: EVENT_STREAM });
     const result = await consultAdvisor(baseInput, {}, "max", 5_000, undefined, "http://advisor.test");
     expect(result.ok).toBe(false);
     expect(result.error).toBe("advisor HTTP 502");
@@ -351,5 +311,44 @@ describe("consultAdvisor", () => {
     const result = await consultAdvisor(baseInput, {}, "max", 50, undefined, "http://advisor.test");
     expect(result.ok).toBe(true);
     expect(result.advice).toBe("Frame 1 Frame 2 Frame 3");
+  });
+});
+
+describe("a worker that only reports its model", () => {
+  const custom = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["claude-opus-5-5"], modelAliases: { "claude-opus-5-5": "quick" } };
+  const config = {
+    port: 10100,
+    providers: { anthropic: { adapter: "anthropic", baseUrl: "https://api.anthropic.com" }, custom },
+    combos: { mine: { alias: "claude-opus-5-5", strategy: "failover", targets: [{ provider: "custom", model: "claude-opus-5-5" }] } },
+    claudeCode: { modelMap: { "claude-haiku-5-5": "custom/claude-opus-5-5" } },
+  } as unknown as OcxConfig;
+  const primary = "anthropic/claude-opus-5-5";
+
+  test("is answered by the fallback when it is the Advisor itself, and otherwise told that the advice is its own", async () => {
+    for (const [workerModel, fallbackModel, asked, sameModelAsWorker] of [
+      ["claude-opus-5-5", "gpt-6-astra", "gpt-6-astra", undefined],
+      ["claude-sonnet-5-5", "gpt-6-astra", primary, undefined],
+      ["", "gpt-6-astra", primary, undefined],
+      ["claude-opus-5-5", "", primary, true],
+    ] as const) {
+      const advisor = { enabled: true, effort: "xhigh", policy: "manual", contextSharingConsent: "v1", model: primary, fallbackModel };
+      const { status, body } = await runExternalAdvisorConsult({ ...config, advisor } as OcxConfig, { question: "Is this right?", workerModel, waitMs: 1_000 }, {
+        consultFn: async ({ advisorModel }) => ({ ok: true, advice: `From ${advisorModel}.`, advisorModel, durationMs: 1 }),
+      });
+      expect([status, body.advice, body.advisorModel, body.sameModelAsWorker]).toEqual([200, `From ${asked}.`, asked, sameModelAsWorker]);
+      expect(String(body.content).includes("no independent second opinion")).toBe(sameModelAsWorker === true);
+    }
+  });
+
+  test("counts as its model under every name a client can use, and a combo as no model", () => {
+    const ask = (reported: string, model: string) => resolveAdvisorModelForReportedWorker(reported, config, { model, fallbackModel: "gpt-6-astra" }).model;
+    const generated = [aliasForRoute("custom", "claude-opus-5-5")!, desktop3pAlias("custom", "claude-opus-5-5")];
+    for (const name of ["claude-opus-5-5", " Claude-Opus-5-5[1m] ", "claude-opus-5-5--fast", "bedrock/claude-opus-5-5", "custom/quick", "claude-haiku-5-5", ...generated]) {
+      expect([name, ask(name, "custom/quick")]).toEqual([name, "gpt-6-astra"]);
+      expect([name, ask(name, "custom/different")]).toEqual([name, "custom/different"]);
+      expect([name, ask(name, "combo/mine")]).toEqual([name, "combo/mine"]);
+    }
+    expect(ask("combo/mine", "custom/quick")).toBe("custom/quick");
+    expect(ask("custom/quick", "claude-opus-5-5")).toBe("claude-opus-5-5");
   });
 });

@@ -1,10 +1,3 @@
-/**
- * `GET|PUT /api/fallback`: the OCX-11 fallback state (`ocx.fallback/1`) and its one scoped write.
- *
- * GET is a passive read. A Remote Link Child reaches it through the read-only link relay
- * (`LINK_MANAGEMENT_READ_PATHS`); there it drops link aliases (`buildFallbackState` passive). PUT
- * runs on the Home only: a Child's relay and CLI refuse writes before sending.
- */
 import { rebaseAdoptedKeys } from "../../config/live-reconcile";
 import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import type { ManagementContext } from "./context";

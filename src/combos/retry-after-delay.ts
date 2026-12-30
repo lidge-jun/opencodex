@@ -1,7 +1,7 @@
 import { parseHttpDate } from "../lib/http-date";
 
 export const MAX_COOLDOWN_MS = 10 * 60_000;
-export const MAX_SERVER_DELAY_MS = 24 * 60 * 60_000;
+const MAX_SERVER_DELAY_MS = 24 * 60 * 60_000;
 
 /** Parse a Retry-After delay, optionally retaining an upstream delay up to one day. */
 export function parseRetryAfterMs(

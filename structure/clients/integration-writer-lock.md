@@ -13,6 +13,10 @@ Which files belong to a client and what a mutation may change is owned by [Clien
 `src/integrations/writer.ts` takes the writer lock for every client in `src/integrations/registry.ts`. The registry has no
 switch for it, so a new client cannot be added without it.
 
+Codex, Claude Code and Grok Build have their own writers, and many of them cannot await. They take the same lock file through
+`tryHoldWriterLockSync`, one attempt under the same record, abandonment and takeover rules. `src/codex/config-write-lock.ts`
+wraps it for `config.toml` and adds the older `<file>.ocx-write.lock` until 2.102.0.
+
 ## Which file is locked
 
 The lock of `<file>` is its sibling `<file>.lock`. A mutation locks, in this order:
@@ -44,7 +48,8 @@ of JSON:
 | `pid` | Holder's process ID. |
 | `processStartTime` | OS creation identity from `src/lib/process-holder.mjs`: `linux:<boot_id>:<ticks>`, `darwin:<sec>:<usec>` or `win32:<.NET ticks>`. `null` when unreadable. |
 | `pidSpace` | Where the PID was issued: the `ownerScope` digests of `process-holder.mjs`, or `{"unprovable":true}`. |
-| `ownerScope` | What is protected: `integration:<client id>`. |
+| `machine` | Digest of the machine ID (`src/integrations/writer-lock-machine.ts`), which stays the same after a restart and is read without starting a program. `null` when unreadable, missing up to 2.100.38. |
+| `ownerScope` | What is protected: `integration:<client id>`, or `codex-config` for `config.toml` of Codex and Grok Build. |
 | `acquiredAt` | ISO 8601 UTC time, for people. No decision reads it. |
 
 A writer creates a private `<file>.lock.<uuid>.staged` file and hard-links it to the lock name, so readers never see a
@@ -62,7 +67,7 @@ seconds among all its locks, and tries each at least once. It removes a lock onl
 
 | Contents | Removed when |
 | --- | --- |
-| Version 1 record | `observeRecordedHolder` answers `gone`: the PID is unused, or belongs to a process with another start time, in a PID space the record proves. |
+| Version 1 record | `observeRecordedHolder` answers `gone`: the PID is unused, or belongs to a process with another start time, in a PID space the record proves. The record must come from this machine: from the same boot, or with the same `machine`. One without that field goes by the host name in `pidSpace`. |
 | Bare PID, or JSON with a PID that is not a valid record | The PID is unused and the file is at least 10 minutes old. |
 | Empty, truncated or unknown | The file is at least 10 minutes old. |
 
@@ -84,7 +89,7 @@ rule through `<lock>.takeover.takeover`, and so on; each level exists only after
 ## Locks that stay
 
 These keep a lock whose holder is gone, because the evidence is missing: a container restarted into a new PID namespace, a
-host renamed since the crash, a start time the OS did not report whose PID was reused, and a bare PID that was reused. The
+host renamed since the crash, a machine whose ID could not be read and that was restarted since (on macOS and Windows also without a restart), a start time the OS did not report whose PID was reused, and a bare PID that was reused. The
 process that gives up logs the lock, any `.takeover` claim beside it, and the recorded PIDs locally. The HTTP answer carries
 no path. Deleting every named file by hand is the recovery: a claim left behind would block the next takeover.
 

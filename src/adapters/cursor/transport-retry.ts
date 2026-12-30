@@ -21,13 +21,7 @@ export const CURSOR_RETRY_MAX_MS = 2_000;
  */
 export const CURSOR_BUDGET_TARGET_KEY = "cursor";
 
-/**
- * How one Cursor turn participates in the enclosing logical request (#4546).
- *
- * Both fields are optional and the whole object defaults to empty, which is what keeps a
- * context-free unit call unlimited: this transport is exercised directly by tests that build no
- * request at all, and a mandatory budget would have made every one of them a budget test.
- */
+/** How one Cursor turn participates in the enclosing logical request. */
 export interface CursorTurnExecutionOptions {
   /** Absent means unlimited; present means every retry is a physical send the request pays for. */
   sendBudget?: RequestExecutionBudget;
@@ -37,13 +31,11 @@ export interface CursorTurnExecutionOptions {
 }
 
 /**
- * True only for clearly transient failures that occur BEFORE the run request is committed to the
- * wire (connection refused/reset/timeout, immediate HTTP/2 GOAWAY, gRPC/Connect "unavailable").
- * Conservative by design: auth, invalid-request, and anything ambiguous is non-retryable so we
- * never replay a turn the Cursor server might already have accepted.
+ * True only for clearly transient failures that occur BEFORE the run request is committed to the wire
+ * (connection refused/reset/timeout, immediate HTTP/2 GOAWAY, gRPC/Connect "unavailable").
  */
 export function isRetryableCursorError(err: unknown): boolean {
-  // A held run whose stream was gone before any tool result was written: replaying is safe (#8986).
+  // A held run whose stream was gone before any tool result was written: replaying is safe.
   if (err instanceof HeldCursorRunGoneError) return true;
   // Local envelope failures are deterministic: the same request produces the same rejection.
   // Checked before the text heuristics below, which would otherwise have to infer this from
@@ -82,28 +74,12 @@ export function cursorRetryDelayMs(attempt: number): number {
   });
 }
 
-/**
- * A transport is safe to retry only if it explicitly reports the run request was never committed.
- * A transport without `requestCommitted` is treated as committed (not retryable) — fail safe.
- */
+/** A transport is safe to retry only if it explicitly reports the run request was never committed. */
 function requestUncommitted(transport: CursorTransport): boolean {
   return typeof transport.requestCommitted === "function" && transport.requestCommitted() === false;
 }
 
-/**
- * Run a Cursor turn with bounded retry on pre-commit transient failures.
- *
- * `onEvent` receives every server message. Retry happens only when ALL hold:
- *  - nothing has been emitted yet this turn,
- *  - the failing transport reports the run request was not committed to the wire,
- *  - the error is a transient pre-commit failure.
- * Otherwise the error propagates (the adapter maps it to a user-facing message).
- *
- * `execution` carries the enclosing request's send budget. Each attempt here is a real re-send
- * of the whole turn, so an outer cap that counted one adapter entry counted at most a third of
- * what went upstream; when a budget is present every attempt is admitted against it and an
- * exhausted request stops before opening another transport (#4546).
- */
+/** Run a Cursor turn with bounded retry on pre-commit transient failures. */
 export async function runCursorTurnWithRetry(
   makeTransport: (input: CursorTransportFactoryInput) => CursorTransport,
   input: CursorTransportFactoryInput,

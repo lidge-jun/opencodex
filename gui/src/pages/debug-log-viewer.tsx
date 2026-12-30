@@ -14,10 +14,6 @@ const STREAM_LABEL = {
   injection: "debug.streamInjection",
 } as const satisfies Record<LogStream, string>;
 
-/*
- * The debug stream as a live tail (React Bits monitoring-5): a header with the stream switch,
- * a manual refresh and the follow toggle, an inset body of monospace lines, and a footer count.
- */
 export function DebugLogViewer({
   debug,
   stream,

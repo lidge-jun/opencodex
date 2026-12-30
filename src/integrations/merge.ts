@@ -88,6 +88,8 @@ export function formatSelectorConjunction(criteria: readonly SelectorCriterion[]
 }
 
 export function parseSegment(raw: string): PathSegment {
+  // A path can come from a damaged ownership record.
+  if (typeof raw !== "string") throw new InvalidSelectorError();
   if (raw.startsWith(SELECTOR_CONJUNCTION_PREFIX)) {
     if (!raw.endsWith("]")) throw new InvalidSelectorError();
     const parts = raw.slice(SELECTOR_CONJUNCTION_PREFIX.length, -1).split(",");
@@ -109,7 +111,7 @@ export function parseSegment(raw: string): PathSegment {
 }
 
 /** The `field=value` list a selector segment spells, for messages and seeding. */
-export function selectorPairs(criteria: readonly SelectorCriterion[]): string {
+function selectorPairs(criteria: readonly SelectorCriterion[]): string {
   return criteria.map(criterion => `${criterion.field}=${criterion.value}`).join(", ");
 }
 

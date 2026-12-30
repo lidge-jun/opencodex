@@ -5,7 +5,7 @@ import { routedSlug, slugEquivalenceKey } from "./slug-codec";
 import { comboDisabledModelSelectors } from "../combos/types";
 import { providerUsesKeyAuthOverride } from "./key-store";
 
-export const INITIAL_MODEL_SELECTION_THRESHOLD = 20;
+const INITIAL_MODEL_SELECTION_THRESHOLD = 20;
 type Selection = NonNullable<OcxProviderConfig["initialModelSelection"]>;
 
 /** Read only the public, non-secret shape; editor input never owns this state. */

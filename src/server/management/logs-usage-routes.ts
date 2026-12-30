@@ -38,14 +38,13 @@ import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { clearThreadAccountMap } from "../../codex/routing";
 import { primeCodexPoolQuotas } from "../../codex/auth-api";
 import { DEFAULT_PROVIDER_CONTEXT_CAP, globalContextCapValue, providerContextCap, providerContextCaps, setAllProviderContextCaps, setGlobalContextCapValue, setProviderContextCap } from "../../providers/context-cap";
-import { executeArchivedCleanup, listTrashEntries, pickWireCleanupTestHooks, previewArchivedCleanup, type CleanupMode, type RestoreErrorCode } from "../../storage/cleanup";
+import { previewArchivedCleanup } from "../../storage/cleanup/preview";
+import { pickWireCleanupTestHooks } from "../../storage/cleanup/execute";
+import { listTrashEntries } from "../../storage/cleanup/restore";
+import type { CleanupMode, RestoreErrorCode } from "../../storage/cleanup/types";
 import { runArchivedCleanupJob } from "../../storage/cleanup-job";
 import { getRestoreTrashTestStreamResponse, runRestoreTrashEntryJob } from "../../storage/restore-job";
-import {
-  normalizeStorageCleanupPolicy,
-  parseStorageCleanupPolicyInput,
-  writeStorageCleanupPolicyToConfig,
-} from "../../storage/policy";
+import { normalizeStorageCleanupPolicy, parseStorageCleanupPolicyInput, writeStorageCleanupPolicyToConfig } from "../../storage/policy";
 import {
   getStorageCleanupPolicyJobState,
   getStorageCleanupPolicyTestStreamResponse,
@@ -124,7 +123,6 @@ function configuredUsageKeyIds(config: OcxConfig): string[] {
   return snapshotConfiguredKeyIds(keys.map(key => key.id));
 }
 
-/** Only used after a previously authorized session expires during an async read. */
 function expiredUsageSession(): Response {
   return Response.json({ error: "session_expired" }, { status: 401, headers: { "cache-control": "no-store" } });
 }
@@ -298,13 +296,6 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     if (denied) return denied;
     if (ctx.config.runtimeRole === "client") return jsonResponse({ error: "device inventory unavailable on a child" }, 403);
     try {
-      // One entry per configured key: exactly the IDs the facets route can select, bounded like
-      // them, so the picker can list them before (or without) counts. `configured` tells the
-      // picker this server sends that roster; older servers listed only link keys. Remote Link
-      // records only supply labels, so a link whose key was removed adds nothing. A key without a
-      // link (a hub's direct clients) is labelled by the name the operator gave it in the API tab,
-      // with `linked: false` so the picker does not call it a Remote Link. An ambiguous link alias
-      // or an unnamed key stays unlabelled.
       const links = new Map<string, string | null>();
       for (const link of readStoreFor(ctx).links) {
         links.set(link.apiKeyId, links.has(link.apiKeyId) ? null : link.alias);
@@ -386,10 +377,6 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         historyIncomplete: projection.historyIncomplete,
         unattributedFailures: projection.unattributedFailures,
         invalidTimestampFailures: projection.invalidTimestampFailures,
-        // Every field here is a closed roster member, a count or a timestamp. The scanner's
-        // checkpoint identity, the configured provider name, the model and the account label
-        // stay internal -- a grouping that promises to carry no content has to keep that
-        // promise at its boundary too.
         failures: projection.groups,
       });
     }
@@ -780,7 +767,6 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
           policy: normalizeStorageCleanupPolicy(config.storageCleanupPolicy),
         }, 409);
       }
-      // Return promptly — clients poll GET for skip/defer/success/error outcomes.
       return jsonResponse({
         ok: true,
         started: true,

@@ -108,7 +108,6 @@ describe("typed input media inspection", () => {
       )).toBeUndefined();
     }
 
-    // A top-level Responses audio item has no translated Chat converter.
     expect(untranslatedResponsesInputMedia({ input: [AUDIO] }, { allowUserAudio: true, allowToolOutputAudio: true })).toBe("audio");
     expect(untranslatedResponsesInputMedia(
       { input: [{ role: "user", content: [{ type: "input_audio", audio_url: "https://example.test/a.wav" }] }] },
@@ -133,7 +132,6 @@ describe("typed input media inspection", () => {
       { input: [{ type: "message", role: "developer", content: [AUDIO] }] },
       { allowUserAudio: true, allowToolOutputAudio: true },
     )).toBe("audio");
-    // Developer documents keep their existing lossless carrier.
     expect(untranslatedResponsesInputMedia(
       { input: [{ type: "message", role: "developer", content: [INLINE_FILE] }] },
       { allowUserAudio: true, allowToolOutputAudio: true },

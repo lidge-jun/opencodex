@@ -1,6 +1,7 @@
 /** One-click re-login on the shared CLI account card and in the Antigravity accounts tab. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import type { UnifiedAccountQuota } from "../../src/providers/quota-unified/types";
@@ -13,8 +14,7 @@ const quota = (accountId: string, status: UnifiedAccountQuota["status"] = "ok"):
   provider: "antigravity-acp", accountId, source: "agy-cli", status, updatedAt: status === "ok" ? 1 : null, checkedAt: 1, stale: false,
   groups: status === "ok" ? [{ id: "gemini", name: "Gemini Models", buckets: [{ id: "gemini-5h", window: "5h", remainingFraction: 0.6 }] }] : [],
 });
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT", "fetch"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -23,10 +23,11 @@ let posts: unknown[] = [];
 let refusal: { status: number; error: string } | "offline" | null = null;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  posts = []; refusal = null;
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  posts = [];
+  refusal = null;
   list = { names: ["default", "home", "work"], selected: "work", canOpenTerminal: true, strategy: "sticky-cache", current: ["work"],
     accounts: [{ name: "default", quota: quota("default") }, { name: "home", quota: quota("home") }, { name: "work", quota: quota("work", "needs_login") }] };
   const fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -40,17 +41,11 @@ beforeEach(() => {
     }
     return Response.json(structuredClone(list));
   };
-  for (const [key, value] of Object.entries({ document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true, fetch })) {
-    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  }
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch(fetch as typeof fetch);
 });
 afterEach(async () => {
-  await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = null;
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previous[key] });
-  win.close();
 });
 
 const set = (name: string, patch: Partial<AgyAccount>) => { list.accounts = list.accounts.map(account => account.name === name ? { ...account, ...patch } : account); };

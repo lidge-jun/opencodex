@@ -862,7 +862,6 @@ describe("provider cache affinity (end-to-end)", () => {
       expect(response.status).toBe(429);
       await response.text();
       addFinalRequestLog(nextRequestLogId(), Date.now(), log, response.status);
-      // Inspect the actual binding before attribution, so release defects fail visibly too.
       expect(boundEntryIdForLane(lane)).toBe("a");
       expect(log.cacheAffinity).not.toBe("released");
       expect(log.terminalSource).toBe("synthetic");
@@ -986,8 +985,6 @@ describe("provider cache affinity (end-to-end)", () => {
     failingKeys.clear();
     seenAuth.length = 0;
     const fresh = await turn(config, "conv-1");
-    // The failed turn's rotation committed key-b, so fresh placement starts
-    // there; the cooled binding does not drag the conversation back to a.
     expect(seenAuth[0]).toBe("Bearer key-b");
     expect(fresh.cacheAffinity).toBe("bound");
   });

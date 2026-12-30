@@ -99,7 +99,6 @@ const REINJECT_AND_READ_JOURNAL = [
   "})();",
 ].join(String.fromCharCode(10));
 
-/** Preserve a user edit made after the first injection across reinjection and restore. */
 const REINJECT_AFTER_USER_EDIT_RESTORE = [
   'const fs = require("fs");',
   'const path = require("path");',
@@ -131,7 +130,6 @@ const REINJECT_AFTER_USER_EDIT_RESTORE = [
 ].join(String.fromCharCode(10));
 
 function runScript(codexHome: string, script: string): { stdout: string; stderr: string; status: number } {
-  // Normally disabled; reproduces a healthy child exceeding the old case limit.
   const delayMs = Number(process.env.OCX_TEST_CODEX_RESTORE_DELAY_MS ?? 0);
   if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 60_000) {
     throw new Error("invalid restore child delay fault");
@@ -173,7 +171,6 @@ describe("#1798 restore after the Codex app rewrites the config", () => {
     // The reported defect: the proxy URL survives, so plain Codex talks to a dead port.
     expect(restored).not.toContain("openai_base_url");
     expect(restored).not.toContain("127.0.0.1:10100");
-    // The user's own pre-injection content is still theirs.
     expect(restored).toContain("gpt-5.5");
   }, 2 * SPAWN_BUDGET_MS);
 
@@ -231,9 +228,6 @@ describe("#1798 restore after the Codex app rewrites the config", () => {
   }, 2 * SPAWN_BUDGET_MS);
 
   test("the routed catalog we wrote is restored even when the rewrite dropped model_catalog_json", () => {
-    // The catalog half of #1798. Restore used to re-resolve its target from the CURRENT
-    // config, so a rewrite that removed `model_catalog_json` sent it to the default catalog
-    // while the proxy-written models_cache.json kept every routed entry.
     writeFileSync(join(testDir, "config.toml"), 'model = "gpt-5.5"' + String.fromCharCode(10), "utf8");
 
     const r = runScript(testDir, CATALOG_REWRITE_RESTORE);

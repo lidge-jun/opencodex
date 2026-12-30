@@ -1,18 +1,4 @@
-/**
- * Failures grouped by what they have in common, rebuilt from the canonical ledger.
- *
- * This is the derived form of #3748. The original built a second durable store; this holds only
- * a count and two timestamps per group, and every one of them falls out of a scan of
- * usage.jsonl. Delete a row from the ledger and it leaves this projection on the next rebuild,
- * which is what it means for retention to have one owner rather than four.
- *
- * What it deliberately does NOT hold: the occurrence list the original retained (a second copy
- * of history with its own retention policy), and the mutable monitoring/dispatched/fixed/ignored
- * remediation status with its free-text notes. Those are operator state, not event history: they
- * cannot be reconstructed from immutable request rows, so presenting them as a derived ledger
- * would be presenting a claim this projection cannot make. They need their own owner if they are
- * wanted, keyed by the fingerprint below.
- */
+/** Failures grouped by what they have in common, rebuilt from the canonical ledger. */
 import { getProviderRegistryEntry } from "../providers/registry";
 import { baseProviderLabel } from "../providers/label";
 import {
@@ -35,15 +21,7 @@ import {
   type PersistedUsageEntry,
 } from "./log";
 
-/**
- * The configured provider name reduced to a registry member, or null.
- *
- * The durable `provider` is whatever the user named their provider entry, so it is open text and
- * cannot enter a key that promises to carry no content. Resolving it against the registry makes
- * the value closed by construction: either it is one of the ids this build ships, or it is
- * nothing. A user who names a provider after themselves groups under `null`, which is the
- * correct answer -- the projection does not know which provider it is.
- */
+/** The configured provider name reduced to a registry member, or null. */
 export function failureProviderClass(provider: string): string | null {
   return getProviderRegistryEntry(baseProviderLabel(provider))?.id ?? null;
 }
@@ -58,11 +36,7 @@ export interface FailureProjectionGroup extends FailureFingerprintFacts {
 export interface FailureProjectionSnapshot {
   fingerprintVersion: typeof FAILURE_FINGERPRINT_VERSION;
   groups: readonly FailureProjectionGroup[];
-  /**
-   * Failed rows written before the recorder stored a cause. Counted rather than bucketed under
-   * an invented "unknown" cause, because a group an operator cannot act on is worse than a
-   * number that says how much history predates the field.
-   */
+  /** Failed rows written before the recorder stored a cause. */
   unattributedFailures: number;
   /** Failed rows whose timestamp is not a finite number, so they cannot date a group. */
   invalidTimestampFailures: number;

@@ -8,6 +8,7 @@ import { setIntegrationEnabled } from "../../src/codex/desired-state";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
 import { armClaudeCodeBaseline, saveConfigPreservingClaudeCode } from "../../src/config";
 import type { ManagementApiDeps } from "../../src/server/management/context";
+import { releaseWriterLockSync, tryHoldWriterLockSync } from "../../src/integrations/writer-lock";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
@@ -19,8 +20,6 @@ let previousHome: string | undefined;
 let previousLibrary: string | undefined;
 let previousClaudeConfigDir: string | undefined;
 
-// These tests pin the gateway (third-party profile) path; first-party is covered by
-// tests/claude-integration/claude-desktop-first-party.test.ts.
 function config(): OcxConfig {
   return {
     port: 10100,
@@ -397,6 +396,29 @@ test("explicit enable re-reads desired state after catalog fetch and skips a con
   expect(writes).toBe(0);
 });
 
+test("another process writing Claude's settings is reported as busy, and what was done is said", async () => {
+  writeFileSync(join(root, "config.json"), JSON.stringify(config()));
+  mkdirSync(process.env.CLAUDE_CONFIG_DIR!, { recursive: true });
+  const other = tryHoldWriterLockSync(join(process.env.CLAUDE_CONFIG_DIR!, "settings.json"), "claude-settings");
+  if (other.kind !== "held") throw new Error(other.kind);
+  const gateway: ManagementApiDeps = { fetchAllModels: async () => [],
+    writeDesktop3pConfig: () => ({ written: true, path: join(library, "new.json"), fingerprint: "fingerprint" }) };
+  try {
+    const on = await toggle(true, gateway);
+    expect(on.status).toBe(409);
+    expect(on.body).toMatchObject({ reason: "write_failed", message: expect.stringContaining("Gateway applied, but another OpenCodex process") });
+    const applied = await dispatch("/api/claude-desktop/apply", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode: "static" }),
+    }, gateway);
+    expect(applied!.status).toBe(409);
+    expect(await applied!.json()).toMatchObject({ reason: "busy", applied: true, mode: "gateway" });
+    const off = await toggle(false);
+    expect(off.status).toBe(409);
+    expect(off.body).toMatchObject({ reason: "write_failed", desiredEnabled: false, message: expect.stringContaining("The switch was saved, but another OpenCodex process") });
+  } finally { releaseWriterLockSync(other.lock); }
+  expect((await toggle(false)).status).toBe(200);
+});
+
 test("explicit enable honors the Claude Desktop native-model opt-out", async () => {
   const persisted = { ...config(), claudeCode: { desktopMode: "gateway" as const, desktopNativeModels: false } };
   writeFileSync(join(root, "config.json"), JSON.stringify(persisted));
@@ -438,7 +460,6 @@ test("POST /apply enables from a stale OFF server snapshot instead of cancelling
 
   expect(response!.status).toBe(200);
   expect(writes).toBe(1);
-  // Desired ON survives the profile/fingerprint saves that follow it.
   expect(persistedIntent()).toBeUndefined();
 });
 
@@ -493,12 +514,10 @@ test("POST /apply leaves the reused server snapshot agreeing with disk", async (
     body: JSON.stringify({ mode: "static" }),
   }, deps, staleSnapshot))!.status).toBe(200);
 
-  // (1) the SAME snapshot object now reports ON through the native GET
   const status = await dispatch("/api/native-integrations", undefined, deps, staleSnapshot);
   const clients = (await status!.json() as { clients: Array<{ clientId: string; desiredEnabled: boolean }> }).clients;
   expect(clients.find(client => client.clientId === "claude-desktop")?.desiredEnabled).toBe(true);
 
-  // (2) a later whole-snapshot save (the Desktop profile PUT) cannot write OFF back
   await dispatch("/api/claude-desktop", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },

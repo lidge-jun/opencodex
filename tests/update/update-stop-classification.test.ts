@@ -290,7 +290,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
     // a slow host's update after the proxy had stopped and before recovery ran. The repair has no
     // timeout of its own in the launcher, so it is counted at the worker's own repair cap.
     expect(read("src/update/npm-install.mjs")).toContain("const JOIN_MS = 10000;");
-    expect(read("bin/ocx.mjs")).toContain("const UPDATED_STATUS_PROBE_MS = 60_000;");
+    expect(read("src/update/launcher-service-flow.mjs")).toContain("export const UPDATED_STATUS_PROBE_MS = 60_000;");
     expect(UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(
       WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_NPM_INSTALL_TIMEOUT_MS + 10_000 + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + 60_000,
     );

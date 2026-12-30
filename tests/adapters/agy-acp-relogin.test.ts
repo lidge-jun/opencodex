@@ -326,7 +326,6 @@ describe.skipIf(process.platform === "win32")("re-login of an existing agy label
     const run = reloginProfile("default", async (_, signal) => {
       await cancelRelogin("default", config, root);
       if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
-      // Simulate a CLI still finishing a live write during its termination grace.
       observed.push(await reserveRelogin("default", config, root));
       observed.push(await reloginProfile("default", async () => {}, { config, root }).then(() => "started", error => error.name));
       observed.push(authority("default"));

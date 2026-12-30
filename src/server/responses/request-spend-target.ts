@@ -22,7 +22,6 @@ export function responsesHostedAdvisorSpendTarget(context: RequestLogContext, fa
   return hostedAdvisorTargets.get(context)?.(provider) ?? responsesSpendTarget(context, fallbackPool);
 }
 
-/** Resolve late, after queued negotiation; ordinary callers retain their original pool fallback. */
 export function responsesSpendTarget(context: RequestLogContext, fallbackPool?: string): PhysicalSpendTarget {
   return targets.get(context)?.() ?? {
     poolId: context.spendPoolId ?? fallbackPool ?? context.provider,

@@ -2,7 +2,7 @@ import { useUnifiedPoolCopy } from "../../i18n/unified-pool-copy";
 import type { PoolCircuitState } from "../../pool-settings";
 import "./unified-pool.css";
 
-export interface CircuitBreakerPillProps {
+interface CircuitBreakerPillProps {
   state: PoolCircuitState;
   /** Optional cooldown expiry (ISO string or epoch ms) for tooltip context. */
   until?: string | number | null;

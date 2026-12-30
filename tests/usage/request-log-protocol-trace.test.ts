@@ -1,7 +1,3 @@
-/**
- * The observed protocol trace on request-log rows (PF-02): computed at finalize, carried
- * through the persisted usage row, re-validated on read, and filterable by `protocolMode`.
- */
 import { describe, expect, test } from "bun:test";
 import type { ProtocolTraceV1 } from "../../src/protocols/dto";
 import { markProtocolBlocked, markProtocolEntry } from "../../src/protocols/trace";

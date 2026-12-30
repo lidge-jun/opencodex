@@ -448,7 +448,6 @@ describe("xAI prompt-cache conv-id affinity", () => {
 
     expect(effective.headers?.[XAI_CONV_ID_HEADER]).toBe(deriveXaiConvId("codex-session-abc"));
     expect(effective.headers?.[XAI_CONV_ID_HEADER]).toMatch(/^[0-9a-f]{32}$/);
-    // Stable across requests (cache affinity) and never the raw session id.
     expect(again.headers?.[XAI_CONV_ID_HEADER]).toBe(effective.headers?.[XAI_CONV_ID_HEADER]);
     expect(effective.headers?.[XAI_CONV_ID_HEADER]).not.toContain("codex-session-abc");
   });
@@ -494,7 +493,6 @@ describe("xAI prompt-cache conv-id affinity", () => {
     const mixedResolved = resolveProviderTransport("xai", mixed, "codex-session-abc");
 
     expect(lowerResolved.headers?.[XAI_CONV_ID_HEADER]).toBe("user-pinned");
-    // Mixed casing: the generated lowercase header must be suppressed entirely.
     expect(mixedResolved.headers?.["X-Grok-Conv-Id"]).toBe("user-pinned-mixed");
     expect(mixedResolved.headers?.[XAI_CONV_ID_HEADER]).toBeUndefined();
     const convIdKeys = Object.keys(mixedResolved.headers ?? {}).filter(k => k.toLowerCase() === XAI_CONV_ID_HEADER);
@@ -509,7 +507,6 @@ describe("xAI prompt-cache conv-id affinity", () => {
     const versionKeys = Object.keys(resolved.headers ?? {}).filter(k => k.toLowerCase() === "x-grok-client-version");
     expect(versionKeys).toEqual(["X-Grok-Client-Version"]);
     expect(resolved.headers?.["X-Grok-Client-Version"]).toBe("0.2.94");
-    // Untouched defaults still apply.
     expect(resolved.headers?.["x-grok-client-identifier"]).toBe("opencodex");
   });
 });

@@ -185,7 +185,6 @@ describe("filtered usage index paging contract", () => {
     ];
     for (const [label, query] of cases) {
       const details = usageFilterCandidatePlan(query, { paged: true });
-      // Every branch is a labeled block; `USE TEMP B-TREE` in any of them is the defect.
       expect({ label, sorts: details.filter(detail => /TEMP B-TREE/i.test(detail)) })
         .toEqual({ label, sorts: [] });
       // A plan that reported no branches would pass the sort check vacuously.

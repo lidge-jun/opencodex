@@ -1,11 +1,9 @@
-import { fetchApiSessionValidation, fetchDesktopSession, isUnsentWrite } from "./api";
-import { discardResponseBody, withFetchDeadline } from "./bounded-fetch";
-import { PairingError } from "./connect-pairing-transport";
-export type CertificateState = "missing" | "invalid" | "expired" | "renewal-required" | "prepared" | "trusted" | "unknown";
-export interface CompatibilityCertificate {
+import { fetchDesktopSession, isUnsentWrite } from "./api";
+type CertificateState = "missing" | "invalid" | "expired" | "renewal-required" | "prepared" | "trusted" | "unknown";
+interface CompatibilityCertificate {
   supported: boolean; state: CertificateState; fingerprint?: string; expiresAt?: number; renewalDue: boolean; busy: string | null; mutationAuthorized?: boolean;
 }
-export interface CompatibilityRuntime {
+interface CompatibilityRuntime {
   supported: boolean; phase: "off" | "starting" | "running" | "stopping" | "cleanup-required"; running: boolean;
   contextFailure?: "build_unverified" | "native_routing_unverified" | null;
   buildAssessment?: CompatibilityBuildAssessment | null;
@@ -13,9 +11,9 @@ export interface CompatibilityRuntime {
     observation?: { jsonSnapshots: number; streamSnapshots: number; validatedActiveStreams: number; lastSnapshotAt: number | null;
       sourceProcessVerified: false; composerRecoveryVerified: false } };
 }
-export interface CompatibilityBuildAssessment { assessedVersion: string; observedVersion: string | null; verified: boolean; completedAt: number }
+interface CompatibilityBuildAssessment { assessedVersion: string; observedVersion: string | null; verified: boolean; completedAt: number }
 export interface CompatibilitySnapshot { certificate: CompatibilityCertificate; runtime: CompatibilityRuntime }
-export interface CompatibilityStartupSettings { startOnProxyStart: boolean; routedProviderUnlock: boolean; revision: string }
+interface CompatibilityStartupSettings { startOnProxyStart: boolean; routedProviderUnlock: boolean; revision: string }
 export type CompatibilityAction =
   | { target: "certificate"; action: "prepare" | "trust" | "remove-trust" | "renew"; fingerprint?: string }
   | { target: "runtime"; action: "start" | "stop" | "observe" | "apply" | "routed" | "launch" };
@@ -27,10 +25,6 @@ export class CompatibilityApiError extends Error {
   readonly unsent: boolean;
   constructor(code: string, unsent = false) { super(code); this.code = code; this.unsent = unsent; }
 }
-/**
- * Setup stopped after the startup preferences were saved. They stay saved and apply at the next proxy
- * start, so they are reported apart from the status read once afterwards (null if it was unreadable).
- */
 export class CompatibilitySetupError extends CompatibilityApiError {
   readonly settings: CompatibilityStartupSettings; readonly status: CompatibilitySnapshot | null;
   constructor(code: string, settings: CompatibilityStartupSettings, status: CompatibilitySnapshot | null) {
@@ -119,22 +113,6 @@ export async function readCompatibilityRuntime(apiBase: string, signal: AbortSig
 export async function readCompatibilityCertificate(apiBase: string, signal: AbortSignal): Promise<CompatibilityCertificate> {
   return parseCompatibilityCertificate((await reply(await fetch(apiBase + ROOT + "certificate", { signal }))).certificate);
 }
-/** Read the candidate session's authority without automatic renewal or a mutation. */
-export async function validateCompatibilityPairing(apiBase: string, signal: AbortSignal): Promise<void> {
-  try {
-    await withFetchDeadline(10000, signal, async deadline => {
-      const response = await fetchApiSessionValidation("machine", apiBase + ROOT + "certificate", { signal: deadline });
-      if (response.status === 401 || response.status === 403) { discardResponseBody(response); throw new PairingError("refused"); }
-      const certificate = parseCompatibilityCertificate((await reply(response)).certificate);
-      deadline.throwIfAborted();
-      if (certificate.mutationAuthorized !== true) throw new PairingError("refused");
-    });
-  } catch (error) {
-    signal.throwIfAborted();
-    if (error instanceof PairingError) throw error;
-    throw new PairingError(error instanceof CompatibilityApiError ? "invalid-response" : "unreachable");
-  }
-}
 export async function readCompatibilitySnapshot(apiBase: string, signal: AbortSignal): Promise<CompatibilitySnapshot> {
   const [certificate, runtime] = await Promise.all([
     readCompatibilityCertificate(apiBase, signal),
@@ -176,15 +154,6 @@ export async function syncRoutedRuntime(apiBase: string, routed: boolean, signal
   return readCompatibilityRuntime(apiBase, signal);
 }
 
-/**
- * One confirmed click for the whole Windows setup: certificate, trust, observation, both startup
- * preferences and the routed policy. Each step is the same single POST its own button sends, skipped
- * when status shows it is already done, so a partial failure can be resumed after a status refresh.
- * An existing prepared certificate is trusted only when it still has the fingerprint the user
- * confirmed; one prepared by this run binds the fingerprint read right after preparation.
- * A failure after the settings step throws CompatibilitySetupError with the saved preferences and
- * the certificate and runtime status read afterwards (GETs only); no POST is repeated.
- */
 export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal, confirmedFingerprint?: string): Promise<CompatibilityStartupSettings> {
   let certificate = await readCompatibilityCertificate(apiBase, signal);
   let expected = confirmedFingerprint;
@@ -221,7 +190,7 @@ export async function runCompatibilitySetup(apiBase: string, signal: AbortSignal
   return settings;
 }
 
-export interface DesktopAuthorization { supported: boolean; authorized: boolean; rememberedSession?: boolean }
+interface DesktopAuthorization { supported: boolean; authorized: boolean; rememberedSession?: boolean }
 export async function readDesktopAuthorization(apiBase: string, signal: AbortSignal): Promise<DesktopAuthorization> {
   const value = await reply(await fetchDesktopSession(apiBase + ROOT + "authorization", { signal, cache: "no-store" }));
   if (typeof value.authorized !== "boolean" || typeof value.supported !== "boolean") throw new CompatibilityApiError("invalid_response");

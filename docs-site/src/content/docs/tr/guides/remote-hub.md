@@ -197,3 +197,127 @@ Konteyner root olmayan `bun` kullanıcısıyla, salt okunur kök dosya sistemiyl
 - `/readyz` `200` dönerken `/v1/catalog` `403 origin_rejected` veriyorsa, veri dinleyicisi bir TLS ön ucunun arkasında loopback'e bağlıdır. Yukarıdaki "Veri dinleyicisine TLS vermek" bölümüne bakın.
 - Tarayıcı logout/expiry veri anahtarını iptal etmez.
 - `tailscale serve reset` tüm eşlemeleri kaldırır; önce durumu inceleyin.
+
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### Konteyneri yükseltme ve geri alma
+
+**Her yükseltmeden önce** hub'ı durdurun, mevcut imajı ikinci bir etiketle saklayın ve iki volume'u tek dosyaya kopyalayın:
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+Yalnızca `backup complete` yazdırıldıktan sonra devam edin. `ocx-before-upgrade.tar` zaten varsa komut hiçbir şey yapmaz. Bu yüzden önceki yükseltmenin iki dosyasını önce başka bir yere taşıyın. `.tar` dosyasında oturumlarınız, API anahtarlarınız ve veri düzlemi token'ı bulunur. Gizli tutun ve gerek kalmadığında silin. `.sha256` dosyası onun sağlama toplamını içerir ve bu değer, yedek herhangi bir şeyin yerine geçmeden önce denetlenir. Sisteminizde `sha256sum` yoksa iki komutta da onun yerine `shasum -a 256` kullanın.
+
+Ardından kaynağı güncelleyin ve yeni imajı başlatın:
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait` yalnızca healthcheck geçerse, yani `/healthz` `ok` durumuyla yanıt verirse başarılı olur. Ayrıca `/readyz` ve kimlik doğrulamalı kataloğu da kontrol edin.
+
+Yeni imaj ilk başlatmada, sunucu herhangi bir şey açmadan önce `ocx-state` içindeki `backups/` altına bir durum kopyası kaydeder. Kopyada `config.json`, durum manifesti ve makine bağlantı kayıtları vardır. `config.json` sağlayıcı API anahtarları içerebilir ve kopyası da aynı gizli izinlere sahiptir. `auth.json`, `codex-accounts.json` ve token dosyaları hiçbir zaman kopyalanmaz. Kopya yazılıp geri okunamazsa sunucu başlamaz ve durumunuz olduğu gibi kalır. Aynı imajı yeniden başlatmak yeni kopya oluşturmaz. Konteynerin varsayılan komutunu kendi komutunuzla değiştirirseniz bu adım atlanır.
+
+:::caution[Yeniden başlatma geri alma değildir]
+`restart: unless-stopped` aynı imajı aynı volume'larla yeniden başlatır. Konteyner kaç kez başarısız olursa olsun Docker önceki bir imaja ya da önceki bir duruma dönmez. Healthcheck yalnızca hatayı bildirir. Geri dönmek için aşağıdaki geri alma komutunu çalıştırın.
+:::
+
+**İmajı ve durumu tek komutla geri alın.** Komut, önceki imajın okuyamadığı şeyleri yeni imajla geri yükler ve ardından önceki imajı başlatır. Başarısız olan ilk adımda durur ve baştan yeniden çalıştırılabilir:
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+Önceki imaj her şeyi okuyabiliyorsa ya da yeni imaj hiç derlenmemiş veya başlatılmamışsa hiçbir şey geri yüklenmez. Aksi halde yalnızca okuyamadığı ayarlar kopyadan alınır. Mevcut oturumlarınız, API anahtarlarınız ve kullanım geçmişiniz kalır ve değiştirilen her dosya `backups/update-…/live/` altında saklanır.
+
+**Birden fazla yükseltme geriye gitmek için** o zamanki imaj gerekir. Her yedekleme komutu `opencodex:before-upgrade` etiketini geçerli imaja taşır. Bu yüzden her yükseltmeden önce imaja ayrıca kendi etiketini verin, örneğin `docker image tag opencodex:local opencodex:before-2027-01-15`. Kopyaları, bu komutu içeren yeni imajla listeleyin:
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+Geri alma komutunda `restore` sonrasına kopyanın adını ekleyin ve `opencodex:before-upgrade` yerine kendi etiketinizi kullanın. Eski bir kopya, imajı daha sonraki bir kopyanın durumunu da okuyabildiyse bir süre sonra silinir. Size gereken kopya artık listede yoksa o imaja yalnızca o yükseltmeden önce alınan volume yedeğiyle dönebilirsiniz. Bu, bölümün sonunda anlatılır.
+
+| Volume'daki durum | Önceki imajla sonuç |
+| --- | --- |
+| Yeni imaj, önceki imajın okuduğu biçimlerde yazmış | Başlar ve bilmediği alanları korur. |
+| Kopyada bulunan bir dosyanın biçimi daha yeni | Geri yüklemeden sonra başlatılmalıdır. Bu denetime sahip bir imaj, öncesinde başlamayı reddeder. Daha eski bir imaj denetlemez, bu yüzden her zaman yukarıdaki komutu kullanın. |
+| Oturum deposu gibi başka bir dosyanın biçimi daha yeni | Geri yükleme reddeder ve hiçbir şeyi değiştirmez. Bu durumda ne yapılacağı aşağıda açıklanır. |
+
+Bir imaj, yalnızca daha sonraki bir imajın okuyabildiği durumu da reddeder. Bu durumda sunucu başlamadan önce çıkar ve bütün dosyaları olduğu gibi bırakır.
+
+**Geri yükleme reddederse** önce iletisini okuyun. Bir geri yükleme tamamlanmadıysa henüz hiçbir imajı başlatmayın. İletide adı geçen kopyanın geri yüklemesini tamamlayın ve ardından geri alma komutunu yeniden çalıştırın:
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+İleti bir imajın mevcut durumu okuyamadığını söylüyorsa daha yeni biçimi kapsayan bir kopya yoktur. Önceki imaj bu durumla başlatılmamalıdır. Durumu okuyabilen yeni imajı kullanmaya devam edin:
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+Son çare olarak iki volume'u da yedekle değiştirebilirsiniz.
+
+:::danger[Eski oturumlar ve eski kullanım kayıtları geri gelir]
+Yedekten sonra yazılan her şey volume'lardan silinir. O zamandan beri yenilenmiş bir oturumu sağlayıcı reddedebilir ve yeniden oturum açmanız gerekir. O zamandan beri kullanılan bütçeler ve sıfırlama kredileri yeniden kullanılmamış sayılır ve ikinci kez harcanabilir.
+:::
+
+Önce mevcut volume'ları kaydedin ve yalnızca `current state saved` yazdırıldıktan sonra devam edin:
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+Ardından volume'ları değiştirin. İlk iki satır yedeği sağlama toplamıyla karşılaştırır. Bunlar başarısız olursa hiçbir şey değiştirilmez ve bu yedeği kullanmamalısınız. Sonraki bir adım başarısız olursa bu komutu yeniden çalıştırın:
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+Bu komutların hepsi için geçerli üç ayrıntı:
+
+- Uzak Git örneğindeki gibi `pull_policy: build` kullanıyorsanız önce `pull_policy: never` yapın. Yoksa Compose etiketli imajı başlatmaz, yeni sürümü tekrar derler.
+- Etiketler yerel adlardır. `docker image inspect --format '{{.Id}}' opencodex:before-upgrade` tam imajı gösterir ve etiketin yerine bu kimliği kullanabilirsiniz.
+- tar komutları varsayılan ana dizin yollarını kullanır. `CODEX_HOME` değerini değiştirdiyseniz o yolu da yedekleyip geri yükleyin.
+
+Konteyner daha sonra `Proxy ownership is unverified` bildirirse [İngilizce kılavuzdaki adımları](/guides/remote-hub/#restarts-after-an-unclean-exit) izleyin.

@@ -30,7 +30,6 @@ describe("a permanent credential or billing failure", () => {
     "insufficient_balance",
   ])("cools the target for ten minutes, not 60s (%s)", (code) => {
     coolComboTarget(combo, target, { now, status: 401, code });
-    // The whole point: still cooling a minute later, when the 60s default would have expired.
     expect(isComboTargetInCooldown(combo, target, now + 60_000)).toBe(true);
     expect(isComboTargetInCooldown(combo, target, now + TEN_MINUTES - 1)).toBe(true);
     expect(isComboTargetInCooldown(combo, target, now + TEN_MINUTES)).toBe(false);

@@ -512,7 +512,6 @@ describe("bounded JEV service exchange", () => {
     } finally { Object.defineProperty(AbortSignal, "timeout", descriptor); }
   });
 
-  // The destination is the shared decision-endpoint contract (jevDecisionEndpointUrl, #6731), not a copy.
   describe("decision endpoint URL contract", () => {
     const answer = { answers: { test: { choice: "yes" }, route: { choice: "a/m2:low" } } };
     async function sendTo(baseUrl: string) {

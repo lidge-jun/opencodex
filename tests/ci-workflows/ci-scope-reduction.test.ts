@@ -60,12 +60,12 @@ const MATRIX_JOBS = ["keyring-smoke", "npm-global-smoke"] as const;
 test("release history checks run with complete git history in gates", () => {
   const steps = jobs.gates?.steps ?? [];
   const checkout = steps.find(step => step.uses?.startsWith("actions/checkout@"));
-  const releaseTests = steps.find(step => step.run?.includes("release-history.test.cjs"));
+  const releaseTests = steps.find(step => step.run?.includes("release-history.test.cjs") || step.run?.includes(".github/scripts/*.test.cjs"));
   expect(releaseTests).toBeDefined();
   expect(checkout?.with?.["fetch-depth"]).toBe(0);
 });
 
-type SelectionInputs = { event_name: string; ci: string; native: string; desktop?: string; docker?: string; lane?: string; ref?: string; wantMacos?: string };
+type SelectionInputs = { event_name: string; ci: string; native: string; desktop?: string; docker?: string; lane?: string; ref?: string; wantMacos?: string; runDocker?: string; runDesktop?: string; runMacos?: string };
 
 function term(source: string, inputs: SelectionInputs): string | boolean {
   const text = source.trim();
@@ -88,6 +88,9 @@ function term(source: string, inputs: SelectionInputs): string | boolean {
     if (output[1] === "desktop") return inputs.desktop ?? "false";
     if (output[1] === "docker") return inputs.docker ?? "false";
     if (output[1] === "want_macos") return inputs.wantMacos ?? "false";
+    if (output[1] === "run_docker_smoke") return inputs.runDocker ?? "true";
+    if (output[1] === "run_desktop_shell") return inputs.runDesktop ?? "true";
+    if (output[1] === "run_platform_macos") return inputs.runMacos ?? "true";
   }
   throw new Error(`unsupported expression term: ${text}`);
 }
@@ -454,11 +457,11 @@ describe("the native-gated jobs", () => {
   test("keep macOS off pull requests and leave desktop-shell on the native filter", () => {
     // platform-macos and widget run on macOS runners. A pull request pays for the shards only when asked.
     expect(jobs.widget?.if).toBe("github.event_name != 'pull_request'");
-    expect(jobs["platform-macos"]?.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'");
+    expect(jobs["platform-macos"]?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.want_macos == 'true' && needs.changes.outputs.run_platform_macos != 'false')");
     // desktop-shell runs on ubuntu, so pull requests keep selecting it through the
     // native filter, widened by the package-affecting desktop filter.
     expect(jobs["desktop-shell"]?.if).toBe(
-      "github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true'))",
+      "github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true') && needs.changes.outputs.run_desktop_shell != 'false')",
     );
     // Another job carrying the native output would silently join the gate, and
     // a gate the aggregate does not know about is the failure this file exists
@@ -511,12 +514,23 @@ test("every job is required release evidence or a named exception", () => {
   expect(Object.keys(jobs).sort()).toEqual([...Object.values(EVIDENCE_JOBS).flat(), ...NOT_EVIDENCE].sort());
 });
 
+function dispatchShardsOf(job: { strategy?: { matrix?: Record<string, unknown> } } | undefined): number[] {
+  const raw = job?.strategy?.matrix?.shard;
+  if (Array.isArray(raw)) return raw as number[];
+  const expr = String(raw ?? "").replace(/^\$\{\{|\}\}$/g, "");
+  return new Function("github", "needs", "fromJSON", `return (${expr});`)(
+    { event_name: "workflow_dispatch" },
+    { changes: { outputs: {} } },
+    JSON.parse,
+  ) as number[];
+}
+
 test("the newest evidence entry states the shard counts of the workflow", () => {
   const { ciShapeOf } = require(repoPath(".github", "scripts", "release-evidence.cjs")) as { ciShapeOf: (policy: unknown) => Record<string, number> };
   const policies = JSON.parse(readFileSync(repoPath(".github", "scripts", "release-evidence-policy.json"), "utf8")) as Array<{ kind: string }>;
   const shape = ciShapeOf(policies.filter(policy => policy.kind === "ci").at(-1));
   for (const [id, field] of [["test", "linuxShards"], ["platform-macos", "macosShards"], ["platform-windows", "windowsShards"]] as const) {
-    expect(jobs[id]?.strategy?.matrix?.shard).toEqual(Array.from({ length: shape[field]! }, (_, index) => index + 1));
+    expect(dispatchShardsOf(jobs[id])).toEqual(Array.from({ length: shape[field]! }, (_, index) => index + 1));
   }
 });
 
@@ -530,7 +544,7 @@ describe("the smoke matrices", () => {
     });
     for (const id of EVIDENCE_JOBS.shards) {
       const job = jobs[id]!;
-      const shards = job.strategy?.matrix?.shard as number[];
+      const shards = dispatchShardsOf(job);
       for (const shard of shards) expected.push(job.name!.replace("${{ matrix.shard }}", String(shard)));
     }
     for (const id of EVIDENCE_JOBS.emitted) {

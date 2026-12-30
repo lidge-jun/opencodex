@@ -34,7 +34,6 @@ describe("translated Claude tool references", () => {
       { type: "message", role: "user", content: [{ type: "input_text", text: "Continue the original task." }] },
     ]);
     expect(JSON.stringify(raw)).toBe(before);
-    // A result describes client-loaded tools; it must not add executable declarations.
     expect(body.tools).toHaveLength(1);
   });
 

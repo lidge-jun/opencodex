@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { act, useLayoutEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { en } from "../src/i18n/en";
 import { interpolate, type TFn } from "../src/i18n/shared";
 import { useAutoReviewSettings, type AutoReviewSettingsController } from "../src/pages/use-auto-review-settings";
 
 const t: TFn = (key, vars) => interpolate(en[key], vars);
-const globals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
-let win: Window;
+let dom: DomHarness;
 let host: HTMLElement;
 let root: Root;
 let controller: AutoReviewSettingsController;
@@ -34,30 +32,19 @@ async function paint(apiBase: string) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  requests = []; feedback = [];
+  dom = installDom({ omit: ["localStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
+  requests = [];
+  feedback = [];
   respond = async () => response({ enabled: false, model: "" });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: async (input: string, init?: RequestInit) => {
-    requests.push({ url: String(input), init });
-    return respond(String(input), init);
-  } });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: string, init?: RequestInit) => {
+      requests.push({ url: String(input), init });
+      return respond(String(input), init);
+    }) as typeof fetch);
   root = createRoot(host);
 });
 
-afterEach(async () => {
-  await act(async () => { root.unmount(); });
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  await win.happyDOM.close();
-});
+afterEach(async () => { await dom.teardown(root); });
 
 test("A-to-B-to-A ignores the first base's late GET result", async () => {
   const abandoned = deferred<Response>();

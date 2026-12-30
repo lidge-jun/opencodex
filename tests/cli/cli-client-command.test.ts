@@ -1,9 +1,3 @@
-/**
- * `ocx client`: the command that covers every client action of the dashboard.
- *
- * The parity block drives the dashboard's own API functions and the CLI against the same recorder. What they send and
- * what `--json` prints is compared, so neither side can change its contract alone.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -811,7 +805,6 @@ describe("against the real management routes", () => {
     expect(await fileFindings(1, "gemini-cli")).toMatchObject([{ problem: "conflict", message: expect.stringContaining("ocx client off gemini-cli") }]);
     expect(await json(0, "off", "gemini-cli")).toMatchObject({ ok: true, changed: true });
     expect({ env: existsSync(env), settings: readFileSync(settings, "utf8") }).toEqual({ env: false, settings: mine });
-    // Now it is a Gemini CLI with a Google sign-in, like that of a user who never connected it.
     expect(await problemsOf("gemini-cli")).toEqual([]);
     output.mockClear();
     expect(await fileFindings(1, "gemini-cli")).toMatchObject([{ problem: "conflict", reason: "unowned-key" }]);

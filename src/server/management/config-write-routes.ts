@@ -1,11 +1,3 @@
-/**
- * Management routes whose request always means a write of config.json, as declared in
- * `route-registry.ts`. A file from a later build refuses them before the handler changes anything else,
- * such as a credential store, a client's file or a remote host.
- *
- * Add a new route here when it always saves the config. When some of its requests do not, because they
- * change nothing, cancel something or replay a recorded outcome, leave it out and call `assertPersistedConfigNotNewer` in the handler before the first change.
- */
 export const CONFIG_WRITE_ROUTES: readonly string[] = [
   "PUT /api/advisor/settings",
   "PUT /api/auto-review-settings",
@@ -98,7 +90,6 @@ const PATTERNS = CONFIG_WRITE_ROUTES.map(route => {
   return { method, segments: path.split("/") };
 });
 
-/** Whether this request is one of the declared config writes. */
 export function writesConfigFile(method: string, pathname: string): boolean {
   const segments = pathname.split("/");
   return PATTERNS.some(route => route.method === method && route.segments.length === segments.length

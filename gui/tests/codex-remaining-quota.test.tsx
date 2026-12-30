@@ -1,10 +1,6 @@
-/**
- * OpenAI (Codex login) quota reads as what is left (#10204): 0% used is "100% left" on a full bar,
- * 90% used is "10% left" on a one-tenth bar in the warning color. Other providers keep the consumed
- * share, and no display mode moves a warning.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, type ReactElement, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import CodexAccountPool from "../src/components/CodexAccountPool";
@@ -15,42 +11,23 @@ import { UnifiedQuotaCard } from "../src/components/quota/UnifiedQuotaCard";
 import type { CodexAccountEntry, CodexAccountPoolController } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
 import { DICTS, interpolate, type TFn } from "../src/i18n/shared";
-import {
-  formatQuotaSharePercent,
-  quotaDisplayModeForProvider,
-  unifiedBarWidthPercent,
-} from "../src/quota/unified-model";
+import { remainingPercentFromUsed } from "../src/quota/unified-model";
 
 const HOUR = 3_600_000;
 const en = DICTS.en;
 const t: TFn = (key, vars) => interpolate(en[key], vars);
-const globals = ["document", "window", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | null = null;
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-    fetch: { configurable: true, value: async () => Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 }) },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", saveGlobals: ["fetch"] });
+  win = dom.window;
+  dom.setFetch((async () => Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 })) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = null;
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
-  }
-  await win.happyDOM?.close?.();
 });
 
 async function mount(node: ReactElement, Provider: (props: { children: ReactNode }) => ReactNode = LanguageProvider): Promise<HTMLElement> {
@@ -72,34 +49,54 @@ function compactRows(host: Element) {
   return [...host.querySelectorAll(".quota-row:not(.quota-row--codex-credits)")].map(row => ({
     text: row.querySelector(".quota-val")!.textContent,
     scale: scaleOf(row.querySelector(".bar-fill")),
-    warn: row.querySelector(".bar-fill")!.classList.contains("bar-warn"),
+    warn: !row.querySelector(".bar-fill")!.classList.contains("uq-fill--normal"),
     reset: row.querySelector(".quota-reset-time")!.textContent !== "",
   }));
 }
 
 describe("remaining share model", () => {
-  test("only OpenAI (Codex login) selects the remaining display", () => {
-    expect(quotaDisplayModeForProvider("openai")).toBe("remaining");
-    for (const provider of ["openai-apikey", "anthropic", "kimi", ""]) expect(quotaDisplayModeForProvider(provider)).toBe("used");
+  test("provider meters show the exact remaining share and raw tier", async () => {
+    const cases = [
+      ["openai", 0, 100, "normal"], ["anthropic", 28.5, 72, "normal"],
+      ["gemini", 69.6, 31, "normal"], ["google-antigravity", 70, 30, "warn"],
+      ["grok", 89.9, 11, "warn"], ["kiro", 90, 10, "critical"],
+      ["zhipu", 99.49, 1, "critical"], ["minimax", 99.5, 0, "exhausted"],
+      ["copilot", 100, 0, "exhausted"], ["custom-acp", undefined, null, "unknown"],
+    ] as const;
+    const host = await mount(<>{cases.map(([provider, usedPercent]) => (
+      <UnifiedQuotaCard key={provider} provider={{
+        provider, label: provider, adapter: provider, observed: false, accounts: [], passiveKeyLimits: [],
+        windows: [{ id: "week", label: "Weekly", kind: "weekly", usedPercent }],
+      }} />
+    ))}</>);
+    const rows = [...host.querySelectorAll(".uq-row")];
+    expect(rows.map(row => {
+      const bar = row.querySelector('[role="progressbar"]');
+      const fill = row.querySelector<HTMLElement>(".uq-fill");
+      return [
+        row.closest(".uq-card")?.getAttribute("data-unified-quota-provider"),
+        row.getAttribute("data-quota-tier"),
+        row.querySelector(".uq-row-value")?.textContent,
+        bar?.getAttribute("aria-valuetext"), bar?.getAttribute("aria-valuenow"),
+        fill?.style.getPropertyValue("--uq-bar-scale"),
+      ];
+    })).toEqual(cases.map(([provider, , left, tier]) => left === null
+      ? [provider, tier, "Quota unknown", undefined, undefined, undefined]
+      : [provider, tier, `${left}% left`, `${left}% left`, String(left), String(left / 100)]));
+    expect(host.textContent).not.toContain("% used");
   });
 
-  test("the fill equals the label, starts full and ends empty", () => {
-    const read = (used: number) => [formatQuotaSharePercent(used, { mode: "remaining" }), unifiedBarWidthPercent(used, "remaining")];
-    expect(read(0)).toEqual([100, 100]);
-    expect(read(1.6)).toEqual([99, 99]);
-    expect(read(89.6)).toEqual([11, 11]);
-    expect(read(90)).toEqual([10, 10]);
-    expect(read(99.5)).toEqual([0, 0]);
-    expect(read(100)).toEqual([0, 0]);
-    // A sliver stays visible, and a missing reading never fills the bar.
-    expect(read(99)).toEqual([1, 4]);
-    expect(read(Number.NaN)).toEqual([null, 0]);
+  test("unmeasured shares stay absent and invalid extremes clamp", () => {
+    expect([undefined, NaN, Infinity, -1, 0, 1.6, 89.6, 99, 99.5, 101].map(remainingPercentFromUsed))
+      .toEqual([null, null, null, 100, 100, 99, 11, 1, 0, 0]);
   });
 
   test("every locale has its own remaining label", () => {
+    expect(Object.keys(DICTS)).toHaveLength(12);
+    expect(t("quota.remainingPercent", { pct: 42 })).toBe("42% left");
+    expect(interpolate(DICTS.ko["quota.remainingPercent"], { pct: 58 })).toBe("58% 남음");
     for (const [locale, dict] of Object.entries(DICTS)) {
       expect(dict["quota.remainingPercent"]).toContain("{pct}");
-      expect(dict["quota.remainingPercent"]).not.toBe(dict["quota.usedPercent"]);
       if (locale !== "en") expect(dict["quota.remainingPercent"]).not.toBe(en["quota.remainingPercent"]);
     }
   });
@@ -145,7 +142,7 @@ describe("Codex account rows", () => {
     { text: "10% left", scale: 0.1, warn: true, reset: true },
     { text: `0% left · ${en["quota.limitReached"]}`, scale: 0, warn: true, reset: true },
     { text: "50% left", scale: 0.5, warn: false, reset: true },
-    { text: "11% left", scale: 0.11, warn: false, reset: true },
+    { text: "11% left", scale: 0.11, warn: true, reset: true },
     { text: "10% left", scale: 0.1, warn: true, reset: true },
   ];
 
@@ -159,50 +156,50 @@ describe("Codex account rows", () => {
 describe("shared quota components", () => {
   const quota = { fiveHourPercent: 0, weeklyPercent: 90, updatedAt: Date.now() };
 
-  test("QuotaBars keeps the consumed share unless the caller selects remaining", async () => {
+  test("compact and stacked quota meters agree", async () => {
     const host = await mount(<>
-      <div id="used"><QuotaBars quota={quota} threshold={80} t={t} /></div>
-      <div id="stacked"><QuotaBars quota={quota} threshold={80} t={t} layout="stacked" displayMode="remaining" /></div>
+      <div id="compact"><QuotaBars quota={quota} t={t} /></div>
+      <div id="stacked"><QuotaBars quota={quota} t={t} layout="stacked" /></div>
     </>);
-    expect(compactRows(host.querySelector("#used")!).map(({ text, scale, warn }) => [text, scale, warn])).toEqual([
-      ["0%", 0, false],
-      ["90%", 0.9, true],
+    expect(compactRows(host.querySelector("#compact")!).map(({ text, scale, warn }) => [text, scale, warn])).toEqual([
+      ["100% left", 1, false],
+      ["10% left", 0.1, true],
     ]);
     const stacked = [...host.querySelectorAll("#stacked .quota-stacked-row")];
     expect(stacked.map(row => row.querySelector(".quota-stacked-used")!.textContent)).toEqual(["100% left", "10% left"]);
     expect(stacked.map(row => scaleOf(row.querySelector(".bar-fill")))).toEqual([1, 0.1]);
-    expect(stacked[1]!.querySelector(".bar-fill")!.classList.contains("bar-warn")).toBe(true);
+    expect(stacked[1]!.querySelector(".bar-fill")!.classList.contains("uq-fill--critical")).toBe(true);
   });
 
   test("an account without a reading shows no share at all", async () => {
-    const host = await mount(<QuotaBars quota={{ updatedAt: Date.now() }} threshold={80} t={t} displayMode="remaining" />);
+    const host = await mount(<QuotaBars quota={{ updatedAt: Date.now() }} t={t} />);
     expect(host.textContent).not.toContain("left");
   });
 
-  test("AccountQuotaTable passes the mode to its bars", async () => {
-    const host = await mount(<AccountQuotaTable displayMode="remaining" accounts={[
+  test("AccountQuotaTable exposes the same remaining share through ARIA", async () => {
+    const host = await mount(<AccountQuotaTable accounts={[
       { id: "a", label: "a@example.test", plan: "plus", active: true, paused: false, quota },
     ]} />);
     expect([...host.querySelectorAll(".aqt-bar-value")].map(node => node.textContent)).toEqual(["100% left", "10% left"]);
     const fills = [...host.querySelectorAll(".aqt-bar .bar-fill")];
     expect(fills.map(scaleOf)).toEqual([1, 0.1]);
-    expect(fills.map(fill => fill.classList.contains("bar-warn"))).toEqual([false, true]);
+    expect(fills.map(fill => fill.classList.contains("uq-fill--critical"))).toEqual([false, true]);
     expect([...host.querySelectorAll('[role="progressbar"]')].map(bar => bar.getAttribute("aria-valuetext"))).toEqual(["100% left", "10% left"]);
   });
 
   test("UnifiedQuotaCard and QuotaBarRow color the short remaining bar by consumption", async () => {
     const window = (id: string, usedPercent: number) => ({ id, kind: "weekly" as const, label: id, usedPercent });
     const host = await mount(<>
-      <UnifiedQuotaCard displayMode="remaining" provider={{
+      <UnifiedQuotaCard provider={{
         provider: "openai", label: "OpenAI", adapter: "openai-responses", observed: false, accounts: [], passiveKeyLimits: [],
         windows: [window("fresh", 0), window("low", 90)],
       }} />
-      <QuotaBarRow displayMode="remaining" window={window("empty", 100)} />
+      <QuotaBarRow window={window("empty", 100)} />
     </>);
     const rows = [...host.querySelectorAll(".uq-row")];
     expect(rows.map(row => row.getAttribute("data-quota-tier"))).toEqual(["normal", "critical", "exhausted"]);
     expect(rows.map(row => Number((row.querySelector(".uq-fill") as HTMLElement).style.getPropertyValue("--uq-bar-scale")))).toEqual([1, 0.1, 0]);
-    expect(rows.map(row => row.querySelector(".uq-row-value")!.textContent)).toEqual(["100% left", "10% left", "Limit reached"]);
+    expect(rows.map(row => row.querySelector(".uq-row-value")!.textContent)).toEqual(["100% left", "10% left", "0% left"]);
     expect(rows[1]!.querySelector(".uq-fill--critical")).not.toBeNull();
   });
 });

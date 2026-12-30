@@ -1,23 +1,7 @@
 import type { OcxClaudeCodeConfig } from "../../types";
 
-/**
- * First-party model bindings for Claude Code traffic that reaches opencodex through the local
- * intercept pair (Claude Desktop's Code tab and the standalone `claude` CLI in first-party mode).
- *
- * In first-party mode Claude Desktop's Code tab picker is owned by claude.ai: its rows come from
- * the account's model selector config and no local setting can add one. What opencodex does see
- * is the picker's Anthropic model id on every Messages request. A binding maps such an id
- * (`claude-sonnet-4-6`) to an opencodex route (`xai/grok-4.7`), so picking that row in Desktop is
- * served by the bound model. The picker keeps Anthropic's label; the binding only changes which
- * model answers.
- *
- * Bindings live in `claudeCode.intercept.modelMap` and apply ONLY to requests that arrived on the
- * `claude-intercept` ingress. They are overlaid on the global `claudeCode.modelMap` for that one
- * request (binding wins per key), so every existing resolution rule still applies: alias first,
- * Desktop 3P alias, exact key, date-suffix-stripped key, `[1m]` strip and `--fast` decode. The
- * overlay is a request-scoped view of `claudeCode`; the live config object is never copied or
- * persisted with the merged map.
- */
+// First-party model bindings for Claude Code traffic that reaches opencodex through the local
+// intercept pair (Claude Desktop's Code tab and the standalone `claude` CLI in first-party mode).
 
 /** Anthropic picker id shape. Desktop only ever sends `claude-*` ids from its picker. */
 const BINDING_ID_PATTERN = /^claude-[a-z0-9][a-z0-9.\-]*$/i;
@@ -56,11 +40,6 @@ export function isInterceptBindingRoute(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= MAX_BINDING_ROUTE_LENGTH && !/\s/.test(value);
 }
 
-/**
- * Router model id for a binding target written in the Desktop route vocabulary. `native/<slug>`
- * is the native OpenAI pool's pseudo-provider and resolves to the bare slug, exactly like a
- * Desktop 3P alias does (src/claude/inbound-model-options.ts); every other route is used as is.
- */
 export function normalizeBindingTarget(route: string): string {
   return route.startsWith(NATIVE_ROUTE_PREFIX) && route.length > NATIVE_ROUTE_PREFIX.length
     ? route.slice(NATIVE_ROUTE_PREFIX.length)
@@ -78,11 +57,6 @@ export function readInterceptBindings(cc: OcxClaudeCodeConfig | undefined): Reco
   return out;
 }
 
-/**
- * The `claudeCode` view a Messages or count_tokens handler resolves models against. Requests on
- * any other ingress, or with no bindings, get the live object back unchanged. Only binding
- * targets are normalized; global `modelMap` values keep their verbatim semantics.
- */
 export function claudeCodeForIngress(
   cc: OcxClaudeCodeConfig | undefined,
   claudeIntercept: boolean,

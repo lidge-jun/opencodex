@@ -16,12 +16,6 @@ import {
   type GatewayOverrideCode,
 } from "./gateway-clients-api";
 
-/**
- * Antigravity and agy read their gateway from files the proxy can write, so unlike the Cursor
- * tab this one is a switch. The server owns the backup and the restore; the page only shows what
- * the status route reports and says what an action did. Both arrive as codes, translated here.
- */
-
 /** Badge per state, in the words of the buttons next to it rather than the file tabs' "Applied". */
 const BADGE: Record<UnifiedIntegrationState, { key: TKey; tone: StatusPillTone }> = {
   on: { key: "gatewayClients.connected", tone: "ok" }, off: { key: "gatewayClients.notConnected", tone: "muted" },
@@ -42,6 +36,7 @@ const NOTE_KEYS: Record<GatewayNoteCode, TKey | null> = {
   "no-google-sign-in": "gatewayClients.noteNoGoogleSignIn",
   "agy-follows-app": "gatewayClients.noteAgyFollowsApp",
   "settings-not-json": "gatewayClients.noteSettingsNotJson",
+  "settings-not-utf8": "gatewayClients.noteSettingsNotUtf8",
   "settings-not-object": "gatewayClients.noteSettingsNotObject",
   "no-restore-record": "gatewayClients.noteNoRestoreRecord",
   "agy-version": "gatewayClients.noteAgyVersion",

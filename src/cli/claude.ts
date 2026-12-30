@@ -7,6 +7,7 @@
  * `claude` CLI with stdio inherited. User-exported env wins except when a stale
  * loopback opencodex base URL points at a different proxy port.
  */
+import { isClaudeShimMaintenance } from "../lib/forwarded-argv.mjs";
 import { negotiateBeforeLaunch } from "../server/runtime-discovery";
 import { resolveSubagentForceModel } from "../claude/subagent-model";
 import { spawn } from "node:child_process";
@@ -58,7 +59,7 @@ export interface ClaudeLaunchEnv {
   [key: string]: string | undefined;
 }
 
-export interface ClaudeRoutingTarget {
+interface ClaudeRoutingTarget {
   baseUrl: string;
   admissionToken: string;
 }
@@ -67,7 +68,7 @@ export interface ClaudeRoutingTarget {
  * Injectable IO for tests. `env` is deliberately NOT injectable: it is bound to the
  * launch base so detection and the spawned process can never disagree (audit R3-3).
  */
-export type ClaudeEnvDeps = {
+type ClaudeEnvDeps = {
   claudeCodeVersion?: string | null;
   forceAvailable?: readonly string[];
   forceAvailableSelectors?: readonly string[];
@@ -478,7 +479,7 @@ export function buildClaudeEnv(
  * public bind — and keeps sending the local admin token. `enabled: false` is how `ocx claude`
  * decides to launch natively, so a wrong destination here silently downgrades every launch.
  */
-export interface ClaudeCodeLiveState {
+interface ClaudeCodeLiveState {
   forceAvailable?: string[];
   contextWindows: Record<string, number>;
   enabled?: boolean;
@@ -566,7 +567,7 @@ export function readConnectedClaudeContextWindows(path = DEFAULT_CATALOG_PATH): 
   }
 }
 
-export type ClaudeProxyEnsureDeps = {
+type ClaudeProxyEnsureDeps = {
   findLiveProxy?: typeof findLiveProxy;
 };
 
@@ -598,13 +599,13 @@ export async function ensureProxyForClaude(deps: ClaudeProxyEnsureDeps = {}): Pr
   return null;
 }
 
-export const CLAUDE_NATIVE_ROUTING_OFF =
+const CLAUDE_NATIVE_ROUTING_OFF =
   "ℹ️ Claude Code routing is disabled in OpenCodex. Launching Claude Code natively. Enable Claude routing to use the proxy again.";
 
-export const CLAUDE_NATIVE_LIVE_DISABLED =
+const CLAUDE_NATIVE_LIVE_DISABLED =
   "ℹ️ The running OpenCodex proxy has Claude Code routing disabled. Launching Claude Code natively. Restart the service after enabling routing.";
 
-export type ClaudeLaunchPlan =
+type ClaudeLaunchPlan =
   | { kind: "routed" }
   | { kind: "native"; notice: string };
 
@@ -617,7 +618,7 @@ export function claudeLaunchPlan(
   return { kind: "routed" };
 }
 
-export type ClaudeLaunchPreflight =
+type ClaudeLaunchPreflight =
   | { kind: "continue" }
   | { kind: "native"; notice: string }
   | { kind: "error"; message: string };
@@ -883,21 +884,6 @@ export async function resolveHubRosterForClaude(
     warn(`⚠ Hub roster could not be read (${message}); using this machine's local subagentModels instead.`);
     return undefined;
   }
-}
-
-function isClaudeShimMaintenance(args: readonly string[]): boolean {
-  if (["auth", "update", "doctor", "config", "desktop", "intercept"].includes(args[0] ?? "")) return true;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === "-h" || arg === "--help" || arg === "-v" || arg === "--version") return true;
-    if (arg === "-p" || arg === "--print" || arg?.startsWith("--model=")) continue;
-    if (arg === "--model" && args[i + 1] && !args[i + 1]?.startsWith("-")) {
-      i++;
-      continue;
-    }
-    break;
-  }
-  return false;
 }
 
 export async function cmdClaude(args: string[], fromShim: boolean | "prepare" = false): Promise<number> {

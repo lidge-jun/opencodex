@@ -34,7 +34,7 @@ const AUTO_SWITCH_DESCRIPTION_KEYS = {
   },
 } as const;
 
-export interface CodexAutoSwitchSettingProps {
+interface CodexAutoSwitchSettingProps {
   threshold: number;
   draft: string;
   strategy?: AccountPoolStrategy;

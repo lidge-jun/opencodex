@@ -1,8 +1,3 @@
-/**
- * Wire types for the Antigravity and agy connect routes
- * (src/server/management/gateway-client-routes.ts). Every note, override and refusal carries a
- * code; the page translates the code and never shows the server's English sentence.
- */
 import {
   gatewayActionRequest, gatewayClientState, gatewayClientsRequest, type GatewayClientId, type GatewaySafetyState,
 } from "../../../../src/integrations/client-contract";
@@ -13,7 +8,7 @@ import { sendClientRequest } from "./client-request";
 
 export type GatewayClientAction = "connect" | "disconnect";
 export type GatewayNoteCode =
-  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
+  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-utf8" | "settings-not-object"
   | "no-restore-record" | "new-terminal" | "agy-version" | "windows-unverified" | "agy-env-exported";
 export type GatewayOverrideCode = "admin-gateway" | "admin-unreadable" | "env-gateway";
 
@@ -31,11 +26,6 @@ export interface GatewayClientStatus {
   defaultModel?: string;
 }
 
-/**
- * `reached` is false when the request never produced a readable answer from the proxy. A refusal
- * carries a `code`, with a home-relative `profilePath` for agy restore refusals;
- * a success carries what was done: `changed` and, for a disconnect, `restore`.
- */
 export interface GatewayClientActionOutcome {
   reached: boolean;
   ok: boolean;
@@ -97,7 +87,7 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
       const adminUnreadable = client.overrides.some(override => override.code === "admin-unreadable");
       // The server reports settings it can't parse as disconnected, but the app may still read them.
       const unparsed = (client.safetyState ?? client.state) === "disconnected"
-        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-object");
+        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-utf8" || note.code === "settings-not-object");
       if (overridden || unifiedState === "recovering" || unifiedState === "unavailable" || (!unparsed && !adminUnreadable)) result[client.id] = { state: unifiedState, overridden };
     }
   }

@@ -29,7 +29,7 @@ import {
   scanCodexSessionProcesses,
   scanCodexSessionProcessesAsync,
   STALE_CODEX_APP_SERVER_HINT,
-  warnIfStaleCodexAppServersAfterStartupWrite,
+  warnIfStaleCodexAppServersAfterStartupWriteAsync,
   WINDOWS_CODEX_BASENAME_CANDIDATE_RE,
 } from "../../src/codex/app-server-processes";
 import { repoPath } from "../helpers/repo-root";
@@ -1258,16 +1258,48 @@ describe("Windows Win32_Process owner enumeration (#476)", () => {
  * it must never signal, because a boot is not a user consenting to have an
  * in-flight turn interrupted.
  */
-describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
+describe("Codex app-server startup warning (#1046)", () => {
   const APP_SERVER_CMD = "/usr/local/bin/codex app-server";
   const collectErrors = () => {
     const errors: string[] = [];
     return { log: { error: (m?: unknown) => { errors.push(String(m)); } }, errors };
   };
 
-  test("warns when an app-server predates the catalog write", () => {
+  test("startup awaits the asynchronous warning after a catalog or cache write", () => {
+    const cli = readFileSync(repoPath("src/cli/index.ts"), "utf8");
+    const gate = cli.indexOf("if (consumeStartupCacheInvalidationWrite()");
+    expect(gate).toBeGreaterThan(-1);
+    expect(cli.slice(gate, cli.indexOf("\n  }", gate))).toContain("await warnIfStaleCodexAppServersAfterStartupWriteAsync(");
+  });
+
+  test("Windows startup yields during discovery and warns once for a newly stale app-server", async () => {
     const { log, errors } = collectErrors();
-    const result = warnIfStaleCodexAppServersAfterStartupWrite({
+    const snapshots = [{ pid: 4242, commandLine: APP_SERVER_CMD }];
+    const pending = Promise.withResolvers<typeof snapshots>();
+    let written = false;
+    const signals: number[] = [];
+    const io = {
+      platform: "win32" as const,
+      listSnapshots: () => { throw new Error("synchronous scan"); },
+      listSnapshotsAsync: async () => written ? pending.promise : snapshots,
+      readStartMsBatchAsync: async (pids: readonly number[]) => new Map(pids.map(pid => [pid, 1_000])),
+      catalogMtimeMs: () => written ? 2_000 : 500,
+      kill: (pid: number) => { signals.push(pid); },
+    };
+    expect((await collectCodexAppServerCatalogStateForRequest(io)).state).toBe("fresh");
+    written = true;
+    const warning = warnIfStaleCodexAppServersAfterStartupWriteAsync({ log, io });
+    expect(await Promise.race([warning, Bun.sleep(0).then(() => "timer")])).toBe("timer");
+    pending.resolve(snapshots);
+    expect(await warning).toEqual({ warned: true });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("4242");
+    expect(signals).toEqual([]);
+  });
+
+  test("warns when an app-server predates the catalog write", async () => {
+    const { log, errors } = collectErrors();
+    const result = await warnIfStaleCodexAppServersAfterStartupWriteAsync({
       log,
       io: {
         listSnapshots: () => [{ pid: 4242, commandLine: APP_SERVER_CMD }],
@@ -1280,55 +1312,37 @@ describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
     expect(errors[0]).toContain("4242");
   });
 
-  test("stays quiet for fresh, not_running, and unknown", () => {
+  test("stays quiet for fresh, not_running, and unknown", async () => {
     const fresh = collectErrors();
-    expect(warnIfStaleCodexAppServersAfterStartupWrite({
+    await expect(warnIfStaleCodexAppServersAfterStartupWriteAsync({
       log: fresh.log,
       io: {
         listSnapshots: () => [{ pid: 1, commandLine: APP_SERVER_CMD }],
         readStartMs: () => 3_000,
         catalogMtimeMs: () => 1_000,
       },
-    }).warned).toBe(false);
+    })).resolves.toEqual({ warned: false });
 
     const none = collectErrors();
-    expect(warnIfStaleCodexAppServersAfterStartupWrite({
+    await expect(warnIfStaleCodexAppServersAfterStartupWriteAsync({
       log: none.log,
       io: { listSnapshots: () => [], catalogMtimeMs: () => 1_000 },
-    }).warned).toBe(false);
+    })).resolves.toEqual({ warned: false });
 
     const unknown = collectErrors();
-    expect(warnIfStaleCodexAppServersAfterStartupWrite({
+    await expect(warnIfStaleCodexAppServersAfterStartupWriteAsync({
       log: unknown.log,
       io: {
         listSnapshots: () => [{ pid: 2, commandLine: APP_SERVER_CMD }],
         readStartMs: () => null,
         catalogMtimeMs: () => 1_000,
       },
-    }).warned).toBe(false);
+    })).resolves.toEqual({ warned: false });
 
     expect([...fresh.errors, ...none.errors, ...unknown.errors]).toEqual([]);
   });
 
-  /*
-   * The masking risk this layer has to defend against, stated honestly.
-   *
-   * `collectCodexAppServerCatalogState` memoizes for 5s, but ONLY when every io
-   * field is defaulted (`fullyDefault`). That has two consequences:
-   *
-   * - Production startup runs on the default path, so a `fresh` reading taken
-   *   before the catalog write CAN be replayed after it, and the helper drops the
-   *   memo first for exactly that reason.
-   * - Any test that injects io bypasses the cache, so it cannot reproduce the
-   *   masking and would pass with or without the reset. Writing one anyway would
-   *   be a test that looks like proof and is not.
-   *
-   * So this asserts the mechanism the fix depends on — that a defaulted read is
-   * memoized and an explicit invalidation clears it — rather than pretending to
-   * exercise a path the seam makes unreachable. The helper's own call to the
-   * invalidation is verified by reading it, not by a test that cannot fail.
-   */
-  test("a defaulted read is memoized, and invalidation is what clears it", () => {
+  test("a defaulted read is memoized, and invalidation is what clears it", async () => {
     const realDateNow = Date.now;
     Date.now = () => 1_000;
     try {
@@ -1338,10 +1352,12 @@ describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
       // Same object identity: the second call served the memo rather than recomputing.
       expect(second).toBe(first);
 
-      resetCodexAppServerCatalogStateCache();
+      // Injected discovery bypasses the default memo. Only startup's invalidation can clear it.
+      await warnIfStaleCodexAppServersAfterStartupWriteAsync({ io: { listSnapshots: () => [] } });
       expect(collectCodexAppServerCatalogState()).not.toBe(first);
     } finally {
       Date.now = realDateNow;
+      resetCodexAppServerCatalogStateCache();
     }
   });
 
@@ -1350,11 +1366,7 @@ describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
    * the full window means one transient enumeration failure suppresses guidance for
    * every call in that window and the retry that would have succeeded never runs.
    *
-   * Scope: this asserts the POLICY the cache gate consults. The gate itself only
-   * engages on a fully-defaulted call — injecting `now` would make the call
-   * non-default and bypass the memo entirely — so there is no seam to drive a clock
-   * through, and no test here proves the gate reads this function. That is why it is
-   * one function rather than an inline ternary.
+   * The default collector and the asynchronous Windows collector share this policy.
    */
   test("an unknown reading is cached far more briefly than a real one", () => {
     expect(catalogStateTtlMs("unknown")).toBeLessThan(catalogStateTtlMs("fresh"));
@@ -1368,9 +1380,9 @@ describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
    * `afterCatalogWriteHandleAppServers({ restart: true })`, which SIGTERMs matching
    * processes and says so in its own log line.
    */
-  test("never signals a process", () => {
+  test("never signals a process", async () => {
     const killed: number[] = [];
-    warnIfStaleCodexAppServersAfterStartupWrite({
+    const result = await warnIfStaleCodexAppServersAfterStartupWriteAsync({
       io: {
         listSnapshots: () => [{ pid: 999, commandLine: APP_SERVER_CMD }],
         readStartMs: () => 1_000,
@@ -1378,15 +1390,20 @@ describe("warnIfStaleCodexAppServersAfterStartupWrite (#1046)", () => {
         kill: pid => { killed.push(pid); },
       },
     });
+    expect(result.warned).toBe(true);
     expect(killed).toEqual([]);
   });
 
-  test("a discovery failure is swallowed so startup still comes up", () => {
+  test("a discovery failure is swallowed so startup still comes up", async () => {
     const { log, errors } = collectErrors();
-    expect(warnIfStaleCodexAppServersAfterStartupWrite({
+    await expect(warnIfStaleCodexAppServersAfterStartupWriteAsync({
       log,
       io: { listSnapshots: () => { throw new Error("ps unavailable"); } },
-    }).warned).toBe(false);
+    })).resolves.toEqual({ warned: false });
+    await expect(warnIfStaleCodexAppServersAfterStartupWriteAsync({
+      log,
+      io: { platform: "win32", listSnapshotsAsync: async () => { throw new Error("PowerShell unavailable"); } },
+    })).resolves.toEqual({ warned: false });
     expect(errors).toEqual([]);
   });
 });

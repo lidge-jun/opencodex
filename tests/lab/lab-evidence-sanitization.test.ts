@@ -1,22 +1,11 @@
-/**
- * SEC-02 regression: provider-controlled assertion text must not reach
- * persisted Lab evidence with network or account identifiers intact.
- *
- * These are activation tests, not coverage tests. Each end-to-end case drives a
- * real failing assertion through a real event constructor and asserts on the
- * persisted bytes, because a green suite does not demonstrate that a sanitizer
- * fired. Plan: devlog/_fin/260810_release_train_and_triage/040_sec02_remediation.md
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import {
-  loadLiveCaseAuthority,
-  observationFromConformanceResult,
-  observationFromLiveResult,
-  runLiveScenario,
-} from "../../src/lab";
+import { loadLiveCaseAuthority } from "../../src/lab/live/manifest";
+import { observationFromConformanceResult } from "../../src/lab/observe/from-conformance";
+import { observationFromLiveResult } from "../../src/lab/observe/from-live";
+import { runLiveScenario } from "../../src/lab/live/executor";
 import { discoverScenarios, loadCaseAuthority } from "../../src/lab/conformance/manifest";
 import { runScenario } from "../../src/lab/conformance/executor";
 import { sanitizeDiagnostic, truncateUtf8 } from "../../src/lab/artifacts/sanitize";
@@ -134,11 +123,9 @@ describe("SEC-02 sanitizer boundary", () => {
     // as a whole, leaking the address.
     expect(sanitizeDiagnostic("connect to 2001:db8::1.")).toBe("connect to [ip].");
     expect(sanitizeDiagnostic("failed contacting ::ffff:192.0.2.128.")).toBe("failed contacting [ip].");
-    // `\b` does not fire between `_` and a digit.
     expect(sanitizeDiagnostic("x_203.0.113.7")).toBe("x_[ip]");
     // `\b` stops at the first dot, which left `[host].internal` naming the host.
     expect(sanitizeDiagnostic("host=db_prod.internal")).toBe("host=[host]");
-    // A retained URL path still carries account identifiers past the host rewrite.
     expect(sanitizeDiagnostic("https://api.example.com/users/550e8400-e29b-41d4-a716-446655440000"))
       .toBe("https://[host]/users/[account]");
     expect(sanitizeDiagnostic("https://api.example.com/orgs/acct_1A2b3C4d5E"))
@@ -154,7 +141,6 @@ describe("SEC-02 sanitizer boundary", () => {
     // A punycode TLD contains hyphens; a letters-only final label stopped at
     // the first one and left the rest of the host visible.
     expect(sanitizeDiagnostic("xn--e1afmkfd.xn--p1ai")).toBe("[host]");
-    // A percent-encoded identifier is still an identifier.
     expect(sanitizeDiagnostic("https://h.example/u/550E8400%2De29b%2D41d4%2Da716%2D446655440000"))
       .toBe("https://[host]/u/[account]");
   });
@@ -199,11 +185,6 @@ describe("SEC-02 sanitizer boundary", () => {
     // `userID` is at least as common as `userId` in provider payloads.
     expect(sanitizeDiagnostic("provider rejected request: userID=abc123def"))
       .toBe("provider rejected request: userID=[account]");
-    // `\b` fires between a letter and `-`, so these previously produced
-    // `[email]--p1ai` and `[account]-prod`: redacted-looking output with the
-    // tail still readable.
-    // Address assembled at runtime so the repository privacy scanner does not
-    // read the fixture itself as a real address; the sanitizer sees one string.
     const punycodeAddress = ["ops", "@", "xn--e1afmkfd.xn--p1ai"].join("");
     expect(sanitizeDiagnostic(punycodeAddress)).toBe("[email]");
     expect(sanitizeDiagnostic("acct_abcdef-prod")).toBe("[account]");
@@ -226,7 +207,6 @@ describe("SEC-02 sanitizer boundary", () => {
   });
 
   test("the network-context grammar covers real syntax without eating prose", () => {
-    // Separator and quoting variants a provider actually emits.
     expect(sanitizeDiagnostic("connect to db.prod-1 failed")).toBe("connect to [host] failed");
     expect(sanitizeDiagnostic("host: db.prod-1")).toBe("host: [host]");
     expect(sanitizeDiagnostic("ENOTFOUND db-primary")).toBe("ENOTFOUND [host]");
@@ -297,7 +277,6 @@ describe("SEC-02 sanitizer boundary", () => {
       .toBe("Unable to connect to [host] on port 443: timed out");
     expect(sanitizeDiagnostic("connect to gateway port 8080 failed"))
       .toBe("connect to [host] port 8080 failed");
-    // Marker repetition does not move the redaction off the destination.
     expect(sanitizeDiagnostic("connect to connect:443 refused"))
       .toBe("connect to [host]:443 refused");
   });
@@ -406,7 +385,6 @@ describe("SEC-02 sanitizer boundary", () => {
     for (const value of ["provider.metric.p95", "client.api.v2-rc1"]) {
       expect(sanitizeDiagnostic(value), value).toBe(value);
     }
-    // Real hosts, including punycode, still go.
     expect(sanitizeDiagnostic("internal.corp.example")).toBe("[host]");
     expect(sanitizeDiagnostic("xn--e1afmkfd.xn--p1ai")).toBe("[host]");
   });

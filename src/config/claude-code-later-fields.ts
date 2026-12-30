@@ -1,10 +1,3 @@
-/**
- * Fields of `claudeCode` that only a later build knows, when that build changes them in the file while this
- * one runs. `claudeCode` is saved as one block, so without this the running copy would replace them.
- *
- * This build has no way to edit such a field, so the file is right about it. The fields it does know are
- * left alone here: whether a request set or cleared one cannot be told from the values.
- */
 import { CLAUDE_TIERS } from "../claude/tier-model-edits";
 import type { OcxClaudeCodeConfig } from "../types";
 

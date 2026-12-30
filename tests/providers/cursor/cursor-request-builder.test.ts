@@ -724,7 +724,6 @@ describe("Cursor request builder", () => {
       mode: "required" as const,
       allowedTools: ["huge_tool", "shell_command", "apply_patch"],
     };
-    // Combined catalog exceeds the byte budget; shell+patch alone must still fit.
     expect(cursorMcpToolsEncodedSize([huge, shell, patch], choice)).toBeGreaterThan(CURSOR_TOOL_BYTES_LIMIT);
     expect(cursorMcpToolsEncodedSize([shell, patch], choice)).toBeLessThanOrEqual(CURSOR_TOOL_BYTES_LIMIT);
 
@@ -771,10 +770,6 @@ describe("Cursor request builder", () => {
 
 
   test("a deferred Cursor catalog stays inside the wire budget while a nested one does not (#1830)", () => {
-    // Why #1832 flips supports_search_tool for Cursor: with deferred discovery OFF, Codex
-    // inlines the whole MCP catalog into `exec.description` instead of leaving it callable
-    // through tool_search. This asserts the consequence in bytes, on the real serializer,
-    // rather than trusting the flag alone.
     const nestedCatalogText = Array.from({ length: 120 }, (_, index) =>
       `mcp__server_${index}__tool: ${"d".repeat(1_200)}`).join("\n");
 
@@ -793,7 +788,6 @@ describe("Cursor request builder", () => {
       parameters: { type: "object", properties: { id: { type: "string" } } },
     };
 
-    // Deferred: the advertised catalog serializes well inside the cap and keeps both tools.
     expect(cursorMcpToolsEncodedSize([execDeferred, wait], "auto")).toBeLessThanOrEqual(CURSOR_TOOL_BYTES_LIMIT);
     const deferred = applyCursorToolBudget([execDeferred, wait], "auto");
     expect(deferred.tools).toContain(execDeferred);
@@ -805,8 +799,6 @@ describe("Cursor request builder", () => {
   });
 
   test("the Responses execution bridge survives the budget even when it must be trimmed (#1830)", () => {
-    // #1830's symptom is a child whose advertised catalog has no Responses execution tool at
-    // all. Whatever else the budget drops, exec and wait have to be what is left.
     const filler = Array.from({ length: 60 }, (_, index) => ({
       name: `mcp_tool_${index}`,
       namespace: `mcp__server_${index}`,

@@ -4,18 +4,7 @@ import { dirname, join } from "node:path";
 import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, type AtomicWriteAsyncTestSeam } from "../config";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 
-/**
- * Google-family thoughtSignature reasoning-replay cache.
- *
- * Gemini-3 interleaved thinking is stateless upstream: each model content part carries a
- * `thoughtSignature` that MUST be echoed back on the matching part in the next request, or the
- * upstream rejects the turn (HTTP 400). We observe signatures on the response stream, cache them
- * per `model + session`, and re-inject them into the outgoing `request.contents` on the next turn.
- *
- * Mirrors CLIProxyAPI `internal/runtime/executor/antigravity_reasoning_replay.go` and is also used
- * by Vertex with a transport/project/location-prefixed model identity. Gemini-only;
- * Claude-on-Antigravity uses inline signature sanitization instead (see google-antigravity-wire).
- */
+/** Google-family thoughtSignature reasoning-replay cache. */
 
 interface ReplayCall {
   signature: string;
@@ -175,12 +164,9 @@ function loadReplaySnapshotEntry(key: string, value: unknown): void {
   refreshReplaySessionCandidate(key, entry);
 }
 
-/**
- * Lazy load of the durable snapshot on first cache access, so signatures observed
- * before a proxy restart are available again once the session id re-derives to the
- * same key (the session id is anchored on the first user message text). Load is
- * best-effort: missing, corrupt, or oversized files start the cache empty.
- */
+// Lazy load of the durable snapshot on first cache access, so signatures observed before a proxy restart
+// are available again once the session id re-derives to the same key (the session id is anchored on the
+// first user message text).
 function ensureReplaySnapshotLoaded(): void {
   if (replaySnapshotLoaded) return;
   replaySnapshotLoaded = true;
@@ -237,11 +223,9 @@ async function persistReplaySnapshotNow(): Promise<void> {
   const writeGeneration = replayMutationGeneration;
   try {
     const sessions: Array<[string, unknown]> = [];
-    // Account for the bytes actually written, not just the entries: the document
-    // is `{"version":N,"sessions":[...]}`, so the framing and the comma between
-    // entries count against the cap too. Summing per-entry sizes alone let the
-    // written file exceed replaySnapshotMaxBytes by a margin that grew with every
-    // additional session.
+    // Account for the bytes actually written, not just the entries: the document is
+    // `{"version":N,"sessions":[...]}`, so the framing and the comma between entries count against the
+    // cap too.
     const prefix = `{"version":${JSON.stringify(REPLAY_SNAPSHOT_VERSION)},"sessions":[`;
     const suffix = "]}";
     const serialized: string[] = [];
@@ -303,28 +287,15 @@ export async function flushAntigravityReplay(): Promise<void> {
     await replaySnapshotPersistGate;
     if (replayMutationGeneration === replayWrittenGeneration && replaySnapshotPersistTimer === null) return;
   }
-  // Budget exhausted without convergence. Resolving here would tell
-  // drainAndShutdown() the snapshot is durable while the latest thought
-  // signature may never have reached disk, so shutdown diagnostics would claim
-  // a durability we cannot demonstrate. Reject instead, with fixed text: the
-  // shutdown path logs this message, so it must not carry session, model, or
-  // signature detail.
+  // Budget exhausted without convergence.
   throw new Error("Antigravity replay snapshot flush did not converge.");
 }
 
-/**
- * Fixed-size identity for a (model, sessionId) pair: SHA-256 over
- * length-prefixed UTF-16 code units fed incrementally (no separator ambiguity
- * — `("a\0b","c")` and `("a","b\0c")` derive different keys — and no raw
- * model/session strings retained as Map keys, which the byte caps never
- * counted).
- */
-/**
- * Injective string feed for key derivation: length-prefixed in CODE UNITS,
- * then each code unit as two little-endian bytes. TextEncoder/UTF-8 would
- * fold lone surrogates into U+FFFD, colliding distinct strings (e.g.
- * "�" and "�") into the same key.
- */
+// Fixed-size identity for a (model, sessionId) pair: SHA-256 over length-prefixed UTF-16 code units fed
+// incrementally (no separator ambiguity — `("a\0b","c")` and `("a","b\0c")` derive different keys — and
+// no raw model/session strings retained as Map keys, which the byte caps never counted).
+// Injective string feed for key derivation: length-prefixed in CODE UNITS, then each code unit as two
+// little-endian bytes.
 function updateHashWithString(hash: ReturnType<typeof createHash>, value: string): void {
   hash.update(String(value.length));
   hash.update("\0");
@@ -354,13 +325,8 @@ const REPLAY_MAX_CANONICAL_ARGS_BYTES = 64 * 1024;
 const CANONICAL_OVERFLOW = Symbol("canonical-overflow");
 
 /** Byte-identical output to the old recursive canonicalJson, written incrementally. */
-/**
- * Key-count pre-check: every object key costs at least 4 canonical bytes
- * (two quotes, colon, separator), so a wider object ALWAYS overflows the
- * canonical budget — skip the sort and the walk. Object.keys allocation
- * itself is linear and irreducible in JS (there is no streaming key API),
- * but it is transient and never sorted or walked past this bound.
- */
+// Key-count pre-check: every object key costs at least 4 canonical bytes (two quotes, colon, separator),
+// so a wider object ALWAYS overflows the canonical budget — skip the sort and the walk.
 const CANONICAL_MAX_KEYS_PER_OBJECT = REPLAY_MAX_CANONICAL_ARGS_BYTES / 4;
 
 /** Test-only scan instrumentation: proves overflow aborts the walk near the
@@ -412,14 +378,9 @@ function writeCanonicalJson(value: unknown, sink: (chunk: string) => void, depth
   sink("}");
 }
 
-/**
- * JSON.stringify string escaping, streamed in small chunks so the budget can
- * reject mid-string — calling JSON.stringify on a multi-MiB primitive would
- * materialize its full escaped form before the sink could refuse it.
- * Semantics mirror JSON.stringify for strings exactly (ES2019 JSON
- * superset): quotes/backslash and control characters are escaped, LONE
- * surrogates become \uXXXX, and valid surrogate pairs pass through raw.
- */
+// JSON.stringify string escaping, streamed in small chunks so the budget can reject mid-string — calling
+// JSON.stringify on a multi-MiB primitive would materialize its full escaped form before the sink could
+// refuse it.
 function writeJsonStringEscaped(value: string, sink: (chunk: string) => void): void {
   sink('"');
   let buffer = "";
@@ -467,12 +428,7 @@ function canonicalJsonBounded(value: unknown, maxBytes: number): string | null {
   return parts.join("");
 }
 
-/**
- * Stable identity for a functionCall part: fixed-size SHA-256 over
- * length-prefixed name + canonical args. Overflow during canonicalization
- * skips replay for that call (never materializes an unbounded string); other
- * canonicalization failures keep the old name-only fallback semantics.
- */
+/** Stable identity for a functionCall part: fixed-size SHA-256 over length-prefixed name + canonical args. */
 function functionCallKey(name: unknown, args: unknown): string | undefined {
   if (typeof name !== "string" || name.length === 0) return undefined;
   let canonical: string | null;
@@ -572,13 +528,8 @@ function deleteExpiredReplaySessions(now: number): void {
   if (deleted) markReplayDirty();
 }
 
-/**
- * The lazy per-call expiry scan is O(sessions); at the 10,240-session cap
- * every observe/apply would rescan the whole map — O(n²) under load. The 60s
- * state-store sweeper is already the periodic expiry authority, so lazy scans
- * are throttled to at most one per interval (expired entries may linger a few
- * extra seconds; TTL is fuzzy at that scale by design).
- */
+// The lazy per-call expiry scan is O(sessions); at the 10,240-session cap every observe/apply would
+// rescan the whole map — O(n²) under load.
 const LAZY_SWEEP_INTERVAL_MS = 30_000;
 let lastLazySweepAt = Number.NEGATIVE_INFINITY;
 
@@ -634,34 +585,13 @@ export function antigravityUsesReplayCache(model: string): boolean {
   return !/claude/i.test(model);
 }
 
-/**
- * Gemini 3 rejects a turn whose FIRST functionCall part carries no thought signature. When
- * neither the wire metadata nor the replay cache can supply a real one, this is the official
- * validator-bypass token.
- */
+/** Gemini 3 rejects a turn whose FIRST functionCall part carries no thought signature. */
 export const THOUGHT_SIGNATURE_BYPASS = "skip_thought_signature_validator";
 export const THOUGHT_SIGNATURE_CONTEXT_BYPASS = "context_engineering_is_the_way_to_go";
 
 /**
- * True when the model speaks the Gemini wire dialect that requires a thought signature on the
- * first functionCall of a turn — and therefore accepts the validator-bypass sentinel.
- *
- * Deliberately NOT `antigravityUsesReplayCache`. That predicate is broad on purpose (every
- * non-Claude model participates in signature replay), and reusing it for the sentinel is how a
- * Gemini-only control token was observed being injected into `gpt-oss-120b-medium`. Replaying a
- * signature upstream gave us is harmless for any model; *fabricating* a Gemini token is not.
- *
- * The identity must be REDUCED to its model component before matching, not scanned whole. The
- * Vertex replay key is built in `src/adapters/google.ts` as
- * `vertex:<project>:<location>:<modelId>`, and the project id is operator-chosen: a project
- * named `gemini-prod` made a whole-string scan return true for
- * `vertex:gemini-prod:global:gpt-oss-120b`, arming the Gemini-only sentinel for a non-Gemini
- * model — the exact class of defect this predicate exists to prevent, reintroduced one layer up.
- *
- * So: take the last `:` segment for a Vertex identity, then the last `/` segment for a
- * namespaced id (`google/gemini-3-pro`), and match only that. The trailing `[-.\d]` keeps
- * `geminibot` and `my-gemini-clone` out. A model outside this set that genuinely needs the
- * sentinel must arrive with a captured accepted CCA contract, not by widening this predicate.
+ * True when the model speaks the Gemini wire dialect that requires a thought signature on the first
+ * functionCall of a turn — and therefore accepts the validator-bypass sentinel.
  */
 export function antigravitySupportsThoughtSignatureSentinel(model: string): boolean {
   const afterTransport = model.slice(model.lastIndexOf(":") + 1);
@@ -672,21 +602,6 @@ export function antigravitySupportsThoughtSignatureSentinel(model: string): bool
 /**
  * Ensure every model turn's FIRST functionCall carries a thought signature, injecting the
  * validator-bypass sentinel only where one is genuinely absent.
- *
- * Split out of `applyAntigravityReplay` on purpose. Replay answers "what did upstream already
- * tell us about this call", and its absence of a signature is meaningful — 18 assertions in the
- * suite read `thoughtSignature === undefined` as "the cache did not match", covering eviction,
- * TTL expiry, oversize refusal and clear-on-invalid. Folding a fabricated token into that
- * function would overwrite the very signal those tests read. Keeping the sentinel as its own
- * pass means a cache miss still looks like a cache miss.
- *
- * Three properties this must hold, each of which a naive presence-check gets wrong:
- *  - it decides from `extractSignature`, so a valid NESTED
- *    `extra_content.google.thought_signature` counts as signed (no competing sentinel) and a
- *    present-but-too-short value does not (the fallback still fires);
- *  - it looks at the FIRST functionCall only, so a later sibling receiving a cached signature
- *    cannot vote away the sentinel the first call requires;
- *  - it is gated on the Gemini wire dialect, not on replay-cache participation.
  */
 export function applyAntigravityThoughtSignatureFallback(model: string, contents: unknown[]): unknown[] {
   if (!antigravitySupportsThoughtSignatureSentinel(model) || !Array.isArray(contents)) return contents;
@@ -706,14 +621,7 @@ export function applyAntigravityThoughtSignatureFallback(model: string, contents
 
 /**
  * Observe a parsed CCA chunk's `candidates[0].content.parts` and record thought signatures keyed by
- * the functionCall identity (name + args). Accumulates across the whole session so a sequential
- * multi-step tool loop keeps EVERY prior call's signature, not just the latest part-index slot.
- * A signature on a standalone thought part applies to the functionCall parts that follow it in
- * the same array AND to later arrays of the same turn: streaming splits a thought part and its
- * calls across SSE chunks, so `carriedThoughtSig` threads the still-unpaired signature from the
- * previous chunk and the return value hands the remainder to the next one (#897, #2125). A call's
- * own signature always takes precedence over a carried one.
- * `parts` is the already-unwrapped `response.candidates[0].content.parts`.
+ * the functionCall identity (name + args).
  */
 export function observeAntigravityReplay(
   model: string,
@@ -742,9 +650,8 @@ export function observeAntigravityReplay(
     const sig = extractSignature(part);
     const fc = part.functionCall as { name?: unknown; args?: unknown } | undefined;
     if (!fc) {
-      // A signature on a standalone thought part pairs with the NEXT functionCall in this
-      // array: thought parts are stripped from replayed history, so the call part is the only
-      // carrier that survives (#897). Non-thought parts keep their own signature in history.
+      // A signature on a standalone thought part pairs with the NEXT functionCall in this array: thought
+      // parts are stripped from replayed history, so the call part is the only carrier that survives.
       if (sig && part.thought === true) pendingThoughtSig = sig;
       continue;
     }
@@ -816,8 +723,7 @@ export function observeAntigravityReplay(
 
 /**
  * Re-inject cached thought signatures into the outgoing `request.contents`, matched by functionCall
- * identity across ALL model turns (not just the last one). Only fills a functionCall part that
- * lacks a real signature. Returns the same array reference (mutated in place).
+ * identity across ALL model turns (not just the last one).
  */
 export function applyAntigravityReplay(model: string, sessionId: string, contents: unknown[]): unknown[] {
   if (!antigravityUsesReplayCache(model) || !Array.isArray(contents)) return contents;
@@ -830,10 +736,7 @@ export function applyAntigravityReplay(model: string, sessionId: string, content
   }
 
   let touched = false;
-  // Align from the END of the recorded signature list. History may have been truncated
-  // (compaction / previous_response_id): the last remaining occurrence is the most recent call,
-  // so it must receive the newest signature. Iterate backwards and count every occurrence
-  // (signed or not) so signed Mechanism-① parts still occupy their chronological slot.
+  // Align from the END of the recorded signature list.
   const reverseOccurrence = new Map<string, number>();
   for (let ci = (contents as { role?: string; parts?: unknown[] }[]).length - 1; ci >= 0; ci--) {
     const c = (contents as { role?: string; parts?: unknown[] }[])[ci];

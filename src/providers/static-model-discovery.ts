@@ -9,12 +9,8 @@ export function registryEntrySupportsLiveModelDiscovery(entry: ProviderRegistryE
   return !STATIC_MODEL_CATALOG_PROVIDER_IDS.has(entry.id);
 }
 
-/**
- * Static-catalog authority is tied to canonical provider identity and exact transport.
- * Renamed/custom rows stay operator-owned: Cline and ClinePass intentionally share a transport,
- * so destination matching alone cannot safely identify a renamed ClinePass configuration.
- */
-export function staticModelCatalogEntryForProvider(
+/** Static-catalog authority is tied to canonical provider identity and exact transport. */
+function staticModelCatalogEntryForProvider(
   name: string,
   provider: OcxProviderConfig,
 ): ProviderRegistryEntry | undefined {
@@ -29,10 +25,7 @@ export function providerSupportsLiveModelDiscovery(name: string, provider: OcxPr
   return staticModelCatalogEntryForProvider(name, provider) === undefined;
 }
 
-/**
- * MiMo Free predates collision preservation in the registry. Keep same-named custom rows out of
- * registry ownership without broadening the generic transport matcher to other key providers.
- */
+/** MiMo Free predates collision preservation in the registry. */
 export function providerMatchesRegistryTransportWithStaticGuards(
   name: string,
   provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,

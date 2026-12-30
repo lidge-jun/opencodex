@@ -1,14 +1,4 @@
-/**
- * Loopback HTTP MCP endpoint that holds an ACP agent's client-tool calls open.
- *
- * Each ACP session gets one bridge, which is a private URL plus bearer token on a shared
- * 127.0.0.1 listener. A tools/call request stays open while the client runs the tool and is answered
- * when the result arrives on a later client request. No process is started per session or per call.
- *
- * The endpoint implements the part of MCP streamable HTTP that a tool server needs. A dropped
- * connection counts as a lost call: the MCP text says a disconnect is not a cancellation, but
- * without resumable streams the result could not be delivered anyway.
- */
+/** Loopback HTTP MCP endpoint that holds an ACP agent's client-tool calls open. */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
@@ -173,7 +163,6 @@ interface OpenCall {
   call: AcpParkedCall;
   rpcId: JsonRpcId;
   rpcKey: string;
-  /** Set once a batch handler received the call. */
   surfaced: boolean;
   /** Write the reply, or end the wait without one when the agent gave the call up. */
   finish: (reply?: JsonRpcFrame) => void;
@@ -465,10 +454,7 @@ export function openAcpToolBridge(options: AcpToolBridgeOptions): AcpToolBridge 
   };
 }
 
-/**
- * Whether a session may use the bridge. ACP requires the agent to announce HTTP MCP support. Without it, or with
- * the parked-mcp kill switch on, keep the adapter's stdio capture path.
- */
+/** Whether a session may use the bridge. */
 export function acpAgentSupportsHttpMcp(agentCapabilities: unknown): boolean {
   const mcp = isRecord(agentCapabilities) ? agentCapabilities.mcpCapabilities : undefined;
   return isRecord(mcp) && mcp.http === true && !featureDisabled("parked-mcp");
@@ -490,12 +476,7 @@ export function acpMcpToolResult(message: OcxToolResultMessage): AcpMcpToolResul
   return { content, ...(message.isError ? { isError: true } : {}) };
 }
 
-/**
- * Answer session/request_permission for a call that will wait on the bridge. The client applies its
- * own approval before it runs the tool, so allowing the call once here grants nothing by itself. The
- * adapter passes the server and tool from structured agent fields, never from a title. Anything
- * else, such as one of the agent's own file or shell tools, is cancelled.
- */
+/** Answer session/request_permission for a call that will wait on the bridge. */
 export function acpToolPermissionReply(
   id: JsonRpcId,
   params: unknown,

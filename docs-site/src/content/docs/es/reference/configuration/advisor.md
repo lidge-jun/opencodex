@@ -78,7 +78,7 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Interruptor principal. Deshabilitado no añade comportamiento del asesor a las solicitudes. Habilitarlo no registra consentimiento. |
 | `model?` | `string` | — | Modelo experto. Admite un modelo nativo sin prefijo (`gpt-6-astra`), un `provider/model` explícito (`anthropic/claude-sonnet-4-6`, `xai/grok-...`) o un modelo nativo de una cuenta concreta. El asesor y el modelo principal pueden usar proveedores distintos. |
-| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal enrutado. Consulta [Mismo modelo que el principal](#same-model-workers). |
+| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal. Consulta [Mismo modelo que el principal](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Esfuerzo de razonamiento de la consulta (`low` a `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | Cuándo se consulta al asesor. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Intercambio de contexto. `question-only` exige una pregunta explícita del agente y suspende consultas automáticas. |
@@ -95,8 +95,9 @@ Puedes administrarlo en **Advisor** —la casilla para compartir contexto empiez
 En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
 agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
 Si dejas este campo vacío, se omite esa consulta.
-La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
-modelo principal de Advisor.
+La conexión automática de MCP es independiente. Las consultas por MCP y con
+`ocx advisor consult` también usan el modelo alternativo cuando el modelo que declara el agente
+es el modelo principal de Advisor.
 
 Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
 
@@ -105,7 +106,9 @@ ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
 ocx advisor set --fallback-model ""   # clear the fallback
 ```
 
-Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
+Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`.
+
+`ocx advisor consult` y la herramienta MCP `consult_advisor` solo conocen al agente por el nombre de modelo que declara (`--worker-model` o `workerModel`) o por una transcripción adjunta. OpenCodex compara el identificador del modelo sin el proveedor. Si coincide con el de `model`, responde `fallbackModel`. Sin un modelo alternativo distinto responde `model`, y el resultado indica que no es una opinión independiente.
 
 Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida cuando hay un modelo alternativo utilizable, para que el modelo principal pueda consultarlo. Un fallo del alternativo pausa solo ese modelo efectivo; no impide que otro modelo principal consulte al asesor primario.
 

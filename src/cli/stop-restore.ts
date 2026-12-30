@@ -462,7 +462,7 @@ export async function preflightConnectedClientStop(
         const { terminateAttestedClient } = await import("./stop-client-process");
         const guard = stopRestoreWriteGuard(connection.value);
         const verify = () => {
-          try { guard.run(() => {
+          try { guard.check(() => {
             checkRuntime();
             if (loadConfig().port !== identity.port) throw new Error("client_route_port_changed");
           }); }
@@ -603,7 +603,7 @@ export interface SharedTeardownRestoreDeps {
   readConnection?: typeof readClientConnectionState;
   hasLinkEvidence?: () => Promise<boolean>;
   restoreLink?: (connection: Extract<ClientConnectionState, { kind: "connected" }>["value"]) => Promise<boolean>;
-  createGuard?: typeof stopRestoreWriteGuard;
+  createGuard?: () => Pick<ReturnType<typeof stopRestoreWriteGuard>, "boundary" | "run">;
   restoreCodex?: typeof restoreNativeCodexAsync;
   stripGrok?: typeof stripGrokConfig;
 }
@@ -626,7 +626,7 @@ function classifyThrownTeardownError(
   const retryable = isTransientTeardownError(error, platform);
   if (error instanceof ConfigMutationLockError) return { reason: "busy", retryable: true };
   if (error instanceof Error) {
-    if (error.name === "ConfigWriteContentChanged") return { reason: "content-changed", retryable: true };
+    if (error.name === "ConfigWriteContentChanged") return { reason: "content-changed", retryable: (error as { retryable?: unknown }).retryable !== false };
     if (error.name === "ConfigWriteLockRefusal") return { reason: retryable ? "locked" : "unsafe", retryable };
     if (error.name === "CodexHomeOwnerRefusal") return { reason: "ownership-refused", retryable: false };
     if (error.message.includes("Link route receipts remain")) return { reason: "link-receipt-remains", retryable: false };

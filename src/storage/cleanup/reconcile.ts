@@ -56,10 +56,6 @@ function loadMatchingThreads(db: Database, candidates: ArchivedCandidate[], code
     }));
 }
 
-/**
- * Partition matched threads into deletable and referenced snapshots. Linked spawn/fork
- * history and paginated histories stay in the skipped set. Throws real DB errors.
- */
 function filterReferencedHistory(
   db: Database,
   threads: ThreadSnapshot[],
@@ -146,7 +142,6 @@ interface ReconcileOk {
 }
 
 interface ReconcileTestHooks {
-  /** Runs at the top of reconcileDeletedThreads, before the write lock is taken. */
   beforeReconcileLock?: () => void;
   failAfterLogsMutation?: boolean;
   failAfterMemoriesMutation?: boolean;
@@ -154,13 +149,7 @@ interface ReconcileTestHooks {
   failBeforeStateCommit?: boolean;
   failSatelliteRestore?: boolean;
   failSatelliteBackupWrite?: boolean;
-  /**
-   * Fail a satellite-backup.json *replacement* after the temp is durable but before
-   * rename — exercises crash-safety of the post-memories rewrite without truncating
-   * the last valid backup.
-   */
   failSatelliteBackupReplace?: boolean;
-  /** Runs after satellite deletes are committed, before state thread deletion. */
   afterSatelliteMutations?: () => void;
 }
 
@@ -208,7 +197,6 @@ function deleteAndCommitSatellites(
   }
 }
 
-/** Load matching archived threads and retain referenced history — no deletes yet. */
 export function loadThreadsForCleanup(
   stateDbPath: string,
   candidates: ArchivedCandidate[],
@@ -232,13 +220,6 @@ export function loadThreadsForCleanup(
   }
 }
 
-/**
- * Reconcile all Codex per-thread stores for the matched archived candidates.
- *
- * Freezes the thread-ID set under the state write lock, persists a complete
- * satellite backup, then mutates satellites (logs → memories → goals). Any later
- * failure restores satellite rows before the caller restores staged files.
- */
 export function reconcileDeletedThreads(
   paths: RuntimeDbPaths,
   candidates: ArchivedCandidate[],

@@ -77,14 +77,6 @@ test("google-antigravity rejects an unresolved template baseUrl override", () =>
   } as OcxProviderConfig), MODEL)).toThrow(/Invalid baseUrl/);
 });
 
-/**
- * Security regression (CodeRabbit, PR #2110): google-antigravity is an OAuth provider, so an
- * allowBaseUrlOverride endpoint receives bearer credentials. A cleartext http override to a
- * non-local destination must be rejected on BOTH enforcement paths: routing (normal requests,
- * via assertProviderDestinationAllowed) and providerDestinationConfigError, the shared gate
- * that config validation and the outbound layer (providerGet/providerPost in
- * src/lib/provider-outbound.ts) consult before any fetch.
- */
 test("google-antigravity rejects a cleartext http override on the routing path", () => {
   expect(() => routeModel(configFor({
     adapter: "google",

@@ -70,9 +70,15 @@ export function RemoteLinkRecoveryPanel({ apiBase }: { apiBase: string }): React
     finally { setBusy(false); }
   };
   useEffect(() => () => { requestSequence.current += 1; recoveryRequest.current?.abort(); }, []);
-  return <section className="remote-link-panel flex min-w-0 flex-col gap-2 rounded-[12px] bg-surface p-4 ring-1 ring-line" aria-labelledby="remote-link-recovery-title">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div className="min-w-0"><h3 id="remote-link-recovery-title" className="m-0 text-[15px] font-semibold">{t("remoteLinkParity.recoverTitle")}</h3><p className="m-0 mt-1 text-[13px] leading-5 text-fg-muted">{t("remoteLinkParity.recoverHint")}</p></div><Button variant="outline" size="sm" aria-expanded={open} aria-controls="remote-link-recovery-body" onClick={() => { const next = !open; setOpen(next); if (next && !busy) void load(); }}>{open ? t("remoteLinkParity.recoverHide") : t("remoteLinkParity.recoverShow")}</Button></div>
-    {open && <div id="remote-link-recovery-body" className="flex min-w-0 flex-col gap-3 rounded-[9px] bg-bg p-3 ring-1 ring-line" aria-live="polite">
+  return <section className="remote-link-panel flex min-w-0 flex-col rounded-[12px] bg-surface p-1 ring-1 ring-line" aria-labelledby="remote-link-recovery-title">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <h3 id="remote-link-recovery-title" className="m-0 text-[15px] leading-6 font-semibold tracking-[-0.01em]">{t("remoteLinkParity.recoverTitle")}</h3>
+        <p className="m-0 text-[13px] leading-5 text-fg-muted">{t("remoteLinkParity.recoverHint")}</p>
+      </div>
+      <Button variant="outline" size="sm" className="ml-auto shrink-0" aria-expanded={open} aria-controls="remote-link-recovery-body" onClick={() => { const next = !open; setOpen(next); if (next && !busy) void load(); }}>{open ? t("remoteLinkParity.recoverHide") : t("remoteLinkParity.recoverShow")}</Button>
+    </div>
+    {open && <div id="remote-link-recovery-body" className="flex min-w-0 flex-col gap-3 rounded-[8px] bg-bg p-3 ring-1 ring-line" aria-live="polite">
       {state.kind === "ready" && <div className="flex justify-end"><Button variant="ghost" size="sm" onClick={() => void load()}>{t("common.retry")}</Button></div>}
       {state.kind === "loading" && <p className="m-0 text-[13px] text-fg-muted" role="status">{t("remoteLinkParity.recoverLoading")}</p>}
       {state.kind === "error" && <Banner tone="err" action={<Button variant="ghost" size="sm" onClick={() => void load()}>{t("common.retry")}</Button>}>{t("remoteLinkParity.recoverError")}{errorCode && <> <code className="font-mono">{errorCode}</code></>}{errorHint && <> <span className="text-fg-muted">{errorHint}</span></>}</Banner>}

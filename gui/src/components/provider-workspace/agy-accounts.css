@@ -1,5 +1,3 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
 .agy-strategy { display: flex; flex-direction: column; gap: var(--space-1); }
 .agy-strategy-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
@@ -25,7 +23,6 @@
 .agy-card-groups section { display: grid; align-content: start; gap: var(--space-2); min-width: 0; }
 .agy-card-groups h4 { margin: 0; font-size: var(--text-label); font-weight: 600; color: var(--text); }
 .agy-quota { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-1) var(--space-2); }
-/* The track stays visible on the highlighted card too. */
 .agy-quota .bar { grid-column: 1 / -1; background: color-mix(in srgb, var(--text) 12%, transparent); }
 .agy-quota-window, .agy-quota-left { font-size: var(--text-caption); color: var(--muted); }
 .agy-quota-left { color: var(--text); font-variant-numeric: tabular-nums; }

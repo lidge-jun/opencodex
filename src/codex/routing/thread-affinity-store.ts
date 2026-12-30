@@ -103,14 +103,8 @@ let current: Scope | undefined;
 let observedHome: string | undefined;
 /** The home whose database the most recent scope in this process actually opened. */
 let persistedHome: string | undefined;
-/**
- * A persistable change to pins or issuers happened while that home's database was not writable
- * (between leases, or while a scope could not open it). The database may still hold the row the
- * change replaced or deleted, so the next scope that opens it clears it first. Live memory keeps
- * routing as before; a later restart then restores nothing rather than something stale. Only a
- * process that releases and reacquires its lease reaches this: a serving proxy holds one lease for
- * its whole life.
- */
+// A persistable change to pins or issuers happened while that home's database was not writable
+// (between leases, or while a scope could not open it).
 let needsClear = false;
 /** Anchors of the last retired scope, handed to the next scope of the same home. */
 let carried: { home: string; anchors: Scope["anchors"]; threadKeys: Scope["threadKeys"]; issuerKeys: Scope["issuerKeys"] } | undefined;
@@ -300,11 +294,9 @@ function refuse(s: Scope, error: StateStoreForwardFormatError): void {
   s.db = undefined;
   console.warn(`[codex-affinity] ${error.message} Affinity continues in memory.`);
 }
-/** Checked in every transaction, since a newer build may have upgraded the open database. */
 function assertOpenFormat(db: Database): void {
   assertStoreFormatSupported("codex-affinity", (db.query("PRAGMA user_version").get() as { user_version: number }).user_version);
 }
-/** Run a query and the version check on the same view of the database. */
 function readSupported<T>(s: Scope, query: (db: Database) => T): T {
   const db = s.db!;
   return db.transaction(() => { assertOpenFormat(db); return query(db); })();
@@ -557,10 +549,6 @@ function applyTouches(s: Scope, db: Database): void {
       ).run(row.lastUsedAt, t.rowKey, row.accountId, row.fence ?? null);
   }
 }
-/**
- * Commit the ordered log and touches. The final release flush (clean=true) commits work that was
- * logged outside any passive read, so it runs even if the release happens inside one.
- */
 function flush(s: Scope, clean: boolean): boolean {
   if (!s.db || s.disabled || s.poisoned || (!clean && isPassiveRead())) return false;
   const db = s.db;

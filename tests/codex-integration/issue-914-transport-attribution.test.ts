@@ -85,7 +85,6 @@ describe("issue #914 — pre-connection failures never touch account health", ()
   test("three concurrent neutral failures leave streak, affinity, and active account untouched", () => {
     const config = makeTwoAccountConfig({ upstreamFailoverThreshold: 3 });
     expect(getConfigPath().startsWith(TEST_DIR)).toBe(true);
-    // Pin the thread to account A the way a real continue would.
     resolveCodexAccountForThread(config, "thread-914", { now: Date.now() });
     expect(getEffectiveActiveCodexAccountId(config)).toBe("a");
 

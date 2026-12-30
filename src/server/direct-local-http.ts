@@ -241,15 +241,7 @@ function parseResponse(bytes: Buffer): Response {
   });
 }
 
-/**
- * Fetch one bodyless local HTTP GET or POST over a direct TCP connection.
- *
- * Bun's global fetch and Bun 1.3's node:http compatibility layer can honor
- * HTTP(S)_PROXY. Local identity and capability probes must not expose headers
- * to, or accept a fabricated response from, such a proxy. node:net connects to
- * the selected listener without consulting proxy environment variables. Each
- * caller retains an injected fetch seam for deterministic unit tests.
- */
+/** Fetch one bodyless local HTTP GET or POST over a direct TCP connection. */
 export async function directLocalHttpFetch(
   input: string | URL | Request,
   init: RequestInit = {},

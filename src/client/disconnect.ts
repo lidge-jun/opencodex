@@ -37,7 +37,11 @@ import {
   type ClientLifecycleLockDeps,
 } from "./lifecycle-lock";
 import { desktopLifecycleRefusal } from "./desktop-refusal";
-import { isCodexRoutingInjected } from "../codex/inject";
+import { isCodexRoutingInjected, restoreNativeCodex } from "../codex/inject";
+import { stuckCodexEvidence } from "../codex/change-record";
+import { CONFIG_WRITE_LOCKED_MESSAGE } from "../codex/config-write-lock";
+import { settleInterruptedCodexChange } from "../codex/inject/config-write-section";
+import { interruptedCodexRestore } from "../codex/restore-record";
 import { JOURNAL_PATH, journalOwner, restoreJournalState } from "../codex/journal";
 import { readCodexHomeJournal } from "../codex/codex-home-owner";
 import { DEFAULT_CATALOG_PATH } from "../codex/paths";
@@ -131,6 +135,18 @@ function verifyDisconnectCatalog(receipt: DesktopDisconnectReceipt): void {
 }
 
 function restoreConnectedCodex(connection: OcxClientConnectionConfig, receipt: DesktopDisconnectReceipt, recoverConfig = false): string | undefined {
+  const beforeWrite = () => {
+    const state = readClientConnectionState(), currentReceipt = readDesktopDisconnectReceipt();
+    const token = readServiceApiTokenState();
+    if (state.kind !== "connected" || JSON.stringify(state.value) !== JSON.stringify(connection)
+      || currentReceipt.kind !== "valid" || JSON.stringify(currentReceipt.value) !== JSON.stringify(receipt)
+      || token.kind !== "present" || token.fingerprint !== receipt.tokenFingerprint) throw new Error("client_disconnect_owner_changed");
+  };
+  // Settling can take the journal of a connection that never came to config.toml out, so the owner is read after it.
+  const settled = settleInterruptedCodexChange(write => withConfigMutationLockSync(() => { beforeWrite(); return write(); }));
+  if (settled === "busy") throw new Error(`disconnect refused: ${CONFIG_WRITE_LOCKED_MESSAGE}`);
+  const stuck = stuckCodexEvidence();
+  if (stuck) throw new Error(`disconnect refused: ${stuck} Then run ocx restore and disconnect again.`);
   const inspection = readCodexHomeJournal(JOURNAL_PATH);
   const owner = journalOwner({ readOnly: true });
   const explicitOwner = inspection.kind === "read" ? inspection.journal.owner as Record<string, unknown> | undefined : undefined;
@@ -139,6 +155,17 @@ function restoreConnectedCodex(connection: OcxClientConnectionConfig, receipt: D
       || explicitOwner.kind === "process" && typeof explicitOwner.pid === "number" && Number.isSafeInteger(explicitOwner.pid) && explicitOwner.pid > 0));
   if (inspection.kind === "unknown" || invalidOwner || (inspection.kind === "read" && owner === null)) {
     throw new Error("disconnect refused: Codex journal ownership is unknown; journal and connection credentials were retained");
+  }
+  // The journal of an interrupted restore can be gone already while its later steps are not done.
+  // This disconnect puts the catalog from before the connection back itself, and checks first that nobody changed it.
+  const finishInterruptedRestore = () => {
+    if (!interruptedCodexRestore()) return;
+    const finished = restoreNativeCodex({ leaveCatalog: true, withWriteGuard: write => { beforeWrite(); return write(); } });
+    if (!finished.success) throw new Error(`disconnect refused: an interrupted Codex restore could not be finished: ${finished.message}`);
+  };
+  if (owner === null && inspection.kind === "missing" && !isCodexRoutingInjected() && interruptedCodexRestore()) {
+    finishInterruptedRestore();
+    return;
   }
   // Deselection records desired state, not completed cleanup. A failed off still leaves
   // this client's journal to drain; an unrelated process journal grants no such authority.
@@ -154,19 +181,15 @@ function restoreConnectedCodex(connection: OcxClientConnectionConfig, receipt: D
   if (owner !== null) {
     const restored = restoreJournalState({ preserveConfigEdits: true,
       ...(recoverConfig ? { recoverConfigForClient: connection.apiKeyId } : {}),
-      beforeWrite: () => {
-        const state = readClientConnectionState(), currentReceipt = readDesktopDisconnectReceipt();
-        const token = readServiceApiTokenState();
-        if (state.kind !== "connected" || JSON.stringify(state.value) !== JSON.stringify(connection)
-          || currentReceipt.kind !== "valid" || JSON.stringify(currentReceipt.value) !== JSON.stringify(receipt)
-          || token.kind !== "present" || token.fingerprint !== receipt.tokenFingerprint) throw new Error("client_disconnect_owner_changed");
-      },
+      beforeWrite,
     });
     if (!restored.complete) throw new Error(
       "disconnect refused: Codex journal restore was partial; journal and connection credentials were retained. "
       + "Retry 'ocx disconnect --recover-config --yes' to privately back up current Codex config/profile and restore only evidenced OCX-owned fields (retain --keep-catalog if originally requested). "
       + "Unknown ownership and edited or unverified profiles remain refused.",
     );
+    // The catalog and history of an interrupted restore are still to do, and its record with them.
+    finishInterruptedRestore();
     return restored.recoveryBackupDir;
   } else if (isCodexRoutingInjected()) {
     throw new Error("disconnect refused: Codex routing is injected but no journal records the original state");

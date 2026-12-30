@@ -20,7 +20,7 @@ import {
   type UsageSummary30d,
 } from "./dashboard-shared";
 
-export type InjectionPoll = {
+type InjectionPoll = {
   multiAgentGuidanceEnabled: boolean;
   syncCodexSubagentDefaults: boolean;
   injectionModel: string;
@@ -29,7 +29,7 @@ export type InjectionPoll = {
   injectionAvailable: Array<{ provider: string; model: string; namespaced: string }>;
 };
 
-export type InjectionSelectionResponse = {
+type InjectionSelectionResponse = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
   subagentAnyModel?: boolean;
@@ -46,12 +46,12 @@ export function normalizeInjectionSelection(data: InjectionSelectionResponse) {
   };
 }
 
-export type EffortCapPoll = {
+type EffortCapPoll = {
   effortCap: string;
   subagentEffortCap: string;
 };
 
-export type DashboardOverviewPoll = {
+type DashboardOverviewPoll = {
   health: HealthData | null;
   providers: ProviderInfo[];
   error: boolean;
@@ -59,29 +59,25 @@ export type DashboardOverviewPoll = {
 };
 
 /** Multi-agent extras — slower peers must not gate status/uptime/provider counts. */
-export type DashboardMultiAgentPoll = {
+type DashboardMultiAgentPoll = {
   /** Absent when the optional endpoint failed — callers must keep prior UI state. */
   injection: InjectionPoll | undefined;
   effortCaps: EffortCapPoll | undefined;
 };
 
 /** Sidecar + shadow only — must not wait on /api/settings (startup-health). */
-export type DashboardSidecarPoll = {
+type DashboardSidecarPoll = {
   sidecar: SidecarData;
-  /**
-   * `null` = authoritative endpoint failure (clear UI).
-   * `undefined` = lost poll authority (epoch gate) — do not commit.
-   */
   shadowCall: ShadowCallData | null | undefined;
 };
 
-export type DashboardSettingsPoll = {
+type DashboardSettingsPoll = {
   /** Absent when the poll lost authority — callers must keep prior settings/cache. */
   settings: SettingsData | undefined;
   startupHealthSeed: SettingsData["startupHealth"] | null | undefined;
 };
 
-export type DashboardMaModePoll = {
+type DashboardMaModePoll = {
   maMode: SubagentSurfaceMode;
   /** Null when the runtime predates the advisory or the call failed. */
   advisory?: SubagentSurfaceAdvisory | null;

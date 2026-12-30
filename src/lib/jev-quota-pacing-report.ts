@@ -1,12 +1,11 @@
-/** Closed, credential-free fields shared by tier serialization and usage log normalization. */
-export const JEV_PACING_REASONS = [
+const JEV_PACING_REASONS = [
   "sustainable", "no_sustainable_accelerated_tier", "no_permitted_tier", "unknown_account",
   "account_unusable", "no_current_window", "stale_window", "missing_window", "window_without_reset", "insufficient_history",
   "no_subscription_quota", "native_wire_standard", "accelerated_tier_not_serialized",
 ] as const;
-export type JevPacingReportReason = typeof JEV_PACING_REASONS[number];
+type JevPacingReportReason = typeof JEV_PACING_REASONS[number];
 const TIERS = ["standard", "fast", "ultrafast"] as const;
-export type JevPacingReportTier = typeof TIERS[number];
+type JevPacingReportTier = typeof TIERS[number];
 
 export interface JevQuotaPacingReport {
   requestedTier: "auto";
@@ -16,7 +15,7 @@ export interface JevQuotaPacingReport {
   reason: JevPacingReportReason;
 }
 
-export interface JevPacingReportForecast {
+interface JevPacingReportForecast {
   ceiling: number;
   windows: { window: "5h" | "weekly" | "monthly"; used: number; standard: number; fast?: number; ultrafast?: number }[];
 }

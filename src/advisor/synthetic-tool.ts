@@ -10,7 +10,7 @@ import type { OcxTool } from "../types";
 import type { AdvisorContextMode } from "./settings";
 import { MAX_ADVISOR_QUESTION_CHARACTERS } from "../server/responses/advisor-question";
 
-export const ADVISOR_TOOL_NAME = "advisor";
+const ADVISOR_TOOL_NAME = "advisor";
 
 export function buildAdvisorTool(contextMode: AdvisorContextMode = "context"): OcxTool {
   const questionOnly = contextMode === "question-only";

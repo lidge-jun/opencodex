@@ -1,12 +1,3 @@
-/**
- * Declared feature dispositions (src/protocols/features.ts).
- *
- * The current-code claims here are the ones a reader can check in the translators:
- * `src/chat/inbound.ts` builds its Responses body from an explicit field list that has no
- * `n`, `logprobs`, `logit_bias` or `seed`, and `src/claude/inbound.ts` documents that `top_k`
- * is accepted and dropped. If a translator learns one of these fields, the claim here must
- * change in the same commit.
- */
 import { describe, expect, test } from "bun:test";
 import {
   featureEffectsForPath,

@@ -1,18 +1,8 @@
-/**
- * The dashboard's write of one Codex agent role's model, its reasoning effort, or both.
- *
- * Codex overrides the spawn-time model with the root `model` pin in
- * `$CODEX_HOME/agents/<role>.toml`, so that pin is what decides a child's model. This module
- * edits exactly that value when a caller passes a model, plus the root `model_reasoning_effort`
- * when a caller passes an effort, and nothing else: every other byte of the file, including the
- * instructions multiline string that usually mentions `model =` in prose, is left as it was. An
- * omitted model leaves the pin as it is, so a role that inherits its model keeps inheriting it.
- * It runs only on an explicit user action; no sync or startup path calls it.
- */
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
 import { assertIntegrationWriteOwnership } from "../integrations/config-io";
+import { editableText } from "../lib/editable-text";
 import { encodeBasicString, findInvalidCharacter } from "./prompt-layers/encoding";
 import { dominantEol } from "./prompt-layers/toml-edit";
 import { isDeclaredReasoningEffort } from "../reasoning-effort";
@@ -59,11 +49,6 @@ export function validateAgentRoleEffort(effort: unknown): string {
   return effort;
 }
 
-/**
- * Set a root string key. An existing value is replaced inside its quotes and keeps its
- * quote style when the new value allows it; a missing key is inserted after the leading
- * comment block with the file's own line ending.
- */
 function setTomlRootString(content: string, location: TomlModelKeyLocation | null, key: string, value: string): string {
   if (location?.inRootTable) {
     if (!location.span) {
@@ -148,6 +133,13 @@ export function listCodexAgentRoleModels(codexHome: string): CodexAgentRoleModel
   });
 }
 
+/** Codex refuses a role file that is not UTF-8 too. */
+function roleTextToEdit(role: string, path: string): string {
+  const bytes = readFileSync(path);
+  try { return editableText(bytes, `${role}.toml`); }
+  catch (error) { throw new AgentRoleModelError("invalid_role_file", (error as Error).message); }
+}
+
 /**
  * Codex refuses a role file that is not valid TOML. Editing one anyway could turn a role that
  * Codex rejects into one it loads, so both the original and the edited document must parse.
@@ -186,7 +178,7 @@ export function planCodexAgentRoleModel(
   if (!lstatSync(path).isFile()) {
     throw new AgentRoleModelError("unsafe_target", `${role}.toml is not a regular file; edit it where it points`);
   }
-  const before = readFileSync(path, "utf8");
+  const before = roleTextToEdit(role, path);
   assertValidRoleToml(role, before, "before");
   const withModel = model === undefined
     ? before

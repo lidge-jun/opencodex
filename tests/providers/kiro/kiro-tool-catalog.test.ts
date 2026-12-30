@@ -199,14 +199,11 @@ describe("kiro tool-catalog nudge and the Anthropic Messages surface", () => {
 
     expect(content).not.toContain("Tool contract:");
     expect(content).toContain("call codex_kiro_final_answer exactly once");
-    // The Codex surface still carries it for that same model.
     expect(await currentContent(false, "deepseek-3.2")).toContain("Tool contract:");
   });
 });
 
 describe("kiro tool schemas by model family", () => {
-  // PR #8451 reports individual opus-4.5 keyword probes and names pattern and maximum
-  // in a constrained-tool probe for the two 5.5 models. Other keys remain stripped.
   const constrained = {
     $schema: "http://json-schema.org/draft-07/schema#",
     type: "object",

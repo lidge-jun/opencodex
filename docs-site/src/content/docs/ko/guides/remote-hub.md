@@ -372,6 +372,130 @@ services:
 
 `docker compose down`은 `ocx-state`와 `codex-state`를 모두 보존합니다. `docker compose down --volumes`는 두 볼륨을 모두 삭제하여 설정, OAuth 인증 정보, 사용량 기록, 데이터 키, Codex 상태와 카탈로그를 지웁니다. 업그레이드나 재시작 대신 사용하지 마세요.
 
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### 컨테이너 업그레이드와 롤백
+
+**업그레이드하기 전에는 항상** 허브를 멈추고, 현재 이미지에 태그를 하나 더 붙이고, 두 볼륨을 파일 하나로 백업하세요.
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+`backup complete`가 출력된 뒤에만 계속하세요. `ocx-before-upgrade.tar`가 이미 있으면 이 명령은 아무것도 하지 않으므로, 이전 업그레이드의 두 파일을 먼저 다른 곳으로 옮기세요. `.tar` 파일에는 로그인, API 키, 데이터 키가 들어 있습니다. 비공개로 보관하고 필요 없어지면 삭제하세요. `.sha256` 파일에는 그 체크섬이 들어 있으며, 백업으로 무엇이든 교체하기 전에 이 값을 확인합니다. 시스템에 `sha256sum`이 없으면 두 명령에서 대신 `shasum -a 256`을 사용하세요.
+
+그런 다음 소스를 업데이트하고 새 이미지를 시작하세요.
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait`는 healthcheck가 통과해야만 성공합니다. 즉 `/healthz`가 `ok` 상태로 응답했다는 뜻입니다. 이어서 `/readyz`와 인증된 카탈로그도 확인하세요.
+
+새 이미지는 처음 시작할 때 서버가 파일을 열기 전에 `ocx-state`의 `backups/`에 상태 사본을 저장합니다. 사본에는 `config.json`, 상태 매니페스트, 기기 연결 기록이 들어 있습니다. `config.json`에는 프로바이더 API 키가 있을 수 있으며, 사본의 권한도 원본처럼 비공개입니다. `auth.json`, `codex-accounts.json`, 토큰 파일은 절대 복사하지 않습니다. 사본을 쓰고 다시 읽어 확인하지 못하면 서버를 시작하지 않으며 상태는 그대로 남습니다. 같은 이미지를 다시 시작할 때는 사본을 새로 만들지 않습니다. 기본 명령을 직접 지정한 명령으로 바꾸면 이 단계를 건너뜁니다.
+
+:::caution[재시작은 롤백이 아닙니다]
+`restart: unless-stopped`는 같은 볼륨에서 같은 이미지를 다시 시작할 뿐입니다. 컨테이너가 몇 번을 실패해도 Docker는 이전 이미지나 이전 상태로 돌아가지 않습니다. healthcheck는 실패를 알리기만 합니다. 되돌리려면 아래의 롤백 명령을 실행하세요.
+:::
+
+**이미지와 상태를 함께 롤백**하는 명령입니다. 새 이미지로 이전 이미지가 읽지 못하는 상태를 복원한 다음 이전 이미지를 시작합니다. 한 단계라도 실패하면 거기서 멈추며, 처음부터 다시 실행해도 됩니다.
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+이전 이미지가 모든 상태를 읽을 수 있거나, 새 이미지가 빌드되지 않았거나 시작된 적이 없으면 아무것도 복원하지 않습니다. 그렇지 않으면 읽지 못하는 설정만 사본에서 가져옵니다. 현재 로그인, API 키, 사용량 기록은 유지되며, 바뀐 파일의 원본은 모두 `backups/update-…/live/`에 남습니다.
+
+**두 번 이상 전의 업그레이드로 돌아가려면** 그 시점의 이미지가 필요합니다. 백업 명령은 실행할 때마다 `opencodex:before-upgrade` 태그를 현재 이미지로 옮깁니다. 따라서 업그레이드하기 전마다 `docker image tag opencodex:local opencodex:before-2027-01-15`처럼 이미지에 별도의 태그도 붙이세요. 사본 목록은 이 명령이 들어 있는 새 이미지로 확인합니다.
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+롤백 명령에서 `restore` 뒤에 사본 이름을 붙이고, `opencodex:before-upgrade` 대신 직접 붙인 태그를 사용하세요. 오래된 사본은 그 이미지가 이후 사본의 상태도 읽을 수 있었다면 그 뒤 언젠가 삭제됩니다. 필요한 사본이 목록에 없으면 그 업그레이드 전에 만든 볼륨 백업으로만 해당 이미지로 돌아갈 수 있습니다. 방법은 이 절의 끝에 있습니다.
+
+| 볼륨의 상태 | 이전 이미지로 실행한 결과 |
+| --- | --- |
+| 새 이미지가 이전 이미지도 읽는 형식으로 쓴 상태 | 시작하며, 모르는 필드를 보존합니다. |
+| 사본에 있는 파일이 더 새로운 형식인 상태 | 복원한 뒤에 시작해야 합니다. 이 검사가 있는 이미지는 복원 전에는 시작을 거절합니다. 더 오래된 이미지는 검사하지 않으므로 항상 위 명령을 사용하세요. |
+| 로그인 저장소처럼 사본에 없는 파일이 더 새로운 형식인 상태 | 복원을 거절하고 아무것도 바꾸지 않습니다. 이때 할 일은 아래를 보세요. |
+
+이미지는 더 나중 이미지만 읽을 수 있는 상태도 거절합니다. 이때는 서버를 시작하기 전에 종료하며 모든 파일을 그대로 둡니다.
+
+**복원이 거절되면** 먼저 메시지를 확인하세요. 복원이 끝나지 않았다는 메시지라면 아직 어떤 이미지도 시작하지 마세요. 메시지에 나온 사본의 복원을 끝낸 다음 롤백 명령을 다시 실행하세요.
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+이미지가 현재 상태를 읽을 수 없다는 메시지라면 더 새로운 형식에 해당하는 사본이 없다는 뜻입니다. 이 상태에서 이전 이미지를 시작하면 안 됩니다. 상태를 읽을 수 있는 새 이미지를 계속 사용하세요.
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+마지막 수단으로 두 볼륨을 백업으로 교체할 수 있습니다.
+
+:::danger[이전 로그인과 이전 사용 기록으로 돌아갑니다]
+백업 뒤에 쓴 내용은 모두 볼륨에서 사라집니다. 백업 뒤에 갱신된 로그인은 프로바이더가 거절할 수 있으며, 그러면 다시 로그인해야 합니다. 백업 뒤에 쓴 예산과 리셋 크레딧은 쓰지 않은 것으로 돌아가 두 번 쓰일 수 있습니다.
+:::
+
+먼저 현재 볼륨을 저장하고, `current state saved`가 출력된 뒤에만 계속하세요.
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+그런 다음 볼륨을 교체하세요. 처음 두 줄은 백업을 체크섬과 비교합니다. 여기서 실패하면 아무것도 교체되지 않으며, 그 백업은 사용하면 안 됩니다. 그 뒤의 단계가 실패하면 이 명령을 다시 실행하세요.
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+위의 모든 명령에 해당하는 내용입니다.
+
+- 원격 Git 예시처럼 `pull_policy: build`를 쓰고 있다면 먼저 `pull_policy: never`로 바꾸세요. 바꾸지 않으면 Compose가 태그한 이미지를 시작하지 않고 새 버전을 다시 빌드합니다.
+- 태그는 로컬 이름입니다. `docker image inspect --format '{{.Id}}' opencodex:before-upgrade`가 정확한 이미지 ID를 출력하며, 태그 자리에 이 ID를 쓸 수 있습니다.
+- tar 명령은 기본 홈 경로를 사용합니다. `CODEX_HOME`을 바꿨다면 그 경로도 백업하고 복원하세요.
+
+컨테이너가 `Proxy ownership is unverified`를 출력하면 [비정상 종료 뒤의 재시작](/guides/remote-hub/#restarts-after-an-unclean-exit)(영문)을 따르세요.
+
 ## 롤백과 문제 해결
 
 `tailscale serve reset`은 노드의 모든 매핑을 지우므로 먼저 `tailscale serve status`를 확인하세요. 서비스 롤백 때는 같은 `OPENCODEX_HOME`을 유지한 채 이전 릴리스를 `ocx service repair`로 복구합니다.

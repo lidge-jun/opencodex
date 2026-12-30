@@ -78,14 +78,6 @@ test("anthropic rejects an unresolved template baseUrl override", () => {
   } as OcxProviderConfig), MODEL)).toThrow(/Invalid baseUrl/);
 });
 
-/**
- * Security regression (CodeRabbit, PR #2109): anthropic is an OAuth provider, so an
- * allowBaseUrlOverride endpoint receives bearer credentials. A cleartext http override to a
- * non-local destination must be rejected on BOTH enforcement paths: routing (normal requests,
- * via assertProviderDestinationAllowed) and providerDestinationConfigError, the shared gate
- * that config validation and the model-discovery outbound layer (providerGet/providerPost in
- * src/lib/provider-outbound.ts) consult before any fetch.
- */
 test("anthropic rejects a cleartext http override on the routing path", () => {
   expect(() => routeModel(configFor({
     adapter: "anthropic",
@@ -144,11 +136,6 @@ test("the seeded https endpoint is still reachable with the opt-in set", () => {
   expect(warnings).toHaveLength(0);
 });
 
-/**
- * Placeholder-probe contract (CodeQL js/polynomial-redos): the probe reports the
- * first `{` closed by a later `}` — the same span `\{[^}]*\}` matched, including
- * a `{` nested inside it — and rejects before the request is built.
- */
 test("the placeholder probe reports the first closed brace span", () => {
   expect(() => resolveAnthropicMessagesUrl({
     baseUrl: "https://gateway.example/{region}/v1",

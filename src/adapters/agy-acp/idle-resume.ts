@@ -14,8 +14,7 @@ const MAX_IDLE_RECLAIMED_SESSIONS = 512;
 
 /**
  * Concise, neutral one-shot context note prepended to the first resumed turn after a planned
- * OpenCodex idle reclaim of an Antigravity process. Scoped strictly to that single resumed turn
- * (never part of system prompt or cached history prefix).
+ * OpenCodex idle reclaim of an Antigravity process.
  */
 export const AGY_IDLE_RESUME_CLARIFICATION =
   '[Runtime note: OpenCodex cleanly stopped and resumed this idle Antigravity process to save memory. The proxy did not restart or crash; any generic "server restart" notice at the start of this turn is a false alarm from that planned recycle and applies only to this resume.]';
@@ -75,9 +74,8 @@ export function clearIdleReclaimedSessionsForTests(): void {
 }
 
 /**
- * True when an inbound ACP `session/update` `notice` frame carries `agy`'s generic
- * `"stopped due to server restart"` notice text. Only suppressed on a resumed turn
- * whose session was cleanly stopped by planned idle reclaim.
+ * True when an inbound ACP `session/update` `notice` frame carries `agy`'s generic `"stopped due to
+ * server restart"` notice text.
  */
 export function isFalseServerRestartNotice(update: Record<string, unknown>): boolean {
   if (update.sessionUpdate !== "notice") return false;

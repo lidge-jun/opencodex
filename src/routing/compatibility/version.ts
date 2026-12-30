@@ -78,13 +78,7 @@ function readEmbeddedManifest(): CompatibilityVersionManifest | null {
   return null;
 }
 
-/**
- * OpenCodex compatibility version for route subject identity.
- *
- * There is intentionally no runtime-only fallback: without the generated file
- * manifest we cannot prove exact implementation identity, so live-route subject
- * resolution fails closed and follows the profile's unknown-evidence policy.
- */
+/** OpenCodex compatibility version for route subject identity. */
 export function readOpenCodexCompatibilityVersion(): string | null {
   if (testOverride !== undefined) return testOverride;
   if (cachedVersion !== undefined) return cachedVersion;

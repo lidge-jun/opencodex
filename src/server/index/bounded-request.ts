@@ -25,17 +25,8 @@ const REMOTE_CATALOG_KEY_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const GUI_PAIRING_EXCHANGE_BODY_LIMIT = 4 * 1024;
 export const REMOTE_WORKSPACE_PAIRING_BODY_LIMIT = 32 * 1024;
 
-/**
- * Read at most `limit` bytes of a request body, or refuse.
- *
- * Returns null the moment the body is known to exceed `limit`, without retaining the excess.
- * `req.text()` cannot express that: it buffers to completion first, so a caller who omits
- * Content-Length or uses chunked framing decides how much memory the process spends. That
- * matters here because the one caller is an unauthenticated endpoint.
- *
- * limit+1 is the stopping point rather than limit, so a body exactly at the limit is still
- * accepted and only a genuinely over-limit body is rejected.
- */
+// `req.text()` cannot express that: it buffers to completion first, so a caller who omits
+// Content-Length or uses chunked framing decides how much memory the process spends.
 export async function readBoundedRequestText(req: Request, limit: number): Promise<string | null> {
   const body = req.body;
   if (!body) return "";

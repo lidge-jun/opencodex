@@ -1,7 +1,3 @@
-/**
- * The pure protocol planner (src/protocols/plan.ts): paths come from the lane rule, feature
- * effects from the declared dispositions, and eligibility from the unrepresentable policy.
- */
 import { describe, expect, test } from "bun:test";
 import { isProtocolPlanV1 } from "../../src/protocols/dto";
 import { planProtocol, type ProtocolPlanCandidateInput, type ProtocolPlanInput } from "../../src/protocols/plan";

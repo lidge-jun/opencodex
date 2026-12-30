@@ -1,10 +1,7 @@
 /**
- * Private workspace lifetime and process-exit shutdown hooks for `codex-app-server`.
- *
- * Each app-server session runs in a fresh private directory outside the OpenCodex home
- * (`0o700` on POSIX, private NTFS ACL on Windows). Spawned child PIDs stay tracked until their
- * leader actually exits or reap settles, and active clients stay registered until `close()`
- * finishes reaping so a concurrent `runOptionalShutdownHooks()` always awaits full teardown.
+ * Private workspace lifetime and process-exit shutdown hooks for `codex-app-server`. Each app-server
+ * session runs in a fresh private directory outside the OpenCodex home (`0o700` on POSIX, private
+ * NTFS ACL on Windows).
  */
 import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

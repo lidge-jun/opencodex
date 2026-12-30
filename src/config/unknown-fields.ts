@@ -1,18 +1,3 @@
-/**
- * Keeps fields of `config.json` that a later build wrote and this one does not know.
- *
- * A closed object (zod `.strict()`, zod's default strip mode, or a hand-written validator with a
- * fixed key list) either drops an unknown key or fails as a whole because of it. So:
- *
- * - on load, a block that holds an unknown key reads as it always has, usually as absent. Unknown keys
- *   are removed from the in-memory copy only where one of them would break more than its own block.
- * - on save, `restoreUnknownConfigFields` compares the file's own JSON with the candidate and puts
- *   back what this build could not see. A key it could see and the candidate lacks was deleted, and
- *   stays deleted.
- *
- * Open objects (the document root, a provider row) carry unknown keys in memory and need no help.
- * Messages name key paths, never values and never the account, device or list row a path goes through.
- */
 import * as z from "zod/v4";
 import { redactSecretString } from "../lib/redact";
 
@@ -41,7 +26,6 @@ export type FieldShape =
     readonly contained?: boolean;
     /** The schema rejects an unknown key, where zod's default mode only drops it. */
     readonly strict?: boolean;
-    /** The server writes this block by itself. A changed one replaces the block of the file as a whole. */
     readonly serverState?: boolean;
     /** On load, a block with an unknown key moves as a whole under this key, where ignoring the unknown key is unsafe. */
     readonly unreadableUnder?: string;
@@ -56,10 +40,6 @@ function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * The same shape, but a block with an unknown key loads as `{ [key]: block }`. The reader has to refuse
- * that, an edit of it is refused, and a save keeps the block of the file.
- */
 export function unreadableUnder(shape: ObjectShape, key: string): ObjectShape {
   return { ...shape, contained: true, strict: true, caught: true, unreadableUnder: key };
 }
@@ -93,7 +73,6 @@ export function withServerState(shape: FieldShape): FieldShape {
   return { ...shape, serverState: true };
 }
 
-/** Read the key structure out of a zod schema. Anything without one is a leaf. */
 export function shapeOfSchema(schema: z.ZodType): FieldShape {
   const def = (schema as unknown as { _zod: { def: Record<string, unknown> & { type: string } } })._zod.def;
   if (def.type === "object") {
@@ -136,10 +115,6 @@ function childShape(shape: FieldShape, key: string): FieldShape | undefined {
   return shape.kind === "object" ? shape.fields.get(key) : undefined;
 }
 
-/**
- * A path of `raw` for a message. A list entry shows as its position, and a row shows its name only in a
- * map that says its names are printable.
- */
 export function formatFieldPath(shape: FieldShape, raw: unknown, path: FieldPath): string {
   let at: FieldShape | undefined = shape;
   let value = raw;
@@ -228,7 +203,6 @@ export class ConfigUnreadableBlockError extends Error {
   get path(): FieldPath { return this.#path; }
 }
 
-/** Whether an unknown key that the load leaves in place is somewhere in the value. */
 function holdsContainedField(shape: FieldShape, value: unknown): boolean {
   if (shape.kind === "array") return Array.isArray(value) && value.some(item => holdsContainedField(shape.element, item));
   if (shape.kind === "leaf" || !isRecord(value) || (shape.kind === "object" && shape.serverState)) return false;
@@ -238,7 +212,6 @@ function holdsContainedField(shape: FieldShape, value: unknown): boolean {
   });
 }
 
-/** Whether an unknown key makes the schema reject the value, up to the next place that catches it. */
 function rejectsUnknownField(shape: FieldShape, value: unknown): boolean {
   if (shape.kind === "array") return Array.isArray(value) && value.some(item => rejectsUnknownField(shape.element, item));
   if (shape.kind === "leaf" || !isRecord(value)) return false;
@@ -258,7 +231,6 @@ function ownValue(value: unknown, key: string): unknown {
   return isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
 }
 
-/** The id of a list entry. The schemas trim ids, so an id in the file is compared in the same form. */
 export function entryId(value: unknown): string | undefined {
   const id = ownValue(value, "id");
   return typeof id === "string" ? id.trim() || undefined : undefined;
@@ -268,12 +240,11 @@ function entryWithId(value: unknown, id: string): unknown {
   return Array.isArray(value) ? value.find(item => entryId(item) === id) : undefined;
 }
 
-/** The value at a path, where a list entry is named by its id. */
 export function valueAtPath(root: unknown, path: FieldPath): unknown {
   return path.reduce((at: unknown, key) => Array.isArray(at) ? entryWithId(at, String(key)) : ownValue(at, String(key)), root);
 }
 
-export interface RestoreUnknownFieldsOptions {
+interface RestoreUnknownFieldsOptions {
   /** This build's own reading of `raw`, or null when it has none. Called only when needed. */
   loaded: () => unknown;
   /** Top-level keys the writer deleted explicitly. */
@@ -331,10 +302,6 @@ export function assertReadableEdits(
   walk(shape, raw, next, () => root, []);
 }
 
-/**
- * The paths of blocks and list entries with unknown fields that the writer held and then removed. The
- * load may have left them out of this build's reading, so their absence there says nothing.
- */
 export function removedBlocks(shape: FieldShape, raw: unknown, held: unknown, next: unknown): Set<string> {
   const removed = new Set<string>();
   const walk = (at: FieldShape, before: unknown, had: unknown, has: unknown, path: FieldPath): void => {
@@ -363,14 +330,8 @@ export function blockKey(path: FieldPath): string {
   return JSON.stringify(path.map(String));
 }
 
-/**
- * Return `next` with the fields of `raw` this build does not know. Neither input is modified.
- *
- * A block that `next` lacks comes back only when the load dropped it as well: the writer never saw
- * it, so its absence is not a deletion. `assertReadableEdits` comes first, so a value for a block the
- * load could not read is not an edit here, and the block of the file stays. Entries of a list are
- * matched by `id`.
- */
+// A block that `next` lacks comes back only when the load dropped it as well: the writer never saw
+// it, so its absence is not a deletion.
 export function restoreUnknownFields(
   shape: FieldShape, raw: unknown, next: unknown, { loaded, deleted, held, removed }: RestoreUnknownFieldsOptions,
 ): unknown {

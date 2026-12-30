@@ -5,26 +5,7 @@ import type { SseBlockRewrite } from "./sse-payload-rewrite";
 import { replaceSseDataPayload, sseDataPayload } from "./sse-payload-rewrite";
 import { CLIENT_TOOL_CALL_TYPE_SET, TOOL_SEARCH_CALL } from "../responses/client-tool-items";
 
-/**
- * Opt-in per-provider phase inference for Responses passthrough streams.
- *
- * OpenAI models annotate assistant messages with a commentary/final_answer
- * phase; the Codex desktop UI collapses commentary into progress rows and
- * only fully renders the final answer. Third-party gateways forward plain
- * Responses items without that field, so every narration chunk renders
- * expanded. The wire has no phase field, so phase is inferred from what
- * follows each completed message, mirroring the openai-chat bridge strategy:
- * a message followed by tool-call work is commentary; a message at turn end
- * is the final answer. Messages already carrying commentary or final_answer
- * are left untouched and forwarded without buffering; a null or unknown phase
- * is inferred like a missing one. Each rewritten message stays
- * buffered until the next protocol event (SSE keepalives keep it pending).
- * Live text deltas are not buffered, but message completion waits for that
- * event. Snapshots reuse each item decision when their phase is absent,
- * matched by item id or, when either side lacks an id, by output index;
- * terminal snapshot tool work also proves continuation when item events were
- * omitted. Explicit snapshot phases take precedence; failed snapshots are untouched.
- */
+/** Opt-in per-provider phase inference for Responses passthrough streams. */
 
 const TERMINAL_EVENT_TYPES = new Set([
   "response.completed",
@@ -85,7 +66,6 @@ function withMessagePhase(block: string, phase: OcxMessagePhase): string {
   return replaceSseDataPayload(block, JSON.stringify(patched));
 }
 
-/** One per-item decision, findable by item id and by output index. */
 interface PhaseDecision {
   readonly id: string | null;
   readonly index: number | null;
@@ -146,17 +126,11 @@ function withSnapshotPhases(block: string, decisions: PhaseDecisions, lastToolIn
   return replaceSseDataPayload(block, JSON.stringify(patched));
 }
 
-/** Whether a provider's Responses passthrough streams get phase inference: only a literal `true` opts in. */
 export function providerInfersMessagePhase(provider: { readonly messagePhaseInference?: boolean }): boolean {
   return provider.messagePhaseInference === true;
 }
 
 export function createResponsesPhaseInferenceBlockRewrite(budget: TranslatorBudget): SseBlockRewrite {
-  // At most one message-done block is held at a time; the next block decides
-  // its phase and is then processed itself. Malformed blocks pass through
-  // without consuming the pending decision. Per-item decisions fill missing
-  // snapshot phases. Both pending blocks and decisions share the request
-  // retention budget and are released at a terminal event or teardown.
   let pending: string | null = null;
   let pendingBytes = 0;
   let decisionBytes = 0;
@@ -258,11 +232,6 @@ export function createResponsesPhaseInferenceBlockRewrite(budget: TranslatorBudg
       return released;
     }
     if (type === null) {
-      // Comment keepalives and other non-JSON data blocks carry no
-      // classification evidence in either direction, so a still-buffered
-      // message stays pending across them. The [DONE] sentinel closes the
-      // stream cleanly, which proves the buffered message was the turn's
-      // final answer.
       if (isDoneSentinel(block)) {
         const released = releasePending("final_answer");
         clearState();

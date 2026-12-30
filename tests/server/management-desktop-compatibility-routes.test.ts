@@ -135,7 +135,6 @@ function desktopBoundary(origin = "http://localhost:10100", hostname = "127.0.0.
   }
   async function dispatch(req: Request, trusted = true) {
     const refused = requireManagementAuth(req, state, config); if (refused) return refused;
-    // Mirror the real dispatcher: it always supplies the resolved issuance alongside ingress.
     return (await handleManagementAPI(req, new URL(req.url), config, deps, managementPrincipal(req, state, config)!, control,
       { trustedLoopback: trusted, guiSessionIssuance: managementSessionIssuance(req, state) }))!;
   }
@@ -213,7 +212,6 @@ test("the Desktop authorization exchange refuses raw tokens, remembered sessions
   expect((await io.dispatch(post(io.bootstrap, { grant: once }))).status).toBe(200);
   expect(io.state.pairingGrants.has(digest(once))).toBe(false);
   expect((await io.dispatch(post(io.bootstrap, { grant: once }))).status).toBe(403);
-  // Replay neither re-mints the grant nor reaches a service call.
   expect(io.state.pairingGrants.has(digest(once))).toBe(false);
   expect(io.calls).toEqual([]);
 });

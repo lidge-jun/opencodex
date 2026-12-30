@@ -1,7 +1,3 @@
-/**
- * The two Antigravity CLI (ACP) options in a provider's Settings tab. Like the auto-review panel,
- * they sit outside the settings draft: each switch is one PATCH that is saved at once.
- */
 import { useId, useState } from "react";
 import { useT, type TKey } from "../../i18n/shared";
 import { formatProviderDisplayName } from "../../provider-icons";

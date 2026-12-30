@@ -1171,7 +1171,6 @@ describe("Copilot Auto through the Responses pipeline", () => {
     const text = await response.text();
     expect(JSON.parse(text).error.type).toBe("model_not_allowed_for_key");
     expect(text).not.toContain("gpt-5.4");
-    // Account A's gpt-4o was sent once and refused; B's gpt-5.4 was negotiated but never sent.
     expect(sent.filter(call => ["/chat/completions", "/responses"].includes(call.path)).map(call => call.body.model))
       .toEqual(["gpt-4o"]);
   });

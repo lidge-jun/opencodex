@@ -1,18 +1,8 @@
 import { clearCodingAgentBinaryCache, type CodingAgentProviderProfile } from "../coding-agent/profile";
 
 /**
- * Region-isolated profiles for the official CodeBuddy Code CLI.
- *
- * CodeBuddy Global and CodeBuddy CN are SEPARATE credential destinations (§五/§十四/§十六). They
- * share one adapter, one binary name, and the shared coding-agent stream-json parser; the region is
- * fixed by the officially documented `CODEBUDDY_INTERNET_ENVIRONMENT` value (`public` for the
- * overseas/global product, `internal` for the China product) — the vendor states: "使用
- * CODEBUDDY_API_KEY 时，必须根据版本正确配置 CODEBUDDY_INTERNET_ENVIRONMENT". A global key is never
- * sent to the CN environment or vice versa.
- *
- * Evidence (verified 2026-09-03): npm `@tencent-ai/codebuddy-code` v2.143.0 (Tencent Cloud);
- * keys https://www.codebuddy.ai/profile/keys (Global) / https://copilot.tencent.com/profile/keys (CN);
- * headless https://www.codebuddy.ai/docs/cli/headless.
+ * Region-isolated profiles for the official CodeBuddy Code CLI. CodeBuddy Global and CodeBuddy CN are
+ * SEPARATE credential destinations (§五/§十四/§十六).
  */
 export interface CodeBuddyProfile extends CodingAgentProviderProfile {
   family: "codebuddy";

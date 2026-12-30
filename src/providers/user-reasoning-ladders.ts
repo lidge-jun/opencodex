@@ -2,11 +2,8 @@ import type { OcxProviderConfig } from "../types";
 
 type Ladders = OcxProviderConfig["modelReasoningEfforts"];
 
-/**
- * Models of a written whole row or whole field whose list is the user's choice: it was marked
- * before, or it differs from the list it replaces. A client that sends a row back unchanged must
- * not turn the built-in lists in it into user choices.
- */
+// Models of a written whole row or whole field whose list is the user's choice: it was marked before, or
+// it differs from the list it replaces.
 function userLadderModels(written: unknown, replaced: Ladders, marked: readonly string[] | undefined): string[] {
   if (!written || typeof written !== "object" || Array.isArray(written)) return [];
   return Object.entries(written).filter(([model, list]) => Array.isArray(list) && (marked?.includes(model)
@@ -19,11 +16,7 @@ function setMarks(provider: OcxProviderConfig, models: readonly string[]): void 
   else delete provider.userReasoningEffortModels;
 }
 
-/**
- * Preserve explicit per-model choices when a provider form omits reasoning metadata.
- * `live` is the saved row at the same destination, `builtIn` the preset lists for a new row.
- * Returns an error when the request names a default that a kept list does not offer.
- */
+/** Preserve explicit per-model choices when a provider form omits reasoning metadata. */
 export function carryUserReasoningLadders(
   candidate: OcxProviderConfig,
   submitted: Record<string, unknown>,
@@ -86,11 +79,7 @@ export function markChangedEditorReasoningLadders(
   setMarks(candidate, [...marks]);
 }
 
-/**
- * Setting one model's list is an explicit choice, including an unchanged list. A whole field, row
- * or provider map marks only the lists that differ from `before`. A whole row without saved lists is
- * compared with the preset, because a client can send the built-in lists back with it.
- */
+/** Setting one model's list is an explicit choice, including an unchanged list. */
 export function markReasoningConfigWrite(
   value: unknown,
   path: readonly string[],

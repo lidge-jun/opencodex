@@ -28,7 +28,7 @@ function pillToneClass(status: QuotaStatusPillVariant): string {
   }
 }
 
-export interface QuotaStatusPillProps {
+interface QuotaStatusPillProps {
   status: QuotaStatusPillVariant;
   /** Optional override text (must already be localized by the caller). */
   text?: string;

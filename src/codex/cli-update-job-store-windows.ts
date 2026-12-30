@@ -1,163 +1,28 @@
-/**
- * Windows backend for the Codex CLI update job ledger.
- *
- * Parallel contract to the POSIX primitives in cli-update-job.ts, mapped onto NTFS
- * handle semantics instead of uid/mode/O_NOFOLLOW:
- *
- * - Ancestry: the volume root is opened through its GUID mount path and pinned
- *   as the trust anchor; its own ACL is not part of the batch — the held handle,
- *   not a policy verdict, is what anchors the chain. Every directory below it
- *   down to the config parent is opened handle-relative from the already-held
- *   parent (never a re-parsed path), held with FILE_SHARE_READ|FILE_SHARE_WRITE
- *   so nothing can rename or delete it while held, and refused on any reparse
- *   attribute. Each of those directories has its ACL read once per phase through
- *   the shared PowerShell protocol under the "trusted-ancestry" policy: the
- *   owner must be the serving token or a kernel-equivalent owner
- *   (SYSTEM, Administrators, TrustedInstaller — each can already take ownership
- *   of any object, so an ACL entry grants them nothing they lack), and no other
- *   grantee may hold write, create-inside, delete or DACL/owner control. Broad
- *   create-only grants are accepted only on admin-owned ancestors, which is the
- *   NTFS analog of a root-owned sticky directory: the stock C:\ ACL grants
- *   Authenticated Users add-subdirectory and nothing else.
- * - The config root's parent must be owned by the serving token and grant no
- *   untrusted write access ("write-private", the POSIX mode&022==0 analog). A
- *   pre-existing config root is verified only — never rehardened — under the
- *   same policy. A config root or store directory created by this call is
- *   icacls-hardened and then held to the strict "private" rule.
- * - The store directory and every ledger file must satisfy strict "private":
- *   a protected DACL owned by the serving token with grantees limited to the
- *   user plus SYSTEM/Administrators — the same shape the POSIX 0700/0600 modes
- *   express.
- * - File identity is the NTFS volume serial + 128-bit file ID (the dev:ino
- *   analog), with NumberOfLinks == 1 and DeletePending clear, mirroring the
- *   POSIX nlink and lstat-vs-fstat checks.
- * - Writes go through a private temp file: exclusive create, harden, fsync,
- *   identity+ACL+byte verify, handle-bound rename, then identity/ACL/byte
- *   readback on the renamed object and a directory flush. The temp handle
- *   denies foreign write/delete opens, so the object renamed is provably the
- *   one written — and the destination is never opened deny-delete, which would
- *   otherwise block the rename itself.
- * - The admission lock is a mkdir mutex like POSIX: EEXIST maps to
- *   job_store_busy with no reclamation. owner.json is written under the held
- *   lock pin; release deletes the owner file and lock directory only through
- *   the pins whose identity and content still match what this call created,
- *   so a replacement is never removed by this process and a leftover lock
- *   blocks later admission, exactly like POSIX.
- *
- * Honesty notes: pins bind each object to its verified state for the length of
- * the operation and the private DACL restricts writers to the trusted set; that
- * is the strongest binding Windows affords, but it is not a proof against
- * concurrent mutation by the serving account or an elevated process, which sit
- * inside the trust boundary exactly as on POSIX. Each mutation step is bracketed
- * by a fresh identity observation or ACL read rather than claimed TOCTOU-free.
- * x64 only: the FFI layouts below are the x64 ABI. Cross-account (other-SID)
- * behavior is unverified: the DACL policy is the enforcement claim, not an
- * empirical cross-user proof.
- */
+// Pin NTFS ancestry before checking ACLs. Only objects created here may be hardened.
+// The serving account and kernel-equivalent principals remain trusted writers.
+// Ledger replacement and lock deletion require the original file identities.
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve, toNamespacedPath } from "node:path";
-import type { Library, Symbols } from "bun:ffi";
+import type { Library } from "bun:ffi";
 import * as recoveryFfi from "bun:ffi";
 import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { forgetEphemeralSecretPath, hardenSecretDir, hardenSecretPath, hardenSecretDirAsync, hardenSecretPathAsync } from "../lib/windows-secret-acl";
 import { refusedWindowsEntry, verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, windowsOwnerAclTimedOut, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
+import { inspectWindowsInstallationFiles, type WindowsInstallationFileRequest, type WindowsInstallationFilesResult } from "./windows-installation-files";
+import { withWindowsJobFileAccess } from "./windows-cli-job-file-access";
 import {
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK,
   CODEX_CLI_JOB_STORE_MAX_BYTES, CodexCliJobStoreBusyError,
 } from "./cli-update-job-execution";
-import { windowsCanonicalPathMatches } from "./windows-installation-files";
-
-const KERNEL_SYMBOLS = {
-  GetDriveTypeW: { args: ["ptr"], returns: "u32" },
-  GetVolumeNameForVolumeMountPointW: { args: ["ptr", "ptr", "u32"], returns: "i32" },
-  CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "u64"], returns: "u64" },
-  GetFileInformationByHandleEx: { args: ["u64", "i32", "ptr", "u32"], returns: "i32" },
-  SetFileInformationByHandle: { args: ["u64", "i32", "ptr", "u32"], returns: "i32" },
-  GetFileType: { args: ["u64"], returns: "u32" },
-  GetFinalPathNameByHandleW: { args: ["u64", "ptr", "u32", "u32"], returns: "u32" },
-  ReadFile: { args: ["u64", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
-  SetFilePointerEx: { args: ["u64", "i64", "ptr", "u32"], returns: "i32" },
-  FlushFileBuffers: { args: ["u64"], returns: "i32" },
-  CloseHandle: { args: ["u64"], returns: "i32" },
-} as const satisfies Symbols;
-const NT_SYMBOLS = {
-  NtCreateFile: { args: ["ptr", "u32", "ptr", "ptr", "ptr", "u32", "u32", "u32", "u32", "ptr", "u32"], returns: "i32" },
-} as const satisfies Symbols;
-
-const REPARSE = 0x400;
-const DIRECTORY_ATTR = 0x10;
-const INVALID_HANDLE = 0xffffffffffffffffn;
-/** Directory pins deny delete (and therefore rename) but allow read/write opens. */
-const SHARE_DIR = 0x3; // FILE_SHARE_READ | FILE_SHARE_WRITE
-/** Ledger-file pins deny write and delete opens; only reads are shared. */
-const SHARE_LEAF = 0x1; // FILE_SHARE_READ
-/** Read-verify opens must also permit a held delete-capable sibling pin to coexist. */
-const SHARE_LEAF_VERIFY = 0x5; // FILE_SHARE_READ | FILE_SHARE_DELETE
-// SYNCHRONIZE | FILE_READ_ATTRIBUTES | FILE_READ_DATA — ancestors and read-only anchors.
-const ACCESS_READ = 0x100081;
-// SYNCHRONIZE | READ_CONTROL | DELETE | FILE_WRITE_ATTRIBUTES | FILE_READ_ATTRIBUTES
-//   | FILE_DELETE_CHILD | FILE_ADD_SUBDIRECTORY | FILE_ADD_FILE | FILE_LIST_DIRECTORY
-// Owned directories we may flush or remove; the DACL we verified grants them anyway.
-const ACCESS_DIR_WRITE = 0x100000 | 0x20000 | 0x10000 | 0x100 | 0x80 | 0x40 | 0x4 | 0x2 | 0x1;
-// The store directory pin needs the same write side minus DELETE: it is flushed and
-// used as a rename root but is never itself deleted. Holding DELETE would force every
-// coexisting opener (e.g., a concurrent status reader) to offer share-delete.
-const ACCESS_DIR_PIN = ACCESS_DIR_WRITE & ~0x10000;
-// SYNCHRONIZE | READ_CONTROL | DELETE | FILE_READ_ATTRIBUTES | FILE_READ_DATA — ledger
-// files held for read/verify/disposition-delete.
-const ACCESS_LEAF = 0x130081;
-const ACL_VERIFY_TIMEOUT_MS = 5_000;
-const FILE_OPEN = 1;
-// FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, plus the object-kind bit.
-const DIR_OPTIONS = 0x200020 | 0x1;
-const FILE_OPTIONS = 0x200020 | 0x40;
-
-interface StoreIdentity { readonly volumeSerial: string; readonly fileId: string }
-interface StoreInspection extends StoreIdentity {
-  readonly size: number;
-  readonly links: number;
-  readonly deletePending: boolean;
-}
-
-interface Native {
-  ffi: typeof import("bun:ffi");
-  kernel: Library<typeof KERNEL_SYMBOLS>;
-  nt: Library<typeof NT_SYMBOLS>;
-}
-
-let nativePromise: Promise<Native> | undefined;
-function loadNative(): Promise<Native> {
-  if (process.platform !== "win32" || process.arch !== "x64") {
-    return Promise.reject(new Error("unsupported_store"));
-  }
-  nativePromise ??= (async () => {
-    const ffi = await import("bun:ffi");
-    return { ffi, kernel: ffi.dlopen("kernel32.dll", KERNEL_SYMBOLS), nt: ffi.dlopen("ntdll.dll", NT_SYMBOLS) };
-  })().catch(() => { nativePromise = undefined; throw new Error("unsupported_store"); });
-  return nativePromise;
-}
-
-const unsafe = (): Error => new Error("unsafe_store");
-/** A link, a limit or a kind of path that is refused as it is. Every other unsafe_store may be gone at the next look. */
-class UnsafeLayoutError extends Error { constructor() { super("unsafe_store"); } }
-const enoent = (): NodeJS.ErrnoException => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
-
-// General ledger callers retain their existing best-effort close contract.
-class PinSet {
-  private readonly handles: bigint[] = [];
-  keep(handle: bigint): bigint { this.handles.push(handle); return handle; }
-  release(handle: bigint, kernel: Library<typeof KERNEL_SYMBOLS>): void {
-    const index = this.handles.lastIndexOf(handle);
-    if (index >= 0) this.handles.splice(index, 1);
-    kernel.symbols.CloseHandle(handle);
-  }
-  closeAll(kernel: Library<typeof KERNEL_SYMBOLS>): void {
-    for (const handle of this.handles.splice(0).reverse()) kernel.symbols.CloseHandle(handle);
-  }
-}
+import {
+  KERNEL_SYMBOLS, NT_SYMBOLS, SHARE_DIR, SHARE_LEAF, SHARE_LEAF_VERIFY, ACCESS_READ,
+  ACCESS_DIR_WRITE, ACCESS_DIR_PIN, ACCESS_LEAF, ACL_VERIFY_TIMEOUT_MS, type StoreIdentity,
+  type StoreInspection, loadNative, unsafe, UnsafeLayoutError, PinSet, type Ctx, wide, info,
+  inspect, sameIdentity, assertCanonicalPath, relOpen, readAll, pinChain,
+} from "./windows-cli-store-pins";
 
 /** Strict disposal is scoped to apply authority, not ordinary ledger/status I/O. */
 export class WindowsApplyAuthorityPins extends PinSet {
@@ -209,157 +74,13 @@ interface Prepared {
   readonly dir: string;
   readonly file: string;
   readonly lock: string;
-  /** Write-access handle on the store directory; anchors leaf opens and the rename flush. */
   readonly jobdir: bigint;
-}
-
-function components(path: string): { drive: string; names: string[] } | null {
-  if (typeof path !== "string" || path.length > 8192 || !/^[A-Za-z]:[\\/]/.test(path)) return null;
-  const names = path.slice(3).split(/[\\/]/);
-  if (!names.length || names.length > 64 || names.some(name => !name || name === "." || name === ".."
-    || /[\x00-\x1f<>:"|?*]/.test(name) || /[. ]$/.test(name)
-    || /^(?:con|prn|aux|nul|com[1-9\xb9\xb2\xb3]|lpt[1-9\xb9\xb2\xb3])(?:\.|$)/i.test(name))) return null;
-  return { drive: path.slice(0, 2).toUpperCase() + "\\", names };
-}
-
-interface Ctx {
-  readonly ffi: typeof import("bun:ffi");
-  readonly kernel: Library<typeof KERNEL_SYMBOLS>;
-  readonly nt: Library<typeof NT_SYMBOLS>;
-  readonly pins: PinSet;
-}
-
-const wide = (text: string): Buffer => Buffer.from(text + "\0", "utf16le");
-// OBJECT_ATTRIBUTES contains unmanaged pointers to UNICODE_STRING and its text.
-// Root every backing buffer through NtCreateFile, including across GC/JIT pressure.
-const activeRelativeOpenBuffers = new Set<Buffer>();
-
-function keep(ctx: Ctx, handle: bigint): bigint {
-  if (handle === 0n || handle === INVALID_HANDLE) throw unsafe();
-  return ctx.pins.keep(handle);
-}
-
-function info(ctx: Ctx, handle: bigint, infoClass: number, length: number): Buffer {
-  const buffer = Buffer.alloc(length);
-  if (!ctx.kernel.symbols.GetFileInformationByHandleEx!(handle, infoClass, ctx.ffi.ptr(buffer), length)) {
-    throw unsafe();
-  }
-  return buffer;
-}
-
-/** Full identity/type observation for one held handle; kind is asserted by the caller. */
-function inspect(ctx: Ctx, handle: bigint, directory: boolean): StoreInspection {
-  if (ctx.kernel.symbols.GetFileType!(handle) !== 1) throw unsafe(); // FILE_TYPE_DISK
-  const basic = info(ctx, handle, 0, 40); // FILE_BASIC_INFO: 4 LARGE_INTEGERs, attributes.
-  const attributes = basic.readUInt32LE(32);
-  if (attributes & REPARSE) throw new UnsafeLayoutError();
-  if (Boolean(attributes & DIRECTORY_ATTR) !== directory) throw new UnsafeLayoutError();
-  const id = info(ctx, handle, 18, 24); // FILE_ID_INFO: volume serial and 128-bit file ID.
-  const standard = info(ctx, handle, 1, 24); // FILE_STANDARD_INFO.
-  const size = standard.readBigInt64LE(8);
-  if (size < 0n || size > BigInt(Number.MAX_SAFE_INTEGER)) throw unsafe();
-  if (standard.readUInt8(20) !== 0) throw unsafe(); // DeletePending is one byte; offset 21 is Directory.
-  return { volumeSerial: id.readBigUInt64LE(0).toString(16), fileId: id.subarray(8, 24).toString("hex"),
-    size: Number(size), links: standard.readUInt32LE(16), deletePending: false };
-}
-
-function sameIdentity(a: StoreIdentity, b: StoreIdentity): boolean {
-  return a.volumeSerial === b.volumeSerial && a.fileId === b.fileId;
-}
-
-function assertCanonicalPath(ctx: Ctx, handle: bigint, path: string): void {
-  const output = Buffer.alloc(32768 * 2);
-  const length = ctx.kernel.symbols.GetFinalPathNameByHandleW!(handle, ctx.ffi.ptr(output), 32768, 0);
-  if (!length || length >= 32768) throw unsafe();
-  if (!windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw new UnsafeLayoutError();
-}
-
-/** Handle-relative open of one component below an already-pinned parent. */
-function relOpen(
-  ctx: Ctx,
-  parent: bigint,
-  component: string,
-  directory: boolean,
-  access: number,
-  share: number,
-): bigint {
-  const name = wide(component);
-  const unicode = Buffer.alloc(16);
-  const attributes = Buffer.alloc(48);
-  const output = Buffer.alloc(8);
-  const status = Buffer.alloc(16);
-  const borrowed = [name, unicode, attributes, output, status];
-  for (const buffer of borrowed) activeRelativeOpenBuffers.add(buffer);
-  try {
-  unicode.writeUInt16LE(name.length - 2, 0);
-  unicode.writeUInt16LE(name.length, 2);
-  unicode.writeBigUInt64LE(BigInt(ctx.ffi.ptr(name)), 8);
-  attributes.writeUInt32LE(48, 0);
-  attributes.writeBigUInt64LE(parent, 8);
-  attributes.writeBigUInt64LE(BigInt(ctx.ffi.ptr(unicode)), 16);
-  attributes.writeUInt32LE(0x40, 24); // OBJ_CASE_INSENSITIVE; one component only.
-  const result = ctx.nt.symbols.NtCreateFile!(ctx.ffi.ptr(output), access, ctx.ffi.ptr(attributes),
-    ctx.ffi.ptr(status), null, 0, share, FILE_OPEN, directory ? DIR_OPTIONS : FILE_OPTIONS, null, 0);
-  if (result < 0) {
-    const status32 = result >>> 0;
-    if (status32 === 0xc0000034 || status32 === 0xc000003a) throw enoent(); // object/path not found
-    throw new Error("unsafe_store", { cause: { nativeStatus: status32 } });
-  }
-  const handle = keep(ctx, output.readBigUInt64LE(0));
-  return handle;
-  } finally { for (const buffer of borrowed) activeRelativeOpenBuffers.delete(buffer); }
-}
-
-/** Volume root via the strict GUID mount path; remote or absent volumes refuse. */
-function openVolumeRoot(ctx: Ctx, drive: string): bigint {
-  const mount = wide(drive);
-  const name = Buffer.alloc(100 * 2);
-  if (![2, 3, 5, 6].includes(Number(ctx.kernel.symbols.GetDriveTypeW!(ctx.ffi.ptr(mount))))) {
-    throw new UnsafeLayoutError();
-  }
-  if (!ctx.kernel.symbols.GetVolumeNameForVolumeMountPointW!(ctx.ffi.ptr(mount), ctx.ffi.ptr(name), 100)) {
-    throw unsafe();
-  }
-  const guid = name.toString("utf16le").split("\0", 1)[0]!;
-  if (!/^\\\\\?\\Volume\{[0-9a-f-]{36}\}\\$/i.test(guid)) throw unsafe();
-  const path = wide(guid);
-  const handle = keep(ctx, BigInt(ctx.kernel.symbols.CreateFileW!(ctx.ffi.ptr(path), ACCESS_READ,
-    SHARE_DIR, null, 3, 0x02200000, 0n)));
-  inspect(ctx, handle, true);
-  return handle;
-}
-
-/** Read up to limit bytes from a held file handle, then require exact end-of-file. */
-function readAll(ctx: Ctx, handle: bigint, limit: number): Buffer {
-  // Held pins are re-read across phases — owner.json is re-read at release after
-  // the acquire-time read left the position at EOF — so rewind first, or a second
-  // readAll on the same handle sees an empty file and fails closed.
-  if (!ctx.kernel.symbols.SetFilePointerEx!(handle, 0n, null, 0)) throw unsafe(); // FILE_BEGIN
-  const bytes = Buffer.alloc(limit);
-  const chunk = Buffer.alloc(Math.min(1024 * 1024, Math.max(1, limit)));
-  const read = Buffer.alloc(4);
-  let offset = 0;
-  while (offset < limit) {
-    const length = Math.min(chunk.length, limit - offset);
-    if (!ctx.kernel.symbols.ReadFile!(handle, ctx.ffi.ptr(chunk), length, ctx.ffi.ptr(read), null)) {
-      throw unsafe();
-    }
-    const count = read.readUInt32LE(0);
-    if (!count || count > length) throw unsafe();
-    chunk.copy(bytes, offset, 0, count);
-    offset += count;
-  }
-  // Any byte past the bound means the file changed while held open.
-  if (!ctx.kernel.symbols.ReadFile!(handle, ctx.ffi.ptr(chunk), 1, ctx.ffi.ptr(read), null)
-    || read.readUInt32LE(0) !== 0) throw unsafe();
-  return bytes;
 }
 
 function flushDir(ctx: Ctx, handle: bigint): void {
   if (!ctx.kernel.symbols.FlushFileBuffers!(handle)) throw unsafe();
 }
 
-/** Mark a held object delete-pending; removal completes when the handle closes. */
 function markDelete(ctx: Ctx, handle: bigint): void {
   const d = Buffer.alloc(1);
   d.writeUInt8(1, 0);
@@ -409,35 +130,6 @@ async function verifyAcl(entries: readonly WindowsAclEntry[]): Promise<void> {
 // canonical/alias checks continue to use the original normalized long DOS paths.
 function aclTargets(entries: readonly WindowsAclEntry[]): WindowsAclEntry[] {
   return entries.map(entry => ({ ...entry, path: toNamespacedPath(entry.path) }));
-}
-
-interface ChainEntry {
-  readonly path: string;
-  readonly handle: bigint;
-  readonly inspection: StoreInspection;
-}
-
-/**
- * Pin every component of an absolute path, volume root down, each opened relative
- * to the held parent so no checked-then-reopened gap exists. leafAccess applies
- * to the final component; all ancestors are read-pinned deny-delete.
- */
-function pinChain(ctx: Ctx, absolutePath: string, leafAccess: number): ChainEntry[] {
-  const parsed = components(absolutePath);
-  if (!parsed) throw new UnsafeLayoutError();
-  const chain: ChainEntry[] = [];
-  let parent = openVolumeRoot(ctx, parsed.drive);
-  let current = parsed.drive;
-  for (let index = 0; index < parsed.names.length; index++) {
-    const access = index === parsed.names.length - 1 ? leafAccess : ACCESS_READ;
-    const handle = relOpen(ctx, parent, parsed.names[index]!, true, access, SHARE_DIR);
-    const inspection = inspect(ctx, handle, true);
-    current = join(current, parsed.names[index]!);
-    assertCanonicalPath(ctx, handle, current);
-    chain.push({ path: current, handle, inspection });
-    parent = handle;
-  }
-  return chain;
 }
 
 /**
@@ -507,7 +199,6 @@ async function prepareStore(
   return { config, dir, file, lock, jobdir };
 }
 
-/** Read the ledger body through a held leaf pin; null when the file is absent. */
 async function readStoreBody(ctx: Ctx, prepared: Prepared): Promise<string | null> {
   let leaf: bigint;
   try {
@@ -553,8 +244,11 @@ async function writeStoreBody(ctx: Ctx, prepared: Prepared, body: string): Promi
     tempIdentity = stat;
     await hardenSecretPathAsync(toNamespacedPath(temp), { required: true, timeoutMemoKey: prepared.file });
     await verifyAcl([{ path: temp, directory: false, policy: "private" }]);
-    renamePinned(ctx, leaf, prepared.file);
-    publishedName = true;
+    const pinned = leaf;
+    await withWindowsJobFileAccess(prepared.file, "publish", () => {
+      renamePinned(ctx, pinned, prepared.file);
+      publishedName = true;
+    });
     // The held handle now names jobs.json. A fresh name-open proves the published
     // path resolves to the identical object while the original handle is still held.
     let published: bigint | undefined;
@@ -741,6 +435,83 @@ async function runRecoveryStoreStepsAsync<T>(steps: RecoveryStoreSteps<T>): Prom
   }
   return step.value;
 }
+/** Read the owner, group and DACL from the same pinned file as its only data stream. */
+function pinnedFileSecurity(ctx: Ctx, file: bigint, size: number): Buffer {
+  const stream = info(ctx, file, 7, 4096); // FileStreamInfo. Require only the unnamed data stream.
+  if (stream.readUInt32LE(0) !== 0 || stream.readUInt32LE(4) !== 14
+    || stream.toString("utf16le", 24, 38) !== "::$DATA" || stream.readBigInt64LE(8) !== BigInt(size)) throw unsafe();
+  const descriptor = Buffer.alloc(65536), count = Buffer.alloc(4);
+  if (ctx.nt.symbols.NtQuerySecurityObject!(file, 7, ctx.ffi.ptr(descriptor), descriptor.length, ctx.ffi.ptr(count)) !== 0
+    || !count.readUInt32LE() || count.readUInt32LE() > descriptor.length) throw unsafe();
+  return descriptor.subarray(0, count.readUInt32LE());
+}
+
+/** The recovery journal is a sibling of the autostart record. Pin the directory
+ * against replacement but allow updates to siblings, just as the ledger does.
+ * Only the fixed shim record is read, with neither write nor delete sharing. */
+export async function withWindowsAutostartRecord<T>(
+  config: string, run: (record: Buffer, binding: string,
+    files: Extract<WindowsInstallationFilesResult, { kind: "observed" }>["files"]) => Promise<T>,
+  launchers?: readonly WindowsInstallationFileRequest[],
+): Promise<T | undefined> {
+  const ctx = openRecoveryContext(config);
+  let entered = false;
+  try {
+    const chain = pinChain(ctx, config, ACCESS_READ);
+    const parent = chain.at(-1);
+    if (!parent) throw unsafe();
+    const name = "codex-shim.json", path = join(config, name);
+    const file = relOpen(ctx, parent.handle, name, false, ACCESS_READ | 0x20000, SHARE_LEAF); // READ_CONTROL
+    const observe = () => {
+      for (const entry of chain) {
+        if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
+        assertCanonicalPath(ctx, entry.handle, entry.path);
+      }
+      assertCanonicalPath(ctx, file, path);
+      const identity = inspect(ctx, file, false);
+      if (identity.links !== 1 || !identity.size || identity.size > 16 * 1024) throw unsafe();
+      const bytes = readAll(ctx, file, identity.size), basic = info(ctx, file, 0, 40);
+      // Reapplying identical permissions or DOS attributes can advance ChangeTime.
+      // Bind the actual descriptor and stream instead, both here and across plan/apply.
+      const security = createHash("sha256").update(pinnedFileSecurity(ctx, file, identity.size)).digest();
+      const binding = createHash("sha256").update("desktop-record-v2\0").update(JSON.stringify(identity))
+        .update(basic.subarray(0, 8)).update(basic.subarray(16, 24)).update(basic.subarray(32, 36))
+        .update(security).update(bytes).digest("hex");
+      return { bytes, binding };
+    };
+    const entries: WindowsAclEntry[] = chain.map((entry, index) => ({
+      path: entry.path, directory: true, policy: index >= chain.length - 2 ? "write-private" : "trusted-ancestry",
+    }));
+    entries.push({ path, directory: false, policy: "write-private" });
+    await verifyAcl(entries);
+    const record = observe();
+    // Both final observations must happen while all handles are still held.
+    // The launcher reader closes its pins as soon as its callback returns.
+    const execute = async (files: Parameters<typeof run>[2]) => {
+      if (entered) throw new Error("desktop_selection_reentry");
+      entered = true;
+      const result = await run(record.bytes, record.binding, files);
+      await verifyAcl(entries);
+      if (observe().binding !== record.binding) throw unsafe();
+      return result;
+    };
+    if (!launchers) return await execute([]);
+    let value: T | undefined, failure: { cause: unknown } | undefined;
+    const read = await inspectWindowsInstallationFiles(launchers, async files => {
+      try { value = await execute(files); return true; }
+      catch (cause) { failure = { cause }; return false; }
+    });
+    // After entering run, a refused final observation may follow a completed
+    // installer. Never retry that operation or return its unverified success.
+    if (failure) throw failure.cause;
+    if (entered && read.kind !== "observed") throw new Error("desktop_selection_changed");
+    return value;
+  } catch (error) {
+    if (entered) throw error;
+    return undefined;
+  } finally { ctx.pins.closeAll(ctx.kernel); ctx.nt.close(); ctx.kernel.close(); }
+}
+
 function openRecoveryContext(config: string): Ctx {
   if (process.platform !== "win32" || process.arch !== "x64") throw unsafe();
   assertNotRealHomeUnderTest(config);
@@ -890,6 +661,38 @@ export interface WindowsJobStoreIo {
   writeStore(body: string): Promise<void>;
 }
 
+/** The first Windows image load can advance the native file's ChangeTime. A second
+ * observation is allowed only while this original file and its ancestors stay pinned.
+ * Keep even the extra pins in the existing owner through uncertain child lifetime. */
+function pinVersionImage(ctx: Ctx, scope: bigint, scopePath: string, handles: bigint[]) {
+  let parent = scope, path = scopePath;
+  for (const component of ["codex-win32-x64", "vendor", "x86_64-pc-windows-msvc", "bin"]) {
+    parent = relOpen(ctx, parent, component, true, ACCESS_READ, SHARE_DIR);
+    handles.push(parent);
+    inspect(ctx, parent, true);
+    path = join(path, component);
+  }
+  // READ_CONTROL permits a handle-bound comparison of owner, group and DACL.
+  const file = relOpen(ctx, parent, "codex.exe", false, ACCESS_READ | 0x20000, SHARE_LEAF);
+  handles.push(file);
+  const imagePath = join(path, "codex.exe");
+  function sample() {
+    assertCanonicalPath(ctx, file, imagePath);
+    const identity = inspect(ctx, file, false);
+    if (identity.links !== 1) throw unsafe();
+    const basic = info(ctx, file, 0, 40);
+    const stable = createHash("sha256").update(pinnedFileSecurity(ctx, file, identity.size))
+      .update(basic.subarray(0, 8)).update(basic.subarray(32, 36)).digest("hex");
+    return { stable, identity: JSON.stringify({ volumeSerial: identity.volumeSerial, fileId: identity.fileId,
+      size: identity.size, lastWriteTime: basic.readBigInt64LE(16).toString(), changeTime: basic.readBigInt64LE(24).toString() }) };
+  }
+  const first = sample();
+  return (before: string, after: string): boolean => {
+    const current = sample();
+    return first.identity === before && current.identity === after && first.stable === current.stable;
+  };
+}
+
 /** Separate installation authority. It does not use the job ledger or repair existing ACLs.
  * Directory pins allow npm's writes but deny replacement of the prefix/ancestry.
  * The serving account and kernel-equivalent principals remain inside the trust boundary.
@@ -925,6 +728,7 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       policy: index >= prefixDepth - 2 ? "write-private" : "trusted-ancestry" }));
     // Without a handle, a removal has begun and did not finish. The next one opens the folder again.
     let stage: { path: string; handle: bigint | null; identity: StoreInspection } | undefined;
+    let imageHandles: bigint[] | undefined;
     const verifyIdentitySync = () => {
       for (const entry of chain) if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
       if (held && (!sameIdentity(held.dirIdentity, inspect(ctx, held.dir, true))
@@ -949,6 +753,24 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       /** Disposal proof is independent of the ACL diagnostic returned by release(). */
       get resourcesReleased() { return resourcesReleased; },
       verifyIdentitySync() { if (closed) throw unsafe(); verifyIdentitySync(); },
+      pinVersionImage() {
+        if (closed || !held || !stage || imageHandles) throw unsafe();
+        verifyIdentitySync();
+        imageHandles = [];
+        return pinVersionImage(ctx, parent, path, imageHandles);
+      },
+      // A stopped verifier may give up its image pins for a checked reversal. The
+      // prefix, npm toolchain, launcher, stage and ownership pins remain in force.
+      releaseVersionImage() {
+        if (closed || !held || !stage) throw unsafe();
+        verifyIdentitySync();
+        if (imageHandles) {
+          for (let i = imageHandles.length - 1; i >= 0; i--) {
+            if (!pins.release(imageHandles[i]!, kernel)) throw unsafe();
+          }
+          imageHandles = undefined;
+        }
+      },
       async createStaging(): Promise<string> {
         if (closed || !held || stage) throw unsafe();
         await verify();
@@ -960,6 +782,15 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
         await verifyAcl([{ path, directory: true, policy: "private" }]);
         if (closed) throw unsafe();
         return path;
+      },
+      async inspectPayload(files: readonly WindowsInstallationFileRequest[]) {
+        if (closed || !held || !stage || stage.handle === null) throw unsafe();
+        const root = join(stage.path, "payload") + "\\";
+        if (!files.every(file => file.path.startsWith(root))) throw unsafe();
+        verifyIdentitySync();
+        const result = await inspectWindowsInstallationFiles(files, undefined, { path: stage.path, handle: stage.handle });
+        verifyIdentitySync();
+        return result;
       },
       async removeStaging(): Promise<void> {
         if (closed || !held || !stage) throw unsafe();
@@ -1105,7 +936,7 @@ export async function readWindowsJobStore(configDir?: string): Promise<string | 
   try {
     const prepared = await prepareStore(ctx, absolute, { createJobDir: false, createConfigRoot: false });
     if (prepared === null) return null;
-    return await readStoreBody(ctx, prepared);
+    return await withWindowsJobFileAccess(prepared.file, "read", () => readStoreBody(ctx, prepared));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

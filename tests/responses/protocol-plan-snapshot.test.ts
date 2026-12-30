@@ -1,7 +1,3 @@
-/**
- * The server-side plan snapshot (src/protocols/plan-snapshot.ts): the route a preview
- * describes, built from config without picking, fetching or writing anything.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -139,9 +135,6 @@ describe("snapshot side effects", () => {
   test("previewing a combo never advances its round-robin selection", () => {
     const config = baseConfig();
     for (let i = 0; i < 3; i++) previewProtocolPlan(config, { model: "combo/mixed", inbound: "responses", features: [] });
-    // With untouched state, clearing the first target and picking again still lands on it.
-    // Had any preview picked, the smooth-weighted counters would now favour the second
-    // target: a pick sets t0 active and leaves weights {t0:-1, t1:+1}.
     noteComboFailure("mixed", getCombo(config, "mixed")!.targets[0]!);
     expect(pickComboTarget(config, "mixed")?.targetIndex).toBe(0);
   });

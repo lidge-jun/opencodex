@@ -8,9 +8,6 @@ import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import type { AdapterEvent } from "../../src/types";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 
-// #1170: the space after the colon is optional in text/event-stream. Several parsers required it
-// and silently dropped every frame from a compliant producer that omits it, which surfaced to the
-// user as a completed turn with no content.
 
 const createOpenAIChatAdapter = (...args: Parameters<typeof createOpenAIChatAdapterProduction>) =>
   withTestTranslatorBudget(createOpenAIChatAdapterProduction(...args));
@@ -53,8 +50,6 @@ describe("sseFieldValue", () => {
   });
 
   test("a colonless field line is an empty value, matching the decoder", () => {
-    // decodeServerSentEvents treats `colon < 0` as valueStart = line.length, i.e. an empty
-    // value rather than a non-match. These helpers must not disagree with it.
     expect(sseFieldValue("data", "data")).toBe("");
     expect(sseFieldValue("event", "event")).toBe("");
   });
@@ -181,7 +176,6 @@ describe("chat/outbound collectChatCompletion (#1170)", () => {
 });
 
 describe("claude/outbound collectAnthropicMessage (#1170)", () => {
-  // sep is "" for the unspaced variant and " " for the spaced one, applied to BOTH fields.
   const frames = (sep: string) => [
     `event:${sep}message_start\ndata:${sep}{"type":"message_start","message":{"usage":{"input_tokens":2}}}\n\n`,
     `event:${sep}content_block_start\ndata:${sep}{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n`,

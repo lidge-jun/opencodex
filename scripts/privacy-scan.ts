@@ -359,46 +359,60 @@ function addFindingsForPattern(
  * Safe to import: the repo scan runs only under `import.meta.main`, for the
  * reason documented on `runScan`.
  */
+const HAS_SSH_HOSTNAME_RE = /hostname[ \t]/i;
+const HAS_SSH_PROXY_COMMAND_RE = /proxycommand[ \t=]/i;
+const HAS_RUST_HOME_HINT_RE = /\/(?:Users|home)\/|[Uu]sers(?:\\|\/)/;
+
 export function scanText(file: string, source: string, allow: PrivacyAllow = new Map()): Finding[] {
   const findings: Finding[] = [];
   // The + or - in front of a changed line is not part of it, and /home counts only where a path starts.
   const text = file.endsWith(".patch") ? source.replace(/^[+-]/gm, " ") : source;
-  const isRust = rustCode(file, source);
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "home-path",
-    hasRustLines(file) ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
-    match => isAllowedHomePath(file, match[1] ?? "", isRust(match.index ?? 0)),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "email",
-    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
-    match =>
-      isAllowedEmail(file, match[0])
-      || (isRust(match.index ?? 0) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
-      || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "bearer-token",
-    /Bearer\s+([A-Za-z0-9._-]{24,})/g,
-    match => isAllowedBearerToken(file, match[1] ?? ""),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "token-looking",
-    /\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b/g,
-    match => isAllowedTokenLooking(file, match[0]),
-  );
+  const rustFile = hasRustLines(file);
+  let isRustCached: ((offset: number) => boolean) | undefined;
+  const isRust = (offset: number): boolean => (isRustCached ??= rustCode(file, source))(offset);
+  if (rustFile ? HAS_RUST_HOME_HINT_RE.test(text) : text.includes("/Users/")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "home-path",
+      rustFile ? RUST_HOME_PATH : /\/Users\/([A-Za-z0-9_-]+)\//g,
+      match => isAllowedHomePath(file, match[1] ?? "", isRust(match.index ?? 0)),
+    );
+  }
+  if (text.includes("@")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "email",
+      /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+      match =>
+        isAllowedEmail(file, match[0])
+        || (isRust(match.index ?? 0) && RUST_PLACEHOLDER_URL_USERINFO.test(text.slice(0, (match.index ?? 0) + match[0].indexOf("@")).slice(-40)))
+        || (file.startsWith("devlog/") && isGitAttributionContext(lineAt(text, match.index ?? 0))),
+    );
+  }
+  if (text.includes("Bearer")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "bearer-token",
+      /Bearer\s+([A-Za-z0-9._-]{24,})/g,
+      match => isAllowedBearerToken(file, match[1] ?? ""),
+    );
+  }
+  if (text.includes("sk-") || text.includes("ghp_") || text.includes("eyJ")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "token-looking",
+      /\b(?:sk-[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,})\b/g,
+      match => isAllowedTokenLooking(file, match[0]),
+    );
+  }
   /*
    * SSH config directives naming a real endpoint.
    *
@@ -414,50 +428,56 @@ export function scanText(file: string, source: string, allow: PrivacyAllow = new
    * in prose would make this unusable. `HostName`/`ProxyCommand` are distinctive
    * enough on their own but are anchored the same way for consistency.
    */
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "ssh-endpoint",
-    // `HostName` only, and the value must be the whole rest of the line.
-    //
-    // `User` is deliberately NOT matched. It is an ordinary English word, and
-    // anchoring it to the SSH grammar still fires on wrapped prose — "…the\nuser
-    // configuration." and "…the\nuser notice." both matched a line-anchored
-    // single-token form during development. The username alone is also the least
-    // sensitive part of a Host block, and `MAINTAINER_HOME_USERNAME` already
-    // covers the maintainer's account in path form.
-    //
-    // A trailing `# comment` is allowed after the value, because ssh_config permits
-    // one and without it the end-of-line anchor simply failed to match the directive.
-    // The `Keyword=value` form is deliberately NOT accepted here: `hostname = "127.0.0.1",`
-    // is ordinary TypeScript, and three such lines are in `src/server/ports.ts` and
-    // `src/server/port-reclaim.ts` today. `ProxyCommand` below does accept it, because
-    // that word is not an identifier anyone writes in code.
-    /^[ \t]*HostName[ \t]+(\S+)(?:[ \t]+#[^\n]*)?[ \t]*$/gim,
-    match => isAllowedSshEndpoint(match[1] ?? ""),
-  );
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "ssh-proxy-command",
-    /^[ \t]*ProxyCommand[ \t=]+(\S.*)$/gim,
-    match => isAllowedSshEndpoint(match[1] ?? ""),
-  );
+  if (HAS_SSH_HOSTNAME_RE.test(text)) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "ssh-endpoint",
+      // `HostName` only, and the value must be the whole rest of the line.
+      //
+      // `User` is deliberately NOT matched. It is an ordinary English word, and
+      // anchoring it to the SSH grammar still fires on wrapped prose — "…the\nuser
+      // configuration." and "…the\nuser notice." both matched a line-anchored
+      // single-token form during development. The username alone is also the least
+      // sensitive part of a Host block, and `MAINTAINER_HOME_USERNAME` already
+      // covers the maintainer's account in path form.
+      //
+      // A trailing `# comment` is allowed after the value, because ssh_config permits
+      // one and without it the end-of-line anchor simply failed to match the directive.
+      // The `Keyword=value` form is deliberately NOT accepted here: `hostname = "127.0.0.1",`
+      // is ordinary TypeScript, and three such lines are in `src/server/ports.ts` and
+      // `src/server/port-reclaim.ts` today. `ProxyCommand` below does accept it, because
+      // that word is not an identifier anyone writes in code.
+      /^[ \t]*HostName[ \t]+(\S+)(?:[ \t]+#[^\n]*)?[ \t]*$/gim,
+      match => isAllowedSshEndpoint(match[1] ?? ""),
+    );
+  }
+  if (HAS_SSH_PROXY_COMMAND_RE.test(text)) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "ssh-proxy-command",
+      /^[ \t]*ProxyCommand[ \t=]+(\S.*)$/gim,
+      match => isAllowedSshEndpoint(match[1] ?? ""),
+    );
+  }
   /*
    * Meta Model API keys. The pattern above does not match them: the measured shape is
    * `LLM|<16 digits>|<27 chars>`, verified against a real key's grammar (never its value).
    * The `meta-muse` provider imports one of these, so a leak has to be detectable here.
    */
-  addFindingsForPattern(
-    findings,
-    file,
-    text,
-    "meta-api-key",
-    /\bLLM\|\d+\|[A-Za-z0-9_-]{10,}\b/g,
-    match => isAllowedTokenLooking(file, match[0]),
-  );
+  if (text.includes("LLM|")) {
+    addFindingsForPattern(
+      findings,
+      file,
+      text,
+      "meta-api-key",
+      /\bLLM\|\d+\|[A-Za-z0-9_-]{10,}\b/g,
+      match => isAllowedTokenLooking(file, match[0]),
+    );
+  }
   const allowed = allow.get(file);
   return allowed ? findings.filter(finding => !allowed.has(createHash("sha256").update(finding.value).digest("hex"))) : findings;
 }

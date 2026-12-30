@@ -1,13 +1,4 @@
-/**
- * Cursor tool-result normalization for Computer Use / node_repl surfaces (#1920/#1866).
- *
- * Scoped re-implementation of PR #1920 per the 260818 campaign disposition
- * (REDESIGN-SMALL: "apply formatted.text at native toolResultPart + decode test").
- * Only empty-output and known-failure-state normalization ships here; screenshot
- * stripping and AXTree text compaction from the original PR are deliberately out
- * of scope (the native path already bounds step size by real serialized bytes,
- * dropping images oldest-first — see toolCallStep in protobuf-request.ts).
- */
+/** Cursor tool-result normalization for Computer Use / node_repl surfaces. */
 
 import {
   CODE_MODE_HOST_RECOVERY_PREFIX,
@@ -20,11 +11,8 @@ import {
   isCodexExecBridgeTool,
 } from "../exec-tool-result-normalize";
 
-/**
- * Cursor treats a failed-but-empty wrapper as an empty result too (its Computer Use branch marks
- * such results `isError` separately). The shared success regex deliberately excludes
- * `Script failed`, so restore that arm here rather than widening the shared one.
- */
+// Cursor treats a failed-but-empty wrapper as an empty result too (its Computer Use branch marks such
+// results `isError` separately).
 function isEmptyOrFailedExecWrapper(text: string): boolean {
   return EMPTY_EXEC_OUTPUT_REGEX.test(text) || isFailedEmptyExecWrapper(text);
 }

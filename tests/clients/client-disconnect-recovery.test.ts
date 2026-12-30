@@ -144,7 +144,6 @@ describe("a refused disconnect does not block the next start (O8)", () => {
   test("upgrade path: a receipt stuck at prepared by 2.100.2 finishes on the next disconnect", () => {
     const out = run({ config: ROUTING_GONE, stuckReceipt: true });
     expect(out.gateBefore).toBe("recovery-required");
-    // What the desktop supervisor logged five times on the field machine, now with its fix.
     expect(out.startupRefusal).toContain("stopped part way at phase prepared");
     expect(out.startupRefusal).toContain("Run ocx disconnect again to finish it or roll it back");
     expect(out.startupRefusal.endsWith("(code client_disconnect_pending)")).toBe(true);

@@ -48,7 +48,6 @@ describe("experimental ChatGPT desktop config", () => {
     }
   });
   test("a block the read path drops says why instead of reading as silently off", () => {
-    // A key left over from an older or ported config is the usual cause (#6196).
     const leftover = { ...base, chatgptDesktop: { appServerShim: true, unblockSend: true } };
     expect(configSchema.parse(leftover).chatgptDesktop).toBeUndefined();
     expect(chatgptDesktopConfigIssue(leftover)).toContain("unblockSend");

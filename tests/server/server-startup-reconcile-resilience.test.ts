@@ -267,7 +267,6 @@ function staleConfig(): OcxConfig {
   } as OcxConfig;
 }
 
-/** The exact startup sequence src/server/index.ts runs at :651 and :663, and nothing else. */
 function runStartupReconciliation(config: OcxConfig): void {
   reconcileOAuthProviders(runModelRenameStartupMigration(config));
 }
@@ -331,8 +330,6 @@ test.skipIf(SKIP_LISTENER)(
   "startServer completes and serves /healthz when the config disappears before reconcile",
   async () => {
     saveConfig(staleConfig());
-    // Removing the file after the save reproduces the operator-visible shape: every persisted
-    // mutation under startServer is "unavailable" for the rest of the boot.
     rmSync(getConfigPath());
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     const server = startServer(0);

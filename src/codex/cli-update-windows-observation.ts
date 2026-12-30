@@ -2,8 +2,8 @@ import { lstatSync, readdirSync } from "node:fs";
 import { win32 } from "node:path";
 import { inspectWindowsInstallationFiles } from "./windows-installation-files";
 import { verifyWindowsEntriesAclAsync, type WindowsAclEntry } from "../lib/windows-owner-acl";
-import { MAX_CODEX_MEMBER_BYTES, MAX_CODEX_UNPACKED_BYTES } from "./cli-update-artifacts";
-import { windowsArchivePathValidator } from "./cli-update-windows-paths";
+import { installedWindowsMemberLimit, MAX_CODEX_UNPACKED_BYTES } from "./cli-update-artifacts";
+import { WINDOWS_CODEX_NATIVE_MEMBER, windowsArchivePathValidator } from "./cli-update-windows-paths";
 import type { WindowsCodexExpectedFile } from "./cli-update-windows-layout";
 
 export interface WindowsInstallSnapshot {
@@ -74,7 +74,9 @@ function inventory(prefix: string) {
       for (const name of readdirSync(path).sort()) walk(`${relative}/${name}`, true);
     } else {
       total += st.size;
-      if (st.size > BigInt(MAX_CODEX_MEMBER_BYTES) || total > BigInt(MAX_CODEX_UNPACKED_BYTES)) throw new Error("installation_readback_limit");
+      if (st.size > BigInt(installedWindowsMemberLimit(relative)) || total > BigInt(MAX_CODEX_UNPACKED_BYTES)) {
+        throw new Error("installation_readback_limit");
+      }
       paths.push(relative);
     }
   };
@@ -100,7 +102,9 @@ export function windowsInstallNamespaceSupported(prefix: string): boolean {
  * Includes absence and empty directories. A positive match cannot be made by reading only
  * expected filenames. No POSIX executable-bit guesses substitute for Windows identity/ACL.
  */
-export async function observeWindowsInstall(prefix: string): Promise<WindowsInstallSnapshot> {
+export async function observeWindowsInstall(prefix: string,
+  read: (files: Parameters<typeof inspectWindowsInstallationFiles>[0]) => ReturnType<typeof inspectWindowsInstallationFiles>
+    = inspectWindowsInstallationFiles): Promise<WindowsInstallSnapshot> {
   const { paths, directories, absent, acl } = inventory(prefix);
   // Existing ancestors are guarded by the authority; each observed child must also
   // refuse writes from principals outside that same trust boundary.
@@ -110,14 +114,13 @@ export async function observeWindowsInstall(prefix: string): Promise<WindowsInst
   const files: (WindowsCodexExpectedFile & { identity: string })[] = [];
   for (let i = 0; i < paths.length; i += 12) {
     const batch = paths.slice(i, i + 12);
-    const observed = await inspectWindowsInstallationFiles(batch.map(relative => ({
+    const observed = await read(batch.map(relative => ({
       path: win32.join(prefix, relative), maxBytes: lstatSync(win32.join(prefix, relative)).size, hashOnly: true, installationDigest: true,
     })));
     if (observed.kind !== "observed") throw new Error("installation_file_unverified");
     for (const file of observed.files) files.push({ relativePath: key(win32.relative(prefix, file.path)),
       size: file.identity.size, digest: file.digest, identity: JSON.stringify(file.identity) });
   }
-  // Detect namespace changes while the bounded observations yielded.
   const again = inventory(prefix);
   if (JSON.stringify([...again.directories, ...again.paths].sort()) !== JSON.stringify([...directories, ...paths].sort())
     || JSON.stringify(absent) !== JSON.stringify(again.absent)) throw new Error("installation_changed");
@@ -132,4 +135,22 @@ export function sameWindowsPreservedEntries(left: WindowsInstallSnapshot, right:
     directories: snapshot.directories.filter(dir => !windowsCodexOwnedPath(dir.split(":")[0]!)),
   });
   return JSON.stringify(preserved(left)) === JSON.stringify(preserved(right));
+}
+
+/** A reason to recheck, never a successful readback. Retain the complete ordered inventory,
+ * including unrelated identities, plus the native identity independently bound by inspection. */
+export function onlyWindowsImageChangeTime(before: WindowsInstallSnapshot, after: WindowsInstallSnapshot,
+  transition: { before: string; after: string }): boolean {
+  const path = "node_modules/@openai/codex-win32-x64/" + WINDOWS_CODEX_NATIVE_MEMBER;
+  const i = before.files.findIndex(file => file.relativePath === path);
+  if (i < 0 || before.files[i]!.identity !== transition.before || after.files[i]?.identity !== transition.after) return false;
+  try {
+    const a = JSON.parse(transition.before), b = JSON.parse(transition.after);
+    if (![a.changeTime, b.changeTime].every(value => typeof value === "string" && /^[1-9][0-9]{0,18}$/.test(value))
+      || BigInt(b.changeTime) <= BigInt(a.changeTime)
+      || JSON.stringify({ ...a, changeTime: b.changeTime }) !== transition.after) return false;
+  } catch { return false; }
+  const files = before.files.slice();
+  files[i] = { ...files[i]!, identity: transition.after };
+  return sameWindowsInstall({ ...before, files }, after);
 }

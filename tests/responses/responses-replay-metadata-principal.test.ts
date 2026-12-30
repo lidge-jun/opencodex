@@ -169,7 +169,6 @@ test("HTTP handler keeps recovery memoization for the admitted principal only", 
     expect(response.status).toBe(200);
     await response.text();
   }
-  // Same-principal and same-keyless follow-ups strip preflight; each new namespace first recovers once.
   expect(sent).toEqual([true, false, false, true, false, true, false, false]);
 });
 

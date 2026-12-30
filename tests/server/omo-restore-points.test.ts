@@ -85,7 +85,6 @@ const restore = (batch: string, planFingerprint: string) =>
   call<{ batch: string; code?: string; rolledBack?: boolean; plan: RoleRestorePlan }>("POST", `${HISTORY}/restore`, { batch, planFingerprint });
 const remove = (batch: string) => call("DELETE", `${HISTORY}?batch=${batch}`);
 
-/** Three saves: explorer, then librarian alone, then explorer again. */
 async function threeSaves(): Promise<[string, string, string]> {
   return [
     await save("explorer", { model: "a/two", effort: "low" }),
@@ -215,7 +214,6 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     expect(readFileSync(historyPath, "utf8")).toBe(history);
   });
 
-  /** What an older release stored: no record of what omo.jsonc held. */
   function dropOmoBefore(): void {
     const rows = readFileSync(historyPath, "utf8").trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
     writeFileSync(historyPath, rows.map(({ omoBefore: _omoBefore, ...row }) => `${JSON.stringify(row)}\n`).join(""));
@@ -309,7 +307,6 @@ describe("omo (Codex / LazyCodex) role restore points", () => {
     const error = spyOn(console, "error").mockImplementation(() => {});
     try {
       const failed = await restore(first, fingerprint);
-      // Every file was already restored, so there was something to take back.
       expect(whenRecording).toEqual(ORIGINAL);
       expect(failed).toMatchObject({ status: 500, body: { code: "write_failed", rolledBack: !outsideEdit } });
       expect(JSON.stringify(failed.body)).not.toContain("ocx-omo-restore-");

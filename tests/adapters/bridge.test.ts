@@ -689,7 +689,6 @@ describe("Responses bridge reasoning and usage parity", () => {
     expect(doneEvt?.item_id).toBe(added.id);
     expect(item.id).toBe(added.id);
     expect(completedItem.id).toBe(added.id);
-    // Freeform calls must NOT emit function_call_arguments events.
     expect(frames.some(f => f.event === "response.function_call_arguments.delta")).toBe(false);
     expect(frames.some(f => f.event === "response.function_call_arguments.done")).toBe(false);
   });
@@ -745,9 +744,6 @@ describe("Responses bridge reasoning and usage parity", () => {
     expect(output[0].input).not.toContain("*** Begin Patch ***");
   });
 
-  // A raw envelope submitted as the `exec` body is never valid JavaScript, so it is
-  // retargeted to the apply_patch helper instead of throwing in the isolate.
-  // See devlog/_plan/260905_apply_patch_envelope_gap.
   test("compiles a raw patch envelope submitted as the exec body", () => {
     const body = `*** Begin Patch ***
 *** Update File: README.md
@@ -1027,16 +1023,10 @@ describe("Responses bridge reasoning and usage parity", () => {
       return details?.reason === "upstream_stall_timeout";
     })).toBe(false);
     expect(frames.some(f => f.event === "response.completed")).toBe(true);
-    // Adapter heartbeats must not be mis-translated into a protocol event of their own.
     expect(frames.some(f => f.data.type === "heartbeat")).toBe(false);
   });
 
   test("wire keepalive keeps firing while only adapter heartbeats flow", async () => {
-    // Issue #521: web-search buffers semantic events and yields invisible adapter heartbeats from
-    // raw-byte progress. Those must not suppress wire keepalives, or Codex Desktop idle-timeouts
-    // (~5 min) while OCX still considers the upstream alive. The default keep-alive is the typed
-    // response.heartbeat frame (codex-rs re-arms only on parsed EVENTS — 110 RCA); the grok
-    // surface swaps to comment lines via heartbeatStyle.
     const heartbeatMs = 50;
     const stallTimeoutSec = 1;
     const cycles = 4;
@@ -1110,7 +1100,6 @@ describe("Responses bridge reasoning and usage parity", () => {
     expect(keepaliveCount).toBeGreaterThan(1);
     expect(frames.some(f => f.event === "response.completed")).toBe(true);
     expect(frames.some(f => (f.data.response as Record<string, unknown> | undefined)?.incomplete_details)).toBe(false);
-    // Reject every adapter-shaped heartbeat payload, regardless of event name or field count.
     expect(frames.some(f => f.data.type === "heartbeat")).toBe(false);
   });
 });
@@ -1137,8 +1126,6 @@ describe("Responses bridge web_search_call native item", () => {
     expect((addedItem.id as string).startsWith("ws_")).toBe(true);
     expect(doneItem.id).toBe(addedItem.id);
     expect(doneItem.status).toBe("completed");
-    // Both shapes: codex-rs reads `query`, and DeepSeek's native Responses parser
-    // requires `queries` when the item is replayed in later turns (#930).
     expect(doneItem.action).toEqual({ type: "search", query: "current docs", queries: ["current docs"] });
 
     const completed = frames.find(f => f.event === "response.completed")?.data.response as Record<string, unknown>;
@@ -1458,7 +1445,6 @@ describe("Responses bridge stopReason threading (issue #246)", () => {
     const response = terminal!.data.response as Record<string, unknown>;
     expect(response.status).toBe("incomplete");
     expect(response.incomplete_details).toEqual({ reason: "max_output_tokens" });
-    // Must NOT also emit response.completed
     expect(frames.find(f => f.event === "response.completed")).toBeUndefined();
   });
 
@@ -1509,7 +1495,6 @@ describe("Responses bridge stopReason threading (issue #246)", () => {
     ], "routed/model", { compaction: true });
     expect(json.status).toBe("incomplete");
     expect(json.incomplete_details).toEqual({ reason: "content_filter" });
-    // Truncated turns must not install a compaction replacement (#422).
     expect((json.output as Record<string, unknown>[]).some(item => item.type === "compaction")).toBe(false);
   });
 
@@ -1525,8 +1510,6 @@ describe("Responses bridge stopReason threading (issue #246)", () => {
 
 describe("buildResponseJSON default budget safety net", () => {
   test("omitting the translator budget is bounded, never unbounded", () => {
-    // A single tool call with arguments above the 2 MiB default per-call cap
-    // must overflow even with NO budget option passed (previously unbounded).
     const events: AdapterEvent[] = [
       { type: "tool_call_start", id: "call_huge", name: "f" },
       { type: "tool_call_delta", arguments: "x".repeat(3 * 1024 * 1024) },
@@ -1785,11 +1768,6 @@ describe("declared tool enforcement is separate from declared tool normalization
   });
 });
 
-// #5047: #4983 widened what counts as a freeform wrapper at COMPLETION, but partial input
-// streaming still knew only the compact `{"input":"` form. A wrapper such as `{"code":"..."}`
-// therefore streamed as raw JSON deltas and then finished with the unwrapped body, so
-// concatenated deltas no longer equalled the authoritative input and a client that renders
-// tool input mid-stream had to rewind.
 describe("fallback freeform wrappers stream one stable representation (#5047)", () => {
   const FALLBACK_KEYS = ["code", "script", "js", "javascript", "command", "cmd", "content"];
 
@@ -1854,11 +1832,6 @@ describe("fallback freeform wrappers stream one stable representation (#5047)", 
       .toEqual({ concatenated: "line1\nline2", done: "line1\nline2", itemInput: "line1\nline2" });
   });
 
-  // #5047 matched the buffer against the compact literals `{"input":"` and `{"code":"`, so a
-  // wrapper carrying the insignificant whitespace `JSON.parse` accepts matched nothing at all:
-  // it streamed as raw JSON and then completed as the unwrapped body. The completion path reads
-  // the text with `JSON.parse`, which does not care how the object is laid out, so the two
-  // disagreed again through a different spelling of the same wrapper.
   test("a wrapper written with whitespace streams the same value it completes with", async () => {
     const spacings = [
       '{ "code": "const x = 1;" }',
@@ -1910,9 +1883,6 @@ describe("fallback freeform wrappers stream one stable representation (#5047)", 
   });
 
   test("every escape JSON defines decodes to the character JSON.parse produces", async () => {
-    // The decoder used to treat any escape it did not list as its own literal suffix, so a valid
-    // backspace streamed as the letter b while the completed item carried U+0008. The routed
-    // passthrough already pins this shape in responses-custom-tool-repair.test.ts.
     const body = 'a"b\\c/d\be\ff\ng\rh\ti';
     const view = inputView(await streamExec([JSON.stringify({ input: body })]));
     expect(view).toEqual({ concatenated: body, done: body, itemInput: body });

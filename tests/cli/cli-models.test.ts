@@ -830,10 +830,6 @@ describe("ocx models richer metadata", () => {
   });
 
   test("the effort ladder is the one the runtime resolves, as with the modality", () => {
-    // `configuredReasoningEfforts` is what the catalog and the effort cap resolve
-    // through. Restating part of it here reported a ladder for a model the proxy
-    // strips reasoning from, and echoed a word that is not a level. A level this version does not
-    // know yet stays, after the known ones (#10031).
     const dir = mkdtempSync(join(tmpdir(), "ocx-models-efforts-"));
     const provider = {
       adapter: "openai-chat",
@@ -892,7 +888,6 @@ describe("ocx models richer metadata", () => {
       "utf8",
     );
     try {
-      // Ground truth first: the proxy treats this model as text-only.
       expect(isModelTextOnly(provider as unknown as OcxProviderConfig, "gpt-oss:120b")).toBe(true);
 
       const result = runCli(["models", "--json"], { OPENCODEX_HOME: dir });
@@ -1078,12 +1073,6 @@ describe("ocx models custom slash ids", () => {
 });
 
 describe("#2491 the removal selector uses the shared equivalence relation", () => {
-  /**
-   * `slugEquals` compared the raw and encoded spellings of ONE id, so a selector written in
-   * the NATIVE slash form matched only the slash row while the encoded form matched both.
-   * Catalog filtering and persisted sync had already agreed on the collision class through
-   * `slugEquivalenceKey`; this command disagreed with both on the same config.
-   */
   test("a native-slash selector sees the same collision the encoded one does", () => {
     const { dir } = freshConfig({
       customModels: [
@@ -1160,13 +1149,6 @@ describe("#2491 the removal selector uses the shared equivalence relation", () =
     }
   });
 
-  /**
-   * A provider may publish a native id that is itself namespaced under its own name, so
-   * `acme` owning `acme/turbo` makes the selector `acme/turbo` name that row exactly while
-   * ALSO reading as the provider-qualified form of a sibling `turbo`. The resolver was called
-   * once per row with a singleton roster, so each row matched its own reading, the command saw
-   * two matches and aborted — the exact native spelling could never remove its own row.
-   */
   test("a self-namespaced selector removes the row it names exactly", () => {
     const { dir } = freshConfig({
       customModels: [

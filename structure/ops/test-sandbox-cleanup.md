@@ -13,7 +13,7 @@ cannot breach the lookup budget on x64 because no child process starts (#7544).
 Unsupported FFI retains the bounded trusted PowerShell helper; native API failures refuse.
 `src/lib/windows-native-principal.ts` reuses that token reader for the ACL identity pair and
 translates its live SID with `LookupAccountSidW`, preserving native UTF-16 account/domain names.
-The async resolver runs native work in `src/lib/windows-native-principal-worker.ts`; callers have
+`scripts/build-standalone.ts` embeds the principal resolver inside the CLI update worker so compiled Desktop jobs can perform the same ACL checks. The async resolver runs native work in `src/lib/windows-native-principal-worker.ts`. Callers have
 independent monotonic deadlines while one shared job stays owned through Worker closure. Expired
 results do not enter the identity cache or the ACL timeout memo. The sync resolver rejects an
 elapsed budget before caching; unsupported architectures retain the trusted PowerShell helper.
@@ -185,8 +185,8 @@ linked worktree on that host.
 - `scripts/git-repository-env.ts` owns the variable list (git's own `--local-env-vars` plus the
   numbered GIT_CONFIG_KEY/VALUE pairs). `createIsolatedTestEnvironment` drops them, so a wrapped
   `bun run test` starts every test process clean. `inspectChangedRun`, `structure-ssot.ts`,
-  `file-size-ratchet.ts`, `check-arch.ts` and `check-test-roster.ts` pass a scrubbed env because each
-  reads a root it was given.
+  `file-size-ratchet.ts`, `check-arch.ts` and `repo-snapshot.ts` pass a scrubbed env. The snapshot helper
+  runs Git for `check-test-roster.ts` and `check-baseline-tamper.ts` at the supplied root.
 - `tests/preload.ts` deletes them from process.env and warns with their names. That reaches
   node:child_process and spread envs only: Bun.spawn / Bun.spawnSync without an `env` option keep
   the environment the process started with (Bun 1.5.0), so a bare `bun test` cannot be fully

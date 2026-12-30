@@ -13,7 +13,6 @@ const STATUS_TYPES: ReadonlyMap<number, string> = new Map([
   [404, "not_found_error"], [409, "conflict_error"], [413, "request_too_large"],
   [429, "rate_limit_error"], [504, "timeout_error"], [529, "overloaded_error"],
 ]);
-/** Select the owned sentence from the message this path previously delivered. */
 export function messagesOverflowPresentation(baselineMessage: unknown): boolean {
   if (typeof baselineMessage !== "string") return false;
   const message = baselineMessage.toLowerCase();
@@ -51,13 +50,6 @@ export function messagesRolePresentation(role: unknown): { overflow: boolean; co
   }
 }
 
-export function isMessagesErrorEnvelope(value: unknown): value is Rec {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const body = value as Rec;
-  const error = body.error;
-  return body.type === "error" || (error !== null && typeof error === "object" && !Array.isArray(error)
-    && (typeof (error as Rec).type === "string" || typeof (error as Rec).message === "string"));
-}
 /** Match the SDK's diagnostic selection on the parsed body or non-JSON response text. */
 function messagesErrorDiagnostic(value: unknown, fallback: string | undefined): string | undefined {
   const message = value !== null && typeof value === "object" && Object.hasOwn(value, "message")

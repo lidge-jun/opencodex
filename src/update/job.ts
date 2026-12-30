@@ -56,6 +56,7 @@ import { guiUpdateWorkerCommand } from "./worker-launch";
 import { prepareWorkerUpdateHome, packageOnlyUpdateSucceeded } from "./job-update-home";
 import { defaultWorkerTrayHandoff } from "./job-update-tray";
 import { spawnWorkerPinnedStart } from "./job-pinned-start";
+import { startAuthorizer } from "./npm-state-snapshot.mjs";
 import type { UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 import { spawnBindProbe, strictBindProbeScript } from "./bind-probe";
 import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from "./teardown-handover";
@@ -916,6 +917,13 @@ async function restartAfterUpdate(
   const homePolicy = createUpdateServiceHomePolicy(io.serviceHomeAuthorityFn ?? inspectUpdateServiceHome,
     refusal => { updateJob(job, { status: "failed", restarted: false, error: refusal }, refusal); }, false, io.serviceHomeBaseline);
   if (!homePolicy.check(io.serviceHomeBaseline ? undefined : homePolicy.initial)) return false;
+  // Asked right before every start: another updater may have begun a state restore while this one held no lease.
+  const authorizeStart = startAuthorizer(homePolicy.authorizeMutation, getConfigDir);
+  const startRefused = () => {
+    if (authorizeStart("runtime") || !homePolicy.authorizeMutation("runtime")) return false;
+    updateJob(job, { status: "failed", restarted: false, error: "The proxy was not restarted: an update may not have finished putting your previous settings back. Run 'ocx start' in a terminal to see which folder to check." });
+    return true;
+  };
   const serviceInstalled = homePolicy.initial.kind === "same" && (io.serviceInstalledFn ?? isServiceInstalled)();
   const config = loadConfig();
   // Stop-first update already cleared pid/runtime state, so the pre-update capture is
@@ -1008,13 +1016,13 @@ async function restartAfterUpdate(
     if (!skipServiceInstall) {
       // `service repair` re-activates a manager whose `ocx start` child cannot join this lease (#5760).
       io.releaseForServiceManagerFn?.();
-      if (!homePolicy.authorizeMutation("runtime")) return false;
+      if (!homePolicy.authorizeMutation("runtime") || startRefused()) return false;
       const prevBake = process.env.OCX_BAKE_PORT;
       process.env.OCX_BAKE_PORT = String(Math.trunc(port));
       let serviceOk = false;
       try {
         const repairTimeoutMs = (io.platform ?? process.platform) === "win32" ? WINDOWS_SERVICE_REPAIR_TIMEOUT_MS : RESTART_TIMEOUT_MS;
-        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedMutationCommand(j, bin, args, timeoutMs, undefined, homePolicy.authorizeMutation, "service", io));
+        const run = io.runService ?? ((j, bin, args, timeoutMs) => runLoggedMutationCommand(j, bin, args, timeoutMs, undefined, authorizeStart, "service", io));
         const result = homePolicy.authorizeMutation("service") ? await run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0 };
         serviceOk = homePolicy.serviceAllowed && result.status === 0;
         if (!serviceOk && homePolicy.serviceAllowed) {
@@ -1130,7 +1138,7 @@ async function restartAfterUpdate(
   // Injected spawnStart keeps unit tests deterministic (one call). Production path
   // retries on missing /healthz after prepare + ghost-LISTEN clear.
   if (io.spawnStart) {
-    if (!homePolicy.authorizeMutation("runtime")) return false;
+    if (!homePolicy.authorizeMutation("runtime") || startRefused()) return false;
     io.spawnStart(job, job.installer, port, launcher);
     return fallback;
   }
@@ -1203,8 +1211,8 @@ async function restartAfterUpdate(
       );
       continue;
     }
-    if (!homePolicy.authorizeMutation("runtime")) return false;
-    const child = spawnPinnedStart(job, job.installer, port, launcher, homePolicy.authorizeMutation);
+    if (!homePolicy.authorizeMutation("runtime") || startRefused()) return false;
+    const child = spawnPinnedStart(job, job.installer, port, launcher, authorizeStart);
     lastChild = child;
     const retireChild = () => {
       if (lastChild === child) lastChild = null;

@@ -1,19 +1,11 @@
-/**
- * Vibe owns sign-in. Only a provider row with a saved interactive-only restriction
- * excludes unattended selectors. Process and installation overrides apply at admission
- * so they never delete a saved selector during configuration load.
- */
 import {
-  agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
+  agyAcpUnattendedTargetIssues, localAcpComboIssues, localAcpUnattendedTargetIssues,
   type AgyAcpConfigIssue, type ConfigLike,
 } from "./agy-acp-references";
-import {
-  codexAppServerProviderFieldIssues,
-  codexAppServerUnattendedTargetIssues,
-} from "./codex-app-server-references";
+import { codexAppServerUnattendedTargetIssues } from "./codex-app-server-references";
 
-export const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
-export const VIBE_ACP_ADAPTER = "vibe-acp";
+const VIBE_ACP_PROVIDER_ID = "mistral-vibe-acp";
+const VIBE_ACP_ADAPTER = "vibe-acp";
 export const VIBE_ACP_SIGN_IN = "Mistral Vibe (ACP) uses Vibe's own sign-in: run `vibe` once on the proxy host. OpenCodex stores no API key for it.";
 
 const LABEL = "Mistral Vibe (ACP)";
@@ -49,12 +41,10 @@ export function vibeAcpProviderFieldIssues(config: ConfigLike): AgyAcpConfigIssu
   return issues;
 }
 
-/** Selectors that would send an unattended helper or subagent to Vibe. */
 export function vibeAcpUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return localAcpUnattendedTargetIssues(config, restrictedVibe, LABEL);
 }
 
-/** Every Vibe rule; empty when no Vibe provider is configured. */
 export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   const acp = new Set(vibeProviders(config).filter(([name, row]) => restrictedVibe(name, row)).map(([name]) => name));
   return vibeAcpProviderFieldIssues(config).concat(localAcpComboIssues(config, acp, LABEL), vibeAcpUnattendedTargetIssues(config));
@@ -64,10 +54,4 @@ export function vibeAcpConfigIssues(config: ConfigLike): AgyAcpConfigIssue[] {
 export function localAcpProvidersUnattendedTargetIssues(config: ConfigLike): AgyAcpConfigIssue[] {
   return agyAcpUnattendedTargetIssues(config)
     .concat(vibeAcpUnattendedTargetIssues(config), codexAppServerUnattendedTargetIssues(config));
-}
-
-/** Provider-field issues for local CLI/ACP providers. */
-export function localAcpProvidersFieldIssues(config: ConfigLike): AgyAcpConfigIssue[] {
-  return agyAcpProviderFieldIssues(config)
-    .concat(vibeAcpProviderFieldIssues(config), codexAppServerProviderFieldIssues(config));
 }

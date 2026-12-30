@@ -1,27 +1,22 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { refreshRecordState, refreshTokenRetired, writeOlderRefreshIntent } from "../helpers/credential-records";
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getValidAccessToken, getValidAccessTokenForAccount, OAuthLoginRequiredError, OAuthTokenRefreshBusyError, OAuthTokenRefreshStaleError, OAUTH_PROVIDERS, refreshAnthropicAccountWithLock, seedOAuthTokenRefreshFlightsForTests } from "../../src/oauth";
-import { RefreshIntentIOError, nousRefreshIntentBlocksReplay } from "../../src/oauth/nous";
-import * as nousModule from "../../src/oauth/nous";
+import { getValidAccessToken, getValidAccessTokenForAccount, OAuthLoginRequiredError, OAuthTokenRefreshBusyError, OAuthTokenRefreshStaleError, OAUTH_PROVIDERS, seedOAuthTokenRefreshFlightsForTests } from "../../src/oauth";
 import { AnthropicTokenError } from "../../src/oauth/anthropic";
 import {
-  OAuthRefreshIntentIOError,
   credentialGeneration,
   getAccountCredential,
   getAccountSet,
   getAuthRefreshIntentPath,
   getCredential,
   markAccountNeedsReauth,
-  markOAuthRefreshIntentCleanupPending,
   readOAuthRefreshIntent,
   saveCredential,
-  writeOAuthRefreshIntent,
 } from "../../src/oauth/store";
-import * as storeModule from "../../src/oauth/store";
-import * as configModule from "../../src/config";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
 
@@ -78,7 +73,6 @@ function seedKiroCliDb(token: {
   profile_arn?: string;
   region?: string;
 }) {
-  // Host-resolved layout (issue #710): mirrors resolveKiroCliNativeSessionEntries.
   const dir = process.platform === "win32"
     ? join(tmp, "AppData", "Local", "Kiro-Cli")
     : process.platform === "darwin"
@@ -502,12 +496,13 @@ describe("oauth refresh hardening", () => {
   });
 
   test("an active named Grok row does not adopt a CLI file that cannot prove the same user", async () => {
-    for (const disk of [
+    for (const [index, disk] of [
       { email: "other@example.test" },
       {},
-    ]) {
+    ].entries()) {
+      const refresh = "rt-ours-" + index;
       await saveCredential("xai", {
-        access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, accountId: "user-1", source: "local-cli",
+        access: "xai-ours", refresh, expires: Date.now() - 1, accountId: "user-1", source: "local-cli",
       });
       seedGrokAuth({
         key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), ...disk,
@@ -515,19 +510,20 @@ describe("oauth refresh hardening", () => {
       const mock = mockXaiRefreshFetch();
 
       await expect(getValidAccessToken("xai")).resolves.toBe("xai-fresh");
-      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe("rt-ours");
+      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe(refresh);
       expect(getCredential("xai")?.accountId).toBe("user-1");
       expect(getCredential("xai")?.email).toBeUndefined();
     }
   });
 
   test("an active unnamed Grok row does not adopt a CLI file naming a user", async () => {
-    for (const disk of [
+    for (const [index, disk] of [
       { user_id: "user-2" },
       { email: "other@example.test" },
-    ]) {
+    ].entries()) {
+      const refresh = "rt-ours-" + index;
       await saveCredential("xai", {
-        access: "xai-ours", refresh: "rt-ours", expires: Date.now() - 1, source: "local-cli",
+        access: "xai-ours", refresh, expires: Date.now() - 1, source: "local-cli",
       });
       seedGrokAuth({
         key: "xai-disk", refresh_token: "rt-disk", expires_at: new Date(Date.now() + 3600_000).toISOString(), ...disk,
@@ -535,7 +531,7 @@ describe("oauth refresh hardening", () => {
       const mock = mockXaiRefreshFetch();
 
       await expect(getValidAccessToken("xai")).resolves.toBe("xai-fresh");
-      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe("rt-ours");
+      expect(new URLSearchParams(mock.tokenBodies[0]).get("refresh_token")).toBe(refresh);
       expect(getCredential("xai")?.source).toBe("oauth");
     }
   });
@@ -582,7 +578,7 @@ describe("oauth refresh hardening", () => {
     ].entries()) {
       await saveCredential("anthropic", { access: `old-${index}`, refresh: `rt-old-${index}`, expires: 1, accountId: `acct-${index}` });
       const id = getAccountSet("anthropic")!.activeAccountId;
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, { ...OAUTH_PROVIDERS.anthropic!, refresh: async () => { throw error; } }, getAccountCredential("anthropic", id)!)).rejects.toBe(error);
+      await expect(refreshAccessToken("anthropic", id, { ...OAUTH_PROVIDERS.anthropic!, refresh: async () => { throw error; } }, getAccountCredential("anthropic", id)!)).rejects.toBe(error);
       expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
     }
   });
@@ -591,39 +587,36 @@ describe("oauth refresh hardening", () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
     const credential = getAccountCredential("anthropic", id)!;
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, { ...OAUTH_PROVIDERS.anthropic!, refresh: async () => { throw new AnthropicTokenError("bad grant", 400, "invalid_grant"); } }, credential)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    await expect(refreshAccessToken("anthropic", id, { ...OAUTH_PROVIDERS.anthropic!, refresh: async () => { throw new AnthropicTokenError("bad grant", 400, "invalid_grant"); } }, credential)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
     expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBe(true);
   });
 
   /**
-   * A definitive non-terminal HTTP failure is retryable: the endpoint answered with a failure,
-   * so the durable intent must not turn that promised retry into OAuthLoginRequiredError.
-   * A timeout or unreadable response is different — the provider may already have rotated the
-   * token, so that post-dispatch intent remains as the replay guard.
+   * A 429 refuses the request before any rotation, so its record must not turn the promised retry
+   * into OAuthLoginRequiredError. After a timeout, a 5xx or an unreadable response the provider may
+   * already have rotated the token, so the record stays as the replay guard.
    */
   test("a definitive transient Anthropic HTTP failure leaves the account refreshable", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
+    const transient = new AnthropicTokenError("server", 429, undefined);
+    await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => { throw transient; },
     }, getAccountCredential("anthropic", id)!)).rejects.toBe(transient);
-    expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
+    expect(refreshRecordState("anthropic", "rt-old")).toBe("absent");
 
-    // Upstream recovers: the retry the caller was promised must actually succeed.
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
+    await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => ({ access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 }),
     }, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh");
     expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
   });
 
-  test("an Anthropic refresh with an uncertain post-dispatch outcome preserves its intent", async () => {
+  test("an Anthropic refresh with an uncertain outcome keeps its record", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
     const credential = getAccountCredential("anthropic", id)!;
-    const generation = credentialGeneration(credential);
     const timeout = new AnthropicTokenError("timeout", undefined, undefined);
     let refreshCalls = 0;
     const def = {
@@ -634,16 +627,14 @@ describe("oauth refresh hardening", () => {
       },
     };
 
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, def, credential)).rejects.toBe(timeout);
+    await expect(refreshAccessToken("anthropic", id, def, credential)).rejects.toBe(timeout);
 
-    const pending = readOAuthRefreshIntent("anthropic", id);
-    expect(pending).toMatchObject({ generation });
-    expect(pending?.cleanupPending).toBeUndefined();
+    expect(refreshRecordState("anthropic", "rt-old")).toBe("dispatched");
     expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, def, credential))
+    await expect(refreshAccessToken("anthropic", id, def, credential))
       .rejects.toBeInstanceOf(OAuthLoginRequiredError);
     expect(refreshCalls).toBe(1);
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pending);
+    expect(refreshRecordState("anthropic", "rt-old")).toBe("unknown");
   });
 
   describe("Anthropic real-adapter transport intent", () => {
@@ -654,7 +645,8 @@ describe("oauth refresh hardening", () => {
       name: string; outcome: "retry" | "blocked" | "reauth";
       first: () => Promise<Response>; proxy?: string; redirectStatus?: number;
     }> = [
-      { name: "HTTP 503", outcome: "retry", first: async () => new Response("unavailable", { status: 503 }) },
+      { name: "HTTP 429", outcome: "retry", first: async () => new Response("slow down", { status: 429 }) },
+      { name: "HTTP 503", outcome: "blocked", first: async () => new Response("unavailable", { status: 503 }) },
       ...[302, 303].map(status => ({ name: `manual redirect ${status}`, outcome: "blocked" as const, redirectStatus: status,
         first: async () => new Response("redirect body must stay private", {
           status, headers: { Location: "https://other.invalid/token" },
@@ -687,7 +679,7 @@ describe("oauth refresh hardening", () => {
           if (tokenInits.length === 1) return scenario.first();
           return Response.json({ access_token: "fresh", refresh_token: "rt-fresh", expires_in: 3600 });
         }) as typeof fetch;
-        const refresh = () => refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic!, credential);
+        const refresh = () => refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic!, credential);
         if (scenario.outcome === "reauth") await expect(refresh()).rejects.toBeInstanceOf(OAuthLoginRequiredError);
         else if (scenario.redirectStatus) {
           await expect(refresh()).rejects.toMatchObject({
@@ -695,20 +687,16 @@ describe("oauth refresh hardening", () => {
             message: `Anthropic OAuth redirect HTTP ${scenario.redirectStatus}: outcome unknown`,
           });
         } else await expect(refresh()).rejects.toBeDefined();
-        const pending = readOAuthRefreshIntent("anthropic", id);
         expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBe(scenario.outcome === "reauth" ? true : undefined);
-        if (scenario.outcome === "blocked") {
-          expect(pending).toMatchObject({ generation: credentialGeneration(credential) });
-          expect(pending?.cleanupPending).toBeUndefined();
-        } else expect(pending).toBeUndefined();
+        expect(refreshRecordState("anthropic", "rt-old")).toBe(scenario.outcome === "blocked" ? "dispatched" : "absent");
         if (scenario.outcome === "retry") {
           await expect(refresh()).resolves.toBe("fresh");
           expect(getAccountCredential("anthropic", id)?.refresh).toBe("rt-fresh");
-          expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
+          expect(refreshRecordState("anthropic", "rt-old")).toBe("absent");
           expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
         } else {
           await expect(refresh()).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-          expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pending);
+          expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBe(true);
         }
         expect(tokenInits).toHaveLength(scenario.outcome === "retry" ? 2 : 1);
         for (const init of tokenInits) expect(init).toMatchObject({ redirect: "manual", keepalive: false, protocol: "http1.1" });
@@ -723,8 +711,10 @@ describe("oauth refresh hardening", () => {
     // runs in its own child process instead of depending on how this runner was launched.
     const childPrelude = `
       import assert from "node:assert/strict";
-      import { OAUTH_PROVIDERS, OAuthLoginRequiredError, refreshAnthropicAccountWithLock } from "./src/oauth";
-      import { credentialGeneration, getAccountCredential, getAccountSet, readOAuthRefreshIntent, saveCredential } from "./src/oauth/store";
+      import { OAUTH_PROVIDERS, OAuthLoginRequiredError, } from "./src/oauth";
+      import { getAccountCredential, getAccountSet, saveCredential } from "./src/oauth/store";
+      import { refreshRecordState } from "./tests/helpers/credential-records";
+      import { refreshAccessToken } from "./tests/helpers/refresh-stored-account";
       import { outboundProxyConfigured, startupOutboundProxyConfigured } from "./src/lib/proxy-env";
       const dns = ${JSON.stringify(dns)};
       const inits = [];
@@ -740,7 +730,7 @@ describe("oauth refresh hardening", () => {
       await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
       const id = getAccountSet("anthropic").activeAccountId;
       const credential = getAccountCredential("anthropic", id);
-      const refresh = () => refreshAnthropicAccountWithLock("anthropic", id, OAUTH_PROVIDERS.anthropic, credential);
+      const refresh = () => refreshAccessToken("anthropic", id, OAUTH_PROVIDERS.anthropic, credential);
     `;
     const runChild = async (startupProxy: string | undefined, body: string) => {
       const env: Record<string, string | undefined> = { ...process.env };
@@ -759,11 +749,11 @@ describe("oauth refresh hardening", () => {
       assert.equal(outboundProxyConfigured(), false);
       await assert.rejects(refresh, error => error.name === "AnthropicTokenError" && error.requestNotSent === true
         && error.httpStatus === undefined);
-      assert.equal(readOAuthRefreshIntent("anthropic", id), undefined);
+      assert.equal(refreshRecordState("anthropic", "rt-old"), "absent");
       assert.equal(getAccountSet("anthropic").accounts[0].needsReauth, undefined);
       assert.equal(await refresh(), "fresh");
       assert.equal(getAccountCredential("anthropic", id)?.refresh, "rt-fresh");
-      assert.equal(readOAuthRefreshIntent("anthropic", id), undefined);
+      assert.equal(refreshRecordState("anthropic", "rt-old"), "absent");
       assert.equal(getAccountSet("anthropic").accounts[0].needsReauth, undefined);
       assert.equal(inits.length, 2);
       for (const init of inits) assert.deepEqual([init.redirect, init.keepalive, init.protocol], ["manual", false, "http1.1"]);
@@ -777,613 +767,18 @@ describe("oauth refresh hardening", () => {
       // (CI run 37229867142), so only an emptied value is observably proxy-free there.
       if (process.platform !== "win32" || process.env.HTTPS_PROXY === "") assert.equal(outboundProxyConfigured(), false);
       await assert.rejects(refresh, error => error === dns);
-      const pending = readOAuthRefreshIntent("anthropic", id);
-      assert.equal(pending?.generation, credentialGeneration(credential));
-      assert.equal(pending?.cleanupPending, undefined);
+      assert.equal(refreshRecordState("anthropic", "rt-old"), "dispatched");
       assert.equal(getAccountSet("anthropic").accounts[0].needsReauth, undefined);
       await assert.rejects(refresh, OAuthLoginRequiredError);
-      assert.deepEqual(readOAuthRefreshIntent("anthropic", id), pending);
+      assert.equal(refreshRecordState("anthropic", "rt-old"), "unknown");
       assert.equal(inits.length, 1);
     `));
-  });
-
-  test("a pre-dispatch Anthropic abort clears its unconsumed refresh intent", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const aborted = new Error("aborted before dispatch");
-    const controller = new AbortController();
-    controller.abort(aborted);
-    let calls = 0;
-
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-      ...OAUTH_PROVIDERS.anthropic!,
-      refresh: async () => { calls += 1; throw new Error("must not run"); },
-    }, credential, { signal: controller.signal })).rejects.toBe(aborted);
-
-    expect(calls).toBe(0);
-    expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-  });
-
-  test("a failed pre-dispatch cleanup remains safely retryable", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const controller = new AbortController();
-    const aborted = new Error("aborted before dispatch");
-    controller.abort(aborted);
-    const realClear = storeModule.clearOAuthRefreshIntentIfMatch;
-    let clearCalls = 0;
-    const clearSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation((...args) => {
-      clearCalls += 1;
-      if (clearCalls === 1) throw new Error("intent unlink failed");
-      return realClear(...args);
-    });
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => { throw new Error("must not dispatch"); },
-      }, credential, { signal: controller.signal })).rejects.toBe(aborted);
-      expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBe("pre-dispatch");
-
-      let retryCalls = 0;
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => {
-          retryCalls += 1;
-          return { access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 };
-        },
-      }, credential)).resolves.toBe("fresh");
-      expect(retryCalls).toBe(1);
-      expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    } finally {
-      warnSpy.mockRestore();
-      clearSpy.mockRestore();
-    }
-  });
-
-  test("a cleanup-marker persistence failure surfaces a typed error with the provider outcome", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    const markerFailure = new configModule.ConfigMutationLockError(
-      "Could not acquire config mutation transaction",
-      { cause: Object.assign(new Error("intent marker write failed"), { code: "EACCES" }) },
-    );
-    let markerCalls = 0;
-    const markerSpy = spyOn(storeModule, "markOAuthRefreshIntentCleanupPending").mockImplementation(() => {
-      markerCalls += 1;
-      throw markerFailure;
-    });
-    try {
-      let rejection: unknown;
-      try {
-        await refreshAnthropicAccountWithLock("anthropic", id, {
-          ...OAUTH_PROVIDERS.anthropic!,
-          refresh: async () => { throw transient; },
-        }, credential);
-      } catch (error) {
-        rejection = error;
-      }
-      expect(rejection).toBeInstanceOf(OAuthRefreshIntentIOError);
-      expect(rejection).toMatchObject({
-        operation: "mark-cleanup-pending",
-        code: "OAUTH_REFRESH_INTENT_IO",
-        cause: markerFailure,
-        refreshError: transient,
-      });
-      expect(markerCalls).toBe(1);
-      const pending = readOAuthRefreshIntent("anthropic", id);
-      expect(pending?.cleanupPending).toBeUndefined();
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-    } finally {
-      markerSpy.mockRestore();
-    }
-  });
-
-  test("transient cleanup-marker lock contention settles a retryable rejection without reauth", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    const realMark = storeModule.markOAuthRefreshIntentCleanupPending;
-    let markerCalls = 0;
-    const markerSpy = spyOn(storeModule, "markOAuthRefreshIntentCleanupPending").mockImplementation((...args) => {
-      markerCalls += 1;
-      if (markerCalls <= 2) {
-        throw new configModule.ConfigMutationLockError(
-          "Config mutation already in progress",
-          { cause: Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }) },
-        );
-      }
-      return realMark(...args);
-    });
-    try {
-      let providerCalls = 0;
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => {
-          providerCalls += 1;
-          throw transient;
-        },
-      }, credential)).rejects.toBe(transient);
-
-      expect(providerCalls).toBe(1);
-      expect(markerCalls).toBe(3);
-      expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => ({
-          access: "fresh",
-          refresh: "rt-fresh",
-          expires: Date.now() + 3_600_000,
-        }),
-      }, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh");
-      expect(getAccountCredential("anthropic", id)?.access).toBe("fresh");
-      expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    } finally {
-      markerSpy.mockRestore();
-    }
-  });
-
-  test("persistent cleanup-marker lock contention stays bounded and preserves the replay guard", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const generation = credentialGeneration(credential);
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    let markerCalls = 0;
-    let lastBusy: configModule.ConfigMutationLockError | undefined;
-    const markerSpy = spyOn(storeModule, "markOAuthRefreshIntentCleanupPending").mockImplementation(() => {
-      markerCalls += 1;
-      lastBusy = new configModule.ConfigMutationLockError(
-        "Config mutation already in progress",
-        { cause: Object.assign(new Error("database table is locked"), { code: "SQLITE_LOCKED" }) },
-      );
-      throw lastBusy;
-    });
-    try {
-      let providerCalls = 0;
-      let rejection: unknown;
-      try {
-        await refreshAnthropicAccountWithLock("anthropic", id, {
-          ...OAUTH_PROVIDERS.anthropic!,
-          refresh: async () => {
-            providerCalls += 1;
-            throw transient;
-          },
-        }, credential);
-      } catch (error) {
-        rejection = error;
-      }
-
-      expect(providerCalls).toBe(1);
-      expect(markerCalls).toBe(4);
-      expect(rejection).toBeInstanceOf(OAuthRefreshIntentIOError);
-      expect(rejection).toMatchObject({
-        operation: "mark-cleanup-pending",
-        code: "OAUTH_REFRESH_INTENT_IO",
-        cause: lastBusy,
-        refreshError: transient,
-      });
-      expect(getAccountCredential("anthropic", id)).toEqual(credential);
-      expect(readOAuthRefreshIntent("anthropic", id)).toMatchObject({ generation });
-      expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBeUndefined();
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-    } finally {
-      markerSpy.mockRestore();
-    }
-  });
-
-  test("a failed definitive-rejection cleanup is retried before the next Anthropic request", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const generation = credentialGeneration(credential);
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    const clearFailure = new Error("intent unlink failed");
-    const realClear = storeModule.clearOAuthRefreshIntentIfMatch;
-    const events: string[] = [];
-    let clearCalls = 0;
-    const clearSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation((...args) => {
-      clearCalls += 1;
-      if (clearCalls === 1) {
-        events.push("clear-fail");
-        throw clearFailure;
-      }
-      events.push(args[2].cleanupPending ? "clear-recovery" : "clear-success");
-      return realClear(...args);
-    });
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => {
-          events.push("provider-503");
-          throw transient;
-        },
-      }, credential)).rejects.toBe(transient);
-
-      expect(readOAuthRefreshIntent("anthropic", id)).toMatchObject({
-        generation,
-        cleanupPending: "definitive-rejection",
-      });
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-
-      let retryCalls = 0;
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => {
-          events.push("provider-retry");
-          retryCalls += 1;
-          return { access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 };
-        },
-      }, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh");
-      expect(retryCalls).toBe(1);
-      expect(clearCalls).toBe(3);
-      expect(events).toEqual([
-        "provider-503",
-        "clear-fail",
-        "clear-recovery",
-        "provider-retry",
-        "clear-success",
-      ]);
-      expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    } finally {
-      warnSpy.mockRestore();
-      clearSpy.mockRestore();
-    }
-  });
-
-  test("a persistently blocked cleanup fails operationally without replay or reauth", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const transient = new AnthropicTokenError("server", 503, undefined);
-    const cleanupFailure = new Error("intent unlink failed");
-    const clearSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation(() => {
-      throw cleanupFailure;
-    });
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => { throw transient; },
-      }, credential)).rejects.toBe(transient);
-      expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBe("definitive-rejection");
-
-      let retryCalls = 0;
-      let rejection: unknown;
-      try {
-        await refreshAnthropicAccountWithLock("anthropic", id, {
-          ...OAUTH_PROVIDERS.anthropic!,
-          refresh: async () => {
-            retryCalls += 1;
-            return { access: "must-not-run", refresh: "must-not-run", expires: Date.now() + 3_600_000 };
-          },
-        }, credential);
-      } catch (error) {
-        rejection = error;
-      }
-
-      expect(retryCalls).toBe(0);
-      expect(rejection).toBeInstanceOf(OAuthRefreshIntentIOError);
-      expect(rejection).toMatchObject({
-        operation: "resume-cleanup",
-        code: "OAUTH_REFRESH_INTENT_IO",
-        cause: cleanupFailure,
-      });
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-      expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBe("definitive-rejection");
-    } finally {
-      warnSpy.mockRestore();
-      clearSpy.mockRestore();
-    }
-  });
-
-  test("Anthropic persistence failure after provider success preserves the replay guard", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const generation = credentialGeneration(credential);
-    const persistenceFailure = new Error("credential persistence failed");
-    let refreshCalls = 0;
-    const def = {
-      ...OAUTH_PROVIDERS.anthropic!,
-      refresh: async () => {
-        refreshCalls += 1;
-        return {
-          access: "fresh",
-          refresh: "rt-fresh",
-          expires: Date.now() + 3_600_000,
-        };
-      },
-    };
-    const mergeSpy = spyOn(storeModule, "mergeAccountCredential").mockImplementation(async () => {
-      throw persistenceFailure;
-    });
-    let pendingAfterFailure: ReturnType<typeof readOAuthRefreshIntent>;
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, def, credential))
-        .rejects.toBe(persistenceFailure);
-
-      const pending = readOAuthRefreshIntent("anthropic", id);
-      pendingAfterFailure = pending;
-      expect(pending).toMatchObject({ generation });
-      expect(pending?.cleanupPending).toBeUndefined();
-      expect(getAccountCredential("anthropic", id)).toEqual(credential);
-      expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)!.needsReauth).toBeUndefined();
-    } finally {
-      mergeSpy.mockRestore();
-    }
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, def, credential))
-      .rejects.toBeInstanceOf(OAuthLoginRequiredError);
-    expect(refreshCalls).toBe(1);
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(pendingAfterFailure);
-  });
-
-  test("post-persist intent cleanup failure does not turn Anthropic refresh success into failure", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const oldGeneration = credentialGeneration(credential);
-    const clearSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation(() => {
-      throw new Error("intent unlink failed");
-    });
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => ({
-          access: "fresh",
-          refresh: "rt-fresh",
-          expires: Date.now() + 3_600_000,
-        }),
-      }, credential)).resolves.toBe("fresh");
-
-      expect(getAccountCredential("anthropic", id)?.access).toBe("fresh");
-      expect(readOAuthRefreshIntent("anthropic", id)).toMatchObject({ generation: oldGeneration });
-    } finally {
-      warnSpy.mockRestore();
-      clearSpy.mockRestore();
-    }
-  });
-
-  test("Anthropic post-dispatch stale flight replacement stays retryable without replay or reauth", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const originalRefresh = OAUTH_PROVIDERS.anthropic!.refresh;
-    let started!: () => void;
-    const didStart = new Promise<void>(resolve => { started = resolve; });
-    let calls = 0;
-    OAUTH_PROVIDERS.anthropic!.refresh = async (_refresh, signal) => {
-      calls += 1;
-      if (calls === 1) {
-        started();
-        return new Promise((_, reject) => {
-          signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-      }
-      return { access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 };
-    };
-    const staleOwner = getValidAccessTokenForAccount("anthropic", id);
-    await didStart;
-    const intent = readOAuthRefreshIntent("anthropic", id);
-    expect(intent?.generation).toBe(credentialGeneration(getAccountCredential("anthropic", id)!));
-    expect(intent?.flightId).toBeString();
-    const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
-    try {
-      const replacement = getValidAccessTokenForAccount("anthropic", id);
-      const [staleResult, replacementResult] = await Promise.allSettled([staleOwner, replacement]);
-      expect(staleResult.status).toBe("rejected");
-      expect(staleResult.status === "rejected" && staleResult.reason).toBeInstanceOf(OAuthTokenRefreshStaleError);
-      expect(replacementResult.status).toBe("rejected");
-      expect(replacementResult.status === "rejected" && replacementResult.reason).toBeInstanceOf(OAuthTokenRefreshStaleError);
-      expect(calls).toBe(1);
-      expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-      expect(readOAuthRefreshIntent("anthropic", id)).toMatchObject({
-        ...intent,
-        staleOwner: true,
-      });
-      await expect(getValidAccessTokenForAccount("anthropic", id)).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
-      expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-      expect(calls).toBe(1);
-    } finally {
-      clock.mockRestore();
-      OAUTH_PROVIDERS.anthropic!.refresh = originalRefresh;
-    }
-  });
-
-  test("Anthropic pre-dispatch stale flight replacement clears its matching durable intent", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const generation = credentialGeneration(getAccountCredential("anthropic", id)!);
-    const flightId = "aborted-pre-dispatch-owner";
-    writeOAuthRefreshIntent("anthropic", id, generation, Date.now() - 120_001, flightId);
-    const stale = seedOAuthTokenRefreshFlightsForTests([{
-      key: `anthropic\0${id}`,
-      startedAt: Date.now() - 120_001,
-      flightId,
-      dispatched: false,
-    }]);
-    const originalRefresh = OAUTH_PROVIDERS.anthropic!.refresh;
-    let calls = 0;
-    OAUTH_PROVIDERS.anthropic!.refresh = async () => {
-      calls += 1;
-      return { access: "fresh", refresh: "rt-fresh", expires: Date.now() + 3_600_000 };
-    };
-    try {
-      const replacement = getValidAccessTokenForAccount("anthropic", id);
-      await expect(stale.promises[0]!).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
-      await expect(replacement).resolves.toBe("fresh");
-      expect(calls).toBe(1);
-      expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-      expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    } finally {
-      stale.cleanup();
-      OAUTH_PROVIDERS.anthropic!.refresh = originalRefresh;
-    }
-  });
-
-  test("Anthropic stale flight replacement preserves foreign same-generation intents", async () => {
-    for (const [index, intentFlightId] of ["foreign-owner", undefined].entries()) {
-      await saveCredential("anthropic", {
-        access: `old-${index}`,
-        refresh: `rt-old-${index}`,
-        expires: 1,
-        accountId: `acct-${index}`,
-      });
-      const id = getAccountSet("anthropic")!.activeAccountId;
-      const generation = credentialGeneration(getAccountCredential("anthropic", id)!);
-      const staleFlightId = `stale-owner-${index}`;
-      writeOAuthRefreshIntent("anthropic", id, generation, Date.now() - 120_001, intentFlightId);
-      const expectedIntent = readOAuthRefreshIntent("anthropic", id);
-      const stale = seedOAuthTokenRefreshFlightsForTests([{
-        key: `anthropic\0${id}`,
-        startedAt: Date.now() - 120_001,
-        flightId: staleFlightId,
-        dispatched: false,
-      }]);
-      try {
-        const replacement = getValidAccessTokenForAccount("anthropic", id);
-        await expect(stale.promises[0]!).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
-        await expect(replacement).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-        expect(readOAuthRefreshIntent("anthropic", id)).toEqual(expectedIntent);
-        expect(getAccountSet("anthropic")!.accounts.find(account => account.id === id)?.needsReauth).toBe(true);
-      } finally {
-        stale.cleanup();
-      }
-    }
-  });
-
-  test("legacy OAuth refresh intent without flightId remains valid", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const legacy = {
-      version: 1,
-      provider: "anthropic",
-      accountId: id,
-      generation: credentialGeneration(getAccountCredential("anthropic", id)!),
-      createdAt: Date.now() - 120_001,
-    } as const;
-    writeFileSync(getAuthRefreshIntentPath("anthropic", id), `${JSON.stringify(legacy)}\n`);
-
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(legacy);
-    expect(readOAuthRefreshIntent("anthropic", id)?.uncertain).toBeUndefined();
-    let refreshCalls = 0;
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-      ...OAUTH_PROVIDERS.anthropic!,
-      refresh: async () => {
-        refreshCalls += 1;
-        return { access: "must-not-run", refresh: "must-not-run", expires: Date.now() + 3_600_000 };
-      },
-    }, getAccountCredential("anthropic", id)!)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-    expect(refreshCalls).toBe(0);
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(legacy);
-  });
-
-  test("cleanup-pending CAS never rewrites a foreign same-generation attempt", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const generation = credentialGeneration(getAccountCredential("anthropic", id)!);
-    const intent = writeOAuthRefreshIntent("anthropic", id, generation, Date.now());
-
-    for (const foreign of [
-      { ...intent, generation: "foreign-generation" },
-      { ...intent, attemptId: "foreign-attempt" },
-      { ...intent, flightId: "foreign-flight" },
-      { ...intent, createdAt: intent.createdAt + 1 },
-    ]) {
-      expect(markOAuthRefreshIntentCleanupPending(
-        "anthropic",
-        id,
-        foreign,
-        "definitive-rejection",
-      )).toBeUndefined();
-      expect(storeModule.clearOAuthRefreshIntentIfMatch("anthropic", id, foreign)).toBe(false);
-      expect(readOAuthRefreshIntent("anthropic", id)).toEqual(intent);
-    }
-  });
-
-  test("a replaced obsolete intent blocks Anthropic redispatch", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const credential = getAccountCredential("anthropic", id)!;
-    const obsolete = writeOAuthRefreshIntent("anthropic", id, "0".repeat(64));
-    const replacement = { ...obsolete, attemptId: "foreign-attempt" };
-    writeFileSync(getAuthRefreshIntentPath("anthropic", id), `${JSON.stringify(replacement)}\n`);
-    const clearSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockReturnValue(false);
-    let refreshCalls = 0;
-    try {
-      await expect(refreshAnthropicAccountWithLock("anthropic", id, {
-        ...OAUTH_PROVIDERS.anthropic!,
-        refresh: async () => {
-          refreshCalls += 1;
-          return { access: "must-not-run", refresh: "must-not-run", expires: Date.now() + 3_600_000 };
-        },
-      }, credential)).rejects.toBeInstanceOf(OAuthTokenRefreshStaleError);
-      expect(refreshCalls).toBe(0);
-      expect(readOAuthRefreshIntent("anthropic", id)).toEqual(replacement);
-    } finally {
-      clearSpy.mockRestore();
-    }
-  });
-
-  test("cleanup-pending marker commit preserves an attempt replaced during comparison", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const path = getAuthRefreshIntentPath("anthropic", id);
-    const generation = credentialGeneration(getAccountCredential("anthropic", id)!);
-    const original = writeOAuthRefreshIntent("anthropic", id, generation, Date.now(), "original-flight");
-    const replacement = {
-      ...original,
-      attemptId: "replacement-attempt",
-      flightId: "replacement-flight",
-    };
-
-    expect(markOAuthRefreshIntentCleanupPending(
-      "anthropic",
-      id,
-      original,
-      "definitive-rejection",
-      { beforeMarkCommit: () => writeFileSync(path, `${JSON.stringify(replacement)}\n`) },
-    )).toBeUndefined();
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(replacement);
-  });
-
-  test("exact cleanup preserves an attempt replaced before unlink", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const path = getAuthRefreshIntentPath("anthropic", id);
-    const generation = credentialGeneration(getAccountCredential("anthropic", id)!);
-    const original = writeOAuthRefreshIntent("anthropic", id, generation, Date.now(), "original-flight");
-    const replacement = {
-      ...original,
-      attemptId: "replacement-attempt",
-      flightId: "replacement-flight",
-    };
-
-    expect(storeModule.clearOAuthRefreshIntentIfMatch(
-      "anthropic",
-      id,
-      original,
-      { beforeClearRecheck: () => writeFileSync(path, `${JSON.stringify(replacement)}\n`) },
-    )).toBe(false);
-    expect(readOAuthRefreshIntent("anthropic", id)).toEqual(replacement);
   });
 
   test("an invalid cleanup-pending marker fails closed as uncertain", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
-    const intent = writeOAuthRefreshIntent(
-      "anthropic",
-      id,
-      credentialGeneration(getAccountCredential("anthropic", id)!),
-    );
+    const intent = writeOlderRefreshIntent("anthropic", id, credentialGeneration(getAccountCredential("anthropic", id)!));
     const { attemptId: _attemptId, ...withoutAttemptId } = intent;
     for (const invalid of [
       { ...intent, cleanupPending: "unsafe-retry" },
@@ -1395,7 +790,7 @@ describe("oauth refresh hardening", () => {
       expect(readOAuthRefreshIntent("anthropic", id)?.uncertain).toBe(true);
     }
     let refreshCalls = 0;
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
+    await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => {
         refreshCalls += 1;
@@ -1409,10 +804,10 @@ describe("oauth refresh hardening", () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-consumed", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
     const credential = getAccountCredential("anthropic", id)!;
-    writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential), Date.now() - 120_001);
+    writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential), { createdAt: Date.now() - 120_001 });
     let refreshCalls = 0;
 
-    const attempt = () => refreshAnthropicAccountWithLock("anthropic", id, {
+    const attempt = () => refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => { refreshCalls++; throw new Error("must not replay"); },
     }, credential);
@@ -1422,7 +817,7 @@ describe("oauth refresh hardening", () => {
 
     expect(refreshCalls).toBe(0);
     expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBe(true);
-    expect(readOAuthRefreshIntent("anthropic", id)?.generation).toBe(credentialGeneration(credential));
+    expect(refreshTokenRetired("anthropic", "rt-consumed")).toBe(true);
   });
 
   test("Anthropic treats a corrupt durable intent as outstanding and never refreshes", async () => {
@@ -1432,24 +827,24 @@ describe("oauth refresh hardening", () => {
     writeFileSync(getAuthRefreshIntentPath("anthropic", id), "not-json");
     let refreshCalls = 0;
 
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
+    await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => { refreshCalls++; throw new Error("must not replay"); },
     }, credential)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
 
     expect(refreshCalls).toBe(0);
-    expect(readOAuthRefreshIntent("anthropic", id)?.uncertain).toBe(true);
+    expect(refreshTokenRetired("anthropic", "rt-consumed")).toBe(true);
   });
 
   test("Anthropic outstanding intent adopts a newer Claude credential without replay", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-consumed", expires: 1, source: "local-cli" });
     const id = getAccountSet("anthropic")!.activeAccountId;
     const credential = getAccountCredential("anthropic", id)!;
-    writeOAuthRefreshIntent("anthropic", id, credentialGeneration(credential));
+    writeOlderRefreshIntent("anthropic", id, credentialGeneration(credential));
     seedClaudeCredentials("disk", "rt-new", Date.now() + 3600_000);
     let refreshCalls = 0;
 
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, {
+    await expect(refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: async () => { refreshCalls++; throw new Error("must not replay"); },
     }, credential)).resolves.toBe("disk");
@@ -1459,7 +854,7 @@ describe("oauth refresh hardening", () => {
     expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
   });
 
-  test("Anthropic successful refresh clears its intent and the new generation can refresh", async () => {
+  test("Anthropic successful refresh clears its record and the new token can refresh", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, accountId: "acct" });
     const id = getAccountSet("anthropic")!.activeAccountId;
     const calls: string[] = [];
@@ -1473,13 +868,13 @@ describe("oauth refresh hardening", () => {
       },
     };
 
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, def, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh-1");
-    expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
-    await expect(refreshAnthropicAccountWithLock("anthropic", id, def, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh-2");
+    await expect(refreshAccessToken("anthropic", id, def, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh-1");
+    expect(refreshRecordState("anthropic", "rt-old")).toBe("absent");
+    await expect(refreshAccessToken("anthropic", id, def, getAccountCredential("anthropic", id)!)).resolves.toBe("fresh-2");
 
     expect(calls).toEqual(["rt-old", "rt-new-1"]);
     expect(getAccountCredential("anthropic", id)?.refresh).toBe("rt-new-2");
-    expect(readOAuthRefreshIntent("anthropic", id)).toBeUndefined();
+    expect(refreshRecordState("anthropic", "rt-new-1")).toBe("absent");
   });
 
   test("Anthropic late terminal failure does not mark a superseding generation", async () => {
@@ -1489,7 +884,7 @@ describe("oauth refresh hardening", () => {
     let reject!: () => void;
     let started!: () => void;
     const began = new Promise<void>(resolve => { started = resolve; });
-    const pending = refreshAnthropicAccountWithLock("anthropic", id, {
+    const pending = refreshAccessToken("anthropic", id, {
       ...OAUTH_PROVIDERS.anthropic!,
       refresh: () => new Promise((_, rejectPromise) => { reject = () => rejectPromise(new AnthropicTokenError("late", 400, "invalid_grant")); started(); }),
     }, credential);
@@ -1510,47 +905,6 @@ describe("oauth refresh hardening", () => {
     expect(getCredential("anthropic")?.refresh).toBe("rt-new");
   });
 
-  /**
-   * The disk credential is committed before the observed intent is cleaned up. Cleanup is a
-   * secondary durability concern, so an unlink failure must not throw over the committed
-   * credential and turn a successful adoption into a caller-visible refresh error.
-   */
-  test("a cleanup failure after adopting a disk credential does not mask the committed token", async () => {
-    await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, source: "local-cli" });
-    const id = getAccountSet("anthropic")!.activeAccountId;
-    const stored = getAccountCredential("anthropic", id)!;
-    const pending = writeOAuthRefreshIntent("anthropic", id, credentialGeneration(stored));
-    expect(markOAuthRefreshIntentCleanupPending(
-      "anthropic",
-      id,
-      pending,
-      "definitive-rejection",
-    )).toMatchObject({ cleanupPending: "definitive-rejection" });
-
-    seedClaudeCredentials("disk", "rt-new", Date.now() + 3600_000);
-    const mock = mockRefreshFetch([new Response("unexpected", { status: 500 })]);
-
-    // The intent carries an attemptId, so cleanup runs through the exact-match clear.
-    // Fail it the way a locked or read-only file would.
-    let cleanupAttempts = 0;
-    const cleanupSpy = spyOn(storeModule, "clearOAuthRefreshIntentIfMatch").mockImplementation(() => {
-      cleanupAttempts += 1;
-      throw new OAuthRefreshIntentIOError("clear-cleanup-pending", new Error("forced cleanup failure (EROFS)"));
-    });
-    try {
-      await expect(getValidAccessToken("anthropic")).resolves.toBe("disk");
-    } finally {
-      cleanupSpy.mockRestore();
-    }
-
-    // The adoption committed and no network refresh was attempted; only the guard survives.
-    expect(cleanupAttempts).toBeGreaterThan(0);
-    expect(mock.count()).toBe(0);
-    expect(getCredential("anthropic")?.refresh).toBe("rt-new");
-    expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-    expect(readOAuthRefreshIntent("anthropic", id)?.cleanupPending).toBe("definitive-rejection");
-  });
-
   test("marked Anthropic local-cli account lazily recovers only from a newer disk generation", async () => {
     await saveCredential("anthropic", { access: "old", refresh: "rt-old", expires: 1, source: "local-cli" });
     const id = getAccountSet("anthropic")!.activeAccountId;
@@ -1560,37 +914,6 @@ describe("oauth refresh hardening", () => {
     seedClaudeCredentials("recovered", "rt-new", Date.now() + 3600_000);
     await expect(getValidAccessToken("anthropic")).resolves.toBe("recovered");
     expect(getAccountSet("anthropic")!.accounts[0]!.needsReauth).toBeUndefined();
-  });
-
-  test("Nous refresh-intent pre-dispatch write failure is non-terminal: account stays valid, fetch never runs", async () => {
-    // Seed an expired Nous credential so the coordinator actually refreshes.
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-acct" });
-    const id = getAccountSet("nous")!.activeAccountId;
-    const credential = getAccountCredential("nous", id)!;
-
-    let fetchCalled = 0;
-    globalThis.fetch = (async () => {
-      fetchCalled += 1;
-      return new Response("{}", { status: 200 });
-    }) as typeof fetch;
-
-    // Force the durable intent write (atomicWriteFile) to fail, deterministically
-    // on every platform. The write happens BEFORE dispatch, so the coordinator
-    // must surface a non-terminal operational error (not OAuthLoginRequiredError),
-    // never call fetch, and NOT mark the account needsReauth — local persistence
-    // breakage is not credential death.
-    const writeSpy = spyOn(configModule, "atomicWriteFile").mockImplementation(() => {
-      throw new Error("forced durable write failure (disk full)");
-    });
-    try {
-      await expect(getValidAccessTokenForAccount("nous", id))
-        .rejects.toBeInstanceOf(RefreshIntentIOError);
-      expect(fetchCalled).toBe(0);
-      expect(getCredential("nous")?.refresh).toBe("rt-old");
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBeUndefined();
-    } finally {
-      writeSpy.mockRestore();
-    }
   });
 
   function nousAccessJwt(sub: string, scope: string = "inference:invoke"): string {
@@ -1603,7 +926,7 @@ describe("oauth refresh hardening", () => {
     return `${header}.${payload}.sig`;
   }
 
-  test("Nous coordinator happy path: rotated RT-B is persisted and the old RT-A intent is cleared", async () => {
+  test("Nous coordinator happy path: rotated RT-B is stored and RT-A is retired", async () => {
     await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-happy" });
     const id = getAccountSet("nous")!.activeAccountId;
     const credential = getAccountCredential("nous", id)!;
@@ -1618,43 +941,9 @@ describe("oauth refresh hardening", () => {
     const resolved = await getValidAccessTokenForAccount("nous", id);
     expect(resolved).toBe(access);
     expect(getCredential("nous")?.refresh).toBe("rt-new");
-    // After the store durably persisted RT-B, the coordinator cleared the
-    // old-token intent: RT-A is no longer blocked.
-    expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(false);
+    expect(refreshTokenRetired("nous", "rt-old")).toBe(true);
+    expect(refreshRecordState("nous", "rt-old")).toBe("absent");
     expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBeUndefined();
-  });
-
-  test("Nous post-persist intent-cleanup failure is non-fatal: rotation still resolves with RT-B", async () => {
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-cleanup" });
-    const id = getAccountSet("nous")!.activeAccountId;
-    const credential = getAccountCredential("nous", id)!;
-
-    const access = nousAccessJwt("nous-cleanup");
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: access,
-      refresh_token: "rt-new",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-
-    // Force the post-persist bookkeeping cleanup to fail. The rotated credential
-    // is already committed by mergeAccountCredential at this point, so the
-    // coordinator must still resolve with the fresh access token and must NOT
-    // mark the account needsReauth.
-    const cleanupSpy = spyOn(nousModule, "clearNousRefreshIntent").mockImplementation(() => {
-      throw new Error("forced cleanup failure (EROFS)");
-    });
-    try {
-      const resolved = await getValidAccessTokenForAccount("nous", id);
-      expect(resolved).toBe(access);
-      // The committed rotation survives the cleanup failure.
-      expect(getCredential("nous")?.refresh).toBe("rt-new");
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBeUndefined();
-      // The stale old-token intent may remain; it keys RT-A, which is no longer
-      // stored, so it blocks nothing for the committed RT-B credential.
-      expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(true);
-    } finally {
-      cleanupSpy.mockRestore();
-    }
   });
 
   test("Nous terminal insufficient_scope preserves rotated RT-B, marks needsReauth, and blocks the unusable access", async () => {
@@ -1680,142 +969,10 @@ describe("oauth refresh hardening", () => {
     // empty and the expiry is in the past, so it can never be routed.
     expect(stored?.access).toBe("");
     expect(stored!.expires).toBe(0);
-    // RT-A's intent was cleared only after RT-B was durably persisted.
-    expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(false);
+    expect(refreshTokenRetired("nous", "rt-old")).toBe(true);
+    expect(refreshRecordState("nous", "rt-old")).toBe("absent");
     // The account requires reauthentication.
     expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBe(true);
   });
 
-  test("Nous RT-B persistence failure keeps RT-A intent blocking and still marks needsReauth", async () => {
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-persist-fail" });
-    const id = getAccountSet("nous")!.activeAccountId;
-    const credential = getAccountCredential("nous", id)!;
-
-    const unusableAccess = nousAccessJwt("nous-persist-fail", "billing:manage");
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: unusableAccess,
-      refresh_token: "rt-new",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-
-    // Force the RT-B persistence (mergeAccountCredential) to fail.
-    const mergeSpy = spyOn(storeModule, "mergeAccountCredential").mockImplementation(() => {
-      throw new Error("forced RT-B persistence failure (disk full)");
-    });
-    try {
-      await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-      // RT-A was consumed; its intent must remain blocking (never cleared).
-      expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(true);
-      // The stored credential is untouched (still RT-A, still the old access).
-      expect(getCredential("nous")?.refresh).toBe("rt-old");
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBe(true);
-    } finally {
-      mergeSpy.mockRestore();
-    }
-  });
-
-  test("Nous RT-B preservation never overwrites a newer concurrent generation", async () => {
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-superseded" });
-    const id = getAccountSet("nous")!.activeAccountId;
-    const credential = getAccountCredential("nous", id)!;
-
-    const unusableAccess = nousAccessJwt("nous-superseded", "billing:manage");
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: unusableAccess,
-      refresh_token: "rt-new",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-
-    // A concurrent refresh already committed a newer generation (RT-C) before
-    // this attempt's RT-B persistence runs; the merge must report superseded
-    // and never overwrite it.
-    const newerCredential = {
-      access: "newer-access",
-      refresh: "rt-concurrent",
-      expires: Date.now() + 3600_000,
-      accountId: "nous-superseded",
-    };
-    // The concurrent refresh commits RT-C through the real store write before
-    // this attempt's RT-B persistence is detected as superseded.
-    const realMerge = storeModule.mergeAccountCredential;
-    const mergeSpy = spyOn(storeModule, "mergeAccountCredential").mockImplementation(async (provider, accountId, cred, opts) => {
-      await realMerge(provider, accountId, newerCredential as never, { expectedGeneration: opts?.expectedGeneration });
-      return { superseded: true, stored: newerCredential as never };
-    });
-    try {
-      await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-      // The concurrent credential is untouched.
-      expect(getCredential("nous")?.refresh).toBe("rt-concurrent");
-      // RT-A's intent is not cleared (RT-A was consumed; a later refresh of the
-      // newer generation manages its own intent).
-      expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(true);
-      // The newer generation is NOT marked needsReauth (generation-safe no-op).
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBeUndefined();
-    } finally {
-      mergeSpy.mockRestore();
-    }
-  });
-
-  test("Nous RT-B preservation does not mark a credential committed by a concurrent writer", async () => {
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-toctou" });
-    const id = getAccountSet("nous")!.activeAccountId;
-
-    const unusableAccess = nousAccessJwt("nous-toctou", "billing:manage");
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: unusableAccess,
-      refresh_token: "rt-new",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-
-    // The recovery write (RT-B) succeeds, then a concurrent login commits a
-    // fresh, fully usable credential before the coordinator marks needsReauth.
-    // The persisted-branch generation must be the one THIS write produced, so
-    // the newer credential is never marked needsReauth.
-    const realMerge = storeModule.mergeAccountCredential;
-    const mergeSpy = spyOn(storeModule, "mergeAccountCredential").mockImplementation(async (provider, accountId, cred, opts) => {
-      const outcome = await realMerge(provider, accountId, cred, opts);
-      await saveCredential("nous", {
-        access: nousAccessJwt("nous-toctou"),
-        refresh: "rt-fresh-login",
-        expires: Date.now() + 3600_000,
-        accountId: "nous-toctou",
-      });
-      return outcome;
-    });
-    try {
-      await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-      // The concurrently committed, usable credential must remain usable.
-      expect(getCredential("nous")?.refresh).toBe("rt-fresh-login");
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBeUndefined();
-    } finally {
-      mergeSpy.mockRestore();
-    }
-  });
-
-  test("Nous RT-B cleanup failure after successful persistence keeps RT-B and marks needsReauth", async () => {
-    await saveCredential("nous", { access: "old", refresh: "rt-old", expires: 1, accountId: "nous-cleanup-fail" });
-    const id = getAccountSet("nous")!.activeAccountId;
-    const credential = getAccountCredential("nous", id)!;
-
-    const unusableAccess = nousAccessJwt("nous-cleanup-fail", "billing:manage");
-    globalThis.fetch = (async () => new Response(JSON.stringify({
-      access_token: unusableAccess,
-      refresh_token: "rt-new",
-      expires_in: 3600,
-    }), { status: 200 })) as typeof fetch;
-
-    const cleanupSpy = spyOn(nousModule, "clearNousRefreshIntent").mockImplementation(() => {
-      throw new Error("forced cleanup failure (EROFS)");
-    });
-    try {
-      await expect(getValidAccessTokenForAccount("nous", id)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-      // RT-B survived the cleanup failure.
-      expect(getCredential("nous")?.refresh).toBe("rt-new");
-      expect(getAccountSet("nous")!.accounts[0]!.needsReauth).toBe(true);
-      // The stale RT-A intent may remain harmlessly (RT-A is no longer stored).
-      expect(nousRefreshIntentBlocksReplay("rt-old")).toBe(true);
-    } finally {
-      cleanupSpy.mockRestore();
-    }
-  });
 });

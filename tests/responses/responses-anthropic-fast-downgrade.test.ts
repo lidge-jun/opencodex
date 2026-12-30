@@ -249,8 +249,6 @@ describe("Anthropic fast refusal in Responses dispatch", () => {
   });
 
   test("the standard resend is admitted through the request budget; a refused reservation keeps the original refusal", async () => {
-    // The root's initial send consumes its one request slot; a refused repair reservation
-    // preserves the provider's refusal without admitting another physical send.
     const sends = fakeUpstream(() => refusal(CREDITS));
     const logCtx: RequestLogContext = { model: "", provider: "" };
     const rootId = "anthropic-fast-refused-repair-root";

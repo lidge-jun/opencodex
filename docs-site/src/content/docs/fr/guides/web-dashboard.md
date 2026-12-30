@@ -52,17 +52,17 @@ Une action **Oublier cet appareil** réussie, dans la barre latérale ou les act
 
 ## Barre de résumé des quotas
 
-Une ligne de résumé en haut de chaque page, sauf la page Sécurité au démarrage, indique
-l'utilisation actuelle des quotas de chaque fournisseur, par exemple
-`OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Elle lit les mêmes rapports de quotas que l'espace
+En haut de chaque page, sauf la page Sécurité au démarrage, une ligne indique le quota restant de
+chaque fournisseur, par exemple `OpenAI 31 % restants` et `Claude 54 % restants`.
+Elle lit les mêmes rapports de quotas que l'espace
 fournisseur (`GET /api/provider-quotas`, toutes les 60 secondes tant que l'onglet est visible) et ne
 force jamais d'actualisation en amont.
 
 - Chaque étiquette affiche la fenêtre signalée prioritaire : d'abord hebdomadaire, puis mensuelle,
   puis 5 heures, puis une fenêtre nommée par le fournisseur ou des crédits prépayés.
-- Les crédits prépayés utilisés à 90 % ou plus deviennent prioritaires si la fenêtre habituelle
-  préférée n'est pas critique. Si elle est aussi critique, elle reste affichée en priorité.
-- Une étiquette passe en ambre à 70 % d'utilisation et en rouge à 90 %.
+- Lorsqu'il reste 10 % ou moins des crédits prépayés, l'étiquette affiche leur solde, sauf si
+  la période habituelle est aussi au niveau critique. Dans ce cas, cette période reste prioritaire.
+- L'étiquette passe à l'ambre lorsqu'il reste 30 % du quota et au rouge lorsqu'il en reste 10 %.
 - Survolez une étiquette ou donnez-lui le focus au clavier pour voir toutes les fenêtres signalées
   avec l'heure de lecture et, si elle est indiquée, l'heure de réinitialisation. Sur un écran tactile, le premier
   appui affiche ces détails.
@@ -245,6 +245,12 @@ rapport à l'entrée cible du catalogue.
 
 La page **Authentification Codex** gère la route ChatGPT/Codex native.
 
+Les barres de chaque compte indiquent le quota restant sur 5 heures et sur la semaine.
+Après réinitialisation, la barre est pleine et indique `100 % restants`. Elle se raccourcit
+à mesure que le quota diminue et se vide à `0 % restants`. L'heure de réinitialisation est
+indiquée séparément. Les onglets **Vue d’ensemble** et **Utilisation** du fournisseur et la
+barre de résumé des quotas affichent aussi le pourcentage restant.
+
 Le mode Pool sélectionne parmi le compte Codex principal et les comptes ajoutés ; Direct utilise uniquement
 la connexion du compte appelant/principal. Les requêtes en cours conservent les identifiants qu'elles ont
 capturés. Une réauthentification 401/403 ou un temps de recharge 429 peut effacer l'affinité et faire passer
@@ -262,9 +268,9 @@ la route à un autre compte Pool admissible. Ce mécanisme est distinct d'`opena
 - **Cibler un compte Codex précis depuis le sélecteur de modèles** est une option explicite. Lorsqu'elle est activée, les lignes GPT ordinaires prises en charge sont remplacées par une entrée par sélecteur public de compte. En choisir une verrouille cette conversation sur le compte associé : elle ne change pas de compte, ne se rabat pas et ne modifie pas le compte Pool actif. La connexion intégrée de Codex App possède son propre sélecteur ; les tables générées utilisent normalement `main`, avec un suffixe sans collision comme `main-2` si nécessaire. Les comptes ajoutés reçoivent des libellés stables qui préservent la confidentialité, et les libellés personnalisés existants sont conservés. Les conversations existantes et les sélections de modèles enregistrées continuent d'être routées. Désactiver le réglage masque les entrées générées sans supprimer les comptes, les sélecteurs ni les routes exactes. Les identifiants GPT non qualifiés continuent d'employer le comportement Pool ou Direct configuré.
 - Les changements d'ajout, de suppression et de réglage des sélecteurs de compte sont enregistrés avant l'actualisation du catalogue de modèles. Si cette actualisation limitée dans le temps n'aboutit pas, le tableau de bord affiche un avis orange indiquant la réussite et la procédure de récupération ; exécutez `ocx sync` pour réessayer. Le changement de compte ou de réglage reste enregistré.
 
-La vue d'ensemble des **Fournisseurs** résume séparément l'utilisation du mode Pool sous forme d'une estimation
-pondérée de la capacité destinée uniquement à l'affichage, avec le quota brut du compte effectif et la
-prochaine récupération de capacité. Consultez
+En mode Pool, la vue d'ensemble des **Fournisseurs** affiche une estimation pondérée de la capacité
+restante du pool, le quota restant du compte actif et la prochaine récupération de capacité.
+Cette estimation est purement indicative. Consultez
 [Capacité du pool dans la vue d'ensemble des fournisseurs](/fr/guides/providers/#aperçu-de-la-capacité-du-pool-des-fournisseurs)
 pour les champs affichés, la signification d'une couverture incomplète et la limite de cette information au routage.
 

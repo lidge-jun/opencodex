@@ -1,21 +1,26 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { promptForAdminToken } from "../src/admin-token-dialog";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, installApiSessionFromHtml, logoutApiSession, resetApiAuthFetchForTests, setRebootstrapTimeoutForTests } from "../src/api";
 
 const PROOF_KEY = "opencodex.dashboard-device-proof";
 const PROOF = `ocx_proof_${"A".repeat(43)}`;
-const names = ["window", "document", "navigator", "localStorage", "sessionStorage", "HTMLElement"] as const;
-let previous: unknown[];
+let dom: DomHarness;
 let browser: Window;
 beforeEach(() => {
-  previous = names.map(name => Reflect.get(globalThis, name));
-  browser = new Window({ url: "https://dashboard.example.test/" });
-  for (const name of names) Object.defineProperty(globalThis, name, { configurable: true, value: Reflect.get(browser, name) });
-  const meta = document.createElement("meta"); meta.name = "opencodex-management-auth-required"; meta.content = "1"; document.head.append(meta);
+  dom = installDom({ url: "https://dashboard.example.test/", windowGlobals: ["sessionStorage", "HTMLElement"], reactActEnvironment: false });
+  browser = dom.window;
+  const meta = document.createElement("meta");
+  meta.name = "opencodex-management-auth-required";
+  meta.content = "1";
+  document.head.append(meta);
   resetApiAuthFetchForTests();
 });
-afterEach(() => { resetApiAuthFetchForTests(); browser.close(); names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: previous[i] })); });
+afterEach(() => {
+  resetApiAuthFetchForTests();
+  dom.restore();
+});
 
 test("remember is opt-in and submits the device choice without storing the admin token", async () => {
   let requested: unknown;

@@ -48,7 +48,7 @@ function reportOwnerCurrent(report: ProviderQuotaReport, provider: OcxProviderCo
 export const observedQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 export const routingEvidence = new WeakMap<ProviderQuotaReport, ProviderQuotaRoutingEvidence>();
 /** Inference-only quota carried by a key report, even when no provider-wide routing binding exists. */
-export const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
+const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>();
 /**
  * Credential identity captured by a probe that opted into binding; never serialized with the
  * report. Only producers whose report must not outlive its credential register here (#8290),
@@ -57,11 +57,8 @@ export const inferenceQuotaFor = new WeakMap<ProviderQuotaReport, ProviderQuota>
 export const keyReportCredentialIds = new WeakMap<ProviderQuotaReport, string>();
 const keyReportDestinations = new WeakMap<ProviderQuotaReport, { adapter: string; baseUrl: string }>();
 /**
- * Whether a probe-bound report still describes the provider as it is configured NOW.
- *
- * A report is published only for the credential and destination that produced it. The
- * comparison is a full digest: the 8-character apiKeyPoolEntryId is a cache discriminator,
- * not an identity, and two distinct keys can share it.
+ * Whether a probe-bound report still describes the provider as it is configured NOW. A report is
+ * published only for the credential and destination that produced it.
  */
 export function keyReportCredentialCurrent(value: ProviderQuotaReport, provider: OcxProviderConfig | undefined, passive = false): boolean {
   const captured = keyReportCredentialIds.get(value);
@@ -98,15 +95,11 @@ export function setProviderQuotaBeforePublishForTests(
 }
 export const TERMINAL_QUOTA_FAILURE = Symbol("terminal-quota-failure");
 /**
- * The probe succeeded and the upstream authoritatively reported NO model-quota windows.
- *
- * Distinct from `null`, which means "this probe told us nothing" and deliberately preserves
- * the last-good row for up to 30 minutes. Collapsing the two would let a stale report outlive
- * the authoritative answer that replaced it: a GLM plan whose payload carries only MCP
- * `TIME_LIMIT` rows has no model windows, and the dashboard and quota-aware routing must stop
- * showing the previous token windows rather than keep them for another half hour.
- *
- * Suppression is shared with `TERMINAL_QUOTA_FAILURE`; only the reason differs.
+ * The probe succeeded and the upstream authoritatively reported NO model-quota windows. Collapsing
+ * the two would let a stale report outlive the authoritative answer that replaced it: a GLM plan
+ * whose payload carries only MCP `TIME_LIMIT` rows has no model windows, and the dashboard and
+ * quota-aware routing must stop showing the previous token windows rather than keep them for another
+ * half hour.
  */
 export const AUTHORITATIVE_EMPTY_QUOTA = Symbol("authoritative-empty-quota");
 export type ProviderQuotaProbeResult =
@@ -124,17 +117,7 @@ export interface ProviderQuotaReport {
   /** Added by the management response projection, never stored on a cached report. */
   routingQuota?: ProviderRoutingQuota;
   reverseEngineered?: boolean;
-  /**
-   * The row was OBSERVED in-band on a streaming turn rather than probed.
-   *
-   * Age means something different for these. A probed provider re-reads on its own TTL,
-   * so a row older than the last-good bound means the probe is failing and showing it
-   * would misrepresent a live number. A passive provider publishes no endpoint at all
-   * (`hasPassiveAccountQuota`), so its last observation is not a stale reading of
-   * something fresher — it is the only measurement that exists, and dropping it leaves
-   * the operator with nothing. Consumers that enforce a freshness bound must exempt
-   * these and state the observation age instead.
-   */
+  /** The row was OBSERVED in-band on a streaming turn rather than probed. */
   observed?: boolean;
   aggregation?: CodexCapacityAggregation;
 }
@@ -213,11 +196,7 @@ export function captureObservationAuthority(config: OcxConfig, reports: readonly
   };
 }
 
-/**
- * Provider-scoped invalidation: drop one provider's report and routing row. The global epoch
- * is untouched, so another provider's cached row and in-flight commit authority survive; an
- * aggregate already in flight drops only this provider's row when it publishes.
- */
+/** Provider-scoped invalidation: drop one provider's report and routing row. */
 export function clearProviderQuotaCacheFor(provider: string): void {
   providerReportEpochs.set(provider, (providerReportEpochs.get(provider) ?? 0) + 1);
   if (!cache) return;
@@ -253,15 +232,7 @@ export function hasCodexPoolProvider(config: OcxConfig): boolean {
   ));
 }
 
-/**
- * Signature of one pool account's presentation state. Every proxied Codex response restamps the
- * observation, so a raw `updatedAt` in the key stopped the report cache from ever committing
- * while traffic flowed (#7956). The key carries the fresh/stale verdict aggregation derives
- * from it instead; value changes and freshness transitions still miss the cache. A displayed
- * window `updatedAt` can therefore lag a restamp by up to the report cache TTL. The exception is
- * an exhausted short window without a reset: its `shortObservedAt` alone decides whether it
- * still blocks, over a window as short as that TTL, so that clock stays in the key.
- */
+/** Signature of one pool account's presentation state. */
 function quotaSignatureValue(quota: CodexCapacityQuota | null, now: number): unknown {
   if (!quota) return null;
   const resetless = !(typeof quota.fiveHourResetAt === "number" && quota.fiveHourResetAt > 0);
@@ -291,8 +262,8 @@ export function providerQuotaFromCodexQuota(
   const projected: CodexCapacityQuota = {
     ...(quota.shortPercent !== undefined ? { fiveHourPercent: quota.shortPercent } : {}),
     ...(quota.shortResetAt !== undefined ? { fiveHourResetAt: quota.shortResetAt } : {}),
-    // Freshness for the reset-less terminal rule. Without it the dashboard evaluates that rule
-    // with no evidence and returns null while routing refuses the same account (#5045).
+    // Freshness for the reset-less terminal rule. Without it the dashboard evaluates that rule with no
+    // evidence and returns null while routing refuses the same account.
     ...(quota.shortObservedAt !== undefined ? { shortObservedAt: quota.shortObservedAt } : {}),
     ...(quota.weeklyPercent !== undefined ? { weeklyPercent: quota.weeklyPercent } : {}),
     ...(quota.weeklyResetAt !== undefined ? { weeklyResetAt: quota.weeklyResetAt } : {}),
@@ -406,14 +377,10 @@ export function report(
 }
 
 /**
- * Publish a credential-bound report, and routing evidence only when the producer
- * hands over its inference-only projection.
- *
- * The projection is deliberately not defaulted to the display quota. A producer must
- * decide that its rows really do constrain inference on the probed credential; omitting
- * the argument leaves the report display-only, so a new producer cannot inherit
- * provider-veto authority merely by calling this helper. Ownership alone is not the
- * scope decision: providerQuotaRoutingBinding resolving is necessary, never sufficient.
+ * Publish a credential-bound report, and routing evidence only when the producer hands over its
+ * inference-only projection. A producer must decide that its rows really do constrain inference on
+ * the probed credential; omitting the argument leaves the report display-only, so a new producer
+ * cannot inherit provider-veto authority merely by calling this helper.
  */
 export function keyReport(
   provider: string,
@@ -457,13 +424,8 @@ export function tagNativeMainReport(
 }
 
 /**
- * Test-only seam: publish exactly as a credential-bound producer does, and hand back the
- * routing evidence the publication actually attached.
- *
- * Live producers all pass a projection today, so no probe fixture can prove the OTHER half
- * of the contract: that omitting it stays display-only. Routing an omitted argument through
- * the real helper keeps that provable, and a re-introduced `= quota` default would be
- * observed here (a defaulted parameter also fires for an explicitly undefined argument).
+ * Test-only seam: publish exactly as a credential-bound producer does, and hand back the routing
+ * evidence the publication actually attached.
  */
 export function publishKeyReportForTests(
   provider: string,
@@ -501,9 +463,8 @@ export function publishCollectedDecisionQuota(reports: ProviderQuotaReport[], co
 }
 
 /**
- * The reports this process already holds for the configured providers, for a passive read (#6959):
- * no probe, token refresh, account snapshot or publication into routing evidence. The Home's own
- * dashboard and traffic keep the cache current.
+ * The reports this process already holds for the configured providers, for a passive read: no probe,
+ * token refresh, account snapshot or publication into routing evidence.
  */
 export function heldProviderQuotaReports(config: OcxConfig): ProviderQuotaResponse {
   const held = getProviderQuotaReportCache()?.response;

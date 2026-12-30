@@ -1,27 +1,3 @@
-/**
- * When another stored pool account can serve again, for a main-account hard-lock refusal (#7046).
- *
- * A pool request that fell through to the main login and met the main-account quota guard used
- * to be told to come back at main's own reset, which can be days away while a sibling pool
- * account recovers within hours. This module answers one question: the earliest KNOWN instant at
- * which a stored pool account's every temporary hold ends. It changes no routing state, selects
- * nothing, and never lifts the main guard. The client retries at that time, and ordinary selection
- * decides again from fresh state; a reset timestamp is a hint, not proof of fresh quota.
- *
- * Conservative by construction (the policy Jun is asked to confirm in #7046):
- * - An account is a candidate only when it is a selectable stored pool account that is not
- *   paused, plan-excluded, quarantined for sign-in, otherwise unusable, or denied for the model.
- *   Those are operator or credential states no clock lifts.
- * - Its recovery time is the LATEST of every routing hold with a known end: quota-health cooldown,
- *   quota avoidance, transient soft avoidance, pool-refresh backoff, and the credits-off
- *   usage-limit reset. An account under a hold whose end is unknown, or under the sliding
- *   failure-window guard (whose end moves with every failure), is skipped rather than guessed.
- * - For an account-gated model, only accounts the resolved entitlement roster admits count, and
- *   with no resolved roster nothing does.
- * - An account with no recorded hold is skipped: nothing says when it became unavailable, so
- *   nothing says when it will be available again.
- * - Main itself is never a candidate; its own reset stays on the refusal.
- */
 import { isCodexAccountPaused } from "../account-pause";
 import { codexUsageLimitResetAt } from "../account-credit-use";
 import { isSelectableCodexPoolAccount } from "../account-id";

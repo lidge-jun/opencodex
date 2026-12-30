@@ -56,7 +56,6 @@ describe("leading-system chat templates (Qwen3.8-27B, Flash-Next, OrcaSAQ-2-Cybe
     // Internal Eliza serves the same pinned template under dashed checkpoint ids.
     "qwen3-8-27b-fp8",
     "qwen3-8-27b-lora",
-    // Gateways prefix the served id with their own namespace (LiteLLM, #6674).
     "openai/Qwen3.8-27B",
     "hosted_vllm/Qwen/Qwen3.8-27B",
     // Orca GGUF ids can carry namespaces and an optional quant tag.

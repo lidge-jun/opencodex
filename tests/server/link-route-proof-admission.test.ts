@@ -42,7 +42,6 @@ afterEach(async () => {
 test("takeRouteProof hands back the proof id and leaves the request without the header", () => {
   const req = new Request("http://127.0.0.1/v1/catalog", { headers: { [LINK_ROUTE_PROOF_HEADER]: PROOF, "x-opencodex-api-key": LINKED_KEY } });
   expect(takeRouteProof(req)).toBe(PROOF);
-  // Whatever handles the request next cannot see it.
   expect(req.headers.has(LINK_ROUTE_PROOF_HEADER)).toBe(false);
   expect(req.headers.get("x-opencodex-api-key")).toBe(LINKED_KEY);
   expect(takeRouteProof(req)).toBeUndefined();
@@ -93,10 +92,8 @@ test("a key-admitted catalog request carrying a proof id is still served normall
   expect(response.status).toBe(200);
   expect(Array.isArray((await response.json() as { models?: unknown }).models)).toBe(true);
   expect(reported).toEqual([[LINKED_ID, PROOF]]);
-  // Without the key, the header admits nothing.
   expect((await fetch("http://127.0.0.1:" + linkPort + "/v1/catalog", { headers: { [LINK_ROUTE_PROOF_HEADER]: PROOF } })).status).toBe(401);
   expect(reported).toEqual([[LINKED_ID, PROOF]]);
-  // A key-admitted catalog request without the header is reported without a proof id.
   await fetch("http://127.0.0.1:" + linkPort + "/v1/catalog", { headers: { "x-opencodex-api-key": LINKED_KEY } });
   expect(reported).toEqual([[LINKED_ID, PROOF], [LINKED_ID, undefined]]);
 });

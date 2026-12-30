@@ -1,7 +1,7 @@
 import type { TFn } from "../i18n/shared";
 
 /** The reasoning fields every request row and attempt carries. Raw values are never rewritten. */
-export interface ReasoningLogFields {
+interface ReasoningLogFields {
   client?: unknown;
   requestedEffort?: string;
   effectiveEffort?: string;
@@ -9,17 +9,7 @@ export interface ReasoningLogFields {
   reasoningWireValue?: string | number | boolean;
 }
 
-/**
- * How a logged `disabled` effort reads (#9733).
- *
- * Codex Persistent is `persistent` in the catalog and `disabled` on the Responses wire, both at the
- * top level and inside `configuration_update` items. Only Codex sends `configuration_update`, so
- * `disabled` there is Persistent. A top-level outbound `reasoning.effort` alone is ambiguous:
- * an operator's effort map can send `disabled` for an ordinary level. Treat the client's original
- * request separately, even when there is no outbound field to log. `thinking.type=disabled`
- * and chat-style fields really turn reasoning off and are left alone.
- */
-export type PersistentEffortReading = "codex" | "possible";
+type PersistentEffortReading = "codex" | "possible";
 
 const CHAIN_SEPARATOR = " → ";
 
@@ -32,11 +22,6 @@ export function persistentEffortReading(log: ReasoningLogFields): PersistentEffo
   return log.reasoningWireField === "reasoning.effort" ? "possible" : undefined;
 }
 
-/**
- * The effort chain as shown, for example `max → high`. With a `codex` reading, `persistentLabel`
- * replaces whole steps that spell Persistent, so `xhigh → disabled` reads `xhigh → Persistent` and
- * `persistent → disabled` reads `Persistent`.
- */
 export function effortLabel(log: ReasoningLogFields, persistentLabel?: string): string {
   const requested = log.requestedEffort?.replace(/\s*->\s*/g, CHAIN_SEPARATOR);
   const effective = log.effectiveEffort;
@@ -52,7 +37,7 @@ export function effortLabel(log: ReasoningLogFields, persistentLabel?: string): 
 }
 
 /** The protocol detail, for example `configuration_update=disabled`. Always the raw logged value. */
-export function reasoningWireLabel(log: ReasoningLogFields): string | undefined {
+function reasoningWireLabel(log: ReasoningLogFields): string | undefined {
   if (!log.reasoningWireField || log.reasoningWireValue === undefined) return undefined;
   return `${log.reasoningWireField}=${log.reasoningWireValue}`;
 }

@@ -138,7 +138,6 @@ describe("codex routing healer", () => {
     expect(call.port).toBe(OWN_PORT);
     expect(call.options.lockTimeoutMs).toBe(ROUTING_HEAL_LOCK_TIMEOUT_MS);
     expect(typeof call.options.beforeClientWrite).toBe("function");
-    // No catalog path: the existing model_catalog_json stays and nothing is gathered.
     expect("catalogPath" in call.options).toBe(false);
     expect("routingTarget" in call.options).toBe(false);
     expect(h.warnings).toHaveLength(1);

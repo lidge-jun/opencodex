@@ -7,7 +7,7 @@ import { isValidProviderName } from "../config/provider-name";
 import { isValidModelDiscoveryModelId, MODEL_DISCOVERY_MAX_MODELS, MODEL_DISCOVERY_MAX_RESPONSE_BYTES } from "./model-discovery-limits";
 
 export type AntigravitySuffixMap = Record<"low" | "medium" | "high", string> & Partial<Record<"xhigh", string>>;
-export interface AntigravityWireSnapshot {
+interface AntigravityWireSnapshot {
   version: 1;
   provider: string;
   families: Record<string, AntigravitySuffixMap>;

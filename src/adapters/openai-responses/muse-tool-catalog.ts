@@ -42,12 +42,7 @@ function flattenBuiltinNamespace(tools: Record<string, unknown>[]): Record<strin
   });
 }
 
-/**
- * Meta rejects Codex's additional_tools input items. Capture the current catalog
- * before history rewrites can shift the replay boundary or consume duplicate names.
- * Historical messages and search results remain replay context, never declarations.
- * The caller gates this projection on the actual Meta destination.
- */
+/** Meta rejects Codex's additional_tools input items. */
 export function normalizeMuseToolCatalog(body: unknown, replayPrefixLength = 0, supportsCustomTools?: boolean): unknown {
   if (!isPlainObject(body)) return body;
   // Namespace lowering drops malformed groups; reject them before any partial promotion.

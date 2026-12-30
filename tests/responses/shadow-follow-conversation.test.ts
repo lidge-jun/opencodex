@@ -1,11 +1,3 @@
-/**
- * Shadow calls that follow their conversation's provider (#9096).
- *
- * An intercepted helper call goes to the helper model mapped to the provider the
- * last ordinary turn of the same conversation was routed to. An unknown conversation, an unmapped provider, an
- * unavailable mapped model or an unset map keep the fixed `shadowCallIntercept.model` target.
- * Every row stops at routing; nothing is sent upstream.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -102,7 +94,6 @@ function peerTarget(config: OcxConfig, caller: FixtureCaller) {
   return shadowCallTargetModel(config, peerTurn(config, caller), model => routeModel(config, model));
 }
 
-/** Route one named request of conversation `thread` and report where it would go. */
 async function route(config: OcxConfig, model: string, thread: string) {
   return withTempHome(async () => {
     const logCtx: RequestLogContext = { model: "", provider: "" };
@@ -467,7 +458,6 @@ describe("followConversation management settings (#9096)", () => {
       expect(await res.json()).toMatchObject({ code: "shadow_call_follow_invalid" });
     }
     expect(config.shadowCallIntercept?.followConversation).toBeUndefined();
-    // The native OpenAI provider id is accepted as a key even when it has no config row.
     expect((await put(config, { followConversation: { openai: "xai/grok-4.5" } })).status).toBe(200);
   });
 });

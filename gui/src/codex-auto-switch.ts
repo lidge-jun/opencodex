@@ -29,7 +29,7 @@ export function nextAutoSwitchThreshold(current: number, lastEnabled: number): n
     : DEFAULT_AUTO_SWITCH_THRESHOLD;
 }
 
-export type AutoSwitchThresholdReadDisposition = "apply" | "defer" | "ignore";
+type AutoSwitchThresholdReadDisposition = "apply" | "defer" | "ignore";
 
 export function autoSwitchThresholdReadDisposition(
   editing: boolean,
@@ -49,16 +49,11 @@ export function extractAutoSwitchThresholdPayload(value: unknown): unknown {
   return value;
 }
 
-export interface AutoSwitchTogglePlan {
+interface AutoSwitchTogglePlan {
   threshold: number;
   lastEnabled: number;
 }
 
-/**
- * Disabling is one server write. A valid dirty draft becomes the page-lifetime
- * restore value, so re-enabling can persist it without a partial two-write
- * failure state.
- */
 export function planAutoSwitchToggleWrite(
   current: number,
   draft: string,

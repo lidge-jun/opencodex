@@ -1,8 +1,3 @@
-/**
- * Auto records eligible tiers at route normalization and settles the choice only after
- * authentication. Account moves repeat that choice without influencing target selection.
- * Manual choices keep the normal path and contribute observations to the same history.
- */
 import { cachedUltraFastGrant } from "../../codex/model-entitlements";
 import { codexDispatchQuotaFull, codexUltraFastDispatchEligible } from "../../codex/ultra-fast-dispatch";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/account-id";
@@ -28,7 +23,6 @@ type JevQuotaPacingCandidate = JevQuotaPacingPlan["candidates"][number];
 
 type PacingRoute = { provider: OcxProviderConfig; modelId?: string };
 
-/** The account a Codex auth context will bill, or undefined when that is not one this proxy observes. */
 function pacingAccount(route: PacingRoute, ctx: CodexAuthContext | undefined): { provider: JevPacingProvider; id: string } | undefined {
   if (!ctx || !isCanonicalOpenAiForwardProvider(route.provider)) return undefined;
   if (ctx.kind === "pool") return { provider: "codex", id: ctx.accountId };
@@ -37,7 +31,6 @@ function pacingAccount(route: PacingRoute, ctx: CodexAuthContext | undefined): {
   return ctx.mainQuotaDispatch && isMainQuotaDispatchLive(ctx.mainQuotaDispatch) ? { provider: "codex-main", id: MAIN_CODEX_ACCOUNT_ID } : undefined;
 }
 
-/** Record the accelerated tiers this route could send and settle the caller's speed choice. */
 export function planJevQuotaPacing(
   parsed: OcxParsedRequest,
   input: {
@@ -146,7 +139,6 @@ export function recordJevPacingDispatch(
   noteJevPacingSend("codex-main", MAIN_CODEX_ACCOUNT_ID, rank, Date.now(), { lineage: writer.identityKey }, modelId);
 }
 
-/** Read the current credential and serializer proof on each physical send, including rebuilt requests. */
 export function createPacingDispatchObserver(
   config: Pick<OcxConfig, "autoSpeed">, route: PacingRoute, admission: { authCtx: CodexAuthContext }, parsed: OcxParsedRequest,
   currentRequest: () => Pick<AdapterRequest, "outboundServiceTier" | "outboundModelId" | "tierLog">,

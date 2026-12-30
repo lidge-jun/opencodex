@@ -38,10 +38,19 @@ export interface SpendLedgerServerLifecycle {
   releaseAfterFailedStart(): Promise<void>;
 }
 
-/**
- * The server's two locks, always in this order: the home lease, then the spend-ledger owner that
- * releases up to 2.100.38 take alone. A refused second lock gives the first one back.
- */
+let handedOver: { release(): void } | null = null;
+
+export function handOverServerOwnership(ownership: { release(): void }): void {
+  handedOver = ownership;
+  process.once("exit", releaseHandedOver);
+}
+
+function releaseHandedOver(): void {
+  const ownership = handedOver;
+  handedOver = null;
+  ownership?.release();
+}
+
 function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
   const home = acquireHomeLease({ configDir, role: "server", awaitServer: spendLedgerRestartHandoffPending() });
   let owner: SpendLedgerOwnerLease;
@@ -50,6 +59,7 @@ function acquireServerOwnership(configDir: string): SpendLedgerOwnerLease {
     owner = acquireSpendLedgerOwner(configDir, { lockUnsupported: home.lockUnsupported });
     try { stopTracking = beginOwnedProcesses(configDir, home); }
     catch (error) { owner.release(); throw error; }
+    releaseHandedOver();
   } catch (error) {
     try { home.release(); } catch { /* the refusal is the error that matters; exit drops the lock */ }
     throw error;

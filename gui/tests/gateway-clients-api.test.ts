@@ -70,7 +70,7 @@ test("a malformed or absent gateway row never defaults to connected, disconnecte
   await expect(loadGatewayClientOverview("")).rejects.toThrow("gateway client status unavailable");
 });
 
-test.each(["settings-not-json", "settings-not-object"])("%s is unknown unless a confirmed override is present", async code => {
+test.each(["settings-not-json", "settings-not-utf8", "settings-not-object"])("%s is unknown unless a confirmed override is present", async code => {
   const row = { id: "antigravity", state: "disconnected", notes: [{ code }] };
   answer(Response.json({ clients: [{ ...row, overrides: [] }] }));
   expect(await loadGatewayClientOverview("")).toEqual({});

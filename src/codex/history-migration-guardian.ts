@@ -1,22 +1,7 @@
 import { migrateHistoryToOpenai } from "./history-provider";
 import { resolveCodexHistoryJobTarget, runCodexHistoryJob } from "./history-job";
 
-/**
- * Daemon-side retry for the one-time Design-B history metadata restoration.
- *
- * Most upgrades run `ocx start` while the Codex app still holds `state_5.sqlite`,
- * so the inject-time restore can fail on the FIRST start while manifest-backed original
- * metadata is still pending. Instead
- * of asking the user to close the app and rerun start, this guardian keeps retrying
- * in the background until the migration lands.
- *
- * Design constraints (audit-driven):
- * - Ticks use `{ attempts: 1 }`: no sleepSync inside the daemon event loop; the tick
- *   cadence IS the retry. Worst case per tick is one sqlite busy wait.
- * - Timers are unref'd so the guardian never keeps the process alive.
- * - Started ONLY from `ocx start` (cli handleStart), never from injectCodexConfig —
- *   `/api/sync` re-runs inject and must not double-start loops.
- */
+/** Daemon-side retry for the one-time Design-B history metadata restoration. */
 
 export interface HistoryMigrationGuardianHandle {
   stop(): void;

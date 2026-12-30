@@ -1,11 +1,4 @@
-/**
- * Opaque keyset cursor for request-history pagination (RI-02, ADR-9).
- *
- * Ordering is `timestamp DESC, request_id DESC`; the cursor encodes the last
- * returned row's `(timestamp, requestId)` pair as base64url JSON. Cursors are
- * opaque to clients: any decode failure or shape mismatch yields `null` and
- * the API answers `400 invalid_cursor` instead of guessing.
- */
+/** Opaque keyset cursor for request-history pagination (RI-02, ADR-9). */
 
 export interface HistoryCursor {
   t: number;

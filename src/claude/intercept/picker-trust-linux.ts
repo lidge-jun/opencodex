@@ -52,7 +52,6 @@ export function linuxPickerNickname(sha1: string): string {
   return `${PICKER_CA_COMMON_NAME} ${sha1}`;
 }
 
-/** Check ancestors as well, since a writable parent can replace a safe directory. */
 function safeDirectory(path: string, database: boolean, uid: bigint | undefined): BigIntStats | undefined {
   const parent = dirname(path);
   if (parent !== path) safeDirectory(parent, false, uid);

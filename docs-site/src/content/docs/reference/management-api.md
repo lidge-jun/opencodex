@@ -963,6 +963,7 @@ Earlier consumption may be missing from `used`.
 These routes manage the account pool of the `claude-cli` provider. See
 [Several Claude accounts](/guides/api-key-catalog/#several-claude-accounts) for how the pool behaves.
 They answer only requests made on the machine that runs OpenCodex. Others get 403 `local_only`.
+Email addresses in the answers are masked unless `privacy.maskEmails` is `false`.
 
 | Method and path | Purpose | Notable errors |
 | --- | --- | --- |

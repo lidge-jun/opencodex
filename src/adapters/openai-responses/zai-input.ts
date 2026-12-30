@@ -20,13 +20,9 @@ function degradeParts(parts: unknown[]): unknown[] {
 }
 
 /**
- * Z.AI's Responses endpoint accepts image detail auto|low|high only. codex-rs sends
- * `detail: "original"` when the catalog row advertises `supports_image_detail_original`,
- * and Z.AI answers the whole request with HTTP 400 "Invalid API parameter". Because the
- * image stays in history, every later turn of the thread fails the same way. Message content
- * and every array-valued tool output (`function_call_output`, `custom_tool_call_output`, ...)
- * degrade "original" to "high", the codex default. Image bytes, part order and every other
- * field are unchanged; other destinations and the source body are untouched.
+ * Z.AI's Responses endpoint accepts image detail auto|low|high only. codex-rs sends `detail:
+ * "original"` when the catalog row advertises `supports_image_detail_original`, and Z.AI answers the
+ * whole request with HTTP 400 "Invalid API parameter".
  */
 export function normalizeZaiResponsesInput(body: unknown, url: string): unknown {
   // Exact-URL boundary, the same shape as the OpenGateway projection: a query-routed or

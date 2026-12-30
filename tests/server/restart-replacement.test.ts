@@ -206,7 +206,6 @@ describe("restart handoff log", () => {
     const text = readFileSync(path, "utf8");
     expect(text.length).toBeLessThan(200);
     expect(text).toContain("log emptied at the 256 KiB cap");
-    // The append descriptor carries on at the new end: no hole of NUL bytes before the next line.
     expect(text).toContain("after the cap");
     expect(text.includes(String.fromCharCode(0))).toBe(false);
   });

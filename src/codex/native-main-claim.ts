@@ -44,7 +44,6 @@ export function nativeMainClaimPath(context: NativeProfileContext): string {
 
 const errorCodes = new WeakMap<object, string | undefined>();
 
-/** Read once per error, so the repair, the mapping and the log line all decide on the same code. */
 function errorCode(error: unknown): string | undefined {
   if (!error || typeof error !== "object") return undefined;
   if (!errorCodes.has(error)) {
@@ -83,14 +82,6 @@ type ClaimSetupStep = "open" | "permissions" | "identity" | "database" | "lock";
 const CLAIM_FAILURE_REPEAT_MS = 60_000;
 let lastClaimFailure: { line: string; at: number } | undefined;
 
-/**
- * One line with the cause that NATIVE_MAIN_CLAIM_UNAVAILABLE replaces.
- *
- * The public error is the same for a permission, file or SQLite failure, so without this line
- * service.log cannot tell them apart. It carries fixed literals, numbers and bounded codes only:
- * never a message, path, account or stack. A caller that keeps retrying logs the same cause once
- * a minute.
- */
 function noteClaimFailure(error: unknown, step: ClaimSetupStep, startedAt: number, repair?: SecretRepairOutcome): void {
   const bounded = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : "none";
   const acl = error && typeof error === "object" && "aclFailure" in error

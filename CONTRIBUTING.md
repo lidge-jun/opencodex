@@ -23,10 +23,10 @@ Thanks for helping with opencodex.
   Their released history remains reachable through tags; neither is an
   integration, promotion, or review target.
 
-The `dev2-go` Go native-port line has been retired. Its history is archived at
-[lidge-jun/opencodex-go-archive](https://github.com/lidge-jun/opencodex-go-archive),
-and everything now goes to `dev`. See [`MAINTAINERS.md`](./MAINTAINERS.md) for
-the reasoning.
+A stacked child PR may target the head branch of an open parent PR for
+review. Retarget the child to `dev` when the parent merges or closes.
+See [`MAINTAINERS.md`](./MAINTAINERS.md) for the review and merge policy
+that applies to each PR.
 
 Rebase pull requests are welcome: bringing a stale branch onto the current head
 is normal contribution. Note the source commits in the description.
@@ -42,11 +42,11 @@ Bun through that bundled dependency.
 
 ## CI policy (maintainer decision — do not change)
 
-- Pull requests run **only the fast Ubuntu subset**.
-- Full cross-platform (macOS/Windows) CI runs **only** via manual
-  `workflow_dispatch` on `dev`; there is no push trigger.
-- **Never** add a `dev` push trigger, or `pull_request` runs for macOS/Windows
-  jobs, to any workflow. PRs that change this policy will be closed.
+- PRs default to the fast Ubuntu subset. Both `ci:full` and `ci:train` request all
+  four Ubuntu shards and the full GUI suite. For batched PRs, `ci:train` also
+  adds Windows coverage for Windows-sensitive changes. Use `ci:windows` or
+  `ci:macos` for platform coverage and `ci:no-reuse` to force fresh checks.
+- Reserve fresh, manual `lane=all` runs on `dev` for batches. Never add a `dev` push trigger.
 
 ## Pull request contract
 
@@ -56,13 +56,13 @@ A ready-for-review PR is the author's claim that the change is complete, underst
   hit is welcome, and several of this project's better fixes arrived exactly that
   way. Opening an issue first helps for larger or design-shaped work, but it is
   not an admission requirement.
-- Authors own CI failures, missing tests, merge conflicts, and review fixes.
-  Maintainers identify problems; they are not required to implement or debug the
-  fixes for contributors.
-- Behavior changes include focused regression tests. Claims such as "tested" or
-  "CI" without named commands and results are not evidence. The hygiene gate
-  checks this mechanically, and its failures are deterministic — read the message
-  and you know what to change.
+- Authors own CI failures, coverage gaps, merge conflicts and review fixes.
+  Report the exact verification commands and results.
+- Default to **0 new tests**. Pure refactors and dead-code deletions add none.
+  Prefer extending existing tests for real behavior boundaries. Under the two-edit
+  rule, tests must fail on broken behavior and pass after an internal refactor.
+- [Remove unused internal exports and superseded code](./AGENTS.md#code-test-and-comment-discipline)
+  in the same PR. Baselines are downward-only. Never raise or drop a cap.
 - Authentication, workflow, release automation, and dependency-installation
   surfaces need a maintainer to sponsor the change (`maintainer-sponsored`)
   before merge. Those are the places where a bad merge is expensive and hard to

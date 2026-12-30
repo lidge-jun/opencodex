@@ -63,7 +63,7 @@ const bindings = {
   catalogHealer: null, routingHealer: null, guardian: { stop() {} }, historyGuardian: null, healthSentinel: null,
   siblingStart: false, isRecyclingForExit, decideStartExitTeardown, preserveConnectedClientRoutingOnExit, stopRestoreWriteGuard,
   revertSystemEnv() { calls.env++; }, removePid() { calls.pid++; }, removeRuntimePort() { calls.runtime++; },
-  serviceEnvironmentOwnedHere: () => true, getCodexHome: () => process.env.CODEX_HOME!, codexHomeIsAbsent: () => false,
+  serviceEnvironmentOwnedHere: () => true, getCodexHome: () => process.env.CODEX_HOME!, codexHomeIsAbsent: () => false, automaticCodexWriteSkip: () => null,
   restoreNativeCodex: (options?: { withWriteGuard?: <T>(write: () => T) => T }) => {
     const write = () => { calls.exitNative++; events.push("native-exit"); return restored; };
     return options?.withWriteGuard ? options.withWriteGuard(write) : write();

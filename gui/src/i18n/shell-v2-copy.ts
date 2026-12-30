@@ -23,15 +23,12 @@ type Row = readonly [string, string, string, string, string, string, string, str
 const rows = {
   // ---- sidebar ----------------------------------------------------------------
   tierDaily: ["Everyday", "매일", "Alltag", "Au quotidien", "日常", "日常", "Каждый день", "毎日", "Her gün", "Hằng ngày", "Dia a dia", "Uso diario"],
-  tierSetup: ["Set up", "처음 설정", "Einrichtung", "Configuration", "初次设置", "初次設定", "Настройка", "初期設定", "Kurulum", "Thiết lập", "Configuração", "Configuración"],
   tierAdvanced: ["Fine-tuning", "세부 설정", "Feinabstimmung", "Réglages fins", "细节设置", "細節設定", "Тонкая настройка", "詳細設定", "İnce ayar", "Tinh chỉnh", "Ajustes finos", "Ajustes avanzados"],
   navSearch: ["Search menu", "메뉴 검색", "Menü durchsuchen", "Rechercher dans le menu", "搜索菜单", "搜尋選單", "Поиск по меню", "メニューを検索", "Menüde ara", "Tìm trong menu", "Buscar no menu", "Buscar en el menú"],
   navSearchPlaceholder: ["Search menu", "메뉴 검색", "Menü durchsuchen", "Rechercher…", "搜索菜单", "搜尋選單", "Поиск по меню", "メニューを検索", "Menüde ara", "Tìm trong menu", "Buscar no menu", "Buscar en el menú"],
   navSearchEmpty: ["No menu matches", "맞는 메뉴가 없어요", "Kein Menüpunkt passt", "Aucun menu ne correspond", "没有匹配的菜单", "沒有符合的選單", "Ничего не найдено", "一致するメニューはありません", "Eşleşen menü yok", "Không có mục phù hợp", "Nenhum item corresponde", "No hay coincidencias en el menú"],
   navHome: ["Home", "홈", "Start", "Accueil", "首页", "首頁", "Главная", "ホーム", "Ana sayfa", "Trang chủ", "Início", "Inicio"],
   navAccounts: ["Accounts & limits", "계정·한도", "Konten & Limits", "Comptes et limites", "账号与额度", "帳號與額度", "Аккаунты и лимиты", "アカウントと上限", "Hesaplar ve limitler", "Tài khoản & hạn mức", "Contas e limites", "Cuentas y límites"],
-  navSetup: ["Set up", "설정하기", "Einrichten", "Configurer", "设置", "設定", "Настроить", "セットアップ", "Kur", "Thiết lập", "Configurar", "Configuración"],
-  navAdvanced: ["Advanced", "고급 설정", "Erweitert", "Avancé", "高级设置", "進階設定", "Расширенные", "詳細", "Gelişmiş", "Nâng cao", "Avançado", "Avanzado"],
   pageChecklist: ["Checklist", "체크리스트", "Checkliste", "Liste de contrôle", "清单", "清單", "Чек-лист", "チェックリスト", "Kontrol listesi", "Danh sách", "Checklist", "Lista de pasos"],
   pageAllSettings: ["All settings", "전체 설정", "Alle Einstellungen", "Tous les réglages", "全部设置", "全部設定", "Все настройки", "すべての設定", "Tüm ayarlar", "Mọi cài đặt", "Todos os ajustes", "Toda la configuración"],
   pageProxyDetails: ["Proxy details", "프록시 세부", "Proxy-Details", "Détails du proxy", "代理详情", "代理詳情", "Детали прокси", "プロキシ詳細", "Proxy ayrıntıları", "Chi tiết proxy", "Detalhes do proxy", "Detalles del proxy"],
@@ -83,7 +80,6 @@ const rows = {
   badgeTodo: ["To do", "할 일", "Offen", "À faire", "待完成", "待完成", "Сделать", "未完了", "Yapılacak", "Cần làm", "Pendente", "Pendiente"],
   badgeOptional: ["Optional", "선택", "Optional", "Facultatif", "可选", "選用", "Необязательно", "任意", "İsteğe bağlı", "Tùy chọn", "Opcional", "Opcional"],
   // ---- proxy status and theme button -------------------------------------------
-  proxyUptime: ["Up {time}", "켜진 지 {time}", "Läuft seit {time}", "Actif depuis {time}", "已运行 {time}", "已執行 {time}", "Работает {time}", "稼働 {time}", "{time} çalışıyor", "Đã chạy {time}", "Ativo há {time}", "Activo desde hace {time}"],
   themeCycle: ["Theme: {mode}. Click for {next}", "테마: {mode} · 누르면 {next}", "Design: {mode}. Klicken für {next}", "Thème : {mode}. Cliquer pour {next}", "主题：{mode}，点击切换为{next}", "主題：{mode}，點擊切換為{next}", "Тема: {mode}. Нажмите для: {next}", "テーマ：{mode}（クリックで{next}）", "Tema: {mode}. {next} için tıklayın", "Giao diện: {mode}. Nhấn để chuyển sang {next}", "Tema: {mode}. Clique para {next}", "Tema: {mode}. Haz clic para cambiar a {next}."],
 } satisfies Record<string, Row>;
 

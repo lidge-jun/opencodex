@@ -228,9 +228,6 @@ describe("syncGrokConfig", () => {
     expect(catalogModelIds?.has(hiddenNative)).toBe(true);
   });
 
-  // Native slugs used to be injected as a bare { id }, so no `context_window` line was written
-  // and Grok fell back to its own 200k default — understating gpt-5.6-sol, which is 372k. The
-  // window comes from the same accessor the dashboard uses, so the two surfaces agree.
   test("native slugs carry their real context window, not Grok's 200k default", async () => {
     seedCodexModelEntitlementsForTests("main", ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"]);
     const { root, grokHome } = tempGrokHome();

@@ -1,3 +1,5 @@
+/* Imported directly by ComboPoliciesPanel; stays in `legacy` below `bridge` and Tailwind utilities. */
+@layer legacy {
 .cwi-policies {
   min-width: 0;
   font-size: var(--text-control);
@@ -48,4 +50,5 @@
 
 .cwi-policy-tiers :is(p, button) {
   margin-top: var(--space-2);
+}
 }

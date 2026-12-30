@@ -26,21 +26,28 @@ Cursor OAuth) without cross-provider credential reuse.
 
 ## Shared ACP Core (`src/adapters/acp-core/`)
 
-`src/adapters/acp-core/` provides reusable ACP v1 building blocks intended as the common base
-for `grok-acp`, `vibe-acp`, and future `agy-acp` unification:
+`src/adapters/acp-core/` provides reusable ACP v1 building blocks shared across `grok-acp`,
+`vibe-acp`, `cursor-acp`, and `agy-acp`:
 
-- `src/adapters/acp-core/framing.ts`: JSON-RPC 2.0 frame builders (`initialize`, `session/new`,
-  `session/resume`, `session/load`, `session/set_mode`, `session/set_config_option`,
-  `session/prompt`, `session/cancel`, permission cancellation, method-not-found), shape-based
-  frame classification, bounded `NdjsonLineDecoder` (8 MiB line cap, 64 MiB turn cap, UTF-8
-  BOM stripping, leading-banner tolerance, unread-tail handoff), config-option selection,
-  prompt projection with inline-image validation, usage normalization, and stop-reason mapping.
+- `src/adapters/acp-core/framing.ts` (with `config-options.ts` and `prompt.ts` re-exported through
+  it): JSON-RPC 2.0 frame builders (`initialize`, `session/new`, `session/resume`, `session/load`,
+  `session/set_mode`, `session/set_config_option`, `session/prompt`, `session/cancel`, permission
+  cancellation, method-not-found), shape-based frame classification, bounded `NdjsonLineDecoder`
+  (8 MiB line cap, 64 MiB turn cap, UTF-8 BOM stripping, leading-banner tolerance, unread-tail
+  handoff), config-option selection and patching, prompt projection with inline-image validation,
+  usage normalization, and stop-reason mapping.
+- `src/adapters/acp-core/binary.ts`: canonical executable identity reading (`realpath`, `dev`,
+  `ino`, `size`, `mtimeNs`, `ctimeNs`), numeric version parsing, and identity-keyed `--version`
+  probe caching with optional pre-cache conflict checks.
 - `src/adapters/acp-core/process.ts`: private `0o700` (POSIX) / private NTFS ACL (Windows)
   turn workspace creation strictly outside the OpenCodex config home, POSIX PGID (`-pid`) and
   Windows `taskkill /T /F` process-tree reaping, synchronous exit-time process registry with
   leader-exit release to avoid signalling recycled PGIDs, and `runBoundedCliCommand`.
+  `defaultAcpSpawn` is `spawnOwnedAcp` and so also starts a `grok.cmd` or `vibe-acp.cmd`
+  ([Windows batch launchers](../home-lease.md#windows-batch-launchers)).
 - `src/adapters/acp-core/profiles.ts`: reusable multi-profile store (`validAcpProfileName`,
-  symlink-refusing `ensurePrivateProfileDir`, atomic selected-profile persistence under
+  symlink-refusing `ensurePrivateProfileDir`, atomic `0o600` file writes via
+  `writePrivateFileAtomic`, atomic selected-profile persistence under
   `withConfigMutationLockSync`, safe detach-before-delete removal, and catalog authority keys).
 - `src/adapters/acp-core/env.ts`: `buildScopedAcpEnv` (cross-provider credential scrubbing,
   `NO_COLOR=1`, workspace temp dirs, last-write pinned profile variables) and
@@ -50,6 +57,11 @@ for `grok-acp`, `vibe-acp`, and future `agy-acp` unification:
   (parked/live child reuse enforcing canonical history prefix hash, model ID, system prompt
   hash, tool catalog digest, profile key, and executable identity, registered with
   `src/lib/optional-shutdown-hooks.ts`).
+- `src/adapters/acp-core/turn-io.ts`, `src/adapters/acp-core/live-child.ts`,
+  `src/adapters/acp-core/capture-turn.ts`, and `src/adapters/acp-core/client-tools.ts`: shared
+  JSON-RPC frame writing, stop-on-settle raw stdout pumps and stream wiring, idle live-child
+  parking with Windows EOF-after-kill ordering, capture-only client-tool batching and post-cancel
+  settlement, and code-mode tool catalog reduction/MCP server staging.
 
 Digest helpers live in `src/adapters/acp-core/session-keys.ts` and are exported through `session.ts`. Waiting client
 tool calls, their endpoint and the account switch rules are described in [parked client tool calls](acp-parked-tools.md).
@@ -71,7 +83,9 @@ tool calls, their endpoint and the account switch rules are described in [parked
   responses with `num_turns > 0`) and classifies failures cleanly into `not_eligible` (checked
   first), `needs_login` (stripping HTTP 407 `"proxy authentication"`), `quota_exhausted`,
   `unavailable`, and `error` using fixed proxy-owned messages.
-- `src/adapters/grok-acp/adapter.ts` implements the `runTurn`-only `grok-acp` `ProviderAdapter`
+- `src/adapters/grok-acp/adapter.ts` (delegating turn stdio lifecycle to `turn-driver.ts`,
+  JSON-RPC protocol handling to `turn-protocol.ts`, and error formatting to `errors.ts`) implements
+  the `runTurn`-only `grok-acp` `ProviderAdapter`
   with parked/live session reuse, capture-only client-tool interception hooks, `session/cancel`
   on abort, and isolated `--leader-socket` launches for named profiles. Launches pass
   `--permission-mode default` before `agent --no-leader stdio` so capture-only permission
@@ -117,6 +131,13 @@ tool calls, their endpoint and the account switch rules are described in [parked
   `GET /api/grok-legacy-oauth/login`, `POST /api/grok-legacy-oauth/login`, and
   `GET /api/grok-legacy-oauth/quota`. The quota route answers `needs_login` only when a login is
   required. A paused account or a failed refresh is `error`, because the saved login may be good.
+  `POST /api/grok-acp/accounts` with `add` also answers `created` with the `GROK_HOME=... grok login` command.
+- `ocx account grok-acp` (`src/cli/account-acp-profiles.ts`) and `ocx account grok-legacy-oauth`
+  (`src/cli/account-grok-legacy.ts`) drive these routes. The waiting device sign-in reads its own flow id with a
+  limit on each request, ends after 31 minutes even when the proxy stops answering, and then tries to cancel that flow.
+  When the proxy had nothing to cancel, it reads the flow once more and reports that result. When the
+  cancellation or that read fails, it says that the outcome is unknown. It names no account, because `email` in the
+  answer belongs to the active account and not to the flow.
 
 Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
 `tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.

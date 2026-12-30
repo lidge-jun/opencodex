@@ -1,11 +1,3 @@
-/**
- * Dispatcher arm for the Gemini-compatible inbound API (the google-genai SDK with a custom base
- * URL, `agy` with the genai wire protocol). Like the Ollama arm it runs only for the exact native
- * paths and reuses the data-plane gates; refusals keep their status and retry advice and are
- * reshaped into the Gemini error body. Gemini clients authenticate with `x-goog-api-key` or a
- * `?key=` query parameter, so the request is cloned with that credential moved onto
- * `x-opencodex-api-key` and the query key dropped; the key is never logged or forwarded.
- */
 import { ADVISOR_INTERNAL_CAPABILITY_HEADER } from "../../lib/local-internal-call-capability";
 import { matchingDeniedModel, ModelDeniedError, projectModelDeniedLog } from "../../lib/denied-models";
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
@@ -45,7 +37,6 @@ function withProxyCredential(req: Request, url: URL): Request {
   return new Request(clean, init);
 }
 
-/** Returns undefined when the path is not one of the native routes. */
 export async function dispatchGeminiRoute(original: Request, url: URL, deps: GeminiRouteDeps): Promise<Response | undefined> {
   const route = parseGeminiNativePath(url.pathname);
   if (!route) return undefined;

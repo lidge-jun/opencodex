@@ -246,8 +246,6 @@ describe("injectCodexConfig integration (Design B)", () => {
       errorCode,
     })}`);
     expect(child.status, child.stderr).toBe(0);
-    // Failed profile compensation retains the current recovery journal rather than
-    // deleting it or replacing it with a preimage; that deferred restore is reported.
     expect(JSON.parse(child.stdout)).toEqual({
       unreadable: true, captureCode: "EACCES", restored: { complete: false, unrestored: ["profile", "journal"] }, outcomes: [true, true, true], unchangedAfterEach: [true, true, true], preserved: true,
     });
@@ -377,9 +375,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(child.status).toBe(0);
     const value=JSON.parse(child.stdout);
     expect(value.kind).toBe(legacy?"legacy-uncoordinated":"coordinated");
-    // A migration observed at ANY point in the transaction stands the relabel unit down and
-    // says so. With no prior provider table to retire, it need not roll the config back:
-    // rolling it back is what left every paginated home with no OpenCodex models at all.
     expect(value.result).toMatchObject({success:true,historyPreflightFailureReason:"history_paginated_requires_native_writer"});
     expect(value.result.message).toContain("left to Codex's native writer");
     // The profile is replaced inside the artifact transaction, so a profile that is no longer
@@ -423,7 +418,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(value.observed).toBe(kind);
     expect(value.result.success).toBe(false);
     if(kind==="coordinated") {
-      // Never advance durable generation/tx state when config restoration fails.
       expect(value.before.state).toMatchObject({nativeGeneration:0,currentTxId:null});
       expect(value.after.state).toEqual(value.before.state);
     }
@@ -585,8 +579,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     });
     expect(result.stdout).toContain("left to Codex's native writer");
     expect(readFileSync(rollout,"utf8")).toBe(bytes);
-    // The profile is replaced inside the artifact transaction; no longer holding the fixture
-    // sentinel is proof the config half committed rather than being compensated away.
     expect(readFileSync(profilePath,"utf8")).not.toBe("# preserve profile\n");
     // The relabel stood down, so the rows still say `opencodex`. Retiring the table that
     // publishes that provider id would leave those conversations pointing at nothing, so a
@@ -827,8 +819,6 @@ describe("injectCodexConfig integration (Design B)", () => {
       .toEqual([{ model_provider: "openai", history_mode: "paginated" }]);
     after.close();
 
-    // The other half of the trap (#4812): unblocking the transition is worth nothing if the
-    // retained override then cannot come back out. Restore journals it as ours, so it does.
     const restored = JSON.parse(runRestore(codexHome, ocxHome).stdout);
     expect(restored.success).toBe(true);
     const native = readFileSync(configPath, "utf8");
@@ -946,7 +936,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(config).toContain("[model_providers.opencodex]");
     expect(config).not.toContain('model_provider = "opencodex"');
     expect(config).toContain('model = "gpt-5.5"');
-    // Routing, realtime sideband and the retained compatibility provider each have one marker.
     expect(config.match(/Auto-injected by opencodex/g)?.length).toBe(3);
     expect(config).toContain(DESIGN_B_BLOCK);
   });
@@ -972,7 +961,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     const config = readFileSync(join(codexHome, "config.toml"), "utf8");
     expect(config).toContain('env_key = "OPENCODEX_API_AUTH_TOKEN"');
     expect(config).not.toContain("env_http_headers");
-    // Still exactly one provider block, no duplicate accumulation.
     expect(config.match(/\[model_providers\.opencodex]/g)?.length).toBe(1);
   });
 
@@ -991,7 +979,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(second.match(/openai_base_url/g)?.length).toBe(1);
     expect(second.match(/Auto-injected by opencodex/g)?.length).toBe(2);
     expect(second).toBe(first);
-    // Voice sideband override rides along with the routing override (#35830 regression).
     expect(second.match(/experimental_realtime_ws_base_url/g)?.length).toBe(1);
     expect(second).toContain('experimental_realtime_ws_base_url = "http://127.0.0.1:10100/v1"');
   });
@@ -1030,9 +1017,6 @@ describe("injectCodexConfig integration (Design B)", () => {
       expect(journal.injectedOpenaiBaseUrl).toBe(proxyUrl);
       expect(journal.injectedRealtimeWsBaseUrl).toBeNull();
 
-      // Simulate the Codex app reserializing config.toml (values kept, comments dropped) so
-      // restore has to rely on journaled value evidence: the routing URL is ours, the
-      // realtime override is not, even though the two strings are identical.
       const rewritten = readFileSync(join(codexHome, "config.toml"), "utf8")
         .split("\n").filter(line => !line.startsWith("#")).join("\n");
       writeFileSync(join(codexHome, "config.toml"), rewritten, "utf8");
@@ -1737,15 +1721,10 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(designB).toContain(DESIGN_B_BLOCK);
     expect(designB).toContain("[model_providers.opencodex]");
     expect(designB).not.toContain('model_provider = "opencodex"');
-    // Disabling leaves exactly one root override, not the table form's copy plus a new one.
     expect(designB.match(/openai_base_url/g)?.length).toBe(1);
   });
 
   test("client compaction never replaces a user-owned root override", () => {
-    // The retention is marker-owned like every other injected root line. When the user owns
-    // that line, nothing is injected and their destination stands. The guarantee that an
-    // `openai`-tagged thread reaches this proxy therefore holds for the managed override only;
-    // a user pointing the built-in provider elsewhere keeps pointing it there.
     const userOwned = 'openai_base_url = "https://user.example/v1"\nmodel = "gpt-5.5"\n';
     writeFileSync(join(codexHome, "config.toml"), userOwned, "utf8");
 
@@ -1756,17 +1735,12 @@ describe("injectCodexConfig integration (Design B)", () => {
     expect(config).toContain('openai_base_url = "https://user.example/v1"');
     expect(config).not.toContain('openai_base_url = "http://127.0.0.1:10100/v1"');
     expect(config.match(/openai_base_url/g)?.length).toBe(1);
-    // The opt-in itself still applies: new threads default to the proxy provider.
     expect(config).toContain('model_provider = "opencodex"');
     expect(config).toContain("[model_providers.opencodex]");
     // The user's line must never be journaled as ours, or a later restore would strip it.
     const journal = JSON.parse(readFileSync(join(codexHome, "opencodex-journal.json"), "utf8"));
     expect(journal.injectedOpenaiBaseUrl).toBeNull();
 
-    // The reported result has to match the file that was just written. The old root-only
-    // warning claimed nothing was injected and told the operator to delete a valid setting,
-    // while the history line claimed those threads still reached the proxy. Both were wrong
-    // for this mixed configuration.
     const message = String(JSON.parse(enabled.stdout).message);
     expect(message).toContain("Injected opencodex as default provider");
     expect(message).toContain("Codex remote history");
@@ -1823,8 +1797,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     writeFileSync(join(codexHome, "config.toml"), 'model = "gpt-5.5"\n', "utf8");
     expect(runInject(codexHome, ocxHome, JSON.stringify({ codexClientCompaction: true })).status).toBe(0);
 
-    // The marker comment is not durable: the app can reserialize config.toml and drop comments,
-    // after which only the journaled value distinguishes our line from a user's (#1798).
     const journal = JSON.parse(readFileSync(join(codexHome, "opencodex-journal.json"), "utf8"));
     expect(journal.injectedOpenaiBaseUrl).toBe("http://127.0.0.1:10100/v1");
 
@@ -1937,8 +1909,6 @@ describe("injectCodexConfig integration (Design B)", () => {
     const verifier = new Database(join(codexHome, "state_5.sqlite"), { readonly: true });
     expect(verifier.query("SELECT model_provider FROM threads WHERE id = 'thread-designb'").get())
       .toEqual({ model_provider: "openai" });
-    // Source-level reproduction of the reported legacy list predicate, not a native RPC
-    // test: preserving routing does not make a row match the new default provider filter.
     expect(verifier.query("SELECT COUNT(*) AS count FROM threads WHERE model_provider = ?")
       .get(readRootTomlString(config, "model_provider"))).toEqual({ count: 0 });
     expect(verifier.query("SELECT COUNT(*) AS count FROM threads").get()).toEqual({ count: 1 });

@@ -1,19 +1,4 @@
-/**
- * Online price catalog: the two lowest tiers of price resolution (`src/usage/cost.ts`).
- *
- * Public price lists (models.dev, OpenRouter) are fetched into `<configDir>/price-catalog-cache.json`
- * and read synchronously, so a lookup never touches the network. A source that cannot be fetched
- * keeps its previous snapshot. A manually set price and a verified official price outrank every
- * row here; a catalog price is always an estimate and carries its source.
- *
- * Refresh paths (all background, never on a request path):
- * - daily: a source older than 24h is replaced wholesale (`refreshPriceCatalogs`);
- * - miss-driven: a model no tier could price is queued by `notePriceCatalogMiss`. The feeds are
- *   whole-table GETs (models.dev has no per-model endpoint), so one miss costs one request per
- *   source, but only the rows for the queued keys are MERGED into the existing snapshot;
- *   full replacement stays with the daily refresh. A key still unfound afterwards cools down for
- *   6h, and a source gets at most one miss-driven fetch per cooldown window.
- */
+/** Online price catalog: the two lowest tiers of price resolution (`src/usage/cost.ts`). */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
@@ -61,11 +46,7 @@ const MODELS_DEV_VENDORS = ["anthropic", "openai", "google", "deepseek", "moonsh
 const KNOWN_CHANNEL_PREFIX = /^cn:/i;
 const normalizeVendor = (value: string): string => value.toLowerCase().replaceAll("-", "");
 
-/**
- * Same-model key: only known channel prefixes (`cn:`), case, dot-vs-hyphen and a `[...]` suffix
- * are normalized. Model `:tag` suffixes (e.g. `qwen3:8b`) and any single `vendor/` prefix stay
- * intact so lookups require vendor agreement (#3136).
- */
+/** Same-model key: only known channel prefixes (`cn:`), case, dot-vs-hyphen and a `[...]` suffix are normalized. */
 export function priceCatalogKey(modelId: string): string {
   const stripped = modelId.trim().replace(KNOWN_CHANNEL_PREFIX, "").replace(/\[[^\]]*\]$/, "");
   const slash = stripped.indexOf("/");
@@ -423,7 +404,6 @@ export function triggerPriceCatalogRefresh(): void {
   trackBackgroundWork("price-catalog-refresh", refreshPriceCatalogs().catch(() => undefined));
 }
 
-/** Test seam: inject the feed fetcher (also lifts the NODE_ENV=test no-network guard). */
 export function setPriceCatalogFetchForTests(impl: typeof fetch | null): void {
   testFetch = impl;
   autoEnabled = impl !== null;
