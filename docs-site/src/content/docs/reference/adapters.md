@@ -1071,12 +1071,14 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   a catalog that carries neither — an orchestrator client exposing only its own Responses tools,
   for example — is redirected to the request's actual wire names, so the model is pointed at a
   tool that exists rather than at an alias it cannot see.
-- A unified diff sent to `apply_patch` is converted to a Codex patch, and the date that `diff -u`
-  writes after a file name is ignored. A diff of several files without `diff --git` lines is usually
-  still split correctly when the line counts of a hunk are off by one, but the text can be ambiguous.
-  In such a diff, a `--- a/name` line and a `+++ b/name` line with the same name right before `@@`
-  always start a new file. A pair with two different names, as in a rename, can be read as an edit of
-  the file before it. `diff --git` lines with exact hunk counts avoid both cases.
+- A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
+  form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
+  a name, as `diff -u` writes it, is ignored. A diff with plain file names, such as `--- old.txt` and
+  `+++ new.txt`, is not converted. A diff of several files without `diff --git` lines is usually still
+  split correctly when the line counts of a hunk are off by one, but the text can be ambiguous. In
+  such a diff, a `--- a/name` line and a `+++ b/name` line with the same name right before `@@` always
+  start a new file. A pair with two different names, as in a rename, can be read as an edit of the
+  file before it. `diff --git` lines with exact hunk counts avoid both cases.
 - A recognized Cursor data-policy gate is reported with its title, the action it requires, and the
   Cursor Dashboard review URL instead of a bare `failed_precondition: Error`. Recognition is limited
   to the known structured detail: unknown or malformed details keep the generic Connect error, no
