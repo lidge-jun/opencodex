@@ -505,6 +505,7 @@ async fn model_log_budget_rejects_before_dispatch_and_usage() {
     let server = spawn_host(&home, make_host_config(provider, provider)).await;
     for model in [
         "a".repeat(1025),
+        format!(" {}", "é".repeat(512)),
         "界".repeat(342),
         format!("p1/{}", "b".repeat(1022)),
     ] {
