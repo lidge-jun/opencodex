@@ -1,14 +1,11 @@
 import { z } from "zod";
 
 /**
- * `dashboardRememberHttpOrigins`: the exact plain-HTTP origins at which a standalone dashboard may
- * still remember devices. Pure parsing shared by the load schema, the live-write check and the
- * request path, so every reader applies the same rules.
- *
- * Only a private-network (RFC 1918) IPv4 literal is accepted. A host name is refused because DNS
- * decides where it points, and a public address because its plaintext leaves the local network.
+ * `dashboardRememberHttpOrigins` accepts only private-network (RFC 1918) IPv4 literals. A host name
+ * is refused because DNS decides where it points, and a public address because its plaintext
+ * leaves the local network.
  */
-export const MAX_DASHBOARD_REMEMBER_HTTP_ORIGINS = 16;
+const MAX_DASHBOARD_REMEMBER_HTTP_ORIGINS = 16;
 
 /** Checked on the raw text: the URL parser would fold `/dir/..` into a bare origin. */
 const BARE_HTTP_ORIGIN = /^http:\/\/[^/\\?#@\s]+\/?$/i;

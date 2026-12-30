@@ -2,7 +2,7 @@ import { BUILD_CHANGED_CODE, EXPECTED_BUILD_HEADER } from "../../src/protocols/r
 import { purgeHomeSessionCaches } from "./home-session-purge";
 import { promptForAdminToken, type AdminTokenVerifier } from "./admin-token-dialog";
 import { createBoundedFetch, withFetchDeadline } from "./bounded-fetch";
-import { adminTokenPromptAllowed, rememberOverHttpDeclared, apiTargetIdentity, standaloneApiTargets, type ApiPlane, type ApiTarget, type ApiTargets } from "./api-targets";
+import { adminTokenPromptAllowed, apiTargetIdentity, pageMayRememberDevice, standaloneApiTargets, type ApiPlane, type ApiTarget, type ApiTargets } from "./api-targets";
 
 const EXPECTED_TARGET_HEADER = "x-opencodex-expected-target";
 export const TARGET_CHANGED_EVENT = "opencodex:target-changed";
@@ -648,8 +648,7 @@ function clearLegacySessionToken(): void {
 function canRememberDashboardDevice(plane: ApiPlane): boolean {
   const target = runtime(plane).target;
   return target.transport !== "relay" && target.serverOrigin === window.location.origin
-    && (window.location.protocol === "https:" || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)
-      || rememberOverHttpDeclared());
+    && pageMayRememberDevice();
 }
 
 /** Enrollment, not capability: the Forget control exists only once a proof is stored. */
