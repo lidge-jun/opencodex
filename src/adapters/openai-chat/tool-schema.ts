@@ -599,7 +599,7 @@ export function toolsToChatFormatForProvider(
   // A chat-only model gets no tools, so the builder also omits tool_choice and parallel_tool_calls, and a
   // choice that obliges a tool call is refused before the send.
   if (chatToolCallingDisabled(provider, parsed.modelId)) {
-    if (requiresToolCall(parsed.options.toolChoice)) throw new Error(chatOnlyToolChoiceRefusal(parsed.modelId));
+    if (!parsed._routedCompactionPrompt && requiresToolCall(parsed.options.toolChoice)) throw new Error(chatOnlyToolChoiceRefusal(parsed.modelId));
     return undefined;
   }
   const base = toolsToChatFormat(parsed, provider, registry);
@@ -625,11 +625,14 @@ export function toolsToChatFormatForProvider(
 }
 
 export function toolChoiceToChatFormat(
-  tc: OcxParsedRequest["options"]["toolChoice"],
-  tools: OcxParsedRequest["context"]["tools"],
+  parsed: OcxParsedRequest,
   provider: OcxProviderConfig,
-  registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(tools),
+  registry: OpenAIChatToolNameRegistry = createOpenAIChatToolNameRegistry(parsed.context.tools),
 ): unknown {
+  // Filter the catalog with the original choice, then forbid calls on the summary wire.
+  if (parsed._routedCompactionPrompt) return "none";
+  const tc = parsed.options.toolChoice;
+  const tools = parsed.context.tools;
   if (!tc) return undefined;
   if (isAllowedToolChoice(tc)) {
     if (tc.mode === "required" && tc.allowedTools.length === 1 && isNativeOpenAIChatTarget(provider)) {

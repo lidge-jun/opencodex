@@ -111,7 +111,7 @@ export function createOpenAIChatAdapter(provider: OcxProviderConfig): ProviderAd
       freeformTools = freeformToolsByWireName(parsed.context.tools, tool => toolNames.registry().alias(tool));
       const finish = (): AdapterRequest => {
         const tools = toolsToChatFormatForProvider(parsed, provider, toolNames.registry());
-        const toolChoice = toolChoiceToChatFormat(parsed.options.toolChoice, parsed.context.tools, provider, toolNames.registry());
+        const toolChoice = toolChoiceToChatFormat(parsed, provider, toolNames.registry());
 
         const body: Record<string, unknown> = {
           model: parsed._wireModelOverride ?? (provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(parsed.modelId) : parsed.modelId),

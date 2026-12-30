@@ -88,7 +88,7 @@ test("other adapters retain the existing compaction deletion behavior", () => {
 
 test("summary preservation follows the resolved adapter rather than the provider label", async () => {
   type Args = Parameters<typeof prepareResponsesSidecarAuth>;
-  for (const name of ["anthropic", "openai-chat"]) {
+  for (const name of ["anthropic", "openai-chat", "openai-responses"]) {
     const budget = createTranslatorBudget();
     try {
       const parsed = { modelId: "fixture", _compactionRequest: true,
@@ -99,7 +99,7 @@ test("summary preservation follows the resolved adapter rather than the provider
         { parsed, route: { providerName: "custom", modelId: "fixture", provider }, translatorBudget: budget } as Args[1],
         { adapter: { name }, isPassthrough: false } as Args[2]);
       expect(state.routedCompaction).toBe(true);
-      expect(state.preserveCompactionPrefix).toBe(name === "anthropic");
+      expect(state.preserveCompactionPrefix).toBe(name !== "openai-responses");
     } finally { budget.dispose(); }
   }
 });
@@ -434,6 +434,9 @@ describe("Anthropic compaction through Responses delivery", () => {
       const seen: Array<{ messages: unknown[] }> = [];
       globalThis.fetch = (async (_input, init) => {
         seen.push(JSON.parse(String(init?.body)));
+        if (cfg.providers.custom!.adapter === "openai-chat") return Response.json({
+          choices: [{ message: { role: "assistant", content: "handoff summary" }, finish_reason: "stop" }],
+        });
         return upstream(false);
       }) as typeof fetch;
       const ordinary = { ...body(false, false), input: history } as unknown as ReturnType<typeof body>;
@@ -452,6 +455,16 @@ describe("Anthropic compaction through Responses delivery", () => {
       expect(JSON.stringify(before)).toContain(png);
       expect(after!.slice(0, before!.length)).toEqual(before!);
       expect(JSON.stringify(after)).not.toContain(COMPACTION_IMAGE_NOTE);
+    });
+
+    test("Chat retains the ordinary image prefix until a size retry", async () => {
+      const cfg = imageConfig({ adapter: "openai-chat" });
+      const [before, after] = await wires(cfg);
+      expect(JSON.stringify(before)).toContain(png);
+      expect(after!.slice(0, before!.length)).toEqual(before!);
+      const [, retry] = await wires(cfg, { compactionRecoveryAttempted: true });
+      expect(JSON.stringify(retry)).not.toContain(png);
+      expect(JSON.stringify(retry)).toContain(COMPACTION_IMAGE_NOTE);
     });
 
     test("default: the summary still replaces the image with the reopening note", async () => {
@@ -572,17 +585,30 @@ describe("Anthropic compaction through Responses delivery", () => {
     expect(sidecarSends).toBe(0);
   });
 
-  test("an Anthropic provider resolved onto Chat still deletes the compaction tool catalog", async () => {
-    let sent: Record<string, unknown> = {};
+  test("routed Chat keeps the ordinary tool catalog but forbids calls while summarizing", async () => {
+    const sent: Array<Record<string, unknown>> = [];
     globalThis.fetch = (async (_input, init) => {
-      sent = JSON.parse(String(init?.body));
+      sent.push(JSON.parse(String(init?.body)));
       return Response.json({ choices: [{ message: { role: "assistant", content: "handoff summary" }, finish_reason: "stop" }],
         usage: { prompt_tokens: 10, completion_tokens: 5 } });
     }) as typeof fetch;
-    const response = await send(body(false), config("anthropic", "openai-chat"));
-    expect((await response.json()).output).toHaveLength(1);
-    expect(sent.tools).toBeUndefined();
-    expect(sent.tool_choice).toBeUndefined();
-    expect(sent.parallel_tool_calls).toBeUndefined();
+    const cfg = config("anthropic", "openai-chat");
+    await (await send(body(false, false), cfg)).text();
+    const response = await send({ ...body(false), tool_choice: "required" }, cfg);
+    expect((await response.json()).output[0].type).toBe("compaction");
+    const [ordinary, summary] = sent;
+    expect(ordinary!.tools).toMatchObject([{ function: { name: "read" } }]);
+    expect(summary!.tools).toEqual(ordinary!.tools);
+    expect(summary!.tool_choice).toBe("none");
+    expect(ordinary!.tool_choice).toBe("auto");
+  });
+
+  test("Chat tool calls cannot become a compaction item when the provider ignores none", async () => {
+    globalThis.fetch = (async () => Response.json({ choices: [{ finish_reason: "tool_calls", message: {
+      role: "assistant", content: "unfinished", tool_calls: [{ type: "function", id: "call-1",
+        function: { name: "read", arguments: "{}" } }],
+    } }] })) as typeof fetch;
+    const response = await send(body(false), config("openai-chat"));
+    expect(await response.json()).toMatchObject({ status: "failed", output: [], error: { code: "compaction_invalid_summary" } });
   });
 });
