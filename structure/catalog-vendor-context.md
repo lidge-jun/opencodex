@@ -18,7 +18,7 @@ an explicitly configured positive provider-wide window, then overlays explicit p
 using the static resolver's case-aware map merge for both context and output limits.
 Thus enrichment cannot promote a registry default above the operator's limit; explicit per-model
 settings still win and smaller observed windows remain authoritative. Capture, hints and Codex
-serialization are covered by `tests/codex-integration/catalog-context-window-ladder.test.ts`,
+serialization are covered by tests/codex-integration/catalog-context-window-ladder.test.ts,
 including OAuth xAI's 500k ladder with a 300k provider limit and smaller key-auth limits.
 
 Management reads, strict boolean/null PATCH updates, and same-name overwrite preservation of the
@@ -42,7 +42,7 @@ input keep their existing projection paths. `src/codex/catalog/effort.ts` writes
 so routing requirements still see unknown capacity. Existing asserted modality/tool evidence remains
 usable. Shared client catalogs, Claude context markers and exports consume the estimated window;
 operators must configure a lower window or Context cap when a relay serves less. Tests:
-`tests/codex-integration/vendor-context.test.ts`.
+tests/codex-integration/vendor-context.test.ts.
 
 ## Native maximum windows
 
@@ -61,7 +61,7 @@ discards the record when cloning a template. `src/codex/catalog/build-entries.ts
 native selector clone's record to its qualified slug. `src/codex/catalog/reserve.ts` removes
 the source model's record from Reserve. Native capacity remains defined by the
 [native passthrough contract](catalog.md#native-passthrough). Covered by
-`tests/codex-integration/catalog-native-max-context.test.ts`.
+tests/codex-integration/catalog-native-max-context.test.ts.
 
 Restoring [Persistent on native and account-bound rows](catalog-effort-clamp.md) preserves these context limits
 and leaves custom provider reasoning settings untouched.
@@ -77,7 +77,7 @@ capability from output formats or override already recognized input evidence.
 The exact `opencode-go` provider reads `limit.context` and `limit.output`
 only after already recognized model fields. The normal config projection
 continues to honor lower limits. Covered by
-`tests/codex-integration/catalog-opencode-go-model-input.test.ts`.
+tests/codex-integration/catalog-opencode-go-model-input.test.ts.
 
 For the dashboard’s Free filter, `src/codex/catalog/model-hints.ts` checks
 `pricing`, `metadata.pricing` and `cost.text` together. Any recognized positive
@@ -86,7 +86,7 @@ published source must contain a complete zero pair with valid zero rates for
 any additional charges. Extra fields on the text price, either side or its cache
 prevent a free label. Only `opencode-go` can qualify on `cost.text` alone.
 The catalog omits `pricingStatus` when the evidence is insufficient. Covered by
-`tests/codex-integration/catalog-free-pricing-status.test.ts`.
+tests/codex-integration/catalog-free-pricing-status.test.ts.
 
 OpenCode Go also retains `opencode-go/deepseek-v4-pro`: `src/codex/catalog/parsing.ts`
 does not exclude it while unverified third-party V4 Pro gateway slugs remain in
@@ -96,7 +96,7 @@ carries its published 1,000,000-token window, text-only modality (`noVisionModel
 summaries, `reasoning_content` replay, and `json_schema` downgrade (`opencode-zen`
 stays untouched). Evidence: [OpenCode Go docs](https://opencode.ai/docs/console/go.md)
 and live `GET https://opencode.ai/inference/go/v1/models`, checked 2026-12-14.
-Covered by `tests/providers/opencode-go-deepseek-v4-pro.test.ts`.
+Covered by tests/providers/opencode-go-deepseek-v4-pro.test.ts.
 
 ## Published context ladders
 
@@ -114,7 +114,7 @@ beside it, while every other recognized field keeps the precedence it already ha
 publishes no ladder is unaffected. Inspection is bounded to eight rungs. A ladder is the model's
 capacity, not evidence that the configured tier serves it; the same rule as above applies, and an
 operator who is entitled to only the short rung sets a lower window or an enabled Context cap.
-Covered by `tests/codex-integration/catalog-context-window-ladder.test.ts`.
+Covered by tests/codex-integration/catalog-context-window-ladder.test.ts.
 
 Independent subscription overflow probes recorded a 500000-token rejection ceiling for 4.7 and
 build-fast (`devlog/_fin/260930_grok47_build_unify/010_probe-evidence.md`); this is not a successful
@@ -130,4 +130,4 @@ The ACP model selector supplies an exact per-model reasoning ladder and selected
 NanoGPT reasoning models reserve their known output limit from effective context when it is
 positive and at most half the known window. Discovery caches raw evidence so repeated
 projection does not subtract the reservation again. Both NanoGPT hosts and Chat/Responses
-adapters share this policy. Covered by `tests/providers/resolved-model-policy.test.ts`.
+adapters share this policy. Covered by tests/providers/resolved-model-policy.test.ts.

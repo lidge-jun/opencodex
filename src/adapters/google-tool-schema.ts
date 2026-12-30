@@ -53,14 +53,14 @@ const MERGED_SCHEMA_KEYS = [
 
 type SanitizeResult = Schema | typeof BUDGET_EXHAUSTED;
 
-export type GoogleToolSchemaEndpointClass = "ai-studio" | "vertex" | "cloud-code-assist";
+type GoogleToolSchemaEndpointClass = "ai-studio" | "vertex" | "cloud-code-assist";
 export type GoogleToolSchemaPolicy = "compatible" | "reject-lossy";
 
 export interface GoogleToolSchemaProfile {
   endpointClass: GoogleToolSchemaEndpointClass;
 }
 
-export type GoogleToolSchemaLossCategory =
+type GoogleToolSchemaLossCategory =
   | "enum-value-filtered"
   | "enum-constraint-dropped"
   | "const-value-filtered"
@@ -94,7 +94,7 @@ export interface GoogleToolSchemaLossReport {
   categories: Partial<Record<GoogleToolSchemaLossCategory, number>>;
 }
 
-export interface GoogleToolSchemaSanitizeResult {
+interface GoogleToolSchemaSanitizeResult {
   parameters: Record<string, unknown>;
   lossReport: GoogleToolSchemaLossReport;
 }

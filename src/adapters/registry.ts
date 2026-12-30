@@ -32,7 +32,7 @@ import { withCommandCodeDecisionModelGuard } from "./command-code-decision-guard
 import { withEmbeddingModelGuard } from "./embedding-model-guard";
 import { withProviderKillSwitch } from "../features/provider-kill-switch";
 
-export type AdapterCacheRetention = "none" | "short" | "long";
+type AdapterCacheRetention = "none" | "short" | "long";
 
 export interface AdapterFactoryContext {
   cacheRetention?: AdapterCacheRetention;
@@ -64,7 +64,7 @@ export type AdapterWire =
   | "agy-acp"
   | "vibe-acp";
 
-export type AdapterMutationContract =
+type AdapterMutationContract =
   | "codex-owned"
   | "codex-owned-with-gated-native-fallback";
 
@@ -229,7 +229,7 @@ export const ADAPTER_REGISTRY = {
 } as const satisfies Record<string, AdapterDefinition>;
 
 export type AdapterId = keyof typeof ADAPTER_REGISTRY;
-export type RegisteredAdapterDefinition = typeof ADAPTER_REGISTRY[AdapterId];
+type RegisteredAdapterDefinition = typeof ADAPTER_REGISTRY[AdapterId];
 
 export function adapterDefinitions(): Array<[AdapterId, RegisteredAdapterDefinition]> {
   return Object.entries(ADAPTER_REGISTRY) as Array<[AdapterId, RegisteredAdapterDefinition]>;

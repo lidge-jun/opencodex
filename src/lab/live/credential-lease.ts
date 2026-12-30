@@ -9,7 +9,7 @@ interface LeaseState { destinationFingerprint: string; transportId: string; rema
 const LEASE_STATE = new WeakMap<object, LeaseState>();
 type InternalLease = LabCredentialLeaseV1 & { toJSON(): never };
 
-export interface CreateLeaseOptions {
+interface CreateLeaseOptions {
   destination: LabDestinationV1;
   transportId?: string;
   budget?: number;
@@ -37,11 +37,6 @@ export function createCredentialLease(opts: CreateLeaseOptions): LabCredentialLe
     remaining: budget,
   });
   return Object.freeze(lease);
-}
-
-export function isCredentialLease(value: unknown): value is LabCredentialLeaseV1 {
-  return typeof value === "object" && value !== null && LEASE_STATE.has(value as object)
-    && (value as LabCredentialLeaseV1)[LAB_CREDENTIAL_LEASE] === true;
 }
 
 export function assertLeaseScope(lease: LabCredentialLeaseV1, destination: LabDestinationV1, transportId = "default"): void {

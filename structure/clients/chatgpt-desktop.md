@@ -130,10 +130,10 @@ root shim auto-repair, its stdout is a single path, and newline-bearing input or
 canonical output is refused. Ordinary non-bundle CLI paths retain their existing policy;
 third-party app paths retain their policy outside the stricter CLI handoff. Conventional automatic discovery remains
 limited to the two ChatGPT installation roots. Regression coverage is in
-`tests/codex-integration/exec-known-app-bundles.test.ts`,
-`tests/codex-integration/exec-launcher-boundary.test.ts`,
-`tests/codex-integration/exec-cli-renamed-app-bundle.test.ts`,
-`tests/codex-integration/exec-cli-bundle-containment.test.ts`,
-`tests/codex-integration/exec-renamed-app-bundle.test.ts` and
-`tests/clients/desktop-app-server-exec-boundary.test.ts`. Portable injected-verifier and
+tests/codex-integration/exec-known-app-bundles.test.ts,
+tests/codex-integration/exec-launcher-boundary.test.ts,
+tests/codex-integration/exec-cli-renamed-app-bundle.test.ts,
+tests/codex-integration/exec-cli-bundle-containment.test.ts,
+tests/codex-integration/exec-renamed-app-bundle.test.ts and
+tests/clients/desktop-app-server-exec-boundary.test.ts. Portable injected-verifier and
 shell tests do not establish native macOS signature or real Desktop respawn acceptance.

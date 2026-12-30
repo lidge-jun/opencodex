@@ -186,7 +186,8 @@ test("C1/C2 ingress constructors have explicit producer rows and local identity"
 const envelopeWriterRows = [
   ["src/claude/intercept/listener.ts", 1, "local refusal of a body with too many objects and arrays"],
   ["src/claude/outbound.ts", 6, "shared baseline helpers, original verdict and incomplete/unfinished presentation construction"],
-  ["src/protocols/encoders/messages.ts", 4, "original verdict construction and fixed local collection failures"],
+  ["src/protocols/encoders/messages-response.ts", 3, "collected Messages response status and failure projection"],
+  ["src/protocols/encoders/messages.ts", 1, "direct Messages stream failure projection"],
   ["src/server/messages-native.ts", 5, "local/evidence legacy formatters, original combo and fold envelopes, owned workflow refusal projection"],
   ["src/server/claude-messages.ts", 33, "route and search-sidecar provider capability refusals, mapped local ingress/bypass constructors (including the forced tool_choice refusal and the refusal of a body with too many objects and arrays), original combo and defensive JSON presentation envelopes"],
   ["src/server/claude-native-passthrough.ts", 1, "native passthrough thread-unsupported error_code annotation, moved out of claude-messages.ts (#9642)"],

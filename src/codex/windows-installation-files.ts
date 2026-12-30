@@ -30,7 +30,7 @@ export interface WindowsInstallationFileRequest {
   /** Refuse aliases unless the held object's normalized DOS name matches the input. */
   readonly requireCanonicalPath?: boolean;
 }
-export interface WindowsInstallationFileIdentity {
+interface WindowsInstallationFileIdentity {
   readonly volumeSerial: string;
   readonly fileId: string;
   readonly size: number;

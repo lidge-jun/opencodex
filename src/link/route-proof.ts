@@ -26,7 +26,7 @@ export function takeRouteProof(req: Request): string | undefined {
   return proof;
 }
 
-export interface RouteProofEntry {
+interface RouteProofEntry {
   linkId: string;
   apiKeyId: string;
   /** The connection generation of the candidate tunnel (supervisor.connectionGeneration). */

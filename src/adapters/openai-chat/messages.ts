@@ -23,7 +23,7 @@ import { modelInList, namespacedToolName } from "../../types";
  * text-only on every chat provider, so these ride in a follow-up user message instead of being
  * flattened to the "[image]" marker the model can't actually see.
  */
-export function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
+function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
   // An empty content array is a present-but-empty result; `contentPartsToText` would
   // otherwise fall back to the "[image]" marker and hide the emptiness from the model.
   if (annotateEmpty && Array.isArray(content) && content.length === 0) return EMPTY_TOOL_OUTPUT_ANNOTATION;
@@ -45,7 +45,7 @@ export function toolResultTextForWire(content: string | OcxContentPart[], annota
   return contentPartsToText(content);
 }
 
-export function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   const parts: unknown[] = [];
   for (const p of content) {
@@ -56,7 +56,7 @@ export function toolResultImageChatParts(content: string | OcxContentPart[]): un
 }
 
 /** Chat input_audio parts for audio carried inside a tool result. */
-export function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   return content
     .filter((p): p is Extract<OcxContentPart, { type: "audio" }> => p.type === "audio")
@@ -443,13 +443,13 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   return prepareChatImages(singleLeadingSystemMessages(out, provider), provider, parsed.modelId) as unknown[];
 }
 
-export function safeToolName(name: string | undefined): string {
+function safeToolName(name: string | undefined): string {
   const raw = name && name.trim().length > 0 ? name : "tool_result";
   const sanitized = raw.replace(/[^A-Za-z0-9_-]/g, "_");
   return sanitized;
 }
 
-export function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
+function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
   // Kimi K3.1 Pro rejects Ark's legacy empty-text array during tool continuations.
   const upstreamModelId = provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId;
   const kimi31Pro = /^kimi-k3-1-pro(?:-\d{6})?$/.test(upstreamModelId);

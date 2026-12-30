@@ -43,7 +43,7 @@ async function collectAdapterEvents(gen: AsyncGenerator<AdapterEvent>): Promise<
   return events;
 }
 
-export function nonstreamObservationJson(
+function nonstreamObservationJson(
   parsedEvents: AdapterEvent[],
   responseJson: Record<string, unknown>,
   model = "fixture-model",

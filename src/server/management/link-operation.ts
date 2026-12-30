@@ -35,7 +35,7 @@ function residualKind(op: LinkOperation): "plant" | "enrollment" | undefined {
   return hasEffect(op, "plant", "intent") ? "plant" : "enrollment";
 }
 
-export interface OperationRequest { id: string; digest: string }
+interface OperationRequest { id: string; digest: string }
 
 export function journalPathFor(ctx: ManagementContext): string {
   return ctx.deps.linkOperationsPath?.() ?? operationsJournalPath();
@@ -160,7 +160,7 @@ export function journalOpenFailure(error: unknown): Response {
   return Response.json({ error: { code: "operation_journal_full", message }, bound: error.bound }, { status: 409, headers: { "cache-control": "no-store" } });
 }
 
-export function replayResponse(op: LinkOperation): Response {
+function replayResponse(op: LinkOperation): Response {
   if (op.state === "committed") {
     return Response.json(op.kind === "enroll" ? { linkId: op.reserved!.linkId, ...outcomeBody(op), ...(hasEffect(op, "plant", "done") ? { planted: true } : {}) }
       : { linkId: op.linkId, ...outcomeBody(op), ...(op.receipt ? { purged: true } : {}) }, { status: op.kind === "enroll" ? 202 : 200 });
@@ -329,7 +329,7 @@ export function fenceRetirementOwnerForForce(ctx: ManagementContext, receipt: Li
  * The check and the write run in one journal section, so a concurrent resolve cannot leave a committed entry that
  * still carries resolvedAt (which the journal refuses to parse).
  */
-export function settleRevokeAfterRetirement(ctx: ManagementContext, operationId: string): void {
+function settleRevokeAfterRetirement(ctx: ManagementContext, operationId: string): void {
   updateJournalPinned(journalPathFor(ctx), nowOf(ctx), journal => {
     const current = findOperation(journal, operationId);
     // failed_clean too: a write failure right after the receipt claim can leave the owner recorded clean (#8416).

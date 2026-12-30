@@ -8,8 +8,8 @@ import { pendingRefusals, scheduledByAccount, type CodexQuotaAutoRefreshWindows 
 import type { ReadonlyQuotaHistorySample } from "./quota-history";
 import type { StoredAccountQuota } from "./quota-types";
 
-export type ActivationSetting = NonNullable<OcxConfig["codexQuotaAutoRefresh"]>[string];
-export type ActivationWindow = keyof CodexQuotaAutoRefreshWindows;
+type ActivationSetting = NonNullable<OcxConfig["codexQuotaAutoRefresh"]>[string];
+type ActivationWindow = keyof CodexQuotaAutoRefreshWindows;
 
 export const activationWindows = ["fiveHour", "weekly"] as const;
 const span = { fiveHour: 18_000_000, weekly: 604_800_000 };

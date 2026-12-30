@@ -21,7 +21,6 @@ import {
 import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
-export { classifyAccount } from "./account-api";
 export type { AccountDeps } from "./account-api";
 type TargetProvenance = "live-oauth-list" | "config" | "codex";
 

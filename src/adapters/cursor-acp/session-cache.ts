@@ -1,31 +1,20 @@
 /** Zero Prompt-Cache Breakage session store for Cursor ACP (`cursor-agent --disable-auto-update acp`). */
 import type { OcxParsedRequest } from "../../types";
 import {
-  DEFAULT_ACP_LIVE_TTL_MS,
-  DEFAULT_ACP_MAX_KEPT_SESSIONS,
-  DEFAULT_ACP_MAX_LIVE_SESSIONS,
-  DEFAULT_ACP_RESUME_TTL_MS,
   canonicalHistoryPrefixHash,
   canonicalSystemPromptHash,
   createAcpSessionPool,
   type AcpKeepSessionParams,
   type AcpLiveChildHandle,
   type AcpResumeCandidate,
-  type AcpResumeOwner,
 } from "../acp-core/session";
 import { canonicalToolsKey } from "./client-tools";
 import { killTrackedCursorProcesses } from "./shutdown";
-
-export const CURSOR_LIVE_TTL_MS = DEFAULT_ACP_LIVE_TTL_MS;
-export const CURSOR_RESUME_TTL_MS = DEFAULT_ACP_RESUME_TTL_MS;
-export const CURSOR_MAX_LIVE_SESSIONS = DEFAULT_ACP_MAX_LIVE_SESSIONS;
-export const CURSOR_MAX_KEPT_SESSIONS = DEFAULT_ACP_MAX_KEPT_SESSIONS;
 
 export { canonicalHistoryPrefixHash, canonicalSystemPromptHash as systemPromptKey };
 export type {
   AcpLiveChildHandle as LiveCursorChild,
   AcpResumeCandidate as CursorResumeCandidate,
-  AcpResumeOwner as ResumeOwner,
 };
 
 const cursorSessionPool = createAcpSessionPool({

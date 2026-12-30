@@ -15,7 +15,7 @@ const SHELL_LANGS = new Set([
 const SHELL_TOOL_NAME = /^(bash|sh|shell|zsh|run|exec|execute|command|cmd|terminal|run_command|run_terminal_cmd|execute_command|execute_bash|shell_exec|system)$/i;
 const WRITE_PATH_PARAM = /^(path|file_path|filepath|filename|file)$/i;
 const WRITE_CONTENT_PARAM = /^(content|contents|text|body)$/i;
-export function findWriteTool(tools: ToolDef[]): ToolDef | undefined {
+function findWriteTool(tools: ToolDef[]): ToolDef | undefined {
     return tools.find((t) => {
         const props = Object.keys(t.function.parameters?.properties ?? {});
         return props.some((p) => WRITE_PATH_PARAM.test(p)) &&
@@ -23,14 +23,14 @@ export function findWriteTool(tools: ToolDef[]): ToolDef | undefined {
             !props.some((p) => SEARCH_KEYS.includes(p));
     });
 }
-export function findShellTool(tools: ToolDef[]): ToolDef | undefined {
+function findShellTool(tools: ToolDef[]): ToolDef | undefined {
     return tools.find((t) => SHELL_TOOL_NAME.test(t.function.name)) ??
         tools.find((t) => {
             const props = Object.keys(t.function.parameters?.properties ?? {});
             return props.length === 1 && /^(command|cmd|script|input)$/i.test(props[0]);
         });
 }
-export interface FencedToolSpec {
+interface FencedToolSpec {
     name: string;
     description?: string;
     parameterTypes: Record<string, string>;
@@ -137,7 +137,7 @@ export function formatFencedToolDefinitions(tools: ToolDef[], variantOverride?: 
     const build = FRAMING_VARIANTS[key] ?? FRAMING_VARIANTS.baseline;
     return build(tools) + hostPlatformNote(findShellTool(tools), undefined, findWriteTool(tools));
 }
-export function shellDialect(shell: ToolDef | undefined, platform: NodeJS.Platform = process.platform): "posix" | "powershell" | undefined {
+function shellDialect(shell: ToolDef | undefined, platform: NodeJS.Platform = process.platform): "posix" | "powershell" | undefined {
     if (!shell)
         return undefined;
     const override: string | undefined = undefined;
@@ -152,7 +152,7 @@ export function shellDialect(shell: ToolDef | undefined, platform: NodeJS.Platfo
         return "posix";
     return platform === "win32" ? "powershell" : "posix";
 }
-export function hostPlatformNote(shell: ToolDef | undefined, platform: NodeJS.Platform = process.platform, writeTool?: ToolDef): string {
+function hostPlatformNote(shell: ToolDef | undefined, platform: NodeJS.Platform = process.platform, writeTool?: ToolDef): string {
     if (platform !== "win32" || !shell)
         return "";
     if (shellDialect(shell, platform) === "posix") {
@@ -181,7 +181,7 @@ You are NOT in a Linux sandbox and have no \`/mnt/data\`. The working directory 
 export function currentFramingVariant(fallback: string = "baseline"): string {
     return fallback;
 }
-export function defaultFramingForTone(tone?: string): string | undefined {
+function defaultFramingForTone(tone?: string): string | undefined {
     if (tone === "Claude_Opus")
         return "relay_batch";
     if (tone === "Claude_Sonnet")
@@ -203,7 +203,7 @@ export function defaultFramingForModel(model: string): string | undefined {
 }
 const SONNET_5_DEFAULT_FRAMING = "relay";
 const SONNET_5_5_DEFAULT_FRAMING = "relay";
-export interface TranscriptStyle {
+interface TranscriptStyle {
     framingTag: string | null;
     systemTag: string;
 }
@@ -667,7 +667,7 @@ function parseFencedInner(spec: FencedToolSpec, inner: string): Record<string, u
     }
     return args;
 }
-export interface FencedParseResult {
+interface FencedParseResult {
     calls: ParsedToolCall[];
     leftover: string;
     firstStart?: number;
@@ -756,14 +756,4 @@ export function parseFencedToolCalls(text: string, specs: Map<string, FencedTool
     const calls = fences.map(fence => makeCall(fence.name, fence.args));
     const documentRanges = fences.length === 2 || fences.length === 3 ? fences.map(({ start, end }) => ({ start, end })) : undefined;
     return { calls, leftover: proseOutsideFences(text, fences), firstStart: fences[0]?.start, documentRanges };
-}
-export function findToolFenceRanges(text: string, specs: Map<string, FencedToolSpec>): FenceRange[] {
-    return toolFences(text, specs).map(({ start, end }) => ({ start, end }));
-}
-export function findFirstToolFence(text: string, specs: Map<string, FencedToolSpec>): {
-    start: number;
-    end: number;
-} | null {
-    const first = toolFences(text, specs)[0];
-    return first ? { start: first.start, end: first.end } : null;
 }

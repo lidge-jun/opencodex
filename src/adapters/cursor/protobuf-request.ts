@@ -33,7 +33,7 @@ import type { CursorRunRequest } from "./types";
 export {
   CURSOR_EXTERNAL_CURRENT_REQUEST_GUIDANCE, CURSOR_EXTERNAL_ROOT_BLOB_LIMIT, CURSOR_EXTERNAL_ROOT_BYTE_LIMIT,
   CURSOR_EXTERNAL_TOOL_CONTINUATION_TEXT, CURSOR_GROK_CODE_MODE_CONTINUATION_GUIDANCE,
-  CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT, CURSOR_MISSING_TOOL_RESULT, CURSOR_ROUTING_LEVEL_PARAMETER_ID,
+  CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT, CURSOR_ROUTING_LEVEL_PARAMETER_ID,
   activePromptText, cursorToolResultPart,
 } from "./protobuf-history";
 
@@ -51,7 +51,7 @@ function modelVisibleToolText(definition: McpToolDefinition): string {
   });
 }
 
-export interface PreparedCursorRunRequest {
+interface PreparedCursorRunRequest {
   bytes: Uint8Array;
   blobRequestScope: CursorBlobRequestScopeToken;
   /** Only present when the caller asked for it; see prepareCursorRunRequest(). */

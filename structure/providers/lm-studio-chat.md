@@ -17,8 +17,8 @@ Non-text native instruction parts fail explicitly rather than being discarded; t
 developer image/audio messages retain the existing user-compatible mapping.
 Translated developer documents retain file parts in a user message at the tool-barrier-adjusted
 timeline slot; accompanying text joins the leading instruction block in IR order.
-Tests: `tests/adapters/openai/openai-chat-single-system.test.ts` and
-`tests/config/lmstudio-system-policy.test.ts`.
+Tests: tests/adapters/openai/openai-chat-single-system.test.ts and
+tests/config/lmstudio-system-policy.test.ts.
 
 Configuration uses the optional boolean in `src/types/provider.ts` and
 `src/config/schema/leaf-validators.ts`. `data/providers/registry.v1.json` seeds

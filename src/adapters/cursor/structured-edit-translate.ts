@@ -6,9 +6,9 @@ const PATH_ARG_KEYS = ["file_path", "filePath", "path", "filepath", "filename", 
 const OLD_STRING_KEYS = ["old_string", "oldString", "oldtext", "old_text", "old_content", "oldContent", "before", "search"] as const;
 const NEW_STRING_KEYS = ["new_string", "newString", "newtext", "new_text", "contents", "content", "new_contents", "newContents", "after", "replace"] as const;
 
-export type StructuredEditPair = { old_string: string; new_string: string };
+type StructuredEditPair = { old_string: string; new_string: string };
 
-export type StructuredEditTranslation =
+type StructuredEditTranslation =
   | { patch: string; error?: undefined }
   | { error: string; patch?: undefined };
 

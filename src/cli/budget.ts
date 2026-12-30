@@ -43,7 +43,7 @@ function eventLine(event: WorkflowBudgetEvent, now: number): string {
   return `  ${compactAge(event.at, now)}  ${event.rootId}  ${what}, ${event.sends} sends, ${event.children} subagents${spend}`;
 }
 
-export function budgetLines(state: BudgetState, now: number, rootId?: string): string[] {
+function budgetLines(state: BudgetState, now: number, rootId?: string): string[] {
   const roots = rootId === undefined ? state.roots ?? [] : state.root ? [state.root] : [];
   const lines = roots.length > 0
     ? tableLines(["ROOT", "RUNNING", "SENDS", "SUBAGENTS", "WINDOW", "SENDS EVER"], roots.map(root => [

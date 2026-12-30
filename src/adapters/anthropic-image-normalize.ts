@@ -8,8 +8,8 @@ import {
   type ImageBlockRef,
 } from "./anthropic-image-guard";
 
-export type { TierSpec, NormalizeOptions, EncodeFn, ValidateFn } from "./anthropic-image-codec";
-export { TIER_SPECS, MAX_INPUT_BASE64_LENGTH, IMAGE_NORMALIZE_CONCURRENCY, MAX_INPUT_PIXELS } from "./anthropic-image-codec";
+export type { NormalizeOptions, EncodeFn } from "./anthropic-image-codec";
+export { TIER_SPECS, IMAGE_NORMALIZE_CONCURRENCY } from "./anthropic-image-codec";
 export { IMAGE_NORMALIZE_CACHE_MAX_BYTES } from "./anthropic-image-codec";
 export { getNormalizeStatsForTests, resetNormalizeStateForTests, setNormalizeCacheLimitsForTests } from "./anthropic-image-codec";
 export { anthropicImageNormalizeRetainedStoreSnapshot, evictOldestAnthropicImageNormalizeForBudget } from "./anthropic-image-codec";
@@ -94,7 +94,7 @@ export interface NormalizeTarget {
   retainsBytesOnDrop?: boolean;
 }
 
-export interface NormalizeTargetsOptions extends NormalizeOptions {
+interface NormalizeTargetsOptions extends NormalizeOptions {
   /** Total base64 budget across all targets. Default: TOTAL_IMAGE_BASE64_BUDGET. */
   budget?: number;
   /**

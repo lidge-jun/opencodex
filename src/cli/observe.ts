@@ -371,5 +371,3 @@ export async function handleObserveCommand(argv: string[], deps: ObserveStreamDe
   });
   return exit || streamExit;
 }
-
-export const OBSERVE_USAGE = USAGE;

@@ -1,14 +1,8 @@
 import { createPublicKey, verify as verifyBytes } from "node:crypto";
 import { publicEvidenceId } from "./ids";
 import {
-  loadExistingPublicPublisher,
-  signPublicPublisherDigest,
-  verifyPublicEvidenceBundle,
-} from "./signature";
-import {
   PUBLIC_EVIDENCE_REVOCATION_SCHEMA_VERSION,
   type PublicEvidenceBundleV1,
-  type PublicEvidenceRevocationV1,
   type PublicPublisherV1,
   type PublicRevocationReasonV1,
   type PublicRevocationTargetV1,
@@ -91,51 +85,6 @@ function revocationPayload(
     targets,
     reason,
   };
-}
-
-export function createPublicEvidenceRevocation(input: {
-  configDir?: string;
-  targetBundle: PublicEvidenceBundleV1;
-  issuedDayUtc: string;
-  targets: PublicRevocationTargetV1[];
-  reason: PublicRevocationReasonV1;
-}): PublicEvidenceRevocationV1 {
-  // Validate the target and every caller-controlled field before touching publisher state.
-  if (verifyPublicEvidenceBundle(input.targetBundle).status !== "cryptographically_valid") {
-    throw new PublicEvidenceValidationError("revocation_target", "revocation target bundle is not cryptographically valid");
-  }
-  if (!validDay(input.issuedDayUtc)) {
-    throw new PublicEvidenceValidationError("revocation_day", "issuedDayUtc is invalid");
-  }
-  if (!REASONS.has(input.reason)) {
-    throw new PublicEvidenceValidationError("revocation_reason", "unsupported revocation reason");
-  }
-  const targets = canonicalTargets(input.targets);
-  if (!validateTargetsAgainstBundle(targets, input.targetBundle)) {
-    throw new PublicEvidenceValidationError("revocation_target", "revocation target is unknown to target bundle");
-  }
-
-  const handle = loadExistingPublicPublisher(input.configDir);
-  if (!handle || !samePublisher(handle.publisher, input.targetBundle.publisher)) {
-    throw new PublicEvidenceValidationError(
-      "revocation_publisher",
-      "revocation requires the existing publisher key that signed the target bundle",
-    );
-  }
-  const revocationId = publicEvidenceId(
-    "revocation",
-    revocationPayload(input.issuedDayUtc, handle.publisher, targets, input.reason),
-  );
-  const signature = signPublicPublisherDigest(handle, revocationId);
-  return Object.freeze({
-    schemaVersion: PUBLIC_EVIDENCE_REVOCATION_SCHEMA_VERSION,
-    revocationId,
-    issuedDayUtc: input.issuedDayUtc,
-    publisher: handle.publisher,
-    targets,
-    reason: input.reason,
-    signature: Object.freeze({ algorithm: "ed25519" as const, signedDigest: revocationId, signature }),
-  });
 }
 
 export function verifyPublicEvidenceRevocation(

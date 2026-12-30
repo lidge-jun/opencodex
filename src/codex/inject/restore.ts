@@ -434,7 +434,7 @@ function historyPreflightRefusalEnvelope(historyError: string): CodexNativeResto
  * translates it into the separate question the restore actually needs answered: may
  * OpenCodex routing come out of `config.toml`, and what has to stay if it does.
  */
-export type RestoreHistoryDisposition =
+type RestoreHistoryDisposition =
   | { kind: "proceed" }
   | { kind: "stand-down"; retainProviderTable: boolean }
   | { kind: "refuse"; reason: string };

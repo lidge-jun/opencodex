@@ -7,7 +7,7 @@ export interface RouteRequest {
   exclusive: boolean;
 }
 
-export const NO_ROUTE_REQUEST: RouteRequest = { explicitRoute: null, exclusive: false };
+const NO_ROUTE_REQUEST: RouteRequest = { explicitRoute: null, exclusive: false };
 
 export function splitRouteRequest(value: unknown, ctx: ManagementContext): { body: unknown; route: RouteRequest } | { error: Response } {
   if (!isRecord(value) || (!("explicitRoute" in value) && !("exclusive" in value))) return { body: value, route: NO_ROUTE_REQUEST };

@@ -10,8 +10,8 @@ import {
 import { normalizeCursorIdentityScope, pruneTtlMap, touchLruMapEntry } from "./bounded-map";
 
 export const CURSOR_CHECKPOINT_TTL_MS = 15 * 60_000;
-export const CURSOR_CHECKPOINT_MAX_ENTRIES = 64;
-export const CURSOR_CHECKPOINT_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
+const CURSOR_CHECKPOINT_MAX_ENTRIES = 64;
+const CURSOR_CHECKPOINT_MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 
 export type CursorCheckpointInvalidationReason =
   | "missing_ref"
@@ -80,7 +80,7 @@ export function installCursorCheckpointClockForTests(input: {
   if (input.clear) clearScheduleFn = input.clear;
 }
 
-export function resetCursorCheckpointClockForTests(): void {
+function resetCursorCheckpointClockForTests(): void {
   nowFn = () => Date.now();
   scheduleFn = (fn, ms) => {
     const timer = setTimeout(fn, ms);
@@ -288,17 +288,6 @@ export function getCursorCheckpointForPrefix(input: {
     foundRef = ref;
   }
   return getCursorCheckpoint(foundRef);
-}
-
-export function getLatestCursorCheckpoint(
-  match: (snapshot: CursorCheckpointSnapshot) => boolean,
-): CursorCheckpointSnapshot | undefined {
-  prune();
-  let found: CursorCheckpointSnapshot | undefined;
-  for (const snapshot of store.snapshots.values()) {
-    if (match(snapshot)) found = snapshot;
-  }
-  return found ? getCursorCheckpoint(found.ref) : undefined;
 }
 
 export function getCursorCheckpoint(ref: string | undefined): CursorCheckpointSnapshot | undefined {

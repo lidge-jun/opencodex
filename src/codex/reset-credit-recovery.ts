@@ -34,7 +34,7 @@ export type CodexReservedOperationId = string & {
   readonly [CODEX_RESERVED_OPERATION_ID_BRAND]: true;
 };
 
-export const CODEX_RESET_CREDIT_OPERATION_ID_PATTERN =
+const CODEX_RESET_CREDIT_OPERATION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function isCodexResetCreditOperationId(value: unknown): value is string {
@@ -49,7 +49,7 @@ export function isResetCreditAccountReceipt(value: unknown): value is string {
  * Upstream reset-credit `id`, which upstream defines as opaque. The bound only keeps an empty,
  * whitespace-bearing or unbounded value from being displayed, persisted or forwarded as `credit_id`.
  */
-export const CODEX_RESET_CREDIT_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
+const CODEX_RESET_CREDIT_ID_PATTERN = /^[\x21-\x7e]{1,256}$/;
 
 export function isCodexResetCreditId(value: unknown): value is string {
   return typeof value === "string" && CODEX_RESET_CREDIT_ID_PATTERN.test(value);
@@ -65,7 +65,7 @@ export type CodexResetCreditRecoveryAuthorization = Readonly<{
   rejection: CodexPreStreamRejection;
 }>;
 
-export type CodexResetCreditDispatchOutcome =
+type CodexResetCreditDispatchOutcome =
   | Readonly<{ kind: "refresh-required"; code: "reset" | "already_redeemed" }>
   | Readonly<{ kind: "stopped"; code: "nothing_to_reset" | "no_credit" }>
   | Readonly<{
@@ -74,7 +74,7 @@ export type CodexResetCreditDispatchOutcome =
     operationId: string;
   }>;
 
-export type CodexResetCreditRecoveryResult =
+type CodexResetCreditRecoveryResult =
   | CodexResetCreditDispatchOutcome
   | Readonly<{
     kind: "not-dispatched";
@@ -101,7 +101,7 @@ export interface CodexResetCreditLogicalTurn {
   readonly operationId: string;
 }
 
-export type CodexResetCreditRecoveryCapacity = Readonly<{
+type CodexResetCreditRecoveryCapacity = Readonly<{
   /** Outstanding adapter executions, including timed-out work that has not settled. */
   activeFlights: number;
   trackedAccounts: number;

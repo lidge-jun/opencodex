@@ -1,7 +1,7 @@
 /** Structured details from a Google error body (google.rpc.Status `details`). */
 import { parseUpstreamJsonPayload } from "./upstream-http-error";
 
-export interface GoogleErrorDetails {
+interface GoogleErrorDetails {
   /** `ErrorInfo.reason` from an entry typed `google.rpc.ErrorInfo`. */
   reason?: string;
   /** A `reason` found on an untyped detail entry (Cloud Code Assist sometimes omits `@type`). Retry hints only. */

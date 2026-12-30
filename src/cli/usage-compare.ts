@@ -33,7 +33,7 @@ const USAGE_COMPARE_USAGE = `Usage:
       [--provider <name>] [--model <id>] [--api-key-id <id>] [--json]`;
 
 type CompareRange = "today" | "7d" | "30d";
-export type UsageCompareDeps = RuntimeApiDeps & Pick<LocalManagementReadDeps, "directFetch"> & {
+type UsageCompareDeps = RuntimeApiDeps & Pick<LocalManagementReadDeps, "directFetch"> & {
   now?: () => number;
   readRuntime?: typeof readRuntimePort;
 };
@@ -67,7 +67,7 @@ function parseCompareRange(raw: string): CompareRange {
 }
 
 /** Named range at `now`, then the same range evaluated one equal window earlier. */
-export function compareUsageWindows(range: CompareRange, now: number): {
+function compareUsageWindows(range: CompareRange, now: number): {
   current: UsageTimeWindow;
   previous: UsageTimeWindow;
   days: number;

@@ -5,7 +5,7 @@ import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { hardenSecretDir } from "../lib/windows-secret-acl";
 import { linkDir } from "./paths";
 
-export interface CompensationEntry {
+interface CompensationEntry {
   reason: "compensation_failed";
   since: string;
 }
@@ -15,7 +15,7 @@ export interface CompensationStore {
   entries: Record<string, CompensationEntry>;
 }
 
-export class CompensationStoreError extends Error {
+class CompensationStoreError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "CompensationStoreError";

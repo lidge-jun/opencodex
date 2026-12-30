@@ -23,7 +23,7 @@ const DISPATCH_TOOL: OcxTool = {
   strict: false,
 };
 
-export interface ChatToolDispatchProjection {
+interface ChatToolDispatchProjection {
   parsed: OcxParsedRequest;
   /** Client tools the dispatcher currently stands in for. */
   loaded: ReadonlySet<string>;

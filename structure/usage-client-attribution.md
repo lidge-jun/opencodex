@@ -49,10 +49,10 @@ The filter index stores the normalized client label, so a binary with a differen
 labels it does not know as `unknown`. Every roster change bumps
 `USAGE_FILTER_INDEX_SCHEMA_VERSION`, and because a version mismatch rebuilds the projection in either
 direction, a downgrade and a later upgrade each start from the ledger.
-`tests/usage/usage-filter-index.test.ts` pins the roster to the current version.
+tests/usage/usage-filter-index.test.ts pins the roster to the current version.
 
-`tests/usage/usage-client-attribution.test.ts` and
-`tests/usage/request-log-normalization.test.ts` cover those boundaries.
+tests/usage/usage-client-attribution.test.ts and
+tests/usage/request-log-normalization.test.ts cover those boundaries.
 
 A completed JEV decision stays on the parent usage row when the post-decision consent and scope
 recheck refuses, is cancelled or throws. Responses, translated Chat and translated Messages each finalize that row through
@@ -62,11 +62,11 @@ The admitted `POST /v1/alpha/search` route sets `requestKind` to `alpha_search` 
 The recent ring, ledger and history retain only this fixed value. It adds no URL, query or body.
 Other routes, including model turns with a hosted search tool, omit the field. Never infer it
 from model identity, missing usage or the shape of a legacy row. Covered by
-`tests/server/server-search.test.ts` and `tests/usage/request-history-index.test.ts`.
+tests/server/server-search.test.ts and tests/usage/request-history-index.test.ts.
 
-Request-log rows and usage.jsonl rows carry `requestBody` (#3023): `wireBytes` as received, the `encoding` (`identity`, `zstd`, `gzip` or `deflate`), `decodedBytes`, and `receiveMs`, the reader's read, decode and parse time (#9434). `readBoundedJsonRequestBody` in `src/server/request-decompress.ts` records them in `src/server/request-body-facts.ts` once a body was read and decoded in full, into a holder keyed by the Request; `src/server/admitted-http-turn.ts` binds the holder of the request it hands to the handler to that turn's log context, so every admitted JSON data route records it and a route that reads no JSON body records nothing. `src/usage/request-body.ts` validates the field on every write and read; a row without it, or with a malformed one, keeps every other field, and a reader that predates the field drops it because `src/usage/log.ts` rebuilds rows from known fields. `/api/logs` and `ocx logs --json` show it as part of the row. Coverage: `tests/usage/request-body-log.test.ts`.
+Request-log rows and usage.jsonl rows carry `requestBody` (#3023): `wireBytes` as received, the `encoding` (`identity`, `zstd`, `gzip` or `deflate`), `decodedBytes`, and `receiveMs`, the reader's read, decode and parse time (#9434). `readBoundedJsonRequestBody` in `src/server/request-decompress.ts` records them in `src/server/request-body-facts.ts` once a body was read and decoded in full, into a holder keyed by the Request; `src/server/admitted-http-turn.ts` binds the holder of the request it hands to the handler to that turn's log context, so every admitted JSON data route records it and a route that reads no JSON body records nothing. `src/usage/request-body.ts` validates the field on every write and read; a row without it, or with a malformed one, keeps every other field, and a reader that predates the field drops it because `src/usage/log.ts` rebuilds rows from known fields. `/api/logs` and `ocx logs --json` show it as part of the row. Coverage: tests/usage/request-body-log.test.ts.
 
-Request-log rows and usage.jsonl rows from the Claude Messages ingress carry `clientDelivery` (#9692): the client's `stream` field (`true`, `false`, `omitted` or `unknown`), the downstream `mode` (`sse`, collected `json`, or `buffered_sse` for a collected answer sent to an SSE client in one piece; absent when no answer response was produced and on native Anthropic passthrough, managed native Messages and the direct Antigravity lane, which do not measure delivery) and, on SSE, `textDeltas` with request-relative `firstTextMs` and `lastTextMs`. `src/server/claude-messages.ts` records the preference once the body is read. The translated SSE branch counts through the `onTextDelta` hook of `responsesSseToAnthropicSse` (`src/claude/outbound.ts`), which runs where each visible text delta is enqueued; pings, thinking, tool input and control frames never count. The shared Responses core writes the final row when it sees the upstream terminal, which can precede the last enqueued text, so `deferFinalRequestLogUntilTranslated` (`src/server/client-delivery.ts`) holds that write until the translator's `onSettled` hook reports that it finished, failed or was cancelled, then performs the ordinary write (client-close classification and link-turn release unchanged); it never waits on the client reading, and an outer owner that already intercepts keeps ownership. The same hold covers the collected-JSON branch until its body produces an answer: a buffered body whose non-SSE media type is finalized synchronously, or a successful answer parsed as JSON, records `buffered_sse` or `json` for the response the handler actually returns, while a failed or unparseable buffered body leaves `mode` absent instead of claiming `buffered_sse`. `src/usage/client-delivery.ts` validates the field on every write and read, and offsets appear only with a positive SSE count. No content, header or credential is recorded. The Logs detail dialog shows it as Client delivery; enqueued is not received or rendered. While a translated request is active, `src/server/client-delivery-live.ts` keeps a bounded (64-entry, seven-day) registry keyed by request id and derives read-time snapshots from the same live counters and timestamps, separating upstream generation (`deliverySummary.semanticBytes`, generation window) from downstream text enqueue; no message text, headers or credentials are stored or returned, and an absent counter stays unavailable while 0 is observed zero. `GET /api/logs` returns those snapshots as `active` for unfiltered and exact `requestId` reads (queries narrowed by provider, model, account, conversation, status or protocol mode omit live entries rather than widening past their row filter; authenticated admission and the cursor window are unchanged), `src/usage/client-delivery-live.ts` validates them on read, and the Logs page lists active requests while its live detail polls `GET /api/logs?requestId=...` until the final row replaces the snapshot. Coverage: `tests/claude-integration/claude-client-delivery.test.ts`, `gui/tests/logs-client-delivery-live.test.tsx`.
+Request-log rows and usage.jsonl rows from the Claude Messages ingress carry `clientDelivery` (#9692): the client's `stream` field (`true`, `false`, `omitted` or `unknown`), the downstream `mode` (`sse`, collected `json`, or `buffered_sse` for a collected answer sent to an SSE client in one piece; absent when no answer response was produced and on native Anthropic passthrough, managed native Messages and the direct Antigravity lane, which do not measure delivery) and, on SSE, `textDeltas` with request-relative `firstTextMs` and `lastTextMs`. `src/server/claude-messages.ts` records the preference once the body is read. The translated SSE branch counts through the `onTextDelta` hook of `responsesSseToAnthropicSse` (`src/claude/outbound.ts`), which runs where each visible text delta is enqueued; pings, thinking, tool input and control frames never count. The shared Responses core writes the final row when it sees the upstream terminal, which can precede the last enqueued text, so `deferFinalRequestLogUntilTranslated` (`src/server/client-delivery.ts`) holds that write until the translator's `onSettled` hook reports that it finished, failed or was cancelled, then performs the ordinary write (client-close classification and link-turn release unchanged); it never waits on the client reading, and an outer owner that already intercepts keeps ownership. The same hold covers the collected-JSON branch until its body produces an answer: a buffered body whose non-SSE media type is finalized synchronously, or a successful answer parsed as JSON, records `buffered_sse` or `json` for the response the handler actually returns, while a failed or unparseable buffered body leaves `mode` absent instead of claiming `buffered_sse`. `src/usage/client-delivery.ts` validates the field on every write and read, and offsets appear only with a positive SSE count. No content, header or credential is recorded. The Logs detail dialog shows it as Client delivery; enqueued is not received or rendered. While a translated request is active, `src/server/client-delivery-live.ts` keeps a bounded (64-entry, seven-day) registry keyed by request id and derives read-time snapshots from the same live counters and timestamps, separating upstream generation (`deliverySummary.semanticBytes`, generation window) from downstream text enqueue; no message text, headers or credentials are stored or returned, and an absent counter stays unavailable while 0 is observed zero. `GET /api/logs` returns those snapshots as `active` for unfiltered and exact `requestId` reads (queries narrowed by provider, model, account, conversation, status or protocol mode omit live entries rather than widening past their row filter; authenticated admission and the cursor window are unchanged), `src/usage/client-delivery-live.ts` validates them on read, and the Logs page lists active requests while its live detail polls `GET /api/logs?requestId=...` until the final row replaces the snapshot. Coverage: tests/claude-integration/claude-client-delivery.test.ts, gui/tests/logs-client-delivery-live.test.tsx.
 
 Usage reports with an app label beyond the original roster keep the optional `apps` breakdown
 only for a reader that advertises support for each of those labels in the `ocx-apps` parameter
@@ -131,7 +131,7 @@ streaming scan the projection exists to replace. The pager keeps one fetch curso
 buffer per branch, so merging the branch heads returns one ascending, de-duplicated page bounded by
 `CANDIDATE_PAGE_SIZE` while each candidate is fetched about once; a branch that fetched past what
 the merge needed carries that surplus into the next page instead of reading it again.
-`tests/usage/usage-filter-paging.test.ts` asserts that no paged branch plan carries a temp B-tree,
+tests/usage/usage-filter-paging.test.ts asserts that no paged branch plan carries a temp B-tree,
 and pins branch-cursor order, the page bound, and the corrupt-projection rebuild.
 
 The index keeps its `-wal` and `-shm` sidecars after the last connection closes
@@ -145,7 +145,7 @@ default deletes them on the final close, which changed the config directory on
 every filtered query. On Windows a changed
 config directory re-runs its ACL harden, whose inherited-ACE rewrite moves `usage.jsonl`'s
 ChangeTime, and both the usage aggregate and this index then rebuild from the whole ledger.
-`tests/usage/usage-filter-index.test.ts` asserts that filtered queries after the first leave the
+tests/usage/usage-filter-index.test.ts asserts that filtered queries after the first leave the
 directory's entries and times unchanged.
 
 The reader also receives the snapshot's revision, boundary offset and trailing digest. When the
@@ -164,7 +164,7 @@ volume `st_dev` can change across reboots while `path`, `st_ino`, and `birthtime
 verifying the persisted 64 KiB `boundary_digest` (`usageLedgerBoundaryMatchesSync`); active
 refreshes update `source_dev` to the live device number so same-boot scanner and cache checks keep
 strict `dev + ino` equality, while Linux and Windows keep strict persisted `dev` matching
-(`tests/usage/usage-filter-index-home-maintenance.test.ts`).
+(tests/usage/usage-filter-index-home-maintenance.test.ts).
 
 Growth is measured against the physical file size the snapshot recorded, not the processed byte
 boundary. A torn final row leaves the file larger than the boundary without being new content, so a
@@ -246,7 +246,7 @@ aggregation-input change is retried, the unusable index is never re-entered, and
 I/O failures still propagate. A nonselective filter (`client=all`, `device=all`, no provider/model/key) still reads
 every row in its window; `candidateRows` counts the rows selected and normalized for that call and
 `scope` says whether that is the whole candidate set or only the appended suffix, not how many SQL
-index entries were examined. `tests/usage/usage-filter-index.test.ts` asserts candidate counts against the whole
+index entries were examined. tests/usage/usage-filter-index.test.ts asserts candidate counts against the whole
 ledger, the append cursor, crash and two-writer generation handling, passive and fallback behavior,
 row tolerance, query plans, and parity with a full-scan oracle.
 
@@ -257,9 +257,9 @@ coverage within each date/surface partition after source and model projection. C
 memory accounting include these counters; filtered snapshot projection replaces them with the
 filtered totals. `src/remote/hub-usage.ts` accepts the optional bounded app list while stripping
 undeclared fields, and the hub computes it only for the authenticated key. Tests in
-`tests/usage/usage-client-attribution.test.ts`, `tests/usage/usage-aggregate-cache.test.ts` and
-`tests/server/hub-usage.test.ts` cover classification, projection, append and hub scope. The GUI
-validates app categories against the backend roster, and `gui/tests/usage-app-breakdown.test.tsx`
+tests/usage/usage-client-attribution.test.ts, tests/usage/usage-aggregate-cache.test.ts and
+tests/server/hub-usage.test.ts cover classification, projection, append and hub scope. The GUI
+validates app categories against the backend roster, and gui/tests/usage-app-breakdown.test.tsx
 checks that the source picker exposes the same categories apart from its all-app option.
 
 The unconfigured-key filter compares configured-admission rows to a captured snapshot of all
@@ -274,7 +274,7 @@ would. Before returning, the read validates the ledger against the snapshot as t
 (identity, revision and boundary digest), so a ledger replaced or rewritten during the slices
 retries against its new projection. A passive read, an unusable projection or more than
 65,536 groups keeps the streaming scan;
-`tests/usage/usage-filter-index.test.ts` checks both paths agree. The legacy count is the unclassified subset of the Codex app option for the selected device.
+tests/usage/usage-filter-index.test.ts checks both paths agree. The legacy count is the unclassified subset of the Codex app option for the selected device.
 Unselectable padded IDs remain in the configured membership set but are omitted from individual
 rows and counted separately, so they neither hide valid choices nor become unconfigured traffic.
 `src/server/management/usage-source-facets.ts` bounds concurrent scans. The session-only facets
@@ -284,7 +284,7 @@ results; an initial credential lacking the required dashboard scope still receiv
 Snapshots exceeding 1,024 configured keys, 256 characters per ID or 65,536 total ID characters
 are refused rather than truncated; retained accumulator estimates include the snapshot and cache
 identity. Invalid ledger rows mark unconfigured reports incomplete without claiming they were
-oversized. `tests/usage/usage-aggregate-cache.test.ts` covers append and snapshot identity.
+oversized. tests/usage/usage-aggregate-cache.test.ts covers append and snapshot identity.
 
 `src/server/index/link-management.ts` binds new source-filtered relay reads to the admitted link
 key. Source-filtered snapshot bounds cover only matching rows. `src/client/link-management-relay.ts`
@@ -300,7 +300,7 @@ The Messages ingress copies `classifierDecision.stage` into the optional `classi
 
 The Usage stage selector is available on local and direct Hub management connections, not on the Hub relay or Remote Link. The dashboard omits the selector and query parameter on relay connections. Connected CLI usage stays key-scoped and does not accept a stage selector.
 
-`src/server/management/logs-usage-routes.ts` keeps the legacy passive Usage response compatible by omitting the five new duration, breakdown and non-read input totals at serialization. Direct management and source-filtered reads bound to the admitted Link key retain those fields. The projection leaves shared cached totals intact (`tests/server/link-management-relay.test.ts`).
+`src/server/management/logs-usage-routes.ts` keeps the legacy passive Usage response compatible by omitting the five new duration, breakdown and non-read input totals at serialization. Direct management and source-filtered reads bound to the admitted Link key retain those fields. The projection leaves shared cached totals intact (tests/server/link-management-relay.test.ts).
 
 The shared stage selector accepts `all`, `stage1` and `stage2`: omitted means all traffic, while explicit `all` means both marked stages only. Invalid or repeated API selectors return 400. Successful `/api/logs` and `/api/request-history` list responses echo an explicitly supplied selector as top-level `classifierStage`, and omit it when no selector was supplied; CLI consumers can verify that the server applied the requested filter. Stage filtering composes with existing filters without widening authorization.
 
@@ -333,7 +333,7 @@ removed. Older names without a scope stay put.
 Prices are compared by content (`src/usage/price-answers.ts`). The accumulator records what each price lookup
 answered, and the totals are kept while the operator's price configuration and every recorded answer are
 unchanged. So a catalog refresh rescans the ledger only when it changes a price that recorded rows use.
-`tests/usage/usage-saved-totals.test.ts` covers both.
+tests/usage/usage-saved-totals.test.ts covers both.
 
 ## Credential recovery attempts
 
@@ -366,8 +366,8 @@ subject from the routed provider configuration, inbound wire and effective adapt
 policy and production adapters retain the resolved service-tier flags. A change to the request URL
 alone can keep the same subject.
 A recovery before the first send creates no extra row. Same-account waits and transport resends remain on the existing attempt.
-`tests/usage/key-attribution.test.ts` covers the split and non-split kinds; the loopback server
-case in `tests/server/server-google-antigravity-oauth-401-replay.test.ts` records separate 401
+tests/usage/key-attribution.test.ts covers the split and non-split kinds; the loopback server
+case in tests/server/server-google-antigravity-oauth-401-replay.test.ts records separate 401
 and 200 rows for a same-account refresh.
 
 ## Anthropic pool account tag
@@ -380,7 +380,7 @@ derives it from the attempt's frozen provider, so a failover split carries the n
 tag; the row's tag comes from the row's provider in `src/server/request-log.ts`. `src/usage/log.ts`
 and the request-log hydration keep only `p` plus six lowercase hex digits and drop anything else.
 Per-account summaries still key on `accountLogLabel` and ignore the tag
-(`tests/usage/request-log-anthropic-account-tag.test.ts`).
+(tests/usage/request-log-anthropic-account-tag.test.ts).
 Remote Link rows may carry an optional `link` object (transport, continuation, hashed thread and turn refs) while the link WebSocket feature is on; it is validated in `src/usage/link-log-fields.ts` and spread into the row, the persisted entry and hydration, and described in `structure/remote-link.md`.
 
 Opted-in native Gemini delivery uses `src/server/gemini-native-log.ts` for client and admission attribution,

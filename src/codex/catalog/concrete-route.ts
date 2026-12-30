@@ -1,7 +1,7 @@
 import type { RouteResult } from "../../router";
 import type { OcxConfig } from "../../types";
 
-export type ConcreteRouteResolver = (config: OcxConfig, modelId: string) => RouteResult;
+type ConcreteRouteResolver = (config: OcxConfig, modelId: string) => RouteResult;
 
 let resolver: ConcreteRouteResolver | null = null;
 

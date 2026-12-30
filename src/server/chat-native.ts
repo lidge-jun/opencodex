@@ -214,7 +214,7 @@ function chatCompletionJson(value: unknown): Rec | null {
   return value;
 }
 
-export interface HandleNativeChatOptions {
+interface HandleNativeChatOptions {
   req: Request;
   config: OcxConfig;
   logCtx: RequestLogContext;
@@ -232,7 +232,7 @@ export type NativeChatFinishLog = (
   closeReason?: "non_stream" | "terminal" | "client_cancel",
 ) => void;
 
-export interface NativeChatExecution extends HandleNativeChatOptions {
+interface NativeChatExecution extends HandleNativeChatOptions {
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   finishLog: NativeChatFinishLog;
   sendBudget?: RequestExecutionBudget;

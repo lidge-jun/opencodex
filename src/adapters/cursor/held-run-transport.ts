@@ -16,8 +16,6 @@ import { attachCursorStreamPipeline } from "./stream-pipeline";
 import type { CursorStreamBinding, CursorStreamHost, CursorTurnHandlers, HeldCursorResume } from "./transport";
 import type { CursorRunRequest } from "./types";
 
-export type { HeldCursorResume };
-
 function streamGone(host: CursorStreamHost): boolean {
   const { stream, session } = host;
   return !stream || !session || stream.destroyed || stream.closed || session.destroyed || session.closed;

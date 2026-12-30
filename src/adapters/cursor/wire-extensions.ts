@@ -17,7 +17,7 @@ export interface CursorWireTokenUsage {
   reasoningTokens?: number;
 }
 
-export type CursorInteractionUpdateExtension =
+type CursorInteractionUpdateExtension =
   | { kind: "thinkingNote"; text: string }
   | { kind: "routedModel"; displayName: string }
   | { kind: "toolRequestsListed" }

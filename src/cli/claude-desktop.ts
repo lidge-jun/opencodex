@@ -77,7 +77,7 @@ function printDesktopHelp(): void {
   ocx claude desktop import <path> [--apply]`);
 }
 
-export interface ApplyProfileDeps {
+interface ApplyProfileDeps {
   downloadDesktop3pModelsImpl?: typeof downloadDesktop3pModels;
   applyRemoteDesktopStoreImpl?: typeof applyRemoteDesktopStore;
   lifecycleLockDeps?: ClientLifecycleLockDeps;
@@ -366,7 +366,7 @@ function profileFileError(operation: "export" | "import", error: unknown): Error
   return new Error(`Claude Desktop 프로필 ${operation === "export" ? "내보내기" : "가져오기"} 실패: ${reason}`);
 }
 
-export function parseDesktopApplyArgs(
+function parseDesktopApplyArgs(
   flags: string[],
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole">,
   observed?: ClaudeDesktopModeObservation,
@@ -395,7 +395,7 @@ export function parseDesktopApplyArgs(
  * explicitly, because they already chose, and when first-party cannot run here — a connected client
  * or a disabled intercept — because offering it would be advice that fails.
  */
-export function gatewayModeExplanation(input: {
+function gatewayModeExplanation(input: {
   requestedExplicitly: boolean;
   config: Pick<OcxConfig, "claudeCode" | "runtimeRole">;
   connection?: ClientConnectionState;

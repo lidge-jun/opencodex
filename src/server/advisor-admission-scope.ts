@@ -43,7 +43,7 @@ export const ADVISOR_ADMISSION_SCOPE_HEADER = "x-opencodex-advisor-admission-sco
  * The wire bound both ends share: the decoder refuses a longer value, so the encoder must
  * refuse first rather than emit a header the peer is guaranteed to reject mid-request.
  */
-export const MAX_ADVISOR_ADMISSION_SCOPE_VALUE_LENGTH = 16_384;
+const MAX_ADVISOR_ADMISSION_SCOPE_VALUE_LENGTH = 16_384;
 
 /** A scope whose encoded form exceeds the shared wire bound. */
 export class AdvisorAdmissionScopeEncodedBoundExceeded extends Error {

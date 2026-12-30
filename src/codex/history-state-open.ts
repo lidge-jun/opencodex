@@ -12,7 +12,7 @@ import { Database, constants as sqliteConstants } from "bun:sqlite";
 const IMMUTABLE_READONLY_FLAGS = sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI;
 
 /** Is this the "there is no shared memory and I may not create it" open failure? */
-export function isStateDbCantOpenError(error: unknown): boolean {
+function isStateDbCantOpenError(error: unknown): boolean {
   const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
   const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   // Matched on the code with a message fallback, exactly like classifyRecoverableHistoryError:

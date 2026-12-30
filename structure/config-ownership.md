@@ -8,7 +8,7 @@ Ownership can be claimed only while the root is empty, so a writer calls
 `initializeConfigOwnership` before it creates anything there, its own lock files included. Saving
 the Codex runtime (`src/codex/runtime.ts`) does this before it takes the lock beside
 `codex-runtime.json`; otherwise a new home stays unowned and `ocx uninstall` refuses it
-(`tests/codex-integration/codex-catalog-writer.test.ts`).
+(tests/codex-integration/codex-catalog-writer.test.ts).
 
 `ocx start`, `ocx ensure` and `ocx sync` claim an absent or empty home before they take their first
 lock in it: `src/service/home-mutation-lease.ts` before the service-state lease, and
@@ -18,7 +18,7 @@ takes that mutex under Node, so creation lives in `src/lib/config-ownership-crea
 A home that already holds anything is never claimed. Homes OpenCodex 2.100.30 and earlier left
 unowned look the same as a directory that held someone's files first, so uninstall refuses both, and
 `src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
-(`tests/config/config-ownership-first-command.test.ts`).
+(tests/config/config-ownership-first-command.test.ts).
 
 Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged,
 including when the Codex home sits inside the OpenCodex state root. Advisor marks the table
@@ -183,12 +183,12 @@ Each check describes the filesystem at the moment it runs. Bun and Node expose n
 directory-handle-relative unlink, so the guarantee does not extend to a concurrent change made by the
 same account between a check and the removal that follows it.
 
-`tests/config/config-ownership-concurrent-record.test.ts` covers concurrent registrations, a
+tests/config/config-ownership-concurrent-record.test.ts covers concurrent registrations, a
 registration racing uninstall (with each outcome it can end in forced in order: removed, refused by
 the tombstone, reported after the run, and kept listed for the rerun behind a refused or partial run),
 the tombstone refusal for cached paths, a rerun after an interrupted uninstall or a leftover lock
 file, the busy lock, a home without metadata, and log rotation.
-`tests/config/config-ownership-removal.test.ts` and `tests/config/config-ownership-uninstall.test.ts`
+tests/config/config-ownership-removal.test.ts and tests/config/config-ownership-uninstall.test.ts
 cover linked and dangling parents, unreadable entries, a directory replaced after it is listed,
 final-component links, aliased roots, and the elevated refusal.
 
@@ -214,7 +214,7 @@ Every file that comes or goes changes the time of its folder, which ends the mem
 A folder that this process hardened, that is still the same object and whose list still shows the state
 above keeps its memo without another command. Without that rule a folder with explicit entries for SYSTEM
 or Administrators, which are kept, ran the three commands after every write into it. A strict runtime
-folder and elevated staging do not use the rule (`tests/windows/windows-acl-folder-renewal.test.ts`).
+folder and elevated staging do not use the rule (tests/windows/windows-acl-folder-renewal.test.ts).
 
 `src/lib/windows-secret-repair.ts` restores a private file that lost the entry of its user. It accepts a
 regular file with one name that belongs to the user and whose list is empty, or is cut off from its
@@ -234,9 +234,9 @@ An entry for Administrators counts for the user only if the account has those ri
 Only that command may also try a file owned by the Administrators group, which succeeds in an elevated
 terminal. Codex's own `auth.json` is never touched, also when both homes are one folder.
 
-`tests/windows/windows-secret-acl-order.test.ts`, `tests/windows/windows-secret-acl-verify.test.ts` and
-`tests/windows/windows-secret-repair.test.ts` cover these rules;
-`tests/windows/windows-secret-repair-native.test.ts` repairs real files on Windows.
+tests/windows/windows-secret-acl-order.test.ts, tests/windows/windows-secret-acl-verify.test.ts and
+tests/windows/windows-secret-repair.test.ts cover these rules;
+tests/windows/windows-secret-repair-native.test.ts repairs real files on Windows.
 
 ### Checks that read in the process first
 
@@ -263,5 +263,5 @@ Both reads share one limit, the caller's or five seconds, whichever is shorter. 
 checked before every object. Reading
 that takes longer is a failed check and counts as one that ran out of time. A read in the process cannot be interrupted,
 and nothing else runs on that thread until it is over. That is why only local fixed drives are read there.
-`tests/windows/windows-held-permissions.test.ts` covers the order of these steps and
-`tests/windows/windows-owner-acl-readers-native.test.ts` compares both readers on real files.
+tests/windows/windows-held-permissions.test.ts covers the order of these steps and
+tests/windows/windows-owner-acl-readers-native.test.ts compares both readers on real files.

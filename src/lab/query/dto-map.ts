@@ -33,7 +33,7 @@ const URL_USERINFO = /https?:\/\/[^/\s:@]+:[^/\s@]+@/gi;
 const WINDOWS_PATH = /[A-Za-z]:\\(?:[^\\:*?"<>|\r\n]+\\)*[^\\:*?"<>|\r\n]*/g;
 const POSIX_HOME = /(?:^|[^A-Za-z0-9_])(?:\/home\/|\/Users\/|~\/)[^\s"'<>|]+/g;
 
-export function sanitizePublicText(value: string | null | undefined, max = 256): string | null {
+function sanitizePublicText(value: string | null | undefined, max = 256): string | null {
   if (value === null || value === undefined) return null;
   let out = sanitizeDiagnostic(value);
   out = out.replace(SECRETISH, "[redacted]");

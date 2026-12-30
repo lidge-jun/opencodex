@@ -21,9 +21,9 @@ import {
   vibeProfileRoot,
 } from "./profiles";
 
-export const VIBE_ACP_QUOTA_SOURCE = "vibe-acp:observation";
+const VIBE_ACP_QUOTA_SOURCE = "vibe-acp:observation";
 
-export interface VibeAcpUnifiedProjection {
+interface VibeAcpUnifiedProjection {
   accounts: UnifiedAccountQuota[];
   windows: UnifiedQuotaWindow[];
   observed: boolean;

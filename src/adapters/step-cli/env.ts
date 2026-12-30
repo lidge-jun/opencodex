@@ -16,18 +16,3 @@ export function buildStepCliEnv(
   env.STEP_CODING_AGENT_SESSION_DIR = stepCliSessionDir(openCodexHome);
   return env;
 }
-
-/**
- * Keep the operator's StepCode profile (`step_plan`, `step_plan_oversea`, …) intact. The profile
- * lives in `auth.json` beside the credential and decides both the model endpoint and the region.
- */
-export const STEP_CLI_FORBIDDEN_ENV_PREFIXES: readonly string[] = Object.freeze([
-  "STEP_",
-  "STEPCODE_",
-  "OPENCODEX_",
-]);
-
-/** Report any env key a caller is about to pass that the scoped builder must never forward. */
-export function forbiddenStepCliEnvKeys(keys: readonly string[]): string[] {
-  return keys.filter(key => STEP_CLI_FORBIDDEN_ENV_PREFIXES.some(prefix => key.startsWith(prefix)));
-}

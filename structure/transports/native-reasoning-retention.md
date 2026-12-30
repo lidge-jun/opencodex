@@ -57,8 +57,8 @@ Messages passthrough, the Responses and Chat endpoints, or a provider answer tha
 body, which is already finished when it is translated. The direct Messages encoder has no such limit:
 `directEncodersApply` in `src/server/inference/client-encoder-delivery.ts` never selects it for a
 Responses upstream, where these opaque items come from. The guard never edits replayed history.
-`tests/claude-integration/claude-empty-reasoning-loop.test.ts` covers both sides of the limit, and
-`tests/claude-integration/claude-native-reasoning-flood.test.ts` covers replay of longer histories.
+tests/claude-integration/claude-empty-reasoning-loop.test.ts covers both sides of the limit, and
+tests/claude-integration/claude-native-reasoning-flood.test.ts covers replay of longer histories.
 
 ## Combo tool-loop continuation
 
@@ -66,7 +66,7 @@ A combo picks a target per request, but a tool loop spans several requests that 
 
 `src/server/responses/combo-tool-loop-pin.ts` pins a request whose `input` (or Chat `messages`) ends with a tool output to the target that completed the lane's previous turn, recalled from `src/server/responses/combo-session-recall.ts` under its existing TTL, ownership and lane rules. The pin applies only while that target passes every current filter: provider enabled, still a combo member, out of cooldown, metered consent and per-request eligibility. It uses a non-mutating pick preview, so rotation state is unchanged, skips the JEV decision, and records `combo-tool-loop-pin` as the selected route reason. A JEV Combo in `decide` mode reapplies the effort its decision set for the turn, recalled with the target, only when the decided target completed the previous request and still offers that effort. When a fallback target completed it, no decision effort is recorded and the continuation uses ordinary Combo effort policy ([JEV decision](../providers/jev-decision.md)). A new user message is never pinned, and override routes (compaction, main hard-lock fallback) neither record nor read a lane target.
 
-When the pinned target is unavailable or fails, normal selection and failover run, and each strict serializer accepts foreign history instead of refusing it. `sanitizeReasoningInputContent` in `src/adapters/openai-responses/reasoning.ts` gives every assistant tool-call turn with no reasoning item a `reasoning_text: " "` item at its head on destinations with `requiresPlaintextReasoningReplay`. That is the Responses twin of the Chat adapter's `reasoning_content: " "` placeholder (#5421): a fixed single space, never invented reasoning. Gemini on AI Studio receives the validator sentinel for an unsigned first call, as Antigravity and Vertex already did ([Google provider](../providers/google.md#google-tool-call-thought-signature-replay)). Anthropic receives the call as an ordinary `tool_use`/`tool_result` pair with no thinking block. The opaque-only eligibility rule in `core-replay.ts` is unchanged. Coverage: `tests/server/server-combo-tool-loop-continuation.test.ts`, `tests/providers/deepseek-bare-tool-call-replay.test.ts` and `tests/adapters/google/google-ai-studio-foreign-call-signature.test.ts`.
+When the pinned target is unavailable or fails, normal selection and failover run, and each strict serializer accepts foreign history instead of refusing it. `sanitizeReasoningInputContent` in `src/adapters/openai-responses/reasoning.ts` gives every assistant tool-call turn with no reasoning item a `reasoning_text: " "` item at its head on destinations with `requiresPlaintextReasoningReplay`. That is the Responses twin of the Chat adapter's `reasoning_content: " "` placeholder (#5421): a fixed single space, never invented reasoning. Gemini on AI Studio receives the validator sentinel for an unsigned first call, as Antigravity and Vertex already did ([Google provider](../providers/google.md#google-tool-call-thought-signature-replay)). Anthropic receives the call as an ordinary `tool_use`/`tool_result` pair with no thinking block. The opaque-only eligibility rule in `core-replay.ts` is unchanged. Coverage: tests/server/server-combo-tool-loop-continuation.test.ts, tests/providers/deepseek-bare-tool-call-replay.test.ts and tests/adapters/google/google-ai-studio-foreign-call-signature.test.ts.
 
 
 ## Cold opaque-state rejection recovery
@@ -83,7 +83,7 @@ outbound encrypted function output. Existing transport retries retain their sepa
 Text/tool commitment, ambiguous-resend ownership, non-replayable responses, configured send limits
 and the one-shot guard still prohibit unsafe replay. The outbound rebuild preserves store:false and
 paired tool calls/results; this path never edits the on-disk conversation. It does not decrypt native
-ciphertext or add a new plaintext reconstruction rule. `tests/responses/responses-cold-opaque-recovery.test.ts`
-and `tests/responses/responses-azure-opaque-blob-recovery.test.ts` cover cold recovery and the negatives.
+ciphertext or add a new plaintext reconstruction rule. tests/responses/responses-cold-opaque-recovery.test.ts
+and tests/responses/responses-azure-opaque-blob-recovery.test.ts cover cold recovery and the negatives.
 
 > Decision record: [ADR-7369](../decisions/ADR-7369-cold-opaque-state-recovery.md)

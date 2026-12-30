@@ -135,7 +135,7 @@ export function codexPoolHasConfirmedUsageLimit(config: OcxConfig, now: number, 
   return ids.length > 0 && ids.every(id => id === refusedId || isCodexAccountHeldAtUsageLimit(config, id, now));
 }
 
-export interface CodexPoolAccountIdentity {
+interface CodexPoolAccountIdentity {
   id: string;
   generation: number;
 }
@@ -309,7 +309,7 @@ export function codexPoolAccountExclusion(
 }
 
 /** Drop accounts a confirmed roster says cannot serve this model, unless that leaves nothing. */
-export function withoutModelDeniedAccounts(
+function withoutModelDeniedAccounts(
   ids: readonly string[],
   denied: ReadonlySet<string> | undefined,
   pinned?: string,

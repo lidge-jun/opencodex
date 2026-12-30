@@ -11,7 +11,7 @@ import type { OcxProviderConfig } from "../../types";
 import { agyAccountAuthority, profileNames, profileRoot, selectedName, selectionRevision } from "./profiles";
 import { agyQuotaFamily, peekAgyAccountQuota, readAgyAccountQuota, type AgyQuotaFamily, type AgyUsageDeps } from "./usage";
 
-export type AgyPoolProvider = Pick<OcxProviderConfig, "proxy" | "noProxy" | "quotaPolling" | "accountPoolStrategy">;
+type AgyPoolProvider = Pick<OcxProviderConfig, "proxy" | "noProxy" | "quotaPolling" | "accountPoolStrategy">;
 export interface AgyPoolContext { provider: AgyPoolProvider; configDir?: string; profiles?: string; usage?: AgyUsageDeps }
 
 interface PoolState {
@@ -32,7 +32,7 @@ const cooldownKey = (authority: string | undefined, family: AgyQuotaFamily): str
 export const poolProvider = <T extends AgyPoolProvider>(provider: T): T =>
   featureDisabled("acp-pool") ? { ...provider, accountPoolStrategy: "pinned" } : provider;
 
-export const agyPoolStrategy = (provider: AgyPoolProvider): AccountPoolStrategy => provider.accountPoolStrategy ?? DEFAULT_ACCOUNT_POOL_STRATEGY;
+const agyPoolStrategy = (provider: AgyPoolProvider): AccountPoolStrategy => provider.accountPoolStrategy ?? DEFAULT_ACCOUNT_POOL_STRATEGY;
 
 const resolve = (context: AgyPoolContext) => ({ config: context.configDir ?? getConfigDir(), root: context.profiles ?? profileRoot() });
 
@@ -93,7 +93,7 @@ function readInBackground(context: AgyPoolContext, account: string, refresh: boo
   void readAgyAccountQuota(quotaRequest(context, account), refresh).catch(() => { /* the next turn asks again */ });
 }
 
-export interface AgyAccountRequest {
+interface AgyAccountRequest {
   model: string;
   tried?: readonly string[];
   conversation?: () => string | undefined;
@@ -186,7 +186,7 @@ export function noteAgyAccountServed(context: AgyPoolContext, account: string, m
   cooldowns.delete(cooldownKey(authority, agyQuotaFamily(model)));
 }
 
-export interface AgyPoolStatus {
+interface AgyPoolStatus {
   strategy: AccountPoolStrategy;
   /** Accounts the next turn starts on, one per model group. Absent when each turn chooses. */
   current?: string[];

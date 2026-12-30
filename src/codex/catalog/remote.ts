@@ -14,7 +14,7 @@ const MAX_MODELS = 2_000;
 const MAX_SLUG_BYTES = 512;
 const ALLOWED_MODALITIES = new Set(["text", "image", "audio"]);
 
-export type RemoteCatalogFailureCode =
+type RemoteCatalogFailureCode =
   | "url_invalid" | "insecure_http_refused" | "credential_invalid" | "request_failed"
   | "redirect_refused" | "http_error" | "body_too_large" | "body_invalid"
   | "catalog_invalid" | "write_failed" | "lock_busy" | "lock_database" | "unsafe_path" | "foreign_owner" | "owner_unknown";
@@ -26,11 +26,11 @@ export class RemoteCatalogError extends Error {
   }
 }
 
-export interface RemoteCatalogDocument extends Record<string, unknown> {
+interface RemoteCatalogDocument extends Record<string, unknown> {
   models: Record<string, unknown>[];
 }
 
-export interface PullRemoteCatalogOptions {
+interface PullRemoteCatalogOptions {
   token?: string;
   timeoutMs?: number;
   maxBytes?: number;
@@ -38,7 +38,7 @@ export interface PullRemoteCatalogOptions {
   codexHome?: string;
 }
 
-export interface PullRemoteCatalogResult {
+interface PullRemoteCatalogResult {
   status: "updated" | "unchanged";
   catalogWritten: boolean;
   cacheSynced: boolean;

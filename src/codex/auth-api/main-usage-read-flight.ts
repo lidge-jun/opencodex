@@ -1,4 +1,4 @@
-export interface MainUsageReadFlightKey {
+interface MainUsageReadFlightKey {
   identity: number;
   credential: number;
 }

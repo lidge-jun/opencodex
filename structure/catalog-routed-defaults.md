@@ -51,7 +51,7 @@ fields on a fresh clone, repeated syncs are byte-identical and removing the bloc
 original derivation on the next sync. The block confers no tool authorization and leaves the routed
 tool-discovery, search, truncation, review and identity normalization unchanged.
 
-Coverage: `tests/config/config-routed-catalog-defaults.test.ts` (validation, degradation,
-diagnostics) and `tests/codex-integration/catalog-routed-defaults.test.ts` (precedence, both
+Coverage: tests/config/config-routed-catalog-defaults.test.ts (validation, degradation,
+diagnostics) and tests/codex-integration/catalog-routed-defaults.test.ts (precedence, both
 derivation paths, native non-interference, retained rows, convergence, retained sync, live list,
 idempotence and clearing).

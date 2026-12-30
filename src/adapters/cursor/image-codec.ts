@@ -10,7 +10,7 @@ export const CURSOR_VISION_SOFT_MAX_BYTES = 100 * 1024;
 /** Soft target when the client requests `detail: original` or `high`. */
 export const CURSOR_VISION_SOFT_MAX_BYTES_HIGH = 256 * 1024;
 /** Longest edge after Cursor vision prep. */
-export const CURSOR_VISION_MAX_EDGE = 2000;
+const CURSOR_VISION_MAX_EDGE = 2000;
 /** Decode bomb: reject images whose sniffed longest edge exceeds this before Bun.Image. */
 export const MAX_CURSOR_IMAGE_DECODE_EDGE = 8192;
 /** Decode bomb: reject images whose sniffed pixel count exceeds this before Bun.Image. */
@@ -54,7 +54,7 @@ export interface ResolvedCursorImage {
   sourceLabel?: string;
 }
 
-export type PrepareCursorImageOutcome =
+type PrepareCursorImageOutcome =
   | { status: "ready"; image: ResolvedCursorImage }
   | { status: "omitted"; reason: string };
 
