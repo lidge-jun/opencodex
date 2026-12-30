@@ -22,21 +22,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-/**
- * Public surface of the cloud-direct module.
- *
- * Usage:
- *   import { streamChat } from './cloud-direct/index.js';
- *
- *   for await (const delta of streamChat({
- *     apiKey: creds.apiKey,
- *     apiServerUrl: creds.apiServerUrl,
- *     modelUid: 'swe-1-6',
- *     messages: [{ role: 'user', content: 'hi' }],
- *   })) {
- *     process.stdout.write(delta);
- *   }
- */
+/** Public surface of the cloud-direct module. */
 
 export {
   streamChat,

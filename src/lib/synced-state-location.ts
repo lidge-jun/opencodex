@@ -15,7 +15,7 @@ const { join, resolve } = posix;
  * synced folder turns ordinary requests into intermittent 502s (#6314). This only answers
  * "is it likely synced"; the guard itself stays strict.
  */
-export type SyncedStateLocation =
+type SyncedStateLocation =
   | "icloud-drive"
   | "file-provider"
   | "icloud-desktop-documents"
@@ -24,9 +24,7 @@ export type SyncedStateLocation =
 export interface SyncedStateLocationProbe {
   readonly platform?: NodeJS.Platform;
   readonly home?: string;
-  /** Resolve symlinks. Throws when the path does not exist yet. */
   readonly realpath?: (path: string) => string;
-  /** Whether a directory entry exists at the path, without following it. */
   readonly entryExists?: (path: string) => boolean;
   /** Entry names in a directory. An unreadable directory is empty, not an error. */
   readonly listEntries?: (dir: string) => readonly string[];
@@ -40,17 +38,6 @@ const defaultListEntries = (dir: string): readonly string[] => {
   try { return readdirSync(dir); } catch { return []; }
 };
 
-/**
- * Advisory only. Apple publishes no API a CLI can ask, so this reads the observed layout:
- * iCloud Drive lives under ~/Library/Mobile Documents, File Provider clients (OneDrive, Dropbox,
- * Google Drive) under ~/Library/CloudStorage, and with "Desktop & Documents Folders" turned on
- * iCloud Drive holds a Desktop/Documents entry of its own. Google Drive for desktop can also
- * sync the native Desktop and Documents folders without moving them under CloudStorage (#6314).
- * The cheap signals for that are a DriveFS directory or a `GoogleDrive-*` CloudStorage folder.
- * They do not read which folders the app was told to sync, so Drive being installed can warn
- * even when Documents is not selected. A false positive costs one warning line; nothing is
- * refused on the strength of it.
- */
 export function syncedStateLocation(dir: string, probe: SyncedStateLocationProbe = {}): SyncedStateLocation | undefined {
   if ((probe.platform ?? process.platform) !== "darwin") return undefined;
   const realpath = probe.realpath ?? ((path: string) => realpathSync.native(path));

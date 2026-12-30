@@ -27,11 +27,8 @@ interface Case {
   sendCap?: number;
   poolCeiling?: number;
   emptyRetry?: boolean;
-  /** Connection resets before each iteration's successful send. */
   resetsPerIteration?: number;
-  /** The last frame's send reports no usage object. */
   usagelessFinal?: boolean;
-  /** The parser adds a credit reading of 2 to every usage it reports (#8452). */
   credits?: boolean;
   /** Ask through /v1/chat/completions instead of /v1/responses (no send budget). */
   chat?: { includeUsage: boolean };
@@ -177,15 +174,9 @@ for (const stream of [true, false]) {
     expect(result.physical).toBe(2);
     expect(result.records.filter(record => record?.kind === "reserve")).toHaveLength(2);
     expect(result.records.filter(record => record?.kind === "dispatch")).toHaveLength(2);
-    // #8902: each send settles its own reservation with its own usage (29 tokens each); neither is
-    // left unresolved and nothing is booked twice.
     expect({ settled: result.settled, lost: result.lost }).toEqual({ settled: [29, 29], lost: 0 });
   });
 
-  // #8877 on both Chat delivery paths: plain adapter delivery (no web_search) and the hosted loop.
-  // Each leg re-sends the conversation, so the client terminal reports one leg's usage (10 + 19)
-  // for its context window, while the send budget, the attempt's send count, the request log and
-  // the pool spend ledger count both legs.
   test.each([false, true])(`client usage is the final leg's; sends, log and ledger count both legs (stream=${stream}, search=%p)`, async search => {
     const result = await hostedReask({ stream, search, sendCap: 2, poolCeiling: 100_000, frames: ["plan", "tool"] });
     expect({ status: result.status, physical: result.physical, used: result.used, recordedSends: result.recordedSends })
@@ -227,9 +218,6 @@ for (const stream of [true, false]) {
     }
   });
 
-  // A failed or incomplete terminal after a re-ask is not a context checkpoint: the client sees
-  // the summed usage there (plain guard and hosted loop alike), and the log and ledger use that
-  // same sum once.
   test.each([
     [false, "cut"], [true, "cut"], [false, "plan"], [true, "plan"],
   ] as const)(`a failed or incomplete terminal after a re-ask carries the summed usage (stream=${stream}, search=%p, final=%p)`, async (search, final) => {
@@ -245,8 +233,6 @@ for (const stream of [true, false]) {
     expect({ settled: result.settled, lost: result.lost }).toEqual({ settled: [29, 29], lost: 0 });
   });
 
-  // #8902 on the empty-completion retry: the empty send, the retry that announces work and its
-  // re-ask each settle their own 29 tokens.
   test.each([false, true])(`a re-ask inside the empty-completion retry settles every send on its own (stream=${stream}, search=%p)`, async search => {
     const result = await hostedReask({ stream, search, emptyRetry: true, sendCap: 3, poolCeiling: 100_000, frames: ["", "plan", "tool"] });
     expect({ status: result.status, physical: result.physical, used: result.used }).toEqual({ status: 200, physical: 3, used: 3 });
@@ -254,9 +240,6 @@ for (const stream of [true, false]) {
     expect({ settled: result.settled, lost: result.lost }).toEqual({ settled: [29, 29, 29], lost: 0 });
   });
 
-  // #8452: the final leg was dispatched and reported no usage, so the credit total is incomplete
-  // (-1) rather than the first leg's 2. Tokens stay deduplicated per response; the usage-less
-  // send has no reading of its own and stays unresolved in the ledger.
   test.each([false, true])(`a usage-less final leg leaves the credit total incomplete (stream=${stream}, search=%p)`, async search => {
     const result = await hostedReask({ stream, search, sendCap: 2, poolCeiling: 100_000, frames: ["plan", "tool"],
       usagelessFinal: true, credits: true });
@@ -266,8 +249,6 @@ for (const stream of [true, false]) {
   });
 
   test(`the default hosted allowance funds a re-ask after every other iteration is used (stream=${stream})`, async () => {
-    // Three default searches fail, the forced answer is empty, its retry announces work, and the
-    // re-ask announces it again: every loop slot is used, and each one spends its reset ladder.
     const result = await hostedReask({ stream, emptyRetry: true, resetsPerIteration: 2,
       frames: ["search", "search", "search", "search", "search", "", "plan", "plan"] });
     expect(result.physical).toBe(24);
@@ -277,8 +258,6 @@ for (const stream of [true, false]) {
   }, 20_000);
 }
 
-// #8452 credit accounting: the re-ask is a dispatched leg like any other hosted iteration, so its
-// credit reading joins the announcing pass's instead of marking the evidence incomplete (-1).
 test.each([
   [["plan", "tool"], 5, "response.completed"],
   [["plan", "plan"], 5, "terminal_continuation_failed"],

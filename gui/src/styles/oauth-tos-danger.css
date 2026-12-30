@@ -1,11 +1,3 @@
-/*
- * The Google Antigravity sign-in dialog (OAuthTosWarningModal, tone "danger").
- * Google can disable the whole Google account for this sign-in, so the dialog reads as a
- * destructive confirmation: red frame, red title with a warning icon, an error notice, a
- * checklist of consequences, and a red Continue that stays disabled until the box is ticked.
- * Colours come from the shared --red / --red-soft tokens so light and dark themes follow.
- */
-/* Qualified with .modal-card: this sheet is imported before styles.css's own .modal-card rule. */
 .modal-card.oauth-tos-card--danger {
   border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
   border-top: 4px solid var(--red);

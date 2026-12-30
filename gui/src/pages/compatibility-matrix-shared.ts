@@ -1,8 +1,5 @@
-/**
- * CL-05 Compatibility Matrix - shared types and matrix helpers.
- * Read-only DTO shapes mirror GET /api/lab/* responses.
- */
 import { protocolFromLabProtocol, type Protocol } from "../../../src/protocols/contract";
+import { formatTimestamp } from "../intl-formatters";
 import type { ProtocolPairFilter } from "../protocol-deep-links";
 
 export const EVIDENCE_LAYERS = [
@@ -25,7 +22,7 @@ export const COMPATIBILITY_VERDICTS = [
 
 export type CompatibilityVerdict = (typeof COMPATIBILITY_VERDICTS)[number];
 
-export const ARTIFACT_STATUSES = ["present", "corrupt", "purged_unavailable"] as const;
+const ARTIFACT_STATUSES = ["present", "corrupt", "purged_unavailable"] as const;
 export type ArtifactStatus = (typeof ARTIFACT_STATUSES)[number];
 
 export type LabStatusDto = {
@@ -88,7 +85,7 @@ export type ObservationDto = {
   exclusionReason: string | null;
 };
 
-export type EventListItemDto = {
+type EventListItemDto = {
   eventId: string;
   eventKind: string;
   recordedAt: number;
@@ -138,13 +135,13 @@ export type PaginatedObservations = {
   nextCursor?: string;
 };
 
-export type PaginatedEvents = {
+type PaginatedEvents = {
   events: EventListItemDto[];
   hasMore: boolean;
   nextCursor?: string;
 };
 
-export type MatrixRow = {
+type MatrixRow = {
   subjectId: string;
   /** Empty means the subject page did not contain a matching row. */
   subjectKind: string;
@@ -202,7 +199,7 @@ export function parseLabStatus(raw: unknown): LabStatusDto | null {
   return raw as LabStatusDto;
 }
 
-export function parseVerdictDto(raw: unknown): VerdictDto | null {
+function parseVerdictDto(raw: unknown): VerdictDto | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.projectionKey !== "string" || raw.projectionKey.length === 0) return null;
   if (typeof raw.subjectId !== "string" || raw.subjectId.length === 0) return null;
@@ -272,7 +269,7 @@ export function parseObservationsPage(raw: unknown): PaginatedObservations {
   };
 }
 
-export function parseEventListItem(raw: unknown): EventListItemDto | null {
+function parseEventListItem(raw: unknown): EventListItemDto | null {
   if (!isPlainObject(raw)) return null;
   if (typeof raw.eventId !== "string" || typeof raw.eventKind !== "string") return null;
   if (typeof raw.recordedAt !== "number" || !Number.isFinite(raw.recordedAt)) return null;
@@ -322,7 +319,7 @@ export function verdictQueryFromFilters(filters: VerdictFilters): VerdictQueryFi
   return query;
 }
 
-export function emptyLayerMap(): Record<EvidenceLayer, VerdictDto[]> {
+function emptyLayerMap(): Record<EvidenceLayer, VerdictDto[]> {
   return {
     protocol_conformance: [],
     live_route_compatibility: [],
@@ -366,8 +363,7 @@ export function shortSubjectId(subjectId: string): string {
 }
 
 export function formatAsOf(ms: number, locale: string): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "-";
-  return new Date(ms).toLocaleString(locale);
+  return formatTimestamp(ms, locale, "-");
 }
 
 export function artifactDigestsForVerdict(verdict: VerdictDto): string[] {
@@ -378,11 +374,6 @@ export function artifactDigestsForVerdict(verdict: VerdictDto): string[] {
   return [...digests];
 }
 
-/**
- * The public protocol pair a Lab subject was observed on. Lab records its own identities
- * (`openai-chat`, `anthropic-messages`, ...); `protocolFromLabProtocol` maps them, and an
- * identity with no public protocol stays undefined rather than guessed.
- */
 export type SubjectProtocolPair = { inbound?: Protocol; upstream?: Protocol };
 
 export function subjectProtocolPair(detail: SubjectDetailDto | null | undefined): SubjectProtocolPair {
@@ -396,7 +387,7 @@ export function protocolFilterActive(filter: ProtocolPairFilter): boolean {
   return filter.inbound !== "" || filter.upstream !== "";
 }
 
-export function subjectMatchesProtocolPair(pair: SubjectProtocolPair | undefined, filter: ProtocolPairFilter): boolean {
+function subjectMatchesProtocolPair(pair: SubjectProtocolPair | undefined, filter: ProtocolPairFilter): boolean {
   if (!protocolFilterActive(filter)) return true;
   if (!pair) return false;
   if (filter.inbound && pair.inbound !== filter.inbound) return false;
@@ -414,11 +405,6 @@ export function filterMatrixRowsByProtocol(
   return rows.filter(row => subjectMatchesProtocolPair(pairs.get(row.subjectId), filter));
 }
 
-/**
- * What the matrix can say about a filtered pair. No matching Lab row means nobody has
- * checked it yet: `unverified`, never a failure or an unsupported verdict. Only a verdict
- * the Lab actually recorded says more, and the matrix shows that verdict itself.
- */
 export type ProtocolPairEvidence = "any" | "evidence" | "unverified";
 
 export function protocolPairEvidence(filter: ProtocolPairFilter, matchingRows: readonly MatrixRow[]): ProtocolPairEvidence {

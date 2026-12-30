@@ -18,10 +18,6 @@ function roleLabel(t: TFn, role: ShadowCallSourceRole): string {
   }
 }
 
-/**
- * One switch per selectable source model. The runtime supplies the options so
- * this component never carries a second copy of the model list.
- */
 export function ShadowCallSourceToggles({
   options,
   sourceModels,

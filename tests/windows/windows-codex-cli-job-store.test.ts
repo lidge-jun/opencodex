@@ -1,25 +1,16 @@
-/**
- * Windows Codex CLI update job store — the real handle-bound backend in
- * src/codex/cli-update-job-store-windows.ts exercised through the public
- * admit/run/read/finish API in src/codex/cli-update-job.ts, plus the
- * mixed-policy ACL parser in src/lib/windows-owner-acl.ts it consumes.
- *
- * Parser cases are pure and run everywhere. Backend cases require Windows x64:
- * they run the actual PowerShell ACL verifier and icacls hardening against a
- * private fixture under %TEMP%, so each case carries a real-subprocess budget.
- * Cross-account (other-SID) and ARM64 behavior are unverified by design.
- */
+// Real PowerShell ACL checks and icacls run only on Windows x64, under private temp roots.
+// Cross-account and ARM64 behavior is unverified. Parser tests run everywhere.
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
-import { dirname, join, parse, relative, isAbsolute } from "node:path";
+import { dirname, join, parse, relative, isAbsolute, toNamespacedPath } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createCodexCliTestRoot } from "../helpers/codex-cli-fixture-root";
 import { helperPath } from "../helpers/repo-root";
-import { toNamespacedPath } from "node:path";
+import { withWindowsJobFileAccess } from "../../src/codex/cli-update-windows-access";
 import { openWindowsCliApplyAuthority, withWindowsAutostartRecord, withWindowsCliRecoveryStore,
-  readWindowsJobStore, withWindowsJobFileAccess, withWindowsJobStoreLock } from "../../src/codex/cli-update-job-store-windows";
+  readWindowsJobStore, withWindowsJobStoreLock } from "../../src/codex/cli-update-job-store-windows";
 import { trustWindowsTempFixtureAncestry } from "../helpers/windows-temp-ancestry";
 import { admitCodexCliUpdateJob, finishCodexCliUpdateJob, readCodexCliUpdateJob, runCodexCliUpdateJob } from "../../src/codex/cli-update-job";
 import { codexCliUpdateUnjoinedWorkerCount, runCodexCliUpdateApplyInWorker } from "../../src/codex/cli-update-job-worker";
@@ -61,7 +52,6 @@ function aclRun(user: string, tokenOwner: string, elevated: boolean, entries: re
 const allow = (mask: number, sid: string, flags = 0) => `0|${flags}|${mask}|${sid}|False`;
 const deny = (mask: number, sid: string) => `1|0|${mask}|${sid}|False`;
 const opaqueAce = (objectType = 5) => `${objectType}|X`;
-
 test("a Windows CLI job publication waits for status handles and precedes newer polls", async () => {
   const released = Promise.withResolvers<void>(), order: string[] = [];
   const path = "C:/fixture/jobs.json";
@@ -87,174 +77,104 @@ test("an unsuccessful Windows job file operation releases its readers and publis
     expect(await withWindowsJobFileAccess(path, "read", () => 2)).toBe(2);
   }
 });
-
 describe("windows owner ACL mixed policies", () => {
   const userRun = (entries: readonly { owner: string; flags?: number; aces: readonly string[] }[],
     user = USER_SID, tokenOwner = USER_SID, elevated = false) => aclRun(user, tokenOwner, elevated, entries);
-
+  const trusted = [ADMIN_SID, SYSTEM_SID, TRUSTED_INSTALLER_SID], inheritOnly = 0x1 | 0x2 | 0x8;
+  const full = (owner: string) => allow(FULL_CONTROL, owner);
+  const foreign = (mask: number, flags = 0) => allow(mask, FOREIGN_SID, flags);
+  const row = (owner: string, ...aces: string[]) => ({ owner, aces });
+  const parent = row(USER_SID, full(USER_SID));
+  const entry = (policy: WindowsAclEntry["policy"], path = "C:\\fixture"): WindowsAclEntry => ({ policy, path, directory: true });
+  const ancestry = entry("trusted-ancestry", "C:\\"), write = entry("write-private", "C:\\cfg");
+  const matches = (target: WindowsAclEntry, acl: ReturnType<typeof row>, token = USER_SID, elevated = false) =>
+    windowsEntriesAclMatches(userRun([acl], USER_SID, token, elevated), [target]);
+  const nullDacl = (owner: string) => [`U|${USER_SID}|${USER_SID}|False`, `E|0|${owner}|4|-1`, "END"].join("\n");
   test("held DOS long-name comparison refuses short aliases and accepts canonical casing", () => {
     expect(windowsCanonicalPathMatches("C:\\fixture\\LONGPR~1\\ocx", "\\\\?\\C:\\fixture\\LongProfileName\\ocx")).toBe(false);
     expect(windowsCanonicalPathMatches("c:/fixture/LongProfileName/ocx", "\\\\?\\C:\\FIXTURE\\LongProfileName\\ocx")).toBe(true);
     expect(windowsCanonicalPathMatches("C:\\fixture\\LongProfileName\\ocx", "C:\\fixture\\LongProfileName\\ocx")).toBe(false);
   });
-
   test("a foreign read-only grantee passes write-private but an untrusted writer refuses", () => {
-    const entries: WindowsAclEntry[] = [{ path: "C:\\cfg", directory: true, policy: "write-private" }];
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), allow(READ_ONLY_MASK, FOREIGN_SID)] }]), entries)).toBe(true);
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), allow(READ_ONLY_MASK | WRITE_BITS, FOREIGN_SID)] }]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), allow(CREATE_ONLY_MASK, FOREIGN_SID)] }]), entries)).toBe(false);
-    // Kernel-equivalent owners are trusted independent of this token's elevation
-    // state: a SYSTEM-owned entry granting only SYSTEM is confined either way.
-    expect(windowsEntriesAclMatches(userRun([{ owner: SYSTEM_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] }]), entries)).toBe(true);
-    // Regression: an Administrators-owned profile parent must pass under a
-    // filtered token exactly as under an elevated one — elevation only gates the
-    // strict "private" objects this process hardened itself.
-    const adminOwned = [{ owner: ADMIN_SID, aces: [allow(FULL_CONTROL, USER_SID), allow(FULL_CONTROL, ADMIN_SID)] }];
-    expect(windowsEntriesAclMatches(userRun(adminOwned, USER_SID, USER_SID, false), entries)).toBe(true);
-    expect(windowsEntriesAclMatches(userRun(adminOwned, USER_SID, ADMIN_SID, true), entries)).toBe(true);
-    // A trusted owner does not launder an untrusted writer.
-    const adminOwnedLeaky = [{ owner: ADMIN_SID, aces: [allow(FULL_CONTROL, USER_SID), allow(READ_ONLY_MASK | WRITE_BITS, FOREIGN_SID)] }];
-    expect(windowsEntriesAclMatches(userRun(adminOwnedLeaky, USER_SID, USER_SID, false), entries)).toBe(false);
+    const accepts = (ace: string, owner = USER_SID) => matches(write, row(owner, full(USER_SID), ace));
+    expect(accepts(foreign(READ_ONLY_MASK))).toBe(true);
+    for (const mask of [READ_ONLY_MASK | WRITE_BITS, CREATE_ONLY_MASK]) expect(accepts(foreign(mask))).toBe(false);
+    expect(matches(write, row(SYSTEM_SID, full(SYSTEM_SID)))).toBe(true);
+    const admin = row(ADMIN_SID, full(USER_SID), full(ADMIN_SID));
+    expect(matches(write, admin)).toBe(true);
+    expect(matches(write, admin, ADMIN_SID, true)).toBe(true);
+    expect(accepts(foreign(READ_ONLY_MASK | WRITE_BITS), ADMIN_SID)).toBe(false);
   });
-
   test("trusted ancestry accepts kernel-owned read-sharing and admin-owned create-only ancestors", () => {
-    const entries: WindowsAclEntry[] = [{ path: "C:\\", directory: true, policy: "trusted-ancestry" }];
-    for (const owner of [SYSTEM_SID, ADMIN_SID, TRUSTED_INSTALLER_SID]) {
-      expect(windowsEntriesAclMatches(userRun([{ owner, aces: [allow(READ_ONLY_MASK, FOREIGN_SID)] }]), entries)).toBe(true);
-    }
-    // The stock C:\\ shape: a trusted owner may share create-only rights broadly.
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID, aces: [allow(READ_ONLY_MASK | CREATE_ONLY_MASK, FOREIGN_SID)] }]), entries)).toBe(true);
-    // A user-owned ancestor may not share create rights, and nobody may share delete/write.
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID)] }]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID, aces: [allow(READ_ONLY_MASK | CREATE_ONLY_MASK | 0x10000, FOREIGN_SID)] }]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ owner: FOREIGN_SID, aces: [allow(FULL_CONTROL, USER_SID)] }]), entries)).toBe(false);
+    for (const owner of trusted) expect(matches(ancestry, row(owner, foreign(READ_ONLY_MASK)))).toBe(true);
+    const create = READ_ONLY_MASK | CREATE_ONLY_MASK;
+    expect(matches(ancestry, row(ADMIN_SID, foreign(create)))).toBe(true);
+    expect(matches(ancestry, row(USER_SID, foreign(CREATE_ONLY_MASK)))).toBe(false);
+    expect(matches(ancestry, row(ADMIN_SID, foreign(create | 0x10000)))).toBe(false);
+    expect(matches(ancestry, row(FOREIGN_SID, full(USER_SID)))).toBe(false);
   });
-
   test("write-private creation parents reject inherited child-creation grants to foreign users", () => {
-    const inheritOnly = 0x1 | 0x2 | 0x8; // OBJECT_INHERIT | CONTAINER_INHERIT | INHERIT_ONLY
-    const entries: WindowsAclEntry[] = [{ path: "C:\\cfg", directory: true, policy: "write-private" }];
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID,
-      aces: [allow(READ_ONLY_MASK, FOREIGN_SID, inheritOnly)] }]), entries)).toBe(true);
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID,
-      aces: [allow(READ_ONLY_MASK | CREATE_ONLY_MASK, FOREIGN_SID, inheritOnly)] }]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID,
-      aces: [allow(FULL_CONTROL, FOREIGN_SID, inheritOnly)] }]), entries)).toBe(false);
-    // Inheritable grants without INHERIT_ONLY are effective on this parent too.
-    expect(windowsEntriesAclMatches(userRun([{ owner: ADMIN_SID,
-      aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID, 0x1 | 0x2)] }]), entries)).toBe(false);
+    const inherited = (mask: number, flags = inheritOnly) => matches(write, row(ADMIN_SID, foreign(mask, flags)));
+    expect(inherited(READ_ONLY_MASK)).toBe(true);
+    for (const mask of [READ_ONLY_MASK | CREATE_ONLY_MASK, FULL_CONTROL]) expect(inherited(mask)).toBe(false);
+    expect(inherited(CREATE_ONLY_MASK, 0x1 | 0x2)).toBe(false);
   });
-
   test("existing ancestor templates do not bypass the creation-parent policy", () => {
-    const inheritOnly = 0x1 | 0x2 | 0x8;
-    // A volume root may grant effective add-subdirectory plus a broad inherited
-    // template. Existing descendants are checked separately; no child is created
-    // under an entry admitted solely as trusted-ancestry.
-    const ancestor = { owner: TRUSTED_INSTALLER_SID, aces: [
-      allow(0x4, FOREIGN_SID), allow(0xe0010000, FOREIGN_SID, inheritOnly),
-    ] };
-    const parent = { owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID)] };
-    const entries: WindowsAclEntry[] = [
-      { path: "C:\\", directory: true, policy: "trusted-ancestry" },
-      { path: "C:\\private", directory: true, policy: "write-private" },
-    ];
+    const ancestor = row(TRUSTED_INSTALLER_SID, foreign(0x4), foreign(0xe0010000, inheritOnly));
+    const entries = [ancestry, entry("write-private", "C:\\private")];
     expect(windowsEntriesAclMatches(userRun([ancestor, parent]), entries)).toBe(true);
-    // The same effective grant is unsafe on an existing ancestor, and the same
-    // inherit-only template is unsafe at the direct child-creation boundary.
-    expect(windowsEntriesAclMatches(userRun([
-      { ...ancestor, aces: [allow(0xe0010000, FOREIGN_SID)] }, parent,
-    ]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([ancestor, {
-      ...parent, aces: [...parent.aces, allow(FULL_CONTROL, FOREIGN_SID, inheritOnly)],
-    }]), entries)).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([row(TRUSTED_INSTALLER_SID, foreign(0xe0010000)), parent]), entries)).toBe(false);
+    const weak = row(USER_SID, ...parent.aces, foreign(FULL_CONTROL, inheritOnly));
+    expect(windowsEntriesAclMatches(userRun([ancestor, weak]), entries)).toBe(false);
   });
-
   test("confined policies tolerate deny ACEs but refuse callback, opaque and NULL-DACL output", () => {
-    const entries: WindowsAclEntry[] = [{ path: "C:\\cfg", directory: true, policy: "write-private" }];
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), deny(FULL_CONTROL, FOREIGN_SID)] }]), entries)).toBe(true);
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), "9|0|2032127|S-1-5-11|True"] }]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID), opaqueAce()] }]), entries)).toBe(false);
-    // NULL DACL: count -1 grants Everyone full access; never acceptable anywhere.
-    const nullDacl = [`U|${USER_SID}|${USER_SID}|False`, `E|0|${USER_SID}|4|-1`, "END"].join("\n");
-    expect(windowsEntriesAclMatches(nullDacl, entries)).toBe(false);
+    const accepts = (ace: string) => matches(write, row(USER_SID, full(USER_SID), ace));
+    expect(accepts(deny(FULL_CONTROL, FOREIGN_SID))).toBe(true);
+    for (const ace of ["9|0|2032127|S-1-5-11|True", opaqueAce()]) expect(accepts(ace)).toBe(false);
+    expect(windowsEntriesAclMatches(nullDacl(USER_SID), [write])).toBe(false);
   });
-
+  const machine = [entry("machine-trusted-ancestry"), entry("machine-write-private")];
   test("machine policies admit only machine owners and writers", () => {
-    for (const policy of ["machine-trusted-ancestry", "machine-write-private"] as const) {
-      const entries: WindowsAclEntry[] = [{ path: "C:\\fixture", directory: true, policy }];
-      const trustedSids = [ADMIN_SID, SYSTEM_SID, TRUSTED_INSTALLER_SID];
-      for (const owner of trustedSids) {
-        const aces = [...trustedSids.map(sid => allow(FULL_CONTROL, sid)), allow(READ_ONLY_MASK, USER_SID)];
-        expect(windowsEntriesAclMatches(userRun([{ owner, aces }]), entries)).toBe(true);
-      }
-      expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] }]), entries)).toBe(false);
-      const userWritable = [{ owner: ADMIN_SID, aces: [allow(FULL_CONTROL, USER_SID)] }];
-      expect(windowsEntriesAclMatches(userRun(userWritable, USER_SID, ADMIN_SID, true), entries)).toBe(false);
-      const systemWritable = [{ owner: SYSTEM_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] }];
-      expect(windowsEntriesAclMatches(userRun(systemWritable, SYSTEM_SID, SYSTEM_SID), entries)).toBe(true);
+    for (const target of machine) {
+      for (const owner of trusted) expect(matches(target, row(owner, ...trusted.map(full), allow(READ_ONLY_MASK, USER_SID)))).toBe(true);
+      expect(matches(target, row(USER_SID, full(SYSTEM_SID)))).toBe(false);
+      expect(matches(target, row(ADMIN_SID, full(USER_SID)), ADMIN_SID, true)).toBe(false);
+      const system = row(SYSTEM_SID, full(SYSTEM_SID));
+      expect(windowsEntriesAclMatches(userRun([system], SYSTEM_SID, SYSTEM_SID), [target])).toBe(true);
     }
   });
-
   test("machine ancestry rejects untrusted child creation in roots and nested directories", () => {
-    const ancestor = { path: "C:\\", directory: true, policy: "machine-trusted-ancestry" } as const;
-    const parent = { path: "C:\\fixture", directory: true, policy: "machine-write-private" } as const;
-    const inheritOnly = 0x1 | 0x2 | 0x8;
-    const rootAcl = { owner: ADMIN_SID, aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID),
-      allow(FULL_CONTROL, FOREIGN_SID, inheritOnly)] };
-    const parentAcl = { owner: SYSTEM_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID),
-      allow(FULL_CONTROL, "S-1-3-0", inheritOnly), deny(FULL_CONTROL, FOREIGN_SID)] };
-    const entries = [ancestor, parent];
-    expect(windowsEntriesAclMatches(userRun([rootAcl, parentAcl]), entries)).toBe(false);
-    const readOnlyRoot = { owner: ADMIN_SID, aces: [allow(1, FOREIGN_SID)] };
-    expect(windowsEntriesAclMatches(userRun([readOnlyRoot, parentAcl]), entries)).toBe(true);
-    const nestedAncestor = { ...ancestor, path: "C:\\fixture" };
-    const inheritableCreate = { ...rootAcl, aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID, 0x2)] };
-    expect(windowsEntriesAclMatches(userRun([inheritableCreate]), [nestedAncestor])).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([rootAcl]), [{ ...ancestor, directory: false }])).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(CREATE_ONLY_MASK, USER_SID)] }]), [ancestor])).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(WRITE_BITS, FOREIGN_SID)] }]), [ancestor])).toBe(false);
-    const inheritedCallerWrite = { ...parentAcl, aces: [...parentAcl.aces, allow(FULL_CONTROL, USER_SID, inheritOnly)] };
-    expect(windowsEntriesAclMatches(userRun([readOnlyRoot, inheritedCallerWrite]), entries)).toBe(false);
-    expect(windowsEntriesAclMatches(userRun([rootAcl]), [parent])).toBe(false);
+    const root = entry("machine-trusted-ancestry", "C:\\"), creation = entry("machine-write-private");
+    const rootAcl = row(ADMIN_SID, foreign(CREATE_ONLY_MASK), foreign(FULL_CONTROL, inheritOnly));
+    const parentAcl = row(SYSTEM_SID, full(SYSTEM_SID), allow(FULL_CONTROL, "S-1-3-0", inheritOnly), deny(FULL_CONTROL, FOREIGN_SID));
+    const batch = (...rows: ReturnType<typeof row>[]) => windowsEntriesAclMatches(userRun(rows), [root, creation]);
+    const readOnly = row(ADMIN_SID, foreign(1));
+    expect(batch(rootAcl, parentAcl)).toBe(false);
+    expect(batch(readOnly, parentAcl)).toBe(true);
+    expect(batch(readOnly, row(SYSTEM_SID, ...parentAcl.aces, allow(FULL_CONTROL, USER_SID, inheritOnly)))).toBe(false);
+    expect(matches(entry("machine-trusted-ancestry"), row(ADMIN_SID, foreign(CREATE_ONLY_MASK, 2)))).toBe(false);
+    for (const target of [creation, { ...root, directory: false }]) expect(matches(target, rootAcl)).toBe(false);
+    for (const ace of [allow(CREATE_ONLY_MASK, USER_SID), foreign(WRITE_BITS)]) expect(matches(root, row(ADMIN_SID, ace))).toBe(false);
   });
-
   test("machine policies refuse unknown policies and malformed or unsupported ACL records", () => {
-    const entry: WindowsAclEntry = { path: "C:\\fixture", directory: true, policy: "machine-write-private" };
-    const trustedAcl = { owner: ADMIN_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] };
-    expect(windowsEntriesAclMatches(userRun([trustedAcl]), [{ ...entry, policy: "unknown" } as unknown as WindowsAclEntry])).toBe(false);
+    const acl = row(ADMIN_SID, full(SYSTEM_SID));
+    expect(matches(entry("unknown" as WindowsAclEntry["policy"]), acl)).toBe(false);
     const badAces = [
       allow(0x100000000, FOREIGN_SID), allow(FULL_CONTROL, SYSTEM_SID, 0x100), deny(-0x80000001, FOREIGN_SID),
       allow(1, "invalid-sid"), "9|0|1|S-1-5-11|True", opaqueAce(), "2|0|1|S-1-5-11|False",
     ];
-    for (const policy of ["machine-write-private", "machine-trusted-ancestry"] as const) {
-      const entries = [{ ...entry, policy }];
-      for (const ace of badAces) {
-        expect(windowsEntriesAclMatches(userRun([{ ...trustedAcl, aces: [ace] }]), entries)).toBe(false);
-      }
-      expect(windowsEntriesAclMatches(userRun([{ ...trustedAcl, flags: 0x10004 }]), entries)).toBe(false);
-      const nullDacl = [`U|${USER_SID}|${USER_SID}|False`, `E|0|${ADMIN_SID}|4|-1`, "END"].join("\n");
-      expect(windowsEntriesAclMatches(nullDacl, entries)).toBe(false);
+    for (const target of machine) {
+      for (const ace of badAces) expect(matches(target, row(ADMIN_SID, ace))).toBe(false);
+      expect(windowsEntriesAclMatches(userRun([{ ...acl, flags: 0x10004 }]), [target])).toBe(false);
+      expect(windowsEntriesAclMatches(nullDacl(ADMIN_SID), [target])).toBe(false);
     }
   });
-
   test("a mixed batch evaluates ancestry, parent and store policies in one protocol run", () => {
-    const entries: WindowsAclEntry[] = [
-      { path: "C:\\", directory: true, policy: "trusted-ancestry" },
-      { path: "C:\\parent", directory: true, policy: "write-private" },
-      { path: "C:\\parent\\ocx\\codex-cli-update-jobs", directory: true },
-    ];
-    const good = userRun([
-      { owner: ADMIN_SID, aces: [allow(READ_ONLY_MASK | CREATE_ONLY_MASK, FOREIGN_SID)] },
-      { owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID)] },
-      { owner: USER_SID, flags: 4100, aces: [`0|3|${FULL_CONTROL}|${USER_SID}|False`] },
-    ]);
-    expect(windowsEntriesAclMatches(good, entries)).toBe(true);
-    // The private leaf still requires the hardened shape; a relaxed leaf refuses the batch.
-    const weakLeaf = userRun([
-      { owner: ADMIN_SID, aces: [allow(READ_ONLY_MASK | CREATE_ONLY_MASK, FOREIGN_SID)] },
-      { owner: USER_SID, aces: [allow(FULL_CONTROL, USER_SID)] },
-      { owner: USER_SID, flags: 4100, aces: [`0|3|${FULL_CONTROL}|${USER_SID}|False`, `0|3|${READ_ONLY_MASK}|${FOREIGN_SID}|False`] },
-    ]);
-    expect(windowsEntriesAclMatches(weakLeaf, entries)).toBe(false);
+    const entries = [ancestry, entry("write-private", "C:\\parent"), { path: "C:\\parent\\ocx\\codex-cli-update-jobs", directory: true }];
+    const root = row(ADMIN_SID, foreign(READ_ONLY_MASK | CREATE_ONLY_MASK));
+    const batch = (...extra: string[]) => userRun([root, parent, { flags: 4100, ...row(USER_SID, allow(FULL_CONTROL, USER_SID, 3), ...extra) }]);
+    expect(windowsEntriesAclMatches(batch(), entries)).toBe(true);
+    expect(windowsEntriesAclMatches(batch(foreign(READ_ONLY_MASK, 3)), entries)).toBe(false);
   });
 });
 
@@ -262,9 +182,8 @@ describe("Windows CLI update job store backend", () => {
   const result: CodexCliApplyResult = { outcome: "applied", reason: "verified_target", planId: "a".repeat(32),
     installedVersion: "1.0.0", targetVersion: "1.1.0", installerExitCode: 0, leaseRetained: false,
     verificationPid: null, cleanupErrors: [] };
-  const fixtures: string[] = [];
+  const fixtures = new Set<string>(), fixtureOwners = new Map<string, number>();
   const envStack: (string | undefined)[] = [];
-  const fixtureOwners = new Map<string, number>();
   let cleanupEpoch = 0;
   function holdFixture(root: string): () => void {
     fixtureOwners.set(root, (fixtureOwners.get(root) ?? 0) + 1);
@@ -276,16 +195,6 @@ describe("Windows CLI update job store backend", () => {
       if (count) fixtureOwners.set(root, count); else fixtureOwners.delete(root);
     };
   }
-
-  function cleanupFixtures(): void {
-    // A timeout does not cancel an async store operation or close its Worker.
-    // Keep exact roots queued until both owners have actually completed.
-    for (const root of fixtures.splice(0)) {
-      if (fixtureOwners.has(root)) { fixtures.push(root); continue; }
-      rmSync(root, { recursive: true, force: true });
-    }
-  }
-
   function cleanupAfterEach(): void {
     cleanupEpoch += 1;
     setWindowsOwnerAclAsyncRunnerForTests(null);
@@ -293,31 +202,34 @@ describe("Windows CLI update job store backend", () => {
       const previous = envStack.pop()!;
       if (previous === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = previous;
     }
-    cleanupFixtures();
+    // A timeout does not cancel a store operation or close its Worker.
+    for (const root of fixtures) if (!fixtureOwners.has(root)) {
+      rmSync(root, { recursive: true, force: true });
+      fixtures.delete(root);
+    }
   }
-
   afterEach(cleanupAfterEach);
 
   const winOnly = process.platform === "win32" && process.arch === "x64";
-  // The test adapter trusts ancestry above this hardened OS-temp root only.
-  // Every fixture object still runs its actual native pin and ACL policy.
-  async function fixture(prefix: string, onCreated?: (root: string) => void): Promise<{ outer: string; configDir: string }> {
+  const harden = (root: string) => hardenSecretDirAsync(root, { required: true });
+  async function fixture(prefix: string, onCreated?: (root: string) => void) {
     const outer = createCodexCliTestRoot(prefix);
     onCreated?.(outer);
-    fixtures.push(outer);
-    await hardenSecretDirAsync(outer, { required: true });
+    fixtures.add(outer);
+    await harden(outer);
     trustWindowsTempFixtureAncestry(outer);
     return { outer, configDir: join(outer, "ocx") };
   }
-  async function withOwnedFixture(prefix: string,
-    run: (input: { outer: string; configDir: string }) => Promise<void>): Promise<void> {
-    let releaseBase: (() => void) | undefined;
-    try {
-      // Acquire before fixture()'s first await, including ACL hardening and admission.
-      const input = await fixture(prefix, root => { releaseBase = holdFixture(root); });
-      await run(input);
-    } finally { releaseBase?.(); }
+  async function withOwnedFixture(prefix: string, run: (input: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
+    let release: (() => void) | undefined;
+    try { await run(await fixture(prefix, root => { release = holdFixture(root); })); }
+    finally { release?.(); }
   }
+  const admit = (configDir: string, requestId: string, planId = result.planId) =>
+    admitCodexCliUpdateJob({ requestId, planId, confirmed: true, configDir });
+  const store = (configDir: string) => join(configDir, "codex-cli-update-jobs");
+  const ledger = (configDir: string) => JSON.parse(readFileSync(join(store(configDir), "jobs.json"), "utf8"));
+  const nativeAclBudget = 180_000, metadataBudget = 30_000;
   test.skipIf(!winOnly)("the held Desktop record protects the leaf while permitting recovery and a locked payload read",
     () => withOwnedFixture("ocx-win-desktop-", async ({ outer, configDir }) => {
       const prefix = join(outer, "npm"), state = join(configDir, "codex-shim.json");
@@ -332,15 +244,15 @@ describe("Windows CLI update job store backend", () => {
         expect(withWindowsCliRecoveryStore(configDir, true, io => io.names())).toHaveLength(0);
         const auth = await openWindowsCliApplyAuthority(prefix, true);
         try {
-          const stage = await auth.createStaging(), root = join(stage, "payload");
+          const root = join(await auth.createStaging(), "payload"), file = join(root, "codex.cmd");
           mkdirSync(root);
-          const file = join(root, "codex.cmd");
           writeFileSync(file, "launcher");
-          const read = await auth.inspectPayload([{ path: file, maxBytes: 16 }]);
+          const inspect = (path: string) => auth.inspectPayload([{ path, maxBytes: 16 }]);
+          const read = await inspect(file);
           expect(read.kind).toBe("observed");
           if (read.kind === "observed") expect(Buffer.from(read.files[0]!.bytes).toString()).toBe("launcher");
-          expect((await auth.inspectPayload([{ path: root + "\\..\\old", maxBytes: 16 }])).kind).toBe("refused");
-          await expect(auth.inspectPayload([{ path: state, maxBytes: 16 }])).rejects.toThrow();
+          expect((await inspect(root + "\\..\\old")).kind).toBe("refused");
+          await expect(inspect(state)).rejects.toThrow();
           await auth.verify();
         } finally {
           try { await auth.removeStaging(); } finally { expect(await auth.release()).toBe(true); }
@@ -351,11 +263,11 @@ describe("Windows CLI update job store backend", () => {
       writeFileSync(state, "x".repeat(16 * 1024 + 1));
       expect(await withWindowsAutostartRecord(configDir, async () => ++calls)).toBeUndefined();
       expect(calls).toBe(1);
-    }), 180_000);
+    }), nativeAclBudget);
   test.skipIf(!winOnly)("Desktop record pins tolerate identical metadata rewrites but reject durable changes",
     () => withOwnedFixture("ocx-shim-pins-", async ({ configDir }) => {
       mkdirSync(configDir);
-      await hardenSecretDirAsync(configDir, { required: true });
+      await harden(configDir);
       const path = join(configDir, "codex-shim.json");
       writeFileSync(path, "{}");
       const read = () => withWindowsAutostartRecord(configDir, async (_bytes, binding) => binding);
@@ -379,8 +291,7 @@ describe("Windows CLI update job store backend", () => {
       expect(await read()).not.toBe(first);
       writeFileSync(path + ":extra", "data");
       expect(await read()).toBeUndefined();
-    }), 30_000);
-
+    }), metadataBudget);
   test("job-store fixture allocation stays inside the OS temp directory", async () => {
     let requested = "";
     const allocation = spyOn(fs, "mkdtempSync").mockImplementation(prefix => {
@@ -397,7 +308,7 @@ describe("Windows CLI update job store backend", () => {
     let parent = outer;
     while (parent.length < 270) {
       parent = join(parent, "c".repeat(Math.min(60, 270 - parent.length))); mkdirSync(parent);
-      await hardenSecretDirAsync(toNamespacedPath(parent), { required: true });
+      await harden(toNamespacedPath(parent));
     }
     const config = join(parent, "ocx");
     expect(config.length).toBeGreaterThan(260);
@@ -407,7 +318,7 @@ describe("Windows CLI update job store backend", () => {
     });
     expect(await readWindowsJobStore(config)).toBe("{\"longPath\":true}");
     expect(fs.realpathSync.native(config)).toBe(config);
-  }), 180_000);
+  }), nativeAclBudget);
   function useHome(configDir: string): void {
     envStack.push(process.env.OPENCODEX_HOME);
     process.env.OPENCODEX_HOME = configDir;
@@ -424,28 +335,20 @@ describe("Windows CLI update job store backend", () => {
     if (cleanupEpoch !== expected) throw new Error("job-store fixture outlived its test cleanup");
   }
 
-  function assertOutsideTestSandboxes(candidate: string): void {
-    let candidateAncestor = fs.realpathSync.native(candidate);
-    for (;;) {
-      if (existsSync(join(candidateAncestor, TEST_TEMP_OWNER_FILE))) throw new Error("native temp is inside a test sandbox");
-      const parent = dirname(candidateAncestor);
-      if (parent === candidateAncestor) break;
-      candidateAncestor = parent;
-    }
-    let ancestor = fs.realpathSync.native(tmpdir());
-    for (;;) {
-      if (existsSync(join(ancestor, TEST_TEMP_OWNER_FILE))) {
-        const rel = relative(ancestor, candidate);
-        if (!rel || (rel !== ".." && !rel.startsWith("..\\") && !isAbsolute(rel))) {
-          throw new Error("native temp is inside a test sandbox");
-        }
-      }
-      const parent = dirname(ancestor);
-      if (parent === ancestor) break;
-      ancestor = parent;
+  function* ancestors(path: string) {
+    for (let dir = fs.realpathSync.native(path); ; dir = dirname(dir)) {
+      if (existsSync(join(dir, TEST_TEMP_OWNER_FILE))) yield dir;
+      if (dirname(dir) === dir) return;
     }
   }
-
+  function assertOutsideTestSandboxes(candidate: string) {
+    const inside = () => new Error("native temp is inside a test sandbox");
+    if (!ancestors(candidate).next().done) throw inside();
+    for (const ancestor of ancestors(tmpdir())) {
+      const rel = relative(ancestor, candidate);
+      if (!rel || (rel !== ".." && !rel.startsWith("..\\") && !isAbsolute(rel))) throw inside();
+    }
+  }
   function independentWindowsTemp(): string {
     const realHome = process.env.OCX_REAL_HOME?.trim() || homedir();
     const local = process.env.LOCALAPPDATA?.trim() || join(realHome, "AppData", "Local");
@@ -481,27 +384,22 @@ describe("Windows CLI update job store backend", () => {
       if (!fs.existsSync(process.env.OCX_TEST_OWNED_ROOT)) throw new Error('fixture disappeared');
       process.stdout.write('DONE\\n');
     `], { cwd: outer, env: childEnv, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-    let signalReady!: () => void;
-    let rejectReady!: (error: Error) => void;
-    const ready = new Promise<void>((resolve, reject) => { signalReady = resolve; rejectReady = reject; });
+    const ready = Promise.withResolvers<void>();
     const output = (async () => {
       let text = "";
       const decoder = new TextDecoder();
       for await (const chunk of child.stdout) {
         text += decoder.decode(chunk, { stream: true });
-        if (text.includes("READY\n")) signalReady();
+        if (text.includes("READY\n")) ready.resolve();
       }
-      if (!text.includes("READY\n")) rejectReady(new Error("fixture child exited before readiness"));
+      if (!text.includes("READY\n")) ready.reject(new Error("fixture child exited before readiness"));
       return text;
-    })().catch(error => {
-      rejectReady(error instanceof Error ? error : new Error(String(error)));
-      throw error;
-    });
-    void output.catch(() => undefined);
+    })();
+    void output.catch(ready.reject);
     const errors = new Response(child.stderr).text();
     let released = false;
     try {
-      await ready;
+      await ready.promise;
       assertCleanupEpoch(expectedEpoch);
       cleanupAfterEach();
       if (!existsSync(outer) || process.env.OPENCODEX_HOME !== parentHome) throw new Error("fixture cleanup changed a held root or parent home");
@@ -519,18 +417,20 @@ describe("Windows CLI update job store backend", () => {
       await Promise.allSettled([child.exited, output, errors]);
     }
   }
-
+  async function expectHttpStatus(jobId: string, body: object) {
+    const status = await handleCodexCliUpdateRoutes(managementCtx(new Request("http://localhost/api/codex/cli-update/jobs/" + jobId)));
+    expect(status?.status).toBe(200);
+    expect(await status?.json()).toMatchObject(body);
+  }
   test.skipIf(!winOnly)("private-store admission and status fence one production Worker completion", () => withOwnedFixture("ocx-winjob-worker-", async ({ outer, configDir }) => {
     useHome(configDir);
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-worker-once-01", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-worker-once-01");
     expect(accepted.kind).toBe("accepted");
-    let enter!: () => void, release!: () => void;
-    const entered = new Promise<void>(resolve => { enter = resolve; });
-    const gate = new Promise<void>(resolve => { release = resolve; });
+    const entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<void>();
     let engineCalls = 0, workerStarts = 0;
     const releaseStore = holdFixture(outer);
     const pending = runCodexCliUpdateJob(accepted.job.jobId, accepted.generation, async () => {
-      engineCalls++; enter(); await gate;
+      engineCalls++; entered.resolve(); await gate.promise;
       return runCodexCliUpdateApplyInWorker(result.planId, {
         jobId: accepted.job.jobId, snapshot: null,
         env: { OPENCODEX_HOME: configDir, CODEX_HOME: join(outer, "codex") },
@@ -544,35 +444,29 @@ describe("Windows CLI update job store backend", () => {
     }, configDir).finally(releaseStore);
     void pending.catch(() => {});
     try {
-      await Promise.race([entered, pending.then(() => { throw new Error("store callback did not start"); })]);
+      await Promise.race([entered.promise, pending.then(() => { throw new Error("store callback did not start"); })]);
       expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ status: "running", ownerState: "active" });
-      expect(await admitCodexCliUpdateJob({ requestId: "win-worker-once-01", planId: result.planId, confirmed: true, configDir }))
+      expect(await admit(configDir, "win-worker-once-01"))
         .toMatchObject({ kind: "duplicate", job: { jobId: accepted.job.jobId, status: "running" } });
       // A stale generation cannot publish a fabricated successful completion.
       expect(await finishCodexCliUpdateJob(accepted.job.jobId, crypto.randomUUID(), 1, result, configDir))
         .toMatchObject({ status: "running", outcome: null });
-      const status = await handleCodexCliUpdateRoutes(managementCtx(
-        new Request(`http://localhost/api/codex/cli-update/jobs/${accepted.job.jobId}`)));
-      expect(status?.status).toBe(200);
-      expect(await status?.json()).toMatchObject({ jobId: accepted.job.jobId, status: "running", ownerState: "active" });
+      await expectHttpStatus(accepted.job.jobId, { jobId: accepted.job.jobId, status: "running", ownerState: "active" });
       const lines: string[] = [];
       const log = spyOn(console, "log").mockImplementation((...values: unknown[]) => lines.push(values.map(String).join(" ")));
       try {
         expect(await handleCodexCliUpdateCommand(["status", accepted.job.jobId, "--json"])).toBe(0);
         expect(JSON.parse(lines[0]!)).toMatchObject({ jobId: accepted.job.jobId, status: "running" });
       } finally { log.mockRestore(); }
-    } finally { release(); await pending.catch(() => {}); }
+    } finally { gate.resolve(); await pending.catch(() => {}); }
     expect(await pending).toMatchObject({ status: "refused", outcome: "refused", reason: "mutation_evidence_unverified", ownerState: "finished" });
-    // A null proof-bound snapshot cannot authorize installation in this enabled Windows lane.
     expect(engineCalls).toBe(1); expect(workerStarts).toBe(1);
     expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ status: "refused", ownerState: "finished" });
-    const ledger = JSON.parse(readFileSync(join(configDir, "codex-cli-update-jobs", "jobs.json"), "utf8")) as { jobs: { revision: number }[] };
-    expect(ledger.jobs[0]!.revision).toBe(2);
+    expect(ledger(configDir).jobs[0].revision).toBe(2);
   }), 60_000);
-
   test.skipIf(!winOnly)("private-store completion preserves an unknown live Worker without replaying its engine", () => withOwnedFixture("ocx-winjob-worker-unknown-", async ({ outer, configDir }) => {
     useHome(configDir);
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-worker-unknown-01", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-worker-unknown-01");
     const control = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT * FIXTURE_CONTROL_WORDS));
     const worker = new Worker(new URL("../helpers/cli-update-fixture-worker.ts", import.meta.url), { type: "module" });
     const terminate = spyOn(worker, "terminate");
@@ -597,12 +491,9 @@ describe("Windows CLI update job store backend", () => {
       expect(closed).toBe(false);
       expect(terminate).not.toHaveBeenCalled();
       expect(codexCliUpdateUnjoinedWorkerCount()).toBe(initial + 1);
-      expect(await admitCodexCliUpdateJob({ requestId: "win-worker-unknown-01", planId: result.planId, confirmed: true, configDir }))
+      expect(await admit(configDir, "win-worker-unknown-01"))
         .toMatchObject({ kind: "duplicate", job: { jobId: accepted.job.jobId, status: "ambiguous" } });
-      const status = await handleCodexCliUpdateRoutes(managementCtx(
-        new Request(`http://localhost/api/codex/cli-update/jobs/${accepted.job.jobId}`)));
-      expect(status?.status).toBe(200);
-      expect(await status?.json()).toMatchObject({ status: "ambiguous", childState: "unknown", leaseState: "unknown" });
+      await expectHttpStatus(accepted.job.jobId, { status: "ambiguous", childState: "unknown", leaseState: "unknown" });
       expect(engineCalls).toBe(1); expect(workerStarts).toBe(1);
     } finally {
       Atomics.store(control, FIXTURE_RELEASE, 1); Atomics.notify(control, FIXTURE_RELEASE);
@@ -614,15 +505,13 @@ describe("Windows CLI update job store backend", () => {
     expect(codexCliUpdateUnjoinedWorkerCount()).toBe(initial);
     expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ status: "ambiguous", reason: "job_result_unknown" });
   }), 60_000);
-
   test.skipIf(!winOnly)("admission dedupes, conflicts, applies and reads back through the real private store", async () => {
     const { configDir } = await fixture("ocx-winjob-admit-");
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-admit-0001", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-admit-0001");
     expect(accepted.kind).toBe("accepted");
-    const replay = await admitCodexCliUpdateJob({ requestId: "win-admit-0001", planId: result.planId, confirmed: true, configDir });
+    const replay = await admit(configDir, "win-admit-0001");
     expect(replay).toMatchObject({ kind: "duplicate", job: { jobId: accepted.job.jobId } });
-    await expect(admitCodexCliUpdateJob({ requestId: "win-admit-0001", planId: "b".repeat(32), confirmed: true, configDir }))
-      .rejects.toThrow("idempotency_conflict");
+    await expect(admit(configDir, "win-admit-0001", "b".repeat(32))).rejects.toThrow("idempotency_conflict");
     let runs = 0;
     const terminal = await runCodexCliUpdateJob(accepted.job.jobId, accepted.generation, async () => { runs++; return result; }, configDir);
     expect(terminal).toMatchObject({ status: "applied", outcome: "applied", ownerState: "finished" });
@@ -631,14 +520,12 @@ describe("Windows CLI update job store backend", () => {
     expect(existsSync(join(configDir, "codex-cli-update-jobs", "jobs.json"))).toBe(true);
     expect(existsSync(join(configDir, "codex-cli-update-jobs", "admission.lock"))).toBe(false);
     expect(JSON.stringify(terminal)).not.toMatch(/ownerPid|generation|payloadHash|requestKey|token|path/i);
-  }, 180_000);
-
+  }, nativeAclBudget);
   test.skipIf(!winOnly)("a competing begin preserves ownership while running publication is pending", () => withOwnedFixture("ocx-winjob-begin-", async ({ configDir }) => {
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-begin-race-01", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-begin-race-01");
     const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
     let gated = false, runs = 0;
-    // Real native handles and hardened objects; synthetic ACL replies hold the
-    // first publication before engine entry while the contender exhausts retries.
+    // Synthetic ACL replies hold publication while the contender exhausts retries on real handles.
     setWindowsOwnerAclAsyncRunnerForTests(async entries => {
       if (!gated && entries.length === 1 && entries[0]!.path.endsWith(".tmp")) {
         gated = true; entered.resolve(); await release.promise;
@@ -660,70 +547,52 @@ describe("Windows CLI update job store backend", () => {
       expect(runs).toBe(1);
       expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject(
         { status: "applied", reason: "verified_target", ownerState: "finished" });
-      const stored = JSON.parse(readFileSync(join(configDir, "codex-cli-update-jobs", "jobs.json"), "utf8"));
-      expect(stored.jobs[0]).toMatchObject({ status: "applied", revision: 2 });
+      expect(ledger(configDir).jobs[0]).toMatchObject({ status: "applied", revision: 2 });
     } finally {
       release.resolve(); await first.catch(() => {});
       setWindowsOwnerAclAsyncRunnerForTests(null);
     }
-  }), 180_000);
-
-  test.skipIf(!winOnly)("a pre-rename ACL failure removes the unpublished temp and preserves jobs.json", async () => {
-    const { configDir } = await fixture("ocx-winjob-temp-");
-    const input = { requestId: "win-temp-clean-01", planId: result.planId, confirmed: true as const, configDir };
-    const accepted = await admitCodexCliUpdateJob(input);
-    const dir = join(configDir, "codex-cli-update-jobs"), file = join(dir, "jobs.json");
+  }), nativeAclBudget);
+  async function failPublication(afterRename: boolean) {
+    const { configDir } = await fixture(afterRename ? "ocx-winjob-published-" : "ocx-winjob-temp-");
+    const key = afterRename ? "win-published-" : "win-temp-clean-";
+    const accepted = await admit(configDir, key + "01"), dir = store(configDir), file = join(dir, "jobs.json");
     const before = readFileSync(file, "utf8");
-    let injected = 0;
+    let staged = false, injected = 0;
     setWindowsOwnerAclAsyncRunnerForTests(async (entries, timeout) => {
-      if (entries.some(entry => entry.path.endsWith(".tmp"))) {
+      const temp = entries.some(entry => entry.path.endsWith(".tmp"));
+      staged ||= temp;
+      if (afterRename ? staged && entries.some(entry => entry.path.endsWith("jobs.json")) : temp) {
         injected++;
         return { success: false, timedOut: false, stdout: "" };
       }
       return windowsOwnerAclDefaultRunnerForTests(entries, timeout);
     });
     try {
-      for (const requestId of ["win-temp-clean-02", "win-temp-clean-03"]) {
-        await expect(admitCodexCliUpdateJob({ ...input, requestId })).rejects.toThrow("unsafe_store");
+      for (const suffix of afterRename ? ["02"] : ["02", "03"]) {
+        await expect(admit(configDir, key + suffix)).rejects.toThrow("unsafe_store");
+        if (afterRename) continue;
         expect(readFileSync(file, "utf8")).toBe(before);
         expect(readdirSync(dir).filter(name => /^\.jobs-.*\.tmp$/.test(name))).toEqual([]);
         expect(existsSync(join(dir, "admission.lock"))).toBe(false);
       }
-      expect(injected).toBe(2);
+      expect(injected).toBe(afterRename ? 1 : 2);
     } finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
+    if (afterRename) {
+      const stored = ledger(configDir);
+      expect(stored.jobs).toHaveLength(2);
+      expect(stored.jobs[0].id).toBe(accepted.job.jobId);
+      expect(readdirSync(dir).sort()).toEqual(["jobs.json"]);
+    }
     expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ status: "queued" });
-  }, 180_000);
-
-  test.skipIf(!winOnly)("a post-rename verification failure never deletes the published jobs.json", async () => {
-    const { configDir } = await fixture("ocx-winjob-published-");
-    const input = { requestId: "win-published-01", planId: result.planId, confirmed: true as const, configDir };
-    const accepted = await admitCodexCliUpdateJob(input);
-    let verifiedTemp = false, injected = 0;
-    setWindowsOwnerAclAsyncRunnerForTests(async (entries, timeout) => {
-      if (entries.some(entry => entry.path.endsWith(".tmp"))) verifiedTemp = true;
-      if (verifiedTemp && entries.some(entry => entry.path.endsWith("jobs.json"))) {
-        injected++;
-        return { success: false, timedOut: false, stdout: "" };
-      }
-      return windowsOwnerAclDefaultRunnerForTests(entries, timeout);
-    });
-    try {
-      await expect(admitCodexCliUpdateJob({ ...input, requestId: "win-published-02" })).rejects.toThrow("unsafe_store");
-      expect(injected).toBe(1);
-    } finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
-    const dir = join(configDir, "codex-cli-update-jobs");
-    const stored = JSON.parse(readFileSync(join(dir, "jobs.json"), "utf8"));
-    expect(stored.jobs).toHaveLength(2);
-    expect(stored.jobs[0].id).toBe(accepted.job.jobId);
-    expect(readdirSync(dir).sort()).toEqual(["jobs.json"]);
-    expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ status: "queued" });
-  }, 180_000);
-
+  }
+  test.skipIf(!winOnly)("a pre-rename ACL failure removes the unpublished temp and preserves jobs.json", () => failPublication(false), nativeAclBudget);
+  test.skipIf(!winOnly)("a post-rename verification failure never deletes the published jobs.json", () => failPublication(true), nativeAclBudget);
   test.skipIf(!winOnly)("a second process dedupes the admitted request key and conflicts on a different payload", async () => {
     const { outer, configDir } = await fixture("ocx-winjob-twoproc-");
     mkdirSync(configDir);
     const modulePath = new URL("../../src/codex/cli-update-job.ts", import.meta.url).href;
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-two-proc-01", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-two-proc-01");
     const script = `import { trustWindowsTempFixtureAncestry } from ${JSON.stringify(new URL("../helpers/windows-temp-ancestry.ts", import.meta.url).href)};
       trustWindowsTempFixtureAncestry(${JSON.stringify(outer)});
       import { admitCodexCliUpdateJob } from ${JSON.stringify(modulePath)};
@@ -732,20 +601,20 @@ describe("Windows CLI update job store backend", () => {
         const admitted = await admitCodexCliUpdateJob({ requestId: "win-two-proc-01", planId, confirmed: true });
         console.log(JSON.stringify({ kind: admitted.kind, jobId: admitted.job.jobId }));
       } catch (error) { console.error(error instanceof Error ? error.message : String(error)); process.exit(3); }`;
-    const env = { ...process.env, OPENCODEX_HOME: configDir };
-    const duplicate = spawnSync(process.execPath, ["-e", script, result.planId], { encoding: "utf8", timeout: 120_000, env });
+    const child = (plan: string) => spawnSync(process.execPath, ["-e", script, plan],
+      { encoding: "utf8", timeout: 120_000, env: { ...process.env, OPENCODEX_HOME: configDir } });
+    const duplicate = child(result.planId);
     expect(duplicate.error).toBeUndefined();
     expect(duplicate.stderr).toBe("");
     expect(duplicate.status).toBe(0);
     expect(JSON.parse(duplicate.stdout.trim())).toEqual({ kind: "duplicate", jobId: accepted.job.jobId });
-    const conflict = spawnSync(process.execPath, ["-e", script, "d".repeat(32)], { encoding: "utf8", timeout: 120_000, env });
+    const conflict = child("d".repeat(32));
     expect(conflict.status).toBe(3);
     expect(conflict.stderr).toContain("idempotency_conflict");
   }, 300_000);
-
   test.skipIf(!winOnly)("an ACL verification failure refuses before the engine runs", async () => {
     const { configDir } = await fixture("ocx-winjob-aclfail-");
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-acl-fail-01", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-acl-fail-01");
     let runs = 0;
     setWindowsOwnerAclAsyncRunnerForTests(async () => ({ success: false, timedOut: false, stdout: "" }));
     try {
@@ -753,28 +622,22 @@ describe("Windows CLI update job store backend", () => {
         async () => { runs++; return result; }, configDir)).rejects.toThrow("unsafe_store");
       expect(runs).toBe(0);
     } finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
-    // The refused begin left the durable record intact; with this process having
-    // released ownership it reads back honestly as an owner-unknown queued record.
     expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject(
       { status: "ambiguous", ownerState: "unknown", reason: "owner_state_unknown" });
-    // A replaced (corrupt) ledger body refuses reads and later admission the same closed way.
     writeFileSync(join(configDir, "codex-cli-update-jobs", "jobs.json"), "not a ledger", "utf8");
     await expect(readCodexCliUpdateJob(accepted.job.jobId, configDir)).rejects.toThrow();
-    await expect(admitCodexCliUpdateJob({ requestId: "win-acl-fail-02", planId: result.planId, confirmed: true, configDir })).rejects.toThrow();
-  }, 180_000);
-
+    await expect(admit(configDir, "win-acl-fail-02")).rejects.toThrow();
+  }, nativeAclBudget);
   test.skipIf(!winOnly)("a transient persistence failure retries the completed revision without rerunning the engine", async () => {
     const { configDir } = await fixture("ocx-winjob-retry-");
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-retry-0001", planId: result.planId, confirmed: true, configDir });
+    const accepted = await admit(configDir, "win-retry-0001");
     const nativeSync = fs.fsyncSync;
     let calls = 0, runs = 0;
     let sync: ReturnType<typeof spyOn> | undefined;
     try {
       const terminal = await runCodexCliUpdateJob(accepted.job.jobId, accepted.generation, async () => {
+        // Completion syncs the lock before the ledger. Fail only the latter.
         runs++;
-        // Installed here so call numbering starts at completion: call 1 is the
-        // finish admission-lock owner fsync, call 2 the ledger temp-body fsync —
-        // a transient failure there retries the same revision, never the engine.
         sync = spyOn(fs, "fsyncSync").mockImplementation(fd => {
           if (++calls === 2) throw Object.assign(new Error("injected transient sync failure"), { code: "EBUSY" });
           return nativeSync(fd);
@@ -786,41 +649,26 @@ describe("Windows CLI update job store backend", () => {
     expect(runs).toBe(1);
     expect(calls).toBeGreaterThan(2);
     expect(await readCodexCliUpdateJob(accepted.job.jobId, configDir)).toMatchObject({ outcome: "applied" });
-    const ledger = JSON.parse(readFileSync(join(configDir, "codex-cli-update-jobs", "jobs.json"), "utf8")) as { jobs: { revision: number }[] };
-    expect(ledger.jobs[0]!.revision).toBe(2);
-  }, 180_000);
-
+    expect(ledger(configDir).jobs[0].revision).toBe(2);
+  }, nativeAclBudget);
   test.skipIf(!winOnly)("a restarted reader reports an unfinished owner unknown without claiming it stopped",
     () => withOwnedFixture("ocx-winjob-restart-", async ({ outer, configDir }) => {
-    const accepted = await admitCodexCliUpdateJob({ requestId: "win-restart-001", planId: result.planId, confirmed: true, configDir });
-    // Both resolves exist before the engine callback can be entered: entered marks
-    // that begin committed the running revision, and whenever finally runs release()
-    // settles the engine even if the engine starts late or never.
-    let entered!: () => void;
-    let release!: () => void;
-    const engineEntered = new Promise<void>(resolve => { entered = resolve; });
-    const engineGate = new Promise<CodexCliApplyResult>(resolve => { release = () => resolve(result); });
+    const accepted = await admit(configDir, "win-restart-001");
+    const entered = Promise.withResolvers<void>(), gate = Promise.withResolvers<CodexCliApplyResult>();
     const releaseStore = holdFixture(outer);
     const pending = runCodexCliUpdateJob(accepted.job.jobId, accepted.generation,
-      () => { entered(); return engineGate; }, configDir).finally(releaseStore);
+      () => { entered.resolve(); return gate.promise; }, configDir).finally(releaseStore);
     try {
-      // Wait on the causal precondition instead of polling the store for its
-      // projection: engine entry means begin committed "running" with live+started
-      // registered, so a single read at that point is stable evidence. A failed
-      // begin settles pending early with its read-back DTO (production swallows the
-      // begin error), so that DTO or error is asserted as-is; the 120s deadline
-      // still bounds a begin that neither settles nor commits.
+      // Engine entry proves begin committed. Surface an early settlement or a stuck begin.
       let deadline: ReturnType<typeof setTimeout> | undefined;
       const observation = await Promise.race([
-        engineEntered.then(() => "entered" as const),
+        entered.promise.then(() => "entered" as const),
         pending.then(() => "settled" as const, () => "settled" as const),
         new Promise<"timeout">(resolve => { deadline = setTimeout(() => resolve("timeout"), 120_000); }),
       ]);
       if (deadline) clearTimeout(deadline);
-      const observed = observation === "entered"
-        ? await readCodexCliUpdateJob(accepted.job.jobId, configDir)
-        : observation === "settled" ? await pending
-        : null;
+      const observed = observation === "entered" ? await readCodexCliUpdateJob(accepted.job.jobId, configDir)
+        : observation === "settled" ? await pending : null;
       expect(observed).toMatchObject({ status: "running", ownerState: "active" });
       const modulePath = new URL("../../src/codex/cli-update-job.ts", import.meta.url).href;
       const script = `import { trustWindowsTempFixtureAncestry } from ${JSON.stringify(new URL("../helpers/windows-temp-ancestry.ts", import.meta.url).href)};
@@ -837,26 +685,18 @@ describe("Windows CLI update job store backend", () => {
         expect(JSON.parse(child.stdout.trim())).toMatchObject({ status: "ambiguous", outcome: "ambiguous",
           ownerState: "unknown", lifetimeUncertain: true, reason: "owner_state_unknown" });
       } finally { releaseChild(); }
-    } finally {
-      release();
-      await pending.catch(() => undefined);
-    }
+    } finally { gate.resolve(result); await pending.catch(() => undefined); }
     expect(await pending).toMatchObject({ status: "applied", ownerState: "finished" });
   }), 300_000);
-
   test.skipIf(!winOnly)("HTTP apply advertises retry on a leftover lock and status reads the same durable record", async () => {
     const parentHome = process.env.OPENCODEX_HOME;
     const expectedEpoch = cleanupEpoch;
-    let outer = "";
-    let release: (() => void) | undefined;
-    let completed = false;
-    let lifetimeVerified = false;
-    let staleCleanupRefused = false;
+    let outer = "", release: (() => void) | undefined, completed = false;
     try {
       const nativeTemp = independentWindowsTemp();
       outer = createCodexCliTestRoot("ocx-winjob-http-", nativeTemp);
       assertOutsideTestSandboxes(outer);
-      fixtures.push(outer);
+      fixtures.add(outer);
       release = holdFixture(outer);
       const otherSandbox = createCodexCliTestRoot("ocx-other-sandbox-", nativeTemp);
       try {
@@ -869,22 +709,13 @@ describe("Windows CLI update job store backend", () => {
         try { expect(() => assertOutsideTestSandboxes(alias)).toThrow("native temp is inside a test sandbox"); }
         finally { fs.unlinkSync(alias); }
       } finally { rmSync(otherSandbox, { recursive: true, force: true }); }
-      for (const dir of [join(outer, "tmp"), join(outer, "codex"), join(outer, "AppData", "Local"), join(outer, "AppData", "Roaming")]) {
-        mkdirSync(dir, { recursive: true });
-      }
+      for (const dir of ["tmp", "codex", "AppData/Local", "AppData/Roaming"]) mkdirSync(join(outer, dir), { recursive: true });
       const childEnv = ownedChildEnv(outer, nativeTemp);
-      lifetimeVerified = await verifyFixtureHeldWhileCleanupRuns(outer, childEnv);
+      expect(await verifyFixtureHeldWhileCleanupRuns(outer, childEnv)).toBe(true);
       assertCleanupEpoch(expectedEpoch + 1);
-      try { assertCleanupEpoch(expectedEpoch); }
-      catch (error) {
-        if (error instanceof Error && error.message === "job-store fixture outlived its test cleanup") staleCleanupRefused = true;
-        else throw error;
-      }
-      if (!staleCleanupRefused) throw new Error("stale cleanup generation was accepted");
-      const child = Bun.spawn([process.execPath, helperPath("windows-jobstore-pairing-case.ts")], {
-        cwd: outer, env: childEnv,
-        stdout: "pipe", stderr: "pipe",
-      });
+      expect(() => assertCleanupEpoch(expectedEpoch)).toThrow(/^job-store fixture outlived its test cleanup$/);
+      const child = Bun.spawn([process.execPath, helperPath("windows-jobstore-pairing-case.ts")],
+        { cwd: outer, env: childEnv, stdout: "pipe", stderr: "pipe" });
       const settled = await Promise.allSettled([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       const [exit, output, errors] = settled;
       if (exit.status !== "fulfilled" || output.status !== "fulfilled" || errors.status !== "fulfilled") {
@@ -900,22 +731,18 @@ describe("Windows CLI update job store backend", () => {
         release();
         if (fixtureOwners.has(outer)) throw new Error("fixture still has an owner");
         rmSync(outer, { recursive: true, force: true });
-        const index = fixtures.indexOf(outer);
-        if (index >= 0) fixtures.splice(index, 1);
+        fixtures.delete(outer);
       } else if (outer) {
         console.error(`[test] retained owned job-store fixture after unverified child: ${outer}`);
       }
     }
-    expect(lifetimeVerified).toBe(true);
-    expect(staleCleanupRefused).toBe(true);
     expect(existsSync(outer)).toBe(false);
-  }, 180_000);
-
+  }, nativeAclBudget);
   test.skipIf(!winOnly)("a config path that is a file refuses before any write", async () => {
     const { configDir } = await fixture("ocx-winjob-filecfg-");
     writeFileSync(configDir, "not a directory", "utf8");
     let runs = 0;
-    await expect(admitCodexCliUpdateJob({ requestId: "win-file-cfg-01", planId: result.planId, confirmed: true, configDir })).rejects.toThrow();
+    await expect(admit(configDir, "win-file-cfg-01")).rejects.toThrow();
     await expect(runCodexCliUpdateJob("12345678-1234-1234-1234-123456789012", "12345678-1234-1234-1234-123456789012",
       async () => { runs++; return result; }, configDir)).rejects.toThrow();
     expect(runs).toBe(0);

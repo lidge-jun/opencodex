@@ -1,3 +1,5 @@
+import { CredentialNotSentError, OAuthTokenEndpointError } from "../../src/oauth/credential-protocol/exchange";
+import { refreshAccessToken } from "../helpers/refresh-stored-account";
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdirSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,9 +10,7 @@ import {
   getValidAccessSnapshotForAccount,
   MAX_OAUTH_TOKEN_REFRESH_WAITERS,
   OAuthTokenRefreshBusyError,
-  refreshGenericAccountWithLock,
   OAuthLoginRequiredError,
-  OAuthTokenRefreshStaleError,
   OAUTH_PROVIDERS,
 } from "../../src/oauth";
 import type { OAuthCredentials } from "../../src/oauth/types";
@@ -95,7 +95,6 @@ describe("generic OAuth refresh lock + CAS", () => {
     await markAccountNeedsReauth("kimi", accountId, true);
     guard.release();
     await expect(usable).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-    // The unrestricted joiner retries as its own owner; a successful refresh clears the mark.
     await expect(unrestricted).resolves.toBe("kimi-fresh");
     expect(tracker.calls()).toBe(1);
     expect(getAccountSet("kimi")?.accounts.find(row => row.id === accountId)?.needsReauth).not.toBe(true);
@@ -119,7 +118,6 @@ describe("generic OAuth refresh lock + CAS", () => {
     await expect(usable).rejects.toBeInstanceOf(OAuthLoginRequiredError);
     const row = getAccountSet("kimi")?.accounts.find(candidate => candidate.id === accountId);
     expect(row?.needsReauth).toBe(true);
-    // The rotated refresh token is still persisted; only the mark is kept.
     expect(row?.credential.refresh).toBe("rotated-refresh");
   });
 
@@ -128,7 +126,7 @@ describe("generic OAuth refresh lock + CAS", () => {
     let refreshCalls = 0;
     OAUTH_PROVIDERS.kimi!.refresh = async () => {
       refreshCalls++;
-      if (refreshCalls === 1) throw new Error("network down");
+      if (refreshCalls === 1) throw new CredentialNotSentError("network down");
       return {
         access: "kimi-recovered",
         refresh: "rotated-refresh",
@@ -230,7 +228,7 @@ describe("generic OAuth refresh lock + CAS", () => {
     let reject!: () => void;
     let refreshCalls = 0;
     const gate = new Promise<never>((_, rejectPromise) => {
-      reject = () => rejectPromise(new Error("invalid_grant"));
+      reject = () => rejectPromise(new OAuthTokenEndpointError(400, "invalid_grant", "refused"));
     });
     OAUTH_PROVIDERS.kimi!.refresh = async () => {
       refreshCalls++;
@@ -294,24 +292,24 @@ describe("ChatGPT refresh through the registered provider", () => {
     ["nested blank code", { error: { code: " ", message: "refresh token invalidated" } }],
     ["nested message-only envelope", { error: { message: "upstream route revoked temporarily" } }],
   ] as const) {
-    test(`${label} prose stays nonterminal and registry recovers`, async () => {
+    test(`${label} prose stays nonterminal and the token is not resent`, async () => {
       const accountId = await seedExpiredChatgpt();
       const credential = getAccountCredential("chatgpt", accountId)!;
       globalThis.fetch = (async () => Response.json(body, { status: 400 })) as typeof fetch;
-      const error = await refreshGenericAccountWithLock("chatgpt", accountId,
+      const error = await refreshAccessToken("chatgpt", accountId,
         OAUTH_PROVIDERS.chatgpt!, credential).catch(error => error);
       expect(error).toBeInstanceOf(ChatGptTokenError);
       expect(error).toMatchObject({ httpStatus: 400, terminal: false, oauthError: undefined });
       expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
-      globalThis.fetch = (async () => Response.json({ access_token: "recovered", refresh_token: "rt-new" })) as typeof fetch;
-      await expect(refreshGenericAccountWithLock("chatgpt", accountId,
-        OAUTH_PROVIDERS.chatgpt!, credential)).resolves.toBe("recovered");
-      expect(getAccountCredential("chatgpt", accountId)?.refresh).toBe("rt-new");
-      expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
+      let resent = 0;
+      globalThis.fetch = (async () => { resent += 1; return Response.json({ access_token: "recovered", refresh_token: "rt-new" }); }) as unknown as typeof fetch;
+      await expect(refreshAccessToken("chatgpt", accountId,
+        OAUTH_PROVIDERS.chatgpt!, credential)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+      expect(resent).toBe(0);
     });
   }
 
-  test("a transient endpoint failure does not mark needsReauth and a later refresh can recover", async () => {
+  test("a 503 keeps the login until the next refresh, which asks for a new one without a request", async () => {
     const accountId = await seedExpiredChatgpt();
     let calls = 0;
     globalThis.fetch = (async () => {
@@ -321,37 +319,30 @@ describe("ChatGPT refresh through the registered provider", () => {
     }) as typeof fetch;
     await expect(getValidAccessTokenForAccount("chatgpt", accountId)).rejects.toBeInstanceOf(ChatGptTokenError);
     expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
-    await expect(getValidAccessTokenForAccount("chatgpt", accountId)).resolves.toBe("chatgpt-fresh");
-    expect(getAccountCredential("chatgpt", accountId)?.refresh).toBe("rt-new");
-    expect(calls).toBe(2);
+    await expect(getValidAccessTokenForAccount("chatgpt", accountId)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
+    expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBe(true);
+    expect(calls).toBe(1);
   });
 
-  test("the registry forwards caller cancellation and releases the refresh lock", async () => {
+  test("a cancelled caller does not end a token request that was sent", async () => {
     const accountId = await seedExpiredChatgpt();
     const caller = new AbortController();
-    let started!: () => void;
-    const began = new Promise<void>(resolve => { started = resolve; });
-    globalThis.fetch = ((_url: unknown, init?: RequestInit) => new Promise<Response>((_, reject) => {
-      started();
-      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
-    })) as typeof fetch;
-    const pending = refreshGenericAccountWithLock("chatgpt", accountId, OAUTH_PROVIDERS.chatgpt!,
+    const began = Promise.withResolvers<void>(), answer = Promise.withResolvers<Response>();
+    let aborted = false;
+    globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
+      init?.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
+      began.resolve();
+      return answer.promise;
+    }) as typeof fetch;
+    const pending = refreshAccessToken("chatgpt", accountId, OAUTH_PROVIDERS.chatgpt!,
       getAccountCredential("chatgpt", accountId)!, { signal: caller.signal });
-    const reason = new DOMException("invalid_grant synthetic-private-token", "AbortError");
-    const rejected = pending.catch((error: unknown) => error);
-    await began;
-    caller.abort(reason);
-    const err = await rejected;
-    expect(err).toBeInstanceOf(ChatGptTokenRequestError);
-    expect(err).toMatchObject({ name: "AbortError", message: "ChatGPT token request cancelled" });
-    expect(err).not.toBe(reason);
-    expect(err).not.toHaveProperty("cause");
-    for (const text of ["invalid_grant", "synthetic-private-token"]) {
-      expect(JSON.stringify(err) + String(err) + (err as Error).stack).not.toContain(text);
-    }
-    expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
-    globalThis.fetch = (async () => Response.json({ access_token: "recovered", refresh_token: "rt-new", expires_in: 3600 })) as typeof fetch;
-    await expect(getValidAccessTokenForAccount("chatgpt", accountId)).resolves.toBe("recovered");
+    await began.promise;
+    caller.abort(new DOMException("client left", "AbortError"));
+    await Bun.sleep(5);
+    expect(aborted).toBe(false);
+    answer.resolve(Response.json({ access_token: "rotated", refresh_token: "rt-new", expires_in: 3600 }));
+    await expect(pending).resolves.toBe("rotated");
+    expect(getAccountCredential("chatgpt", accountId)?.refresh).toBe("rt-new");
   });
 
   test("a late terminal response cannot mark a replacement credential needsReauth", async () => {
@@ -373,15 +364,18 @@ describe("ChatGPT refresh through the registered provider", () => {
   test("non-HTTP registry failures sanitize misleading grant text, private properties, stack and OAuth logs", async () => {
     const privateValues = ["synthetic-private-access", "synthetic-private-refresh", "synthetic-private@example.test",
       "synthetic-private-account-id"];
-    await saveCredential("chatgpt", {
-      access: privateValues[0]!, refresh: privateValues[1]!, email: privateValues[2]!,
+    // Each round needs a new login, because no token is sent twice after a lost request.
+    const login = (round: string) => saveCredential("chatgpt", {
+      access: privateValues[0]!, refresh: privateValues[1]! + "-" + round, email: privateValues[2]!,
       accountId: privateValues[3]!, expires: Date.now() - 1,
     });
+    await login("first");
     const accountId = getAccountSet("chatgpt")!.activeAccountId;
     const logs: string[] = [];
     const logger = spyOn(console, "info").mockImplementation((...args) => { logs.push(args.join(" ")); });
     try {
       for (const marker of ["invalid_grant", "revoked", "refresh_token_reused"]) {
+        await login(marker);
         globalThis.fetch = (async () => {
           throw Object.assign(new Error(`${marker} ${privateValues.join(" ")}`), {
             access: privateValues[0], refresh: privateValues[1], email: privateValues[2], accountId,
@@ -398,12 +392,13 @@ describe("ChatGPT refresh through the registered provider", () => {
       }
       expect(logs.length).toBeGreaterThan(0);
       expect(logs.some(line => line.includes("account="))).toBe(true);
+      await login("last");
       globalThis.fetch = (async () => Response.json({ access_token: "recovered", refresh_token: "rt-new" })) as typeof fetch;
       await expect(getValidAccessTokenForAccount("chatgpt", accountId)).resolves.toBe("recovered");
     } finally { logger.mockRestore(); }
   });
 
-  test("registry deadline is nonterminal and a later refresh recovers", async () => {
+  test("a registry deadline keeps the login until the next refresh, which asks for a new one", async () => {
     const accountId = await seedExpiredChatgpt();
     // Exercise the real registered refresh path with a bounded test deadline.
     OAUTH_PROVIDERS.chatgpt!.refresh = (rt, signal) => refreshChatGPTToken(rt, { signal, timeoutMs: 20 });
@@ -416,39 +411,29 @@ describe("ChatGPT refresh through the registered provider", () => {
     expect(error).toMatchObject({ name: "TimeoutError", message: "ChatGPT token request timed out" });
     expect(cancelled).toBe(true);
     expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
-    globalThis.fetch = (async () => Response.json({ access_token: "recovered", refresh_token: "rt-new" })) as typeof fetch;
-    await expect(getValidAccessTokenForAccount("chatgpt", accountId)).resolves.toBe("recovered");
-    expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
+    globalThis.fetch = (async () => { throw new Error("must not be sent again"); }) as unknown as typeof fetch;
+    await expect(getValidAccessTokenForAccount("chatgpt", accountId)).rejects.toBeInstanceOf(OAuthLoginRequiredError);
   });
 
-  test("ChatGPT stale-flight abort still reaches the registry as OAuthTokenRefreshStaleError", async () => {
+  test("a stale flight whose token was sent is followed to its end and not repeated", async () => {
     const accountId = await seedExpiredChatgpt();
-    let started!: () => void;
-    const began = new Promise<void>(resolve => { started = resolve; });
+    const began = Promise.withResolvers<void>(), answer = Promise.withResolvers<Response>();
     let calls = 0;
-    globalThis.fetch = ((_url: unknown, init?: RequestInit) => {
-      calls++;
-      if (calls > 1) return Promise.resolve(Response.json({ access_token: "replacement", refresh_token: "rt-new" }));
-      return new Promise<Response>((_, reject) => {
-        init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
-        started();
-      });
-    }) as typeof fetch;
-    const old = getValidAccessTokenForAccount("chatgpt", accountId).catch(error => error);
-    await began;
+    globalThis.fetch = (() => { calls++; began.resolve(); return answer.promise; }) as unknown as typeof fetch;
+    const old = getValidAccessTokenForAccount("chatgpt", accountId);
+    await began.promise;
     const clock = spyOn(Date, "now").mockReturnValue(Date.now() + 120_001);
     try {
       const replacement = getValidAccessTokenForAccount("chatgpt", accountId);
-      expect(await old).toBeInstanceOf(OAuthTokenRefreshStaleError);
-      await expect(replacement).resolves.toBe("replacement");
-      expect(calls).toBe(2);
+      await Bun.sleep(5);
+      answer.resolve(Response.json({ access_token: "rotated", refresh_token: "rt-new", expires_in: 3600 }));
+      expect(await Promise.all([old, replacement])).toEqual(["rotated", "rotated"]);
+      expect(calls).toBe(1);
       expect(getAccountSet("chatgpt")!.accounts.find(a => a.id === accountId)!.needsReauth).toBeUndefined();
     } finally { clock.mockRestore(); }
   });
-
 });
 
-/** Real resolver calls retain refresh admission after their client turn has cancelled. */
 describe("OAuth refresh consumer admission", () => {
   test("cancelled callers cannot grow one pending refresh beyond the consumer limit", async () => {
     const accountId = await seedExpiredKimi();
@@ -476,8 +461,7 @@ describe("OAuth refresh consumer admission", () => {
         lease?.release();
       }
       await entered;
-      await Promise.resolve();
-      await Promise.resolve();
+      await Bun.sleep(1);
       expect(getActiveTurnCount()).toBe(activeBefore);
       expect(rejected).toHaveLength(44);
       expect(rejected.every(error => error instanceof OAuthTokenRefreshBusyError)).toBe(true);
@@ -497,7 +481,7 @@ describe("OAuth refresh consumer admission", () => {
     let fail!: () => void;
     let started!: () => void;
     const entered = new Promise<void>(resolve => { started = resolve; });
-    const blocked = new Promise<void>((_resolve, reject) => { fail = () => reject(new Error("fixture transient failure")); });
+    const blocked = new Promise<void>((_resolve, reject) => { fail = () => reject(new CredentialNotSentError("fixture transient failure")); });
     stubKimiRefresh(async () => { started(); await blocked; throw new Error("unreachable"); });
     const waiting = Array.from({ length: MAX_OAUTH_TOKEN_REFRESH_WAITERS }, () =>
       getValidAccessTokenForAccount("kimi", accountId).catch(error => error));

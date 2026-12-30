@@ -1,4 +1,5 @@
 import { openLauncherActivation } from "../../src/update/launcher-update-flow.mjs";
+import { openManagedActivation } from "../../src/update/managed-activation.mjs";
 import { noSwap } from "../helpers/journaled-npm-update";
 import { launcherServiceFunction, launcherServiceSource } from "../helpers/launcher-service-source";
 import { launcherServiceBody } from "../helpers/update-guarded-io.mjs";
@@ -145,7 +146,7 @@ for (const platform of ["win32", "linux"] as const) {
           },
           transactionalNpmUpdateAsync,
           // The preparation has tests of its own. Here the package arrives after the stop, and with it the change.
-          releaseOpenStages() {}, prepareNpmUpdate: async () => ({ ok: true, prepared: {} }),
+          npmPrepareEnvironment: (env: object) => env, releaseOpenStages() {}, prepareNpmUpdate: async () => ({ ok: true, prepared: {} }),
           transactionAdapter: () => ({ runNpm: stage, mayReplacePackage: () => true, deps: {} }),
           activatePreparedNpmUpdate: async ({ stopRuntime, resumeRuntime, standDown, swap }: { standDown: () => { blocked?: string }; stopRuntime: (call: object) => Promise<object>; resumeRuntime: (cause: object) => { ok: boolean; blocked?: string }; swap: (handoff: object) => Promise<{ ok: boolean }> }) => {
             await stopRuntime({ stops: 0, version: "2.0.0", live: { version: "1.0.0" } });
@@ -363,7 +364,7 @@ for (const [liveness, serviceInstalled, dashboard] of [["dead", true, false], ["
       serviceWasInstalled: serviceInstalled, hasRuntimeState: true, hasPendingTeardown: false, dashboardStopToken: dashboard ? dashboardToken : null,
       runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
-      releaseUpdateLease() {}, console: { log: (line: string) => logs.push(line), warn() {}, error: (line: string) => errors.push(line) },
+      closeActivationBestEffort() {}, releaseUpdateLease() {}, console: { log: (line: string) => logs.push(line), warn() {}, error: (line: string) => errors.push(line) },
       process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
       launcher: "fixture", mutationChildEnvironment: () => ({}),
       spawnSync: (_file: string, args: string[]) => { spawns++; expect(args).toContain("--json"); return { status: 1, signal: null, stdout: "not a stop report" }; },
@@ -409,7 +410,7 @@ for (const lane of ["Node", "Bun"] as const) {
         capturedListen: { port: 19001, hostname: "127.0.0.1" }, bakePort: 19001, bakeHostname: "127.0.0.1", serviceWasInstalled: true,
         postStopLiveness: "dead", historyRestoreIncomplete: () => false,
         settlement: undefined, teardownOutstanding: false, canRecoverServiceAfterStop: () => false,
-        releaseUpdateLease() {}, dashboardStopToken: null, dashboardStopMarker: () => null, stopRes: { status: 1 },
+        closeActivationBestEffort() {}, releaseUpdateLease() {}, dashboardStopToken: null, dashboardStopMarker: () => null, stopRes: { status: 1 },
         process: { exit(code: number) { events.exits.push(code); throw terminal; } },
         packageReplacement: () => { events.packageReplacements++; },
       }).catch((error: unknown) => { if (error !== terminal) throw error; return "terminated"; });
@@ -447,10 +448,13 @@ async function runNodeStopScenario(options: {
   teardownOutstanding?: boolean;
   livenessAfterRestore?: "live" | "dead" | "unknown";
   restore?: () => { ok: boolean; version?: string; reason?: string };
+  closeActivation?: () => void;
+  restoreTray?: boolean;
 } = {}) {
-  const stop = section(node, "    const stopNeeded =", "    const replacementOwnership =");
-  const errors: string[] = [], logs: string[] = [], warnings: string[] = [], exits: number[] = [];
-  let spawns = 0, recoveries = 0, livenessCalls = 0;
+  const closeBestEffort = section(node, "  const closeActivationBestEffort = () => {", "\n  function recoverStoppedRuntimeAfterFailure(");
+  const stop = closeBestEffort + "\n" + section(node, "    const stopNeeded =", "    const replacementOwnership =");
+  const errors: string[] = [], logs: string[] = [], warnings: string[] = [], exits: number[] = [], events: string[] = [];
+  let spawns = 0, recoveries = 0, livenessCalls = 0, activationCloses = 0;
   const spawnArgs: string[][] = [];
   const serviceInstalled = options.serviceInstalled ?? true;
   const deps = {
@@ -459,9 +463,14 @@ async function runNodeStopScenario(options: {
     dashboardStopToken: options.dashboard ? dashboardToken : null,
     runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
     observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
-    releaseUpdateLease() {},
+    closeActivation: () => {
+      activationCloses++;
+      events.push("closeActivation");
+      options.closeActivation?.();
+    },
+    releaseUpdateLease() { events.push("releaseUpdateLease"); },
     console: { log: (line: string) => logs.push(line), warn: (line: string) => warnings.push(line), error: (line: string) => errors.push(line) },
-    process: { platform: "win32", execPath: "fixture", env: {}, exit: (code: number) => { exits.push(code); throw code; } },
+    process: { platform: "win32", execPath: "fixture", env: {}, exit: (code: number) => { events.push(`exit:${code}`); exits.push(code); throw code; } },
     launcher: "fixture", mutationChildEnvironment: () => ({}),
     spawnSync: (_file: string, args: string[]) => {
       spawns++; spawnArgs.push(args);
@@ -478,14 +487,206 @@ async function runNodeStopScenario(options: {
     decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance,
     restoreCertifiedStoppedService: () => {
       recoveries++;
+      events.push("restoreCertifiedStoppedService");
       return options.restore ? options.restore() : { ok: true, version: "1.2.3" };
     },
-    trayBeforeUpdate: { restoreOnFailure: false }, runTrayLifecycle: () => { throw new Error("tray"); },
+    trayBeforeUpdate: { restoreOnFailure: options.restoreTray ?? false },
+    runTrayLifecycle: (_launcher: string, action: string) => {
+      if (!options.restoreTray) throw new Error("tray");
+      events.push(`tray:${action}`);
+    },
     dashboardStopMarker,
   };
   await execute(stop, deps).catch((error: unknown) => { if (error !== 1) throw error; });
-  return { errors, logs, warnings, exits, spawns, spawnArgs, recoveries };
+  return { errors, logs, warnings, exits, events, spawns, spawnArgs, recoveries, activationCloses };
 }
+
+test("production Node stop-abort closes activation before recovery and preserves recovery if journal write fails", async () => {
+  const certified = await runNodeStopScenario({ stdout: stopReportJson(1), dashboard: true, restoreTray: true });
+  expect(certified.activationCloses).toBe(1);
+  expect(certified.events).toEqual([
+    "closeActivation",
+    "tray:start",
+    "restoreCertifiedStoppedService",
+    "releaseUpdateLease",
+    "exit:1",
+  ]);
+
+  // If closing/writing the journal fails, tray restore, certified service restore, lease release, and exit still run.
+  const certifiedJournalFailed = await runNodeStopScenario({
+    stdout: stopReportJson(1),
+    dashboard: true,
+    restoreTray: true,
+    closeActivation: () => { throw new Error("EACCES: journal unwritable"); },
+  });
+  expect(certifiedJournalFailed.activationCloses).toBe(1);
+  expect(certifiedJournalFailed.recoveries).toBe(1);
+  expect(certifiedJournalFailed.events).toEqual([
+    "closeActivation",
+    "tray:start",
+    "restoreCertifiedStoppedService",
+    "releaseUpdateLease",
+    "exit:1",
+  ]);
+  expect(certifiedJournalFailed.logs.some(line => line.includes("proxy-restored=service"))).toBe(true);
+  expect(certifiedJournalFailed.warnings.some(line => line.includes("could not settle update journal"))).toBe(true);
+
+  // Uncertified stop-abort with throwing closeActivation still releases lease, prints guidance, and emits dashboard marker.
+  const uncertifiedJournalFailed = await runNodeStopScenario({
+    dashboard: true,
+    restoreTray: true,
+    closeActivation: () => { throw new Error("ENOSPC: disk full"); },
+  });
+  expect(uncertifiedJournalFailed.activationCloses).toBe(1);
+  expect(uncertifiedJournalFailed.events).toEqual(["closeActivation", "tray:start", "releaseUpdateLease", "exit:1"]);
+  expect(uncertifiedJournalFailed.errors.some(line => line.includes("is no longer answering"))).toBe(true);
+  expect(uncertifiedJournalFailed.logs.some(line => line.includes("proxy-down=service"))).toBe(true);
+  expect(uncertifiedJournalFailed.warnings.some(line => line.includes("could not settle update journal"))).toBe(true);
+});
+
+test("production Node replacement refusal closes activation before runtime recovery even if journal write fails", async () => {
+  const closeBestEffort = section(node, "  const closeActivationBestEffort = () => {", "\n  function recoverStoppedRuntimeAfterFailure(");
+  const refusalSection = closeBestEffort + "\n" + section(node, "    const replacementOwnership =", "    } catch (error) {");
+  for (const cause of ["refused", "undrained"] as const) {
+    for (const failClose of [false, true]) {
+      const events: string[] = [];
+      const errors: string[] = [];
+      const warnings: string[] = [];
+      await execute(refusalSection, {
+        readOwnership: () => ({ ownership: null, ownershipUnknown: false, subjectToken: cause === "refused" ? "changed" : "original" }),
+        planUpdateRuntimeHandling,
+        serviceWasInstalled: true,
+        observeSupervision: () => false,
+        currentPackageRuntimeLiveness: () => "dead",
+        homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "same" }), () => {}),
+        admittedToken: "original",
+        canRecoverDowngrade: () => true,
+        mayLowerVersion,
+        current: cause === "undrained" ? "2.0.0" : "1.0.0",
+        latest: cause === "undrained" ? "1.0.0" : "2.0.0",
+        drainCredentials: () => (cause === "undrained" ? "recovery_required: pending OAuth refresh" : null),
+        closeActivation: () => {
+          events.push("closeActivation");
+          if (failClose) throw new Error("journal unwritable");
+        },
+        recoverStoppedRuntimeAfterFailure: () => { events.push("recoverStoppedRuntimeAfterFailure"); },
+        releaseUpdateLease: () => { events.push("releaseUpdateLease"); },
+        trayBeforeUpdate: { restoreOnFailure: true },
+        launcher: "fixture",
+        runTrayLifecycle: (_launcher: string, action: string) => { events.push(`tray:${action}`); },
+        console: { warn: (line: string) => warnings.push(line), error: (line: string) => errors.push(line) },
+        process: { exit: (code: number) => { events.push(`exit:${code}`); throw code; } },
+      }).catch((error: unknown) => { if (error !== 1) throw error; });
+      expect(events).toEqual([
+        "closeActivation",
+        "recoverStoppedRuntimeAfterFailure",
+        "releaseUpdateLease",
+        "tray:start",
+        "exit:1",
+      ]);
+      expect(errors.some(line => line.includes(
+        cause === "undrained" ? "recovery_required: pending OAuth refresh" : "runtime ownership or liveness changed",
+      ))).toBe(true);
+      expect(warnings.some(line => line.includes("could not settle update journal"))).toBe(failClose);
+    }
+  }
+});
+
+test("production Node closeActivation settles real pnpm managed activation and releases journal.lock even on write failure", async () => {
+  const closeBody = section(node, "  const closeActivation = () => {", "\n  function recoverStoppedRuntimeAfterFailure(");
+  const home = createTempHome("ocx-close-managed-");
+  try {
+    const pkgDir = home.path("global", "v11", "node_modules", "@bitkyc08", "opencodex");
+    const binDir = home.path("bin");
+    const storeDir = home.path("store");
+    for (const dir of [join(pkgDir, "src", "cli"), join(pkgDir, "bin"), join(pkgDir, "node_modules", "bun", "bin"), join(pkgDir, "node_modules", "zod"), binDir, storeDir]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@bitkyc08/opencodex", version: "1.0.0" }));
+    const owner = {
+      globalRoot: home.path("global", "v11"),
+      globalDir: home.path("global"),
+      globalBinDir: binDir,
+      packagePath: pkgDir,
+      version: "1.0.0",
+      globalStore: false,
+      store: storeDir,
+    };
+    const session = createLegacyUpdateSession({ home: home.root });
+    expect(session.start().ok).toBe(true);
+    expect((await session.enterMutation()).ok).toBe(true);
+    try {
+      const journalPath = home.path("update", "journal.json");
+      const lockPath = home.path("update", "journal.lock");
+      const managedNormal = openManagedActivation({
+        home: home.root, packageDir: pkgDir, manager: "pnpm", owner, currentVersion: "1.0.0", targetVersion: "2.0.0",
+      });
+      expect(JSON.parse(readFileSync(journalPath, "utf8")).phase).toBe("pre_snapshot");
+      expect(existsSync(lockPath)).toBe(true);
+      const afterNormal = await execute(`${closeBody}\ncloseActivation(); return { activationJournal, managed };`, {
+        activationJournal: undefined as unknown, managed: managedNormal as unknown,
+      }) as { activationJournal: unknown; managed: unknown };
+      expect(afterNormal.managed).toBeUndefined();
+      expect(JSON.parse(readFileSync(journalPath, "utf8")).phase).toBe("cancelled");
+      expect(existsSync(lockPath)).toBe(false);
+
+      // When the journal write fails inside managed.release(), closeActivation throws AND journal.lock is still released.
+      const managedBroken = openManagedActivation({
+        home: home.root, packageDir: pkgDir, manager: "pnpm", owner, currentVersion: "1.0.0", targetVersion: "2.0.0",
+      });
+      expect(existsSync(lockPath)).toBe(true);
+      // Corrupt journal.json so the CAS revision read fails inside managed.release() transition("cancelled").
+      writeFileSync(journalPath, "{broken");
+      const brokenResult = await execute(`${closeBody}\nlet caught; try { closeActivation(); } catch (error) { caught = error; } return { caught, activationJournal, managed };`, {
+        activationJournal: undefined as unknown, managed: managedBroken as unknown,
+      }) as { caught: unknown; activationJournal: unknown; managed: unknown };
+      expect(brokenResult.caught).toBeInstanceOf(Error);
+      expect(brokenResult.managed).toBeUndefined();
+      expect(existsSync(lockPath)).toBe(false);
+    } finally {
+      session.finish({ phase: "failed", rollbackPerformed: false });
+    }
+  } finally {
+    home.remove();
+  }
+});
+
+test("production Node uncaught throw in stopForReplacement or pre-swap closes activation before propagating", async () => {
+  const closeBestEffort = section(node, "  const closeActivationBestEffort = () => {", "\n  function recoverStoppedRuntimeAfterFailure(");
+  const stopTry = closeBestEffort + "\n" + section(node, "    try {\n    if (!homePolicy.packageOnly && trayBeforeUpdate.stopBeforeReplacement)", "\n  };\n  const restoreOwedTray =");
+  let stopCloses = 0;
+  const stopError = await execute(stopTry, {
+    homePolicy: createUpdateServiceHomePolicy(() => ({ kind: "absent" }), () => {}),
+    trayBeforeUpdate: { stopBeforeReplacement: false },
+    hasRuntimeState: false,
+    existsSync: () => false,
+    join,
+    configDir: () => "fixture",
+    readdirSync: () => { throw new Error("EIO: config dir unreadable"); },
+    hasPendingTeardownIn: (read: () => string[]) => read(),
+    closeActivation: () => { stopCloses++; },
+    console: { warn() {} },
+  }).catch((error: unknown) => error);
+  expect(stopError).toBeInstanceOf(Error);
+  expect((stopError as Error).message).toContain("EIO");
+  expect(stopCloses).toBe(1);
+
+  const preSwap = closeBestEffort + "\n" + section(node, "          let enteredTransaction = false;\n          try {", "\n        };\n        const activated = await activatePreparedNpmUpdate({");
+  let swapCloses = 0;
+  const swapError = await execute(preSwap, {
+    homePolicy: { authorizeMutation: () => false },
+    closeActivation: () => { swapCloses++; },
+    console: { log() {}, warn() {} },
+    selectorRepairHint: () => "",
+    configDir: () => "fixture",
+    transactionAdapter: () => { throw new Error("must not reach adapter"); },
+    transactionalNpmUpdateAsync: async () => { throw new Error("must not reach transaction"); },
+    handoff: {},
+  }).catch((error: unknown) => error);
+  expect(swapError).toBeInstanceOf(Error);
+  expect((swapError as Error).message).toContain("Automatic package update refused");
+  expect(swapCloses).toBe(1);
+});
 
 test("production Node certified failed stop restores the previous service once and verifies version", async () => {
   const run = await runNodeStopScenario({ stdout: stopReportJson(1), dashboard: true });
@@ -813,7 +1014,7 @@ test("production Node full stop refuses lost service permission before Windows w
       dashboardStopToken: null,
       runtimePlan: { mayStopRuntime: true }, readOwnership: () => ({ ownership: null, ownershipUnknown: false }),
       observeSupervision: () => false, planUpdateRuntimeHandling, stopAttempted: false,
-      releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
+      closeActivationBestEffort() {}, releaseUpdateLease() {}, console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
       process: { platform: "win32", execPath: "fixture", exit: (code: number) => { exits.push(code); throw code; } },
       launcher: "fixture", mutationChildEnvironment: () => ({ OCX_OWNERSHIP_MUTATION_LEASE_TOKEN: "fixture-lease" }),
       resolveServiceState: () => ({ kind: changed === "same" ? "state" : "none", state: {} }),

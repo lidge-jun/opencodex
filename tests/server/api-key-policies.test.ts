@@ -199,7 +199,6 @@ describe("API key policy", () => {
   });
 
   test("periods are UTC calendar periods and weeks start on Monday", () => {
-    // Thursday 2026-12-10, late in the UTC day.
     const now = Date.parse("2026-12-10T23:30:00.000Z");
     expect(budgetPeriodBounds("day", now)).toEqual({
       start: Date.parse("2026-12-10T00:00:00.000Z"), resetsAt: Date.parse("2026-12-11T00:00:00.000Z"),
@@ -219,10 +218,8 @@ describe("API key policy", () => {
     expect(budgetCoversDestination({ model: "other/gpt-test" }, "test", "gpt-test")).toBe(false);
     expect(budgetCoversDestination({ provider: "test" }, "test", "anything")).toBe(true);
     expect(budgetCoversDestination({ provider: "other" }, "test", "anything")).toBe(false);
-    // Provider aliases fold whatever their case: a budget on CHATGPT counts openai usage.
     expect(budgetCoversDestination({ provider: "CHATGPT" }, "openai", "gpt-5.5")).toBe(true);
     expect(budgetCoversDestination({ provider: "chatgpt" }, "OpenAI", "gpt-5.5")).toBe(true);
-    // An account-label suffix is recognized only as written, so these two configured providers stay apart.
     expect(budgetCoversDestination({ provider: "work" }, "work-PABCDEF", "gpt-5.5")).toBe(false);
     expect(budgetCoversDestination({ provider: "work-PABCDEF" }, "work", "gpt-5.5")).toBe(false);
     // A stored key normalizes to itself, so accounting and exclusions round-trip the same provider.
@@ -340,7 +337,6 @@ describe("API key budgets", () => {
   });
 
   test("a refusal reports when every exhausted budget covering the destination has reset", () => {
-    // Both resets lie ahead of this instant; an exclusion whose reset has passed closes nothing.
     setSystemTime(new Date("2026-12-11T12:00:00.000Z"));
     try {
       const route = { providerName: "test", modelId: "gpt-test" };
@@ -353,7 +349,6 @@ describe("API key budgets", () => {
       const overlapping = refusal({ providers: [], models: [], excluded: [daily, monthly] });
       expect(overlapping.resets_at).toBe(monthReset / 1000);
       expect(overlapping.message).toContain(new Date(monthReset).toISOString());
-      // The same holds when the exclusions come from a scope and the one it inherits.
       const inherited = intersectAdmissionModelScopes({ providers: [], models: [], excluded: [daily] }, { providers: [], models: [], excluded: [monthly] });
       expect(refusal(inherited!).resets_at).toBe(monthReset / 1000);
       // A total budget never resets, so no reset is promised.
@@ -362,7 +357,6 @@ describe("API key budgets", () => {
       expect(total.resets_at).toBeUndefined();
       expect(total.message).not.toContain(" until ");
 
-      // A scope captured before the day ended still closes the model only until that reset.
       const daySpan = { providers: [], models: [], excluded: [{ ...daily, model: "gpt-test" }] };
       expect(routeAllowedByScope(daySpan, route)).toBe(false);
       // A combo that waited past the day's reset leaves the target that reopened out of its answer.
@@ -391,13 +385,10 @@ describe("API key budgets", () => {
     const exhausted = { providers: [], models: [], excluded: [{ budgetId: "b1", model: "xai/" + logical, resetsAt: null }] };
     expect(routeAllowedByScope(exhausted, fast)).toBe(false);
     expect(routeAllowedByScope(exhausted, { providerName: "xai", modelId: logical })).toBe(false);
-    // A model list still names the lane by the id it is sent as.
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + logical] }, fast)).toBe(false);
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire] }, fast)).toBe(true);
-    // A Fast-only key's budget on the lane id counts the logical model its usage is bucketed under.
     expect(budgetCoversDestination({ model: "xai/" + wire }, "xai", logical)).toBe(true);
     expect(budgetCoversDestination({ model: wire }, "xai", logical)).toBe(true);
-    // Off xAI, the same id is just a model another provider may serve, matched as named.
     expect(budgetCoversDestination({ provider: "custom", model: wire }, "custom", wire)).toBe(true);
     expect(budgetCoversDestination({ provider: "custom", model: wire }, "custom", logical)).toBe(false);
     expect(routeAllowedByScope({ providers: [], models: ["xai/" + wire], excluded: [{ budgetId: "lane", model: "xai/" + wire, resetsAt: null }] }, fast)).toBe(false);
@@ -444,7 +435,6 @@ describe("API key budgets", () => {
       recordApiKeyUsage(row({ provider: "openai", model: "gpt-5.5" }));
       recordApiKeyUsage(row({ model: "gpt-other" }));
       recordApiKeyUsage(row({ model: "no-price-for-this-model" }));
-      // Finalized now, but its day lies before the current day and month.
       recordApiKeyUsage(row({ timestamp: Date.now() - 40 * 86_400_000 }));
       recordApiKeyUsage(row());
       recordApiKeyUsage(row());
@@ -594,7 +584,6 @@ describe("API key budgets", () => {
       setSystemTime();
     }
     const entry = key({ budgets: [{ id: "b1", metric: "tokens", limit: 10_000, period: "total" }] });
-    // The row recorded while the file was unreadable was held, and lands with the next one.
     expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 240, exhausted: false });
   });
 
@@ -655,7 +644,6 @@ describe("API key budgets", () => {
       setSystemTime(new Date(Date.now() + 10_000));
       apiKeyBudgetStatuses(entry);
       await waitForApiKeyBudgetImportForTests();
-      // Earlier history comes from the import, the held row from the held consumption, each once.
       expect(apiKeyBudgetStatuses(entry)[0]).toMatchObject({ used: 1 + earlier, exhausted: false });
     } finally {
       setSystemTime();
@@ -706,7 +694,6 @@ describe("API key budgets", () => {
     try {
       carryApiKeyBudgetUsage({ apiKeys: [entry] }, { apiKeys: [renamed] });
       expect(warn).toHaveBeenCalledTimes(1);
-      // Without the alias the renamed budget would read 0 of 1 and reopen.
       expect(apiKeyBudgetStatuses(renamed)[0]).toMatchObject({ exhausted: false, unavailable: "storage" });
       expect(apiKeyBudgetExclusions(renamed)?.[0]?.unavailable).toBe(true);
     } finally {
@@ -728,7 +715,6 @@ describe("API key budgets", () => {
   describe("held consumption across a restart", () => {
     const unwrittenFile = () => join(testHome, "api-key-budgets.unwritten.json");
 
-    /** Record one row while every budget write fails, then append it to the ledger or not. */
     function recordWhileWritesFail(appended: boolean): PersistedUsageEntry {
       const add = spyOn(ApiKeyBudgetStore.prototype, "add").mockImplementation(() => {
         throw new Error("SQLITE_BUSY: database is locked");
@@ -915,7 +901,6 @@ describe("API key budgets", () => {
     const admission = { kind: "configured" as const, keyId: "key-one", source: "dedicated" as const };
     const refusal = (scope: AdmissionModelScope | undefined) => admissionModelDeniedBody(
       new AdmissionModelDeniedError("gpt-test", { providerName: "test", modelId: "gpt-test" }, scope)).error;
-    // The first read creates the store; its import has not committed the two earlier requests yet.
     expect(apiKeyBudgetStatuses(entry).map(status => [status.used, status.exhausted, status.unavailable]))
       .toEqual([[0, false, "importing"], [0, false, "importing"]]);
     expect(apiKeyBudgetHistoryState()).toBe("importing");
@@ -944,7 +929,6 @@ describe("API key budgets", () => {
     const scope = (excluded: AdmissionModelScope["excluded"]): AdmissionModelScope => ({ providers: [], models: [], excluded });
     const exhausted = { budgetId: "spent", model: "gpt-test", resetsAt: later };
     const counting = { budgetId: "counting", model: "gpt-test", resetsAt: null, unavailable: true as const };
-    // Covered by both, the destination reopens only once the exhausted budget resets.
     const both = admissionModelDeniedBody(new AdmissionModelDeniedError("gpt-test", route, scope([exhausted, counting]))).error;
     expect(both).toMatchObject({ code: KEY_BUDGET_EXCEEDED, resets_at: Math.ceil(later / 1000) });
     const spent = new AdmissionModelDeniedError("gpt-test", route, scope([exhausted]));
@@ -954,7 +938,6 @@ describe("API key budgets", () => {
   });
 
   test("a namespace row counts under its routed provider; earlier rows under a namespace's name stay ambiguous, apart from that provider", async () => {
-    // A real provider whose name is the label the Codex account namespace `desktop` is logged under.
     const config: OcxConfig = {
       ...remoteConfig(),
       codexAccountNamespaces: { desktop: "@main" },
@@ -1014,11 +997,9 @@ describe("API key budgets", () => {
   });
 
   test("a row without attempts counts under the routed model, not the provider-qualified selector it logged", () => {
-    // Standalone search logs the selector the client sent; admission judged the routed model.
     const search = row({ provider: "devin", model: "devin/swe-2", attempts: undefined });
     expect(usageIncrements(search).map(increment => [increment.provider, increment.model])).toEqual([["devin", "swe-2"]]);
     expect(budgetCoversDestination({ model: "swe-2" }, "devin", usageIncrements(search)[0]!.model)).toBe(true);
-    // A model id of another provider that merely contains a slash keeps it.
     expect(usageIncrements(row({ provider: "openrouter", model: "anthropic/claude-test" }))[0]!.model).toBe("anthropic/claude-test");
   });
 
@@ -1047,7 +1028,6 @@ describe("API key budgets", () => {
     const owned = () => (JSON.parse(readFileSync(join(testHome, ".opencodex-uninstall.json"), "utf8")) as { paths: string[] }).paths
       .filter(path => path.startsWith(API_KEY_BUDGETS_DB_FILENAME)).sort();
     const path = join(testHome, API_KEY_BUDGETS_DB_FILENAME);
-    // Something else's file at a sidecar name before the store exists.
     writeFileSync(path + "-journal", "", { mode: 0o600 });
     writeFileSync(path + "-wal", "", { mode: 0o600 });
     ApiKeyBudgetStore.open(testHome, path, { create: true })!.close();
@@ -1129,8 +1109,6 @@ describe("API key budgets", () => {
     carryApiKeyBudgetUsage(before, migrated);
     expect(apiKeyBudgetStatuses(migrated.apiKeys![0]!).map(status => status.used)).toEqual(used);
 
-    // Buckets keep their recorded id: a budget on the old id still counts its own, the budget
-    // re-pointed to the new id counts both, and a provider budget counts each once.
     const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
     try {
       store.add([{ keyId: "key-one", day: "2026-12-01", provider: "test", model: "old", requests: 1, tokens: 10, costMicroUsd: 5, unpricedRequests: 0 }]);
@@ -1181,7 +1159,6 @@ describe("API key budgets", () => {
     recordApiKeyUsage(row({ model: "gpt-other" }));
     expect(apiKeyBudgetStatuses(before).map(status => status.used)).toEqual([2, 1]);
     carryApiKeyBudgetUsage({ apiKeys: [before] }, { apiKeys: [after] });
-    // The re-pointed budget adds its old model's history to what its new model already recorded.
     expect(apiKeyBudgetStatuses(after).map(status => status.used)).toEqual([2, 3]);
     recordApiKeyUsage(row());
     expect(apiKeyBudgetStatuses(after).map(status => status.used)).toEqual([2, 4]);
@@ -1255,7 +1232,6 @@ describe("API key budgets", () => {
 
   test.each([
     ["an injected writer saves it", (config: OcxConfig) => runModelRenameStartupMigration(config, { project: projectModelRenames, save: () => {} })],
-    // No config file in the test home: the renames apply in memory for the run.
     ["persistence is unavailable", (config: OcxConfig) => runModelRenameStartupMigration(config)],
   ])("the model rename startup migration carries the consumption of re-pointed budgets when %s", async (_branch, migrate) => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
@@ -1349,7 +1325,6 @@ describe("API key management and key info", () => {
       const patched = await management(server, "PATCH", { id, disabled: true, expiresAt: "2030-01-01T00:00:00Z" });
       expect(patched.status).toBe(200);
       expect(patched.json).toMatchObject({ status: "disabled", disabled: true, expiresAt: "2030-01-01T00:00:00.000Z" });
-      // A policy-only PATCH leaves the scope it did not name alone.
       expect(patched.json.allowedModels).toEqual(["gpt-test"]);
 
       const refused = await fetch(new URL("/v1/key/info", server.url), { headers: { "x-opencodex-api-key": secret } });
@@ -1412,8 +1387,6 @@ describe("API key management and key info", () => {
 });
 
 describe("API key budgets on the data plane", () => {
-  // Seeded rows, admission and the expected resets all read one instant, mid-day UTC, so no test
-  // straddles a day boundary. Servers a test started are stopped after it whatever happened.
   const listening: Array<{ stop(force: boolean): Promise<unknown> }> = [];
   beforeEach(() => setSystemTime(new Date("2026-12-15T12:00:00.000Z")));
   afterEach(async () => {

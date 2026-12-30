@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import TelemetrySettingsPanel from "../src/components/TelemetrySettingsPanel";
@@ -12,12 +13,10 @@ import {
   type TelemetryStatusSnapshot,
 } from "../src/telemetry-api";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let statusResponse: TelemetryStatusSnapshot;
 let calls: Array<{ method: string; path: string; body?: unknown }>;
 let failMethods: Set<string>;
@@ -59,63 +58,40 @@ function makeStatus(overrides: Partial<TelemetryStatusSnapshot> = {}): Telemetry
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(k => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  win = new Window({ url: "http://127.0.0.1:10100/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ url: "http://127.0.0.1:10100/", navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   statusResponse = makeStatus();
   calls = [];
   failMethods = new Set();
   statusEvents = [];
   putReply = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      const path = new URL(String(input), "http://127.0.0.1").pathname;
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      calls.push(body !== undefined ? { method, path, body } : { method, path });
-      if (failMethods.has(`${method} ${path}`)) {
-        return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
-      }
-      if (path === "/api/telemetry" && method === "PUT") {
-        if (putReply) return putReply();
-        const decision = (body as { decision: "accepted" | "declined" }).decision;
-        statusResponse = {
-          ...statusResponse,
-          effective: decision === "accepted",
-          reason: decision,
-          decision,
-        };
-        return Response.json({ ok: true, ...statusResponse });
-      }
-      return Response.json(statusResponse);
-    },
-  });
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = init?.method ?? "GET";
+        const path = new URL(String(input), "http://127.0.0.1").pathname;
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push(body !== undefined ? { method, path, body } : { method, path });
+        if (failMethods.has(`${method} ${path}`)) {
+          return new Response(JSON.stringify({ error: "unavailable" }), { status: 503 });
+        }
+        if (path === "/api/telemetry" && method === "PUT") {
+          if (putReply) return putReply();
+          const decision = (body as { decision: "accepted" | "declined" }).decision;
+          statusResponse = {
+            ...statusResponse,
+            effective: decision === "accepted",
+            reason: decision,
+            decision,
+          };
+          return Response.json({ ok: true, ...statusResponse });
+        }
+        return Response.json(statusResponse);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => {
-      current.unmount();
-    });
-    root = null;
-  }
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  }
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mountPanel(readOnly = false) {

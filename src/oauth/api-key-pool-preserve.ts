@@ -2,7 +2,6 @@ import type { OcxProviderConfig } from "../types";
 import { sanitizeApiKeyValue } from "../providers/api-keys";
 import { accountPauseDetailsSchema } from "../config/schema/account-auto-pause";
 
-/** Runtime guards: provider config is intentionally passthrough, so persisted fields may be malformed. */
 export function preservableApiKeyPool(value: unknown): NonNullable<OcxProviderConfig["apiKeyPool"]> | undefined {
   if (!Array.isArray(value)) return undefined;
   const pool: NonNullable<OcxProviderConfig["apiKeyPool"]> = [];

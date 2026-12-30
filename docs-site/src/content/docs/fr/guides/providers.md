@@ -27,10 +27,9 @@ enregistrés, et ce parcours de récupération n'est pas proposé aux lignes `op
 
 ### Aperçu de la capacité du pool des fournisseurs
 
-Pour la connexion Codex en mode Pool, la vue d'ensemble des fournisseurs affiche une estimation pondérée,
-d'après les poids configurés, de la capacité utilisée du pool, au lieu de présenter un compte arbitraire
-comme total du fournisseur. La même ligne indique également le pourcentage brut du quota du compte effectif
-actuel, afin de distinguer l'estimation du pool du compte qu'utiliserait une nouvelle requête.
+Pour une connexion Codex en mode Pool, la vue d'ensemble des fournisseurs estime le pourcentage
+de capacité restante du pool à partir des poids configurés. La même ligne indique le quota
+restant du compte qui traiterait la prochaine requête.
 
 Lorsque les informations de réinitialisation sont disponibles, la vue d'ensemble indique l'heure de la
 prochaine réinitialisation et la capacité qu'elle devrait restituer sous la forme `+N% pool capacity`.
@@ -585,7 +584,7 @@ Un fournisseur `openai-chat` personnalisé qui utilise `authMode: "key"` et l'UR
 `https://api.a6api.com` ou `https://api.a6api.com/v1` bénéficie d'un indicateur de crédits A6API dans le tableau
 de bord et dans la sortie de `ocx account refresh <provider>`. Le nom du fournisseur est libre ; la détection
 repose sur le point de terminaison HTTPS canonique. L'indicateur convertit les unités de jetons A6API en USD à
-partir de la limite de crédit ferme du compte, puis affiche le pourcentage consommé et le crédit restant.
+partir de la limite de crédit ferme du compte. Le tableau de bord affiche le solde en USD et le pourcentage de crédits restants.
 L'expiration du jeton n'est pas présentée comme une réinitialisation du quota, car elle n'implique pas le
 renouvellement des crédits.
 
@@ -743,10 +742,10 @@ Si un fournisseur prend en charge Chat Completions, l'adaptateur `openai-chat` p
 
 ## Limites de débit dans la vue d'ensemble des fournisseurs
 
-La section **Limites de débit** de la vue d'ensemble des fournisseurs affiche des barres d'utilisation en direct,
-actualisées depuis le point de terminaison d'usage ou de facturation propre à chaque fournisseur lorsqu'il en
-existe un. Elles indiquent la part déjà consommée d'une fenêtre de 5 heures, hebdomadaire, mensuelle ou propre
-au fournisseur.
+La section **Limites de débit** de la vue d'ensemble des fournisseurs indique le quota restant pour
+chaque période de 5 heures, hebdomadaire, mensuelle ou propre au fournisseur. La barre est pleine
+à `100 % restants` et se raccourcit à mesure que le quota diminue. Elle est vide à `0 % restants`.
+Les données proviennent du point de terminaison d'utilisation ou de facturation du fournisseur, s'il existe.
 
 Les fournisseurs qui disposent d'une sonde en direct sont OpenAI/Codex, Anthropic, xAI, Cursor, Kimi,
 Google Antigravity, OpenRouter, DeepSeek, ClinePass, Z.AI, MiniMax, Moonshot, Venice, Synthetic, DeepInfra,

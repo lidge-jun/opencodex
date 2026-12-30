@@ -7,25 +7,10 @@ import {
 } from "../types";
 import { CODE_MODE_HOST_CONTRACT_SENTENCE, CODE_MODE_RESULT_ECHO_SENTENCE } from "./exec-tool-result-normalize";
 
-// Tool names that exist only in OTHER agent harnesses (Claude Code and friends). Naming one
-// here tells a routed model not to call it unless this turn's catalog really lists it.
-//
-// `apply_patch` is deliberately absent: it is Codex's own first-class edit tool, not a
-// neighbor's. Under Codex code mode it is reachable as a nested `tools.apply_patch(...)`
-// helper declared inside the `exec` tool description rather than as a top-level wire tool,
-// so a flat catalog check cannot see it and forbidding it pushed routed models into
-// `python3` heredoc edits. The sibling list in `./cursor/tool-definitions.ts` never
-// included it either.
+// Tool names that exist only in OTHER agent harnesses (Claude Code and friends).
 const NEIGHBOR_AGENT_TOOL_NAMES = ["Read", "Grep", "Glob", "Bash", "LS"] as const;
 
-/**
- * The two halves of the code-mode shape, kept provider-neutral here.
- *
- * `./cursor/tool-definitions.ts` owns the Cursor-scoped versions of these
- * (`isCursorCodeModeExecTool` / `isBareCodexShellBridgeTool`), but those additionally require
- * the Cursor Responses namespace. This nudge is shared by Anthropic, Google, Kiro,
- * OpenAI-chat and command-code, so it needs the same semantics without that provider gate.
- */
+/** The two halves of the code-mode shape, kept provider-neutral here. */
 const CODEX_UNIFIED_EXEC_TOOL_NAME = "exec";
 const CODEX_SHELL_BRIDGE_TOOL_NAMES = ["exec_command", "shell_command"] as const;
 
@@ -33,19 +18,7 @@ export function isCodexCodeModeExecTool(tool: Pick<OcxTool, "namespace" | "name"
   return !tool.namespace && tool.name === CODEX_UNIFIED_EXEC_TOOL_NAME && tool.freeform === true;
 }
 
-/**
- * BARE means un-namespaced, and the word is load-bearing.
- *
- * An MCP server can advertise its own `exec_command` or `shell_command` — a docker, k8s or ssh
- * server plausibly does — and those arrive namespaced (`mcp__docker__exec_command`). They are
- * not Codex's shell bridge, so they must not cancel code mode: a genuine code-mode turn that
- * merely happens to sit beside an MCP shell tool would lose its guidance and fall back to the
- * generic sentence.
- *
- * The Cursor original this was ported from (`isBareCodexShellBridgeTool`) carries the same
- * `!tool.namespace` requirement; dropping it here made the name assert a check the body did not
- * perform.
- */
+/** BARE means un-namespaced, and the word is load-bearing. */
 export function isBareShellBridgeTool(tool: Pick<OcxTool, "namespace" | "name">): boolean {
   return !tool.namespace && (CODEX_SHELL_BRIDGE_TOOL_NAMES as readonly string[]).includes(tool.name);
 }
@@ -73,21 +46,7 @@ export function shouldInjectNonOpenAIToolCatalogNudge(provider: Pick<OcxProvider
   }
 }
 
-/**
- * Codex code mode is a SEMANTIC property, not a name.
- *
- * The tool that carries it is a `freeform` `exec` whose body is JavaScript evaluated in a V8
- * isolate, advertised alongside no bare shell bridge. A provider is free to advertise an
- * ordinary structured tool called `exec` that runs a shell string — and a catalog can list
- * `exec` next to `exec_command`/`shell_command`, which is the flat-bridge shape, not code mode.
- *
- * Classifying on the name alone would tell those turns that `exec` takes JavaScript and that
- * shell is only reachable as a nested `tools.*` helper. Both are false there, and a model that
- * believes them sends the wrong arguments or avoids a legitimate execution tool entirely.
- *
- * So callers that HAVE the tool objects decide with the semantic predicate and pass the verified
- * wire name in; the name-only entry point cannot decide it and does not try.
- */
+/** Codex code mode is a SEMANTIC property, not a name. */
 function codeModeExecWireName(
   advertised: ReadonlySet<string>,
   verifiedName: string | undefined,
@@ -105,10 +64,7 @@ export function buildNonOpenAIToolCatalogNudgeFromNames(
   if (names.length === 0) return undefined;
 
   const advertised = new Set(names);
-  // Compare in the catalog's own coordinate system. `advertised` holds WIRE names, so a
-  // provider that rewrites them (Claude OAuth `custom_`, Anthropic compat `cx_`) would never
-  // match a bare neighbor name and would forbid tools the turn actually advertises -- the
-  // catalog would list `custom_apply_patch` while the same sentence banned `apply_patch`.
+  // Compare in the catalog's own coordinate system.
   const unavailableNeighborNames = NEIGHBOR_AGENT_TOOL_NAMES.filter(
     name => !advertised.has(name) && !advertised.has(toWireName(name)),
   );

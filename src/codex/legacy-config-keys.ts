@@ -4,10 +4,6 @@ import { resolveCodexHomeDir } from "./home";
 import { parseTomlDocument } from "./project-config-warnings";
 import { redactUserPath } from "../lib/redact";
 
-/**
- * Keys that are valid in model catalog data but not at the top level of the
- * user config. Codex rejects them when strict config parsing is enabled.
- */
 const LEGACY_KEYS = ["persistent_instructions"] as const;
 
 export type LegacyCodexConfigKey = (typeof LEGACY_KEYS)[number];

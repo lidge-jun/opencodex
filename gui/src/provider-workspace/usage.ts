@@ -1,18 +1,6 @@
-/**
- * provider-workspace/usage.ts
- *
- * Pure usage/metrics helpers for the Providers workspace view: model counts,
- * usage totals, relative-time formatting, and the attention list. No network,
- * no React.
- */
-
 import type { WorkspaceSections } from "./catalog";
 import type { ProviderModelUsageRow } from "../components/provider-workspace/types";
 
-/**
- * Per-provider model count as returned by /api/selected-models.
- * The endpoint shape is { available: Record<string, unknown[]> }.
- */
 export type ProviderModelCounts = Record<string, number>;
 export type ProviderAvailableModels = Record<string, string[]>;
 export type ProviderSelectedModels = Record<string, string[]>;
@@ -32,23 +20,6 @@ export function parseAvailableModels(data: unknown): ProviderAvailableModels {
 }
 
 export type ProviderLiveModelCounts = Record<string, number>;
-
-/**
- * Live-catalog provenance from `/api/selected-models`. A provider missing from this map has never
- * completed a discovery, which is different from one that discovered zero models.
- */
-export function parseLiveModelCounts(data: unknown): ProviderLiveModelCounts {
-  if (!data || typeof data !== "object") return {};
-  const raw = (data as { liveModelCounts?: unknown }).liveModelCounts;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-
-  const counts: ProviderLiveModelCounts = {};
-  for (const [provider, value] of Object.entries(raw)) {
-    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) continue;
-    counts[provider] = Math.floor(value);
-  }
-  return counts;
-}
 
 /** Parse `/api/selected-models` selected allowlist map into provider -> model id list. */
 export function parseSelectedModels(data: unknown): ProviderSelectedModels {
@@ -72,10 +43,6 @@ export function countAvailableModels(data: unknown): ProviderModelCounts {
   return counts;
 }
 
-/**
- * Per-provider usage totals derived from /api/usage?range=30d.
- * The endpoint shape is { providers: Array<{ provider: string; requests: number; totalTokens: number }> }.
- */
 export interface ProviderUsageTotals {
   requests?: number;
   totalTokens?: number;
@@ -107,7 +74,7 @@ export function buildProviderModelUsage(
   return result;
 }
 
-export interface MostUsedProvider extends ProviderUsageTotals {
+interface MostUsedProvider extends ProviderUsageTotals {
   name: string;
   requests: number;
 }
@@ -123,7 +90,7 @@ export function buildMostUsedProviders(
 }
 
 /** Optional label resolver — pass `t` from i18n for localized relative times. */
-export type RelativeTimeLabels = {
+type RelativeTimeLabels = {
   justNow: string;
   notChecked: string;
   minutesAgo: (n: number) => string;
@@ -170,19 +137,11 @@ export function relativeTimeLabelsFromT(
 }
 
 /** An entry in the "Attention required" list shown in the overview panel. */
-export interface AttentionItem {
+interface AttentionItem {
   name: string;
   reason: string;
 }
 
-/**
- * Derives the list of providers that require user attention:
- * - any section row with activeNeedsReauth → "Active account needs re-authentication"
- * - other needsSetup providers → "Missing credentials" (or override)
- * - disabled providers that have an explicit override reason in `overrideReasons`
- *
- * Ready providers without reauth are never included.
- */
 export function buildAttentionItems(
   sections: WorkspaceSections,
   overrideReasons: Record<string, string>,
@@ -215,10 +174,6 @@ export function attentionReasonKey(reason: string): "reauth" | "missing" | "cust
   return "custom";
 }
 
-/**
- * Format a raw request/token count for display.
- * Returns "—" when the value is undefined (data unavailable).
- */
 export function formatRequestCount(n: number | undefined, locale = "en"): string {
   if (n === undefined) return "\u2014";
   const loc = locale.toLowerCase().slice(0, 2);

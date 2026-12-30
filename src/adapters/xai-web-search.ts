@@ -21,15 +21,7 @@ type ToolGroupRewrite = {
   changed: boolean;
 };
 
-/**
- * Translate Codex-private hosted-search fields to xAI's public Responses schema.
- *
- * xAI web search is live-only. A Codex cached/index-only declaration carries
- * `external_web_access: false`; dropping that flag while keeping the tool would silently widen
- * network access, so the whole tool is omitted instead. `true` maps to xAI's ordinary live
- * `{type:"web_search"}` declaration. Requests that omit the private flag are already public-API
- * shaped and retain their live-search behavior.
- */
+/** Translate Codex-private hosted-search fields to xAI's public Responses schema. */
 function normalizeToolGroup(tools: unknown[]): ToolGroupRewrite {
   const normalized: unknown[] = [];
   let changed = false;
@@ -52,13 +44,7 @@ function normalizeToolGroup(tools: unknown[]): ToolGroupRewrite {
       : undefined;
     const enableImageSearch = searchContentTypes?.includes("image") === true;
     const next: Record<string, unknown> = { ...tool, type: CODEX_WEB_SEARCH_TOOL };
-    // Only the two fields xAI actually refuses are removed. Probed 2026-08-22, one field per
-    // request, against BOTH xAI destinations (api.x.ai and cli-chat-proxy.grok.com): they behave
-    // identically — `external_web_access` 400s on every value including `true`, and
-    // `search_context_size` 400s, while `user_location`, `search_content_types`, `filters` and
-    // `enable_image_search` are all accepted. Deleting the accepted ones was a silent capability
-    // loss, and it contradicted the sibling layer, whose own probe note already records
-    // user_location/filters as accepted (tests/responses/responses-routed-web-search-fields.test.ts).
+    // Only the two fields xAI actually refuses are removed.
     delete next.external_web_access;
     delete next.search_context_size;
     if (enableImageSearch && !Object.hasOwn(next, "enable_image_search")) {
@@ -148,17 +134,7 @@ function hasToolType(tools: unknown, type: string): boolean {
   return Array.isArray(tools) && tools.some(tool => isPlainObject(tool) && tool.type === type);
 }
 
-/**
- * OpenCode Go serves Grok on its Responses endpoint by relaying to xAI, and relays xAI's schema
- * verbatim. Probed 2026-09-26 on `https://opencode.ai/zen/go/v1/responses` with grok-4.6 and
- * grok-4.7, one field per request: `external_web_access` and `search_context_size` -> 400
- * "Argument not supported", `web_search_preview` -> 422 `unknown variant`, while a plain
- * `web_search` with `search_content_types`, `enable_image_search`, `user_location` or
- * `filters` -> 200 and performs live searches. That is the xAI dialect exactly, so the same
- * normalization applies. Sibling Go models (Luna, Muse Spark) accept the OpenAI fields and are
- * left alone. Membership is by family prefix: an exact-id match is what let grok-4.7 reach this
- * endpoint unnormalized once it joined grok-4.6 on the Responses wire.
- */
+/** OpenCode Go serves Grok on its Responses endpoint by relaying to xAI, and relays xAI's schema verbatim. */
 function isOpenCodeGoGrokResponses(modelId: unknown, responseUrl: string | undefined): boolean {
   return typeof modelId === "string"
     && modelId.trim().toLowerCase().startsWith("grok-")
@@ -169,18 +145,6 @@ function isOpenCodeGoGrokResponses(modelId: unknown, responseUrl: string | undef
 /**
  * Make Codex's hosted web-search declaration acceptable to xAI Responses without changing other
  * providers or mutating the caller-owned request body.
- *
- * Scoped to BOTH xAI Responses hosts, not just the public API. The 2026-08-22 probe recorded in
- * `normalizeToolGroup` and in `isXaiResponsesDestination` already found the two hosts to be one
- * dialect, but this gate stayed on `api.x.ai` alone, so the Grok CLI proxy — the OAuth lane — was
- * left unnormalized. Re-probed 2026-08-27 against `cli-chat-proxy.grok.com`:
- * `web_search_preview` -> 422 `unknown variant`, `external_web_access` -> 400 on every value,
- * `search_context_size` -> 400, while `user_location` and `search_content_types` -> 200. Identical
- * to the public API, which is what makes one shared gate correct.
- *
- * Grok models on the exact OpenCode Go Responses URL speak the same dialect and share this gate;
- * see `isOpenCodeGoGrokResponses`. `target` carries the final model id and request URL for that
- * check, and callers without it keep the xAI-host-only behavior.
  */
 export function normalizeXaiResponsesWebSearch(
   body: unknown,
@@ -229,13 +193,8 @@ export function normalizeXaiResponsesWebSearch(
   if ((choice === "auto" || choice === "none") && !hasAnyDeclaredTool(normalized)) {
     debugProviderDiagnostic("xai", "tool-choice-omitted", { choice });
     const { tool_choice: _toolChoice, ...rest } = normalized;
-    // `auto` selects from the catalog, so a catalog with nothing in it makes it meaningless and
-    // the omission says nothing the request did not already say. `none` is the opposite: it is a
-    // prohibition, and on a request whose catalog this normalizer just emptied it is the only
-    // place the turn's client-call boundary is written down. Downstream repair reads that
-    // boundary off the final outbound body, so omitting the word alone would hand back a call the
-    // caller ruled out. Restate it as the explicit empty catalog, which carries the same deny-all
-    // and which this destination already receives whenever a caller sends one itself.
+    // `auto` selects from the catalog, so a catalog with nothing in it makes it meaningless and the
+    // omission says nothing the request did not already say.
     return choice === "none" && !Array.isArray(rest.tools) ? { ...rest, tools: [] } : rest;
   }
   return normalized;
@@ -247,11 +206,7 @@ function isLiveWebSearchTool(tool: unknown): boolean {
     && (!Object.hasOwn(tool, "external_web_access") || tool.external_web_access === true);
 }
 
-/**
- * Add xAI's hosted X search declaration without changing web-search normalization or selectors.
- * Destination classification belongs only to this opt-in injection path; the public-API
- * normalizer above intentionally retains its narrower causality boundary.
- */
+/** Add xAI's hosted X search declaration without changing web-search normalization or selectors. */
 export function injectXaiResponsesXSearch(
   body: unknown,
   provider: Pick<OcxProviderConfig, "baseUrl" | "xaiResponsesXSearch">,

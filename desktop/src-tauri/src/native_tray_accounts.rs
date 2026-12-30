@@ -157,10 +157,8 @@ pub fn provider(source: &Source, body: Option<&Value>, unavailable: bool) -> Val
     let mut row = json!({"id":source.name,"label":source.label,
         "unavailable":unavailable || malformed,"accounts":accounts,
         "switchable":source.switch.is_some()});
-    // Codex accounts show what is left; windows still carry the consumed percentage.
-    if source.switch == Some(AccountSwitchKind::Codex) {
-        row["quotaDisplay"] = json!("remaining");
-    }
+    // Every provider shows what is left; windows still carry the consumed percentage.
+    row["quotaDisplay"] = json!("remaining");
     // Optional: older panels ignore unknown keys, and a provider without a mark simply has none.
     if let Some(icon) = crate::provider_icons::icon(&source.name) {
         row["iconSvg"] = json!(icon.svg);
@@ -390,7 +388,7 @@ mod tests {
         assert!(custom.get("iconSvg").is_none() && custom.get("iconPaint").is_none());
     }
     #[test]
-    fn only_codex_accounts_ask_the_panel_to_show_what_is_left() {
+    fn every_provider_asks_the_panel_to_show_what_is_left() {
         let rows = sources(&json!({"providers":{
             "openai":{},"anthropic":{"authMode":"oauth"},"xai":{"hasApiKey":true}}}))
         .unwrap();
@@ -402,8 +400,8 @@ mod tests {
         assert_eq!(row("openai")["quotaDisplay"], "remaining");
         // The wire keeps the consumed share; only the panel's display changes.
         assert_eq!(row("openai")["accounts"][0]["windows"][0]["percent"], 90.0);
-        assert!(row("anthropic").get("quotaDisplay").is_none());
-        assert!(row("xai").get("quotaDisplay").is_none());
+        assert_eq!(row("anthropic")["quotaDisplay"], "remaining");
+        assert_eq!(row("xai")["quotaDisplay"], "remaining");
     }
     #[test]
     fn rows_carry_the_raw_id_and_mirror_only_the_server_switch_rules() {

@@ -92,10 +92,6 @@ export function selectResponseReplayOwner(
   };
 }
 
-/**
- * Expand a request's own previous_response_id, once, at its ingress. A chained turn sends a small message and gets a
- * whole image history back, so its size is noted for the reclaim after the turn ends (#10279).
- */
 export function expandRequestHistory(req: Request, body: unknown, threadId: string | undefined, ownerKey: string | null | undefined): unknown {
   const expanded = expandPreviousResponseInput(body, threadId, ownerKey);
   const restored = previousResponseRestoredBytes(expanded);

@@ -1,19 +1,4 @@
-/**
- * Unified quota backend projection (`GET /api/unified-quotas`, schema `ocx.unified-quotas/1`).
- *
- * Projects all existing quota stores without mutating or growing `src/providers/quota.ts`:
- * - Codex OAuth (`listCodexAuthAccountsSnapshot` / `codex-quota-cache.json`)
- * - Provider reports (`heldProviderQuotaReports` + `refreshHeldClaudeCliReports`, or active
- *   `fetchProviderQuotaReports` only when explicitly requested via `refresh: true`)
- * - Per-account OAuth caches (`accountQuotaCache`, Claude CLI usage admission state)
- * - Passive API-key limits (`listPassiveKeyLimits`)
- * - Server-side Meta Muse 429 limit observation (`deriveServerMuseLimitObservation`)
- * - OpenAI API prepaid balance state (`projectOpenAiPrepaidBalance`), for `openai-apikey` only
- *
- * Core product invariant: every configured provider stays a separate provider entry keyed by
- * its own configured `provider` id (e.g. `claude-cli` != `anthropic`, `codex-app-server` !=
- * `openai`, `agy-acp` != `google-antigravity`). Never merges separate providers.
- */
+/** Unified quota backend projection (`GET /api/unified-quotas`, schema `ocx.unified-quotas/1`). */
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type {
   AccountQuotaMode,
@@ -26,6 +11,7 @@ import type {
   QuotaUnknownReason,
 } from "../quota-types";
 import { parseQuotaFailureCode } from "../quota-types";
+import { remainingPercentFromUsed } from "./types";
 import type { WorkBuddyCreditBalance } from "../workbuddy-credit-balance";
 import type { CodexCapacityAggregation } from "../codex-capacity";
 import type { StoredAccountQuota } from "../../codex/quota-types";
@@ -85,7 +71,7 @@ import { projectOpenAiPrepaidBalance } from "./openai-prepaid-projection";
 
 export const UNIFIED_QUOTA_SCHEMA = "ocx.unified-quotas/1" as const;
 
-export type UnifiedQuotaWindowKind =
+type UnifiedQuotaWindowKind =
   | "five_hour"
   | "weekly"
   | "monthly"
@@ -93,7 +79,7 @@ export type UnifiedQuotaWindowKind =
   | "model_family"
   | "custom";
 
-export type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
+type AntigravityModelFamilyId = "gemini" | "claude_gpt" | "other";
 
 export interface UnifiedQuotaWindow {
   id: string;
@@ -113,13 +99,13 @@ export interface UnifiedQuotaWindow {
   creditPair?: { used: number; limit: number };
 }
 
-export interface UnifiedAntigravityGroup {
+interface UnifiedAntigravityGroup {
   id: AntigravityModelFamilyId;
   label: string;
   windows: UnifiedQuotaWindow[];
 }
 
-export interface UnifiedProviderExtensions {
+interface UnifiedProviderExtensions {
   antigravityGroups?: UnifiedAntigravityGroup[];
   claudeExtraUsage?: "enabled" | "disabled" | "exhausted";
   codexWindows?: {
@@ -189,7 +175,7 @@ export interface UnifiedQuotaSnapshot {
   passiveKeyLimits: UnifiedPassiveKeyLimit[];
 }
 
-export interface UnifiedQuotaProjectionOptions {
+interface UnifiedQuotaProjectionOptions {
   /** Narrow output to one configured provider id. */
   provider?: string;
   /** Explicitly trigger upstream refresh (ignored inside passive reads). */
@@ -210,9 +196,7 @@ function clampPercent(value: number): number {
   return Math.max(0, Math.min(100, value));
 }
 
-function remainingFromUsed(usedPercent: number): number {
-  return Math.max(0, Math.min(100, Math.round((100 - clampPercent(usedPercent)) * 100) / 100));
-}
+function remainingFromUsed(usedPercent: number): number { return remainingPercentFromUsed(usedPercent) ?? 0; }
 
 function classifyAntigravityFamily(label: string, modelId?: string): AntigravityModelFamilyId {
   const haystack = `${label} ${modelId ?? ""}`;
@@ -792,11 +776,7 @@ async function assembleUnifiedQuotas(
   };
 }
 
-/**
- * Project all quota stores into one `UnifiedQuotaSnapshot`.
- * Runs passively by default unless `options.refresh === true` (and caller is not already inside
- * a passive read boundary such as a Remote Link relay).
- */
+/** Project all quota stores into one `UnifiedQuotaSnapshot`. */
 export function projectUnifiedQuotas(
   config: OcxConfig,
   options: UnifiedQuotaProjectionOptions = {},

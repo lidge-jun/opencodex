@@ -1,12 +1,4 @@
-/**
- * Server projection of the OpenAI API prepaid balance (#10201).
- *
- * OpenAI documents no endpoint or header that reports a remaining prepaid balance. The documented
- * organization cost and spend-limit endpoints need an Admin key and report spend, and the
- * dashboard's own billing paths are undocumented. No request is made to any of them, so the normal
- * state is `unavailable` with `no_balance_source`. An amount appears only when a quota reader
- * publishes a `creditsUsd` reading for this provider at the official OpenAI origin.
- */
+/** Server projection of the OpenAI API prepaid balance. */
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { providerHasStoredApiKey } from "../api-keys";
 import { listPassiveKeyOrganizations } from "../passive-key-observation";
@@ -30,12 +22,7 @@ function billsOpenAiOrganization(provider: OcxProviderConfig | undefined): provi
   }
 }
 
-/**
- * The organization an explicit `OpenAI-Organization` request header asks OpenAI to bill.
- *
- * The header can name any environment variable by mistake and the identifier is displayed, so only
- * OpenAI's own `org-` form is accepted here. An identifier OpenAI returned itself needs no such check.
- */
+/** The organization an explicit `OpenAI-Organization` request header asks OpenAI to bill. */
 function configuredOrganization(provider: OcxProviderConfig): string | undefined {
   const entry = Object.entries(provider.headers ?? {}).find(([name]) => name.toLowerCase() === "openai-organization");
   // Resolve `${NAME}` as the transport does, so both spellings name the organization actually billed.
@@ -57,11 +44,7 @@ function organizationIdentity(
   return configured ? { organizationId: configured } : {};
 }
 
-/**
- * The balance row for `openai-apikey`, or undefined when OpenAI does not bill this provider.
- * `withholdOrganization` is for reads from another device (Remote Link Child, Hub client): they may
- * see the balance state but not which organization owns it.
- */
+/** The balance row for `openai-apikey`, or undefined when OpenAI does not bill this provider. */
 export function projectOpenAiPrepaidBalance(
   config: OcxConfig,
   reports: readonly ProviderQuotaReport[],

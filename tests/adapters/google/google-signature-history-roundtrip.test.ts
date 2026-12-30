@@ -1,7 +1,3 @@
-/**
- * #1735: a Gemini thought signature must survive a HISTORY-driven turn, where the same-process
- * replay cache is not available — the exact case the cache was masking.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
@@ -184,7 +180,6 @@ describe("#1735 thought signature survives history replay", () => {
     const signatures = events
       .filter((e: AdapterEvent) => e.type === "tool_call_start")
       .map((e: AdapterEvent) => ("providerMetadata" in e ? e.providerMetadata?.google?.thoughtSignature : undefined));
-    // Neither signature may migrate onto the other call.
     expect(signatures).toEqual([SIGNATURE, SIGNATURE_B]);
   });
 
@@ -222,7 +217,6 @@ describe("#1735 thought signature survives history replay", () => {
       events.push(event);
     }
 
-    // The turn completes cleanly: no error events, terminal done last.
     expect(events.some((e: AdapterEvent) => e.type === "error")).toBe(false);
     expect(events[events.length - 1]?.type).toBe("done");
     const starts = events.filter((e: AdapterEvent) => e.type === "tool_call_start");
@@ -539,7 +533,6 @@ describe("#1735 thought signature survives history replay", () => {
     rememberThoughtSignatureForReplay("call_valid_B", SIGNATURE_B, scope);
     await flushThoughtSignatureReplayForTests();
 
-    // Round 1: Turn containing call_invalid_A
     const parsedA = parseRequestScoped({
       model: MODEL,
       stream: false,
@@ -566,9 +559,7 @@ describe("#1735 thought signature survives history replay", () => {
     const events = await adapter.parseResponse!(errorResponse);
     expect(events[0].type).toBe("error");
 
-    // Verify call_invalid_A is evicted from durable store
     expect(lookupReplayThoughtSignature("call_invalid_A", scope)).toBeUndefined();
-    // Verify call_valid_B remains intact in durable store
     expect(lookupReplayThoughtSignature("call_valid_B", scope)).toBe(SIGNATURE_B);
   });
 
@@ -609,10 +600,8 @@ describe("#1735 thought signature survives history replay", () => {
     const events = await adapter.parseResponse!(errorResponse);
     expect(events[0].type).toBe("error");
 
-    // Both injected callIds in the rejected request are evicted (conservative batch eviction)
     expect(lookupReplayThoughtSignature("call_batch_1", scope)).toBeUndefined();
     expect(lookupReplayThoughtSignature("call_batch_2", scope)).toBeUndefined();
-    // Unrelated call from another turn is preserved
     expect(lookupReplayThoughtSignature("call_unrelated_3", scope)).toBe(SIG_C);
   });
 
@@ -668,9 +657,7 @@ describe("#1735 thought signature survives history replay", () => {
       }) as unknown as typeof fetch;
       const res = await second.fetchResponse!(built, { executor, timeoutMs: 5_000 });
       expect(res.status).toBe(400);
-      // No resend: payload rejection stays resend-is-futile.
       expect(sends).toBe(1);
-      // The dispatcher still owns an unread body.
       expect(await res.text()).toContain(rejection.message);
 
       // Turn 3 must not replay the rejected signature; the first call falls back to the sentinel.
@@ -690,17 +677,14 @@ describe("Antigravity Multi-Signature History Stability (Mechanism ②)", () => 
     const sessionId = "session-hist-1";
     const model = "gemini-3.7-flash";
 
-    // Round 1: Model calls bash(command: "ls"), returns sig1
     observeAntigravityReplay(model, sessionId, [
       fcPart("bash", { command: "ls" }, "sig-turn-1-abcdef123456"),
     ]);
 
-    // Round 2: Model calls bash(command: "ls") again, returns sig2
     observeAntigravityReplay(model, sessionId, [
       fcPart("bash", { command: "ls" }, "sig-turn-2-ghijkl123456"),
     ]);
 
-    // Round 3: Model calls bash(command: "ls") a third time, returns sig3
     observeAntigravityReplay(model, sessionId, [
       fcPart("bash", { command: "ls" }, "sig-turn-3-mnopqr123456"),
     ]);
@@ -745,17 +729,14 @@ describe("Antigravity Multi-Signature History Stability (Mechanism ②)", () => 
     const sessionId = "session-hist-interleaved";
     const model = "gemini-3.7-flash";
 
-    // Round 1: Model calls read(file: "a.ts") -> sigA1
     observeAntigravityReplay(model, sessionId, [
       fcPart("read", { file: "a.ts" }, "sig-read-a-1-12345678"),
     ]);
 
-    // Round 2: Model calls read(file: "b.ts") -> sigB1
     observeAntigravityReplay(model, sessionId, [
       fcPart("read", { file: "b.ts" }, "sig-read-b-1-12345678"),
     ]);
 
-    // Round 3: Model calls read(file: "a.ts") again -> sigA2
     observeAntigravityReplay(model, sessionId, [
       fcPart("read", { file: "a.ts" }, "sig-read-a-2-12345678"),
     ]);
@@ -851,10 +832,8 @@ describe("Durable Thought-Signature Replay Store Single-Call Invalidation (Mecha
 
     // callId1 is gone
     expect(lookupReplayThoughtSignature(callId1, scope)).toBeUndefined();
-    // callId2 remains intact
     expect(lookupReplayThoughtSignature(callId2, scope)).toBe(sig2);
 
-    // Forgetting non-existent callId returns false
     expect(forgetThoughtSignatureForReplay("call-999", scope)).toBe(false);
   });
 });
@@ -883,12 +862,6 @@ describe("#2513 rejected signatures are evicted on every Google mode", () => {
     setAsyncIcaclsRunnerForTests(null);
   });
 
-  /**
-   * The durable store is NOT mode-scoped: a signature is remembered and looked up on every
-   * Google mode, AI Studio included. Eviction used to be gated on cloud-code-assist/vertex,
-   * so an AI Studio turn whose signature the upstream rejected kept replaying that same
-   * rejected signature out of the store on every following turn.
-   */
   for (const [label, modeProvider] of [
     ["ai-studio", aiStudioProvider],
     ["vertex", provider],

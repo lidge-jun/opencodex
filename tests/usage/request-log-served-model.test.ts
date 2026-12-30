@@ -280,9 +280,7 @@ test("a combo fallback records the client selector separately from the serving w
         { ordinal: 2, provider: "native", model: "gpt-6.1-sol", status: 200 },
       ],
     });
-    // The child's provider/model selector is not a user-facing requested alias.
     expect(entry).not.toHaveProperty("requestedAlias");
-    // A proxy-selected target served the model it was sent: no false upstream-reroute marker.
     expect(entry.servedModel).toBe(entry.wireModel ?? entry.model);
   });
 });

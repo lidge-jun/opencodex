@@ -9,7 +9,6 @@ import { heldDesktopSelection } from "./cli-update-windows-desktop";
 import { resolveCodexRuntime } from "./runtime";
 import { inspectWindowsInstallationFiles as inspectFiles, type WindowsInstallationFilesResult } from "./windows-installation-files";
 
-// Every plan observation refuses alternate names, including aliases of ancestors.
 const inspectWindowsInstallationFiles: typeof inspectFiles = (requests, finalize) =>
   inspectFiles(requests.map(request => ({ ...request, requireCanonicalPath: true })), finalize);
 
@@ -67,7 +66,6 @@ function selectedWindowsOverride(candidate: string, env: NodeJS.ProcessEnv, conf
     readdirSync: () => [], statSync: () => { throw new Error("discovery disabled"); },
   }).runtime.command === candidate;
 }
-/** Synchronous selection fence after the last awaited authority check, before native start. */
 export function windowsCodexCliSelectionMatches(report: CodexCliInstallReport, deps: CodexCliInstallProvenanceDeps): boolean {
   const captured = evidence.get(report), env = deps.env;
   return !!captured && !!env && deps.selectionAttested === true && env.PATH === captured.envPath
@@ -140,22 +138,13 @@ function peArch(bytes: Uint8Array): "x64" | "arm64" | null {
   return b.readUInt16LE(offset + 4) === 0x8664 ? "x64" : b.readUInt16LE(offset + 4) === 0xaa64 ? "arm64" : null;
 }
 
-/**
- * Read-only supported subset: a proof-captured absolute standard npm cmd-shim
- * override, its global-prefix package, a held-bound Node/npm toolchain, and the
- * in-prefix optional backing. When the prefix has no node.exe, the toolchain is
- * the npm pair the captured PATH resolves — the updater's own metadata vehicle,
- * never a claim about which interpreter a later codex.cmd invocation resolves:
- * the shim's bare `node` falls through to the ambient invocation working
- * directory, which no launcher snapshot can prove. A separate toolchain
- * therefore also requires the launcher arch anchor, keeping the backing lane
- * tied to the selection instead of to an arbitrary PATH hit.
- */
+// A separate toolchain therefore also requires the launcher arch anchor, keeping the backing lane
+// tied to the selection instead of to an arbitrary PATH hit.
 export async function inspectWindowsCodexCliPlanInstall(
   deps: CodexCliInstallProvenanceDeps, fallback: CodexCliInstallReport, excluded: (path: string) => boolean,
   exclusionRoots: readonly string[] = [],
 ): Promise<CodexCliInstallReport> {
-  const refuse = (gate: WindowsPlanRefusalGate, reason?: WindowsPlanRefusalReason): CodexCliInstallReport => {
+  const refuse: RefusePlan = (gate, reason) => {
     refusals.set(fallback, Object.freeze(reason === undefined ? { gate } : { gate, reason }));
     return fallback;
   };
@@ -210,6 +199,36 @@ export async function inspectWindowsCodexCliPlanInstall(
   // Only already handle-observed files can pass the real resolver's existence
   // predicate. The explicit override wins before saved-state/shim/PATH candidates.
   const selected = () => desktop ? heldDesktopSelection(deps) === desktop : selectedWindowsOverride(candidate, env, deps.configDir);
+  return inspectNpmLayout({
+    observe, candidate, prefix, node, npmCli, root, manifest, npmManifest, bin,
+    selected, env, selectedPath, selectedPathExt, desktop, arch: deps.arch,
+  }, fallback, refuse);
+}
+
+type RefusePlan = (gate: WindowsPlanRefusalGate, reason?: WindowsPlanRefusalReason) => CodexCliInstallReport;
+interface WindowsNpmLayout {
+  observe: boolean;
+  candidate: string;
+  prefix: string;
+  node: string;
+  npmCli: string;
+  root: string;
+  manifest: string;
+  npmManifest: string;
+  bin: string;
+  selected: () => boolean;
+  env: NodeJS.ProcessEnv;
+  selectedPath: string | undefined;
+  selectedPathExt: string | undefined;
+  desktop: ReturnType<typeof heldDesktopSelection>;
+  arch: CodexCliInstallProvenanceDeps["arch"];
+}
+
+async function inspectNpmLayout(
+  layout: WindowsNpmLayout, fallback: CodexCliInstallReport, refuse: RefusePlan,
+): Promise<CodexCliInstallReport> {
+  const { observe, candidate, prefix, node, npmCli, root, manifest, npmManifest, bin,
+    selected, env, selectedPath, selectedPathExt, desktop } = layout;
   try {
     const first = await inspectWindowsInstallationFiles([
       { path: manifest, maxBytes: 256 * 1024 }, { path: npmManifest, maxBytes: 256 * 1024 },
@@ -222,7 +241,7 @@ export async function inspectWindowsCodexCliPlanInstall(
     if (!main || main.name !== "@openai/codex" || typeof main.version !== "string" || !parseStrictSemver(main.version)
       || entry(main, "codex") !== "bin/codex.js" || !npm || npm.name !== "npm"
       || typeof npm.version !== "string" || !parseStrictSemver(npm.version) || entry(npm, "npm") !== "bin/npm-cli.js"
-      || !arch || (deps.arch && deps.arch !== arch)) return refuse("initial-content");
+      || !arch || (layout.arch && layout.arch !== arch)) return refuse("initial-content");
     const pkg = `@openai/codex-win32-${arch}`;
     const triple = arch === "x64" ? "x86_64-pc-windows-msvc" : "aarch64-pc-windows-msvc";
     // Node's nearest-first package lookup, bounded to this independent prefix.

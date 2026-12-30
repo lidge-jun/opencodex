@@ -102,7 +102,6 @@ describe("ocx link check", () => {
     expect(result.code).toBe(1);
     expect(result.stderr.join("\n")).toContain("job_still_running");
     expect(JSON.parse(result.stdout[0]!).state).toBe("running");
-    // ceil(1/3) × 120 s + 30 s = 150 s: three 60 s waits, then the deadline check fails.
     expect(d.calls).toHaveLength(4);
   });
 

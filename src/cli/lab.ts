@@ -99,7 +99,7 @@ const USAGE = `Usage:
 const ARTIFACT_STATUSES = ["present", "corrupt", "purged_unavailable"] as const;
 type ArtifactStatus = (typeof ARTIFACT_STATUSES)[number];
 
-export interface LabCliDeps {
+interface LabCliDeps {
   configDir?: string;
 }
 
@@ -603,5 +603,3 @@ export async function handleLabCommand(argv: string[], deps: LabCliDeps = {}): P
     }
   });
 }
-
-export const LAB_USAGE = USAGE;

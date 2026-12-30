@@ -203,7 +203,6 @@ test("preserves active-session models across refresh and prunes them after archi
   const enabled = applyIntegration(input);
   if (!enabled.ok) throw new Error(enabled.message);
   app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("active", PROVIDER, `${PROVIDER}/mock/a`);
-  // Provider disable and restore that drops the active model are still refused.
   expect(previewIntegration(input, { operation: "disable" }).canApply).toBe(false);
   expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
   const opId = enabled.opId!;

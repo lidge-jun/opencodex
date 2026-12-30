@@ -53,12 +53,6 @@ export function resetSiblingStartForTests(): void {
   livePort = null;
 }
 
-/**
- * The one line a sibling prints wherever it declines a shared client write.
- *
- * With the sibling's own port it describes the split; without one (a skip deep inside a writer
- * that does not know the port) it names what was left alone.
- */
 export function siblingSkipMessage(ownPort?: number): string {
   const live = livePort ?? "unknown";
   return ownPort === undefined
@@ -66,10 +60,6 @@ export function siblingSkipMessage(ownPort?: number): string {
     : `Client routing stays on the proxy at port ${live}; this instance serves direct requests on port ${ownPort} only.`;
 }
 
-/**
- * The optional runtime-record field that tells a later `ocx stop` it is stopping a sibling.
- * Empty when unmarked, so a non-sibling record stays byte-identical.
- */
 export function siblingRuntimeField(): { siblingOfPort?: number } {
   return livePort === null ? {} : { siblingOfPort: livePort };
 }
@@ -121,15 +111,7 @@ export function withoutSiblingMarker<T extends Env>(env: T): T {
   return next as T;
 }
 
-/**
- * Whether `ocx stop` of a sibling runtime found the live owner instead of the sibling.
- *
- * A hard-killed sibling leaves its record behind with a dead pid, so the stop falls through to
- * discovery, and discovery ends on the configured port, where the live owner answers. Stopping that
- * proxy is the outage the sibling design exists to prevent. The found proxy is the owner when it
- * answers on `siblingOfPort`, or when only the configured-port fallback reached it (the sibling's
- * own record did not answer). `live` is `findLiveProxy`'s result.
- */
+/** Whether `ocx stop` of a sibling runtime found the live owner instead of the sibling. */
 export function siblingStopFoundOwner(
   siblingOfPort: number | undefined,
   live: { port: number; source: "runtime" | "config" } | null,

@@ -50,7 +50,7 @@ export const ADVISOR_INFLIGHT_TTL_MS = 10 * 60 * 1000;
 
 const MAX_ENTRIES = 512;
 
-export type AdvisorClaimState =
+type AdvisorClaimState =
   /** The caller now owns the consultation for this task. */
   | "claimed"
   /** Another request for the same task is consulting right now. */
@@ -70,7 +70,7 @@ export type AdvisorClaimState =
  * `"claimed"`; settlement must present it, so a slow consultation whose in-flight entry expired
  * cannot settle the successor claim that took its place.
  */
-export interface AdvisorClaim {
+interface AdvisorClaim {
   state: AdvisorClaimState;
   token?: string;
 }
@@ -84,7 +84,7 @@ interface LedgerEntry {
   isAlive?: () => boolean;
 }
 
-export interface AdvisorClaimOptions {
+interface AdvisorClaimOptions {
   isAlive?: () => boolean;
 }
 
@@ -313,17 +313,8 @@ export function contentText(content: unknown): string {
     .join("");
 }
 
-/**
- * Legacy marker spellings. Failure text still neutralizes them so an upstream error cannot
- * look like an old wrapper. They are not suppression authority and are not emitted.
- */
-export const ADVISOR_PREFLIGHT_MARKER = "<opencodex_advisor_preflight>";
-
 /** The synthetic advisor tool's wire name; kept in sync with the tool definition by test. */
 export const ADVISOR_RESULT_TOOL_NAME = "advisor";
-
-/** Legacy manual wrapper spelling. Detection does not search for this substring. */
-export const ADVISOR_ADVICE_MARKER = "<opencodex_advisor>";
 
 /**
  * Detect an ALREADY-PRESENT MANUAL advisor result — by provenance, never by a bare string.

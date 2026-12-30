@@ -6,20 +6,6 @@ import { listManagementModelRows } from "../../src/server/management/model-rows"
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 import type { OcxConfig } from "../../src/types";
 
-/**
- * Regression coverage for #3666 — no way to filter free models in the Dashboard catalog.
- *
- * Live `/models` rows already carried `pricing`, but nothing downstream kept it:
- * `catalogHintsFromModelsApiItem` returned only window / modalities / reasoning / capabilities,
- * so `CatalogModel` had no cost field and both Dashboard lists could only substring-search. The
- * "Free" UI that existed was PROVIDER tier (`freeTier` / `keyOptional`), which is exactly why
- * OpenRouter — `freeTier` unset, paid and `:free` slugs mixed in one catalog — could not be
- * narrowed to $0 models.
- *
- * The classifier is deliberately fail-closed. Showing a paid model under a Free filter spends
- * the user's money; hiding a free one costs a click. A single charge proves a paid row, while
- * every published pricing source must be complete and zero to support a free row.
- */
 describe("discovered model pricing classification (#3666)", () => {
   test("an OpenRouter free row classifies free from zero rate strings", () => {
     // OpenRouter quotes USD PER TOKEN as decimal strings; "0.00000000" is how it writes free.
@@ -148,7 +134,6 @@ describe("discovered model pricing classification (#3666)", () => {
   });
 
   test("a single non-zero rate is enough to be paid", () => {
-    // A free prompt with a billed completion is still a model that charges.
     expect(discoveredPricingStatus({ id: "half", pricing: { prompt: "0", completion: "0.000001" } })).toBe("paid");
     expect(discoveredPricingStatus({ id: "half2", pricing: { prompt: "1e-6", completion: "0" } })).toBe("paid");
   });
@@ -177,8 +162,6 @@ describe("discovered model pricing classification (#3666)", () => {
 
   test("a provider that publishes no pricing is unknown, and the hint field is absent", () => {
     expect(discoveredPricingStatus({ id: "llama3.2" })).toBe("unknown");
-    // Absent rather than present-and-"unknown": catalogHintsFromModelsApiItem's contract is that
-    // an unknown property does not appear, which several provider contract tests deep-equal.
     expect(catalogHintsFromModelsApiItem("ollama", { id: "llama3.2" }).pricingStatus).toBeUndefined();
     expect(Object.hasOwn(catalogHintsFromModelsApiItem("ollama", { id: "llama3.2" }), "pricingStatus")).toBe(false);
   });
@@ -227,12 +210,6 @@ describe("discovered model pricing classification (#3666)", () => {
   });
 });
 
-/**
- * The classifier above is only useful if the field survives the whole projection. It is set on a
- * discovery hint, merged by `applyProviderConfigHints`, spread by `listManagementModelRows`, and
- * read by the Dashboard and the CLI off `GET /api/models` — four hops, none of which names the
- * field explicitly, so any one of them could drop it without a single unit test noticing.
- */
 describe("pricingStatus on the /api/models wire (#3666)", () => {
   const PROVIDER = "pricing-wire-test";
 
@@ -275,7 +252,6 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
       // a client that treats a missing field as not-free is reading the intended signal.
       expect(byId("unpriced")).toBeDefined();
       expect(Object.hasOwn(byId("unpriced")!, "pricingStatus")).toBe(false);
-      // Orthogonal to the operator's own overlay marker, which no row here has.
       expect(rows.every(row => !Object.hasOwn(row, "manualPricing"))).toBe(true);
     } finally {
       globalThis.fetch = previousFetch;

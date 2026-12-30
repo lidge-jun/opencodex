@@ -132,10 +132,6 @@ impl OutputCommitGate {
         self.terminal_accepted.map(CommitDecision::AcceptedTerminal)
     }
 
-    pub fn commit_reason(&self) -> Option<&CommitReason> {
-        self.committed.as_ref()
-    }
-
     pub fn buffered_bytes(&self) -> usize {
         self.buffered_bytes
     }

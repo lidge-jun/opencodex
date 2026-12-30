@@ -151,7 +151,6 @@ describe("shellStreamExec completion acknowledgement", () => {
     const execMessages = replies.filter(r => r.message.case === "execClientMessage");
     const cases = execMessages.map(r => (r.message.case === "execClientMessage" ? r.message.value.message.case : undefined));
 
-    // Rejection keeps the completion protocol but must not emit command output.
     expect(cases[0]).toBe("shellStream");
     expect(cases.at(-1)).toBe("shellResult");
 

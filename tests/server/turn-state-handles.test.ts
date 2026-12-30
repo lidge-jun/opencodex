@@ -20,7 +20,6 @@ const HANDLE = /^ocx-ts-[0-9a-f]{32}$/;
 
 beforeEach(() => resetTurnStateHandlesForTests());
 
-/** The binding the proxy computes for a send with these outbound headers, under a given caller. */
 function bindingFor(caller: { kind: string; keyId?: string }, provider: string, headers: Headers): string {
   return runTurnStateCallerScope(() => {
     noteTurnStateCaller(caller);
@@ -150,7 +149,6 @@ describe("the server redeems a handle only for the same caller, provider and acc
     ws.close();
   }
 
-  // Each case issues a handle under the binding of the first (handle-free) send, or a variation of it.
   const CASES: Array<[string, (headers: Headers) => string, string | null]> = [
     ["same caller, provider and account", headers => bindingFor({ kind: "loopback" }, "openai", headers), UPSTREAM_TOKEN],
     ["another account", headers => {
@@ -173,7 +171,6 @@ describe("the server redeems a handle only for the same caller, provider and acc
           expect(forwarded.length).toBe(1);
           const handle = issueTurnStateHandle(UPSTREAM_TOKEN, binding(forwarded[0]!.headers));
           if (transport === "HTTP") await post(server, handle); else await frame(server, handle);
-          // Non-vacuous: the second send reached the upstream before its turn state is checked.
           expect(forwarded.length).toBe(2);
           const sent = forwarded[1]!;
           expect(sent.headers.get("x-codex-turn-state")).toBe(expected);

@@ -1,8 +1,3 @@
-/**
- * The providers the suggested combos leave out, kept in config.json
- * (`comboSuggestionExcludedProviders`, `GET|PUT /api/combo-suggestions`) so the choice follows
- * the operator across browsers.
- */
 import { useEffect, useRef, useState } from "react";
 import { isUnreadableConflict } from "../../combo-save-reconcile";
 import type { ComboItem } from "../../combo-workspace-data";

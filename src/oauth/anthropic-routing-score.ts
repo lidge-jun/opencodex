@@ -1,9 +1,3 @@
-/**
- * Anthropic rate-limit header parsing and account scoring.
- *
- * `anthropic-routing.ts` still owns session affinity and failover. This file
- * reads upstream rate-limit headers and orders candidate accounts.
- */
 import { retainedUtf8Bytes } from "../lib/admission";
 import { fallbackCodexAccountLogLabel } from "../codex/account-label";
 import { captureOAuthAccountSelection } from "./store";

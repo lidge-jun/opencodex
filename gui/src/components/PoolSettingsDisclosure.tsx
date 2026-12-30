@@ -1,19 +1,3 @@
-/**
- * Header-only account pool settings (#fb-2100).
- *
- * A pool card shows its title and its on/off switch; everything else sits behind the title, which is
- * a disclosure button (WAI-ARIA APG disclosure pattern: a native button with aria-expanded and
- * aria-controls). The switch is passed in as `control` and rendered beside the button, never inside
- * it, so it keeps working while the details are closed.
- *
- * The details stay mounted while closed (`hidden`), so a value the card is still loading or saving
- * keeps its state. Closing remounts them, which drops anything transient inside, such as an open
- * Select whose menu is portaled to <body> and would otherwise outlive its hidden trigger.
- *
- * Which cards a person opened is remembered per card id. Only open ids are stored, so a card nobody
- * opened starts closed. Each toggle re-reads the stored set before writing it: two cards on one page
- * would otherwise each write back the set they read at mount and drop the other's entry.
- */
 import { useId, useRef, useState, type ReactNode } from "react";
 import { IconChevron } from "../icons";
 import { makeCollapseStore } from "../pages/collapse-store";

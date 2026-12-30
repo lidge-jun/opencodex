@@ -14,8 +14,8 @@ import type {
 
 const ACTIONABLE_REQUEST_RE = /(?:\b(?:add|change|check|continue|create|debug|delete|deploy|edit|execute|fix|implement|inspect|keep going|modify|patch|proceed|refactor|remove|review|run|test|update|write)\b|继续|接着|往下|升级|修改|改(?:一下|下)?|修复|实现|添加|新增|删除|重构|更新|运行|执行|检查|查看|排查|调试|创建|写入|提交|推送|部署|看下|改成|修一下)/iu;
 const PLAN_ONLY_REQUEST_RE = /(?:暂时不要(?:调用|使用)工具|不要调用工具|不用执行|只回复(?:计划|方案)|(?:只|先|给|说|写|出|来)(?:我)?(?:一个|个|一下|份)?[^。！？\n]{0,8}?(?:计划|方案|草案|提案|思路)|(?:计划|方案|草案|提案|思路)(?:就(?:行|好|可以)|即可)|\b(?:just give|provide)\s+(?:me\s+)?(?:a\s+)?plan\b|\b(?:do not|don't)\s+(?:use|call)\s+tools?\b|\b(?:write|draft|outline|propose|give|provide|create|make|share|suggest|sketch)\s+(?:me\s+)?(?:a\s+|an\s+|the\s+|your\s+)?(?:(?:brief|concise|short|detailed|high[-\s]?level|rough|quick|step[-\s]?by[-\s]?step|implementation|migration|refactor(?:ing)?|design|technical)\s+)*(?:plan|proposal|draft|outline|approach|strategy|design\s+doc)\b)/iu;
-const PLAN_INTENT_RE = /(?:\b(?:i(?:'|’)m going to|i will|i(?:'|’)ll|let me|next i)\b|我(?:先|会|将|接下来)|下一步)/iu;
-const PLAN_OR_COMPLETION_RE = /(?:\b(?:i(?:'|’)m going to|i will|i(?:'|’)ll|let me|next i|i(?:'|’)ve (?:already )?(?:added|applied|changed|completed|fixed|implemented|modified|updated))\b|\b(?:done|completed|fixed|implemented|updated|applied)\b|我(?:先|会|将|接下来)|下一步|已(?:经)?(?:修改|修复|完成|应用|更新|实现|处理)|完成了|已经好了)/iu;
+const PLAN_INTENT_RE = /(?:\b(?:i(?:'|’)m going to|i will|i(?:'|’)ll|let me(?! know\b)|next i)\b|我(?:先|会|将|接下来)|下一步)/iu;
+const PLAN_OR_COMPLETION_RE = /(?:\b(?:i(?:'|’)m going to|i will|i(?:'|’)ll|let me(?! know\b)|next i|i(?:'|’)ve (?:already )?(?:added|applied|changed|completed|fixed|implemented|modified|updated))\b|\b(?:done|completed|fixed|implemented|updated|applied)\b|我(?:先|会|将|接下来)|下一步|已(?:经)?(?:修改|修复|完成|应用|更新|实现|处理)|完成了|已经好了)/iu;
 const WAITING_FOR_USER_RE = /(?:[?？]\s*$|需要我|请(?:确认|选择|提供)|是否|要不要|可以吗|\b(?:do you want|should i|which file|please confirm|please provide)\b)/iu;
 const EXPLICIT_CONTINUE_RE = /^(?:继续|接着|往下|go on|continue|proceed|keep going)\s*[.!。！]?$/iu;
 const MAX_ANNOUNCEMENT_CHARS = 280;
@@ -146,11 +146,6 @@ function recentTurnHasToolActivity(parsed: OcxParsedRequest): boolean {
   return false;
 }
 
-/**
- * Reports whether the current turn already executed tools: a tool call or tool result after the
- * latest user message. A text-only plan announcement after the last tool activity means the turn
- * stalled there, so it does not count, matching `recentTurnHasToolActivity`.
- */
 function toolActivitySinceLatestUser(parsed: OcxParsedRequest): boolean {
   for (let i = parsed.context.messages.length - 1; i >= 0; i -= 1) {
     const message = parsed.context.messages[i];
@@ -222,9 +217,6 @@ function assistantMessageFromEvents(events: readonly AdapterEvent[], timestamp: 
 
 export function buildContinuationRequest(parsed: OcxParsedRequest, events: readonly AdapterEvent[], nudge = TERMINAL_GUARD_NUDGE): OcxParsedRequest {
   const messages = [...parsed.context.messages];
-  // One clock read for the whole rebuild. Two Date.now() calls could straddle a millisecond
-  // boundary, which made the retained-heartbeat contract test fail intermittently in CI on a
-  // 1ms skew between the assistant message and the nudge that follows it.
   const timestamp = Date.now();
   const assistant = assistantMessageFromEvents(events, timestamp);
   if (assistant) messages.push(assistant);
@@ -236,25 +228,12 @@ export interface GuardedEventStreamOptions {
   parsed: OcxParsedRequest;
   firstEvents: AsyncIterable<AdapterEvent>;
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
-  /**
-   * Physical sends made by this request's continuations so far. A lazy continuation can be
-   * refused before it sends, and then it owes no charge reading. Without this callback, every
-   * continuation that was created counts as sent.
-   */
   continuationSends?: () => number;
   adapterName?: string;
   inboundWire?: InboundWire;
   /** Buffered translations own event leases even when one text block becomes two. */
   bufferedBudget?: TranslatorBudget;
   maxAutoContinuations?: number;
-  /**
-   * Receives the usage of the legs the guard re-asked, so the caller can meter them. When it is
-   * set, a successful terminal carries only the final leg's usage: clients size their context
-   * window from it, and every leg re-sends the whole conversation, so a sum reads as a context
-   * about twice its real size (#8877). A truncated `done` (rendered incomplete), an
-   * `incomplete` or `error` terminal, and a final leg without usage carry the sum of every leg
-   * and hand nothing to this callback. Without it, the terminal always carries the sum.
-   */
   onHiddenUsage?: (usage: OcxUsage) => void;
 }
 
@@ -268,7 +247,6 @@ export function isTerminalGuardPassthroughOnly(event: AdapterEvent): boolean {
   return event.type === "heartbeat" || event.type === "tool_call_delta";
 }
 
-/** Merge two reported usages (canonical Responses convention). Shared with the advisor guard. */
 export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undefined, firstIsAttempt = false): OcxUsage | undefined {
   if (!first || !second) {
     const usage = first ?? second;
@@ -305,18 +283,8 @@ export function mergeUsage(first: OcxUsage | undefined, second: OcxUsage | undef
   };
 }
 
-/**
- * Forward adapter events and re-ask only short, suspicious no-tool completions.
- * Retention is bounded per turn; tools or overflow disable analysis without truncating output.
- * Reported usage from completed legs survives a continuation-factory failure. Unreported
- * usage stays absent, and source-iteration failures propagate to the caller's transport handler.
- *
- * @param options Initial stream, parsed history, and continuation callback. The caller owns
- * provider opt-in; the continuation limit defaults to one and is clamped to at most two.
- * @yields Content events, internal assistant boundaries, and terminal events with
- * accumulated reported usage when available (only the final leg's on a successful terminal when
- * `onHiddenUsage` takes the earlier legs). Returning the iterator closes its active source.
- */
+// Forward adapter events and re-ask only short, suspicious no-tool completions. Retention is bounded
+// per turn; tools or overflow disable analysis without truncating output.
 export async function* guardTerminalEventStream(options: GuardedEventStreamOptions): AsyncGenerator<AdapterEvent> {
   const maxContinuations = Math.max(0, Math.min(2, Math.floor(options.maxAutoContinuations ?? 1)));
   let parsed = options.parsed;
@@ -327,7 +295,6 @@ export async function* guardTerminalEventStream(options: GuardedEventStreamOptio
   const browserTurn = options.adapterName === "anthropic" && (options.inboundWire ?? "responses") === "responses"
     && maxContinuations > 0 && hasCurrentBrowserResult(parsed);
   let awaitingBrowserAnswer = false;
-  /** Whether the current leg is a continuation that reached the provider. */
   const continuationSent = (): boolean => continuations > 0
     && (options.continuationSends === undefined || options.continuationSends() > sendsBeforeLeg);
 

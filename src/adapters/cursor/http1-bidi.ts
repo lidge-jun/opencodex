@@ -1,20 +1,25 @@
 import { create, toBinary } from "@bufbuild/protobuf";
 import type { TranslatorBudget, TranslatorTransientReservation } from "../../lib/translator-budget";
-import { CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES } from "../../lib/translator-budget";
 import { readBoundedResponseBytes } from "../../lib/bounded-body";
 import { withUpstreamHttpVersionValue } from "../../lib/upstream-http-version";
 import { isPreConnectReachabilityError } from "../../lib/upstream-reachability";
 import { BidiRequestIdSchema } from "./gen/agent_pb";
 import { parseCursorUnaryConnectError } from "./error-details";
-import { consumeConnectFrames, encodeConnectFrame } from "./framing";
+import { encodeConnectFrame } from "./framing";
+import {
+  cursorBidiAppendRequestSize,
+  encodeCursorBidiAppendRequest,
+  extractHttp1AppendPayload,
+} from "./http1-bidi-codec";
 import { fetchWithPhysicalSendReceipt } from "../../lib/executor-physical-send-receipt";
+
+export { cursorBidiAppendRequestSize, encodeCursorBidiAppendRequest };
 
 const CURSOR_RUN_SSE_PATH = "/agent.v1.AgentService/RunSSE";
 const CURSOR_BIDI_APPEND_PATH = "/aiserver.v1.BidiService/BidiAppend";
 const CURSOR_HTTP1_APPEND_TIMEOUT_MS = 30_000;
 const CURSOR_HTTP1_APPEND_RESPONSE_MAX_BYTES = 64 * 1024;
 const CURSOR_HTTP1_ERROR_BODY_MAX_BYTES = 16 * 1024;
-const HEX = "0123456789abcdef";
 
 export interface CursorHttp1BidiCallbacks {
   onCommitted(): void;
@@ -43,84 +48,6 @@ interface PendingAppend {
   seqno: bigint;
   rawBytesCharged: boolean;
   encodedReservation?: TranslatorTransientReservation;
-}
-
-function appendPayload(frameBytes: Uint8Array): Uint8Array {
-  const decoded = consumeConnectFrames(frameBytes, CURSOR_MAX_EFFECTIVE_CONNECT_PAYLOAD_BYTES, 2);
-  if (decoded.frames.length !== 1 || decoded.consumedBytes !== frameBytes.byteLength) {
-    throw new Error("Cursor HTTP/1.1 append requires exactly one complete Connect frame");
-  }
-  const frame = decoded.frames[0]!;
-  if (frame.flags !== 0) throw new Error(`Cursor HTTP/1.1 append does not support Connect flags ${frame.flags}`);
-  return frame.payload;
-}
-
-function varintLength(value: bigint): number {
-  let length = 1;
-  for (let current = value; current >= 0x80n; current >>= 7n) length += 1;
-  return length;
-}
-
-function writeVarint(target: Uint8Array, offset: number, value: bigint): number {
-  let current = value;
-  while (current >= 0x80n) {
-    target[offset++] = Number(current & 0x7fn) | 0x80;
-    current >>= 7n;
-  }
-  target[offset++] = Number(current);
-  return offset;
-}
-
-function requestIdMessageBytes(requestId: string): Uint8Array {
-  const value = new TextEncoder().encode(requestId);
-  const message = new Uint8Array(1 + varintLength(BigInt(value.byteLength)) + value.byteLength);
-  let offset = 0;
-  message[offset++] = 0x0a; // field 1, string request_id
-  offset = writeVarint(message, offset, BigInt(value.byteLength));
-  message.set(value, offset);
-  return message;
-}
-
-/** Exact encoded size of Cursor's aiserver.v1.BidiAppendRequest hex fallback shape. */
-export function cursorBidiAppendRequestSize(payloadBytes: number, requestId: string, seqno: bigint): number {
-  const hexBytes = payloadBytes * 2;
-  const requestIdBytes = requestIdMessageBytes(requestId).byteLength;
-  return (hexBytes > 0 ? 1 + varintLength(BigInt(hexBytes)) + hexBytes : 0)
-    + 1 + varintLength(BigInt(requestIdBytes)) + requestIdBytes
-    + (seqno > 0n ? 1 + varintLength(seqno) : 0);
-}
-
-/**
- * Encode the compatibility request used by Cursor when HTTP/2 is disabled.
- * The public client defaults to field 1's hexadecimal data when its binary-append
- * feature gate is unavailable, so OpenCodex uses that backwards-compatible shape.
- */
-export function encodeCursorBidiAppendRequest(
-  payload: Uint8Array,
-  requestId: string,
-  seqno: bigint,
-): Uint8Array {
-  const requestIdBytes = requestIdMessageBytes(requestId);
-  const output = new Uint8Array(cursorBidiAppendRequestSize(payload.byteLength, requestId, seqno));
-  let offset = 0;
-  if (payload.byteLength > 0) {
-    const hexBytes = payload.byteLength * 2;
-    output[offset++] = 0x0a; // field 1, string data
-    offset = writeVarint(output, offset, BigInt(hexBytes));
-    for (const byte of payload) {
-      output[offset++] = HEX.charCodeAt(byte >>> 4);
-      output[offset++] = HEX.charCodeAt(byte & 0x0f);
-    }
-  }
-  output[offset++] = 0x12; // field 2, BidiRequestId request_id
-  offset = writeVarint(output, offset, BigInt(requestIdBytes.byteLength));
-  output.set(requestIdBytes, offset);
-  offset += requestIdBytes.byteLength;
-  if (seqno > 0n) {
-    output[offset++] = 0x18; // field 3, int64 append_seqno
-    offset = writeVarint(output, offset, seqno);
-  }
-  return output;
 }
 
 function cursorHttp1Error(operation: "RunSSE" | "BidiAppend", status: number): Error {
@@ -185,8 +112,6 @@ export class CursorHttp1BidiConnection {
       this.resolveRunSseReady = resolve;
       this.rejectRunSseReady = reject;
     });
-    // A RunSSE failure can happen before the first append reaches its await; observe it here so
-    // the readiness promise never becomes an unhandled rejection.
     void this.runSseReady.catch(() => undefined);
   }
 
@@ -199,7 +124,7 @@ export class CursorHttp1BidiConnection {
 
   write(frameBytes: Uint8Array): boolean {
     if (this.closed || this.terminal) return false;
-    try { return this.enqueueAppend(appendPayload(frameBytes)); }
+    try { return this.enqueueAppend(extractHttp1AppendPayload(frameBytes)); }
     catch (error) { this.fail(asError(error)); return false; }
   }
 
@@ -213,12 +138,10 @@ export class CursorHttp1BidiConnection {
   flushPendingHeartbeat(): void {
     if (!this.pendingHeartbeat || this.closed || this.terminal || this.pendingAppends || this.decodeReservationBytes) return;
     try {
-      const payload = appendPayload(this.pendingHeartbeat());
+      const payload = extractHttp1AppendPayload(this.pendingHeartbeat());
       const encodedBytes = cursorBidiAppendRequestSize(payload.byteLength, this.options.requestId, this.nextAppendSeqno);
       const budget = this.options.translatorBudget;
       if (payload.byteLength + encodedBytes > budget.availableTurnBytes()) return;
-      // Admit both copies before queueing: later native writes must not steal the
-      // encoded headroom, and an optional heartbeat must not block an earlier append.
       const reservation = budget.reserveTransient(encodedBytes, { kind: "request_copies" });
       this.pendingHeartbeat = undefined;
       this.enqueueAppend(payload, reservation);
@@ -345,12 +268,8 @@ export class CursorHttp1BidiConnection {
     }
     if (!response.body) throw new Error("Cursor HTTP/1.1 RunSSE returned no response body");
     this.options.callbacks.onResponseHeaders?.(response.headers);
-    // Cursor has accepted the request id once RunSSE returns successful headers. Do not race the
-    // first BidiAppend ahead of that registration.
     this.resolveRunSseReady();
     const reader = response.body.getReader();
-    // Once the final queued chunk was delivered, a decoder pause must not hide EOF
-    // (or a body error) from a native handler awaiting transport cleanup.
     let readerSettled = false;
     const wakeForTerminal = () => { readerSettled = true; this.resume(); };
     void reader.closed.then(wakeForTerminal, wakeForTerminal);
@@ -402,9 +321,6 @@ export class CursorHttp1BidiConnection {
           signal,
         }));
       } catch (error) {
-        // A proven DNS/TCP pre-connect failure means no append bytes reached Cursor and replay is
-        // safe. Every ambiguous rejection stays conservative: the server may have accepted the
-        // append before the response path failed, so suppress replay exactly as the h2 path does.
         if (!isPreConnectReachabilityError(error)) this.markCommitted();
         throw error;
       }
@@ -423,8 +339,6 @@ export class CursorHttp1BidiConnection {
   }
 
   private reserveAfterDecode(bytes: number, signal: AbortSignal): Promise<TranslatorTransientReservation | undefined> {
-    // The FIFO head alone can wait. Reserve once, synchronously at handoff, before another
-    // decode or native reply can consume the released capacity. The raw payload remains charged.
     return new Promise(resolve => {
       const wake = () => {
         this.wakePendingAppend = undefined;

@@ -99,8 +99,7 @@ export async function projectHasTranscriptCapacity(directory: string, limits = D
   }
 }
 
-/** Claude Code names ordinary project directories from the absolute working directory.
- * Longer names use a CLI-specific hash. Do not guess at that location or scan sibling projects. */
+/** Claude Code names ordinary project directories from the absolute working directory. */
 export function claudeTranscriptCapacity(configDirOverride?: string): Promise<TranscriptAdmission> {
   try {
     const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");

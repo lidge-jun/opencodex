@@ -227,7 +227,6 @@ describe("Aside profile desired state, ownership and history", () => {
     expect(list.profiles.map(row => [row.profileId, row.enabled, row.state]))
       .toEqual([[0, true, "current"], [1, false, "absent"], [2, false, "absent"]]);
     expect(list).toMatchObject({ state: "current", enabledCount: 1, appliedCount: 1, total: 3 });
-    // A selected profile still missing its block keeps the aggregate pending.
     expect((await mutateAsideProfiles(input(), { profileId: 1, enabled: true })).ok).toBe(true);
     reload();
     writeFileSync(path(1), original);

@@ -11,11 +11,6 @@ import {
 
 export const SUBAGENT_MODELS_VERSION = 5;
 
-/**
- * Roster cap, matching the `spawn_agent` override window of Codex 0.171 and later
- * (`MAX_SPAWN_AGENT_MODEL_OVERRIDES`, codex-rs core/src/agent/child_config.rs). Codex up to 0.170
- * shows the first five rows of a longer roster and still accepts the others by exact id.
- */
 export const MAX_SUBAGENT_MODELS = 16;
 
 /** Native featured defaults: GPT-6.3 Astra, GPT-6.2 Sol and GPT-6 Luna. */
@@ -47,11 +42,6 @@ function upgradeRetiredRosterRows(models: readonly string[]): string[] {
   return upgraded.length === 0 && models.length > 0 ? [...DEFAULT_SUBAGENT_MODELS] : upgraded;
 }
 
-/**
- * Version 3: GPT-6 Sol gives its roster slot to GPT-6.1 Sol, in place, once. Only the bare id
- * moves; a routed or account-qualified id keeps its exact spelling. GPT-6 Sol stays a supported
- * model, so a user who adds it back afterwards keeps it.
- */
 const ROSTER_V3_SUCCESSORS = new Map([[NATIVE_GPT6_SOL_MODEL, NATIVE_GPT61_SOL_MODEL]]);
 
 // V4 replaces the prior bare defaults. Qualified targets and earlier user re-selections keep their ids.

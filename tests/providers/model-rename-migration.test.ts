@@ -838,7 +838,6 @@ describe("model rename startup persistence", () => {
     expect(persisted.providers["alibaba-token-plan-intl"]!.note).toBe("concurrent-operator-edit");
   });
 
-  // #3524 threw here, on the unguarded startServer() call site at src/server/index.ts:651.
   test("a config removed between load and migrate warns and degrades to an in-memory apply", () => {
     isolate("ocx-model-rename-unavailable-");
     const live = persistableStale();
@@ -908,19 +907,6 @@ describe("model rename startup persistence", () => {
   });
 });
 
-// ── Issue #5066: the migration has to converge, not re-announce itself on every boot ──
-//
-// The reporter saw the same nine `[model-rename-migration]` lines at every `ocx start`. Nothing
-// in the projection, the persistence or the in-memory fallback was broken; the migration was
-// losing to the second half of its own boot. `startServer` runs it and then
-// `reconcileOAuthProviders`, and the Antigravity OAuth preset carries
-// `ANTIGRAVITY_MODEL_CONTEXT_WINDOWS`, which derives a window for every compatibility alias —
-// all nine retired Flash ids among them. `applyOAuthPresetCatalog` copies that record over the
-// saved one whenever the two differ, so reconciliation restored precisely the keys the rename
-// had removed, and the next boot found them and said so again.
-//
-// It also explains the count: nine messages for a user who never chose nine models, because the
-// ids came from the registry rather than from anything they had selected.
 describe("registry-seeded metadata does not re-arm the rename (#5066)", () => {
   const homes: string[] = [];
   const originalHome = process.env.OPENCODEX_HOME;

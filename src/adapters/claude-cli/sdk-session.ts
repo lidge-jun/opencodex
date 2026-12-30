@@ -133,11 +133,10 @@ interface PendingControl {
 
 /**
  * Long-lived Claude Code CLI process speaking stream-json with bidirectional control requests.
- *
  * Maintains one continuous stdout NDJSON decoder across turns, answers CLI-originated
  * `control_request` frames (`can_use_tool`, `hook_callback`, `mcp_message`, etc.) fail-closed,
- * correlates outbound control requests (`initialize`, `interrupt`) by `request_id`, and reaps
- * the full process group cleanly on release.
+ * correlates outbound control requests (`initialize`, `interrupt`) by `request_id`, and reaps the
+ * full process group cleanly on release.
  */
 export class LiveClaudeProcess implements LiveClaudeHandle {
   private readonly child: ChildProcess;

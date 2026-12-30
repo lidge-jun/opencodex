@@ -17,7 +17,6 @@ afterEach(() => {
   resetStartupInstallStateForTests();
 });
 
-/** Run one install through the real action path and capture the child's argv. */
 async function installChildArgv(
   action: StartupInstallAction,
   options: { repair?: boolean; standalone: boolean; fail?: string },

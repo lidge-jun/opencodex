@@ -108,12 +108,30 @@ export interface CodexArchiveFile { readonly size: number; readonly mode: number
   /** Optional bounded prefix from the same integrity-verified member stream, never a second path read. */
   readonly nativePrefix?: Buffer }
 export type CodexArchiveFiles = Map<string, CodexArchiveFile>;
-/** Stream gzip and tar. Only package.json (256 KiB) and the JS entrypoint (1 MiB)
- * are retained; native binaries and other files contribute a streaming digest.
- * Windows x64 opt-in additionally retains at most 4 KiB of its native member.
- * Official 0.163.0 linux-x64: 162,055,867 compressed, 429,938,138 unpacked,
- * largest member 296,865,480 bytes. Limits are independent, not a heap budget.
- */
+function archiveMember(header: Buffer, names: ReadonlySet<string>, count: number, windowsX64: boolean, installName: string) {
+  const field = (start: number, length: number) => header.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "");
+  const octal = (start: number, length: number) => {
+    const value = field(start, length).trim();
+    if (!/^[0-7]+$/.test(value)) throw new Error("artifact_tar_invalid");
+    return parseInt(value, 8);
+  };
+  const sum = header.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte), 0);
+  if (sum !== octal(148, 8)) throw new Error("artifact_tar_invalid");
+  const prefix = field(345, 155);
+  const name = (prefix ? prefix + "/" : "") + field(0, 100);
+  const type = field(156, 1), size = octal(124, 12), mode = octal(100, 8);
+  const native = windowsX64 && name === `package/${WINDOWS_CODEX_NATIVE_MEMBER}`;
+  const limit = native && installName === WINDOWS_X64_BACKING ? MAX_WINDOWS_X64_CLI_BYTES : MAX_CODEX_MEMBER_BYTES;
+  if (count > 4096 || !name.startsWith("package/") || /[\\\x00-\x1f]/.test(name)
+    || name.replace(/\/$/, "").split("/").some(part => !part || part === ".." || part === ".") || names.has(name)
+    || !["", "0", "5"].includes(type) || (type === "5" && size !== 0)
+    || (type !== "5" && name.endsWith("/")) || size > limit) {
+    throw new Error("artifact_tar_invalid");
+  }
+  return { name, size, type, mode, native };
+}
+
+// Stream the tar into per-file digests. Retain only bounded metadata and the Windows x64 PE prefix.
 export async function verifyCodexCliArchive(source: Buffer | string, target: CodexCliArtifact,
   options: { windowsX64?: boolean } = {}): Promise<CodexArchiveFiles> {
   if (!isSha512Integrity(target.integrity)) throw new Error("artifact_integrity_mismatch");
@@ -187,25 +205,7 @@ export async function verifyCodexCliArchive(source: Buffer | string, target: Cod
         if (headerSize < 512) continue;
         headerSize = 0;
         if (header.every(byte => byte === 0)) { ended = true; continue; }
-        const field = (start: number, length: number) => header.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "");
-        const octal = (start: number, length: number) => {
-          const value = field(start, length).trim();
-          if (!/^[0-7]+$/.test(value)) throw new Error("artifact_tar_invalid");
-          return parseInt(value, 8);
-        };
-        const sum = header.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 32 : byte), 0);
-        if (sum !== octal(148, 8)) throw new Error("artifact_tar_invalid");
-        const prefix = field(345, 155);
-        const name = (prefix ? prefix + "/" : "") + field(0, 100);
-        const type = field(156, 1), size = octal(124, 12), mode = octal(100, 8);
-        const native = options.windowsX64 && name === `package/${WINDOWS_CODEX_NATIVE_MEMBER}`;
-        const limit = native && target.installName === WINDOWS_X64_BACKING ? MAX_WINDOWS_X64_CLI_BYTES : MAX_CODEX_MEMBER_BYTES;
-        if (++count > 4096 || !name.startsWith("package/") || /[\\\x00-\x1f]/.test(name)
-          || name.replace(/\/$/, "").split("/").some(part => !part || part === ".." || part === ".") || names.has(name)
-          || !["", "0", "5"].includes(type) || (type === "5" && size !== 0)
-          || (type !== "5" && name.endsWith("/")) || size > limit) {
-          throw new Error("artifact_tar_invalid");
-        }
+        const { name, type, size, mode, native } = archiveMember(header, names, ++count, !!options.windowsX64, target.installName);
         names.add(name);
         windowsName?.(name, type === "5");
         if (type === "5") continue;

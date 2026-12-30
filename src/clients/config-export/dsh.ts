@@ -26,10 +26,7 @@ export interface DshModelEntry {
   name: string;
   input: string[];
   contextWindow?: number;
-  /**
-   * Output ceiling DSH should treat as the model's real `max_tokens`. DSH falls back to its
-   * own 32768 default when this is absent, so a limit it does not know stays undeclared.
-   */
+  /** Output ceiling DSH should treat as the model's real `max_tokens`. */
   maxTokens?: number;
   reasoningEfforts?: Partial<Record<DshReasoningEffort, DshWireReasoningEffort>>;
 }
@@ -139,11 +136,8 @@ export function buildDshContribution(ctx: ExportContext): ManagedContribution {
 }
 
 /**
- * Where DSH 0.1.7+ reads provider routes: the `llm-pi-ai` row of a profile
- * patch, a top-level YAML list of loader rows. `$DSH_HOME/settings.yaml` is
- * imported into the first profile that boots and renamed, so a write there
- * reaches DSH once at most. The Desktop app runs the `desktop` profile and
- * owns it alone, and DSH hot reloads that file when it changes.
+ * Where DSH 0.1.7+ reads provider routes: the `llm-pi-ai` row of a profile patch, a top-level YAML
+ * list of loader rows.
  */
 export const DSH_DESKTOP_PROFILE = "desktop";
 export const DSH_PROFILE_PROVIDER_PATH = ["[id=llm-pi-ai]", "config", "providers", OPENCODE_PROVIDER_ID] as const;

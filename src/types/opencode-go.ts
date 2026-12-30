@@ -1,15 +1,7 @@
-/** Exact-model protocols from https://opencode.ai/v2/docs/console/go/#endpoints (2026-10-15).
- * Unknown models retain Chat. Responses entries are overridable registry defaults;
- * the native wires are hard pins because modelAdapters cannot select those adapters.
- */
+/** Exact-model protocols from https://opencode.ai/v2/docs/console/go/#endpoints (2026-10-15). */
 export const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 
-/**
- * Chat models whose Go `monthly_usage` is null and whose text prices are both zero.
- * They do not draw the shared 5-hour, weekly, or monthly allowance (opencode.ai/docs/console/go).
- * Decision and embedding models stay on the allowance even when their output price is zero.
- * Listed from https://opencode.ai/inference/go/v1/models on 2026-12-11. An unknown model is not free.
- */
+/** Chat models whose Go `monthly_usage` is null and whose text prices are both zero. */
 export const OPENCODE_GO_SHARED_ALLOWANCE_EXEMPT_MODELS: ReadonlySet<string> = new Set([
   "beam-contributor",
   "iceman-contributor-free",
@@ -31,7 +23,7 @@ export const OPENCODE_GO_MODEL_WIRES: Readonly<Record<string, "google" | "anthro
   "grok-4.7": "openai-responses",
   "muse-spark-1.2-contributor": "openai-responses",
   "muse-spark-1.3-contributor": "openai-responses",
-  // Retain previously supported Go models absent from the current endpoint table (#4847).
+  // Retain previously supported Go models absent from the current endpoint table.
   "minimax-m2.5": "anthropic",
   "union-alpha": "anthropic",
 });

@@ -85,8 +85,6 @@ describe("modelAliases sync writes unique slugs (#4730)", () => {
   test("real sync dedups duplicate rows and keeps the alias/canonical pair distinct", () => {
     const catalogPath = join(codexHome, "catalog.json");
     writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "catalog.json"\n');
-    // Baseline carries duplicate rows of the SAME slug (the #4730 symptom) next to the
-    // alias/canonical pair of one model and a native — the pair must NOT be collapsed.
     writeFileSync(catalogPath, JSON.stringify({ models: [
       routedEntry("command-code/MiniMaxAI-MiniMax-M3", 5),
       routedEntry("command-code/MiniMaxAI-MiniMax-M3", 5),
@@ -97,8 +95,6 @@ describe("modelAliases sync writes unique slugs (#4730)", () => {
     const runtime = createCodexCatalogFixture(opencodexHome);
     const config = {
       providers: {
-        // The forward surface is what keeps includeNativeOpenAi true; without it the merge
-        // drops every slash-less baseline row before the write guard ever sees them.
         openai: { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex" },
         "command-code": {
           adapter: "openai-chat",
@@ -138,15 +134,10 @@ describe("modelAliases sync writes unique slugs (#4730)", () => {
     }>;
     expect(passes).toHaveLength(2);
     expect(passes[0]!.written).toBe(true);
-    // Slug-level idempotence: the same public names land in the same order every pass. Row
-    // bodies may legitimately differ between passes (native metadata refresh), so equality
-    // is asserted on the slug sequence, not on full rows.
     expect(passes[1]!.catalog.map(row => row.slug)).toEqual(passes[0]!.catalog.map(row => row.slug));
     for (const pass of passes) {
       const slugs = pass.catalog.map(row => row.slug);
-      // The write-path guard: whatever the merge/retention emitted, every slug lands once.
       expect(new Set(slugs).size).toBe(slugs.length);
-      // Distinct public names of the same provider model both survive, once each.
       expect(slugs).toContain("CC-MiniMaxAI-MiniMax-M3");
       expect(slugs).toContain("command-code/MiniMaxAI-MiniMax-M3");
       expect(slugs).toContain("command-code/deepseek-deepseek-v4-flash");

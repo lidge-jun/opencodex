@@ -1,15 +1,20 @@
-import { afterEach, beforeEach, setSystemTime } from "bun:test";
+import { afterEach, beforeEach, setSystemTime, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import * as configModule from "../../src/config";
 import { readCodexAccountRecord, recoverRejectedCodexBearer, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { resetQuotaQueryBackoffForTests } from "../../src/codex/quota-query-backoff";
 import { resetQuotaRecoveryForTests } from "../../src/codex/quota-401-recovery";
 import { resetRefreshGrantStateForTests } from "../../src/codex/refresh-grant-state";
 import { setCredentialCommitTimingForTests } from "../../src/codex/rotated-credential-commit";
+import { credentialGrant } from "../../src/oauth/credential-protocol/grant";
+import { acquireCredentialLease } from "../../src/oauth/credential-protocol/lease";
+import { CHATGPT_CREDENTIAL_ISSUER } from "../../src/oauth/credential-protocol/provider-class";
+import { setCredentialWaitsForTests } from "../../src/oauth/credential-protocol/timing";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
 import { __resetGuardianState } from "../../src/oauth/token-guardian";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
@@ -19,7 +24,7 @@ import type { CodexAccountCredentialRecord } from "../../src/types/accounts";
 import { watchdogMs } from "./ci-watchdog";
 import { bindStoredCodexPoolRoutingForTests } from "./codex-pool-routing";
 import { restorePool401Fetch } from "./pool-401-fetch";
-import { removeTreeWithRetry } from "./remove-tree";
+import { removeTreeAfterBackgroundWork } from "./remove-tree";
 import { repoPath, repoRoot } from "./repo-root";
 
 /** Shared by the suites about a pool account's tokens: one account store per case, and a stubbed token endpoint. */
@@ -82,11 +87,25 @@ export async function waitUntil(condition: () => boolean): Promise<void> {
   }
 }
 
+/** Every write of the account store fails. Other files stay writable: without its recovery record no refresh token is sent. */
+export function failStoreWrites(error: Error, code: string): { mockRestore(): void } {
+  const { atomicWriteFile } = configModule;
+  return spyOn(configModule, "atomicWriteFile").mockImplementation((...args) => {
+    if (args[0] === storePath()) throw Object.assign(error, { code });
+    return atomicWriteFile(...args);
+  });
+}
+
 /** SQLite's own lock, held by another connection, is what another process would hold. */
 export function holdConfigLock(): () => void {
   const other = new Database(join(home, "config-mutation.sqlite"));
   other.exec("BEGIN IMMEDIATE");
   return () => { other.exec("ROLLBACK"); other.close(); };
+}
+/** Work on a refresh token, as a refresh in another process would. Returns the function that ends it. */
+export async function holdGrant(refreshToken: string): Promise<() => void> {
+  const lease = await acquireCredentialLease(credentialGrant(CHATGPT_CREDENTIAL_ISSUER, refreshToken));
+  return () => lease.release();
 }
 /** Hold back every retry of a write that met the busy lock. */
 export function pauseRetries(): { waiting: () => boolean; resume: () => void } {
@@ -122,6 +141,7 @@ export function useLifecycleHome(): void {
     globalThis.fetch = originalFetch;
     setSystemTime();
     setCredentialCommitTimingForTests(null);
+    setCredentialWaitsForTests(null);
     resetRefreshGrantStateForTests();
     resetQuotaQueryBackoffForTests();
     resetQuotaRecoveryForTests();
@@ -133,7 +153,8 @@ export function useLifecycleHome(): void {
     else process.env.OPENCODEX_HOME = previousHome;
     if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
     else process.env.CODEX_HOME = previousCodexHome;
-    removeTreeWithRetry(home);
+    // A save that is still repeated ends once this home is no longer the active one, and closes its files.
+    await removeTreeAfterBackgroundWork(home);
   });
 }
 

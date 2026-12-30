@@ -8,7 +8,7 @@ import { execFileSync } from "node:child_process";
 import { CliUsageError, printData, rejectArgs, takeFlag } from "./runtime-api";
 import type { UsageLedgerStatus } from "../usage/ledger-status";
 
-export const STORAGE_LEDGER_USAGE = `Usage:
+const STORAGE_LEDGER_USAGE = `Usage:
   ocx storage ledger [status] [--json]
   ocx storage ledger print
   ocx storage ledger restore [--yes] [--ignore-running] [--json]

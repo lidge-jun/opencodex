@@ -14,10 +14,7 @@ export function observeChatResponseFacts(
   observeChatResponseProvider(observer, payload);
 }
 
-/**
- * The provider alone, for a completion a gateway wrapped in an envelope such as `{ data: ... }`.
- * The envelope is observed first, so the unwrapped completion's own value wins when both name one.
- */
+/** The provider alone, for a completion a gateway wrapped in an envelope such as `{ data: ... }`. */
 export function observeChatResponseProvider(
   observer: AdapterTierMetadata | undefined,
   payload: Record<string, unknown>,

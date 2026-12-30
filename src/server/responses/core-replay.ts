@@ -198,7 +198,6 @@ export function bindRouteReasoningReplayScope(args: {
     parsed._stripNativeCompactionEncryptedContent = true;
     parsed._dropForeignReasoningItemIds = true;
   }
-  // Stripping is authoritative: nothing retained remains to be refused.
   if (parsed._stripReasoningEncryptedContent === true) delete parsed._nativeReasoningRetainedAcrossRoute;
   bindProviderContinuationForRoute(parsed, continuationOwner);
 }
@@ -222,7 +221,6 @@ const COMPACT_CONTROL_INPUT_TYPES = new Set([
 const nonBlankString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
 
-/** Whether a message item carries content the destination can actually read. */
 function messageHasUsableContent(content: unknown): boolean {
   if (nonBlankString(content)) return true;
   if (!Array.isArray(content)) return false;
@@ -252,14 +250,7 @@ function messageHasUsableContent(content: unknown): boolean {
   });
 }
 
-/**
- * Whether any input item remains readable after destination projection and compact replay memo
- * handling. Both compact paths supply the resolved destination's policy rather than the raw input
- * shape: reasoning fields that destination strips or blanks never count, and a compaction checkpoint
- * counts only when it projects to readable summary text (`ocx1:`/retained decoding) or stays a
- * native blob this destination decodes. An opaque checkpoint that projection turns into
- * `OPAQUE_COMPACTION_NOTE` is not readable history. Control items never count as history.
- */
+/** Control items never count as history. */
 export function compactReplayBodyHasReadableContinuation(
   body: unknown,
   options: {
@@ -314,11 +305,6 @@ export function compactReplayBodyHasReadableContinuation(
   });
 }
 
-/**
- * Whether this compact attempt actually applies a rejection memo to its history. Selective
- * memos rewrite matching reasoning items during route binding; blanket memos set strip flags
- * that remove every reasoning ciphertext and foreign item id during serialization.
- */
 export function compactReplayRejectionMemoApplied(args: {
   beforeInput: unknown[] | undefined;
   afterBody: unknown;
@@ -338,11 +324,6 @@ export function compactReplayRejectionMemoApplied(args: {
   }) === true;
 }
 
-/**
- * One native compact send rebuilds from the initial sanitized body, binds the final serving
- * route, and applies the existing rejection memo reader before serialization. The parsed copy
- * keeps per-attempt flags and body copies from leaking across key/account rotation.
- */
 export function applyNativeCompactReasoningReplay(args: {
   replayParsed: OcxParsedRequest | undefined;
   compactBody: { input?: unknown };

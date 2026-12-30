@@ -132,7 +132,6 @@ describe("Command Code markup after prose in one text block", () => {
     expect(filter.textDelta("held", earlier)).toEqual([]);
     expect(filter.textEnd("held")).toEqual([]);
     expect(filter.textDelta("t", PROSE)).toEqual([]);
-    // Earlier text uses bound - 48 bytes; prose leaves only 48 - PROSE.length bytes.
     expect(MARKUP.length).toBeGreaterThan(48 - PROSE.length);
     const released = filter.textDelta("t", MARKUP);
     expect(released).toEqual([
@@ -234,7 +233,6 @@ describe("Command Code markup after prose in one text block", () => {
   test("a marker that follows already streamed prose is held, not executed", () => {
     const { budget, filter } = execFilter();
     expect(filter.textDelta("t", "Running it now.")).toEqual([{ type: "text_delta", text: "Running it now." }]);
-    // The echo is held for the dedup check, not streamed; with no matching call it is released.
     expect(filter.textDelta("t", MARKUP)).toEqual([]);
     const finished = filter.finish();
     expect(finished.salvaged).toBe(false);
@@ -255,7 +253,6 @@ describe("Command Code markup after prose in one text block", () => {
     const thinking: AdapterEvent = { type: "thinking_delta", thinking: "about to call exec" };
     expect(filter.textStart("t")).toEqual([]);
     expect(filter.textDelta("t", MARKUP)).toEqual([]);
-    // Reasoning used to break the held block open and put the echoed call on screen as text.
     expect(filter.enqueueEvent(thinking, "about to call exec")).toEqual([]);
     expect(filter.textEnd("t")).toEqual([]);
     const finished = filter.finish();

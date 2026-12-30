@@ -2,12 +2,6 @@ import type { CatalogModel } from "../../codex/catalog";
 import { createModelCapabilityInference, type InferredModelCapabilities } from "../../providers/model-capability-inference";
 import type { OcxConfig } from "../../types";
 
-/**
- * Who stands behind a capability value on a `/api/models` row. Precedence follows the runtime:
- * `manual` (operator declaration) > `probed` (a declaration written by the capability probe) >
- * `reported` (discovery, registry or provider metadata) > `inferred` (a same-name estimate the
- * catalog applies under `inferContextWindow`) > `unknown`.
- */
 export type CapabilitySource = "manual" | "probed" | "reported" | "inferred" | "unknown";
 
 export interface ModelCapabilitySources {
@@ -29,7 +23,6 @@ interface RowFacts {
   reasoningEfforts?: string[];
 }
 
-/** One lookup per `/api/models` listing; bundled tiers are shared across calls. */
 export function modelCapabilitySourceResolver(config: OcxConfig) {
   const infer = createModelCapabilityInference(config);
   return (row: Pick<CatalogModel, "provider" | "id" | "contextWindow" | "contextWindowInference" | "inputModalities">, facts: RowFacts): ModelCapabilitySourceFields => {

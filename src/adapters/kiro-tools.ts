@@ -6,8 +6,8 @@ import { createKiroToolNameRegistry, type KiroToolNameRegistry } from "./kiro-wi
 
 const MAX_KIRO_TOOL_DESCRIPTION_UNVERIFIED = 1024;
 const MAX_KIRO_TOOL_DESCRIPTION_GPT_56_SOL = 9_216;
-// Issue #719's successful Kiro probe used 49 outbound tools at about 108 KiB. Leave one of those
-// slots for Kiro's private completion tool and headroom for the enclosing request/message fields.
+// Issue #719's successful Kiro probe used 49 outbound tools at about 108 KiB. Leave one of those slots
+// for Kiro's private completion tool and headroom for the enclosing request/message fields.
 export const MAX_KIRO_TOOL_COUNT = 48;
 export const MAX_KIRO_TOOL_CATALOG_BYTES = 96_000;
 // Opt-out for operators whose Kiro account accepts the full client catalog; read per request.
@@ -16,13 +16,8 @@ export const KIRO_TOOL_BUDGET_ENV = "OCX_KIRO_TOOL_BUDGET";
 export const KIRO_TOOL_DESCRIPTION_LIMIT_ENV = "OCX_KIRO_TOOL_DESCRIPTION_LIMIT";
 const textEncoder = new TextEncoder();
 
-// JSON Schema validation/annotation keywords that Kiro's runtimeservice tool-spec validator
-// rejects ("ValidationException: Invalid tool use format."). Codex's built-in tools omit these,
-// but the `memories__*` tools (add_ad_hoc_note/read/search/list) emit pattern/length/range
-// constraints via schemars, which trip the validator. Strip them everywhere in the schema tree;
-// the constraints are advisory for the model, so dropping them does not change tool behavior.
-// PR #8451 reports keyword probes on claude-opus-4.5 and a constrained-tool probe on two
-// 5.5 models. Other Claude ids have no reported schema-keyword measurements.
+// JSON Schema validation/annotation keywords that Kiro's runtimeservice tool-spec validator rejects
+// ("ValidationException: Invalid tool use format.").
 const KIRO_REJECTED_SCHEMA_KEYS = new Set([
   "additionalProperties",
   "pattern",
@@ -55,9 +50,8 @@ const KIRO_REJECTED_SCHEMA_KEYS = new Set([
   "contains",
   "unevaluatedProperties",
   "unevaluatedItems",
-  // Codex's Responses-only `encrypted: true` marker (openai/codex 5f4d06ef) stamped on v2
-  // collaboration tool schemas. Kiro/Bedrock validators reject a narrower, undocumented schema
-  // subset (issue #85 class); the marker is a ChatGPT-backend annotation with no meaning here.
+  // Codex's Responses-only `encrypted: true` marker (openai/codex 5f4d06ef) stamped on v2 collaboration
+  // tool schemas.
   "encrypted",
 ]);
 
@@ -73,25 +67,14 @@ const SCHEMA_LITERAL_KEYS = new Set(["const", "enum", "default", "examples"]);
 
 const NO_SCHEMA_KEYS: ReadonlySet<string> = new Set();
 
-/**
- * The rejected-key set minus `accepted`: the keywords one model id was measured to take.
- *
- * `KIRO_REJECTED_SCHEMA_KEYS` is the default; a probe can only widen what one id accepts, so an
- * exception is written as the keys that probe covered, never as "everything".
- */
+/** The rejected-key set minus `accepted`: the keywords one model id was measured to take. */
 function rejectAllExcept(accepted: readonly string[]): ReadonlySet<string> {
   const keep = new Set(accepted);
   return new Set([...KIRO_REJECTED_SCHEMA_KEYS].filter(key => !keep.has(key)));
 }
 
-// PR #8451 reports the rejected keys above accepted on opus-4.5: its list enumerates 27 items
-// because if/then/else stands for three keys, which is all 29 keys of the set. The report states
-// that total as 28, one fewer than the 29 keys its own list names; the accepted keys, not the
-// stated count, are what the exception below encodes. Its two 5.5 probes explicitly name only
-// pattern and maximum.
-// opus-5.5 also keeps the keys the Claude Desktop and Claude Code catalogs carry: five days of
-// production traffic sent all of them unstripped, 10,565 HTTP 200 and no ValidationException.
-// Other keywords and model ids retain the default strip until supported by evidence.
+// PR #8451 reports the rejected keys above accepted on opus-4.5: its list enumerates 27 items because
+// if/then/else stands for three keys, which is all 29 keys of the set.
 const KIRO_OPUS_55_ACCEPTED_SCHEMA_KEYS = [
   "$schema", "additionalProperties", "pattern", "format", "minLength", "maxLength",
   "minimum", "maximum", "exclusiveMinimum", "minItems", "maxItems", "propertyNames",
@@ -102,13 +85,7 @@ const KIRO_SCHEMA_KEY_EXCEPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new
   ["claude-sonnet-5.5", rejectAllExcept(["pattern", "maximum"])],
 ]);
 
-/**
- * Schema keywords Kiro rejects for `modelId`.
- *
- * Keys are dropped unless a probe measured that exact id taking them, and only the keys that probe
- * covered survive. An id nobody probed behaves like every other Kiro model, which is the shape that
- * shipped before this exception existed.
- */
+/** Schema keywords Kiro rejects for `modelId`. */
 export function kiroRejectedSchemaKeys(modelId: string): ReadonlySet<string> {
   return KIRO_SCHEMA_KEY_EXCEPTIONS.get(normalizeKiroModelId(modelId)) ?? KIRO_REJECTED_SCHEMA_KEYS;
 }
@@ -138,11 +115,8 @@ function ensureRootObjectType(schema: unknown, rejected: ReadonlySet<string> = K
   const obj = schema && typeof schema === "object" && !Array.isArray(schema)
     ? schema as Record<string, unknown>
     : {};
-  // Bedrock rejects oneOf/allOf/anyOf at the root ("input_schema does not support oneOf, allOf, or
-  // anyOf at the top level") and requires the root type to be "object". Flatten every root
-  // composition into the object schema while preserving the root's own properties/required and any
-  // other sibling keys. allOf merges required (AND); anyOf/oneOf drop required so a single valid
-  // branch still passes. Nested (non-root) composition is left intact — only the root is illegal.
+  // Bedrock rejects oneOf/allOf/anyOf at the root ("input_schema does not support oneOf, allOf, or anyOf
+  // at the top level") and requires the root type to be "object".
   const COMPOSITION_KEYS = ["oneOf", "anyOf", "allOf"] as const;
   const hasComposition = COMPOSITION_KEYS.some(k => Array.isArray(obj[k]));
   const t = obj.type;
@@ -230,10 +204,7 @@ function omittedToolCatalogNotice(kept: number, omitted: readonly OcxTool[], reg
 function boundedCatalogPriority(tool: OcxTool): number {
   if (tool.loadedFromToolSearch) return 0;
   // Codex code mode reaches shell, file edits, apply_patch and every MCP helper ONLY as nested
-  // `tools.<name>(...)` calls inside this one tool. Dropping it does not shrink the catalog, it
-  // makes the rest of the catalog uncallable -- so it outranks the search gateway and filler.
-  // It stays BEHIND `loadedFromToolSearch` because those are tools the model asked for by name
-  // this turn (#2475). Cursor pins its execution path the same way (request-builder.ts, #399).
+  // `tools.<name>(...)` calls inside this one tool.
   if (isCodexCodeModeExecTool(tool)) return 1;
   if (tool.toolSearch) return 2;
   return 3;
@@ -251,10 +222,8 @@ export function convertKiroToolContext(
   const effectiveTools = parsed.options.toolChoice === "none" ? [] : tools;
   const convertedEntries = effectiveTools.map((tool, index) => {
     const description = tool.description || `Tool: ${tool.name}`;
-    // Send the full namespaced wire name (e.g. mcp__chrome-devtools__navigate_page) so Kiro echoes
-    // it back; the bridge's toolNsMap is keyed by this name and restores the MCP namespace Codex
-    // routes by. Kiro's runtimeservice rejects names with spaces or >64 chars, so normalize to a
-    // safe form and remember the mapping; the response parser restores the original wire name.
+    // Send the full namespaced wire name (e.g. mcp__chrome-devtools__navigate_page) so Kiro echoes it
+    // back; the bridge's toolNsMap is keyed by this name and restores the MCP namespace Codex routes by.
     const wireName = namespacedToolName(tool.namespace, tool.name);
     const toolName = registry.alias(wireName);
     const converted = {
@@ -273,16 +242,6 @@ export function convertKiroToolContext(
     ? convertedEntries.toSorted((a, b) => boundedCatalogPriority(a.tool) - boundedCatalogPriority(b.tool) || a.index - b.index)
     : convertedEntries;
   // Reserve a seat for the code-mode execution path before filling the rest.
-  //
-  // Priority alone cannot save it. `loadedFromToolSearch` tools outrank it and arrive unbounded
-  // (the Responses parser pushes every `tool_search_output` spec), so a session that accumulated
-  // MAX_KIRO_TOOL_COUNT loaded tools would exhaust the budget before reaching tier 1 and drop the
-  // one tool through which all of them are actually callable.
-  //
-  // Reservation rather than eviction: this lowers the room the fill loop sees, so it admits one
-  // fewer tool. It never removes a tool that already fit, which is what keeps #2475's loaded-result
-  // guarantee intact -- Cursor's `evictNonExecutionPath` exempts only the execution path and could
-  // evict a loaded tool instead.
   const reserved = candidates.find(entry => isCodexCodeModeExecTool(entry.tool));
   const admitted = new Set<number>();
   const filled: unknown[] = [];

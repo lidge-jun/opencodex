@@ -265,10 +265,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   /** Kiro has no browser OAuth: Add Provider → Accounts opens the same sign-in chooser as the workspace. */
   const [kiroLogin, setKiroLogin] = useState<{ addAccount: boolean } | null>(null);
   const kiroLoginTriggerRef = useRef<HTMLButtonElement | null>(null);
-  // A destructive confirmation and the Kiro sign-in chooser belong to the target that opened
-  // them. Close them when the logical target changes so the next confirm cannot delete a
-  // same-named provider on the new server and the chooser cannot reopen against it. This runs
-  // here because a target without cached config renders the loading state, which unmounts the modals.
   const [removeConfirmIdentity, setRemoveConfirmIdentity] = useState(draftTargetKey);
   if (removeConfirmIdentity !== draftTargetKey) {
     setRemoveConfirmIdentity(draftTargetKey);
@@ -346,10 +342,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     revealProviderAccounts,
   );
 
-  // Warm the Add Provider catalog cache while the page is open so opening the
-  // modal does not wait on a cold /api/provider-presets round-trip (~same key as
-  // AddProviderModal). Prefetch usage too so the catalog does not paint alpha then
-  // re-rank when the slow usage probe (~5s cold) finally returns.
   const presetResource = useKeyedClientResource(
     `add-provider-presets:${draftTargetKey}`,
     [apiBase, draftTargetKey],
@@ -369,19 +361,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     },
     { deadlineMs: 60_000 }, // shared usage-summary key: all four subscribers raise the deadline together
   );
-  /*
-   * Quota revalidation is driven by an explicit revision, not by anything derived from
-   * `accountSets`.
-   *
-   * The derived key was a sorted `provider:activeAccountId` string, which looked stable but
-   * is not: on a cold load each provider's account response arrives separately and fills in
-   * its own `activeAccountId`, so the joined string changed once per provider and the shell's
-   * quota effect re-ran with it. Measured on this checkout: six `/api/provider-quotas` reads
-   * inside 15ms where one answers the question.
-   *
-   * A counter only moves when something actually invalidates the quotas, so account arrival
-   * is silent while every real mutation path still forces a re-read.
-   */
   const { quotaRefresh, invalidateProviderQuotas, settleQuotaRefresh, beginQuotaRefresh } = useQuotaRefreshCoordinator(apiBase);
   const { fetchConfig: refreshConfigResult, fetchOauth, fetchProviderQuotas, invalidateOauthStatusReads, captureOauthStatusRead } = useProvidersFetch({
     apiBase, targetKey: draftTargetKey, t, setConfig, setOauthProviders, setOauthStatus, notify,
@@ -396,9 +375,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     openModelsNotice(provider, false);
   }, [revealProviderAccounts, openModelsNotice]);
 
-  // WP3: one Codex account controller for the whole Providers page, shared by the
-  // Overview tab and the Accounts tab so a mutation on either is instantly visible on
-  // both. Mounting CodexAccountPool twice used to fork this state.
   const codexPool = useCodexAccountPool(apiBase, true, draftTargetKey);
   // Single source for Codex reauth health: the controller derives it from the same
   // accounts/active pair this page used to poll on its own 30s timer.
@@ -470,14 +446,6 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     jsonIsDirty, jsonConflict, jsonConflicts, useSavedJsonValues, keepJsonDraft, setJsonLeaveOpen,
   } = jsonEditor;
 
-  /**
-   * Force a fresh quota read for one provider and resolve with what actually happened.
-   *
-   * Declared here because it needs `fetchAccountSets` from the account-pool hook above.
-   * Per-account bars come from a different read (`&quota=1` inside `fetchAccountSets`),
-   * so both must fire or the rows beside each account keep their old numbers. That read's
-   * forced enrichment must settle as well as the matching provider-report epoch.
-   */
   const refreshProviderQuota = useCallback((provider: string): Promise<boolean> => {
     const configured = config?.providers[provider];
     const mode = configured?.authMode;
@@ -491,29 +459,13 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     return beginQuotaRefresh(readAccounts);
   }, [config, codexPool, fetchAccountSets, fetchKeyPools, beginQuotaRefresh]);
 
-  /**
-   * Force a fresh read of EVERY provider's quota, for the overview where no provider
-   * is selected.
-   *
-   * Deliberately without `fetchAccountSets`: that is the per-account enrichment read
-   * the account panels use, it costs two upstream requests per OAuth provider, and the
-   * overview renders provider-level bars from `quotaReports` rather than account sets.
-   * `/api/provider-quotas?refresh=1` already fans out across every configured provider
-   * server-side, so this is one request that answers exactly what the overview shows.
-   */
   const refreshAllProviderQuotas = useCallback((): Promise<boolean> => {
     return beginQuotaRefresh();
   }, [beginQuotaRefresh]);
 
   useEffect(() => {
-    // Deferred by a microtask, not a timer. A timer had to be cancelled in cleanup, so navigating
-    // away within the same tick dropped both requests with nothing to retry them and the page came
-    // back empty on the next visit. A microtask cannot be cancelled, so the requests always go out.
-    // Guarded per identity because StrictMode double-invokes this effect on mount and an
-    // uncancellable microtask would otherwise bootstrap the page twice.
-    // Quotas: the workspace shell owns this page's /api/provider-quotas read, including the
-    // forced ?refresh=1 fan-out — do not double-fetch on mount. The header QuotaSummaryBar
-    // keeps its own separate, passive 60s read of the same endpoint.
+    // Guarded per identity because StrictMode double-invokes this effect on mount and an uncancellable microtask
+    // would otherwise bootstrap the page twice.
     if (bootstrapKeyRef.current === draftTargetKey) return;
     bootstrapKeyRef.current = draftTargetKey;
     void Promise.resolve().then(() => {
@@ -548,13 +500,8 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
     refreshCodexAccount: () => codexPool.load(true),
   });
 
-  /**
-   * The single warning-aware entry point for every OAuth login.
-   *
-   * Reauthentication used to call `loginOAuth` directly, so a user who had already logged
-   * in could refresh a high-risk credential without ever seeing the ToS modal — the map
-   * gated the first login and nothing after it.
-   */
+  // Reauthentication used to call `loginOAuth` directly, so a user who had already logged in could refresh a
+  // high-risk credential without ever seeing the ToS modal — the map gated the first login and nothing after it.
   const requestLoginOAuth = (name: string, addAccount = false, accountId?: string) => {
     // A shared-login row (Kimi (Responses)) signs in through its owner and republishes only itself.
     const provider = oauthCredentialSlot(name);

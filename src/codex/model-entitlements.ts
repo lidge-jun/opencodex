@@ -38,17 +38,7 @@ import {
 
 const CODEX_MODELS_ENDPOINT = "https://chatgpt.com/backend-api/codex/models";
 
-/**
- * Upstream filters this roster by the client version it is told, and `client_version` is a
- * required parameter — a measured `0.60.0` returns zero models where `0.142.2` returns five
- * (devlog/_fin/260817_native_gpt56_1m_context/001_measurement_evidence.md). Asking as
- * `0.0.0` therefore describes what a prehistoric client may use, and treating that as the
- * account's entitlement hides models the account genuinely owns (#2886).
- *
- * A version must be supplied by the caller. There is deliberately no default: inventing one
- * either manufactures a confirmed negative (the defect) or advertises models the installed
- * runtime cannot drive (#2548, from the opposite side).
- */
+/** A version must be supplied by the caller. */
 function codexModelsUrl(clientVersion: string): string {
   return `${CODEX_MODELS_ENDPOINT}?client_version=${encodeURIComponent(clientVersion)}`;
 }
@@ -126,14 +116,6 @@ interface AccountVersionMissBudget {
   versions: Map<string, number>;
 }
 
-/**
- * One row per ACCOUNT, not per credential identity.
- *
- * A Pool access-token refresh increments the generation, so an identity-keyed map would gain a
- * permanent row per generation for the lifetime of the process: a protection against renewable
- * work would have introduced an unbounded cache. A generation change replaces the row instead,
- * which is also the right budget semantics — new credential, new allowance.
- */
 const accountModelsMisses = new Map<string, AccountVersionMissBudget>();
 const DIRECT_CALLER_ACCOUNT_PREFIX = "__direct_codex__:";
 
@@ -232,11 +214,6 @@ export interface CodexModelEntitlementResolveOptions {
   readonly clientVersion?: string | null;
   /** Use the locally trusted version for Ultra Fast roster evidence. */
   readonly ultraFast?: true;
-  /**
-   * Test-only seam for the persisted-runtime half of the version precedence chain, so a case
-   * can reach the no-trustworthy-version branch without depending on the host's own runtime
-   * state file.
-   */
   readonly loadPersistedRuntime?: () => { selectedVersion?: string | null } | null;
   readonly nativeMainRefreshDependencies?: NativeMainRefreshDependencies;
   readonly now?: number;
@@ -247,7 +224,6 @@ export interface CodexModelEntitlementResolveOptions {
   readonly credentialSnapshot?: typeof accountCredentialSnapshot;
   /** Accounts whose credentials must not be read while another lifecycle owns them. */
   readonly excludeAccountIds?: ReadonlySet<string>;
-  /** Ensure-only fence; ordinary request resolvers retain their established flight identity. */
   readonly credentialMutationEpoch?: number;
   /**
    * Internal plumbing from `withNativeMainCredentialAdmission`: releases the
@@ -305,12 +281,6 @@ interface EntitlementEnsureFlight {
 const negativeCredentialMemo = new Map<string, NegativeCredentialMemo>();
 const entitlementEnsureFlights = new Map<string, EntitlementEnsureFlight>();
 
-/**
- * Cache key. The roster is version-specific, so the version has to be part of the identity —
- * with an account-only key, two versions in flight for one account race to overwrite each
- * other, and the unversioned projection readers in `catalog/metadata.ts` then publish
- * whichever landed last.
- */
 function cacheKeyFor(accountId: string, clientVersion: string): string {
   return `${accountId}\u0000${clientVersion}`;
 }
@@ -389,22 +359,7 @@ function boundedCacheSet(accountId: string, value: CachedAccountModels): void {
   evictClass(accountId.startsWith(DIRECT_CALLER_ACCOUNT_PREFIX));
 }
 
-/**
- * An identity resolver scoped to one caller's pass, reading each backing store at most once.
- *
- * The identity check itself is unchanged -- same prefix rule, same tombstone and missing-credential
- * rejection, same `pool:<generation>:<chatgptAccountId>` shape -- but the READ is hoisted. Per-id
- * resolution reloads and reparses the whole `codex-accounts.json` every call, so a loop over cache
- * entries paid one full-store read per entry: the denial reader admits 64 accounts with four client
- * versions each, which is up to 256 synchronous reads to score a single warm flagship request.
- *
- * Both stores are read lazily, so a pass that touches only Direct callers, or only native main,
- * still opens nothing it does not need. Neither backing read is memoized across passes: a resolver
- * lives for one synchronous loop, and that loop has no suspension point, so nothing this process
- * does can change the file underneath it. A snapshot is therefore not staler than per-entry reads
- * would have been -- it is strictly more coherent, because a foreign writer landing mid-loop can no
- * longer give the earlier entries one generation and the later ones another.
- */
+/** An identity resolver scoped to one caller's pass, reading each backing store at most once. */
 function credentialIdentityResolver(): (accountId: string) => string | undefined {
   let records: Readonly<Record<string, CodexAccountCredentialRecord>> | undefined;
   let mainRead = false;
@@ -593,13 +548,6 @@ async function fetchAccountModels(
     if (parsed === null) {
       return unconfirmedAccountModels(credential, clientVersion, now, { kind: "unparseable" });
     }
-    // A roster is a confirmation only when it lists something usable. `models` is a Set, and an
-    // empty Set is truthy, so `models !== null` used to call `{"models":[]}` — and a response
-    // whose every row was hidden or api-disabled — a confirmed answer, and lock it in for the
-    // five-minute success TTL. Absence of evidence is not evidence of absence: an entitled
-    // account asked under too old a client version answers with no gated rows, and treating
-    // that as authoritative is exactly how 2.36.0 denied sol/terra/luna to accounts that own
-    // them (#3022). No usable rows means unconfirmed, on the 15s failure TTL, asked again.
     const { models, accessProgramsByModel, availabilityNuxByModel } = parsed;
     const usable = models.size > 0;
     if (!usable) {
@@ -641,17 +589,7 @@ async function fetchAccountModels(
   }
 }
 
-/**
- * Client version the discovery-only roster request claims.
- *
- * Upstream filters `/models` by client version AND by a rollout gate the row's own
- * `minimal_client_version` does not describe: on 2026-09-30 `gpt-6.1-sol` carried
- * `minimal_client_version: "0.153.0"` yet was served only to `client_version >= 0.159.0`, while the
- * installed Codex was 0.158.0-alpha. Asking under the installed version (what the entitlement path
- * must do, #2886) therefore could not see the model at all. Discovery asks as a client newer than
- * any release so it sees the whole roster; this proxy already serves pinned rows to older
- * clients, so the version only widens what we learn, never what an account may call.
- */
+/** Client version the discovery-only roster request claims. */
 export const CODEX_ROSTER_DISCOVERY_CLIENT_VERSION = "99.0.0";
 
 export type CodexNativeRosterDiscoveryOutcome = "recorded" | "not-modified" | "unavailable";
@@ -662,7 +600,6 @@ export interface CodexNativeRosterDiscoveryOptions extends Pick<
 > {
   /** Discover only stored Pool accounts without reading or claiming the native Codex login. */
   readonly poolOnly?: boolean;
-  /** Checked right before publication; false means the caller's scheduler generation is gone. */
   readonly isCurrent?: () => boolean;
 }
 
@@ -675,15 +612,7 @@ export interface CodexNativeRosterDiscoveryOptions extends Pick<
 const discoveryEtags = new Map<string, { etag: string; fetchedAt: number }>();
 const DISCOVERY_ETAG_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Background discovery of native rows this build does not pin, independent of entitlement.
- *
- * It never writes the entitlement cache: a roster fetched under the discovery version answers a
- * different question than "may this client call this model", and letting it satisfy entitlement
- * reads would reintroduce the cross-version leak #2548/#2886 closed. The first account that
- * answers is enough to learn a row; whether a given account may call it stays with the
- * entitlement path and, for ungated rows, with the upstream status the request receives.
- */
+/** Background discovery of native rows this build does not pin, independent of entitlement. */
 export async function discoverCodexNativeRoster(
   config: Pick<OcxConfig, "codexAccounts">,
   options: CodexNativeRosterDiscoveryOptions = {},
@@ -1330,7 +1259,6 @@ export function daybreakGrantStillCurrent(
     && `pool:${record.generation}:${credential.chatgptAccountId}` === stored.credentialIdentity;
 }
 
-/** Check a caller-owned candidate without treating a failed discovery operation as a denial. */
 export async function hasCredentialDaybreakGrant(headers: Headers, preferred?: string, native = false): Promise<boolean> {
   try {
     await resolveCredentialDaybreakModel(headers, preferred, { native });
@@ -1341,7 +1269,6 @@ export async function hasCredentialDaybreakGrant(headers: Headers, preferred?: s
   }
 }
 
-/** Check the exact token/account pair that will be sent, including a caller-owned Direct credential. */
 export async function resolveCredentialDaybreakModel(
   headers: Headers,
   preferred?: string,
@@ -1362,7 +1289,6 @@ export async function resolveCredentialDaybreakModel(
   return selectCodexDaybreakModel(rosterDaybreakModels(roster, options.native ? preferred : undefined), preferred);
 }
 
-/** Settings-only projection. Do not fetch, refresh tokens or expose a past caller's Direct roster. */
 export function cachedCodexDaybreakModelOptions(config: OcxConfig): string[] {
   const provider = config.providers.openai;
   if (!provider || provider.disabled) return [];
@@ -1399,14 +1325,7 @@ export function cachedUltraFastGrant(accountId: string, modelId: string, now: nu
   return !!credential && roster.credentialFingerprint === credentialFingerprint(credential);
 }
 
-/**
- * Observed Ultra Fast models per configured account, read from the roster cache only.
- *
- * Display and advertisement evidence, never an authorization: dispatch always re-resolves through
- * {@link resolveCodexModelEntitlements}. Reads exactly one key per account (the trusted Ultra Fast
- * version) and omits any account whose entry is unconfirmed, expired, or no longer matches the
- * current credential; native main also needs its profile claim and the exact current bearer.
- */
+/** Observed Ultra Fast models per configured account, read from the roster cache only. */
 export function cachedCodexUltraFastModelsByAccount(config: OcxConfig): ReadonlyMap<string, readonly string[]> {
   const result = new Map<string, readonly string[]>();
   const currentIdentity = credentialIdentityResolver();
@@ -1490,22 +1409,7 @@ export function availableAccountGatedNativeModels(
   )));
 }
 
-/**
- * Native models that stay unconditionally VISIBLE while their per-account availability still
- * varies.
- *
- * This is deliberately not `ACCOUNT_GATED_NATIVE_OPENAI_MODELS` and must never become it. That set
- * fails closed on ABSENCE of evidence: membership hides the row from the catalog and refuses the
- * request before dispatch, which is exactly what the owner decision of 2026-09-04 removed the
- * flagships from. A timed-out fetch or a shard that has not caught up would make the model vanish
- * from the picker, and "opencodex lost my model" is a worse failure than one upstream 400.
- *
- * This set carries the opposite polarity. It admits only a CONFIRMED DENIAL as evidence, and it
- * feeds an ordering preference rather than a refusal, so absent or stale evidence changes nothing.
- * That is the distinction #4768 asked for: a pool holding a Plus account and a Free account should
- * stop handing Sol/Astra to the Free account whose own authenticated roster already says it cannot
- * serve them, without gating the model on evidence that may never arrive.
- */
+/** Native models that stay unconditionally VISIBLE while their per-account availability still varies. */
 export const ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = new Set([
   "gpt-5.6-sol",
   "gpt-5.6-terra",
@@ -1513,29 +1417,8 @@ export const ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS: ReadonlySet<string> = n
   NATIVE_GPT6_ASTRA_MODEL,
 ]);
 
-/**
- * Accounts whose OWN authenticated roster definitively omits `modelId`, read synchronously from
- * evidence discovery has already gathered.
- *
- * Synchronous and cache-only by contract. The gated path may await `resolveCodexModelEntitlements`
- * because a gated model is rare and already pays a bounded discovery call; the flagships are the
- * most commonly requested models in the product, and putting an authenticated upstream fetch per
- * account on that request path would trade one occasional 400 for latency on every turn. The cache
- * this reads is warmed anyway: `modelsForCredential` stores each account's FULL roster, and
- * background catalog sync (`src/codex/catalog/retained-sync.ts`) and convergence already resolve
- * entitlements for every pool account.
- *
- * Returns `undefined` rather than an empty set when nothing is denied, so a caller cannot confuse
- * "no account is denied" with "no evidence exists" — both mean the same thing here, which is that
- * selection must be left exactly as it was.
- *
- * Roster absence counts only for the legacy preferred set; all registered ungated natives also
- * read exact upstream refusals. `observedOnly` limits the result to those exact refusals while
- * still allowing a current roster grant to clear them. `unknown` covers an unconfirmed account or
- * a roster under a client version too old to return the model, and an expired or credential-stale entry; none of those is
- * proof that the account lacks the model, and treating them as proof is how 2.36.0 removed
- * sol/terra/luna from accounts that owned them (#3022).
- */
+// Accounts whose OWN authenticated roster definitively omits `modelId`, read synchronously from
+// evidence discovery has already gathered.
 export function cachedDeniedCodexAccountIdsForModel(
   modelId: string | undefined,
   now = Date.now(),
@@ -1544,8 +1427,6 @@ export function cachedDeniedCodexAccountIdsForModel(
   if (!modelId || !SUPPORTED_NATIVE_OPENAI_SLUGS.has(modelId) || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(modelId)) return undefined;
   const denied = new Set<string>();
   const granted = new Set<string>();
-  // One resolver for the whole pass: the loop below runs once per cached (account, client version)
-  // entry, and resolving an identity per entry meant a full account-store read per entry.
   const identityOf = credentialIdentityResolver();
   for (const [key, entry] of accountModelsCache) {
     const accountId = accountIdOfCacheKey(key);
@@ -1576,43 +1457,17 @@ export function cachedDeniedCodexAccountIdsForModel(
     if (state === "granted") granted.add(accountId);
     else if (!options.observedOnly && state === "denied" && ENTITLEMENT_PREFERRED_NATIVE_OPENAI_MODELS.has(modelId)) denied.add(accountId);
   }
-  // The roster is not the only evidence, and on this path it is usually the weaker one. A cached
-  // roster expires in five minutes and nothing on the flagship request path refetches it, so
-  // absent an ongoing catalog sync the loop above contributes nothing at all. An upstream
-  // refusal does not expire on that schedule and is not a snapshot of a pending answer: it is
-  // the account's own Codex surface naming this model and declining it (#4906).
-  // The caller's read fence is passed IN rather than applied to the result, so an excluded
-  // account is skipped before the credential-generation validation reads account storage
-  // (#4952). An excluded account must stay UNKNOWN rather than denied, so a profile switch or
-  // a request-owned credential produces the same selection it does today.
+  // The roster is not the only evidence, and on this path it is usually the weaker one.
   const observedDenied = observedDeniedCodexAccountIdsForModel(modelId, now, {
     ...(options.excludeAccountIds ? { excludeAccountIds: options.excludeAccountIds } : {}),
   });
   for (const accountId of observedDenied ?? []) denied.add(accountId);
-  // One account holds one entry per client version, and upstream filters the roster by that
-  // version. So the same account can legitimately carry a granted entry under a current client
-  // and a denied one under an older client that predates the model. Positive evidence is
-  // authoritative regardless of which version asked for it -- the same rule
-  // `codexModelEntitlementStateForRoster` applies within a single entry -- so a grant anywhere
-  // clears the denial rather than being outvoted by whichever entry the map happened to yield
-  // last. It outranks an observed refusal for the same reason: a confirmed roster that lists the
-  // model is the newer answer, and a rollout that reaches an account must not be held back by a
-  // refusal it has already superseded.
+  // One account holds one entry per client version, and upstream filters the roster by that version.
   for (const accountId of granted) denied.delete(accountId);
   return denied.size > 0 ? denied : undefined;
 }
 
-/**
- * Record an authenticated upstream refusal as this account's own evidence about `modelId`.
- *
- * Every registered ungated native can learn this exact refusal, including configured and
- * discovered models. Roster-absence ordering stays scoped to the legacy preferred set;
- * newer models need an actual refusal, so a lagging roster cannot shrink their pool.
- *
- * The caller must have matched the exact allow-listed refusal body first. A status alone is not
- * admissible here: 400 covers every malformed request too, and remembering one of those as an
- * entitlement fact would steer routing away from a perfectly capable account.
- */
+/** Record an authenticated upstream refusal as this account's own evidence about `modelId`. */
 // Denial evidence is credential-scoped (#4952). The store stays a leaf module, so the
 // liveness predicate is injected here, where the account store is already a dependency.
 setObservedDenialGenerationCheck(beginCodexAccountGenerationLiveCheck);
@@ -1649,27 +1504,15 @@ export function clearCodexModelDenialEvidence(
   clearObservedCodexModelDenial(accountId, modelId, typeof generation === "number" ? generation : undefined);
 }
 
-/** Synchronous projection for management/catalog readers after a discovery pass. */
 export function cachedAvailableAccountGatedNativeModels(
   now = Date.now(),
   eligibleAccountIds?: ReadonlySet<string>,
   clientVersion?: string | null,
 ): ReadonlySet<string> {
-  // Entries fetched under a different client version answer a different question, so a caller
-  // that knows which version it is projecting for must say so — otherwise a newer client's
-  // roster leaks into an older client's projection (#2548 from the opposite direction).
-  //
-  // Omitting the argument deliberately does NOT filter. This is a synchronous read of
-  // whatever discovery already proved, and its callers (catalog metadata) are not
-  // request-scoped: resolving a version here would silently discard every entry fetched under
-  // a different one, which is a suppression this function has no evidence to justify.
+  // Entries fetched under a different client version answer a different question, so a caller that
+  // knows which version it is projecting for must say so — otherwise a newer client's roster leaks
+  // into an older client's projection (#2548 from the opposite direction).
   const version = isUsableCodexClientVersion(clientVersion) ? clientVersion.trim() : null;
-  // One resolver for the whole projection. This reader used to ignore credential identity, so a
-  // replaced pool record or native-main login kept advertising the previous credential's gated
-  // models until the five-minute TTL. A credential we can read that differs belongs to a different
-  // login, and its grant is not evidence about the current one. An unreadable credential is not
-  // proof either way: this resolver cannot tell a deleted account from a transient miss, so the
-  // entry stays rather than hiding a roster whose store this process cannot see.
   const identityOf = credentialIdentityResolver();
   return new Set([...ACCOUNT_GATED_NATIVE_OPENAI_MODELS].filter(modelId => (
     [...accountModelsCache].some(([cacheKey, entry]) => {
@@ -1707,8 +1550,6 @@ export function invalidateCodexModelEntitlementsForAccount(accountId: string | n
   if (!accountId) return;
   const fence = accountModelsFlightFences.get(accountId);
   if (fence) fence.invalidationGeneration += 1;
-  // Every version's entry for this account, since a credential change invalidates the
-  // account's entitlement evidence regardless of which client version asked for it.
   for (const key of [...accountModelsCache.keys()]) {
     if (accountIdOfCacheKey(key) === accountId) deleteCachedAccountModels(key);
   }
@@ -1772,11 +1613,6 @@ export function seedCodexModelEntitlementsForTests(
 
 export const REPEATED_MODEL_REFUSAL_MESSAGE = "The automatically selected Codex account previously refused this model and no usable alternative was selected. Refresh model access or select an account explicitly.";
 
-/**
- * An automatic selection (no fixed selector, not the operator's pin) that landed on an account
- * with current, observed refusal evidence for this exact model would only resend into that
- * refusal, so the caller answers with a model-availability error instead.
- */
 export function repeatsObservedModelRefusal(
   fixedAccountId: string | undefined,
   pinnedAccountId: string | undefined,

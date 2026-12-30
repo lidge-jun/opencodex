@@ -1,9 +1,4 @@
-/**
- * Same-target retry of an explicit, pre-output 429 refusal with a stated
- * recovery delay. No event-producing attempt is ever automatically replayed.
- * This is a refusal-specific policy, not a claim that every eventless POST
- * is idempotent; ambiguous transport failures still propagate unchanged.
- */
+/** Same-target retry of an explicit, pre-output 429 refusal with a stated recovery delay. */
 import { parseRetryAfterFromMessage } from '../../../lib/retry-delay.js';
 import type { AdapterFetchContext } from '../../base.js';
 import { createAdapterPhysicalSend } from '../../physical-send.js';
@@ -136,10 +131,7 @@ export async function* streamChatEventsWithResetRetry(
       }
       replays += 1;
       replaySourceError = retryableError;
-      // Charge the complete scheduled wait once, before sleeping. This is a
-      // sleep allowance, not a wall-clock deadline on generation or timer
-      // scheduling: waking a few milliseconds late must not reject an already
-      // approved one-hour retry. No later wait can spend this allowance again.
+      // Charge the complete scheduled wait once, before sleeping.
       waitedMs += waitMs;
       const heartbeat = options?.onWaitHeartbeat;
       if (waitMs > 0) heartbeat?.();

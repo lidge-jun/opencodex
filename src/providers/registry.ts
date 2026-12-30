@@ -44,21 +44,7 @@ export function getProviderRegistryEntry(id: string): ProviderRegistryEntry | un
   return PROVIDER_REGISTRY.find(entry => entry.id === id);
 }
 
-/**
- * Merge a registry row's `staticHeaders` beneath a provider's own headers.
- *
- * The field is documented as "merged into every upstream request for this provider", but that
- * was only ever true for a freshly seeded config: `providerConfigSeed` copies the block once
- * (`derive.ts`), `enrichProviderFromCatalog` fills it only when the whole block is absent, and
- * nothing merged it at request time. So an install that predates a header — or that saved any
- * header of its own — never received the new one.
- *
- * The comparison is case-insensitive on purpose. HTTP header names are case-insensitive, but a
- * plain object spread is not: merging a registry `User-Agent` over a user's `user-agent`
- * produces two entries that `Headers` serializes as one comma-joined value
- * ("opencode, custom-agent"), which is a corrupted request rather than an override. The user's
- * spelling and value both win; the registry only fills names the user has not spoken for.
- */
+/** Merge a registry row's `staticHeaders` beneath a provider's own headers. */
 export function mergeRegistryStaticHeaders(
   staticHeaders: Record<string, string> | undefined,
   userHeaders: Record<string, string> | undefined,
@@ -90,12 +76,7 @@ export function providerMatchesRegistryTransport(
   return entry !== undefined && registryOwnsTransport(entry, provider);
 }
 
-/**
- * Resolve a registry-only default for a mixed-wire provider. Defaults only move a provider
- * between the two OpenAI-shaped adapters and never override a provider configured on another
- * wire. The resolver receives the allow-list so this helper cannot accidentally widen the
- * adapter-selection boundary when a new registry entry is added.
- */
+/** Resolve a registry-only default for a mixed-wire provider. */
 export function providerModelWireDefault(
   id: string,
   provider: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,
@@ -143,11 +124,7 @@ export function providerModelResponsesTerminalRepair(
   return { graceMs };
 }
 
-/**
- * Effective Codex account mode for a provider. For canonical `openai`, a valid persisted
- * `codexAccountMode` on the provider config wins and a missing/invalid value defaults to
- * `"pool"`. Other providers keep registry-only metadata (there is no mode for `openai-apikey`).
- */
+/** Effective Codex account mode for a provider. */
 export function providerCodexAccountMode(id: string, provider?: OcxProviderConfig): CodexAccountMode | undefined {
   const registryMode = getProviderRegistryEntry(id)?.codexAccountMode;
   if (id !== "openai") return registryMode;

@@ -1,9 +1,13 @@
 # ============================================================================
-# CI POLICY (maintainer decision — do not change in a contributor PR)
-#  * Pull requests run the fast Ubuntu subset by default (static + gates + `test changed`).
-#  * Heavier checks are opt-in, by label: ci:full, ci:windows, ci:macos.
-#  * Release evidence comes ONLY from a manual lane=all dispatch on dev.
-#  * NEVER add a push trigger, or macOS/Windows jobs that run without a label.
+# CI POLICY (owner-approved 3-stage policy — do not change in a contributor PR)
+#  * Stage 1 (default PR): fast static + gates (affected GUI tests) + `test changed` + area smokes.
+#  * Stage 2 (`ci:train` / `ci:full` / `ci:windows` / `ci:macos`): expanded PR verification
+#    (4 hosted Ubuntu shards, full GUI tests, automatic Windows on `ci:train` when sensitive).
+#  * PR-scoped incremental slice reuse skips unchanged green jobs/shards on same-repo
+#    non-Dependabot PRs (`ci:no-reuse` forces fresh). External forks & Dependabot stay 100% hosted
+#    and never reuse.
+#  * Stage 3 (release evidence): ONLY a manual `lane=all` dispatch on `dev` — 100% fresh, ZERO reuse.
+#  * NEVER add a push trigger, or macOS/Windows jobs that run on Stage 1 PRs without a label.
 #  PRs that change this policy will be closed. See AGENTS.md "CI policy".
 # ============================================================================
 # Steps that several jobs share are written once and reused through YAML anchors (&name, *name). GitHub
@@ -47,17 +51,18 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.lane != 'windows-native-claim'
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # paths-filter and the label script read the pull request through the API. Naming one permission
-    # sets every other one to none.
+    # paths-filter, the label script, and the PR slice-reuse planner read through the API.
+    # Naming permissions sets every other scope to none.
     permissions:
       contents: read
+      actions: read
       pull-requests: read
     outputs:
       # Jobs read only values that a step below has validated, so a malformed filter output fails this job
       # instead of skipping the work it selects.
       ci: ${{ steps.scope.outputs.ci }}
       desktop: ${{ steps.scope.outputs.desktop }}
-      fast: ${{ steps.lane.outputs.fast }} # true: `test changed` replaces the two shards
+      fast: ${{ steps.lane.outputs.fast }} # true: Stage 1 `test changed` + affected GUI tests replace the four shards
       native: ${{ steps.matrices.outputs.native }}
       keyring_matrix: ${{ steps.matrices.outputs.keyring_matrix }}
       npm_global_matrix: ${{ steps.matrices.outputs.npm_global_matrix }}
@@ -72,8 +77,32 @@ jobs:
       # A changed Windows path or an added Windows marker (scripts/ci/windows-sensitive-diff.sh).
       windows: ${{ steps.windows.outputs.windows }}
       want_full: ${{ steps.labels.outputs.full }} # the ci:full label
+      want_train: ${{ steps.labels.outputs.train }} # the ci:train label (Stage 2 batched train)
       want_windows: ${{ steps.labels.outputs.windows }} # the ci:windows label
       want_macos: ${{ steps.labels.outputs.macos }} # the ci:macos label
+      want_no_reuse: ${{ steps.labels.outputs.no_reuse }} # the ci:no-reuse opt-out label
+      # PR-scoped incremental slice reuse plan (always disabled outside same-repo non-Dependabot PRs).
+      # Published through `reuse_final` so a failed manifest upload fails open to 100% fresh execution.
+      reuse_allowed: ${{ steps.reuse_final.outputs.reuse_allowed }}
+      manifest_artifact_name: ${{ steps.reuse_final.outputs.manifest_artifact_name }}
+      manifest_sha256: ${{ steps.reuse_final.outputs.manifest_sha256 }}
+      reuse_plan: ${{ steps.reuse_final.outputs.reuse_plan }}
+      run_static: ${{ steps.reuse_final.outputs.run_static }}
+      run_gates: ${{ steps.reuse_final.outputs.run_gates }}
+      run_test: ${{ steps.reuse_final.outputs.run_test }}
+      run_test_changed: ${{ steps.reuse_final.outputs.run_test_changed }}
+      run_docker_smoke: ${{ steps.reuse_final.outputs.run_docker_smoke }}
+      run_keyring_smoke: ${{ steps.reuse_final.outputs.run_keyring_smoke }}
+      run_npm_global_smoke: ${{ steps.reuse_final.outputs.run_npm_global_smoke }}
+      run_docs_site_build: ${{ steps.reuse_final.outputs.run_docs_site_build }}
+      run_desktop_shell: ${{ steps.reuse_final.outputs.run_desktop_shell }}
+      run_setup_action: ${{ steps.reuse_final.outputs.run_setup_action }}
+      run_remote_helper: ${{ steps.reuse_final.outputs.run_remote_helper }}
+      run_platform_windows: ${{ steps.reuse_final.outputs.run_platform_windows }}
+      run_platform_macos: ${{ steps.reuse_final.outputs.run_platform_macos }}
+      test_shards: ${{ steps.reuse_final.outputs.test_shards }}
+      windows_shards: ${{ steps.reuse_final.outputs.windows_shards }}
+      macos_shards: ${{ steps.reuse_final.outputs.macos_shards }}
       # The Windows runner of this run, as JSON for runs-on, and its name for the log.
       windows_runner: ${{ steps.pick.outputs.runner }}
       windows_label: ${{ steps.pick.outputs.label }}
@@ -145,6 +174,10 @@ jobs:
               - '.github/workflows/**'
               - '.gitattributes'
               - '.npmignore'
+              - '.oxlintrc.json'
+              - 'bunfig.toml'
+              - '**/*baseline*.json'
+              - '**/*ratchet*.json'
               - 'package.json'
               - 'bun.lock'
               - 'tsconfig.json'
@@ -276,8 +309,8 @@ jobs:
         id: scope
         shell: bash
         env:
-          # The ci:full label counts on a pull request the filter leaves out, such as a docs-only one.
-          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.labels.outputs.full == 'true' && 'true' || steps.filter.outputs.ci }}
+          # The ci:full and ci:train labels count on a pull request the filter leaves out, such as a docs-only one.
+          CI_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || (steps.labels.outputs.full == 'true' || steps.labels.outputs.train == 'true') && 'true' || steps.filter.outputs.ci }}
           DESKTOP_SCOPE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.desktop }}
         run: |
           set -euo pipefail
@@ -381,6 +414,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           CI_SCOPE: ${{ steps.scope.outputs.ci }}
           FULL_LABEL: ${{ steps.labels.outputs.full }}
+          TRAIN_LABEL: ${{ steps.labels.outputs.train }}
         run: bash scripts/ci/select-test-lane.sh
       - name: Decide whether the Windows shards run
         id: windows
@@ -389,6 +423,131 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PATH_SELECTED: ${{ steps.filter.outputs.windows }}
         run: bash scripts/ci/windows-sensitive-diff.sh
+      # Only install Bun in `changes` when Windows shards are requested on a reuse-eligible PR so
+      # slice-reuse.mjs can compute exact per-shard Windows test ownership via windows-test-set.ts.
+      - name: Setup project Bun for Windows slice hashing
+        if: >-
+          github.event_name == 'pull_request' &&
+          steps.labels.outputs.no_reuse != 'true' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          !startsWith(github.actor, 'dependabot') &&
+          !startsWith(github.event.pull_request.user.login, 'dependabot') &&
+          !startsWith(github.actor, 'renovate') &&
+          !startsWith(github.event.pull_request.user.login, 'renovate') &&
+          (steps.labels.outputs.windows == 'true' || (steps.labels.outputs.train == 'true' && steps.windows.outputs.windows == 'true'))
+        uses: ./.github/actions/setup-project-bun
+      - name: Plan incremental slice reuse
+        id: reuse
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          NO_REUSE_LABEL: ${{ steps.labels.outputs.no_reuse }}
+          CI_SCOPE: ${{ steps.scope.outputs.ci }}
+          FAST_LANE: ${{ steps.lane.outputs.fast }}
+          GUI_CHANGED: ${{ steps.filter.outputs.gui }}
+          PACKAGING_SCOPE: ${{ steps.filter.outputs.packaging }}
+          DOCS_SCOPE: ${{ steps.filter.outputs.docs }}
+          DESKTOP_SCOPE: ${{ steps.scope.outputs.desktop }}
+          NATIVE_SCOPE: ${{ steps.matrices.outputs.native }}
+          DOCKER_SCOPE: ${{ steps.narrow.outputs.docker }}
+          KEYRING_SCOPE: ${{ steps.narrow.outputs.keyring }}
+          SETUP_ACTION_SCOPE: ${{ steps.narrow.outputs.setup_action }}
+          REMOTE_HELPER_SCOPE: ${{ steps.narrow.outputs.remote_helper }}
+          WINDOWS_SENSITIVE: ${{ steps.windows.outputs.windows }}
+          WANT_FULL: ${{ steps.labels.outputs.full }}
+          WANT_TRAIN: ${{ steps.labels.outputs.train }}
+          WANT_WINDOWS: ${{ steps.labels.outputs.windows }}
+          WANT_MACOS: ${{ steps.labels.outputs.macos }}
+          LINUX_SHARDS: '4'
+          WINDOWS_SHARDS: '8'
+          MACOS_SHARDS: '4'
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/slice-reuse.mjs plan --workflow ci.yml --manifest-out .tmp/ci-slice-manifest.json
+      - name: Upload slice reuse manifest
+        id: upload_manifest
+        if: steps.reuse.outputs.manifest_ready == 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          path: .tmp/ci-slice-manifest.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Finalize slice reuse outputs (fail open if manifest upload failed)
+        id: reuse_final
+        shell: bash
+        env:
+          MANIFEST_READY: ${{ steps.reuse.outputs.manifest_ready }}
+          UPLOAD_OUTCOME: ${{ steps.upload_manifest.outcome }}
+          REUSE_ALLOWED: ${{ steps.reuse.outputs.reuse_allowed }}
+          MANIFEST_ARTIFACT_NAME: ${{ steps.reuse.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ steps.reuse.outputs.manifest_sha256 }}
+          REUSE_PLAN: ${{ steps.reuse.outputs.reuse_plan }}
+          RUN_STATIC: ${{ steps.reuse.outputs.run_static }}
+          RUN_GATES: ${{ steps.reuse.outputs.run_gates }}
+          RUN_TEST: ${{ steps.reuse.outputs.run_test }}
+          RUN_TEST_CHANGED: ${{ steps.reuse.outputs.run_test_changed }}
+          RUN_DOCKER_SMOKE: ${{ steps.reuse.outputs.run_docker_smoke }}
+          RUN_KEYRING_SMOKE: ${{ steps.reuse.outputs.run_keyring_smoke }}
+          RUN_NPM_GLOBAL_SMOKE: ${{ steps.reuse.outputs.run_npm_global_smoke }}
+          RUN_DOCS_SITE_BUILD: ${{ steps.reuse.outputs.run_docs_site_build }}
+          RUN_DESKTOP_SHELL: ${{ steps.reuse.outputs.run_desktop_shell }}
+          RUN_SETUP_ACTION: ${{ steps.reuse.outputs.run_setup_action }}
+          RUN_REMOTE_HELPER: ${{ steps.reuse.outputs.run_remote_helper }}
+          RUN_PLATFORM_WINDOWS: ${{ steps.reuse.outputs.run_platform_windows }}
+          RUN_PLATFORM_MACOS: ${{ steps.reuse.outputs.run_platform_macos }}
+          TEST_SHARDS: ${{ steps.reuse.outputs.test_shards }}
+          WINDOWS_SHARDS: ${{ steps.reuse.outputs.windows_shards }}
+          MACOS_SHARDS: ${{ steps.reuse.outputs.macos_shards }}
+        run: |
+          set -euo pipefail
+          if [ "$MANIFEST_READY" = "true" ] && [ "$UPLOAD_OUTCOME" != "success" ]; then
+            echo "::warning::slice reuse manifest upload failed (${UPLOAD_OUTCOME}); failing open to 100% fresh execution."
+            {
+              echo "reuse_allowed=false"
+              echo "manifest_artifact_name="
+              echo "manifest_sha256="
+              echo "reuse_plan={}"
+              for k in run_static run_gates run_test run_test_changed run_docker_smoke run_keyring_smoke run_npm_global_smoke run_docs_site_build run_desktop_shell run_setup_action run_remote_helper run_platform_windows run_platform_macos; do
+                echo "${k}=true"
+              done
+              echo "test_shards=[1,2,3,4]"
+              echo "windows_shards=[1,2,3,4,5,6,7,8]"
+              echo "macos_shards=[1,2,3,4]"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          {
+            echo "reuse_allowed=${REUSE_ALLOWED}"
+            echo "manifest_artifact_name=${MANIFEST_ARTIFACT_NAME}"
+            echo "manifest_sha256=${MANIFEST_SHA256}"
+            echo "reuse_plan=${REUSE_PLAN}"
+            echo "run_static=${RUN_STATIC}"
+            echo "run_gates=${RUN_GATES}"
+            echo "run_test=${RUN_TEST}"
+            echo "run_test_changed=${RUN_TEST_CHANGED}"
+            echo "run_docker_smoke=${RUN_DOCKER_SMOKE}"
+            echo "run_keyring_smoke=${RUN_KEYRING_SMOKE}"
+            echo "run_npm_global_smoke=${RUN_NPM_GLOBAL_SMOKE}"
+            echo "run_docs_site_build=${RUN_DOCS_SITE_BUILD}"
+            echo "run_desktop_shell=${RUN_DESKTOP_SHELL}"
+            echo "run_setup_action=${RUN_SETUP_ACTION}"
+            echo "run_remote_helper=${RUN_REMOTE_HELPER}"
+            echo "run_platform_windows=${RUN_PLATFORM_WINDOWS}"
+            echo "run_platform_macos=${RUN_PLATFORM_MACOS}"
+            echo "test_shards=${TEST_SHARDS}"
+            echo "windows_shards=${WINDOWS_SHARDS}"
+            echo "macos_shards=${MACOS_SHARDS}"
+          } >> "$GITHUB_OUTPUT"
       # A scheduled run resolves dev once, so every job tests one commit however long the queue is.
       - name: Resolve the commit a scheduled run tests
         id: nightly
@@ -411,18 +570,18 @@ jobs:
           printf 'Scheduled run: workflow from %s, testing dev at %s\n' "$GITHUB_SHA" "$sha" >> "$GITHUB_STEP_SUMMARY"
           printf 'scheduled run tests dev at %s (workflow %s)\n' "$sha" "$GITHUB_SHA"
 
-  # The checks that need seconds. They fail before any test job has finished its setup. The first two run on
-  # every pull request, so documentation is scanned too. The others need the `ci` scope. One failed check
-  # does not hide the next one.
+  # The checks that need seconds. They fail before any test job has finished its setup. Privacy and
+  # structure run on every pull request so documentation is scanned too; the rest need the `ci` scope.
+  # Concurrent Track A (typechecks) + Track B (scanners/linters) run every check without short-circuiting.
   static:
     name: static
     needs: changes
-    # While LIDGE_RUNNERS is on, this expression sends manual runs, branches of this repository and pull
-    # requests by an owner, member or collaborator, from a fork too, to the self-hosted Linux pool. Fork pull
-    # requests by anyone else, and every run while it is off, use ubuntu-latest. Like the Windows switch above
-    # it is an operational control, not the security boundary. The pool keeps its state between jobs.
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    timeout-minutes: 5
+    if: github.event_name != 'pull_request' || needs.changes.outputs.run_static != 'false'
+    # While LIDGE_RUNNERS is on, this expression sends manual runs, non-Dependabot same-repo PRs, and
+    # non-Dependabot owner/member/collaborator PRs to the self-hosted Linux pool. External forks,
+    # Dependabot PRs, and every run while LIDGE_RUNNERS is off stay 100% on ubuntu-latest.
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
@@ -437,69 +596,63 @@ jobs:
         name: Install dependencies
         id: install
         run: bash scripts/ci/bun-install-frozen.sh . gui
-      - name: Privacy scan
-        if: &every_run ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: bun run privacy:scan
-      - name: Structure doc-map, ownership, and invariant bindings
-        if: *every_run
-        run: bun run structure:check
-      - name: Typecheck
-        if: &ci_scope ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true') }}
+      - name: Guard baselines from trusted base
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' }}
+        shell: bash
         run: |
-          bun run typecheck
-          bun x tsc --noEmit
-          bun x tsc --noEmit -p tests/tsconfig.doctor-service-memory-contract.json
-          bun x tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --types bun-types --skipLibCheck scripts/ci/docker-smoke.ts
-      - name: Every module is reachable from a production entrypoint
-        if: *ci_scope
-        run: bun run check:arch
-      - name: No test case disappeared without a recorded reason
-        if: *ci_scope
+          set -euo pipefail
+          BASE_SHA="$(git rev-parse --verify 'HEAD^1^{commit}')"
+          TRUSTED_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/trusted-baseline-tamper.XXXXXX")"
+          trap 'rm -rf "$TRUSTED_DIR"' EXIT
+          git archive "$BASE_SHA" -- scripts/check-baseline-tamper.ts scripts/lib/repo-snapshot.ts scripts/git-repository-env.ts | tar -x -C "$TRUSTED_DIR"
+          REPO_ROOT="${GITHUB_WORKSPACE:-$PWD}"
+          (cd "$TRUSTED_DIR" && bun -e 'const { checkBaselines } = await import(process.argv[1]); checkBaselines(process.argv[2], ["--base", process.argv[3]]);' \
+            "$TRUSTED_DIR/scripts/check-baseline-tamper.ts" "$REPO_ROOT" "$BASE_SHA")
+      - name: Run static checks (typecheck, privacy, structure, arch, roster, anti-bloat, lint)
+        if: &every_run ${{ !cancelled() && steps.install.outcome == 'success' }}
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-        run: |
-          # The base shows a roster line that was deleted by hand. A manual run has no base to compare with.
-          if [ "$EVENT_NAME" = pull_request ]; then
-            bun run check:test-roster --base 'HEAD^1'
-          else
-            bun run check:test-roster
-          fi
-      - name: Check i18n
-        if: *ci_scope
-        run: bun run check:i18n
-      # The suite covers this too. Here the failure names the command that fixes it.
-      - name: Check the generated ocx skill surface is current
-        if: *ci_scope
-        run: bun run skill:surface:check
-      - name: GUI lint
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.gui == 'true' }}
-        run: bun run lint:gui
-      - name: Setup test-runner Bun for the JavaScript semantics corpus
-        if: *ci_scope
+          CI_SCOPE: ${{ needs.changes.outputs.ci }}
+          GUI_CHANGED: ${{ needs.changes.outputs.gui }}
+        run: bun scripts/ci/run-static-checks.ts --event "$EVENT_NAME" --ci-scope "$CI_SCOPE" --gui "$GUI_CHANGED"
+      - name: Setup test-runner Bun for the JavaScript semantics corpus and repo-wide guards
+        if: &ci_scope ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true') }}
         uses: ./.github/actions/setup-project-bun
         with:
           role: test-runner
       - name: Check the real-Bun JavaScript semantics corpus
         if: *ci_scope
         run: bun native/ocx-e2e/vectors/js-semantics/generate.ts --check
+      # Nine fast repo-wide `tests/`-scanning guards run here on Linux (excluded from general shards)
+      # so the four Linux shards remain mutually independent for test-file edits and slice reuse.
+      - name: Run repo-wide tests/ guards
+        if: *ci_scope
+        run: >-
+          bun test --isolate --parallel=2
+          ./tests/test-layout.test.ts
+          ./tests/ci-workflows/file-size-ratchet.test.ts
+          ./tests/ci-workflows/fixture-dir-uniqueness.test.ts
+          ./tests/ci-workflows/ci-windows-test-set.test.ts
+          ./tests/ci-workflows/ci-affected-tests.test.ts
+          ./tests/ci-workflows/cold-spawn-warmup.test.ts
+          ./tests/ci-workflows/test-home-guard.test.ts
+          ./tests/ci-workflows/repo-hygiene.test.ts
+          ./tests/ci-workflows/structure-ssot.test.ts
 
-  # The full suite in two shards. scripts/ci/run-bun-test-batches.sh assigns the files by recorded duration
-  # and runs small batches, each in a fresh Bun process. The storage-policy and api-usage families run in
-  # `gates`, in processes of their own.
+  # The full Linux suite in four hosted shards. Running full shards on ubuntu-latest keeps the 2-slot
+  # self-hosted `lidge` pool dedicated to fast Stage 1 PR checks and cached Rust builds. On PRs,
+  # unchanged green shards are omitted from the dynamic matrix via verified slice reuse.
   test:
-    name: test ${{ matrix.shard }}/2
+    name: test ${{ matrix.shard }}/4
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    # Four workers finish far earlier. The limit is for the hosted fallback, which runs one worker: five
-    # serial shards took 13 to 19 minutes each, so two need up to 50. A cancelled shard is neither a pass
-    # nor a fail.
-    timeout-minutes: 60
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true' && needs.changes.outputs.run_test != 'false')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.test_shards || '[1,2,3,4]') }}
     steps:
       - &checkout_with_tags
         name: Checkout
@@ -519,11 +672,12 @@ jobs:
       # Tests under tests/ import JSX modules from gui/src, and React is declared only in gui/package.json.
       - *install
       # Tests that fetch the dashboard read the bootstrap tags out of gui/dist/index.html.
-      - &build_gui
-        name: Build GUI
+      # `gates` runs the full `tsc -b && vite build`; test shards only need the Vite bundle (~3s vs ~29s).
+      - &build_gui_bundle
+        name: Build GUI bundle
         run: |
           cd gui
-          bun run build
+          bun run build:bundle
       # The Rust-backed tests need cargo, which the self-hosted pool does not have.
       - &setup_rust
         name: Setup Rust
@@ -532,20 +686,20 @@ jobs:
           toolchain: stable
       - name: Test in fresh-process batches
         env:
-          TEST_SHARD: ${{ matrix.shard }}/2
-          BUN_TEST_SHARD_LIMIT_SECONDS: '3420' # the job limit minus setup and three minutes
-          # Only the self-hosted pool has the cores for four workers. 48 files keep twelve per worker.
-          BUN_TEST_PARALLEL: ${{ runner.environment == 'self-hosted' && '4' || '' }}
-          BUN_TEST_BATCH_SIZE: ${{ runner.environment == 'self-hosted' && '48' || '12' }}
-          BUN_TEST_BATCH_TIMEOUT_SECONDS: ${{ runner.environment == 'self-hosted' && '240' || '120' }}
+          TEST_SHARD: ${{ matrix.shard }}/4
+          BUN_TEST_SHARD_LIMIT_SECONDS: '2520' # the job limit minus setup and three minutes
+          # Hosted ubuntu-latest has 4 vCPUs; 2 workers balance speed without starving child spawns.
+          BUN_TEST_PARALLEL: '2'
+          BUN_TEST_BATCH_SIZE: '24'
+          BUN_TEST_BATCH_TIMEOUT_SECONDS: '240'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
 
-  # Fast lane: the tests closest to the diff; the batched dev dispatch is the backstop.
+  # Stage 1 fast lane: the tests closest to the diff; Stage 2 (`ci:train`) and Stage 3 (`dev lane=all`) are the backstop.
   test-changed:
     name: test changed
     needs: changes
-    if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true' && needs.changes.outputs.run_test_changed != 'false'
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - name: Checkout
@@ -556,7 +710,7 @@ jobs:
           fetch-depth: 2 # merge commit + base tip, which the selection diffs against
       - *setup_test_bun
       - *install
-      - *build_gui
+      - *build_gui_bundle
       - *setup_rust
       - name: Test the files this pull request reaches
         run: bash scripts/ci/run-changed-tests.sh
@@ -565,8 +719,8 @@ jobs:
   gates:
     name: gates
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.run_gates != 'false')
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -582,7 +736,7 @@ jobs:
         if: github.event_name == 'pull_request'
         run: bun scripts/ci/windows-test-set.ts --left 'HEAD^1'
       - name: Test release evidence, history and docs deployment
-        run: node --test .github/scripts/release-dispatch-guard.test.cjs .github/scripts/release-evidence.test.cjs .github/scripts/release-history.test.cjs .github/scripts/release-resume.test.cjs .github/workflows/deploy-docs.test.cjs
+        run: node --test .github/scripts/*.test.cjs .github/workflows/deploy-docs.test.cjs
       - name: Check release helper syntax
         run: bun build scripts/release.ts --target=bun --outdir=.tmp/ci-release-script-check
       - &cli_help
@@ -612,10 +766,39 @@ jobs:
         run: bun test --isolate ./tests/server/api-usage.test.ts
       - name: GUI tests
         if: *gui_is_built
+        shell: bash
         env:
           # One worker takes about four minutes. Only the self-hosted pool has the cores for four.
           GUI_TEST_WORKERS: ${{ runner.environment == 'self-hosted' && '4' || '1' }}
-        run: cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests
+          EVENT_NAME: ${{ github.event_name }}
+          FAST_LANE: ${{ needs.changes.outputs.fast }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$FAST_LANE" = "true" ]; then
+            selection="$(bun scripts/ci/affected-gui-tests.ts --base 'HEAD^1' --relative-to-gui)"
+            if [ "$selection" = "NONE" ]; then
+              echo "Stage 1 fast lane: 0 affected gui/tests for this diff (full suite runs on ci:train/ci:full and Stage 3)."
+              exit 0
+            elif [ "$selection" != "ALL" ]; then
+              gui_files=()
+              while IFS= read -r file; do
+                [ -z "$file" ] || gui_files+=("$file")
+              done <<< "$selection"
+              cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" "${gui_files[@]}"
+              exit 0
+            fi
+          fi
+          cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests
+      - name: React Doctor (scoped GUI gate)
+        if: ${{ !cancelled() && steps.gui_build.outcome == 'success' && github.event_name == 'pull_request' && needs.changes.outputs.gui == 'true' }}
+        working-directory: gui
+        shell: bash
+        env:
+          NPM_CONFIG_CACHE: ${{ runner.temp }}/ocx-react-doctor-npm-cache
+        run: |
+          set -euo pipefail
+          base_sha="$(git rev-parse 'HEAD^1^{commit}')"
+          npx --yes react-doctor@0.9.11 --verbose --scope changed --base "$base_sha" --no-telemetry
       - name: Record dashboard preview source
         if: needs.changes.outputs.gui == 'true'
         run: |
@@ -634,7 +817,7 @@ jobs:
     name: macos ${{ matrix.shard }}/4
     needs: changes
     # On a pull request only with the ci:macos label.
-    if: github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.want_macos == 'true' && needs.changes.outputs.run_platform_macos != 'false')
     runs-on: macos-latest
     # Four shards and widget take all five macOS runner slots, so there is no room for a fifth shard. At 20
     # minutes all four were cancelled without a failing test (run 43508374033). At 30 minutes shards 2, 3 and 4
@@ -644,7 +827,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.macos_shards || '[1,2,3,4]') }}
     steps:
       - *checkout_with_tags
       - *setup_test_bun
@@ -655,7 +838,7 @@ jobs:
           bun install --frozen-lockfile
           cd gui
           bun install --frozen-lockfile
-      - *build_gui
+      - *build_gui_bundle
       - &setup_gnu_tools
         name: Setup bounded batch utilities
         run: |
@@ -687,7 +870,7 @@ jobs:
       - *checkout_with_tags
       - *setup_test_bun
       - *install_unbounded
-      - *build_gui
+      - *build_gui_bundle
       - *setup_gnu_tools
       - name: Test in unsharded fresh-process batches
         env:
@@ -735,13 +918,13 @@ jobs:
           OCX_TEST_WINDOWS_NATIVE_CLAIM_DIAGNOSTIC: '1'
         run: bun test tests/codex-integration/main-quota-provenance.test.ts --timeout 60000
 
-  # On a full manual dispatch, and on a pull request with the ci:windows label. These shards run the tests
-  # that can differ on Windows and core paths (scripts/ci/windows-test-set.ts). windows-full.yml runs all.
+  # On a full manual dispatch, on a pull request with `ci:windows`, or on a Windows-sensitive `ci:train` PR.
+  # These shards run the tests that can differ on Windows and core paths (scripts/ci/windows-test-set.ts).
   platform-windows:
     name: windows ${{ matrix.shard }}/8
     needs: changes
     if: >-
-      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'
+      github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && (needs.changes.outputs.want_windows == 'true' || (needs.changes.outputs.want_train == 'true' && needs.changes.outputs.windows == 'true')) && needs.changes.outputs.run_platform_windows != 'false'
     runs-on: ${{ fromJSON(needs.changes.outputs.windows_runner) }}
     # A shard holds about 16 recorded minutes, and a slow runner has doubled that (run 50961789188). A passing
     # shard has taken 41 minutes (run 52140295098). The owner approved 60 minutes on 2026-12-28.
@@ -749,7 +932,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && needs.changes.outputs.windows_shards || '[1,2,3,4,5,6,7,8]') }}
     steps:
       - name: Show selected runner
         shell: bash
@@ -766,7 +949,7 @@ jobs:
       - *checkout_with_tags
       - *setup_test_bun
       - *install_unbounded
-      - *build_gui
+      - *build_gui_bundle
       # Six files and 480 seconds are measured: with 12 and 120, seven of 65 batches hit the limit (run
       # 35171877721). The machine-wide queue is off, because a batch that waited behind a straggler of the
       # batch before it would spend its time limit without running a test.
@@ -787,7 +970,7 @@ jobs:
   keyring-smoke:
     name: keyring ${{ matrix.name }}
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.keyring == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.keyring == 'true' && needs.changes.outputs.run_keyring_smoke != 'false')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     strategy:
@@ -840,7 +1023,7 @@ jobs:
   docker-smoke:
     name: docker smoke
     needs: changes
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.docker == 'true')
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.docker == 'true' && needs.changes.outputs.run_docker_smoke != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -880,8 +1063,8 @@ jobs:
   docs-site-build:
     name: docs site build
     needs: changes
-    if: needs.changes.outputs.docs == 'true'
-    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
+    if: needs.changes.outputs.docs == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_docs_site_build != 'false')
+    runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || (!startsWith(github.actor, 'dependabot') && !startsWith(github.event.pull_request.user.login, 'dependabot') && !startsWith(github.actor, 'renovate') && !startsWith(github.event.pull_request.user.login, 'renovate') && (github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)))) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
       - *checkout
@@ -897,7 +1080,7 @@ jobs:
   setup-action:
     name: setup action ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.setup_action == 'true'
+    if: needs.changes.outputs.setup_action == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_setup_action != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 5
     strategy:
@@ -945,7 +1128,7 @@ jobs:
   remote-helper:
     name: remote helper ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.remote_helper == 'true'
+    if: needs.changes.outputs.remote_helper == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_remote_helper != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
@@ -978,7 +1161,7 @@ jobs:
   npm-global-smoke:
     name: npm-global ${{ matrix.os }}
     needs: changes
-    if: needs.changes.outputs.packaging == 'true'
+    if: needs.changes.outputs.packaging == 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.run_npm_global_smoke != 'false')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20 # installing the dependencies takes about 7 on Windows (#3441)
     strategy:
@@ -1055,11 +1238,11 @@ jobs:
             || { echo "::error::the widget bundle is not linked into the extension"; exit 1; }
 
   # Native shell changes run the Rust checks. Changes that affect the package also build both Linux packages
-  # and start them.
+  # and start them. Depends directly on `changes` so PR slice reuse of `static`/`gates` never skips it.
   desktop-shell:
     name: desktop shell
-    needs: [changes, static, gates]
-    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true'))
+    needs: changes
+    if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && (needs.changes.outputs.native == 'true' || needs.changes.outputs.desktop == 'true') && needs.changes.outputs.run_desktop_shell != 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -1194,8 +1377,24 @@ jobs:
           CHANGES_KEYRING: ${{ needs.changes.outputs.keyring }}
           CHANGES_NATIVE: ${{ needs.changes.outputs.native }}
           CHANGES_DESKTOP: ${{ needs.changes.outputs.desktop }}
+          CHANGES_WINDOWS: ${{ needs.changes.outputs.windows }}
+          WANT_TRAIN: ${{ needs.changes.outputs.want_train }}
           WANT_WINDOWS: ${{ needs.changes.outputs.want_windows }}
           WANT_MACOS: ${{ needs.changes.outputs.want_macos }}
+          WANT_NO_REUSE: ${{ needs.changes.outputs.want_no_reuse }}
+          REUSE_ALLOWED: ${{ needs.changes.outputs.reuse_allowed }}
+          REUSE_PLAN: ${{ needs.changes.outputs.reuse_plan }}
+          MANIFEST_ARTIFACT_NAME: ${{ needs.changes.outputs.manifest_artifact_name }}
+          MANIFEST_SHA256: ${{ needs.changes.outputs.manifest_sha256 }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD_REPO_FULL_NAME: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          PR_BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          GITHUB_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/assert-requested-jobs.sh
       # A green `ci` must not answer for lanes that never ran, so the labels have to be the ones this run read.
@@ -1206,5 +1405,5 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
-          USED: full=${{ needs.changes.outputs.want_full }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }}
+          USED: full=${{ needs.changes.outputs.want_full }} train=${{ needs.changes.outputs.want_train }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }} no_reuse=${{ needs.changes.outputs.want_no_reuse }}
         run: bash scripts/ci/pull-request-labels.sh --unchanged "$USED"

@@ -21,7 +21,6 @@ import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 
 const MIB = 1024 * 1024;
-/** JSON text holding exactly this many arrays, the outer one included. */
 const arrays = (count: number) => "[" + Array.from({ length: count - 1 }, () => "[]").join(",") + "]";
 const OVER = arrays(MAX_JSON_BODY_CONTAINERS + 1);
 const post = (body: BodyInit, headers: Record<string, string> = {}) =>
@@ -35,7 +34,6 @@ describe("reading a JSON body", () => {
   });
 
   test("counts the decompressed body", async () => {
-    // Text that does not compress keeps the body under the separate compression ratio limit.
     const noise = Array.from({ length: 8 }, () => Buffer.from(crypto.getRandomValues(new Uint8Array(65_536))).toString("base64")).join("");
     const body = zstdCompressSync(Buffer.from('{"text":"' + noise + '","list":' + OVER + "}"));
     await expect(readBoundedJsonRequestBody(post(body, { "content-encoding": "zstd" }), 64 * MIB))

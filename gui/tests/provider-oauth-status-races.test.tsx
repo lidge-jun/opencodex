@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
@@ -8,25 +8,16 @@ import type { OAuthStatus } from "../src/pages/providers-shared";
 import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 
-const keys = ["window", "document", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let saved: Record<string, unknown>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 let host: HTMLElement;
 beforeEach(() => {
-  saved = Object.fromEntries(keys.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of ["window", "document", "navigator", "localStorage", "sessionStorage"] as const)
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom = installDom({ windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  host = dom.host;
 });
 afterEach(async () => {
-  if (root) await act(async () => { root?.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  await win.happyDOM.close();
-  for (const key of keys) Object.defineProperty(globalThis, key, { configurable: true, value: saved[key] });
 });
 async function render(node: ReactNode) {
   const { createRoot } = await import("react-dom/client");

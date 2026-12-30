@@ -11,7 +11,7 @@ import { normalizeProxyAddress, parseDashboardTrustedProxy } from "../config/das
  * Antigravity ACP provider, plan 080). A turn with no recorded scope is not local: internal or
  * context-free calls fail closed.
  */
-export interface RequestPeerSnapshot { readonly local: boolean }
+interface RequestPeerSnapshot { readonly local: boolean }
 
 const scope = new AsyncLocalStorage<RequestPeerSnapshot>();
 
@@ -57,7 +57,6 @@ function isDeclaredProxyPeer(peerAddress: string, declaredProxy: unknown): boole
   return typeof settings !== "string" && peer !== null && settings.addresses.has(peer);
 }
 
-/** Run one request, or one WebSocket frame, inside its fixed peer snapshot. */
 export function runWithRequestPeer<T>(snapshot: RequestPeerSnapshot | undefined, run: () => T): T {
   return snapshot ? scope.run(snapshot, run) : scope.exit(run);
 }

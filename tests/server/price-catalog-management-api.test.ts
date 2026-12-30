@@ -56,7 +56,6 @@ function harness(config: OcxConfig, failPersist = false) {
   return { call, config, persisted };
 }
 
-/** Row building reloads the config from disk and rebuilds the price registries, so persist it first. */
 async function rowsFor(config: OcxConfig) {
   saveConfig(config);
   refreshUserCostOverlays(config);

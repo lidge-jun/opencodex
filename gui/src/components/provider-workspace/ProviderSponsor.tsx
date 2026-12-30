@@ -9,11 +9,6 @@ const ORCAROUTER: SponsorBrand = {
   name: "OrcaRouter", title: "pws.sponsor.orcaTitle", description: "pws.sponsor.orcaDescription",
 };
 
-/**
- * One row per sponsor preset id. The registry `sponsor` field decides whether a card shows;
- * this table only supplies the brand name and localized copy, so a preset flagged as a sponsor
- * without a row here still renders nothing rather than borrowing another sponsor's words.
- */
 const SPONSOR_BRANDS: Readonly<Record<string, SponsorBrand>> = {
   orcarouter: ORCAROUTER,
   "orcarouter-oauth": ORCAROUTER,

@@ -495,7 +495,6 @@ describe("service status --json CLI preflight", () => {
   test("Codex shim auto-restore is skipped for the JSON read and kept for the text report", () => {
     expect(skipsCodexShimAutoRestore("service", ["service", "status", "--json"])).toBe(true);
     expect(skipsCodexShimAutoRestore("service", ["service", "--json", "status"])).toBe(true);
-    // The text report and mutating verbs keep their existing preflight.
     expect(skipsCodexShimAutoRestore("service", ["service", "status"])).toBe(false);
     expect(skipsCodexShimAutoRestore("service", ["service", "install", "--json"])).toBe(false);
     let restores = 0;

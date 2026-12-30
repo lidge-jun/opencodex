@@ -44,10 +44,8 @@ export const KIRO_MODELS = [
   "qwen3-coder-next",
 ];
 
-// Per-model context windows as documented on Kiro's official model catalog
-// (https://kiro.dev/docs/models/ — "Quick comparison", page updated 2026-09-25).
-// "Auto" is a router with no fixed window on Kiro's table, so it is intentionally omitted.
-// GPT-5.6 accepts 1M tokens; requests above 272K bill at double the listed rate (two-tier pricing).
+// Per-model context windows as documented on Kiro's official model catalog (https://kiro.dev/docs/models/
+// — "Quick comparison", page updated 2026-09-25).
 export const KIRO_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "gpt-5.6-sol": 1_000_000,
   "gpt-5.6-terra": 1_000_000,
@@ -83,10 +81,8 @@ export const KIRO_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
 
 const KIRO_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-// The GPT-5.6 family (sol/terra/luna) and claude-opus-5 send these values through Kiro's verified
-// native effort fields (`reasoning.effort` for the GPT-5.6 models, `output_config.effort` for
-// claude-opus-5). Other models map them to bounded thinking instructions until their native
-// effort support is verified.
+// The GPT-5.6 family (sol/terra/luna) and claude-opus-5 send these values through Kiro's verified native
+// effort fields (`reasoning.effort` for the GPT-5.6 models, `output_config.effort` for claude-opus-5).
 export const KIRO_MODEL_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
   KIRO_MODELS.map(id => [id, KIRO_REASONING_EFFORTS]),
 );

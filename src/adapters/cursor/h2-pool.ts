@@ -10,26 +10,15 @@ interface PoolEntry {
   usable: boolean;
 }
 
-/**
- * HTTP/2 connection pool for Cursor Connect DISCOVERY calls (GetUsableModels).
- * Sessions are keyed by origin (scheme+host+port) and reused to avoid fresh
- * TCP+TLS per call. The Run path deliberately dials its own session: Run
- * streams are long-lived bidi whose lifecycle/EOF semantics are owned by
- * live-transport (see devlog 260822_senpi_cursor_transfer/190 — Run-path
- * pooling is a separate, deliberate unit if ever taken).
- */
+/** HTTP/2 connection pool for Cursor Connect DISCOVERY calls (GetUsableModels). */
 export class CursorH2SessionPool {
   private readonly entries = new Map<string, PoolEntry>();
   private closed = false;
 
   constructor(private readonly maxSessions = DEFAULT_MAX_SESSIONS) {}
 
-  /**
-   * Lazily registered on first use so a process that never talks to Cursor registers
-   * nothing (optional-subsystem doctrine). The seam is synchronous and best-effort;
-   * shutdown() is fire-and-forget there because lifecycle's drainAndShutdown runs
-   * under its own absolute deadline.
-   */
+  // Lazily registered on first use so a process that never talks to Cursor registers nothing
+  // (optional-subsystem doctrine).
   private armShutdownHook: (() => void) | undefined = () => {
     this.armShutdownHook = undefined;
     registerOptionalShutdownHook("cursor-h2-pool", () => { void this.shutdown(); });
@@ -112,11 +101,9 @@ export class CursorH2SessionPool {
     return entry;
   }
 
-  /**
-   * RFC 7540 §6.8 GOAWAY handling: stop admitting new requests immediately by removing the session
-   * from the pool, destroy streams above `lastStreamID` (or every stream on a non-zero error code),
-   * and let accepted in-flight streams finish gracefully before closing the session.
-   */
+  // RFC 7540 §6.8 GOAWAY handling: stop admitting new requests immediately by removing the session from
+  // the pool, destroy streams above `lastStreamID` (or every stream on a non-zero error code), and let
+  // accepted in-flight streams finish gracefully before closing the session.
   private evictOnGoaway(entry: PoolEntry, errorCode: number, lastStreamID: number): void {
     entry.usable = false;
     this.removeEntry(entry);

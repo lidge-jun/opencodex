@@ -104,7 +104,6 @@ describe("adapter physical inference admission", () => {
         if (phase === "adapter") throw failure;
         return physical(url);
       } })).rejects.toBe(failure);
-      // Claiming the hop is not dispatch. Adapter cleanup refunds its exact open booking.
       expect(parent.used).toBe(3);
       expect(parent.reserveSpent).toBe(false);
       expect(sends).toBe(0);

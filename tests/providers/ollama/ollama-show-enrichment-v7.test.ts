@@ -375,7 +375,6 @@ function nativeParsed(modelId = "glm-5.3-flash"): OcxParsedRequest {
   return { modelId, stream: true, options: {}, context: { messages: [{ role: "user", content: "hi" }] } } as unknown as OcxParsedRequest;
 }
 
-/** Observe the effective Authorization on all three Ollama request surfaces for one config. */
 describe("ollama — three-surface auth matrix (V8)", () => {
   const CASES: Array<{ name: string; provider: Record<string, unknown>; expectConfigured?: string }> = [
     { name: "apiKey only", provider: {} },
@@ -427,7 +426,6 @@ describe("ollama — three-surface auth matrix (V8)", () => {
         const chatAuth = Object.entries(chatHeaders).filter(([n]) => n.toLowerCase() === "authorization");
         expect(chatAuth).toHaveLength(1);
 
-        // Every surface must carry the same effective credential, regardless of header spelling.
         expect(showAuth[0][1]).toBe(modelsAuth[0][1]);
         expect(chatAuth[0][1]).toBe(modelsAuth[0][1]);
 

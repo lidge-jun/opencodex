@@ -30,7 +30,7 @@ function createSuspendableInterval(callback: () => void, intervalMs: number) {
   };
 }
 
-export interface TrayProps {
+interface TrayProps {
   /** Where tray requests go; the default runs App's discovery and hub-session bootstrap. */
   resolveApiBase?: (signal: AbortSignal) => Promise<string>;
 }

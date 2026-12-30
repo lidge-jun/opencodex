@@ -325,11 +325,14 @@ test("Node package-only refuses an unresolved teardown before package replacemen
   expect(start).toBeGreaterThan(0); expect(end).toBeGreaterThan(start);
   const run = updateSourceFunction("deps", `with (deps) { ${source.slice(start, end)} }`);
   const events: string[] = [];
+  let closed = 0;
   const terminal = new Error("exit");
   expect(() => run({ homePolicy: { packageOnly: true }, hasPendingTeardown: true,
+    closeActivationBestEffort: () => { closed++; },
     releaseUpdateLease: () => events.push("release"), console: { error: (text: string) => events.push(text) },
     process: { exit(code: number) { expect(code).toBe(1); events.push("exit"); throw terminal; } },
   })).toThrow("exit");
+  expect(closed).toBe(1);
   expect(events[0]).toBe("release"); expect(events[1]).toContain("pending teardown"); expect(events[2]).toBe("exit");
 });
 

@@ -17,8 +17,6 @@ import { resetAgentTaskRecoveryState } from "../../src/server/responses/agent-ta
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #10009: Claude models that reject a forced tool_choice. The proxy refuses before any send, and a
-// setting or OpenCode 1.x gets "auto" instead, with the change recorded in the request's trace.
 const OPUS = "claude-opus-5-6";
 const OPENCODE_1 = "opencode/1.19.6 ai-sdk/provider-utils/4.0.23 runtime/bun/1.4.4";
 let previousHome: string | undefined;
@@ -644,7 +642,6 @@ describe("which choices count as forcing a client tool", () => {
     // The parser also takes the Chat shape of a function.
     [{ tools: [{ type: "namespace", name: "advisor", tools: [] }, { type: "function", function: { name: "advisor" } }], tool_choice: { type: "function", name: "advisor" } }, true],
     [{ tools: [{ type: "function", function: { name: "web_search" } }, search], tool_choice: { type: "function", name: "web_search" } }, true],
-    // With an unusable nested name the parser reads the flat one.
     [{ tools: [{ type: "function", name: "advisor", function: { name: "" } }], tool_choice: { type: "function", name: "advisor" } }, true],
     [{ tools: [{ type: "function", name: "web_search", function: {} }, search], tool_choice: { type: "function", name: "web_search" } }, true],
     // Codex groups its ordinary tools under "functions"; they are root tools.

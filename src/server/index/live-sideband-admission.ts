@@ -24,7 +24,6 @@ export function createLiveSidebandAdmissionWatch(config: Pick<OcxConfig, "apiKey
   const sockets = new Set<ServerWebSocket<WsData>>();
   let sweepHandle: ReturnType<typeof setInterval> | undefined;
 
-  /** Whether the socket may keep relaying; a socket that may not is closed here. */
   const admitted = (ws: ServerWebSocket<WsData>): boolean => {
     if (isAdmissionCurrent(ws.data.admission, config)) return true;
     closeLiveSideband(ws, LIVE_SIDEBAND_REVOKED_CLOSE.code, LIVE_SIDEBAND_REVOKED_CLOSE.reason);

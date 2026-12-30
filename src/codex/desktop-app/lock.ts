@@ -1,29 +1,3 @@
-/**
- * Singleton lock for desktop-app restarts.
- *
- * Two restarts running at once are not merely wasteful, they are destructive: the
- * first quits the app and relaunches it, the second re-enumerates during that window,
- * sees the FRESHLY STARTED shell as a target, and kills it. Two
- * `ocx sync --restart-codex` runs, or one handoff racing an ssh-issued direct run,
- * are enough to produce it.
- *
- * Contended callers do not queue. Queueing would rebuild the same race one step
- * later, so a caller that cannot take the lock reports `restart_in_flight` and stops.
- *
- * Two properties make the wp5 handoff work on top of this:
- *
- * - **Own-pid reentrancy.** A lock already naming this pid counts as held, not as
- *   contention. That is what lets the detached helper run the ordinary ladder — the
- *   caller hands it a lock already made out to it, and the helper takes no special
- *   path. Without this the feature deadlocks: the caller holds the lock, discovers
- *   it is inside the tree, and spawns a helper that waits for a lock its own parent
- *   is holding.
- * - **Compare-and-delete release.** A process only ever deletes a lock naming
- *   itself. An unconditional unlink would let a late release destroy somebody else's
- *   live lock, which is exactly the mutual exclusion this file exists to provide.
- *
- * Design: `devlog/_fin/260913_cross_platform_desktop_app_restart/020_phase2_detached_self_handoff.md` §4.1.
- */
 import { mkdirSync, openSync, closeSync, writeSync, readFileSync, unlinkSync, renameSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { getConfigDir } from "../../config/paths";
@@ -201,11 +175,6 @@ export function acquireDesktopRestartLock(
     return { acquired: false, heldBy: winner.ownerPid };
   }
 
-  // The file exists but names nobody: truncated, corrupt, or left behind by a writer
-  // that died between creating it and writing it. Without this it would block every
-  // future restart forever, reported as contention with an owner of 0 - a lock nobody
-  // holds and nobody can clear. Remove it and make exactly one more attempt, so a real
-  // winner that appears in between still keeps the lock.
   try {
     unlinkSync(path);
   } catch {
@@ -264,7 +233,5 @@ export function releaseDesktopRestartLock(io: DesktopRestartLockIo = {}): void {
 }
 
 export function defaultLockPath(): string {
-  // getConfigDir owns OPENCODEX_HOME resolution, including ~ expansion and the caching
-  // every other consumer sees. Re-deriving it here would drift from it.
   return join(getConfigDir(), "desktop-restart.lock");
 }

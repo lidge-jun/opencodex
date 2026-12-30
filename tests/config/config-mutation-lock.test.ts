@@ -184,9 +184,6 @@ test("a throwing mutation releases the lock and leaves writers available", () =>
 });
 
 test("an in-flight cross-process read does not turn a won mutation into a failed commit", async () => {
-  // A first acquisition writes the generation table, so COMMIT needs EXCLUSIVE. A reader that
-  // holds SHARED at that instant (a losing writer's BEGIN IMMEDIATE probes the file the same
-  // way) used to make COMMIT fail at once with SQLITE_BUSY, after the mutation had already run.
   const databasePath = join(testRoot, "config-mutation.sqlite");
   const readyPath = join(testRoot, "reader-holds-shared");
   const readerSource = `

@@ -1,12 +1,5 @@
-/**
- * Account choice for Antigravity ACP turns: the CLI's default login plus every signed-in named
- * profile, chosen by the shared selector (src/providers/account-pool/selector.ts).
- *
- * This module holds the process-local state the selector needs: the account in use, the round-robin
- * position and quota cooldowns, each per model group because Gemini and third-party models have
- * separate quotas. Quota readings come from the cache only. A missing or old one is read in the
- * background, so choosing an account never delays a turn.
- */
+// Account choice for Antigravity ACP turns: the CLI's default login plus every signed-in named profile,
+// chosen by the shared selector (src/providers/account-pool/selector.ts).
 import { getConfigDir } from "../../config/paths";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY, DEFAULT_QUOTA_COOLDOWN_MS, poolAccountFromQuota, quotaCooldownUntil, selectPoolAccount, SIGN_IN_VERDICT_TTL_MS,
@@ -65,10 +58,8 @@ function stateFor(config: string, root: string): PoolState {
   return fresh;
 }
 
-/**
- * End of a running cooldown. A newer reading that shows quota left cuts a long wait short, but not below
- * the default one, because the CLI can refuse a model while the account's windows still have quota.
- */
+// End of a running cooldown. A newer reading that shows quota left cuts a long wait short, but not below
+// the default one, because the CLI can refuse a model while the account's windows still have quota.
 function cooldownOf(authority: string | undefined, family: AgyQuotaFamily, quota: UnifiedAccountQuota | undefined, now: number): number | undefined {
   const key = cooldownKey(authority, family);
   const entry = cooldowns.get(key);

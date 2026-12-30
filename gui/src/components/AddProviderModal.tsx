@@ -32,8 +32,6 @@ import {
 } from "./add-provider-modal-reducer";
 import { captureApiTarget, isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 
-export type ProviderConfig = ProviderPayload;
-
 type Preset = CatalogPreset;
 
 export default function AddProviderModal({
@@ -63,10 +61,6 @@ export default function AddProviderModal({
   onAccountLogout?: (provider: string) => void;
   onAccountManage?: (provider: string) => void;
   onOpen?: () => void;
-  /**
-   * A dialog the providers page owns is open above this modal: the OAuth risk warning of an
-   * Accounts-tab login, the Codex login, or a page confirmation (#8849). Escape belongs to it.
-   */
   stackedOverlayOpen?: boolean;
 }) {
   const t = useT();
@@ -168,13 +162,6 @@ export default function AddProviderModal({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // This listener is on `window` and does not read `defaultPrevented`, so a native
-      // <dialog> cancel does not stop it. Every stacked overlay has to be named here or
-      // Escape closes the whole add-provider modal out from under it.
-      // Kept as a `!oauthTosPending` expression on purpose: tests/gui/oauth-tos-warning.test.ts
-      // source-scans this file for that exact substring, because the guard is the only thing
-      // stopping Escape from closing the modal out from under a stacked overlay.
-      // Page-owned dialogs are named by `stackedOverlayOpen`: this modal cannot see their state.
       const noOverlayOpen = !oauthTosPending && !notePreset && !stackedOverlayOpen && !confirmVllm;
       if (e.key !== "Escape" || !noOverlayOpen) return;
       // Another layer already took this Escape (a confirmation above this modal cancels and
@@ -344,7 +331,7 @@ export default function AddProviderModal({
         field the user already filled in. Close only via the × button,
         Escape, or a successful add. */}
     <div ref={overlayRef} role="dialog" aria-modal="true" aria-label={t("modal.add")} className="modal-overlay">
-      <div ref={dialogRef} className="modal-card">
+      <div ref={dialogRef} className="modal-card add-provider-modal-card">
         <div className="modal-head">
           <h3>{preset ? t("modal.addNamed", { label: preset.label }) : t("modal.add")}</h3>
           <button type="button" className="btn btn-ghost btn-icon" aria-label={t("common.close")} onClick={onClose}><IconX /></button>

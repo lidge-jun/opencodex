@@ -233,8 +233,6 @@ describe("antigravity project discovery", () => {
     let onboardCalls = 0;
     routeFetch((url, init) => {
       if (url.includes(":onboardUser")) {
-        // #1889: the synthetic x-goog-api-client header is dropped from onboarding — the real
-        // Antigravity client does not send it, so emitting it was a fingerprint mismatch.
         const headers = (init?.headers ?? {}) as Record<string, string>;
         expect(headers["x-goog-api-client"]).toBeUndefined();
         expect(headers["User-Agent"]).toMatch(/^antigravity\/ide\//);

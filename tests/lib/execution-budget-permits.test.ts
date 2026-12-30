@@ -355,7 +355,6 @@ test("a capped caller budget retains its own reservations and refuses unshareabl
 describe("atomic dispatch permits", () => {
   test("two interleaved reserves for one remaining send produce exactly one permit", () => {
     const budget = createRequestExecutionBudget(ONE_SEND_LEFT);
-    // Both legs reserve before either dispatches. This is the ordering that used to pass twice.
     const first = budget.reserveDispatch({ sendClass: "initial", targetKey: "t" });
     const second = budget.reserveDispatch({ sendClass: "transient", targetKey: "t" });
 
@@ -525,14 +524,6 @@ describe("layer caps intersect the shared budget", () => {
   });
 });
 
-/**
- * A credential hop reserves before it knows whether account resolution, request rebuilding, or
- * admission will reach the wire. The reservation is a real charge immediately, so every exit
- * before dispatch must release it. Once bytes leave, the same permit must become non-refundable.
- *
- * These cases assert the permit state and spend observer directly. They fail on the historical
- * accounting defect without depending on a particular server function name or catch-block shape.
- */
 describe("dispatch permits distinguish pre-send failures from physical sends", () => {
   const recordingObserver = () => {
     const events: string[] = [];
@@ -596,20 +587,6 @@ describe("dispatch permits distinguish pre-send failures from physical sends", (
   });
 });
 
-/**
- * One physical send, one charge -- whichever layer actually dispatches it (#4709).
- *
- * A credential hop books the replay it is about to make, and the reservation IS the charge. The
- * layer that then sends that replay has its own accounting: the retry helper reports every
- * physical send back through `onSendsConsumed`, while Kiro and Cursor reserve once per send
- * against the same budget. Either one charged the hop's replay a SECOND time, so a four-send
- * ceiling admitted two sends -- and once the allowance was gone the request answered with a
- * synthetic error instead of the 429 the hop was recovering from.
- *
- * `countedExternally` already covered the reporter. `assumeCharge()` is the other half: the
- * dispatching layer takes the booking over, so the send stays charged exactly once and no later
- * report settles against a send that was already paid for.
- */
 describe("a credential hop is settled by whichever layer dispatches its replay", () => {
   test("a retry helper's report settles the booking instead of charging again", () => {
     const budget = createRequestExecutionBudget(CODEX_TEXT_GUARDED_BUDGET_POLICY);
@@ -636,7 +613,6 @@ describe("a credential hop is settled by whichever layer dispatches its replay",
     if (!hop.allowed) throw new Error("unreachable");
     expect(budget.used).toBe(1);
 
-    // No reporter will ever name this send: the adapter's own ladder is dispatching it.
     expect(hop.permit.assumeCharge()).toBe(true);
     expect(budget.used).toBe(1);
     // The booking is closed, so the next leg's report is charged in full. Leaving it open is

@@ -7,7 +7,7 @@ import { Notice } from "../../ui";
 import { cn } from "../../lib/utils";
 import { HelpButton } from "../../components/v2-proxy/settings-layout";
 
-export interface AdvisorActivityEntry {
+interface AdvisorActivityEntry {
   id: string;
   startedAt: number;
   trigger: "manual" | "preflight" | "repair_failure";

@@ -178,7 +178,6 @@ describe("response service tier is a closed member", () => {
     expect(JSON.stringify(hydrated)).not.toContain(PROVIDER_KEY);
     expect(hydrated.responseServiceTier).toBeUndefined();
     expect(hydrated.tierOutcome).toEqual({ fastOutcome: "not-requested", confirmation: "unknown" });
-    // The caller's row is not edited in place.
     expect(attempt.tierOutcome.responseServiceTier).toBe(PROVIDER_KEY);
     const known = requestLogEntryFromPersistedUsage({ ...raw, responseServiceTier: "Priority", attempts: [] } as unknown as Parameters<typeof requestLogEntryFromPersistedUsage>[0]);
     expect(known.responseServiceTier).toBe("priority");

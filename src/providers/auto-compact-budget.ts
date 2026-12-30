@@ -7,11 +7,7 @@ function positiveSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-/**
- * Resolve a client-facing soft compaction budget without changing any hard
- * model limit. Configuration and measured input ceilings may only lower the
- * default 90% envelope.
- */
+/** Resolve a client-facing soft compaction budget without changing any hard model limit. */
 export function clampAutoCompactTokenLimit(
   contextWindow: number,
   maxInputTokens?: number,
@@ -23,7 +19,7 @@ export function clampAutoCompactTokenLimit(
   return Math.min(...candidates);
 }
 
-export type AutoCompactBudgetValidationOptions = Readonly<{
+type AutoCompactBudgetValidationOptions = Readonly<{
   /** PATCH accepts null for whole-map and per-key deletion. */
   allowTombstones?: boolean;
   /** The canonical ChatGPT provider accepts only exact supported native ids. */

@@ -143,7 +143,6 @@ export function codexCliMutationSelectionMatches(evidence: CodexCliMutationEvide
 }
 
 export interface CodexCliInstallProvenanceDeps {
-  /** Set only in a held Windows Desktop selection. No path or assertion from HTTP. */
   readonly windowsDesktop?: import("./cli-update-windows-desktop").WindowsDesktopSelection;
   readonly env?: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
@@ -174,11 +173,6 @@ export interface CodexCliInstallProvenanceDeps {
     platform: NodeJS.Platform,
     configDir: string,
   ) => CodexShimBackingForCommand;
-  /**
-   * Caller assertion that `env.CODEX_CLI_PATH` is the runtime the launcher actually
-   * selected, not merely a configured name. Only a proof-bound caller may set this;
-   * a persisted selection and an arbitrary environment stay unattested.
-   */
   readonly selectionAttested?: boolean;
   /**
    * The command the runtime resolver actually selected under the same evidence.
@@ -279,9 +273,7 @@ function readPersistedCandidate(
     const statePath = codexRuntimeStatePath(configDir);
     const bytes = readBoundedFile(statePath, MAX_RUNTIME_STATE_BYTES, deps);
     if (!bytes) return null;
-    const parsed = parsePersistedCodexRuntime(
-      bytes,
-    );
+    const parsed = parsePersistedCodexRuntime(bytes);
     if (!parsed) return null;
     return {
       command: parsed.command,
@@ -293,23 +285,12 @@ function readPersistedCandidate(
   }
 }
 
-/**
- * Observe configured candidate evidence without launching Codex, creating a
- * probe home, or persisting a replacement selection.
- */
 export function observeCodexRuntimeCandidateReadOnly(
   deps: CodexCliInstallProvenanceDeps = {},
 ): ReadOnlyCodexRuntimeCandidate | null {
   const env = deps.env ?? process.env;
   const configured = env.CODEX_CLI_PATH?.trim();
-  if (configured) {
-    return {
-      command: configured,
-      version: null,
-      evidence: "environment",
-    };
-  }
-  return readPersistedCandidate(deps);
+  return configured ? { command: configured, version: null, evidence: "environment" } : readPersistedCandidate(deps);
 }
 
 function pathTools(platform: NodeJS.Platform): typeof posix | typeof win32 {
@@ -376,7 +357,6 @@ function resolveCandidateCommandPath(
   return null;
 }
 
-/** Resolve selection under inspection's bounded, local-only filesystem policy. */
 export function observeCodexCliSelectedCommand(
   deps: CodexCliInstallProvenanceDeps,
   resolve: (deps: ResolveCodexRuntimeDeps) => ResolveCodexRuntimeResult = resolveCodexRuntime,
@@ -742,14 +722,6 @@ function nodeModuleDirs(fromDir: string, platform: NodeJS.Platform): string[] {
   return dirs;
 }
 
-/**
- * Node's global lookup list for the launcher process: NODE_PATH entries first,
- * then $HOME/.node_modules and $HOME/.node_libraries, then the lib/node directory
- * beside the install prefix of the node binary the captured PATH resolves.
- * 'complete' is false when any input cannot be modeled from the bound
- * environment — in that case 'require.resolve threw' cannot be proven and the
- * in-package vendor fallback lane stays unverifiable.
- */
 function globalModuleDirs(
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform,
@@ -925,14 +897,8 @@ function observeHeldFileSet(
   }
 }
 
-/**
- * Bind the versioned file set the supported npm-global layout defines: the
- * manifest, its declared bin/codex.js entrypoint, and the platform backing
- * (manifest plus vendored binary) at the locations the layout's modeled Node
- * lookup produces. The bound set is deliberately small and versioned; this is
- * not an execution proof, an artifact-authenticity claim, or a
- * whole-tree-integrity claim.
- */
+// The bound set is deliberately small and versioned; this is not an execution proof, an
+// artifact-authenticity claim, or a whole-tree-integrity claim.
 function observeInstallContent(
   manifest: PackageManifestEvidence,
   npmPrefix: string,
@@ -971,7 +937,6 @@ function observeInstallContent(
 
   const globals = globalModuleDirs(env, platform, deps);
   const lstat = deps.lstat ?? lstatSync;
-  // Probe one modeled lookup lane in order; the first hit wins.
   const probeDirs = (
     dirs: readonly string[],
   ): { kind: "none" } | { kind: "hit"; path: string; dir: string } | { kind: "refuse" } => {
@@ -1062,11 +1027,6 @@ function observeInstallContent(
     requests.map(req => ({ role: req.role, digest: observed.get(req.role)?.digest })));
 }
 
-/**
- * Report OpenAI's standalone installer layout when no candidate is configured, or when the
- * configured candidate is that installer's own launcher. The report stays unmanaged: the
- * installer updates its own releases, and nothing here establishes which `codex` PATH selects.
- */
 async function inspectWindowsStandaloneCandidate(
   candidate: ReadOnlyCodexRuntimeCandidate | null,
   deps: CodexCliInstallProvenanceDeps,
@@ -1098,14 +1058,16 @@ async function inspectWindowsStandaloneCandidate(
   });
 }
 
-/** Inspect ownership of one configured Codex CLI candidate, without mutation. */
+function selectedCandidate(deps: CodexCliInstallProvenanceDeps, platform: NodeJS.Platform): ReadOnlyCodexRuntimeCandidate | null {
+  if (platform !== "win32" || !deps.windowsDesktop) return observeCodexRuntimeCandidateReadOnly(deps);
+  return { command: deps.windowsDesktop.launcher, version: null, evidence: "persisted" };
+}
+
 export async function inspectCodexCliInstall(
   deps: CodexCliInstallProvenanceDeps = {},
 ): Promise<CodexCliInstallReport> {
   const platform = deps.platform ?? process.platform;
-  const candidate: ReadOnlyCodexRuntimeCandidate | null = platform === "win32" && deps.windowsDesktop
-    ? { command: deps.windowsDesktop.launcher, version: null, evidence: "persisted" }
-    : observeCodexRuntimeCandidateReadOnly(deps);
+  const candidate = selectedCandidate(deps, platform);
   if (isWindowsPlatform(platform)) {
     const standalone = await inspectWindowsStandaloneCandidate(candidate, deps);
     if (standalone) return standalone;

@@ -1,13 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { acquireHomeLease, type HomeLease } from "../../src/runtime/home-lease";
-import { getValidAccessTokenForAccount, OAUTH_PROVIDERS, refreshGenericAccountWithLock } from "../../src/oauth";
+import { acquireHomeLease, setCliHomeLeaseForTests, type HomeLease } from "../../src/runtime/home-lease";
+import { getValidAccessTokenForAccount, OAUTH_PROVIDERS } from "../../src/oauth";
+import { setCredentialWaitsForTests } from "../../src/oauth/credential-protocol/timing";
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
 import {
-  createOAuthRefreshIntentLock, getAccountCredential, getAccountSet, getAuthRefreshIntentLockPath, getAuthRefreshIntentPath, getAuthStoreLockPath,
-  readOAuthRefreshIntent, saveAccountCredential, saveCredential,
+  getAccountCredential, getAccountSet, getAuthRefreshIntentLockPath, getAuthStoreLockPath, saveAccountCredential, saveCredential,
 } from "../../src/oauth/store";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -25,6 +26,7 @@ beforeEach(() => {
   process.env.OPENCODEX_HOME = home;
   lease = acquireHomeLease({ role: "server" });
   unavailable = false;
+  setCredentialWaitsForTests({ saveWaitMs: 30 });
   const exec = Database.prototype.exec;
   const fault = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
     if (unavailable && sql.endsWith("; BEGIN")) throw Object.assign(new Error("open failed"), { code: "SQLITE_CANTOPEN" });
@@ -35,6 +37,7 @@ beforeEach(() => {
 
 afterEach(() => {
   unavailable = false;
+  setCredentialWaitsForTests(null);
   for (const reset of restore.splice(0)) reset();
   lease.release();
   if (priorHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -67,8 +70,10 @@ async function rotate(provider: Provider) {
   const lock = getAuthRefreshIntentLockPath(provider, id);
   const auth = join(home, "auth.json");
   const before = readFileSync(auth);
-  await expect(resolve()).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+  // The new token is in its recovery record, so callers can use it although nothing may be written to the store.
+  expect(await resolve()).toBe("fresh");
   expect(readFileSync(auth)).toEqual(before);
+  expect(listCredentialRecords()).toMatchObject([{ record: { state: "rotated", next: { refresh: "second" } } }]);
   expect(existsSync(lock)).toBe(true);
   return { id, seen, resolve, lock };
 }
@@ -76,13 +81,12 @@ async function rotate(provider: Provider) {
 for (const provider of providers) {
   test(`${provider} retains a rotated OAuth successor across a writer fence refusal`, async () => {
     const { id, seen, resolve, lock } = await rotate(provider);
-    if (provider === "anthropic2") expect(readOAuthRefreshIntent(provider, id)?.attemptId).toBeDefined();
-    await expect(resolve()).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+    expect(await resolve()).toBe("fresh");
     unavailable = false;
     await until(() => !existsSync(lock));
     expect(getAccountCredential(provider, id)?.refresh).toBe("second");
     expect(await resolve()).toBe("fresh");
-    expect(readOAuthRefreshIntent(provider, id)).toBeUndefined();
+    expect(listCredentialRecords()).toEqual([]);
     expect(seen).toEqual(["first"]);
   }, SPAWN_BUDGET_MS);
 }
@@ -96,17 +100,6 @@ test("a replacement login wins over the pending OAuth save", async () => {
   expect(seen).toEqual(["first"]);
 }, SPAWN_BUDGET_MS);
 
-test("an Anthropic intent replacement cannot be cleared or committed through by a pending save", async () => {
-  const { id, lock } = await rotate("anthropic2");
-  const path = getAuthRefreshIntentPath("anthropic2", id);
-  const replacement = JSON.stringify({ ...readOAuthRefreshIntent("anthropic2", id), attemptId: "new-attempt" });
-  writeFileSync(path, replacement);
-  unavailable = false;
-  await until(() => !existsSync(lock));
-  expect(readFileSync(path, "utf8")).toBe(replacement);
-  expect(getAccountCredential("anthropic2", id)?.refresh).toBe("first");
-}, SPAWN_BUDGET_MS);
-
 test("a pending OAuth save stops on a higher writer epoch", async () => {
   const { id, lock } = await rotate("xai");
   const db = new Database(join(home, "config-mutation.sqlite"));
@@ -114,62 +107,20 @@ test("a pending OAuth save stops on a higher writer epoch", async () => {
   unavailable = false;
   await until(() => !existsSync(lock));
   expect(getAccountCredential("xai", id)?.refresh).toBe("first");
+  // The process that took the home over finds the new token here.
+  expect(listCredentialRecords()).toMatchObject([{ record: { state: "rotated", next: { refresh: "second" } } }]);
 }, SPAWN_BUDGET_MS);
 
-test("losing the account guard during a delayed interim save stops the remaining refresh", async () => {
-  const original = { access: "old", refresh: "first", expires: 1 };
-  await saveCredential("kimi", original);
-  const id = getAccountSet("kimi")!.activeAccountId;
-  const done = Promise.withResolvers<void>();
-  const guard = await createOAuthRefreshIntentLock("kimi", id).acquire();
-  let continued = false;
-  const result = refreshGenericAccountWithLock("kimi", id, {
-    ...OAUTH_PROVIDERS.kimi!,
-    async refresh(_token, _signal, _credential, _id, saveInterim) {
-      unavailable = true;
-      await saveInterim!("second");
-      continued = true;
-      return { access: "fresh", refresh: "second", expires: Date.now() + 3600_000 };
-    },
-  }, original, { intentLock: { acquire: async () => ({
-    ...guard, release() { guard.release(); done.resolve(); },
-  }) } });
-  await expect(result).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
-  const path = getAuthRefreshIntentLockPath("kimi", id);
-  writeFileSync(path, "replacement");
-  unavailable = false;
-  await done.promise;
-  expect(continued).toBe(false);
-  expect(readFileSync(path, "utf8")).toBe("replacement");
-  expect(getAccountCredential("kimi", id)?.refresh).toBe("first");
-}, SPAWN_BUDGET_MS);
-
-test("a retained OAuth successor survives an auth store lock timeout after fence repair", async () => {
-  const original = { access: "old", refresh: "first", expires: 1 };
-  await saveCredential("kimi", original);
-  const id = getAccountSet("kimi")!.activeAccountId;
-  const accountLock = getAuthRefreshIntentLockPath("kimi", id);
+test("a retained OAuth successor survives a held auth store lock after fence repair", async () => {
+  const { id, seen, lock } = await rotate("kimi");
   const storeLock = getAuthStoreLockPath();
-  const seen: string[] = [];
-  let elapsed = 0;
-  const work = refreshGenericAccountWithLock("kimi", id, {
-    ...OAUTH_PROVIDERS.kimi!,
-    async refresh(token) {
-      seen.push(token);
-      unavailable = true;
-      return { access: "fresh", refresh: "second", expires: Date.now() + 3_600_000 };
-    },
-  }, original, {
-    storeLock: { waitTimeoutMs: 1, now: () => elapsed, sleep: async () => { elapsed++; } },
-  });
-  await expect(work).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
   writeFileSync(storeLock, "another writer");
   unavailable = false;
-  // The next attempt hits the real file lock and exhausts its one-tick deadline.
-  await until(() => elapsed > 0);
+  await Bun.sleep(200);
   expect(getAccountCredential("kimi", id)?.refresh).toBe("first");
+  expect(existsSync(lock)).toBe(true);
   unlinkSync(storeLock);
-  await until(() => !existsSync(accountLock));
+  await until(() => !existsSync(lock));
   expect(getAccountCredential("kimi", id)?.refresh).toBe("second");
   expect(seen).toEqual(["first"]);
 }, SPAWN_BUDGET_MS);
@@ -188,7 +139,73 @@ for (const provider of providers) {
     const failure = await getValidAccessTokenForAccount(provider, id).catch(error => error);
     expect(calls).toBe(0);
     expect(failure).toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
-    expect(readOAuthRefreshIntent(provider, id)).toBeUndefined();
+    expect(listCredentialRecords()).toEqual([]);
     expect(getAccountCredential(provider, id)?.refresh).toBe("first");
   });
 }
+
+/** A command line has no lease of its own. It asks for the home for each write, and another owner answers with HOME_LEASE_BUSY. */
+async function commandLine(engine: "ts" | "rust") {
+  lease.release();
+  setCliHomeLeaseForTests(true);
+  restore.push(() => setCliHomeLeaseForTests(false));
+  await saveCredential("kimi", { access: "old", refresh: "first", expires: 1, accountId: "test", source: "oauth" });
+  const id = getAccountSet("kimi")!.activeAccountId;
+  const descriptor = join(home, "home-lease.json");
+  let owner: Database | undefined;
+  const leave = () => { owner?.close(); owner = undefined; rmSync(descriptor, { force: true }); };
+  restore.push(leave);
+  const occupy = () => {
+    owner = new Database(join(home, "home-lease.sqlite"));
+    owner.exec("BEGIN EXCLUSIVE");
+    if (engine === "rust") {
+      writeFileSync(descriptor, JSON.stringify({
+        schema: 1, role: "server", engine, homeId: "other-engine-home", version: "3.0.0", buildSha: null, pid: process.pid, startId: null, bootId: null,
+        writerEpoch: 1, stateRead: {},
+      }));
+    }
+  };
+  const def = OAUTH_PROVIDERS.kimi!;
+  const previous = def.refresh;
+  restore.push(() => { def.refresh = previous; });
+  const seen: string[] = [];
+  def.refresh = async token => {
+    seen.push(token);
+    occupy();
+    return { access: "fresh", refresh: "second", expires: Date.now() + 3600_000, accountId: "test", source: "oauth" };
+  };
+  return { id, seen, occupy, leave, resolve: () => getValidAccessTokenForAccount("kimi", id) };
+}
+
+test("a new token is saved when another command held the home for a moment", async () => {
+  const { id, seen, leave, resolve } = await commandLine("ts");
+  let pauses = 0;
+  const pause = spyOn(Bun, "sleepSync").mockImplementation(() => { if (++pauses === 3) leave(); });
+  restore.push(() => pause.mockRestore());
+  expect(await resolve()).toBe("fresh");
+  await until(() => listCredentialRecords().length === 0);
+  expect(pauses).toBeGreaterThanOrEqual(3);
+  expect(getAccountCredential("kimi", id)?.refresh).toBe("second");
+  expect(seen).toEqual(["first"]);
+}, SPAWN_BUDGET_MS);
+
+test("a new token waits in its record while a server of another engine owns the home", async () => {
+  const { id, seen, leave, resolve } = await commandLine("rust");
+  expect(await resolve()).toBe("fresh");
+  expect(getAccountCredential("kimi", id)?.refresh).toBe("first");
+  expect(listCredentialRecords()).toMatchObject([{ record: { state: "rotated", next: { refresh: "second" } } }]);
+  leave();
+  await until(() => listCredentialRecords().length === 0);
+  expect(getAccountCredential("kimi", id)?.refresh).toBe("second");
+  expect(seen).toEqual(["first"]);
+}, SPAWN_BUDGET_MS);
+
+test("nothing is sent while a server of another engine owns the home, and the login is not blamed", async () => {
+  const { id, seen, occupy, leave, resolve } = await commandLine("rust");
+  occupy();
+  expect(await resolve().catch(error => error)).toMatchObject({ code: "HOME_LEASE_BUSY", message: expect.stringContaining("another engine") });
+  leave();
+  expect(seen).toEqual([]);
+  expect(listCredentialRecords()).toEqual([]);
+  expect(getAccountSet("kimi")!.accounts.find(account => account.id === id)?.needsReauth).toBeUndefined();
+}, SPAWN_BUDGET_MS);

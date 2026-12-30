@@ -170,10 +170,6 @@ export async function handleCodexAuthAPI(
     });
   }
 
-  // Pool accounts and `__main__`, like pause. Spending is opt-in: an account not on the list is
-  // skipped by the next selection while a usage window is full, and a bound thread is released
-  // through the usual block reason, so nothing is cleared here. `{ all }` is the dashboard's
-  // global switch: on lists every current account, off clears the list.
   if (url.pathname === "/api/codex-auth/accounts/credits" && req.method === "PUT") {
     const parsed: unknown = await readManagementJsonBodyOr(req, null);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
@@ -238,10 +234,6 @@ export async function handleCodexAuthAPI(
     if (!exists) return jsonResponse({ error: "Account not found" }, 404);
 
     setCodexAccountPriority(runtimeConfig, id, priority);
-    // Both a pin and an order are the operator saying which account to use, so the newer
-    // statement wins. Without this a pin made before any order existed — an ordinary
-    // account switch — would outrank the order forever: it blocks preemption and caps
-    // every eligibility list at its own tier until that account drains or is paused.
     clearCodexAccountPin(runtimeConfig);
     saveRuntimeConfig(config, runtimeConfig);
     return jsonResponse({
@@ -279,14 +271,9 @@ export async function handleCodexAuthAPI(
     });
   }
 
-  // Manual escape from a quota cooldown. Injected Codex routing makes this proxy the only
-  // model path for Codex Desktop, so a cooldown that outlives the real upstream limit
-  // otherwise leaves editing config.toml as the user's only recovery.
-  //
-  // Existence is deliberately NOT disclosed: an unknown id returns 200 with cleared:false
-  // exactly like an account that simply had no live cooldown, so this route cannot be used
-  // to enumerate configured accounts. Cooldown state is runtime-only and independent of the
-  // account list, so 404 would carry no useful meaning anyway.
+  // Manual escape from a quota cooldown. Injected Codex routing makes this proxy the only model path
+  // for Codex Desktop, so a cooldown that outlives the real upstream limit otherwise leaves editing
+  // config.toml as the user's only recovery.
   if (url.pathname === "/api/codex-auth/accounts/clear-cooldown" && req.method === "POST") {
     const body = await readManagementJsonFields(req) as { id?: unknown };
     const id = typeof body.id === "string" ? body.id.trim() : "";
@@ -315,11 +302,6 @@ export async function handleCodexAuthAPI(
     return jsonResponse({
       activeCodexAccountId: getEffectiveActiveCodexAccountId(runtimeConfig) ?? null,
       pinned: isEffectiveCodexAccountPinned(runtimeConfig),
-      // Which account carries the pin, not just whether the active one does. Under
-      // round-robin or fill-first the pin caps the tier ceiling at its own tier while the
-      // strategy cursor moves freely inside that tier, so `pinned` alone goes false on a
-      // sibling's turn even though the pin is still suppressing every higher tier. The id
-      // lets a surface mark the account the operator actually chose.
       pinnedAccountId: pinnedCodexAccountId(runtimeConfig) ?? null,
       autoSwitchThreshold: runtimeConfig.autoSwitchThreshold ?? 80,
       upstreamFailoverThreshold: runtimeConfig.upstreamFailoverThreshold ?? 3,

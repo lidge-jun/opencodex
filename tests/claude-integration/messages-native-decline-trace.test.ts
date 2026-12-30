@@ -1,8 +1,3 @@
-/**
- * With `protocols.rollout.managedMessagesNative` on, a Messages route that declines the native
- * lane stays on the bridge and its trace names the rule that declined it. With the switch off
- * the trace is unchanged: no decline reason is recorded.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -87,7 +82,6 @@ describe("native Messages decline in the trace", () => {
     const { response, row } = await send(fixtureConfig(true));
     expect(response.status).toBe(200);
     expect(bodies).toHaveLength(1);
-    // The bridge rebuilt the request through the adapter: no top_k, internal streaming.
     expect(bodies[0]).not.toHaveProperty("top_k");
     expect(row.protocolTrace).toMatchObject({ inbound: "messages", mode: "legacy-bridge" });
     expect(row.protocolTrace?.reasonCodes).toContain("bridge-only-policy");

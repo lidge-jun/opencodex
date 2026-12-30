@@ -1,10 +1,3 @@
-/**
- * Management API routes for `Claude Code (SDK)` (`claude-cli`) multi-account profiles,
- * 0-turn quota refresh, pool strategy, auto-quota-probe toggle, and delegation opt-out.
- *
- * Lazy-loaded from `src/server/management-api.ts` on `/api/claude-cli/accounts` so unrelated
- * management requests never pull adapter or child-process modules onto the hot path.
- */
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -68,7 +61,6 @@ export interface ClaudeCliAccountRoutesDeps {
   probeProfile?: (profile: ClaudeCliAccountProfile, deps?: ClaudeProfileProbeDeps) => Promise<ClaudeProfileProbeResult>;
 }
 
-/** Open a short-lived private Terminal script so the user signs in directly via `claude`. */
 async function openClaudeLoginTerminal(profile: ClaudeCliAccountProfile): Promise<void> {
   const binary = findClaudeCliBinary("claude");
   if (!binary) throw new Error("claude CLI unavailable");
@@ -128,10 +120,6 @@ function signInProblem(
   return { status: recorded.status, detail: recorded.detail, checkedAt: recorded.checkedAt };
 }
 
-/**
- * The fields of an account or probe row that can repeat its login address, following
- * `privacy.maskEmails`. Anthropic names a personal organization after the address.
- */
 function projectAddresses<T extends { identity?: ClaudeCliAccountProfile["identity"]; displayLabel?: string; label?: string; detail?: string }>(
   ctx: ManagementContext,
   row: T,

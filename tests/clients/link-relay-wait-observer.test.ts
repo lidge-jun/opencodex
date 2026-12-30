@@ -154,7 +154,6 @@ describe("the Child relay's test-only wait observer", () => {
       const first = reader.read();
       home.enqueue(new TextEncoder().encode("one"));
       expect(decoder.decode((await first).value)).toBe("one");
-      // The reader holds the first chunk and has not asked again: the relay waits for it.
       expect(events).toEqual([true]);
       const second = reader.read();
       home.enqueue(new TextEncoder().encode("two"));

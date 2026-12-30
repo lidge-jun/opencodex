@@ -1,12 +1,6 @@
 import { forwardRef, type ButtonHTMLAttributes } from "react";
 import { cn } from "@/lib/utils";
 
-/*
- * Design system v2 button. The primary is a flat fill in the inverse primary
- * (white on dark, near-black on light); hover only eases it a touch. No
- * gradient, sheen or glow: the rest are quiet neutrals so one primary action
- * per surface stands out (foundations.md, "Motion and decoration").
- */
 const VARIANTS = {
   primary:
     "bg-accent text-on-accent shadow-sm hover:bg-accent/88",
@@ -26,10 +20,10 @@ const SIZES = {
   icon: "size-[var(--ocx-control-h)] p-0",
 } as const;
 
-export type ButtonVariant = keyof typeof VARIANTS;
-export type ButtonSize = keyof typeof SIZES;
+type ButtonVariant = keyof typeof VARIANTS;
+type ButtonSize = keyof typeof SIZES;
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ButtonSize;
 }

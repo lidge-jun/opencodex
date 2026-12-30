@@ -1,17 +1,4 @@
 import { providerCapabilityRefusal } from "./provider-capability-refusal";
-/**
- * Public OpenAI Videos API routes (#9110): `POST /v1/videos`, `GET /v1/videos/{id}` and
- * `GET /v1/videos/{id}/content`.
- *
- * A request's `model` selects the destination the way a routed model does: `<provider>/<model>`
- * names a configured row, and a bare model goes to `images.videoProvider`. The row must pass the
- * same validation as the `video_gen` bridge destination (`resolveVideoProviderRow`) and must opt in
- * with `videoApi: "openai"`; nothing else serves these routes, and a refused row never falls back.
- * The returned job `id` is an OCX handle (`video-handle.ts`) that brings poll and content back to
- * that row with that row's key. A configured key's provider/model scope is checked on all three
- * routes before any credential is used. Usage is recorded through the request log the dispatcher
- * writes for each call.
- */
 import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { formatErrorResponse } from "../bridge";
 import { sanitizeUpstreamErrorText } from "../adapters/upstream-http-error";
@@ -56,7 +43,6 @@ function invalid(message: string): Response {
   return formatErrorResponse(400, "invalid_request_error", message);
 }
 
-/** Resolve and validate the row for a provider name; every refusal is final. */
 function videoRow(config: OcxConfig, providerName: string): { auth: VideoProviderAuth } | Response {
   const selection = resolveVideoProviderRow(config, providerName, `video provider "${providerName}"`);
   if (!selection.ok) {

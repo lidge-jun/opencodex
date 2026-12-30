@@ -149,6 +149,13 @@ export const STATE_STORE_FORMATS: readonly StateStoreFormat[] = Object.freeze([
   coordination("local-credential-publication", "local-credential-publication.sqlite", "src/local-credentials/publication-fence.ts"),
   coordination("codex-401-claims", "codex-401-claims/*.sqlite", "src/codex/refresh-grant-state.ts"),
   coordination("local-credential-observers", "local-credential-observers/*.sqlite", "src/local-credentials/observation-lease.ts"),
+  // One token exchange under way or interrupted (OCP1). An older build cannot read the records, so
+  // src/update/credential-drain.mjs empties them before a downgrade.
+  credential("credential-wal", "credential-wal/*.json", "src/oauth/credential-protocol/wal.ts"),
+  coordination("credential-lease", "credential-lease/*.sqlite", "src/oauth/credential-protocol/lease.ts"),
+  authoritative("credential-retired", "credential-retired.sqlite", "src/oauth/credential-protocol/retired.ts"),
+  derived("credential-refresh-stats", "credential-refresh-stats.sqlite", "src/oauth/credential-protocol/stats.ts"),
+  authoritative("credential-drain-journal", "credential-drain-journal.json", "src/oauth/drain-pauses.ts"),
   authoritative("oauth-refresh-intent", "auth.refresh.*.lock.json", "src/oauth/refresh-intent.ts"),
   authoritative("nous-refresh-intent", ".nous-refresh-intent/*.json", "src/oauth/nous.ts"),
 

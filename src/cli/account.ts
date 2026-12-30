@@ -12,25 +12,17 @@ import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
 import { hasNonEmptyOverageAfterLimit, resetAtToMs, type StoredAccountQuota } from "../codex/quota-types";
 import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseTarget } from "./account-target";
 import { providerCodexAccountMode } from "../providers/registry";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import type { OcxConfig } from "../types";
 import {
-  cmdAddKey,
-  cmdAlias,
-  cmdAutoSwitch,
-  cmdClearCooldown,
-  cmdImport,
-  cmdPause,
-  cmdPauseExhausted,
-  cmdPriority,
-  cmdRefresh,
-  cmdRemove,
-  cmdRoutes,
+  cmdAddKey, cmdAlias, cmdAutoSwitch, cmdClearCooldown, cmdImport,
+  cmdPause, cmdPauseExhausted, cmdPriority, cmdRefresh, cmdRemove, cmdRoutes,
 } from "./account-extended";
 import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
-export type { AccountDeps, AccountRow, AccountType, ClassifyResult } from "./account-api";
+export type { AccountDeps } from "./account-api";
 type TargetProvenance = "live-oauth-list" | "config" | "codex";
 
 const MAIN_ALIAS = "main";
@@ -248,12 +240,14 @@ function quotaText(row: AccountRow): string {
   const parts: string[] = [];
   // Two spellings reach this DTO: the per-account provider probe reports `fiveHourPercent`,
   // while the Codex pool reports the same idea as `shortPercent`.
-  const short = quota.fiveHourPercent ?? quota.shortPercent;
-  if (typeof short === "number") parts.push(`5h ${short}%`);
-  if (typeof quota.weeklyPercent === "number") parts.push(`wk ${quota.weeklyPercent}%`);
+  const short = remainingPercentFromUsed(quota.fiveHourPercent ?? quota.shortPercent);
+  if (short !== null) parts.push(`5h ${short}% left`);
+  const weekly = remainingPercentFromUsed(quota.weeklyPercent);
+  if (weekly !== null) parts.push(`wk ${weekly}% left`);
   // Kiro bills a monthly allowance and reports no shorter window, so without this arm a
   // perfectly healthy Kiro account prints "-" and reads as broken.
-  if (typeof quota.monthlyPercent === "number") parts.push(`mo ${Math.round(quota.monthlyPercent)}%`);
+  const monthly = remainingPercentFromUsed(quota.monthlyPercent);
+  if (monthly !== null) parts.push(`mo ${monthly}% left`);
   // #8574: the stored weekly reading follows whichever of two live windows came last; say so.
   if (row.weeklyQuotaConflicts?.length) parts.push("(weekly windows conflict)");
   return parts.length > 0 ? parts.join(" ") : "-";

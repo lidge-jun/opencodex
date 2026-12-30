@@ -4,25 +4,8 @@ import type { TranslatorBudget } from "../lib/translator-budget";
 import { carryPacedStream, pacedQueuingStrategy } from "../lib/paced-stream";
 import { Buffer } from "node:buffer";
 
-/**
- * Shared client-facing SSE payload rewrite shell.
- *
- * Multiple opt-in transforms (image-gen namespace restore, item-id repair, …) compose into one
- * parse/stringify pass so a tee'd stream is not re-framed twice per event.
- */
-
 export type SsePayloadRewrite = (payload: string) => string;
 
-/**
- * Block-level SSE rewrite: maps one complete SSE event block (without its
- * blank-line delimiter) to zero or more replacement blocks. This is the
- * contract lifecycle repair needs: injecting missing canonical events
- * (#893) is impossible in the one-payload-in/one-payload-out model.
- *
- * `dispose` releases any retained state (budget-charged collectors) when the
- * relay tears down — terminal, EOF, cancel, or error. Relays call it exactly
- * once per teardown path.
- */
 export type SseBlockRewrite = ((block: string) => readonly string[]) & {
   dispose?: () => void;
 };
@@ -66,7 +49,6 @@ export function composeSseBlockRewrites(...rewrites: SseBlockRewrite[]): SseBloc
   return composed;
 }
 
-/** Split one complete SSE event block while retaining its original blank-line delimiter. */
 export function nextSseBlock(buffer: string): { block: string; delimiter: string; rest: string } | null {
   // The negative lookahead prevents backtracking from splitting one CRLF into two endings.
   const match = buffer.match(/(?:\r\n|\r(?!\n)|\n){2}/);
@@ -187,7 +169,6 @@ export function createSseBlockBuffer(
   };
 }
 
-/** Join all data lines from one SSE event according to the event-stream field rules. */
 export function sseDataPayload(block: string): string | null {
   let result = "";
   let found = false;
@@ -268,10 +249,6 @@ export function composeSsePayloadRewrites(...rewrites: SsePayloadRewrite[]): Sse
   };
 }
 
-/**
- * Relay an SSE body through a single JS pull wrapper, rewriting each event's data payload in place.
- * Non-data fields and framing are preserved; invalid JSON payloads are left to the rewrite callback.
- */
 export function relaySseWithPayloadRewrite(
   body: ReadableStream<Uint8Array>,
   rewrite: SsePayloadRewrite,

@@ -219,7 +219,6 @@ for (const mode of ["caller-forward", "managed-native", "translated"] as const) 
       }
       for (let i = 0; i < 100 && !upstreamCancelled; i++) await Bun.sleep(10);
       expect(upstreamCancelled).toBe(true);
-      // No transferred turn remains: all admission slots are available again.
       const leases = Array.from({ length: MAX_ACTIVE_TURNS }, () => tryAdmitTurn());
       try { expect(leases.every(Boolean)).toBe(true); }
       finally { for (const lease of leases) lease?.release(); }

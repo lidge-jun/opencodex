@@ -4,11 +4,7 @@ import type { ProviderBaseUrlChoice } from "../base-url-choices";
 export type ProviderAuthKind = "forward" | "oauth" | "key" | "local";
 export type MetadataModelIdNormalize = "case-insensitive";
 
-/**
- * Wire protocol a client spoke when it reached the proxy. Chat and Anthropic surfaces
- * translate into a Responses-shaped body and replay through `handleResponses`, so the
- * original inbound has to travel with the request or the replay looks native.
- */
+/** Wire protocol a client spoke when it reached the proxy. */
 export type InboundWire = "responses" | "chat" | "anthropic";
 
 /**
@@ -39,10 +35,7 @@ export type ProviderModelDiscoveryPredicate =
     }
   | {
       path: readonly string[];
-      /**
-       * A string-valued upstream target uses substring matching; an array-valued target uses
-       * exact element matching. Use `equalsAny` when the string must match in full.
-       */
+      /** A string-valued upstream target uses substring matching; an array-valued target uses exact element matching. */
       containsAny: readonly ProviderModelDiscoveryScalar[];
       caseInsensitive?: boolean;
     }
@@ -79,10 +72,7 @@ interface ProviderModelDiscoverySharedSpec {
   maxResponseBytes?: number;
   /** Optional lower raw-row ceiling; the process-wide hard ceiling still wins. */
   maxModels?: number;
-  /**
-   * If a valid extracted id starts with this prefix, strip it and re-validate the remainder.
-   * Empty/invalid remainders skip that row only.
-   */
+  /** If a valid extracted id starts with this prefix, strip it and re-validate the remainder. */
   stripIdPrefix?: string;
 }
 
@@ -103,10 +93,7 @@ type ProviderModelDiscoveryLocation =
       path?: never;
     };
 
-/**
- * Trusted live-model discovery policy. This metadata is registry-only: it must never be copied
- * into config.json, where a same-named custom provider could otherwise redirect a stored key.
- */
+/** Trusted live-model discovery policy. */
 export type ProviderModelDiscoverySpec = ProviderModelDiscoverySharedSpec & ProviderModelDiscoveryLocation;
 
 export interface ProviderRegistryEntry {
@@ -118,9 +105,8 @@ export interface ProviderRegistryEntry {
   alias?: string;
   authKind: ProviderAuthKind;
   /**
-   * Credential preset for an auxiliary service rather than a model transport.
-   * Its adapter is an identity marker and is intentionally absent from the
-   * routable adapter registry.
+   * Credential preset for an auxiliary service rather than a model transport. Its adapter is an
+   * identity marker and is intentionally absent from the routable adapter registry.
    */
   credentialOnly?: boolean;
   codexAccountMode?: CodexAccountMode;
@@ -128,80 +114,43 @@ export interface ProviderRegistryEntry {
   allowKeyAuthOverride?: boolean;
   allowPrivateNetworkByDefault?: boolean;
   keyOptional?: boolean;
-  /**
-   * Registry-only key-login policy for public model catalogs that cannot authenticate a key.
-   * The dashboard flow then reports the key as unverifiable instead of a false positive.
-   */
+  /** Registry-only key-login policy for public model catalogs that cannot authenticate a key. */
   apiKeyValidation?: "unknown";
-  /**
-   * Free-tier pricing (no paid subscription required). Distinct from `keyOptional`:
-   * free tiers may still require an API key (e.g. NVIDIA NIM free credits).
-   */
+  /** Free-tier pricing (no paid subscription required). */
   freeTier?: boolean;
   allowBaseUrlOverride?: boolean;
-  /**
-   * Do not claim an existing same-named key provider whose fixed destination differs from this
-   * preset. Enable for newly promoted ids so an older custom key cannot be silently retargeted.
-   */
+  /** Do not claim an existing same-named key provider whose fixed destination differs from this preset. */
   preserveCustomDestination?: boolean;
   /**
-   * Optional endpoint picker for providers with multiple official hosts
-   * (e.g. Qwen Cloud token plan vs pay-as-you-go). Requires `allowBaseUrlOverride`
-   * so the selected URL is honored at route time. A choice without `baseUrl` is "Custom".
+   * Optional endpoint picker for providers with multiple official hosts (e.g. Qwen Cloud token plan
+   * vs pay-as-you-go).
    */
   baseUrlChoices?: readonly ProviderBaseUrlChoice[];
   /** Static headers merged into every upstream request for this provider. */
   staticHeaders?: Record<string, string>;
   modelSuffixBracketStrip?: boolean;
   featured?: boolean;
-  /**
-   * Paid provider sponsorship under SPONSORS.md. `main` is reserved for model developers,
-   * `standard` for relays and gateways. The picker pins sponsor rows first (alphabetical among
-   * themselves) and labels them; nothing else reads this field. Routing, failover, quota, and
-   * defaults never consult it — that boundary is what SPONSORS.md promises users.
-   */
+  /** Paid provider sponsorship under SPONSORS.md. */
   sponsor?: { tier: "main" | "standard"; url: string };
   dashboardPreset?: boolean;
-  /**
-   * The upstream route or service this entry depends on is gone. Deprecated entries stay in the
-   * registry so saved providers keep resolving and a pinned adapter keeps loading, but they are
-   * excluded from the add-provider picker, the init menu, the featured list, and new key logins.
-   * The value is the operator-facing reason; it is registry-only and never seeded into saved
-   * config.
-   */
+  /** The upstream route or service this entry depends on is gone. */
   deprecated?: string;
   note?: string;
   dashboardUrl?: string;
   defaultModel?: string;
   models?: string[];
   liveModels?: boolean;
-  /**
-   * Registry-only per-model wire defaults for mixed OpenAI-compatible gateways.
-   * These are intentionally not seeded into saved config: an explicit `modelAdapters`
-   * entry must remain distinguishable and must always win over a default.
-   *
-   * A bare string applies to every inbound protocol. The object form scopes the
-   * default to the inbound surfaces named in `inbound`, which is how a model that is
-   * native on two wires can serve each client on the wire it already speaks instead
-   * of paying a translation hop.
-   */
+  /** Registry-only per-model wire defaults for mixed OpenAI-compatible gateways. */
   modelWireDefaults?: Record<string, ModelWireDefault>;
   /** Explicit Fast wire declaration; absence derives from the final model adapter. */
   fastWire?: FastWire | null;
-  /**
-   * Registry-only per-model override for the upstream request shape used behind a
-   * Codex Responses WebSocket turn. `false` keeps the client-facing WebSocket but
-   * asks the upstream Responses endpoint for bounded JSON, which the bridge then
-   * reframes as Responses events. Use only for upstreams whose streaming response
-   * can omit or indefinitely delay the terminal event.
-   */
+  /** Registry-only per-model override for the upstream request shape used behind a Codex Responses WebSocket turn. */
   modelResponsesUpstreamStreaming?: Record<string, boolean>;
   /** Registry-only repair for a model whose native Responses stream may omit its terminal. */
   modelResponsesTerminalRepair?: Record<string, ResponsesTerminalRepairPolicy>;
   /**
-   * Registry-only client-facing item-id repair policy (#938), filled onto the
-   * runtime provider only when the user has no explicit policy (derive.ts);
-   * never seeded into saved config.
+   * Registry-only client-facing item-id repair policy, filled onto the runtime provider only when the
+   * user has no explicit policy (derive.ts); never seeded into saved config.
    */
   responsesItemIdRepair?: {
     message?: string[];
@@ -209,78 +158,36 @@ export interface ProviderRegistryEntry {
     repairMissingTerminalIds?: boolean;
     repairInvalidIds?: boolean;
   };
-  /**
-   * Responses-API resource path for providers whose route is not `/v1/responses`.
-   * Unlike `modelWireDefaults` above, this IS seeded into saved config: it describes
-   * the provider's fixed endpoint rather than a default a user might want to override
-   * per model. DeepSeek documents `POST /responses` with no `/v1` segment.
-   */
+  /** Responses-API resource path for providers whose route is not `/v1/responses`. */
   responsesPath?: string;
-  /**
-   * Relative send path for the `openai-chat` wire, seeded into saved config exactly like
-   * `responsesPath`. Needed when one upstream serves both wires under different prefixes,
-   * because a per-model wire override changes the adapter and not the base URL.
-   */
+  /** Relative send path for the `openai-chat` wire, seeded into saved config exactly like `responsesPath`. */
   chatCompletionsPath?: string;
   /**
-   * Canonical or historical endpoints, kept so a saved custom provider that still points
-   * at one keeps receiving this row's metadata through `registryEntryForProviderDestination`.
-   * Destination matching is by adapter plus normalized base URL, so moving a row's wire or
-   * prefix would otherwise orphan every config a user wrote against the old address.
+   * Canonical or historical endpoints, kept so a saved custom provider that still points at one keeps
+   * receiving this row's metadata through `registryEntryForProviderDestination`.
    */
   destinationAliases?: readonly { readonly baseUrl: string; readonly adapter: string }[];
-  /**
-   * Responses upstream that stores nothing server-side. Stateful request parameters
-   * are dropped and `store` is pinned false, and orphaned tool results left by a
-   * replay miss are repaired rather than forwarded.
-   */
+  /** Responses upstream that stores nothing server-side. */
   statelessResponses?: boolean;
-  /**
-   * Responses parser requires an unambiguous call batch and its matched result batch
-   * to stay contiguous. This is seeded/backfilled like other fixed wire capabilities.
-   */
+  /** Responses parser requires an unambiguous call batch and its matched result batch to stay contiguous. */
   requiresAdjacentResponsesToolResults?: boolean;
-  /**
-   * Responses upstream that also rejects a tool call with no matching output anywhere in the
-   * replayed input. Seeded/backfilled like other fixed wire capabilities.
-   */
+  /** Responses upstream that also rejects a tool call with no matching output anywhere in the replayed input. */
   requiresPairedResponsesToolResults?: boolean;
-  /**
-   * When enabled, tool results that are present but empty are annotated on the wire.
-   * Seeded/backfilled like other fixed wire capabilities.
-   */
+  /** When enabled, tool results that are present but empty are annotated on the wire. */
   annotateEmptyToolOutputs?: boolean;
-  /**
-   * Registry default for the provider's `service_tier` support; see
-   * `OcxProviderConfig.supportsServiceTier`. Registry-only: backfilled (never
-   * overriding) at enrich/route time and deliberately NOT seeded into saved
-   * config, so an explicit user value stays distinguishable from the default
-   * (and the canonical openai seed comparison keeps its exact key set).
-   */
+  /** Registry default for the provider's `service_tier` support; see `OcxProviderConfig.supportsServiceTier`. */
   supportsServiceTier?: boolean;
   /** Registry default for OpenAI extended hosted web_search field support. */
   supportsOpenAiWebSearchToolFields?: boolean;
-  /**
-   * Registry-only smallest image edge, in pixels, that the upstream accepts on the
-   * `openai-chat` wire. Inline images below it are upscaled before sending, because the
-   * upstream rejects the whole request otherwise (Venice: "images must be at least 64x64").
-   */
+  /** Registry-only smallest image edge, in pixels, that the upstream accepts on the `openai-chat` wire. */
   minImageEdge?: number;
-  /**
-   * Registry-only: advertised max_output_tokens includes reasoning and shares the model's
-   * context window. For reasoning models whose output cap is at most half the window, subtract
-   * it from the effective input context so Codex compacts with the full reasoning cap free.
-   */
+  /** Registry-only: advertised max_output_tokens includes reasoning and shares the model's context window. */
   reserveReasoningOutputHeadroom?: boolean;
   /** Registry default for native Responses custom-tool support. */
   supportsResponsesCustomTools?: boolean;
   /** Registry default for exact model service-tier capability; explicit config keys win. */
   modelSupportsServiceTier?: Record<string, boolean>;
-  /**
-   * Registry-only service-tier defaults for an OAuth preset's explicit API-key transport.
-   * Applied only when `allowKeyAuthOverride` is true and the captured effective auth transport
-   * is key-based. Explicit provider config still wins field-by-field, including `false`.
-   */
+  /** Registry-only service-tier defaults for an OAuth preset's explicit API-key transport. */
   keyAuthServiceTier?: {
     supportsServiceTier?: boolean;
     modelSupportsServiceTier?: Record<string, boolean>;
@@ -293,10 +200,7 @@ export interface ProviderRegistryEntry {
    * `providers.<name>.fastEnabled: true` (see `providerFastSwitchOff`).
    */
   fastOptIn?: boolean;
-  /**
-   * Registry-only destination guard for `modelSupportsServiceTier`. This scopes vendor evidence
-   * without changing provider ownership, routing, authentication, or config validation.
-   */
+  /** Registry-only destination guard for `modelSupportsServiceTier`. */
   modelServiceTierCapabilityBaseUrlGuard?: (baseUrl: string) => boolean;
   /** Registry default for plaintext reasoning replay; see `OcxProviderConfig.preserveResponsesReasoningContent`. Registry-only like `supportsServiceTier`. */
   preserveResponsesReasoningContent?: boolean;
@@ -311,31 +215,19 @@ export interface ProviderRegistryEntry {
   /** Registry defaults for per-model Codex Responses verbosity support. */
   modelSupportsVerbosity?: Record<string, boolean>;
   /**
-   * Registry default applied to EVERY model of this provider, including ids that arrive from
-   * live discovery after this table was written.
-   *
-   * `modelSupportsVerbosity` only covers the ids enumerated here, so a newly discovered model
-   * fell through and re-advertised a control the upstream accepts and ignores. Where the opt-out
-   * is a property of the provider's API rather than of one model, declare it here; a per-model
-   * entry still wins over it.
+   * Registry default applied to EVERY model of this provider, including ids that arrive from live
+   * discovery after this table was written.
    */
   supportsVerbosity?: boolean;
   modelDiscovery?: ProviderModelDiscoverySpec;
   contextWindow?: number;
   modelContextWindows?: Record<string, number>;
-  /**
-   * Registry-supplied picker labels. Without these a routed row shows its raw slug,
-   * because `routedDisplayName` (codex/catalog/sync.ts) passes the slug through for every
-   * provider. An operator's `modelDisplayNames` still wins: derive only fills when absent.
-   */
+  /** Registry-supplied picker labels. */
   modelDisplayNames?: Record<string, string>;
   modelInputModalities?: Record<string, string[]>;
   /**
    * Provider-wide input modalities for every model `modelInputModalities` does not enumerate,
-   * including ids that arrive from live discovery. Declare it where the limit belongs to the
-   * provider's API rather than to one model; a per-model entry still wins over it. Registry-only
-   * and runtime-only: never seeded or enriched into saved config, and applied only while a provider
-   * points at this entry's destination (routed provider, vision eligibility).
+   * including ids that arrive from live discovery.
    */
   inputModalities?: string[];
   modelCapabilities?: OcxProviderConfig["modelCapabilities"];
@@ -346,11 +238,7 @@ export interface ProviderRegistryEntry {
   modelDefaultReasoningEfforts?: Record<string, string>;
   reasoningEffortMap?: Record<string, string>;
   modelReasoningEffortMap?: Record<string, Record<string, string>>;
-  /**
-   * Registry-authoritative models that send OpenAI's direct `reasoning_effort` field.
-   * Runtime enrichment uses this to repair stale preset metadata that still classifies a model
-   * as a thinking-budget/toggle model. This is registry-only and is never persisted as user config.
-   */
+  /** Registry-authoritative models that send OpenAI's direct `reasoning_effort` field. */
   directReasoningEffortModels?: string[];
   reasoningWireFormat?: OcxProviderConfig["reasoningWireFormat"];
   noVisionModels?: string[];
@@ -359,11 +247,7 @@ export interface ProviderRegistryEntry {
   noTopPModels?: string[];
   noStopModels?: string[];
   noPenaltyModels?: string[];
-  /**
-   * Registry-only seed for `OcxProviderConfig.noJsonSchemaModels`. Merged into the
-   * resolved provider at route time rather than persisted as user config, the same way
-   * `directReasoningEffortModels` above is registry-owned.
-   */
+  /** Registry-only seed for `OcxProviderConfig.noJsonSchemaModels`. */
   noJsonSchemaModels?: string[];
   /** Exact models with no established structured-output wire format. Registry-owned at routing. */
   noStructuredOutputModels?: string[];
@@ -371,11 +255,7 @@ export interface ProviderRegistryEntry {
   parallelToolCalls?: boolean;
   /** Opt this provider into forwarding prompt_cache_key (OpenAI-specific; strict backends reject it). */
   promptCacheKey?: boolean;
-  /**
-   * Opt-in: forward `service_tier` on the `/chat/completions` wire. Same hazard as
-   * `promptCacheKey` — an OpenAI-specific extension that strict gateways reject. Distinct from
-   * `supportsServiceTier`, which governs the Responses wire.
-   */
+  /** Opt-in: forward `service_tier` on the `/chat/completions` wire. */
   chatServiceTier?: boolean;
   /** OpenAI Chat EOF policy for gateways that omit terminal frames after complete tool calls. */
   openaiChatEofTolerance?: boolean;
@@ -395,9 +275,7 @@ export interface ProviderRegistryEntry {
   autoToolChoiceOnlyModels?: string[];
   preserveReasoningContentModels?: string[];
   requiresReasoningPlaceholderModels?: string[];
-  /**
-   * Opt this provider into visible thinking summaries (see OcxProviderConfig.showThinkingSummary).
-   */
+  /** Opt this provider into visible thinking summaries (see OcxProviderConfig.showThinkingSummary). */
   showThinkingSummary?: boolean;
   reasoningSplitModels?: string[];
   /** See OcxProviderConfig.inlineThinkTagModels. */

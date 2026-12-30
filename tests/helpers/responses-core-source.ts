@@ -53,6 +53,10 @@ export const RESPONSES_CORE_MODULES = [
   "core-auth.ts",
   "core-normalize.ts",
   "core-combo.ts",
+  "combo-admission.ts",
+  "combo-jev-decision.ts",
+  "combo-child-attempt.ts",
+  "combo-failure-advance.ts",
   // Reached from core-combo.ts: the per-target send-budget scope moved out of it (#9163).
   "combo-send-budget-scope.ts",
   "combo-target-binding.ts",
@@ -83,6 +87,9 @@ export const RESPONSES_CORE_MODULES = [
   // Reached from core-combo.ts: the fallback-policy guard on primary and JEV reselection hops (#9218).
   "combo-hop-check.ts",
   "request-prepare.ts",
+  "request-prepare-routing.ts",
+  "request-prepare-subagent.ts",
+  "request-prepare-auth.ts",
   // Reached from request-prepare.ts: leaving the Antigravity direct lane on a reroute (#9218).
   "request-prepare-direct-lane.ts",
   "input-admission-response.ts",
@@ -106,6 +113,11 @@ export const RESPONSES_CORE_MODULES = [
   "compaction-recovery-policy.ts",
   "memory-models.ts",
   "request-transport.ts",
+  "transport-copilot-negotiation.ts",
+  "transport-oauth-selection.ts",
+  "transport-adapter-binding.ts",
+  "transport-oauth-dispatch.ts",
+  "recovery-attempt-primitives.ts",
   // Reached from request-transport.ts: opt-in DeepSeek upload-backed image replay.
   "deepseek-image-files.ts",
   "request-sidecar-auth.ts",
@@ -117,6 +129,10 @@ export const RESPONSES_CORE_MODULES = [
   "account-auto-pause-recovery.ts",
   "passthrough-execution.ts",
   "passthrough-dispatch.ts",
+  "passthrough-tool-inspection.ts",
+  "passthrough-send-recovery.ts",
+  "passthrough-reset-recovery.ts",
+  "upstream-host-circuit.ts",
   "pre-send.ts",
   "passthrough-build-error.ts",
   // Reached from passthrough-dispatch.ts: exact-URL OpenGateway empty-completion recovery.
@@ -136,6 +152,10 @@ export const RESPONSES_CORE_MODULES = [
   "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
+  "passthrough-quota-outcomes.ts",
+  "passthrough-sse-rewrites.ts",
+  "passthrough-buffered-json.ts",
+  "passthrough-json-delivery.ts",
   "passthrough-plaintext-sse.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).
   "combo-required-tool-contract.ts",
@@ -151,6 +171,10 @@ export const RESPONSES_CORE_MODULES = [
   "completion-policy.ts",
   "run-turn-execution.ts",
   "adapter-dispatch.ts",
+  "adapter-send.ts",
+  "adapter-credential-recovery.ts",
+  "adapter-body-recovery.ts",
+  "adapter-failure-response.ts",
   // Reached from adapter-dispatch.ts: the non-2xx upstream message this proxy composes (#8352).
   "adapter-failure-message.ts",
   "antigravity-validation-refusal.ts",

@@ -16,7 +16,7 @@ export interface UpdateRestartServiceRecordDeps {
   lstat?: (path: string) => BigIntStats;
 }
 /** Maximum bytes per state candidate or platform definition: 1 MiB, including growth during read. */
-export const UPDATE_RESTART_SERVICE_RECORD_MAX_BYTES = 1024 * 1024;
+const UPDATE_RESTART_SERVICE_RECORD_MAX_BYTES = 1024 * 1024;
 const READ_CHUNK_BYTES = 64 * 1024;
 const FAILURE = "update_restart_service_record_unverified";
 const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");

@@ -28,10 +28,6 @@ export interface WindowsHeldPermissionApi {
 
 /** Names that Windows takes for a device in every folder, unless the path starts with \\?\. */
 const DEVICE = /^(?:con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?:[. ]|$)/i;
-/**
- * The names below the drive, or null for a path that two programs could take differently: a network share,
- * a stream, a device, or a name that ends with a dot or a space.
- */
 export function plainWindowsDrivePath(path: string): { root: string; names: string[] } | null {
   const plain = path.startsWith("\\\\?\\") ? path.slice(4) : path;
   if (!/^[A-Za-z]:\\[^/:*?"<>|\u0000-\u001f]*$/.test(plain) || /\\\\|[. ](?:\\|$)/.test(plain)) return null;
@@ -50,7 +46,7 @@ const sameName = (left: string, right: string): boolean => {
  * answers come from one handle, whose final path has to be the path that was asked for.
  * It looks at every folder once until forget() is called, which belongs before every pause between two reads.
  */
-export interface WindowsHeldPermissionReader { read(path: string, directory: boolean): WindowsPermissionRead; forget(): void }
+interface WindowsHeldPermissionReader { read(path: string, directory: boolean): WindowsPermissionRead; forget(): void }
 export function createWindowsHeldPermissionReader(api: WindowsHeldPermissionApi): WindowsHeldPermissionReader {
   const folders = new Map<string, boolean>();
   const once = (key: string, ask: () => boolean): boolean => {
@@ -142,8 +138,6 @@ function loadApi(): WindowsHeldPermissionApi & { readonly held: object } {
       if (bytes === null) return null;
       held.unicode.writeUInt16LE(bytes, 0); held.unicode.writeUInt16LE(bytes + 2, 2);
       held.handle.writeBigUInt64LE(0n, 0);
-      // SYNCHRONIZE, READ_CONTROL and FILE_READ_ATTRIBUTES, shared with everybody. FILE_OPEN with
-      // FILE_SYNCHRONOUS_IO_NONALERT and FILE_OPEN_REPARSE_POINT, and without FILE_OPEN_FOR_BACKUP_INTENT.
       const result = n.NtCreateFile(at.handle, 0x120080, at.attributes, at.status, null, 0, 7, 1, 0x200020, null, 0);
       const handle = held.handle.readBigUInt64LE(0);
       return result < 0 || handle === 0n ? null : handle;

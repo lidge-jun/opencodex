@@ -156,10 +156,6 @@ describe("openai-chat parallel tool call stream assembly", () => {
     expect(assembled(events)).toEqual([{ id: "late", name: "late_name", args: "{\"z\":9}" }]);
   });
 
-  // Previously this asserted the call was flushed with an empty name, on a "no silent drop"
-  // rationale. That invariant still holds and is now stronger: an unnamed call cannot vanish
-  // silently, because the turn fails loudly instead. What changed is the mechanism — emitting
-  // a call the Codex tool-call contract cannot dispatch was never a usable outcome (#1514).
   test("T7: name never arrives - turn fails closed instead of emitting an undispatchable call", async () => {
     const events = await collect(sse([
       chunkOf([{ index: 0, id: "anon", function: { name: null, arguments: "{\"q\":1}" } }]),

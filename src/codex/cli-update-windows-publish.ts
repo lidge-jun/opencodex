@@ -3,9 +3,6 @@ import { win32 } from "node:path";
 import { WINDOWS_NPM_LAUNCHERS, type WindowsCodexArchiveLayout } from "./cli-update-windows-layout";
 import { onlyWindowsImageChangeTime, sameWindowsInstall, windowsCodexOwnedPath, type WindowsInstallSnapshot } from "./cli-update-windows-observation";
 
-/** npm retires existing global launchers even with --no-bin-links. It must only see an empty
- * private prefix while Desktop owns the launchers. The three exact npm originals are the
- * installed equivalents of its generated launchers. Do not omit any of the package files. */
 export function desktopLayoutFiles(initial: WindowsInstallSnapshot, current: WindowsInstallSnapshot) {
   const entries = current.files.filter(f => windowsCodexOwnedPath(f.relativePath));
   for (const launcher of WINDOWS_NPM_LAUNCHERS) {
@@ -38,10 +35,8 @@ function move(from: string, to: string, identity: string, beforeRename?: () => v
   beforeRename?.();
   renameSync(from, to);
 }
-export type DesktopSwapResult = { rollback(beforeFirstMove?: () => void): boolean } | "unmodified" | "recovery-required";
+type DesktopSwapResult = { rollback(beforeFirstMove?: () => void): boolean } | "unmodified" | "recovery-required";
 
-/** Only the two package roots moved. A new file, namespace change or other writer
- * in either tree rules out deleting that tree during automatic restoration. */
 export function publishedPackagesMatch(staged: WindowsInstallSnapshot, current: WindowsInstallSnapshot,
   nativePath: string, pinned?: (before: string, after: string) => boolean) {
   const packages = (input: WindowsInstallSnapshot): WindowsInstallSnapshot => ({
@@ -65,10 +60,7 @@ function undoMoves(moves: readonly DirectoryMove[], begin?: () => void): boolean
   return true;
 }
 
-/** Called synchronously under the prefix/selection locks after the last process scan.
- * Paths come only from the two fixed package names. npm never receives the real prefix.
- * A failed rename reverses only this call's successful, still identifiable moves.
- * On an indeterminate reversal, leave staging and the lock in place for recovery. */
+// Hold prefix and selection locks from the final process scan through every rename.
 export function installDesktopPackages(prefix: string, staging: string, layout: WindowsCodexArchiveLayout,
   original: WindowsInstallSnapshot, staged: WindowsInstallSnapshot): DesktopSwapResult {
   const moves: DirectoryMove[] = [];
@@ -94,7 +86,6 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
       if (old) plan.push({ from: to, to: saved, identity: old });
       plan.push({ from, to, identity });
     }
-    // Keep the move ledger alive until the caller finishes validating the new CLI.
     const rollback = (beforeFirstMove?: () => void) => {
       if (attempted) return false;
       try {
@@ -104,11 +95,8 @@ export function installDesktopPackages(prefix: string, staging: string, layout: 
             if (directory(win32.join(root, rel)) !== observed(inventory, rel)) return false;
           }
         }
-        // Every destination must still contain the exact directory we placed.
         if (!moves.every(step => directory(step.to) === step.identity)) return false;
         if (packages.some(rel => directory(win32.join(active, rel)) !== null)) return false;
-        // Reading the namespace can fail transiently. Keep the original image pin
-        // and capability until the last source/target checks for the first rename.
         return undoMoves(moves, () => {
           attempted = true;
           beforeFirstMove?.();

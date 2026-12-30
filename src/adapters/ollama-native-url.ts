@@ -1,10 +1,4 @@
-/**
- * URL policy for Ollama's native REST API.
- *
- * The built-in Ollama provider historically stored an OpenAI-compatible `/v1` base URL.  The
- * native adapter deliberately canonicalizes that compatibility spelling only for Ollama's known
- * local/cloud hosts.  An arbitrary custom host with a `/v1` path is never silently rewritten.
- */
+/** URL policy for Ollama's native REST API. */
 
 export type OllamaNativeEndpointKind = "local" | "cloud" | "custom";
 
@@ -76,16 +70,7 @@ export function isCanonicalOllamaCloudUrl(baseUrl: string): boolean {
   return ollamaNativeEndpointKind(baseUrl) === "cloud";
 }
 
-/**
- * Build the native chat endpoint from a configured base URL.
- *
- * Recognized compatibility forms on canonical Ollama hosts:
- *   - `/`, `/api`, `/api/chat`
- *   - legacy `/v1` and `/v1/chat/completions`
- *
- * For an unrelated custom host only `/`, `/api`, and `/api/chat` are accepted.  In particular,
- * `/v1` is rejected instead of being stripped or guessed at.
- */
+/** Build the native chat endpoint from a configured base URL. */
 export function ollamaNativeChatUrl(baseUrl: string): string {
   const url = parseBaseUrl(baseUrl);
   const kind = endpointKind(url);

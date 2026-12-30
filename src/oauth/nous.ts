@@ -34,13 +34,13 @@
  * was not consumed, so the submitted token is never automatically replayed.
  */
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { OAuthController, OAuthCredentials } from "./types";
 import { getAuthStorePath } from "./store";
-import { atomicWriteFile, hardenConfigDir, hardenExistingSecret } from "../config";
-import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
+import { hardenExistingSecret } from "../config";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBytes } from "../lib/bounded-body";
+import { sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 
 export const NOUS_PORTAL_BASE_URL = "https://portal.nousresearch.com";
 export const NOUS_INFERENCE_BASE_URL = "https://inference-api.nousresearch.com/v1";
@@ -155,13 +155,6 @@ interface RefreshIntent {
   updatedAt: number;
 }
 
-export class RefreshIntentIOError extends Error {
-  constructor(message: string, cause?: unknown) {
-    super(message, cause ? { cause } : undefined);
-    this.name = "RefreshIntentIOError";
-  }
-}
-
 function refreshIntentDir(): string {
   return join(getAuthStorePath(), "..", ".nous-refresh-intent");
 }
@@ -171,15 +164,9 @@ function refreshIntentPath(refreshToken: string): string {
   return join(refreshIntentDir(), `${hash}.json`);
 }
 
-/**
- * Validate a persisted refresh-intent payload BEFORE trusting it. A syntactically
- * valid JSON blob is not enough: `{}` or a wrong-shaped object must not silently
- * produce `status === undefined` (which would bypass the replay guard). We only
- * accept an object whose `status` is exactly one supported state and whose
- * `updatedAt` is a finite number. Anything else is treated as `uncertain` —
- * never as absent — so a corrupt intent can never make a possibly-consumed
- * token replayable.
- */
+// Validate a persisted refresh-intent payload BEFORE trusting it. A syntactically valid JSON blob is
+// not enough: `{}` or a wrong-shaped object must not silently produce `status === undefined` (which
+// would bypass the replay guard).
 function parseRefreshIntent(raw: string): RefreshIntent {
   let value: unknown;
   try {
@@ -220,38 +207,6 @@ function readRefreshIntent(refreshToken: string): RefreshIntent | undefined {
   }
 }
 
-function writeRefreshIntent(refreshToken: string, status: RefreshIntentStatus): void {
-  // Before the mkdir/chmod below, which would otherwise touch the real home first.
-  assertNotRealHomeUnderTest(dirname(getAuthStorePath()));
-  const dir = refreshIntentDir();
-  // Hardened, owner-only directory + atomic (temp+rename) write. Throws on
-  // failure so the caller can fail closed instead of refreshing blind.
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  // mkdirSync only applies the mode at creation; re-apply owner-only on an
-  // existing directory so a permissive pre-existing dir is corrected. Fail
-  // closed: if the directory cannot be hardened to owner-only, do not write
-  // refresh-intent data into a directory a local attacker may observe.
-  chmodSync(dir, 0o700);
-  hardenConfigDir();
-  const path = refreshIntentPath(refreshToken);
-  try {
-    atomicWriteFile(path, JSON.stringify({ status, updatedAt: Date.now() } satisfies RefreshIntent));
-  } catch (error) {
-    throw new RefreshIntentIOError(`Failed to durably record Nous refresh intent (${status}); refusing refresh to avoid replaying a possibly-consumed token`, error);
-  }
-}
-
-function clearRefreshIntent(refreshToken: string): void {
-  try {
-    rmSync(refreshIntentPath(refreshToken), { force: true });
-  } catch (error) {
-    if (error instanceof Error && (error as NodeJS.ErrnoException).code === "ENOENT") return;
-    // A non-ENOENT failure to clear is concerning but non-fatal for the caller;
-    // the next replay guard still keys off the (now possibly stale) file.
-    throw new RefreshIntentIOError("Failed to clear Nous refresh intent", error);
-  }
-}
-
 /**
  * True when replaying this refresh token is unsafe: we previously submitted it
  * and either got a response (so it may have been consumed) or failed to confirm
@@ -261,6 +216,11 @@ function clearRefreshIntent(refreshToken: string): void {
  */
 export function nousRefreshIntentBlocksReplay(refreshToken: string): boolean {
   return readRefreshIntent(refreshToken)?.status !== undefined;
+}
+
+export function removeNousRefreshIntent(refreshToken: string): void {
+  try { unlinkSync(refreshIntentPath(refreshToken)); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 }
 
 // ── Base URL hardening (review blocker #1, also flagged by multiple reviewers) ─
@@ -323,13 +283,6 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-/**
- * Best-effort multiauth identity from the Nous inference JWT claims. The Portal
- * mints these tokens per login; `sub` is the stable subject and `email` is
- * lowercased when present. Opaque (non-JWT) tokens carry no identity and are
- * rejected downstream by the `inference:invoke` scope gate (parseTokenPayload),
- * so a usable access token is always a decodable JWT.
- */
 export function identityFromNousTokens(accessToken: string): { accountId?: string; email?: string } {
   const payload = decodeJwtPayload(accessToken);
   if (!payload) return {};
@@ -366,18 +319,13 @@ function jwtGrantsInference(payload: NousJwtPayload | undefined): boolean {
 export class NousTokenError extends Error {
   /** When true, the token cannot be saved/used and the account needs re-auth. */
   public readonly terminal: boolean;
-  /**
-   * When set, the (already rotated) refresh token to persist before re-auth, so
-   * the caller can drive a clean re-authentication without discarding the
-   * rotation the server already performed (review #5). Only the refresh token
-   * is retained (never the access token), and the property is non-enumerable so
-   * it is not leaked by structured logging/serialization (review: credentials
-   * must not be enumerable Error properties).
-   */
+  // When set, the (already rotated) refresh token to persist before re-auth, so the caller can drive
+  // a clean re-authentication without discarding the rotation the server already performed (review
+  // #5).
   private readonly rotatedRefresh?: string;
 
   constructor(
-    status: number | undefined,
+    public readonly status: number | undefined,
     public readonly oauthError: string | undefined,
     message: string,
     options?: { cause?: unknown; terminal?: boolean; credentials?: OAuthCredentials },
@@ -617,9 +565,6 @@ async function pollForToken(
       if (await sleepUntilDeadline(waitMs)) continue;
       break;
     }
-    // Parse under the same deadline that covered the request headers. Keep the
-    // read outside the fetch retry catch: a bounded-reader error or caller
-    // cancellation is an observed response failure, not a safe poll retry.
     const payload = await readOAuthJsonOrEmpty(response, effectiveSignal) as NousTokenResponse;
     // Parse once and pass the payload through to the failure path (review #8),
     // so we never try to re-read a body that has already been consumed.
@@ -668,134 +613,32 @@ export async function loginNous(ctrl: OAuthController): Promise<OAuthCredentials
 }
 
 /**
- * Refresh a Nous Portal session. The refresh token travels in the
- * `x-nous-refresh-token` header; the server rotates it on every successful
- * refresh, and the rotated token is what the caller persists.
- *
- * Failure-atomicity contract (review blocker #2): a durable refresh-intent is
- * recorded before the request and cleared only after the rotated token is
- * obtained. After dispatch, every non-2xx response (including 429 and unknown
- * 4xx) leaves the intent "uncertain" — a client-class status does not prove the
- * single-use token was not consumed, so the old token stays blocked and a later
- * refresh refuses to replay it, forcing re-auth instead of a session-revoking
- * replay. The intent is cleared only after the rotated credential is durably
- * persisted by the store.
+ * Refresh a Nous Portal session. The refresh token travels in the `x-nous-refresh-token` header and works
+ * once: the Portal rotates it on every refresh. The credential protocol owns the replay guard, so this
+ * sends the token once and reports the new one before anything in the answer is checked.
  */
-export async function refreshNousToken(refreshToken: string, signal?: AbortSignal): Promise<OAuthCredentials> {
-  // Validate the OAuth base URL first (independent of the token): a malformed
-  // or non-HTTPS override must fail before we record any refresh intent, so a
-  // bad URL never leaves a "submitted" intent behind (which would otherwise
-  // make the next call refuse to replay the token).
-  const baseUrl = resolvePortalBaseUrl();
-  // Never blindly replay a token whose outcome we could not confirm earlier:
-  // a prior submission got a server response (so it may have been consumed) or
-  // failed to persist its rotation. Replaying it could trigger
-  // `refresh_token_reused` and revoke the session.
-  if (nousRefreshIntentBlocksReplay(refreshToken)) {
-    throw new NousTokenError(
-      undefined,
-      "refresh_token_reused",
-      "Refusing to replay a refresh token with an unconfirmed prior outcome (previous rotation may not have persisted)",
-      { terminal: true },
-    );
-  }
-  // Record that we are about to submit this token. It stays "submitted" after a
-  // successful rotation until the store confirms persistence of the rotated
-  // token (via clearNousRefreshIntent) — so a crash before persistence leaves
-  // the old token refused on replay instead of silently reused.
-  // Fail-closed: if we cannot durably record the intent, refuse the refresh.
-  try {
-    writeRefreshIntent(refreshToken, "submitted");
-  } catch (ioErr) {
-    // The write happens BEFORE dispatch, so the credential has not been
-    // rejected or consumed. Fail closed (abort the refresh) but surface a
-    // NON-terminal operational error: the coordinator must not mark the account
-    // needsReauth merely because local persistence infrastructure is broken.
-    throw new RefreshIntentIOError(
-      "Refusing refresh: could not durably record the refresh-intent guard (fail-closed)",
-      ioErr,
-    );
-  }
-
-  let response: Response;
+export async function refreshNousToken(
+  refreshToken: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
+  let baseUrl: string;
+  try { baseUrl = resolvePortalBaseUrl(); }
+  catch (cause) { throw cause instanceof Error ? Object.assign(cause, { requestNotSent: true }) : cause; }
   const effectiveSignal = requestSignal(signal);
-  try {
-    response = await fetch(`${baseUrl}/api/oauth/token`, {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/x-www-form-urlencoded",
-        "x-nous-refresh-token": refreshToken,
-      },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        client_id: NOUS_OAUTH_CLIENT_ID,
-      }),
-      redirect: "error",
-      signal: effectiveSignal,
-    });
-  } catch (netErr) {
-    // The request may have reached the server and rotated the token even on a
-    // timeout/abort/connection error — we cannot prove it did NOT. Mark the
-    // intent uncertain so the submitted token is never replayed; the next
-    // refresh will force a clean re-auth instead of risking reuse.
-    try {
-      writeRefreshIntent(refreshToken, "uncertain");
-    } catch {
-      // If we cannot even mark uncertain, the worst case is a later blind
-      // replay; prefer surfacing the original network error so it is retried
-      // through the normal path, which will re-encounter the guard if the file
-      // later becomes readable.
-    }
-    throw netErr;
-  }
-
-  if (!response.ok) {
-    const status = response.status;
-    // The request reached the Portal's token endpoint. A non-2xx response does
-    // NOT establish that the single-use refresh token was not consumed: 429
-    // rate limits, unknown/custom 4xx, and gateway-generated client-class
-    // errors can all be returned AFTER the remote side processed (and consumed)
-    // the token. Only a response whose documented OAuth semantics prove
-    // non-consumption would be safe to retry, and no such Nous contract is
-    // documented (invalid_grant/refresh_token_reused are explicitly terminal).
-    // Fail closed: retain the durable intent as uncertain so the submitted
-    // token is never automatically replayed.
-    try {
-      writeRefreshIntent(refreshToken, "uncertain");
-    } catch {
-      // The pre-dispatch "submitted" intent is still on disk, which also
-      // blocks replay; surface the original HTTP error below.
-    }
-    const payload = await readOAuthJsonOrEmpty(response, effectiveSignal);
-    throw tokenErrorFromPayload(status, payload);
-  }
-
-  // The server responded 200 — the submitted token may now be consumed. If we
-  // fail to parse the rotated token, mark the intent uncertain so we never
-  // replay it. On success we deliberately LEAVE the intent as "submitted"
-  // (the store clears it once the rotated token is persisted).
-  try {
-    const creds = parseTokenPayload(
-      (await readOAuthJson(response, effectiveSignal)) as NousTokenResponse,
-      refreshToken,
-    );
-    return creds;
-  } catch (e) {
-    try {
-      writeRefreshIntent(refreshToken, "uncertain");
-    } catch {
-      // already throwing the parse error below; do not mask it
-    }
-    throw e;
-  }
-}
-
-/**
- * Clear the durable refresh-intent for a token. The account store calls this
- * after `mergeAccountCredential` persists the rotated token, closing the
- * uncertain-outcome window opened by `refreshNousToken`.
- */
-export function clearNousRefreshIntent(refreshToken: string): void {
-  clearRefreshIntent(refreshToken);
+  const response = await sendTokenRequest(`${baseUrl}/api/oauth/token`, {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/x-www-form-urlencoded",
+      "x-nous-refresh-token": refreshToken,
+    },
+    body: new URLSearchParams({ grant_type: "refresh_token", client_id: NOUS_OAUTH_CLIENT_ID }),
+    redirect: "error",
+    signal: effectiveSignal,
+  });
+  if (!response.ok) throw tokenErrorFromPayload(response.status, await readOAuthJsonOrEmpty(response, effectiveSignal));
+  const payload = (await readOAuthJson(response, effectiveSignal)) as NousTokenResponse;
+  const rotated = nonEmptyString(payload.refresh_token);
+  // A missing or unchanged token is no rotation; parseTokenPayload ends the login for it.
+  if (rotated && rotated !== refreshToken) await onRotated?.(rotated);
+  return parseTokenPayload(payload, refreshToken);
 }

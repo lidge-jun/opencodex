@@ -112,7 +112,6 @@ describe("CCA Claude tool-result image ordering", () => {
           { name: "second", id: "call_B", args: {} },
           { name: "third", id: "call_C", args: {} },
         ]);
-        // Assert the final compiled envelope, not a filtered list that hides interleaving.
         expect(contents[2].parts).toEqual([responseA, responseB, responseC, imageA, imageB]);
       });
     }

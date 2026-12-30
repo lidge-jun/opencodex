@@ -33,11 +33,6 @@ function sliding(sample: ReadonlyQuotaHistorySample, key: ActivationWindow): boo
     && Math.abs(row.reset - sample.observedAt - span[key]) <= SKEW;
 }
 
-/**
- * Classify only consecutive observations of one live credential. A moving zero is
- * evidence for one opt-in start. Matching response headers after use can retire a
- * premature deadline even if intervening traffic has evicted the idle samples.
- */
 export function observedActivation(
   rows: readonly ReadonlyQuotaHistorySample[], generation: number, quota: StoredAccountQuota | null,
   setting: ActivationSetting, retained: CodexQuotaAutoRefreshWindows, now: number,
@@ -72,7 +67,6 @@ export function observedActivation(
     if (due <= now + FRESH || latest.observedAt - prior.observedAt < GAP
       || !sliding(prior, key) || !sliding(latest, key)) continue;
     if ((holds[key] ?? 0) > now) continue;
-    // Readings from before our own successful request say nothing about its result.
     if (prior.observedAt <= (readBefore[key] ?? 0)) continue;
     start[key] = current.reset;
   }
@@ -184,8 +178,6 @@ export function preparePoolStart(
       disk.codexQuotaAutoRefresh![id] = next;
       return { changed, value: { next, accepted, early, holds, prior, previous: current, previousHolds } };
     });
-    // The config writer may run selection twice or rebase it. Only the final
-    // published subset can record a claim. Commit SQLite before allowing I/O.
     const outcome = !start.fiveHour && !start.weekly ? select() : withIdleQuotaStartLock(() => {
       const scope = poolQuotaHistoryIdentity(id);
       if (!scope || scope !== expectedScope) return;

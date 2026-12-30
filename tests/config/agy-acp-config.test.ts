@@ -1,4 +1,3 @@
-/** Configuration rules for the local ACP providers: Antigravity (plan 080, B2/R2-1) and Mistral Vibe (#9569). */
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -253,7 +252,6 @@ describe("antigravity-acp configuration", () => {
       expect(result.ok).toBe(false);
       expect(messages(result)).toContain("uses the CLI's own sign-in");
     }
-    // An empty key is the keyless seeding representation and stays valid.
     expect(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, apiKey: "" } })).ok).toBe(true);
   });
 
@@ -261,7 +259,6 @@ describe("antigravity-acp configuration", () => {
     expect(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, models: ["claude-opus-5-5"] } })).ok).toBe(true);
     expect(messages(validateConfigCandidate(config({}, { "my-agy": { ...acp, models: ["gpt-6-sol"] } })))).toContain("Gemini and Claude models only");
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, modelAliases: { "gpt-x": "gx" } } })))).toContain("Gemini and Claude models only");
-    // A stale canonical row saved with another adapter is still the ACP provider.
     expect(messages(validateConfigCandidate(config({}, { "antigravity-acp": { ...acp, adapter: "google", apiKey: "AIza-test" } })))).toContain("uses the CLI's own sign-in");
   });
 
@@ -307,7 +304,6 @@ describe("antigravity-acp configuration", () => {
     for (const [extra, providers] of cases) {
       expect(messages(validateConfigCandidate(config(extra, providers)))).toContain("cannot be a subagent fallback");
     }
-    // A bare id both providers list could resolve to either: refused, conservatively.
     expect(agyAcpConfigIssues(config({ subagentModelFallback: ["gemini-3.8-flash"] }) as never)).toHaveLength(1);
     // An unplaceable id falls to the default provider.
     expect([...selectorCandidateProviders(config({ defaultProvider: "antigravity-acp" }) as never, "mystery-model")]).toEqual(["antigravity-acp"]);
@@ -420,7 +416,6 @@ describe("antigravity-acp configuration", () => {
     // Provider and model aliases are matched case-insensitively by the router.
     expect(messages(validateConfigCandidate(config({ subagentModelFallback: ["AGY/gemini-3.8-flash"] }, { "antigravity-acp": { ...acp, alias: "agy" } })))).toContain("cannot be a subagent fallback");
     expect(messages(validateConfigCandidate(config({ subagentModelFallback: ["Flash-ACP"] }, { "antigravity-acp": { ...acp, modelAliases: { "gemini-3.8-flash": "flash-acp" } } })))).toContain("cannot be a subagent fallback");
-    // A model only google lists, with the seeded canonical row present, stays allowed.
     expect(validateConfigCandidate(config({ subagentModelFallback: ["gemini-9-google-only"] }, { google: { ...google, models: ["gemini-9-google-only"] } })).ok).toBe(true);
   });
 
@@ -499,7 +494,6 @@ describe("mistral-vibe-acp configuration (#9569)", () => {
       expect(vibeAcpConfigIssues(vibeConfig({}, { "mistral-vibe-acp": { ...vibe, ...field } }) as never).map(issue => issue.message).join("\n")).toContain("uses Vibe's own sign-in");
     }
     expect(messages(validateConfigCandidate(vibeConfig({}, { "mistral-vibe-acp": { ...vibe, apiKey: "mistral-test-key" } })))).toContain("providers.mistral-vibe-acp.apiKey");
-    // A custom row on the vibe-acp adapter is the same provider.
     expect(messages(validateConfigCandidate(vibeConfig({}, { "my-vibe": { ...vibe, apiKey: "mistral-test-key" } })))).toContain("uses Vibe's own sign-in");
   });
 

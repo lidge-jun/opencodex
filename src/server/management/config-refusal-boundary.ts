@@ -12,10 +12,6 @@ function isUnlimited(principal: ManagementPrincipal | undefined): boolean {
   return principal === undefined || principal === "admin-token" || principal === "gui-session";
 }
 
-/**
- * Refuse a config write on a file from a later build before its handler runs. The save checks again. A
- * principal limited to one capability is left to the handler, which rejects what it may not do.
- */
 export function assertConfigWriteAllowed(method: string, pathname: string, principal?: ManagementPrincipal): void {
   if (isUnlimited(principal) && writesConfigFile(method, pathname)) assertPersistedConfigNotNewer();
 }

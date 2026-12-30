@@ -107,7 +107,6 @@ describe("cyber_policy error fidelity", () => {
       type: "invalid_request_error",
       code: "invalid_request_error",
     });
-    // Bare model-id collision must not become a cyber refusal.
     expect(classifyError(404, "upstream_error", "No provider configured for model: cyber_policy").code)
       .not.toBe(CYBER_POLICY_ERROR_CODE);
   });

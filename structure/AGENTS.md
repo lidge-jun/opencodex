@@ -28,9 +28,10 @@ structure doc.
   is how `04_transports-and-sidecars.md` reached 1,860 lines before this folder was reorganised.
 - Doc entries live in one JSON file per tier under `manifest/`, listed in order by `docFiles` in
   `manifest.json`; within a tier, a doc's position in its file is its reading order. A single
-  manifest reached the repository's 2,000-line file cap, so the doc map is split by
+  manifest reached the former 2,000-line file cap, so the doc map is split by
   tier and `manifest.json` keeps the tiers, contracts and grace lists.
-- A doc stays under the line budget in `manifest.json`. Over budget, split it along a topic boundary
+- [`AGENTS.md`](../AGENTS.md#hard-size-and-complexity-caps) sets the tiered code limits.
+  The `structure/` doc cap remains **600 lines** per `manifest.json`. Split longer docs along a topic boundary
   and give each half its own manifest entry. A `grace.oversizeDocs` entry is for a split already
   planned; the gate drops it again once the doc is back under budget.
 - **Stage a new file before running the gate.** Repository paths are resolved through the git index,
@@ -108,11 +109,14 @@ choice, why, and consequences.
 
 [`overview.md`](overview.md) is the invariant index. Each entry needs a stable `INV-<AREA>-NN` id, and a
 bound entry adds an `Enforced by` line naming exactly one `tests/**.test.ts` path, with that id repeated
-in a comment inside the test.
+in a comment inside the test. These comments are machine-checked anchors.
+Keep each one with the behavioral test or static guard that enforces the invariant.
+Never bind an invariant to a throwaway grep of implementation source.
 
 Be precise about the strength of that binding, because it is easy to overstate:
 
-- It proves the test file exists and claims the id. Deleting or renaming the file fails the gate.
+- The gate checks that the test file exists and contains the id. Reviewers check that the id
+  appears in a comment beside the relevant assertions.
 - It does **not** prove the assertions inside still cover the rule. Moving the assertions to another
   file while leaving the comment behind passes. Only review catches that.
 

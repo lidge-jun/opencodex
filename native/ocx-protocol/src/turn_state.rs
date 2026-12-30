@@ -67,11 +67,6 @@ impl TurnReplaySeal {
     pub fn allows_dispatch(&self, send_class: SendClass) -> bool {
         !self.is_sealed() || send_class.is_non_turn()
     }
-
-    /// Direct physical-send backstop for turn-carrying requests.
-    pub fn allows_physical_turn_send(&self) -> bool {
-        !self.is_sealed()
-    }
 }
 
 /// Unified pure sans-IO coordinator for one logical turn.

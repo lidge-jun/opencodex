@@ -35,7 +35,7 @@ import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./suba
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
-import { reconcileOAuthProviders } from "../oauth";
+import { reconcileOAuthProviders, startCredentialRecovery } from "../oauth";
 import { coolComboTargetForCommittedTerminal } from "../combos";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
 import { invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
@@ -236,7 +236,7 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
-  reconcileOAuthProviders(startupConfig);
+  reconcileOAuthProviders(startupConfig); startCredentialRecovery(startupConfig);
   const config = migrate ? migrateStartupZaiResponses(migrateStartupXaiResponses(startupConfig)) : startupConfig;
   warnPlaintextV2AgentMessagesStartup(config);
   warnAgentTaskRecoveryStartup(config);
@@ -256,9 +256,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // indistinguishable from "never chose". Pin those to subscription once so an upgrade
   // never silently moves a deliberate subscriber onto proxy.
   if (migrate) runClaudeAuthModeStartupMigration(config, () => saveConfig(config));
-  // Resolve unattended service-home authority before any Codex lock, cache, owner,
-  // journal, or credential path. Both positive foreign evidence and an unprovable
-  // ownership state are non-authority.
   setStartupCacheInvalidationWrite(false);
   const resolveServiceHomes = deps.resolveServiceHomes ?? currentServiceHomes;
   let startupOwnershipHomes: ReturnType<typeof currentServiceHomes> | null = null;
@@ -296,12 +293,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
       setStartupCacheInvalidationWrite(outcome.kind === "completed" && outcome.value === true);
     } catch { /* no readable Codex home: nothing to invalidate */ }
   }
-  // Arm the `claudeCode` hand-edit guard (devlog 260726_claude_auth_auto/040 H1) BEFORE
-  // the server can serve a request, and AFTER the startup migrations above — those run
-  // against a config nobody else holds and are the documented exception to the save
-  // boundary, so the baseline should reflect what they wrote. Arming is eager on
-  // purpose: a lazy "arm on first save" loses exactly the hand edit made before that
-  // first save, which is the case the guard exists for.
   armClaudeCodeBaseline(config);
   // usage.jsonl already persists every request; rehydrate the in-memory Logs ring so
   // /api/logs (and the GUI) survive `ocx stop` / `ocx start` process restarts.
@@ -317,10 +308,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // this line is the only one appending to usage.jsonl and the only one that may compact it.
   configureUsageLedger(config);
   registerCodexCooldownRecoveryProbeWorker(config);
-  // Issue #42 Phase 3: opt-in archived auto-cleanup (default OFF). Unref'd hourly
-  // tick for daily/weekly; startup evaluation is fire-and-forget after listen.
-  // Heavy work runs in a Worker via the single-flight job controller.
-  // Keep live config.policy in sync when background runs advance nextRun/lastRun.
   const applyPolicy = (policy: StorageCleanupPolicy) => {
     config.storageCleanupPolicy = policy;
   };
@@ -431,16 +418,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     // chat wire it is translated into; each Gemini path admits only its own HTTP method.
     const gemini = parseGeminiNativePath(path);
     if (gemini) return geminiRouteAllows(gemini, req.method);
-    // Realtime voice — a directly-spawned `codex app-server` needs these for desktop voice
-    // the same way it needs /v1/responses. Two shapes, same trust model as /v1/responses:
-    //  - standalone sessions (codex-rs thread/realtime/start, WebSocket transport):
-    //    WebSocket upgrades on the bare /v1/realtime and /v1/live paths only;
-    //  - WebRTC calls (desktop v3 voice): POST call-create on /v1/live or
-    //    /v1/realtime/calls, then the sideband join as a WebSocket upgrade on the keyed
-    //    /v1/live/{callId}, /v1/realtime/calls/{callId}, or /v1/realtime?call_id= form
-    //    (the join reaches this listener through the injected
-    //    experimental_realtime_ws_base_url; openai/codex #35830).
-    // Plain HTTP on the upgrade paths stays rejected.
     const isWebSocketUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
     if (path === "/v1/realtime") return isWebSocketUpgrade;
     if (path === "/v1/live") return isWebSocketUpgrade || req.method === "POST";
@@ -873,8 +850,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
     activateLab(config, labConfigDir);
   }
 
-  // Reset-credit auto-redemption (#822) is opt-in; a default install constructs nothing here.
-  // Activation is synchronous (timer registration only); network work happens on the timer.
   if (config.resetCreditAutoRedeem?.enabled === true) {
     activateResetCreditAutoRedeem(config, {
       accountId: MAIN_CODEX_ACCOUNT_ID,

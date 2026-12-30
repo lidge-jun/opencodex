@@ -1,8 +1,3 @@
-/**
- * The managed native Messages builder (src/adapters/anthropic/passthrough.ts, PF-08): the
- * allowlisted source body with the wire model, the adapter's own URL, pinned version and key
- * placement, and nothing taken from the caller.
- */
 import { describe, expect, test } from "bun:test";
 import { ANTHROPIC_API_VERSION, createAnthropicAdapter } from "../../../src/adapters/anthropic";
 import {
@@ -52,7 +47,6 @@ describe("buildAnthropicMessagesPassthroughRequest", () => {
     expect(built.wireBody).not.toHaveProperty("context_management");
     expect(built.wireBody).not.toHaveProperty("mcp_servers");
     expect(built.wireBody).not.toHaveProperty("container");
-    // The source is not mutated.
     expect(SOURCE.model).toBe("client-selector");
   });
 
@@ -128,7 +122,6 @@ describe("buildAnthropicMessagesPassthroughRequest", () => {
     // A cache_control key inside a tool schema is caller data, not a breakpoint.
     expect((upgraded.tools as Array<{ input_schema: unknown }>)[0]!.input_schema).toEqual(source.tools[0]!.input_schema);
     expect((upgraded.tools as Array<{ input_examples: unknown }>)[0]!.input_examples).toEqual(source.tools[0]!.input_examples);
-    // The caller's object graph is copied on write, never mutated.
     expect(source.tools[0]!.cache_control).toEqual({ type: "ephemeral" });
     expect(SOURCE.system[0]!.cache_control).toEqual({ type: "ephemeral" });
 

@@ -1,9 +1,3 @@
-/**
- * First-party model bindings (claudeCode.intercept.modelMap): a Claude Desktop Code tab picker id
- * mapped to an opencodex route, honoured only for requests on the claude-intercept ingress.
- * The request-path proof through a real CONNECT tunnel lives in
- * tests/server/claude-intercept-integration.test.ts.
- */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";

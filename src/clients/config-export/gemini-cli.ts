@@ -1,9 +1,6 @@
 /**
- * Gemini CLI, checked against `@google/gemini-cli` 0.74.1.
- *
- * The endpoint is only read from the environment, and `~/.gemini/.env` is the user's file for that. It counts only in
- * the API-key sign-in mode, which is `security.auth.selectedType` in `~/.gemini/settings.json`. The connection is
- * therefore three values in two files. There is no model list to write: the model is the one the user starts it with.
+ * Gemini CLI, checked against `@google/gemini-cli` 0.74.1. It counts only in the API-key sign-in
+ * mode, which is `security.auth.selectedType` in `~/.gemini/settings.json`.
  */
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";

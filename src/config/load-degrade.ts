@@ -95,7 +95,6 @@ export function hardenExistingSecret(path: string): void {
     }
   }
 }
-/** Load only: discard invalid optional pins without rewriting the file or losing providers. */
 export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
@@ -152,7 +151,7 @@ export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string
  * `streamMode` to "auto"; surface that once so a hand-edited typo (e.g.
  * "legacy_tee") is discoverable instead of silently changing stream shape.
  */
-export function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
+function warnDegradedStreamMode(rawParsed: unknown, validated: OcxConfig): void {
   if (!rawParsed || typeof rawParsed !== "object") return;
   const raw = (rawParsed as Record<string, unknown>).streamMode;
   if (raw !== undefined && validated.streamMode === undefined) {
@@ -257,7 +256,6 @@ export function sanitizeAgyAcpForLoad(
       : segment).join(".");
     warn(path + ": " + issue.message + " " + repair);
   };
-  // Each provider's issues are recomputed after the previous provider's repairs, so indices stay valid.
   for (const [unattendedIssues, fieldIssues] of [
     [agyAcpUnattendedTargetIssues, agyAcpProviderFieldIssues],
     [vibeAcpUnattendedTargetIssues, vibeAcpProviderFieldIssues],
@@ -314,17 +312,9 @@ export function sanitizeAgyAcpForLoad(
   }
 }
 
-/**
- * Load-time degradation for helper `anthropicInstance` (loadConfig only). A malformed id, or one
- * that conflicts with its block's backend or model, drops just that key with a warning, so the
- * helper inherits the request's pool and every provider/key survives. Validated writes still
- * reject the value and file diagnostics still report it from the raw document.
- *
- * Each location is checked in isolation, global blocks first, so a Claude override is judged
- * against the already-degraded global block it inherits from. An override that owns no
- * `anthropicInstance` of its own is left untouched: the conflicting key lives in the global
- * block, which is valid on its own, and the inherited value is still a well-formed instance.
- */
+// Load-time degradation for helper `anthropicInstance` (loadConfig only). A malformed id, or one
+// that conflicts with its block's backend or model, drops just that key with a warning, so the
+// helper inherits the request's pool and every provider/key survives.
 export function sanitizeAnthropicSidecarInstanceForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   const asRecord = (value: unknown): Record<string, unknown> | undefined =>
     value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -501,7 +491,6 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed inputModalities; restricting input modalities to text`);
       provider.inputModalities = ["text"];
     }
-    // Probe provenance is a label, not a declaration: a malformed hand edit loses the label only.
     if (modelCapabilityProbesConfigError(provider.modelCapabilityProbes) !== null) {
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilityProbes; dropping probe provenance`);
       delete provider.modelCapabilityProbes;
@@ -530,15 +519,9 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
   }
 }
 
-/**
- * Load-time degradation for `providers.<name>.modelCosts`, mirroring
- * {@link sanitizeRetryOn429ForLoad}. A hand-edited malformed display-price row
- * must not fail the whole config parse — that would back up config.json and
- * fall back to defaults, dropping otherwise valid providers and the default
- * route for a typo in a non-runtime display field. Invalid rows are dropped
- * with a warning; strict rejection stays at the management/write boundary
- * (providerManagementConfigError).
- */
+// A hand-edited malformed display-price row must not fail the whole config parse — that would back
+// up config.json and fall back to defaults, dropping otherwise valid providers and the default route
+// for a typo in a non-runtime display field.
 export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object") return;
   const root = parsed as Record<string, unknown>;
@@ -749,7 +732,7 @@ export function warnDegradedCodexQuotaAutoRefresh(rawParsed: unknown, validated:
  * also why it needs a voice: nothing else about the config looks different afterwards,
  * and silently ungrouped credentials read as capacity the pool does not have.
  */
-export function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
+function degradedCredentialGroupsWarning(rawParsed: unknown): string | null {
   const pool = rawConfigRecord(rawConfigRecord(rawParsed)?.pool);
   if (!pool || pool.credentialGroups === undefined) return null;
   const parsed = credentialGroupsSchema.safeParse(pool.credentialGroups);
@@ -772,19 +755,7 @@ export function warnDegradedCredentialGroups(rawParsed: unknown): void {
  * mutation. Say so out loud. Compares the raw array against the validated one,
  * the same shape as the degrade warnings above.
  */
-/**
- * Give every salvaged key a stable, targetable id.
- *
- * Pure and deterministic on purpose. Two earlier spellings were wrong: minting a
- * UUID inside the schema transform handed out a different id on every parse, and
- * repairing-then-writing during `loadConfig` put a file write on the read path,
- * where it could clobber a concurrent legitimate save with a stale snapshot.
- *
- * So the replacement id is derived from the entry's position, which is already
- * how the file orders these rows: same file in, same ids out, no I/O and no
- * randomness. It is not derived from the secret — a public identifier should
- * never be a function of key material.
- */
+/** Give every salvaged key a stable, targetable id. */
 export function normalizeApiKeyIds(config: OcxConfig): OcxConfig {
   const keys = config.apiKeys;
   if (!keys?.length) return config;
@@ -1113,7 +1084,7 @@ export function malformedTelemetryWarning(rawParsed: unknown): string | null {
   return `telemetry${field ? `.${field}` : ""} ignored: invalid telemetry consent configuration`;
 }
 
-export function warnDegradedTelemetry(rawParsed: unknown): void {
+function warnDegradedTelemetry(rawParsed: unknown): void {
   const warning = malformedTelemetryWarning(rawParsed);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }
@@ -1231,13 +1202,6 @@ export function warnDegradedNativeSubagentConfig(rawParsed: unknown, config: Ocx
   }
 }
 
-/**
- * Registry metadata can gain service-tier capability after a config was written. An explicit
- * `fastWire: null` remains authoritative on load and on whole-document writes; rejecting either
- * would discard or lock access to unrelated providers and API keys. Direct contradictions within
- * one provider row remain schema errors through the outer config refinement, where the dynamic
- * provider name can be redacted before it reaches diagnostics.
- */
 export function inheritedFastWireConflictProviderNames(
   config: Pick<OcxConfig, "providers">,
 ): string[] {

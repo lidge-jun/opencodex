@@ -4,13 +4,10 @@ import { getConfigDir } from "../config/paths";
 import { CODEX_CLI_VERSION_MANAGER_ROOT_ENV_SLOTS } from "../update/codex-cli-update-launch-policy.mjs";
 import type { CodexCliInstallProvenanceDeps } from "./cli-install-provenance";
 import { WINDOWS_NPM_LAUNCHERS } from "./cli-update-windows-layout";
+import { backupName, desktopShimRecordMatches } from "./cli-windows-shim-record";
 import { windowsShimContent } from "./shim-wrapper-write";
 
-/**
- * A Windows Desktop sidecar has no Node launch proof. The existing, installed
- * autostart set is a separate selection, local to this worker and to the whole
- * held-file callback. No dashboard path, submitted candidate or PATH lookup.
- */
+// This selection exists only for the lifetime of the pinned, local autostart files.
 export interface WindowsDesktopSelection {
   readonly launcher: string;
   readonly config: string;
@@ -20,8 +17,6 @@ export interface WindowsDesktopSelection {
 type FinishSelection = () => Promise<void>;
 const held = new WeakMap<WindowsDesktopSelection, () => FinishSelection>();
 
-/** Only the current callback can extend its exact handle set. No fresh path lookup
- * can replace it, and releasing waits for both final observations to pass. */
 export function retainDesktopSelection(deps: CodexCliInstallProvenanceDeps): FinishSelection {
   const target = heldDesktopSelection(deps);
   if (!target) throw new Error("desktop_selection_expired");
@@ -33,26 +28,6 @@ export function heldDesktopSelection(deps: CodexCliInstallProvenanceDeps): Windo
   return target && held.has(target) && deps.configDir === target.config
     && deps.env?.PATH === win32.dirname(target.node) && deps.env.PATHEXT === ".EXE;.CMD"
     && !deps.env.CODEX_CLI_PATH && deps.arch === "x64" ? target : undefined;
-}
-
-export function desktopShimRecordMatches(bytes: Uint8Array, prefix: string): boolean {
-  try {
-    const record = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    if (!record || record.platform !== "win32" || record.mode !== undefined || record.schema !== undefined
-      || !Array.isArray(record.wrappers) || record.wrappers.length !== 3) return false;
-    const expected = new Set(WINDOWS_NPM_LAUNCHERS.map(item => win32.join(prefix, item.relativePath)));
-    for (const entry of record.wrappers) {
-      if (!expected.delete(entry.wrapperPath) || entry.originalPath !== entry.wrapperPath
-        || entry.backupPath !== backupName(entry.wrapperPath) || entry.preserveOnly !== undefined
-        || entry.realPath !== undefined) return false;
-    }
-    return record.wrapperPath === record.wrappers[0].wrapperPath && record.originalPath === record.wrapperPath
-      && record.backupPath === backupName(record.wrapperPath) && !record.preserveOnly && !record.realPath;
-  } catch { return false; }
-}
-
-function backupName(path: string): string {
-  return win32.join(win32.dirname(path), win32.basename(path).replace(/^codex/, "codex.opencodex-real"));
 }
 
 export async function withWindowsDesktopSelection<T>(

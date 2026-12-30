@@ -1,8 +1,6 @@
 /**
- * ProviderCatalog — the browse surface of the add-provider modal:
- * `ACP / SDK` | `Accounts` | `Free API` | `Paid API` | `Local` tabs over a single
- * searchable scroll list, and account login rows on the Accounts tab. Presentational:
- * presets/usage arrive via props; view state (tab, query) lives here; selection lifts up.
+ * Add-provider catalog: 5 browse tabs (`ACP / SDK` | `Accounts` | `Free API` | `Paid API` | `Local`)
+ * over a searchable scroll list. Presentational; selection lifts up to AddProviderModal.
  */
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useT } from "../../i18n/shared";
@@ -84,32 +82,21 @@ export default function ProviderCatalog({
   onManage,
 }: {
   presets: CatalogPreset[];
-  /** Already-configured provider names in the active target, so ACP / SDK rows route Manage/Add appropriately. */
   existingNames?: readonly string[];
-  /** Optional map of configured providers (enables matching custom-named ACP rows by adapter). */
   existingProviders?: Readonly<Record<string, { adapter: string }>>;
   usageRank?: Record<string, number>;
   presetsLoading?: boolean;
   initialTier?: CatalogTier;
-  /**
-   * The unified search text, owned by the modal. It lives up there because the
-   * add-provider modal's Escape handler is on `window` and registers before this
-   * component's would: Escape has to clear a non-empty query instead of closing the
-   * dialog, and a child listener never gets the chance.
-   */
+  /** Unified search text owned by AddProviderModal so Escape clears query before closing. */
   query: string;
   onQueryChange: (value: string) => void;
   onSelectPreset: (preset: CatalogPreset) => void;
   onSelectCustom: () => void;
-  /** Open the full-note popup for a row whose note is clamped. Owned by the modal. */
   onShowNote?: (preset: CatalogPreset) => void;
-  /** Accounts-tab login rows; empty (default) degrades to preset-only rendering. */
   accountRows?: AccountLoginRow[];
   accountStatus?: Record<string, AccountLoginStatus>;
   busyProvider?: string | null;
-  /** Authorization URL / device code for the account-row login in flight. */
   loginHint?: CatalogLoginHint | null;
-  /** Paste-a-redirect-or-code state, owned by the modal so the catalog stays presentational. */
   paste?: {
     value: string;
     busy: boolean;
@@ -121,7 +108,6 @@ export default function ProviderCatalog({
   onLogin?: (provider: string, addAccount?: boolean) => void;
   onCancelLogin?: (provider: string) => void;
   onLogout?: (provider: string) => void;
-  /** Jump to the provider's Accounts surface in the workspace. */
   onManage?: (provider: string) => void;
 }) {
   const t = useT();
@@ -150,19 +136,14 @@ export default function ProviderCatalog({
     activeTabRef.current?.focus({ preventScroll: true });
   };
 
-  /**
-   * Entering or leaving search mode, and switching tabs, replaces the dataset entirely.
-   * Restoring an old scroll offset onto a different list lands somewhere meaningless, so
-   * the list goes back to the top instead.
-   */
+  // Reset list scroll when switching tabs or toggling search mode.
   useEffect(() => {
     if (rowsRef.current) rowsRef.current.scrollTop = 0;
   }, [tier, searching]);
 
   const catalog = useMemo(() => presets.filter(p => p.id !== "custom"), [presets]);
 
-  /** Usage-ranked order only after usage arrives; until then keep stable label order
-   * so a slow /api/usage (~5s cold) cannot flash a catalog resort. */
+  // Usage-ranked once usage arrives; alphabetical before then so slow /api/usage never flashes.
   const ranked = useMemo(() => {
     const hasUsage = Object.keys(usageRank).length > 0;
     return catalog.toSorted((a, b) => {
@@ -182,17 +163,7 @@ export default function ProviderCatalog({
     [buckets.accounts],
   );
 
-  /**
-   * Search mode replaces browse mode rather than filtering inside it. While a query is
-   * live the selected tab is frozen and every group is rendered, because a jump from
-   * Free API to Accounts would not merely change which rows are listed - it changes the kind
-   * of row, from a preset-select button to a login row with Log in and Add account
-   * buttons. Clearing the query returns to the tab the user actually chose.
-   *
-   * Account rows also match their backing preset's label (e.g. "xAI Grok", "Anthropic Claude",
-   * "experimental"), so a query that names the preset still surfaces the actionable login row
-   * instead of dropping it and falling back to an uncovered preset button.
-   */
+  // Search freezes the active tab and matches account rows plus their backing preset labels.
   const accountMatches = useMemo(() => {
     if (!searching) return [...accountRows];
     const q = query.trim().toLowerCase();
@@ -204,12 +175,7 @@ export default function ProviderCatalog({
     });
   }, [accountRows, accountPresetsById, query, searching, busyProvider]);
 
-  /**
-   * Account-tier presets that are NOT already represented by an `accountRows` login row
-   * (such as the OAuth credential sibling `kimi-responses`, or OAuth presets when a caller
-   * renders the catalog without `accountRows`). Always deduped against the full `accountRows`
-   * set so a login-owned provider can never reappear as a raw preset during search.
-   */
+  // Account-tier presets not already owned by an accountRows login row (e.g. kimi-responses).
   const uncoveredAccountPresets = useMemo(() => {
     const uncovered = dropPresetsCoveredByAccounts(buckets.accounts, accountRows);
     if (!searching) return uncovered;
@@ -252,19 +218,10 @@ export default function ProviderCatalog({
   const totalMatches = TIER_TABS.reduce((sum, candidate) => sum + (counts[candidate] ?? 0), 0);
   const matchedTiers = TIER_TABS.filter(candidate => (counts[candidate] ?? 0) > 0);
 
-  /**
-   * What is actually on screen right now. In browse mode that is one tab, and it is NOT
-   * `totalMatches`: the accounts bucket is unfiltered while browsing, and an OpenAI login
-   * row is almost always present, so keying the loading and empty states off the total
-   * left a still-loading tab rendering a blank pane instead of saying it was loading.
-   */
+  // Browse loading/empty states key off the visible tab count, not totalMatches.
   const visibleCount = searching ? totalMatches : (counts[tier] ?? 0);
 
-  /**
-   * A chip scrolls its group into view; it does not change `tier`. Focus moves to the
-   * heading so a keyboard user lands where they aimed - unless a login is in flight,
-   * because that row owns the paste field the user may be typing into.
-   */
+  // Scroll the target search group into view without stealing focus during an in-flight login.
   const jumpToGroup = (candidate: CatalogTier) => {
     const container = rowsRef.current;
     const heading = container?.querySelector<HTMLElement>(`[data-catalog-group="${candidate}"]`);
@@ -295,8 +252,7 @@ export default function ProviderCatalog({
   );
 
   const badges = (p: CatalogPreset) => {
-    // A subscription CLI row is keyless because the CLI owns the account, not because it is
-    // free: it gets its own badge, and neither the Free nor the API-key badge.
+    // Subscription CLI rows are keyless because the CLI owns the account, not because they are free.
     const subscriptionCli = isSubscriptionCliProvider(p);
     const auth = subscriptionCli ? <span className="badge badge-amber">{t("modal.badge.subscriptionCli")}</span>
       : p.codexAccountMode === "direct" ? <span className="badge badge-green">{t("modal.badge.direct")}</span>
@@ -304,10 +260,8 @@ export default function ProviderCatalog({
       : p.auth === "oauth" ? <span className="badge badge-accent">{t("modal.badge.oauth")}</span>
       : p.auth === "forward" ? <span className="badge badge-green">{t("modal.badge.codexLogin")}</span>
       : p.auth === "local" ? <span className="badge badge-amber">{t("modal.badge.local")}</span>
-      : p.keyOptional ? null // keyless free: the Free badge alone says it all
+      : p.keyOptional ? null
       : <span className="badge badge-muted">{t("modal.badge.apiKey")}</span>;
-    // Free pricing is orthogonal to auth: NVIDIA (freeTier + key required) shows BOTH
-    // the Free badge and the API-key badge — free pricing never hides a key requirement.
     const free = (p.freeTier || p.keyOptional) && p.auth === "key" && !subscriptionCli
       ? <span className="badge badge-green">{t("modal.badge.free")}</span>
       : null;
@@ -315,14 +269,7 @@ export default function ProviderCatalog({
       ? <span className="badge badge-accent provider-catalog-sponsor" title={p.sponsorUrl}>{t("modal.badge.sponsor")}</span>
       : null;
     const anthropicCredit = p.id === "anthropic-apikey"
-      ? (
-        <span
-          className="badge badge-green provider-catalog-credit-badge"
-          title={t("modal.anthropicMonthlyCreditHint")}
-        >
-          {t("modal.anthropicMonthlyCreditBadge")}
-        </span>
-      )
+      ? <span className="badge badge-green provider-catalog-credit-badge" title={t("modal.anthropicMonthlyCreditHint")}>{t("modal.anthropicMonthlyCreditBadge")}</span>
       : null;
     return <>{sponsor}{anthropicCredit}{free}{auth}</>;
   };
@@ -338,9 +285,6 @@ export default function ProviderCatalog({
     return (
       <div key={p.id} className="provider-catalog-row-wrap">
         {isAcpRow ? (
-          // First-class ACP / SDK rows carry explicit Manage and + Add account controls
-          // on their own action strip below the header so labels never clip or overlap on
-          // narrow viewports, and the outer container is a <div> (never nested buttons).
           <div className="list-row provider-catalog-acp-row" data-acp-provider={p.id}>
             <div className="provider-catalog-acp-head">
               <ProviderIcon name={p.id} adapter={p.adapter} cls="provider-icon provider-icon-sm" />
@@ -353,7 +297,7 @@ export default function ProviderCatalog({
             <div className="provider-catalog-acp-actions">
               <button
                 type="button"
-                className="btn btn-ghost"
+                className="btn btn-sm btn-ghost"
                 aria-label={t("modal.acpManageAria", { label: p.label })}
                 onClick={() => (configuredId && onManage ? onManage(configuredId) : onSelectPreset(p))}
               >
@@ -361,7 +305,7 @@ export default function ProviderCatalog({
               </button>
               <button
                 type="button"
-                className="btn btn-ghost"
+                className="btn btn-sm btn-ghost"
                 aria-label={t("modal.acpAddAccountAria", { label: p.label })}
                 aria-expanded={configuredId && !isAgyMultiAccount && cliInfo ? guideOpen : undefined}
                 onClick={() => {
@@ -391,9 +335,7 @@ export default function ProviderCatalog({
             )}
           </div>
         ) : (
-          // The reveal control is a SIBLING of the row button, never a child of it: the row
-          // is already a <button>, and a button inside a button is invalid HTML that the
-          // parser may hoist out of the row -- at which point `stopPropagation` never runs.
+          // Reveal button stays a sibling of this <button> row so HTML never nests buttons.
           <button type="button" className="list-row provider-catalog-preset-row" onClick={() => onSelectPreset(p)}>
             <ProviderIcon name={p.id} adapter={p.adapter} cls="provider-icon provider-icon-sm" />
             <div className="provider-catalog-preset-info">
@@ -423,8 +365,7 @@ export default function ProviderCatalog({
 
   return (
     <div className="provider-catalog">
-      {/* Search first, then the filters it overrides. It reaches every tab, so putting it
-          under one tab's header would say the opposite of what it does. */}
+      {/* Search spans every tab, so it sits above the tab strip. */}
       <input
         className="input provider-catalog-search"
         type="search"
@@ -436,10 +377,7 @@ export default function ProviderCatalog({
       />
 
       {searching ? (
-        // Not a tablist any more: the panel below is showing every group, so a `tab` with
-        // `aria-selected` would announce "Free API, selected" over a Paid API row. These are
-        // jump chips with counts, and a chip with no matches is disabled rather than hidden
-        // so the strip does not reflow under the pointer on every keystroke.
+        // Jump chips with per-group counts; zero-match chips stay disabled to prevent reflow.
         <div className="provider-catalog-tabs provider-catalog-tabs--chips">
           {TIER_TABS.map(candidate => (
             <button type="button"
@@ -480,7 +418,7 @@ export default function ProviderCatalog({
           </div>
           <button
             type="button"
-            className="btn btn-ghost provider-catalog-acp-notice-dismiss"
+            className="btn btn-sm btn-ghost provider-catalog-acp-notice-dismiss"
             onClick={dismissAcpNotice}
           >
             {t("modal.acpNoticeDismiss")}
@@ -546,14 +484,12 @@ export default function ProviderCatalog({
         )}
       </div>
 
-      <div className="provider-catalog-footer">
-        <div style={{ flex: 1 }} />
-        {/* Browse copy. "Not listed?" is the escape hatch at the end of a list you read,
-            not a search result, so it stays out of the way while a query is live. */}
-        {!searching && tier !== "accounts" && (
+      {!searching && tier !== "accounts" && (
+        <div className="provider-catalog-footer">
+          <div style={{ flex: 1 }} />
           <button type="button" className="link-btn" onClick={onSelectCustom}>{t("modal.notListed")}</button>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

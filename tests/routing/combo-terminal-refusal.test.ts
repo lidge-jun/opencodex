@@ -6,12 +6,6 @@ import { preflightComboStreamResponse } from "../../src/server/responses/combo-s
 import { consumeComboFailure } from "../../src/server/responses/core-combo-failure";
 import type { AdapterEvent } from "../../src/types";
 
-/**
- * #4312 inside a combo. A refusal with no output is a zero-output `response.failed`, which the
- * combo preflight converts into an HTTP error before any byte reaches the client. That must end
- * the chain rather than send the refused prompt to the next target, and once output has been
- * relayed the same terminal has to stay a streamed `response.failed`.
- */
 const REFUSAL: AdapterEvent = {
   type: "incomplete",
   reason: "content_filter",

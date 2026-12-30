@@ -1,34 +1,8 @@
 /**
- * Disk-backed rows for API-key cooldowns (`<config dir>/api-key-cooldowns.json`).
- *
- * A confirmed quota or billing hold that lives only in memory is forgotten on restart, so a
- * restarted proxy re-offers a key the upstream said to leave alone until its reset. Each row is
- * `{provider, keyId, generation, cooldownUntil, epoch, allEpoch}` plus, for a refusal that proved
- * the key's quota or credit spent, `quotaSpentUntil` (a quota-only Combo reads it to leave a spent
- * pool), and nothing else; `generation` is a truncated fingerprint of the pool entry's key, so a key
- * replaced under the same id is never held by an old row.
- *
- * Only inline keys are persisted. A value the key resolver reads from the environment (any value
- * starting with `$`), a `keychain:` reference or a `gcp-sa:` marker names a secret that can change
- * behind an unchanged value, so its holds stay in memory, as before. An inline key is already in
- * `config.json` next to this file, so its fingerprint discloses nothing the directory lacks.
- *
- * Several proxies can share one home, so a flush re-reads the file under the config mutation lock
- * and merges instead of replacing:
- * - Rows are kept per generation. A peer still holding an old key's row cannot overwrite the
- *   current key's row; restore picks the row whose generation matches the configured key.
- * - A manual clear increments a counter (per provider, or one for every provider) stored in the
- *   file. Each row carries the counters its process knew when it recorded the hold, and only rows
- *   carrying the current counters survive a flush or a load. A peer that recorded before learning
- *   of a clear, however late it flushes, therefore cannot revive the hold; at worst a hold it
- *   recorded just after a peer's clear is not persisted and stays in that process's memory.
- *   Within one process the counter orders a clear and a later hold exactly.
- * - Among surviving rows of one provider, key id and generation the later expiry wins, and the
- *   later spent-quota evidence is kept with it.
- * - A busy lock or I/O failure keeps everything pending and retries with bounded backoff.
- * - A file in a newer data format is neither read nor replaced. Pending changes stay in memory, and
- *   the file is looked at again only when the next hold or clear is recorded, or at shutdown.
- * - Rows load once, at install, and only while unexpired and matching the current key.
+ * Disk-backed rows for API-key cooldowns (`<config dir>/api-key-cooldowns.json`). A value the key
+ * resolver reads from the environment (any value starting with `$`), a `keychain:` reference or a
+ * `gcp-sa:` marker names a secret that can change behind an unchanged value, so its holds stay in
+ * memory, as before.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -93,7 +67,7 @@ function errorCode(error: unknown): string | undefined {
 }
 
 /** Valid content of the file. Missing file or unparsable JSON is empty; other read errors and a newer format throw. */
-export function readApiKeyCooldownState(path: string): StoredState {
+function readApiKeyCooldownState(path: string): StoredState {
   const empty: StoredState = { rows: [], epochs: epochTable(), allEpoch: 0 };
   let text: string;
   try {
@@ -141,11 +115,7 @@ function liveRows(rows: Iterable<ApiKeyCooldownRow>, epochs: Record<string, numb
 }
 
 export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
-  /**
-   * Pending holds, each tagged with the counters this process knew when it recorded them. One
-   * entry per provider, key, generation and counters (the longest expiry), so a write that keeps
-   * failing holds at most one entry per configured key.
-   */
+  /** Pending holds, each tagged with the counters this process knew when it recorded them. */
   private readonly dirty = new Map<string, ApiKeyCooldownRow>();
   /** Whether counters were ever read from disk; a later increase is a peer's clear. */
   private adopted = false;
@@ -156,14 +126,11 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
   private bumpedAll = false;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private delayMs = FLUSH_DELAY_MS;
-  /**
-   * False once detached while writes were still pending: the store keeps retrying them for its
-   * home, but the process-wide hold map then belongs to another home and must not be touched.
-   */
+  // False once detached while writes were still pending: the store keeps retrying them for its home, but
+  // the process-wide hold map then belongs to another home and must not be touched.
   private active = true;
   /** Called once a detached store has written everything. */
   private onDrained: (() => void) | undefined;
-  /** Set while the file on disk has a newer format than this build supports. */
   private refusal: StateStoreForwardFormatError | undefined;
   /** Whether the last flush met that file, as opposed to a busy lock that is worth another attempt. */
   private flushRefused = false;
@@ -211,13 +178,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
     this.onDrained = undefined;
   }
 
-  /**
-   * Live rows on disk now, adopting the file's clear counters. While a clear of this store's is not
-   * written yet, every disk row it covers is left out (a peer may have reached the same counter
-   * independently, so the counter alone cannot tell a row recorded after it); only this store's
-   * own pending holds recorded after the clear survive it. Throws on a read error other than a
-   * missing file, and when the file has a newer format.
-   */
+  /** Live rows on disk now, adopting the file's clear counters. */
   load(now = Date.now()): ApiKeyCooldownRow[] {
     const state = this.readDisk();
     this.adopt(state);
@@ -225,11 +186,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
     return liveRows(state.rows, state.epochs, state.allEpoch, now).filter(row => !this.bumped.has(row.provider));
   }
 
-  /**
-   * Take the file's counters. A counter that moved past what this process knew is another
-   * process's clear: this process's own in-memory holds for it are dropped too, so a later refusal
-   * starts a fresh hold instead of extending the cleared one.
-   */
+  /** Take the file's counters. */
   private adopt(state: StoredState, written?: { providers: ReadonlySet<string>; all: boolean }): void {
     // A counter this flush itself wrote is our own clear, possibly rebased above a peer's: the holds
     // tagged with it were recorded after that clear and must stay.
@@ -280,10 +237,6 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
     (this.timer as { unref?: () => void }).unref?.();
   }
 
-  /**
-   * Write pending changes now. Returns false and keeps them if the write could not run. It is then
-   * retried, except for a newer format on disk, which waiting does not change.
-   */
   flush(now = Date.now()): boolean {
     if (!this.pending()) return true;
     // A running server's config dir exists; a removed one (a test home) has nowhere to persist to.
@@ -348,7 +301,7 @@ export class ApiKeyCooldownStore implements ApiKeyCooldownPersistence {
 }
 
 /** Keep only rows whose pool entry still exists and still carries the inline key the row was recorded for. */
-export function rowsMatchingCurrentKeys<T extends ApiKeyCooldownHold>(rows: readonly T[], config: Pick<OcxConfig, "providers">): T[] {
+function rowsMatchingCurrentKeys<T extends ApiKeyCooldownHold>(rows: readonly T[], config: Pick<OcxConfig, "providers">): T[] {
   return rows.filter(row => {
     const entry = config.providers[row.provider]?.apiKeyPool?.find(candidate => candidate.id === row.keyId);
     return entry !== undefined && isInlineApiKey(entry.key)
@@ -361,12 +314,8 @@ let installed: { store: ApiKeyCooldownStore; detach: () => void; detachShutdown:
 const retrying = new Map<string, ApiKeyCooldownStore>();
 
 /**
- * Bind persistence to the running server's config dir and restore holds that are unexpired and
- * still belong to the configured key. The server background lifecycle calls this when a server
- * starts (and again for the surviving server when a newer one stops) and
- * `uninstallApiKeyCooldownPersistence` when the last one stops; repeat calls for the same dir are
- * no-ops. Installing for another dir first drops the in-memory holds, which belong to the previous
- * home. A failed read leaves the server running with in-memory cooldowns.
+ * Bind persistence to the running server's config dir and restore holds that are unexpired and still
+ * belong to the configured key.
  */
 export function installApiKeyCooldownPersistence(
   config: Pick<OcxConfig, "providers">, now = Date.now(), dir = getConfigDir(),
@@ -397,12 +346,7 @@ export function installApiKeyCooldownPersistence(
   return store;
 }
 
-/**
- * Flush and detach the installed store. The final server release and a home change also drop the
- * in-memory holds that home owned, so a server started later for another home inherits none;
- * holds recorded after that belong to whichever home installs next. The process-exit hook keeps
- * them, because turns still draining keep consulting them.
- */
+/** Flush and detach the installed store. */
 export function uninstallApiKeyCooldownPersistence(options: { dropLocalHolds?: boolean } = {}): void {
   if (!installed) return;
   const current = installed;

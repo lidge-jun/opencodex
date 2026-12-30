@@ -8,7 +8,7 @@ import {
   validateCopilotApiBaseUrl,
 } from "../oauth/github-copilot";
 
-export type OcxProviderTransport = OcxProviderConfig & {
+type OcxProviderTransport = OcxProviderConfig & {
   fetch?: typeof globalThis.fetch;
 };
 
@@ -29,11 +29,7 @@ function withoutUserOverridden(
   );
 }
 
-/**
- * Copilot chat requires editor fingerprint headers. Defaults are honest OpenCodex values
- * with Copilot-Integration-Id set to the vscode-chat integration id the public client uses.
- * User-configured headers always win.
- */
+/** Copilot chat requires editor fingerprint headers. */
 export function resolveGithubCopilotTransport(
   provider: OcxProviderTransport,
   apiBaseUrl?: string,

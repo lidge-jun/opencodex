@@ -1,7 +1,3 @@
-/**
- * Shadow plan comparison (PF-12, `protocols.rollout.shadowPlan`): the dispatch-basis plan is
- * compared with the observed trace at finalize, and only a disagreement marks the trace.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

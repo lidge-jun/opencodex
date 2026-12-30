@@ -12,7 +12,6 @@ import { COMBO_ID_RE, emptyDraft, newComboTarget, type ComboItem } from "./combo
 import { channelTier, EFFORT_SUFFIX, normalizeModelName, TIER_RANK, type ChannelTier, type SuggestionProvider } from "../../src/combos/suggestion-channel";
 export { channelTier, normalizeModelName, type ChannelTier, type SuggestionProvider };
 
-
 export interface SuggestionModel {
   provider: string;
   id: string;
@@ -102,7 +101,7 @@ export interface SuggestionInput {
   excludedProviders?: ReadonlySet<string>;
 }
 
-export function suggestionKey(kind: ComboSuggestion["kind"], model: string, comboId?: string): string {
+function suggestionKey(kind: ComboSuggestion["kind"], model: string, comboId?: string): string {
   return kind === "create" ? `create:${model}` : `extend:${comboId}:${model}`;
 }
 
@@ -183,10 +182,6 @@ export function suggestionDraft(comboId: string, members: readonly SuggestedMemb
   };
 }
 
-/**
- * The combo with each suggested member placed before the first of its own members in a lower
- * tier (a subscription goes ahead of pay-per-use keys), else last. Its own members keep their order.
- */
 export function extendedCombo(
   combo: ComboItem,
   members: readonly SuggestedMember[],

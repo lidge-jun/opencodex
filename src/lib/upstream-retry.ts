@@ -38,7 +38,6 @@ import { sealTurnReplay, turnReplayRefusal } from "./turn-replay-gate";
  */
 const nonReplayableResponses = new WeakSet<Response>();
 
-/** Settling one response as non-replayable also seals its turn (src/lib/turn-replay-gate.ts). */
 export function markResponseNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
   sealTurnReplay("non-replayable");
@@ -53,19 +52,10 @@ export function markLocalRefusalNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
 }
 
-/**
- * A send whose outcome is unknown: no automatic resend may treat it as retryable, but an
- * operator-granted replacement may still be its one replacement, so the turn is sealed only
- * when that grant refuses (request-resend-gate.ts) or when the failure is consumed as final.
- */
 export function markAmbiguousSendNonReplayable(response: Response): void {
   nonReplayableResponses.add(response);
 }
 
-/**
- * A server-instructed wait longer than the retry budget: same-target 429 replay loops stop and
- * return the original response, while key rotation and ordinary error delivery are unaffected.
- */
 const sameTargetRetryHolds = new WeakSet<Response>();
 
 export function markSameTargetRetryHold(response: Response): void {
@@ -80,7 +70,6 @@ export function isNonReplayableResponse(response: Response): boolean {
   return nonReplayableResponses.has(response);
 }
 
-// A local replay veto can require a client directive without rewriting the quota evidence.
 const clientReplayVetoes = new WeakSet<Response>();
 
 export function requireClientReplayVeto(response: Response): void {
@@ -146,20 +135,7 @@ export function isAuthoritativePreOutputRefusal(response: Response): boolean {
   return authoritativePreOutputRefusals.has(response);
 }
 
-/**
- * The narrower marker: responses this proxy synthesized as a replay refusal.
- *
- * {@link isNonReplayableResponse} answers "must not be sent again", which the WebSocket
- * post-send verdicts share. This one answers "the upstream never said this", and that is the
- * question a quota recorder or a `Retry-After` synthesizer has to ask. Both were written for
- * a status that only ever arrived from a provider, so a synthetic 429 reads to them as a
- * credential that rate-limited us and as a wait worth honouring -- one writes a cooldown
- * against a credential that refused nothing, the other instructs the client to send the turn
- * again. A marker rather than a body check, because it has to be answerable before the body
- * is read and cannot be spoofed by an upstream that happens to echo the code.
- *
- * The value is what ended the exchange, when the transport that refused saw it (#7720).
- */
+/** The narrower marker: responses this proxy synthesized as a replay refusal. */
 const replayRefusalResponses = new WeakMap<Response, FailureDetail | undefined>();
 
 export function isReplayRefusalResponse(response: Response): boolean {
@@ -180,19 +156,8 @@ export const UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE = "upstream_closed_before_resp
  * answer itself). The request already ran upstream, so a resend would only duplicate the turn.
  */
 export const UPSTREAM_RESPONSE_REFUSED_CODE = "upstream_response_refused";
-/**
- * This proxy refused to replay an ambiguous pre-header exchange. The historical "reset" wire
- * name also covers its own response-header deadline after a POST dispatch, before any response.
- * A TimeoutError is still not a connection reset and never gains replay-safe reset retries.
- *
- * Distinct from {@link UPSTREAM_CLOSED_BEFORE_RESPONSE_CODE}, which the Codex WebSocket
- * transport settles as a 502 after the create frame was already sent. Both are ambiguous,
- * but only this one is a refusal this process made before any response existed, so it
- * follows the send-budget precedent and answers 429: the Codex client is configured with
- * `retry_429: false` and `retry_5xx: true` over four attempts, so a 5xx here multiplies
- * the duplicate send the refusal exists to prevent. See
- * structure/transports/responses.md#ambiguous-connection-reset-replay-boundary.
- */
+// The historical "reset" wire name also covers its own response-header deadline after a POST
+// dispatch, before any response.
 export const UPSTREAM_RESET_REPLAY_REFUSED_CODE = "upstream_reset_replay_refused";
 const NON_REPLAYABLE_UPSTREAM_CODES: ReadonlySet<string> = new Set([
   UPSTREAM_NO_RESPONSE_CODE,
@@ -303,16 +268,6 @@ export function replayRefusedStatus(code: ReplayRefusalCode = UPSTREAM_RESET_REP
     ? REPLAY_REFUSED_STATUS_RETRYABLE : REPLAY_REFUSED_STATUS;
 }
 
-/**
- * The retry directive every surface attaches to a replay refusal.
- *
- * Dropping `Retry-After` is necessary and not sufficient. The Stainless-generated clients --
- * `openai` and `anthropic` for both Python and Node, which is what most callers of this proxy
- * actually are -- decide from a status table (408, 409, 429 and every 5xx) and compute their own
- * backoff when no wait is named, so a 429 with no header is still resent. `x-should-retry` is
- * the one signal each of them reads BEFORE that table, and `"false"` is the exact string they
- * compare against.
- */
 export const REPLAY_REFUSAL_NO_RETRY_HEADER = "x-should-retry";
 export const REPLAY_REFUSAL_NO_RETRY_VALUE = "false";
 
@@ -360,14 +315,9 @@ export function applyTerminalRefusalClientHeaders(headers: Headers): void {
   headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
 }
 
-/**
- * Mark a response that re-wraps a refusal as the same refusal.
- *
- * The verdict has to be a property of the result the surfaces pass around, because the thing it
- * would otherwise be read from is the status, and 429 is exactly what a refusal and a real rate
- * limit have in common. Every formatter between the helper that made the refusal and the client
- * builds a new Response, so each of them restates the verdict rather than dropping it.
- */
+// The verdict has to be a property of the result the surfaces pass around, because the thing it
+// would otherwise be read from is the status, and 429 is exactly what a refusal and a real rate
+// limit have in common.
 export function retainReplayRefusal<T extends Response>(response: T, detail?: FailureDetail): T {
   markResponseNonReplayable(response);
   // Marking a response again never forgets the cause already recorded on it.
@@ -404,7 +354,6 @@ export const RESET_RETRY_MAX_ATTEMPTS = 3;
 const RESET_RETRY_BASE_DELAY_MS = 150;
 const RESET_RETRY_MAX_DELAY_MS = 1_000;
 
-// Transient-5xx status retry layer (pre-stream only; devlog/_plan/260716_claudecode_hardening/010).
 /** Total sends one transient-retry helper call may make: 1 initial + 2 retries. */
 export const TRANSIENT_RETRY_MAX_ATTEMPTS = 3;
 
@@ -423,16 +372,7 @@ export function createTransientSendBudget(): TransientSendBudget {
   return { used: 0 };
 }
 
-/**
- * Refusal raised when a logical request has no send left (#4546, REQ-B04/B05).
- *
- * It is deliberately a distinct type rather than a generic `Error`: every call site that
- * catches a helper rejection today launders it into HTTP 502 `upstream_error`, which would
- * report a proxy-side budget decision as an upstream fault and hide the real 401/429 the
- * request already had. Callers must recognise this and return the structured local error
- * instead. It is a backstop, not the policy -- a call site that still holds a reusable
- * upstream response is supposed to check the remainder BEFORE it cancels that body.
- */
+/** Refusal raised when a logical request has no send left (#4546, REQ-B04/B05). */
 export class SendBudgetExhaustedError extends Error {
   readonly code = "request_send_budget_exhausted";
   constructor(label?: ErrorDestinationLabel) {
@@ -478,12 +418,7 @@ export function setTransientRetryBaseDelayMsForTests(value: number | null): void
 // 2026-07-15): retrying it only duplicates upstream load past client timeouts — return it.
 const TRANSIENT_RETRY_SLOW_ATTEMPT_MS = 15_000;
 
-/**
- * Upstream statuses treated as transient: gateway errors and Cloudflare 52x.
- * 500 is included per the OpenAI SDK default (auto-retries >=500; Tier-2 proven in
- * devlog/260716_ocx_claude_sol_502_midstream/02). 507 was observed in the 48h ledger
- * but is deliberately excluded (storage-class, not gateway-transient).
- */
+/** Upstream statuses treated as transient: gateway errors and Cloudflare 52x. */
 export function isTransientUpstreamStatus(status: number): boolean {
   return status === 500 || status === 502 || status === 503 || status === 504
     || status === 520 || status === 521 || status === 522;
@@ -509,7 +444,6 @@ export interface RetryBackoffOptions {
   retryAfterCeilingMs?: number;
 }
 
-/** One minute, matching the same-target 429 ceiling the key-failover path already uses. */
 export const RETRY_AFTER_CEILING_MS = 60_000;
 
 export function abortError(signal?: AbortSignal): unknown {
@@ -537,16 +471,7 @@ export async function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<
   });
 }
 
-/**
- * Best-effort, bounded cancellation of a response body before a retry backoff.
- *
- * The 429 paths release the unread body before waiting so sockets do not accumulate under a
- * rate-limit storm, but a never-settling `cancel()` promise must not be able to block the
- * abort-aware backoff (client cancel, `maxIntervalMs`, or the cumulative header deadline).
- * Cancellation is started and its rejection observed; the await is bounded by `timeoutMs`
- * and the abort signal. This mirrors the rotation-path guarantee (release is initiated, not
- * awaited forever) while preserving the resource-release intent of the same-target paths.
- */
+/** Best-effort, bounded cancellation of a response body before a retry backoff. */
 export async function releaseResponseBodyBestEffort(
   body: ReadableStream<Uint8Array> | null,
   signal: AbortSignal | undefined,
@@ -627,11 +552,6 @@ export interface SameTarget429WaitOptions {
   heartbeatIntervalMs?: number;
 }
 
-/**
- * Shared pre-replay prep for opt-in same-target 429 waits:
- * release the unread 429 body, then sleep (optionally with heartbeats).
- * Callers still own attempt budgeting, abort re-checks, and the replay itself.
- */
 export async function* prepareSameTarget429Wait(
   options: SameTarget429WaitOptions,
 ): AsyncGenerator<{ type: "heartbeat" }> {
@@ -694,33 +614,12 @@ export function cancelResponseBodyBestEffort(res: Response): void {
   }
 }
 
-/**
- * Whether an answer to a spent operator replacement would invite yet another send.
- *
- * Once the one replacement a request may spend has gone out, the first send may already have run
- * the turn, so nothing this exchange returns may cause a third send. Two parties would send again:
- * the client, whose retry table covers 408, 409, 429 and every 5xx (the Codex client retries 5xx
- * whatever the headers say; see {@link REPLAY_REFUSED_STATUS}), and this proxy, whose credential
- * and quota recovery resends on 401 (token refresh, key and pool rotation) and on 402/429
- * (account rotation). A client that follows a 307 or 308 sends the same POST body again, and a 413
- * is answered as a context overflow the client compacts and resends, so those belong here too.
- * {@link isTransientUpstreamStatus} is only the gateway subset of that set: 429 and 529 escaped
- * it. These statuses settle as the refusal instead.
- */
 export function invitesResendAfterReplacement(status: number): boolean {
   return status === 401 || status === 402 || status === 408 || status === 409 || status === 429
     || status === 307 || status === 308 || status === 413 || status >= 500;
 }
 
-/**
- * The answer a request keeps once its one operator replacement has gone out.
- *
- * A status that invites another send settles as the refusal. Any other answer keeps its real
- * status: no client retries it, and the caller needs the evidence (a 400 names the request
- * defect). The marker still stops this process from using it as a recovery trigger, such as the
- * opaque-blob rebuild of a 400 or a combo hop on a context overflow, because each of those checks
- * it before sending again.
- */
+/** The answer a request keeps once its one operator replacement has gone out. */
 export async function settleOperatorReplacement(response: Response, signal?: AbortSignal): Promise<Response> {
   if (response.ok) return response;
   if (await hasUpstreamReplayRefusal(response, signal)) {
@@ -786,16 +685,9 @@ export interface ResetRetryOptions {
   attempts?: number;
   /** Live shared allowance, also forwarded to nested reset retries. */
   remainingSends?: () => number;
-  /**
-   * Reports how many upstream sends this call actually consumed, so a caller that spans
-   * several legs of one request (initial send, then a 429/account-recovery refetch) can
-   * keep them on ONE budget instead of handing each leg a fresh one.
-   *
-   * It lives on the RESET options, not on the transient ones, because every leg that falls
-   * back to reset-only retry -- the non-policy adapter initial send, and every
-   * `rebuildAndRefetch` recovery kind whose provider has no transient policy -- was not merely
-   * uncounted but UNCOUNTABLE: the callback existed on a type those call sites never reach.
-   */
+  // Reports how many upstream sends this call actually consumed, so a caller that spans several legs
+  // of one request (initial send, then a 429/account-recovery refetch) can keep them on ONE budget
+  // instead of handing each leg a fresh one.
   onSendsConsumed?: ((sends: number) => void) & {
     remaining?: () => number;
     beforeSend?: (reserveRetrySpend?: boolean) => boolean;
@@ -816,11 +708,6 @@ export interface ResetRetryOptions {
    * `attempts`, exactly like every other send this leg makes.
    */
   claimAmbiguousResend?: () => boolean;
-  /**
-   * Opt-in offline wait (#7958): asked once a send failed before reaching the origin; true means
-   * the destination is reachable again and one resend may follow inside `attempts`. See
-   * `createOfflineResendWait` in offline-resend.ts, which owns the single-use and pre-connect rules.
-   */
   offlineWait?: (error: unknown, signal?: AbortSignal) => Promise<boolean>;
 }
 
@@ -829,20 +716,13 @@ export interface TransientRetryOptions extends ResetRetryOptions {
   overloadBackoff?: "extended";
   /** Require a fresh spend reservation for replacement sends when this ladder is enforcing spend. */
   reserveRetrySpend?: () => boolean;
-  /** Read the preceding paced response under the receiving path's body policy. */
   readRetryResponseBody?: PacedRetryBodyReader;
   /** This leg starts with a recovery send. Keep the preceding response until admission. */
   retryFrom?: Response;
   /** Test seam: per-attempt slow budget override (defaults to TRANSIENT_RETRY_SLOW_ATTEMPT_MS). */
   slowAttemptMs?: number;
-  /**
-   * How long this caller can wait on an honoured `Retry-After`, defaulting to
-   * {@link RETRY_AFTER_CEILING_MS}. It is a deadline, never a clamp: an instruction inside it
-   * is slept in full, and an instruction past it ends the call with the upstream answer and
-   * its `Retry-After` intact rather than sending early at a provider that already said it
-   * would refuse. A caller with a shorter budget than a minute says so and is not parked past
-   * it; a caller that can genuinely wait longer says so and is not cut short.
-   */
+  // How long this caller can wait on an honoured `Retry-After`, defaulting to
+  // `RETRY_AFTER_CEILING_MS`.
   retryAfterCeilingMs?: number;
 }
 
@@ -882,18 +762,9 @@ function retryRecoveryAdmission(canSend: () => boolean, debit: () => void): Retr
   } };
 }
 
-/**
- * Rejection thrown by the upstream retry helpers when the terminal attempt
- * rejects after earlier attempts already produced credential-visible evidence:
- * transient 5xx responses, or a connection reset after the request was read.
- *
- * That evidence proves the host and credential path were reached, so the
- * failure must stay account-attributed even though the terminal promise looks
- * like a transport rejection (issue #914 review: mixed 5xx/reset -> rejection
- * must not be downgraded to the account-neutral pre-connection class). The
- * original rejection is preserved as `cause` so its code and message stay
- * inspectable. Extracted from PR #966 (Yuxin-Qiao) with attribution.
- */
+// Rejection thrown by the upstream retry helpers when the terminal attempt rejects after earlier
+// attempts already produced credential-visible evidence: transient 5xx responses, or a connection
+// reset after the request was read.
 export class UpstreamRetryEvidenceError extends Error {
   constructor(
     public readonly transientStatuses: readonly number[],
@@ -914,20 +785,6 @@ export class UpstreamRetryEvidenceError extends Error {
   }
 }
 
-/**
- * Opt out of Bun's keep-alive pool after a connection-reset retry or an offline resend.
- *
- * Prefer the Bun fetch extension `keepalive: false` (transport-level) over
- * relying on the hop-by-hop `Connection: close` header alone — Bun has ignored
- * that header in past releases (oven-sh/bun#20492), so a header-only retry can
- * still reuse the same half-closed pooled socket. Still set Connection: close
- * as a belt-and-suspenders signal for intermediaries that honor it.
- *
- * An offline resend (#7958) follows a DNS outage, typically a sleep or a network change, so any
- * socket still pooled for that origin or proxy was opened on the network that went away. Reusing
- * one fails after the body may have left, which turns a provably unsent request into an ambiguous
- * reset; a fresh connection is what the resend needs anyway.
- */
 export function applyUpstreamRecoveryInit<T extends RequestInit>(
   init: T,
   recovery?: UpstreamSendRecovery,
@@ -953,7 +810,6 @@ export function replayRefusalResponse(detail?: FailureDetail): Response {
 
 export const REPLAY_REFUSAL_MESSAGE = "The upstream exchange did not complete reliably. The request may already have been processed; automatic replay was stopped.";
 
-/** The adapter event carries the same client policy as the HTTP projection. */
 export function replayRefusalEvent(code: ReplayRefusalCode, explicitVeto = false) {
   const status = replayRefusedStatus(code, explicitVeto);
   return {
@@ -980,11 +836,6 @@ export function projectReplayRefusal(code: ReplayRefusalCode, explicitVeto = fal
   return response;
 }
 
-/**
- * Run `doFetch` within one send budget. Connection-reset-shaped rejections are
- * terminal by default; only an explicitly replay-safe operation receives reset retries
- * with jittered backoff. HTTP responses retain the caller's existing retry policy.
- */
 export async function fetchWithResetRetry(
   doFetch: ReplayableFetch,
   opts: ResetRetryOptions = {},
@@ -1012,9 +863,6 @@ export async function fetchWithResetRetry(
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (opts.abortSignal?.aborted) throw abortError(opts.abortSignal);
     if (remainingSends && remainingSends() <= 0) throw budgetRefusal();
-    // Reported before the await, one physical send at a time: a send that rejects has still
-    // been made, and this helper leaves through four exits (return, reset give-up, non-reset
-    // rethrow, abort), so a per-send report is the only shape that is correct on all of them.
     if (opts.onSendsConsumed?.beforeSend && !opts.onSendsConsumed.beforeSend()) throw budgetRefusal();
     if (!opts.onSendsConsumed?.beforeSend) opts.onSendsConsumed?.(1);
     try {
@@ -1085,7 +933,6 @@ export async function fetchWithResetRetry(
 
 /** Bytes of a 5xx body read to look for a context-overflow verdict; the verdict caps its input too. */
 const CONTEXT_OVERFLOW_PEEK_BYTES = 16_384;
-/** A bounded peek may be inconclusive; absence before this deadline does not authorize a resend. */
 const CONTEXT_OVERFLOW_PEEK_MS = 250;
 // A hypothetical, negated, or configuration-failure mention does not justify suppressing a retry.
 // Inspect the unwrapped provider message, not its JSON spelling or unrelated envelope fields.
@@ -1201,17 +1048,7 @@ export function observedReplayRefusalCode(response: Response) {
 
 const OVERLOAD_BACKOFF_MS = [2_000, 5_000, 10_000, 20_000, 40_000] as const;
 
-/**
- * fetchWithResetRetry plus the caller-selected transient-5xx policy, PRE-STREAM only.
- * A received HTTP error follows that policy; an ambiguous reset's non-replayable
- * verdict always stops it. The failed attempt's body is cancelled before the
- * retry; every returned response (ok, non-transient, aborted, slow, exhausted) keeps
- * its body intact. Honors Retry-After via retryBackoffDelayMs.
- *
- * A failed attempt slower than the slow budget is returned as-is (slow-502 shape);
- * `opts.attempts` is ONE total-send budget covering this layer and the inner reset layer
- * together, so it bounds the real number of upstream requests rather than multiplying.
- */
+/** fetchWithResetRetry plus the caller-selected transient-5xx policy, PRE-STREAM only. */
 export async function fetchWithTransientRetry(
   doFetch: ReplayableFetch,
   opts: TransientRetryOptions = {},
@@ -1250,10 +1087,6 @@ export async function fetchWithTransientRetry(
   // called this helper again and the floor funded each of them.
   const remaining = () => Math.max(0, Math.min(remainingLocal(),
     opts.remainingSends?.() ?? Infinity, opts.onSendsConsumed?.remaining?.() ?? Infinity));
-  // The inner reset layer now has its own `onSendsConsumed`, and these are the same physical
-  // sends `countedFetch` already counts. Forwarding the reporter down the `remaining()` path
-  // would report each of them twice, which is how a four-send cap becomes a two-send cap. One
-  // send is counted once, by the outermost layer that owns the budget.
   const innerResetOptions = (): ResetRetryOptions => ({
     ...opts,
     attempts: remaining(),
@@ -1386,15 +1219,7 @@ export interface ProtocolSafeRefetchOptions extends ResetRetryOptions {
   authorize?: () => boolean;
 }
 
-/**
- * Attempt ONE caller-authorized replacement of a reset or pre-output EOF after the response head.
- *
- * The caller owns the proof that nothing was observed -- it comes from protocol inspection,
- * not from this module -- and owns the physical-send budget. What lives here is the part that
- * is easy to get wrong: a replacement is only usable if it is a fresh, unlocked, unread body
- * that matches the contract already promised to the client. A caller that can encode a terminal
- * refusal can also receive that HTTP response with its original evidence intact.
- */
+/** Attempt ONE caller-authorized replacement of a reset or pre-output EOF after the response head. */
 export async function refetchAfterProtocolSafeReset(
   doFetch: ProtocolSafeRefetch,
   err: unknown,
@@ -1440,19 +1265,8 @@ export async function refetchAfterProtocolSafeReset(
   return replacement;
 }
 
-/**
- * Wrap a streamed body so a reset that arrives before the downstream reader has consumed a single
- * byte swaps in ONE replacement body.
- *
- * The zero-byte gate is the whole reason this wrapper exists: the caller observed nothing, which is
- * the stage where a replacement may even be considered. Every other question -- whether the operator
- * granted one, whether the request is replayable, whether the replacement is a fresh unlocked body
- * that matches the contract already promised to the client -- belongs to
- * {@link refetchAfterProtocolSafeReset}. Delegating rather than re-deciding is what keeps the chat
- * lane from drifting away from the one the Responses stream already uses.
- *
- * Partial output is never masked: once a byte has reached the caller, the original failure stands.
- */
+// Wrap a streamed body so a reset that arrives before the downstream reader has consumed a single
+// byte swaps in ONE replacement body.
 export function wrapWithZeroOutputRefetch(
   body: ReadableStream<Uint8Array>,
   doFetch: ProtocolSafeRefetch,

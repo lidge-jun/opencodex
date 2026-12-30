@@ -466,9 +466,6 @@ describe("GET /api/usage", () => {
     }
   });
 
-  // #1497: the scanner reads every complete row while retaining only aggregate
-  // state, so the response window now spans the complete valid ledger rather
-  // than a bounded tail.
   describe("snapshot window disclosure (#1497)", () => {
     test("a former tail-sized read reports the complete fixture window", async () => {
       const now = Date.now();
@@ -575,7 +572,6 @@ describe("GET /api/usage", () => {
       try {
         const body = await fetch(new URL("/api/usage?range=all", server.url)).then(r => r.json());
         expect(body.historyTruncated).toBe(false);
-        // The oldest fixture row is 10 days back; an unbounded read must include it.
         expect(body.snapshotWindowStart).toBeLessThanOrEqual(now - 10 * 86_400_000 + 1000);
         expect(body.snapshotWindowEnd).toBeGreaterThanOrEqual(body.snapshotWindowStart);
       } finally {
@@ -749,10 +745,6 @@ describe("GET /api/usage", () => {
       const raced = await fetch(new URL("/api/usage?range=30d", server.url)).then(res => res.json());
       expect(bumped).toBe(true);
       expect(userCostOverlayVersion()).toBeGreaterThan(versionBefore);
-      // The retained rebuild detects the changed pricing input and retries the
-      // full scan before publishing. No mixed-version aggregate is visible;
-      // the one route response and its cache entry both come from the settled
-      // second scan.
       expect(scans).toBe(2);
       expect(getUsageSummaryCacheEntry("30d:all")?.overlayVersion)
         .toBe(scanOverlayVersions[1]);
@@ -827,8 +819,6 @@ describe("GET /api/usage", () => {
     try {
       const body = await fetch(new URL("/api/usage?range=today", server.url)).then(res => res.json());
       expect(body.range).toBe("today");
-      // A range that missed its rangeWindow branch would fall through to the
-      // all-history window and report since: null while looking plausible.
       expect(body.since).not.toBeNull();
       expect(body.days).toHaveLength(1);
       const thirtyDay = await fetch(new URL("/api/usage?range=30d", server.url)).then(res => res.json());
@@ -859,9 +849,6 @@ describe("GET /api/usage", () => {
       expect(body.providers.every((row: { provider: string }) => row.provider === "openai")).toBe(true);
       const providerCost = body.providers.reduce((acc: number, row: { estimatedCostUsd?: number }) => acc + (row.estimatedCostUsd ?? 0), 0);
       expect(body.summary.estimatedCostUsd).toBeCloseTo(providerCost, 8);
-      // Account rows are not provider-partitioned in a way the projection can
-      // honestly re-derive, so they are dropped rather than shown unfiltered
-      // beside filtered totals.
       expect(body.accounts).toEqual([]);
     } finally {
       await server.stop(true);

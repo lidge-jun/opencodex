@@ -31,7 +31,6 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-/** Observe a synthetic main identity and capture the live writer used to publish its fixture quota. */
 function writerFor(accountId = "fixture-main-a") {
   observeMainQuotaIdentity(accountId);
   const writer = captureMainQuotaWriter(accountId);
@@ -173,12 +172,10 @@ describe("main policy window replacement", () => {
   const weeklySeconds = 7 * 24 * 60 * 60;
   const monthlySeconds = 30 * 24 * 60 * 60;
 
-  /** Publish the same fixture through display normalization and strict policy validation. */
   function publish(data: WhamUsageResponse) {
     setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writerFor(), parseMainPolicyUsageQuota(data));
   }
 
-  /** Hydrate a sixteen-day-old short-window block and assert the replacement test's initial state. */
   function retainedShort() {
     const old = Date.now() - 16 * 24 * 60 * 60_000;
     writeColdPolicy({ shortPercent: 100, shortWindowSeconds: 18_000,
@@ -321,7 +318,6 @@ describe("cold partial writers hydrate only the surviving legacy cache", () => {
         writeFileSync(join(home, "codex-quota-cache.json"), JSON.stringify({
           version: 1, quotas: { [MAIN]: quota }, mainPolicyQuota: { identityKey: writer.identityKey, quota },
         }));
-        // Do not read either cache before this first write: that would hide the cold-start defect.
         if (writerKind === "parsed") setAccountQuotaFromParsed(MAIN, { resetCredits: 0 }, undefined, writer);
         else updateAccountQuota(MAIN, undefined, undefined, undefined, undefined, 0);
         expect(getAccountQuota(MAIN)).toEqual(expired
@@ -335,7 +331,6 @@ describe("cold partial writers hydrate only the surviving legacy cache", () => {
   }
 });
 
-/** Write external disk input without priming either cache through a getter or setter. */
 function writeColdPolicy(fields: Record<string, unknown>) {
   clearAccountQuota();
   const writer = writerFor();

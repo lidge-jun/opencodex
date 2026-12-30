@@ -1,12 +1,3 @@
-/**
- * Minimal catalog admission for the management refresh path.
- *
- * The r2 #1 catalog incident left gather and native writes in one awaited
- * callback. WP9 needs generation and filesystem-target evidence before it can
- * split those phases, but importing WP12 authority would make WP9 depend on a
- * later phase. This reader therefore captures only the exact resident config,
- * its cooperating generation, and identities for catalog-owned targets.
- */
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
 
@@ -132,31 +123,14 @@ function catalogConfigIdentity(
   });
 }
 
-/**
- * Capture the catalog-only evidence WP9 can validate without consulting WP12.
- * The config reference is retained verbatim; no persisted config re-read may
- * replace the object already held by the management callback.
- */
 export function captureCatalogAdmissionSnapshot(
   config: Readonly<OcxConfig>,
 ): CatalogAdmissionSnapshot {
   const generation = observeConfigGeneration();
   if (generation.kind === "absent") {
-    /*
-     * Absence is refused HERE and admitted elsewhere, and the difference is the
-     * lock. Codex write admission may carry an absent generation because it goes
-     * on to take the config transaction and read a real zero inside it. Catalog
-     * gather has no such transaction — by contract it holds no lock and writes
-     * nothing — so it has no way to turn absence into an observation. Refusing
-     * is the only honest answer available to it.
-     *
-     * The wording matters beyond this line: `admissionFailure` in
-     * management-convergence.ts classifies this throw by matching its MESSAGE,
-     * and an unrecognized one becomes a non-retryable `failed/disk` instead of
-     * the retryable skip a missing coordinator has always produced. Keeping the
-     * "config generation is database" phrasing preserves that projection — a
-     * caller that could simply try again should still be told to.
-     */
+    // Absence is refused HERE and admitted elsewhere, and the difference is the lock. Codex write
+    // admission may carry an absent generation because it goes on to take the config transaction and
+    // read a real zero inside it.
     throw new Error("Cannot capture Codex catalog admission: config generation is database (absent).");
   }
   if (generation.kind !== "ready") {

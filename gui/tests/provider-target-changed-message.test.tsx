@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act, useLayoutEffect, useRef } from "react";
 import type { Root } from "react-dom/client";
 import { configureApiTargets } from "../src/api";
@@ -15,10 +15,8 @@ import * as dialogs from "../src/action-dialogs";
  * itself (its legacy preflight found another hub), so the refusal is not a render gap.
  */
 
-const globals = ["document", "window", "navigator", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 let pools!: ReturnType<typeof useProviderAccountPools>;
 let notices: { msg: string; ok?: boolean }[] = [];
 
@@ -54,42 +52,32 @@ async function render() {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  const win = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, writable: true, value: true },
-  });
-  originalFetch = globalThis.fetch;
+  dom = installDom({ omit: ["localStorage"], saveGlobals: ["fetch"] });
   notices = [];
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      const method = (init?.method ?? "GET").toUpperCase();
-      if (method !== "GET" && url.includes("/api/providers/keys")) {
-        return Response.json({ error: "target_changed" }, { status: 409 });
-      }
-      return Response.json({});
-    },
-  });
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method !== "GET" && url.includes("/api/providers/keys")) {
+          return Response.json({ error: "target_changed" }, { status: 409 });
+        }
+        return Response.json({});
+      }) as typeof fetch);
   spyOn(dialogs, "requestTextValue").mockResolvedValue("alias");
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    root = null;
-    await act(async () => { current.unmount(); });
-  }
-  configureApiTargets(standaloneApiTargets(""));
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
+  try {
+    if (root) {
+      const current = root;
+      root = null;
+      await act(async () => { current.unmount(); });
+    }
+  } finally {
+    try {
+      configureApiTargets(standaloneApiTargets(""));
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

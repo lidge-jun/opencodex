@@ -1,15 +1,3 @@
-/**
- * Model on/off for the Providers page.
- *
- * Owned by ProviderWorkspaceShell, which holds the paired /api/selected-models + /api/models
- * read and stays mounted across provider and tab switches, so a provider switch never cancels
- * or forgets a write. Writes go through the same ordered queue as the Models page
- * (useModelVisibility); its re-read is the shell's own paired read: refresh() asks for a new
- * revision and settles when that revision is ready (true) or fails (false).
- *
- * The Providers surface accepts one write at a time: while the queue runs, every switch and
- * Delete/Add is disabled, so the queue never holds an accepted intent that was not yet sent.
- */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useModelVisibility } from "../use-model-visibility";
 import { clientCatalogRefreshFailures, type ClientCatalogRefreshFailure, type ProviderModelMap } from "../model-visibility";

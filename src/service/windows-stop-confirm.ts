@@ -45,7 +45,7 @@ export interface WindowsStopConfirmDeps {
   enumerate(timeoutMs: number): MaybePromise<readonly WindowsStopProcessEntry[] | null>;
 }
 
-export type WindowsStopConfirmOutcome = "freed" | "survived" | "port-held-by-foreign" | "unconfirmed" | "unknown";
+type WindowsStopConfirmOutcome = "freed" | "survived" | "port-held-by-foreign" | "unconfirmed" | "unknown";
 
 export interface WindowsStopConfirmResult {
   outcome: WindowsStopConfirmOutcome;
@@ -142,10 +142,6 @@ export async function confirmWindowsStopFreed(deps: WindowsStopConfirmDeps): Pro
   return finish("unknown", "the port state could not be read");
 }
 
-/**
- * Which port Part B watches: the runtime-port record when present, else the port baked
- * into the wrapper script, else the configured port.
- */
 export function resolveWindowsStopPort(sources: {
   runtimePort: () => number | null;
   wrapperPort: () => number | null;

@@ -11,7 +11,7 @@ import {
 } from "./runtime-api";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
-export const BUDGET_USAGE = `Usage:
+const BUDGET_USAGE = `Usage:
   ocx budget status [--root <id>] [--limit <1-64>] [--json]
   ocx budget clear --root <id> [--json]`;
 

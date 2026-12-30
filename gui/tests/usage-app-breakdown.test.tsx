@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import Usage from "../src/pages/Usage";
@@ -12,9 +13,8 @@ import { USAGE_APPS } from "../../src/usage/app-breakdown";
 import { resetApiAuthFetchForTests } from "../src/api";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "ResizeObserver", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const originalFetch = globalThis.fetch;
-let previous: Map<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let host: HTMLElement;
@@ -35,18 +35,26 @@ function report(url = "http://usage/api/usage?client=all&device=all&range=30d") 
   };
 }
 beforeEach(() => {
-  previous = new Map(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const name of globals) Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : name === "window" ? win : (win as unknown as Record<string, unknown>)[name] });
-  win.localStorage.setItem("ocx-lang", "en");
-  resetApiAuthFetchForTests(); clearClientResourceStoresForTests(); calls = [];
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "ResizeObserver"] });
+  win = dom.window;
+  resetApiAuthFetchForTests();
+  clearClientResourceStoresForTests();
+  calls = [];
   serve([app(), { ...app("unclassified"), totalTokens: 200, shareRatio: 1 }]);
 });
 afterEach(async () => {
-  if (root) await act(async () => root!.unmount());
-  root = undefined; globalThis.fetch = originalFetch;
-  resetApiAuthFetchForTests(); clearClientResourceStoresForTests(); win.close();
-  for (const name of globals) { const descriptor = previous.get(name); if (descriptor) Object.defineProperty(globalThis, name, descriptor); else Reflect.deleteProperty(globalThis, name); }
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      globalThis.fetch = originalFetch;
+      resetApiAuthFetchForTests();
+      clearClientResourceStoresForTests();
+    } finally {
+      await dom.teardown();
+    }
+  }
 });
 function serve(apps: unknown, include = true) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {

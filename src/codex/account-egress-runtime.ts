@@ -7,39 +7,18 @@ import type { OcxConfig, OcxProviderConfig } from "../types";
 import { codexAccountEgressRoute } from "./account-egress";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 
-/**
- * Routes for Codex pool calls that run without a request's config in hand: token refresh, usage
- * (WHAM) probes, model discovery, reset credits, warmup and the post-login usage read.
- *
- * A pool account's credentialed calls leave by the same route as its inference: the account's own
- * `codexAccounts[].egress` over the `openai` provider's `proxy`/`noProxy` (the provider that owns
- * the account pool), over the global proxy. An account that names no proxy keeps the provider's.
- *
- * The route is resolved at each send, and every failure to establish it refuses the send rather
- * than letting a pool credential leave by another route:
- * - a stored pool credential whose row the config no longer lists (removed while the credential was
- *   in hand, even if credential cleanup failed, or an orphan whose former route is unknown);
- * - a config that could not be read, so the load fell back to defaults while `config.json` exists.
- * - no routing configuration at all (no binding for the current home and no `config.json`): a
- *   stored credential's former route cannot be known once its config is gone.
- * Only a new login, whose row does not exist yet, takes the provider's route without a row.
- *
- * The running server binds its live config here for the lifetime of its background lifecycle
- * (`src/server/background-lifecycle.ts`), together with the config path it was loaded from. A call
- * made with no binding, or under a different config home, loads that home's file instead.
- */
+// Routes for Codex pool calls that run without a request's config in hand: token refresh, usage
+// (WHAM) probes, model discovery, reset credits, warmup and the post-login usage read.
 export type CodexAccountEgressConfig = Pick<OcxConfig, "codexAccounts" | "providers">;
 
 export interface CodexAccountEgressBinding {
   config: CodexAccountEgressConfig;
   configPath: string;
-  /** The config this server started with is defaults standing in for an unreadable file. */
   degraded: boolean;
 }
 
 let live: CodexAccountEgressBinding | undefined;
 
-/** Bind a server's config under the current config home; returns the binding so an owner can restore it. */
 export function bindCodexAccountEgressConfig(config: CodexAccountEgressConfig): CodexAccountEgressBinding {
   const configPath = getConfigPath();
   live = { config, configPath, degraded: configLoadFellBack(configPath) && existsSync(configPath) };
@@ -65,12 +44,10 @@ export class CodexAccountRouteUnavailableError extends Error {
   override readonly name = "CodexAccountRouteUnavailableError";
 }
 
-/** The provider whose route a pool account inherits. */
 export const CODEX_POOL_PROVIDER = "openai";
 
 const UNREADABLE = "Codex account routing configuration could not be loaded; refusing to send without it";
 
-/** The config whose routes apply now, or undefined when none exists (no binding, no `config.json`). */
 function routingConfig(): CodexAccountEgressConfig | undefined {
   const configPath = getConfigPath();
   if (live && live.configPath === configPath) {
@@ -92,15 +69,9 @@ interface CodexAccountRouting {
 
 export interface CodexAccountRoutingOptions {
   config?: CodexAccountEgressConfig;
-  /** A new login, whose pool row does not exist yet: it takes the provider's route. */
   newLogin?: boolean;
 }
 
-/**
- * The routing inputs for one account's call, or undefined when the call keeps the process-wide
- * route unchanged: no account (a direct or main-login caller), the main login, no config at all, or
- * a pool account for which neither the account nor the provider configures `proxy`/`noProxy`.
- */
 export function codexAccountRouting(
   accountId: string | null | undefined, options: CodexAccountRoutingOptions = {},
 ): CodexAccountRouting | undefined {
@@ -127,12 +98,12 @@ function routeInit(routing: CodexAccountRouting, input: RequestInfo | URL): { pr
   return providerEgressFetchInit(resolveProviderEgress({ providerName: CODEX_POOL_PROVIDER, provider: routing.provider, url, account: routing.account }));
 }
 
-/**
- * A fetch for one account's credentialed call. The route is resolved when the call is sent; a
- * refusal rejects the call before any byte leaves. With a configured route it sends through
- * `configuredOutboundFetch` (so the explicit-proxy guards apply) over `base`; without one it is
- * `base` (or the global fetch, looked up at call time) unchanged.
- */
+/** Throws what a send to this URL would be refused with, before anything leaves. */
+export function assertCodexAccountRoute(accountId: string, url: string): void {
+  const routing = codexAccountRouting(accountId);
+  if (routing) routeInit(routing, url);
+}
+
 export function codexAccountFetch(
   accountId: string | null | undefined, options: CodexAccountRoutingOptions & { base?: typeof globalThis.fetch } = {},
 ): typeof globalThis.fetch {

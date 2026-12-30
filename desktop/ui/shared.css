@@ -1,0 +1,130 @@
+/* Shared tokens and base chrome for standalone desktop shell pages (gui/src/design/theme.css values). */
+@font-face {
+  font-family: "Geist";
+  src: url(fonts/geist-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url(fonts/geist-mono-latin.woff2) format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --surface-2: #e9e9ec;
+  --raised: #ffffff;
+  --line: rgb(9 9 11 / 0.08);
+  --line-strong: rgb(9 9 11 / 0.14);
+  --fg: #09090b;
+  --fg-muted: #52525b;
+  --fg-subtle: #a1a1aa;
+  --accent: #18181b;
+  --accent-hover: #3f3f46;
+  --accent-soft: rgb(9 9 11 / 0.06);
+  --on-accent: #ffffff;
+  --highlight: #0284c7;
+  --success: #0e9f6e;
+  --warning: #c2410c;
+  --warning-soft: rgb(194 65 12 / 0.1);
+  --danger: #dc2626;
+  --danger-soft: rgb(220 38 38 / 0.1);
+  --knob: #ffffff;
+  --knob-on: #ffffff;
+  --control-h: 34px;
+  --control-h-sm: 28px;
+  --font-ui: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-code: "Geist Mono", ui-monospace, "SFMono-Regular", "Cascadia Code", Menlo, Consolas, monospace;
+  font: 14px/1.5 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #09090b;
+    --surface: #121214;
+    --surface-2: #1b1b1f;
+    --raised: #18181b;
+    --line: rgb(255 255 255 / 0.08);
+    --line-strong: rgb(255 255 255 / 0.14);
+    --fg: #fafafa;
+    --fg-muted: #a1a1aa;
+    --fg-subtle: #63636b;
+    --accent: #fafafa;
+    --accent-hover: #e4e4e7;
+    --accent-soft: rgb(255 255 255 / 0.1);
+    --on-accent: #09090b;
+    --highlight: #38bdf8;
+    --success: #34d399;
+    --warning: #fbbf24;
+    --warning-soft: rgb(251 191 36 / 0.14);
+    --danger: #f87171;
+    --danger-soft: rgb(248 113 113 / 0.14);
+    --knob: #ececec;
+    --knob-on: #09090b;
+  }
+}
+
+* { box-sizing: border-box; }
+body { display: grid; min-height: 100vh; place-items: center; margin: 0; padding: 40px 16px; background: var(--bg); color: var(--fg); }
+
+.brand-mark {
+  display: block;
+  width: 24px;
+  aspect-ratio: 969.86 / 872.32;
+  flex: none;
+  color: var(--fg);
+  background-color: currentColor;
+  -webkit-mask-image: url(brand-mark.svg);
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-source-type: alpha;
+  mask-image: url(brand-mark.svg);
+  mask-position: center;
+  mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-mode: alpha;
+}
+
+.panel { padding: 4px; border-radius: 12px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.panel header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 12px; }
+.panel h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -0.005em; }
+.panel .body { display: grid; gap: 14px; padding: 18px; border-radius: 8px; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line); }
+.panel p { margin: 0; }
+
+code { font-family: var(--font-code); font-size: .92em; padding: 1px 5px; border-radius: 6px; background: var(--accent-soft); white-space: nowrap; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-h);
+  border: 0;
+  border-radius: 10px;
+  padding: 0 14px;
+  background: var(--raised);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  transition: background-color .15s, color .15s, box-shadow .15s, opacity .15s;
+}
+button:hover:not([disabled]) { background: var(--surface-2); }
+button.primary { background: var(--accent); color: var(--on-accent); box-shadow: none; }
+button.primary:hover:not([disabled]) { background: var(--accent-hover); }
+button.ghost { margin-left: auto; background: transparent; box-shadow: none; color: var(--fg-muted); }
+button.ghost:hover:not([disabled]) { background: var(--accent-soft); color: var(--fg); }
+button[disabled] { opacity: .5; cursor: default; }
+button:focus-visible { outline: 2px solid var(--highlight); outline-offset: 2px; }
+
+/* Overlay title bar grip on macOS; hidden everywhere else (native decorations). */
+#titlebar { position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 1; user-select: none; -webkit-user-select: none; }
+#titlebar[hidden] { display: none; }

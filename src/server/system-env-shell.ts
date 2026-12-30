@@ -11,17 +11,6 @@ import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
 import { clientWriteRefusal } from "../features/kill-switches";
 
-/**
- * Does the opencodex dummy marker belong in the system environment?
- *
- * Keyed on the SAME resolver `ocx claude` uses, so an auto config with no Claude auth
- * also reaches plain `claude` launches — before this, auto-absent users got nothing
- * from auto-connect and the feature looked broken for exactly the people it helps
- * (devlog 260726_claude_auth_auto/035).
- *
- * NOTE this is a SNAPSHOT: the file only changes when this runs (proxy start, `ocx
- * ensure`, or a settings save). `ocx claude` re-resolves live on every launch.
- */
 export type SystemEnvDeps = {
   /** Test seam; production uses the authenticated Node-launcher context. */
   preBunAnthropicSlots?: readonly AnthropicParentEnvSlot[] | null;
@@ -216,7 +205,6 @@ export function uninstallShellHook(): { removed: boolean; reason?: string } {
   }
 }
 
-/** Whether a real `claude` executable is discoverable from this process's PATH. */
 export function claudeCodeCliInstalled(pathValue = process.env.PATH): boolean {
   if (!pathValue) return false;
   for (const directory of pathValue.split(delimiter)) {

@@ -1,19 +1,4 @@
-/**
- * Volcengine Ark Agent Plan (AFP) & Coding Plan backend quota probe.
- *
- * Uses Volcengine's control-plane OpenAPI (`open.volcengineapi.com`, Service=`ark`,
- * Version=`2024-01-01`) with Volcengine V4 HMAC-SHA256 signing.
- *
- * Key invariants (issue #9534, cc-switch fbfddb8):
- * - Inference Bearer keys are NEVER sent to the control-plane OpenAPI (it rejects them with
- *   400 InvalidAuthorization). Quota lookup is strictly opt-in via dedicated Volcengine
- *   AccessKey credentials (`VOLCENGINE_ACCESS_KEY_ID` / `VOLCENGINE_SECRET_ACCESS_KEY`, or
- *   `ARK_ACCESS_KEY_ID` / `ARK_SECRET_ACCESS_KEY`).
- * - Plan action follows the provider's baseUrl path with NO cross-plan fallback:
- *   `/api/plan*` -> `GetAFPUsage`, `/api/coding*` -> `GetCodingPlanUsage`.
- * - Missing credentials or transient failures return `null` (unavailable, never a misleading 0%).
- * - Hard auth/signature denials return `TERMINAL_QUOTA_FAILURE`.
- */
+/** Volcengine Ark Agent Plan (AFP) & Coding Plan backend quota probe. */
 
 import { createHash, createHmac } from "node:crypto";
 import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provider-egress";
@@ -34,12 +19,12 @@ import {
   volcengineArkRegionForBaseUrl,
 } from "../volcengine-ark-plan";
 
-export type VolcengineQuotaFetchResult =
+type VolcengineQuotaFetchResult =
   | { kind: "quota"; source: "volcengine:afp" | "volcengine:coding-plan"; quota: ProviderQuota; credentialId: string }
   | { kind: "terminal" }
   | { kind: "unavailable" };
 
-export const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
+const VOLCENGINE_OPENAPI_HOST = "open.volcengineapi.com";
 const VOLCENGINE_API_VERSION = "2024-01-01";
 const VOLCENGINE_SERVICE = "ark";
 const VOLCENGINE_CONTENT_TYPE = "application/json; charset=utf-8";
@@ -77,14 +62,7 @@ function formatVolcengineDate(now: Date): { xDate: string; shortDate: string } {
   return { xDate: `${shortDate}T${time}Z`, shortDate };
 }
 
-/**
- * Volcengine OpenAPI V4 HMAC-SHA256 signing.
- *
- * Differs from AWS SigV4 in two required details:
- * 1. Canonical/SignedHeaders are ASCII-sorted (`content-type;host;x-content-sha256;x-date`).
- * 2. Algorithm is `HMAC-SHA256`, scope ends with `request`, and `kDate = HMAC(SK, shortDate)`
- *    with no `AWS4` prefix.
- */
+/** Volcengine OpenAPI V4 HMAC-SHA256 signing. */
 export function signVolcengineOpenApiRequest(params: {
   accessKeyId: string;
   secretAccessKey: string;
@@ -215,7 +193,7 @@ export function parseVolcengineAfpQuota(payload: unknown, now = Date.now()): Pro
 }
 
 /** Parse `GetCodingPlanUsage` response Result into a `ProviderQuota`, or undefined if empty. */
-export function parseVolcengineCodingPlanQuota(payload: unknown, now = Date.now()): ProviderQuota | undefined {
+function parseVolcengineCodingPlanQuota(payload: unknown, now = Date.now()): ProviderQuota | undefined {
   const root = asRecord(payload);
   if (!root) return undefined;
   const result = asRecord(root.Result) ?? root;
@@ -263,10 +241,7 @@ function resolveVolcengineQuotaAccessKeys(): { accessKeyId: string; secretAccess
   return arkId && arkSecret ? { accessKeyId: arkId, secretAccessKey: arkSecret } : null;
 }
 
-/**
- * Probe Volcengine Ark subscription quota (`GetAFPUsage` for `/api/plan*`, `GetCodingPlanUsage`
- * for `/api/coding*`). Opt-in via AK/SK env vars; never sends the inference API key.
- */
+/** Probe Volcengine Ark subscription quota (`GetAFPUsage` for `/api/plan*`, `GetCodingPlanUsage` for `/api/coding*`). */
 export async function probeVolcenginePlanQuota(
   provider: string,
   config: OcxProviderConfig,

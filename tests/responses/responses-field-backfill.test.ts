@@ -273,9 +273,6 @@ describe("responses-field-backfill", () => {
   });
 
   test("two items with an unusable output_index do not collide on one id", () => {
-    // Collapsing an unusable index to 0 would synthesize `msg_ocx_0` twice, which is the
-    // duplicate-id defect this backfill exists to prevent. Position is unrecoverable here;
-    // uniqueness is not optional.
     const event = (text: string) => ({
       type: "response.output_item.done",
       item: {
@@ -441,11 +438,6 @@ describe("responses-field-backfill", () => {
     expect(result.output[0].status).toBe("completed");
   });
 
-  // `queued` is a real Responses lifecycle status: the response exists but has not
-  // started generating. It is neither a valid OutputMessage status nor covered by the
-  // event-type table, so before these cases it fell through to the `completed`
-  // default — marking an unstarted message as finished, which is exactly the
-  // overclaim messageStatusFromResponseStatus exists to prevent.
   test("a queued response marks its message items in_progress, not completed", () => {
     const event = {
       type: "response.queued",
@@ -521,8 +513,6 @@ describe("responses-field-backfill", () => {
     };
     const [out] = apply(sseBlock(event));
     const parsed = parseData([out])[0];
-    // output_item.added means the item is still being generated; marking it "completed"
-    // would misrepresent the stream state to strict clients.
     expect(parsed.item.status).toBe("in_progress");
   });
 
@@ -551,8 +541,6 @@ describe("responses-field-backfill", () => {
   });
 
   test("backfills in_progress when both response status and item status are absent", () => {
-    // response.created with no status on either the response or the message item:
-    // the event type alone must drive the inference, not a "completed" default.
     const event = {
       type: "response.created",
       sequence_number: 1,
@@ -600,11 +588,6 @@ describe("responses-field-backfill", () => {
   });
 
   test("maps response.failed to incomplete message status", () => {
-    // response.failed carries status: "failed" on the response object, but
-    // OutputMessage.status only accepts in_progress/completed/incomplete.
-    // "failed" means the message did not finish generating, so "incomplete"
-    // is the correct semantic mapping — not "completed", which would falsely
-    // claim the message is whole.
     const event = {
       type: "response.failed",
       sequence_number: 5,
@@ -639,8 +622,6 @@ describe("responses-field-backfill", () => {
     const result = JSON.parse(backfillResponsesFieldsJson(JSON.stringify(response))) as {
       output: { id: string }[];
     };
-    // The wire type is `image_generation_call`; keying the table on the short spelling alone
-    // silently demoted every real one to the generic `item_` prefix.
     expect(result.output[0]!.id).toBe("ig_ocx_0");
   });
 
@@ -674,10 +655,6 @@ describe("responses-field-backfill", () => {
     expect(result.output[0]!.id).toBe("ctc_ocx_0");
   });
 
-  // A malformed `output_index` falls back to a counter. While that counter lived in the same
-  // numeric namespace as real indexes, a response whose real index reached the counter's base
-  // produced the SAME id as a fallback — a duplicate, which is the one thing this backfill
-  // exists to prevent.
   test("a fallback id cannot collide with any index-derived id", () => {
     const malformed = parseData(apply(sseBlock({
       type: "response.output_item.added",
@@ -686,8 +663,6 @@ describe("responses-field-backfill", () => {
     })));
     const fallbackId = (malformed[0]!.item as { id: string }).id;
 
-    // Every index-derived id is `msg_ocx_<digits>`; the fallback namespace is lexically
-    // disjoint from it, so no integer index can ever produce this string.
     expect(fallbackId).toMatch(/^msg_ocx_fallback_\d+$/);
     expect(fallbackId).not.toMatch(/^msg_ocx_\d+$/);
 
@@ -712,12 +687,6 @@ describe("responses-field-backfill", () => {
     expect(new Set(ids).size).toBe(2);
   });
 
-  // The compact wire family is the /v1/responses/compact format, not Responses output items: they
-  // carry no id in that contract, clients compare the body exactly, and the client replays the item
-  // on every later turn where the minting backend rejects a modified one. Synthesizing an id here
-  // changed a response that had nothing to do with strict Responses decoding — a defect that only
-  // appeared once this backfill and the compact endpoint were on the same tree. It originally
-  // covered `compaction` alone, so the sibling types kept receiving synthesized ids.
   test("every compact wire item type is returned byte-for-byte", () => {
     for (const type of ["compaction", "compaction_summary", "context_compaction"]) {
       const item = { type, encrypted_content: "gAAAAAB-test-opaque" };

@@ -241,8 +241,6 @@ test("a queued reinjection cannot recreate artifacts after a genuine disconnect 
   expect(result.result.success).toBe(false);
   expect(result.restored.complete).toBe(true);
   expect(result.after).toEqual(result.before);
-  // Restoring artifacts may invalidate N admission before the callback. The
-  // native queued case above separately proves the receipt guard is reached.
   expect(result.guardCalls).toBeLessThanOrEqual(1);
 }, { timeout: 45_000 });
 test("an injection committed before the disconnect claim is restored afterward", async () => {

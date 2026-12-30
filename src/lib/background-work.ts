@@ -20,7 +20,6 @@ interface BackgroundWork {
 
 const inFlight = new Set<BackgroundWork>();
 
-/** Record `work` until it settles and return it unchanged. Rejections stay the caller's. */
 export function trackBackgroundWork<T>(label: string, work: Promise<T>): Promise<T> {
   const entry: BackgroundWork = {
     label,

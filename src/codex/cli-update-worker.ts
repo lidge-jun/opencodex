@@ -1,24 +1,3 @@
-/**
- * Worker-thread entry for one Codex CLI update plan or apply job.
- *
- * The parent owns admission and the durable job ledger; this realm owns the
- * heavy inspection, hashing, staging and installer lifetime. The mutation
- * evidence WeakMap is per-realm, which is exactly why the whole plan/apply
- * must run here rather than only its hashing: report objects and their
- * internal evidence cannot cross the realm boundary together.
- *
- * The message carries the allowlisted launcher snapshot (never the parent's
- * trusted context) plus two shared-memory cells: the process-wide selection
- * GATE the worker holds for its short final window, and the per-job FENCE
- * whose PREPARING -> CANCELLED / PREPARING -> COMMITTED compare-exchanges
- * decide cancel-vs-spawn atomically. A "cancel" message aborts the real
- * AbortSignal handed to apply's fetchArtifact path — the asynchronous half
- * of cancellation; the fence remains the synchronous-section half, and a
- * cancel that loses the commit CAS is never posted. Any other second
- * message is ignored: one worker runs exactly one job and then closes, so
- * a late duplicate or a stale generation cannot attach new work to a dying
- * realm.
- */
 import { createCodexCliUpdatePlan, withoutCommandWhileUpdateIsOpen, type CodexCliUpdateChannel, type CodexCliUpdatePlan } from "./cli-update-plan";
 import { applyCodexCliUpdate, type CodexCliApplyResult } from "./cli-update-apply";
 import {

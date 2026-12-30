@@ -23,12 +23,6 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
-/*
- * #9848: Per-client model visibility for Codex (`codexModelVisibility`) and Claude Code CLI
- * (`claudeCode.cliModelVisibility`). Both reuse the `{ mode: "include" | "exclude", routes: string[] }`
- * contract from #7702 and evaluate strictly after global `disabledModels` / `selectedModels` /
- * `provider.disabled`.
- */
 
 setDefaultTimeout(30_000);
 
@@ -199,7 +193,6 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
     expect(badCli.ok).toBe(false);
     if (!badCli.ok) expect(badCli.error).toContain("cliModelVisibility");
 
-    // Malformed hand-edited disk values degrade/salvage cleanly while keeping providers & sibling settings.
     const configPath = join(testDir, "config.json");
     const raw = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, any>;
     raw.codexModelVisibility = { mode: "include", routes: "not-an-array" };
@@ -270,7 +263,6 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
     expect(convergeSlugs).toContain("Awomo/gpt-6.3-astra");
     expect(convergeSlugs).not.toContain("Awomo-Claude/claude-opus-5-5");
 
-    // client-writers turned on after discovery and before the commit: the catalog stays as it is.
     config.codexModelVisibility = { mode: "include", routes: ["Awomo-Claude/claude-opus-5-5"] };
     saveConfig(config);
     const before = readFileSync(catalogPath, "utf8");
@@ -298,20 +290,16 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
       const expectedCliId = claudeCodeAlias("Awomo-Claude", "claude-opus-5-5");
       const codexOnlyCliId = claudeCodeAlias("Awomo", "gpt-6.3-astra");
 
-      // 1. Explicit ?ids=cli lists ONLY Awomo-Claude/claude-opus-5-5 (neither Awomo nor native rows).
       const cliModels = await get("/v1/models?ids=cli", { "anthropic-version": "2023-06-01" })
         .then(r => r.json()) as { data: Array<{ id: string }> };
       expect(cliModels.data.map(m => m.id)).toEqual([expectedCliId]);
 
-      // 2. Claude Code CLI User-Agent (without ?ids=cli) gets the same filtered listing.
       const uaModels = await get("/v1/models", {
         "anthropic-version": "2023-06-01",
         "user-agent": "claude-code/2.1.207",
       }).then(r => r.json()) as { data: Array<{ id: string }> };
       expect(uaModels.data.map(m => m.id)).toEqual([expectedCliId]);
 
-      // 3. Desktop 3P discovery (?ids=desktop and format=desktop-config) is NOT filtered by
-      //    cliModelVisibility or codexModelVisibility.
       const desktopModels = await get("/v1/models?ids=desktop", { "anthropic-version": "2023-06-01" })
         .then(r => r.json()) as { data: Array<{ id: string }> };
       expect(desktopModels.data.map(m => m.id)).toContain(desktop3pAlias("Awomo", "gpt-6.3-astra"));
@@ -322,10 +310,8 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
       expect(desktopConfig.models.map(m => m.name)).toContain(desktop3pAlias("Awomo", "gpt-6.3-astra"));
       expect(desktopConfig.models.map(m => m.name)).toContain(desktop3pAlias("Awomo-Claude", "claude-opus-5-5"));
 
-      // 4. Hidden routes remain decodable in the alias registry so active sessions / modelMap keep working.
       expect(resolveDesktop3pAlias(desktop3pAlias("Awomo", "gpt-6.3-astra"))).toBe("Awomo/gpt-6.3-astra");
 
-      // 5. GET /api/claude-code and ?view=launch align forceAvailable, available, and aliases with cliModelVisibility.
       const claudeStatus = await mgmt("/api/claude-code").then(r => r.json()) as {
         cliModelVisibility: { mode: string; routes: string[] } | null;
         forceAvailable: string[];
@@ -346,7 +332,6 @@ describe("per-client visibility config persistence, Codex catalog, and Claude Co
       };
       expect(launchStatus.forceAvailable).toEqual(["Awomo-Claude/claude-opus-5-5"]);
 
-      // 6. PUT /api/claude-code validates, switches to exclude mode, and clears via null.
       const badPut = await mgmt("/api/claude-code", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },

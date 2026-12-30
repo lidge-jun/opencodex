@@ -1,41 +1,3 @@
-// Schema-aware repair for tool arguments whose serialized representation disagrees
-// with the declared schema in a way that has exactly one faithful reading.
-//
-// Case 1 — integer fields arriving as integral floats (issue #1611).
-//
-// Grok serializes integer tool-call arguments through a float representation, so
-// `yield_time_ms: 120000` leaves the provider as `120000.0`. Codex declares those
-// fields as Rust integer types, so it rejects the call BEFORE running the tool:
-//
-//   failed to parse function arguments: invalid type: floating point `120000.0`, expected u64
-//
-// That is a hard failure, not a degradation — the model gets no result and retries
-// the same float. Nothing on the routed path reconciled argument values against the
-// declared schema, so the `.0` passed straight through.
-//
-// The boundary this file draws is INTENT, not convenience:
-//   - an integral float in an integer-typed field is a representation artifact, and
-//     `120000.0` has exactly one integer reading, so it is repaired;
-//   - `1.5` in an integer field is a genuine disagreement with the schema and is left
-//     alone so it still fails, rather than being truncated into a plausible lie.
-//
-// Case 2 — string fields arriving as bare integers (issue #1938).
-//
-// Cursor-served models emit `{"cell_id": 4}` where the schema declares
-// `{"type": "string"}`. Codex rejects the call before the tool runs (invalid type:
-// integer `4`, expected a string), and the model never self-corrects, so every such
-// call is a hard failure loop. A safely-integral JSON number in a string-declared
-// field has exactly one faithful string reading (`4` -> `"4"`), so it is repaired
-// under the same intent boundary:
-//   - only when the field declares `string` and no numeric type (a
-//     `["integer","string"]` union accepts the number as-is and is left alone);
-//   - a non-integral number (`4.5`) in a string field is a genuine disagreement and
-//     is left alone so it still fails;
-//   - beyond 2^53-1 the parsed value may differ from the serialized text, so the
-//     original bytes stay.
-//
-// Anything without a declared `integer`/`string` type is never touched.
-
 /** JSON Schema subset we need; provider tool schemas are untrusted input. */
 type SchemaNode = Record<string, unknown>;
 
@@ -59,31 +21,12 @@ function declaresString(schema: SchemaNode): boolean {
   return Array.isArray(type) && type.includes("string");
 }
 
-// Issue #2316: Codex advertises `multi_agent_v1__wait_agent`'s `timeout_ms` as a JSON
-// Schema `number`, but its Rust runtime deserializes the field as `u64` and rejects
-// `120000.0` with "invalid type: floating point `120000.0`, expected u64" before the
-// tool ever runs. The schema lookup is not the problem — the error text comes from
-// Codex's own deserializer, so the call reached it — the problem is that `number`
-// alone never authorizes the integral-float repair below.
-//
-// This allowlist is deliberately one field wide. It names only what has a live
-// reproduction against a real `u64`, because the repair is only unambiguous for a
-// field that cannot legitimately hold a fraction. Generic names (`start`, `end`,
-// `priority`, `port`) would silently rewrite a third-party tool's fractional value,
-// so a new entry needs its own evidence, not a plausible-sounding name.
-//
-// Cursor's sibling `yield_time_ms` (src/adapters/cursor/tool-definitions.ts) is also
-// declared `number`; it is NOT included here because no rejection has been captured
-// against it. It gets its own change when it gets its own reproduction.
+// Generic names (`start`, `end`, `priority`, `port`) would silently rewrite a third-party tool's
+// fractional value, so a new entry needs its own evidence, not a plausible-sounding name.
 const U64_NUMBER_FIELDS = new Set(["timeout_ms"]);
 
-// Issue #2443 / #2451: Codex Desktop's bare `wait` tool has the same schema/runtime
-// split for `yield_time_ms` and `max_tokens`. Scope these names to that bare tool so a
-// third-party or namespaced tool can still use fractional values legitimately.
-// #2448 allowlisted the hyphenated `yield-time_ms`; live Grok 4.6 calls and the
-// advertised wait schema both use the underscore form, so that name is the one
-// with a captured u64 rejection. Cursor still uses the same underscore name on a
-// namespaced tool; the wait-only map keeps that path byte-identical.
+// Issue #2443 / #2451: Codex Desktop's bare `wait` tool has the same schema/runtime split for
+// `yield_time_ms` and `max_tokens`.
 const U64_NUMBER_FIELDS_BY_TOOL = new Map<string, ReadonlySet<string>>([
   ["wait", new Set(["yield_time_ms", "max_tokens"])],
 ]);
@@ -196,8 +139,6 @@ function coerceValue(
       || branches.some(declaresInteger)
       || nativeU64Declared;
     if (!integerDeclared && safelyIntegral(value)) {
-      // Issue #1938: a bare integer in a string-only field has exactly one faithful
-      // string reading. A field that also accepts a numeric type keeps the number.
       const stringDeclared = declaresString(resolved) || branches.some(declaresString);
       const numericDeclared = declaresNumeric(resolved) || branches.some(declaresNumeric);
       if (stringDeclared && !numericDeclared) {
@@ -264,9 +205,6 @@ function tokenDenotesInteger(raw: string): boolean {
  * Applying repairs to the original text also preserves tokens hidden by duplicate keys.
  */
 function maskNumberTokens(json: string): { masked: string; numbers: Map<string, NumberToken> } {
-  // One pass collects the tag that follows the base prefix in every colliding decoded string;
-  // the smallest unused tag then yields a prefix no input string can start with. This stays
-  // linear in the input, unlike growing the prefix and rescanning every string.
   const base = "\u0000ocx-number:";
   const usedTags = new Set<string>();
   for (const [raw] of json.matchAll(JSON_STRING_OR_NUMBER)) {
@@ -289,18 +227,6 @@ function maskNumberTokens(json: string): { masked: string; numbers: Map<string, 
   return { masked, numbers };
 }
 
-/**
- * Repair integral floats in a tool-call arguments STRING against the tool's declared
- * parameter schema, and safe bare integers in string-only fields. When a repair is needed,
- * safe integral number tokens are normalized as before; non-integral decimals, unsafe integers
- * and overflowing numbers remain byte-identical, including in duplicate keys and nested arrays,
- * while safe siblings still get repaired. Strings, duplicate keys and surrounding formatting
- * retain their bytes.
- *
- * Returns the original string unchanged when there is no schema, the payload does not
- * parse, or nothing needed repair — so an unaffected call keeps its exact bytes and
- * this stays a no-op for every provider that already emits real integers.
- */
 export function coerceIntegerToolArguments(
   args: string,
   parameters: Record<string, unknown> | undefined,
@@ -329,10 +255,6 @@ export function coerceIntegerToolArguments(
   const chunks: string[] = [];
   let cursor = 0;
   for (const token of numbers.values()) {
-    // Unrepaired tokens are normalized only when the source text itself is an integral float
-    // (digits, then a fraction of zeros) with a safe value, such as 2.0, matching the previous
-    // re-serialization. Every other token, including 9007199254740990.5 and exponent forms,
-    // keeps its exact source text, so no unrepaired value is rounded.
     const replacement = token.replacement
       ?? (INTEGRAL_FLOAT_TOKEN.test(token.raw) && Number.isSafeInteger(Number(token.raw))
         ? JSON.stringify(Number(token.raw))

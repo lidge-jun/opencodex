@@ -1,8 +1,3 @@
-/**
- * Pure view-model helpers for the Combos workspace.
- * No network — transforms GET /api/combos rows into rail groups + attention.
- */
-
 import { normalizeJevQuotaTiers } from "../../src/combos/jev-quota-config";
 import { type ComboPolicies, comboPolicyPatch, invalidReprobe, parseComboPolicies } from "./combo-policies";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../../src/codex/catalog/native-models";
@@ -21,8 +16,6 @@ import {
   jevDecisionMethod,
   jevDecisionModelForbidden,
 } from "./jev-decision-service";
-
-export { SUPPORTED_NATIVE_OPENAI_SLUGS };
 
 export type ComboStrategy = "failover" | "round-robin" | "random" | "least-used" | "reset-window" | "jev";
 export type ComboEffort = "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
@@ -75,11 +68,7 @@ export const JEV_DECISION_ISSUE_LABEL_KEYS: Record<JevDecisionIssue, TKey> = {
   model: "cws.jev.decisionIssue.model",
 };
 
-
-/**
- * Intersection of advertised effort ladders for picker availability.
- * Unknown ladders are wildcards here only; runtime injection remains fail-closed.
- */
+// Unknown ladders are wildcards here only; runtime injection remains fail-closed.
 export function intersectComboEfforts(
   targets: readonly ComboTarget[],
   modelEfforts: ReadonlyMap<string, readonly string[] | undefined>,
@@ -138,11 +127,11 @@ export interface ComboTarget {
   clientKey?: string;
 }
 
-export type ComboQuotaState = "available" | "exhausted" | "unknown";
+type ComboQuotaState = "available" | "exhausted" | "unknown";
 export type ProviderQuotaStates = Readonly<Record<string, ComboQuotaState>>;
 
 /** Matches the management endpoint's bounded last-good quota lifetime. */
-export const COMBO_QUOTA_MAX_AGE_MS = PROVIDER_QUOTA_MAX_AGE_MS;
+const COMBO_QUOTA_MAX_AGE_MS = PROVIDER_QUOTA_MAX_AGE_MS;
 
 let comboTargetKeySeq = 0;
 
@@ -175,7 +164,6 @@ export function retargetComboTarget(target: ComboTarget, selector: Pick<ComboTar
   return { ...rest, ...selector, ...(speedTiers !== undefined ? { speedTiers: [] } : {}) };
 }
 
-
 function normalizeImageInput(value: unknown): "auto" | "disabled" {
   return value === "disabled" ? "disabled" : "auto";
 }
@@ -203,10 +191,6 @@ export interface ComboItem extends ComboPolicies {
   waitForCooldownMs?: number;
   defaultEffortMode?: "fallback" | "force";
   imageInput?: "auto" | "disabled";
-  /**
-   * Picker-ladder policy. `adaptive` lets targets that advertise no effort control drop
-   * out of the intersection instead of emptying it for the whole group.
-   */
   reasoningEffortMode?: "strict" | "adaptive";
   /** `jev` only: self-hosted decision provider id; null/omitted = canonical TypeSafe JEV. */
   decisionProvider?: string | null;
@@ -222,13 +206,13 @@ export interface ComboItem extends ComboPolicies {
   targets: ComboTarget[];
 }
 
-export interface ComboSections {
+interface ComboSections {
   failover: ComboItem[];
   roundRobin: ComboItem[];
   other: ComboItem[];
 }
 
-export interface ComboAttentionItem {
+interface ComboAttentionItem {
   id: string;
   model: string;
   reason: "few-targets" | "empty-targets" | "catalog-omitted" | "all-targets-exhausted";
@@ -236,7 +220,7 @@ export interface ComboAttentionItem {
 
 export const COMBO_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 /** One optional "/" segment, each segment id-shaped — mirrors src/combos/types.ts. */
-export const COMBO_ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/;
+const COMBO_ALIAS_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}(\/[a-zA-Z0-9][a-zA-Z0-9._-]{0,63})?$/;
 const NATIVE_OPENAI_FAMILY_RE = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
 
 export function isValidComboId(id: string): boolean {
@@ -279,25 +263,25 @@ function normalizeAlias(raw: unknown): string | null {
   return typeof raw === "string" && raw.trim() ? raw.trim() : null;
 }
 
-export function normalizeStrategy(raw: unknown): ComboStrategy {
+function normalizeStrategy(raw: unknown): ComboStrategy {
   return typeof raw === "string" && COMBO_STRATEGY_SET.has(raw)
     ? raw as ComboStrategy
     : "failover";
 }
 
-export function normalizeStickyLimit(raw: unknown): number {
+function normalizeStickyLimit(raw: unknown): number {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 100
     ? raw
     : 1;
 }
 
-export function normalizeDefaultEffort(raw: unknown): ComboEffort | null {
+function normalizeDefaultEffort(raw: unknown): ComboEffort | null {
   return typeof raw === "string" && (COMBO_EFFORTS as string[]).includes(raw)
     ? (raw as ComboEffort)
     : null;
 }
 
-export function normalizeWeight(raw: unknown): number | undefined {
+function normalizeWeight(raw: unknown): number | undefined {
   return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= 10000
     ? raw
     : undefined;
@@ -474,10 +458,6 @@ export function providerQuotaStatesFromReports(
   return states;
 }
 
-/**
- * A combo is exhausted only when it has at least one configured, enabled,
- * complete target and every such target has known exhausted quota evidence.
- */
 export function comboQuotaState(
   targets: readonly ComboTarget[],
   providerQuotaStates: ProviderQuotaStates,
@@ -597,13 +577,6 @@ export function toPutBody(
   options: {
     renameFrom?: string;
     visionSidecarTargets?: Array<{ provider: string; model: string }>;
-    /**
-     * The combo as stored when this edit began, or null for a new combo. The server keeps an
-     * omitted target `metered`, `allowMeteredTargets`, `quotaOnlyFallback` or
-     * `preserveFallbackModel` and clears an explicit false, so only the settings that differ
-     * from `stored` are sent. Without it none are sent, and a stale editor cannot restore a
-     * value the CLI or API changed in the meantime.
-     */
     stored?: ComboItem | null;
     /** Create only: the server refuses when a combo with this id exists. */
     ifAbsent?: true;
@@ -703,10 +676,6 @@ export function toPutBody(
         // The server refuses "force" without an effort to force.
         ...(item.defaultEffortMode === "force" && item.defaultEffort !== null ? { defaultEffortMode: "force" as const } : {}),
       } : {}),
-      // JEV only: explicit null selects the default, since the server keeps an omitted field.
-      // Other strategies omit both; the server drops stored values and rejects sent ones.
-      // One normalized model value drives both selectors, so a blank model input cannot send
-      // provider null and model null together and silently select TypeSafe.
       ...(item.strategy === "jev"
         ? {
             decisionProvider: item.decisionModel?.trim() ? null : normalizeDecisionProvider(item.decisionProvider),
@@ -914,7 +883,7 @@ export function jevDecisionProviderIssue(
   return jevDecisionRowIssue(Object.hasOwn(providers, id) ? providers[id] : undefined);
 }
 
-export interface JevDecisionServiceOption {
+interface JevDecisionServiceOption {
   /** Provider id written to `decisionProvider`; null selects canonical TypeSafe JEV. */
   id: string | null;
   baseUrl?: string;
@@ -922,12 +891,6 @@ export interface JevDecisionServiceOption {
   issue?: JevDecisionIssue;
 }
 
-/**
- * Decision services a JEV combo may name: canonical TypeSafe first, then every configured
- * `adapter: "jev-decision"` row except `jev` itself, each annotated with any usability issue.
- * A stored id that is not a decision row stays listed so opening the editor never silently
- * rewrites it.
- */
 export function jevDecisionServiceOptions(
   providers: readonly (JevDecisionRow & { name: string })[],
   current?: string | null,

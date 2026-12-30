@@ -1,7 +1,3 @@
-/* Quota rows: stacked overview layout + warn/exhausted states (WP070). */
-
-/* Flat warn tone, not a gradient: gradients on data bars read as an AI tell and break the
-   flat-surface grammar (FE-GRADIENT-02). Warn matches the amber label/value tones. */
 .bar-warn {
   background: var(--amber);
 }
@@ -68,7 +64,6 @@
   white-space: nowrap;
 }
 
-/* A limit upstream reports as not in effect: neutral, so it never reads as a warning. */
 .quota-window-inactive {
   flex: 0 0 auto;
   padding: 1px 5px;
@@ -120,7 +115,6 @@
   font-size: 12px;
 }
 
-/* Long subscription labels and reset/value text need separate rows in narrow cards. */
 .quota-compact { container: quota-compact / inline-size; }
 @container quota-compact (max-width: 440px) {
   .quota-row--credits {
@@ -135,9 +129,6 @@
   .quota-row--credits .quota-val { grid-column: 4; grid-row: 3; white-space: nowrap; }
 }
 
-/* Remaining-share rows print a longer value ("10% left"). Each row is its own grid, so without a
-   shared template the bars would differ in length and equal fills would not compare. The slot
-   carries the row template and every meter row adopts it. */
 .quota-compact--remaining {
   grid-template-columns: minmax(34px, max-content) max-content minmax(34px, max-content) minmax(38px, max-content) minmax(58px, 1fr) minmax(30px, max-content);
   column-gap: 8px;
@@ -145,7 +136,6 @@
 .quota-compact--remaining > * { grid-column: 1 / -1; }
 .quota-compact--remaining > .quota-row:not(.quota-row--credits, .quota-row--codex-credits) { grid-template-columns: subgrid; }
 .quota-compact--remaining .quota-val--warn { justify-content: flex-end; }
-/* Narrow cards put the bar on its own full-width line under the label, reset and value. */
 @container quota-compact (max-width: 440px) {
   .quota-compact.quota-compact--remaining > .quota-row:not(.quota-row--credits):not(.quota-row--codex-credits) {
     grid-template-columns: max-content max-content max-content max-content minmax(0, 1fr);
@@ -154,7 +144,6 @@
   .quota-compact.quota-compact--remaining > .quota-row:not(.quota-row--credits):not(.quota-row--codex-credits) .bar { grid-column: 1 / -1; grid-row: 2; }
 }
 
-/* Keep the existing meter and percentage; wrap the credit pair on narrow cards. */
 .quota-stacked-bar-row:has(.kiro-credit-pair) { flex-wrap: wrap; }
 .quota-stacked-bar-row:has(.kiro-credit-pair) .quota-stacked-bar { min-width: 64px; }
 .quota-stacked-used:has(.kiro-credit-pair) { margin-inline-start: auto; white-space: normal; text-align: end; }

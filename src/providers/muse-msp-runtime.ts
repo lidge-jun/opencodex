@@ -1,13 +1,8 @@
 /**
- * Meta Muse (MSP 1.4 / `@muse-code/sdk` 1.4.6) read-only 0-turn probe runtime, environment
- * hygiene, and live MSP subscription usage store.
- *
- * Reuses `src/adapters/acp-core/` (`framing.ts`, `process.ts`) for NDJSON decoding, bounded
- * process-tree reaping (always reaping POSIX process groups so background descendants never
- * outlive the probe), and private workspace creation.
- *
- * Preserves existing Meta Muse OAuth (`D0-1`) 100% intact. CLI probe results are stored under the
- * separate `"muse-cli"` identity and never attributed to an unverified OAuth account.
+ * Meta Muse (MSP 1.4 / `@muse-code/sdk` 1.4.6) read-only 0-turn probe runtime, environment hygiene,
+ * and live MSP subscription usage store. Reuses `src/adapters/acp-core/` (`framing.ts`, `process.ts`)
+ * for NDJSON decoding, bounded process-tree reaping (always reaping POSIX process groups so
+ * background descendants never outlive the probe), and private workspace creation.
  */
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -53,7 +48,7 @@ import {
 import type { ProviderQuota } from "./quota-types";
 
 export const MUSE_CLI_BIN_ENV = "OPENCODEX_MUSE_BIN";
-export const MUSE_CLI_COMMAND = "muse";
+const MUSE_CLI_COMMAND = "muse";
 export const MUSE_CLI_ACCOUNT_KEY = "muse-cli";
 
 const MUSE_LABEL = "Meta Muse (MSP)";
@@ -85,11 +80,9 @@ const NO_PROXY_KEYS = ["NO_PROXY", "no_proxy"] as const;
 const LOOPBACK_NO_PROXY = ["127.0.0.1", "localhost", "::1"] as const;
 
 /**
- * Deny list for Muse MSP child environment:
- * - Always strips `META_API_KEY` (case-insensitive) and `META_*`
- * - Strips unrelated provider credentials (`OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `XAI_*`,
- *   `MISTRAL_*`, `OPENCODEX_*`, `OCX_*`, `*API_KEY`, `*TOKEN`, `*SECRET`, `*PASSWORD`, `*CREDENTIALS?`)
- * - Never inherits `MUSE_API_KEY` blindly from host env.
+ * Deny list for Muse MSP child environment. Strips unrelated provider credentials (`OPENAI_*`,
+ * `ANTHROPIC_*`, `GEMINI_*`, `XAI_*`, `MISTRAL_*`, `OPENCODEX_*`, `OCX_*`, `*API_KEY`, `*TOKEN`,
+ * `*SECRET`, `*PASSWORD`, `*CREDENTIALS?`)
  */
 export function isDeniedMuseEnvKey(key: string): boolean {
   const upper = key.toUpperCase();
@@ -182,7 +175,7 @@ export function resolveMuseCliBinary(
   return candidates.find(isExecutableFile);
 }
 
-export function readMuseCliExecutable(binary: string): string | undefined {
+function readMuseCliExecutable(binary: string): string | undefined {
   try {
     const path = realpathSync(binary);
     if (!statSync(path).isFile()) return undefined;
@@ -193,7 +186,7 @@ export function readMuseCliExecutable(binary: string): string | undefined {
   }
 }
 
-export const museProcessRegistry = createAcpProcessRegistry();
+const museProcessRegistry = createAcpProcessRegistry();
 let museExitHookInstalled = false;
 
 function ensureMuseExitHook(): void {
@@ -204,17 +197,13 @@ function ensureMuseExitHook(): void {
   });
 }
 
-// ---------------------------------------------------------------------------
-// Live MSP 1.4 observation & CLI probe state store (keyed by configDir + accountKey)
-// ---------------------------------------------------------------------------
-
-export interface StoredMuseMspObservation {
+interface StoredMuseMspObservation {
   accountKey: string;
   observedAtMs: number;
   quota: ProviderQuota;
 }
 
-export interface StoredMuseMspCliProbeState {
+interface StoredMuseMspCliProbeState {
   status: MuseMspProbeResult["status"];
   checkedAtMs: number;
   version?: string;
@@ -280,11 +269,7 @@ export function resetMuseMspUsageObservations(configDir?: string): void {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 0-Turn Model Catalog Probe (`muse --version` -> `muse serve --disable-shell --disable-write --no-session-log`)
-// ---------------------------------------------------------------------------
-
-export interface MuseMspProbeResult {
+interface MuseMspProbeResult {
   status: "ok" | "needs_login" | "not_eligible" | "unavailable" | "error";
   version?: string;
   schemaFingerprint?: string;
@@ -294,7 +279,7 @@ export interface MuseMspProbeResult {
   detail?: string;
 }
 
-export interface MuseMspProbeDeps {
+interface MuseMspProbeDeps {
   binary?: string;
   configDir?: string;
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy">;
@@ -336,10 +321,7 @@ function waitForCleanExit(child: AcpChildProcess, drainMs: number): Promise<bool
   });
 }
 
-/**
- * Shared single-flight 0-turn MSP 1.4 probe for the local `muse` CLI.
- * Stores results strictly under the separate `"muse-cli"` identity (never overwriting OAuth accounts).
- */
+/** Shared single-flight 0-turn MSP 1.4 probe for the local `muse` CLI. */
 export function probeMuseMspModels(deps: MuseMspProbeDeps = {}): Promise<MuseMspProbeResult> {
   const configDir = deps.configDir ?? getConfigDir();
   const binary = deps.binary ?? resolveMuseCliBinary(deps.hostEnv);
@@ -358,7 +340,6 @@ export function probeMuseMspModels(deps: MuseMspProbeDeps = {}): Promise<MuseMsp
   const ticket = Symbol();
   latestProbe.set(configDir, ticket);
   const promise = runMuseMspProbe(deps, configDir, binary).then(result => {
-    // Stop accepting joiners before deciding whether to publish this result.
     if (inFlightProbeByKey.get(key)?.ticket === ticket) inFlightProbeByKey.delete(key);
     if (latestProbe.get(configDir) !== ticket) return result;
     latestProbe.delete(configDir);

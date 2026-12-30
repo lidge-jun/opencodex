@@ -1,15 +1,3 @@
-/**
- * Start the opt-in service health sentinel beside a managed service proxy (#6671).
- *
- * The sentinel (health-sentinel-main.ts) is a separate process with its own event loop. It asks
- * this proxy's `/healthz` and, if the proxy stays alive but stops answering, terminates it so the
- * service manager restarts it. This module decides whether to start one, starts it, and stops it
- * on shutdown. It never blocks startup: spawning is synchronous and fire-and-forget, and every
- * failure is logged and ignored.
- *
- * Only a managed service child gets a sentinel. A foreground `ocx start` has nobody to restart it,
- * a desktop sidecar has the app's own supervisor, and a sibling proxy is not the service.
- */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +14,8 @@ import { serviceStatePaths } from "./state";
 
 /** Private argv the compiled binary handles before CLI dispatch (src/cli/index.ts). */
 export const HEALTH_SENTINEL_STANDALONE_ARG = "__health-sentinel";
-export const HEALTH_SENTINEL_HISTORY_FILE = "service-health-recovery.json";
-export const HEALTH_SENTINEL_LOG_FILE = "service-health-sentinel.log";
+const HEALTH_SENTINEL_HISTORY_FILE = "service-health-recovery.json";
+const HEALTH_SENTINEL_LOG_FILE = "service-health-sentinel.log";
 /** A recovery this recent is announced by the replacement's first log lines. */
 const RECENT_RECOVERY_NOTICE_MS = 15 * 60_000;
 
@@ -37,7 +25,7 @@ const INHERITED_ENV = [
   "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LANG", "TZ",
 ] as const;
 
-export type HealthSentinelLaunchInput = {
+type HealthSentinelLaunchInput = {
   enabled: boolean;
   managedService: boolean;
   standalone: boolean;
@@ -47,7 +35,7 @@ export type HealthSentinelLaunchInput = {
   entryExists: boolean;
 };
 
-export type HealthSentinelLaunchDecision =
+type HealthSentinelLaunchDecision =
   | { launch: true; argv: string[] }
   /** `reason` is null when the feature is simply off, so nothing is logged. */
   | { launch: false; reason: string | null };
@@ -92,7 +80,7 @@ export function recentRecoveryNotice(entries: readonly RecoveryEntry[], selfPid:
 
 type SpawnedSentinel = { pid: number; stdin: unknown; kill(): void; unref(): void };
 
-export type HealthSentinelHandle = { pid: number; stop(): void };
+type HealthSentinelHandle = { pid: number; stop(): void };
 
 let active: { child: SpawnedSentinel; detachHooks: () => void } | null = null;
 

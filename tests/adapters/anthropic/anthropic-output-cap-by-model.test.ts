@@ -4,7 +4,6 @@ import { routedProviderConfig } from "../../../src/providers/routed-config";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";
 
-// #8525: the omitted-output cap follows the Claude model id, not the provider row name.
 function row(baseUrl: string, extra: Partial<OcxProviderConfig> = {}): OcxProviderConfig {
   return { adapter: "anthropic", baseUrl, authMode: "key", apiKey: "sk-test", models: ["claude-opus-5-5"], ...extra } as OcxProviderConfig;
 }

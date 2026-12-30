@@ -1,7 +1,7 @@
 import type { EvidenceLayer } from "../constants";
 import { closeLabReadConnection, openLabReadConnection } from "./connection";
 
-export interface LatestLabObservationIdentity {
+interface LatestLabObservationIdentity {
   layer: EvidenceLayer;
   subjectId: string;
   suiteId: string;

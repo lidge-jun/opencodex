@@ -1,9 +1,8 @@
 name: PR gates
 
-# One run per PR event for everything that needs pull_request_target (#7654). Each job keeps its logic in its
-# own file and runs here as a local reusable workflow:
+# The write-capable jobs run as local reusable workflows.
 #   enforce   -> enforce-pr-target.yml (one job: type label, hygiene, and target, description and readiness)
-#   ci-labels -> pr-ci-labels.yml      (only when ci:full, ci:windows or ci:macos changes: CI reads them again)
+#   ci-labels -> pr-ci-labels.yml      (only when ci:full, ci:train, ci:windows, ci:macos or ci:no-reuse changes: CI reads them again)
 #   stop-ci   -> pr-close-cancel.yml   (only when the pull request is merged or closed: its CI runs stop)
 # The last two hold actions: write, which the gate must not have, so they stay separate jobs.
 #
@@ -31,7 +30,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request_target' &&
       contains(fromJSON('["labeled", "unlabeled"]'), github.event.action) &&
-      contains(fromJSON('["ci:full", "ci:windows", "ci:macos"]'), github.event.label.name)
+      contains(fromJSON('["ci:full", "ci:train", "ci:windows", "ci:macos", "ci:no-reuse"]'), github.event.label.name)
     permissions:
       contents: read
       pull-requests: read
@@ -53,3 +52,28 @@ jobs:
       issues: write
       pull-requests: write
     uses: ./.github/workflows/enforce-pr-target.yml
+
+  bloat-review:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      (contains(fromJSON('["opened", "reopened", "synchronize", "ready_for_review"]'), github.event.action) ||
+       (github.event.action == 'edited' && github.event.changes.base != null))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: bloat-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        with:
+          script: |
+            const { reviewDiff } = require("./.github/scripts/pr-bloat-triggers.cjs");
+            await reviewDiff({ github, context, core });

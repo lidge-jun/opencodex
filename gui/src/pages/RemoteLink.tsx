@@ -30,14 +30,10 @@ export interface ExplicitRouteDraft { enabled: boolean; proxyCommand: string; us
 
 const EMPTY_EXPLICIT_ROUTE: ExplicitRouteDraft = { enabled: false, proxyCommand: "", user: "", port: "22", identityFile: "" };
 
-export interface RemoteLinkProps {
+interface RemoteLinkProps {
   apiBase: string;
   /** Base for this computer's own diagnostics; on a connected Child the machine plane, never the Home relay. */
   diagnosticsApiBase?: string;
-  /**
-   * Base for `GET /api/link/status`. A connected Child serves its own status on its machine listener;
-   * the Home relay refuses it as a Home management read (#8985).
-   */
   statusApiBase?: string;
   /** Whether the session that `statusApiBase` needs is ready; it gates the status read and the page. */
   statusSessionReady?: boolean;
@@ -182,11 +178,6 @@ function paritySynced(homeDigest: string | null, childDigest: string | null): bo
   return homeDigest !== null && childDigest !== null ? homeDigest === childDigest : null;
 }
 
-/**
- * The Child's recovery step for each residual variant, bound to the attempt's link id (src/link/residual-recovery.ts): every
- * command carries --expect-link, so it leaves a Child that another link joined since. One command per chip ({cmd}); further
- * lines name the bound rule and what a build older than the flag does. Without an id nothing can be bound.
- */
 const POSIX_PURGE = "~/.cache/opencodex/bin/ocx-child detach --purge";
 const WINDOWS_PURGE = '"%LOCALAPPDATA%\\opencodex\\bin\\ocx-child.exe" detach --purge';
 // Where the plant puts the binary on a Windows Child without LOCALAPPDATA.

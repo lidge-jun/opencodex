@@ -1,13 +1,5 @@
 import type { TFn } from "./i18n/shared";
 
-/**
- * Account selection order. Higher numbers are picked earlier; 0 is the unset default.
- *
- * User-visible copy never says "priority": the presets read as a sequence (First,
- * Earlier, Normal, Later, Last) so the control describes WHEN an account is used
- * rather than how important it is. Only identifiers use the internal name.
- */
-
 export const ACCOUNT_PRIORITY_PRESETS: readonly number[] = [2, 1, 0, -1, -2] as const;
 
 export const DEFAULT_ACCOUNT_PRIORITY = 0;
@@ -15,7 +7,7 @@ export const MIN_ACCOUNT_PRIORITY = -100;
 export const MAX_ACCOUNT_PRIORITY = 100;
 
 /** i18n keys for the preset names. Kept here so the select stays copy-free. */
-export type AccountPriorityPresetKey =
+type AccountPriorityPresetKey =
   | "accountPool.priorityFirst"
   | "accountPool.priorityEarlier"
   | "accountPool.priorityNormal"
@@ -39,10 +31,6 @@ export function normalizeAccountPriority(value: unknown): number {
     : DEFAULT_ACCOUNT_PRIORITY;
 }
 
-/**
- * Signed rendering with an ASCII hyphen: "+2", "0", "-1". The number is always part of
- * the label, so an operator can map the words back to what the API and CLI report.
- */
 export function formatAccountPriority(value: unknown): string {
   const normalized = normalizeAccountPriority(value);
   return normalized > 0 ? `+${normalized}` : String(normalized);

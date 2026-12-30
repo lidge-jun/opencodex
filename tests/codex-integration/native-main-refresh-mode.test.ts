@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as nativeMainRefreshMode from "../../src/codex/native-main-refresh-mode";
@@ -22,7 +22,7 @@ import {
   MainAuthJsonChangedDuringRefreshError,
   MainAccountTokenRefreshError,
 } from "../../src/codex/main-account";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { NATIVE_GPT6_ASTRA_MINOR_MODEL } from "../../src/codex/catalog/native-models";
 import { codexCredentialMutationEpoch } from "../../src/codex/credential-mutation-epoch";
 import { resolveCodexAuthContext, materializeCodexUpstreamAuthAsync, CodexAuthContextError, CodexMainAccountHardLockError, CodexMainProfileDrainingError, CodexModelAvailabilityError, CodexPoolAuthenticationError } from "../../src/codex/auth-context";
@@ -34,10 +34,12 @@ import { clearThreadAccountMap } from "../../src/codex/routing";
 import { clearAccountNeedsReauth, isAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { withNativeMainSharedClaim } from "../../src/codex/native-main-claim";
 import { resolveNativeProfileContext } from "../../src/codex/native-profile-store";
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
 import type { OcxConfig } from "../../src/types";
 import type { ResolveCodexRuntimeResult } from "../../src/codex/runtime";
 import type { CodexExecBoundaryAsyncDeps } from "../../src/codex/exec-boundary";
 import { fakeChatGptJwt } from "../helpers/agent-task-recovery";
+import { refreshRecordState, refreshTokenRetired } from "../helpers/credential-records";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const CODEX_MODE: NativeMainRefreshResolution = {
@@ -117,6 +119,11 @@ process.stdin.on("data", chunk => {
     log.messages.push(message);
     fs.writeFileSync(process.env.OCX_FAKE_CODEX_LOG, JSON.stringify(log));
     if (message.method === "initialize") {
+      if (scenario === "swap") {
+        const path = process.env.CODEX_HOME + "/auth.json", original = fs.readFileSync(path, "utf8");
+        fs.writeFileSync(path, original.replace("codex-owned-grant", "another-grant"));
+        fs.writeFileSync(path, original);
+      }
       out({ id: message.id, result: { userAgent: "fake" } });
       out({ method: "remoteControl/status/changed", params: { status: "disabled" } });
     } else if (message.method === "getAuthStatus") {
@@ -132,6 +139,7 @@ process.stdin.on("data", chunk => {
 let root: string;
 let home: string;
 let previousCodexHome: string | undefined;
+let previousOpencodexHome: string | undefined;
 const touchedEnv = ["OCX_FAKE_CODEX_SCENARIO", "OCX_FAKE_CODEX_LOG", "OCX_FAKE_CODEX_TOKEN"] as const;
 
 function fakeCodex(): { command: string; logPath: string } {
@@ -160,9 +168,14 @@ beforeEach(() => {
   mkdirSync(home);
   previousCodexHome = process.env.CODEX_HOME;
   process.env.CODEX_HOME = home;
+  previousOpencodexHome = process.env.OPENCODEX_HOME;
+  process.env.OPENCODEX_HOME = join(root, "ocx");
+  mkdirSync(process.env.OPENCODEX_HOME);
 });
 
 afterEach(() => {
+  if (previousOpencodexHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousOpencodexHome;
   setNativeMainRefreshResolutionForTests(null);
   for (const name of touchedEnv) delete process.env[name];
   if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
@@ -182,6 +195,17 @@ describe.skipIf(process.platform === "win32")("codex app-server getAuthStatus cl
     expect(log.codexHome).toBe(home);
     expect(log.messages.map((message: { method: string }) => message.method)).toEqual(["initialize", "initialized", "getAuthStatus"]);
     expect(log.messages[2].params).toEqual({ includeToken: true, refreshToken: true });
+  });
+
+  test("the last check runs after Codex started, and Codex is not asked if it fails", async () => {
+    const { command, logPath } = fakeCodex();
+    const progress: { asked?: boolean } = {};
+    let started = false;
+    const error = await requestCodexAuthStatus(command, { refresh: true, signal: AbortSignal.timeout(10_000), progress,
+      beforeRequest: () => { started = existsSync(logPath); throw new Error("the login changed"); } }).catch((cause: unknown) => cause);
+    expect(error).toMatchObject({ requestNotSent: true });
+    expect([started, progress.asked]).toEqual([true, false]);
+    expect(JSON.parse(readFileSync(logPath, "utf8")).messages.map((message: { method: string }) => message.method)).toEqual(["initialize"]);
   });
 
   test("a JSON-RPC error, an early exit, and a hang all fail without a token", async () => {
@@ -222,6 +246,19 @@ describe.skipIf(process.platform === "win32")("codex app-server getAuthStatus cl
 
     expect(await getValidMainAccountToken()).toEqual({ accessToken: fresh, chatgptAccountId: "acct-main" });
     expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(original);
+  });
+
+  test("end to end: Codex is not asked when another login came and went while it started", async () => {
+    const { command, logPath } = fakeCodex();
+    process.env.OCX_FAKE_CODEX_TOKEN = fakeChatGptJwt("acct-main");
+    process.env.OCX_FAKE_CODEX_SCENARIO = "swap";
+    setNativeMainRefreshResolutionForTests({ ...CODEX_MODE, command });
+    seedAuth(expired());
+    await expect(getValidMainAccountToken()).rejects.toThrow();
+    expect(JSON.parse(readFileSync(logPath, "utf8")).messages.map((message: { method: string }) => message.method)).toEqual(["initialize"]);
+    // Nothing was sent, so the login works as before.
+    process.env.OCX_FAKE_CODEX_SCENARIO = "";
+    expect(await getValidMainAccountToken()).toMatchObject({ chatgptAccountId: "acct-main" });
   });
 });
 
@@ -298,6 +335,26 @@ describe("main account in codex refresh mode (#2999)", () => {
     expect(readFileSync(join(home, "auth.json"), "utf8")).toBe(original);
     expect(readdirSync(home).filter(name => name.startsWith("auth.json"))).toEqual(["auth.json"]);
     expect(codexCredentialMutationEpoch()).toBe(epochBefore);
+  });
+
+  test("Codex gets its whole time limit after every wait, because stopping it in between loses the login", async () => {
+    setNativeMainRefreshResolutionForTests(CODEX_MODE);
+    seedAuth(expired());
+    const create = AbortSignal.timeout.bind(AbortSignal);
+    const madeWhileRecorded = new Map<AbortSignal, boolean>();
+    const timeouts = spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+      const signal = create(ms);
+      madeWhileRecorded.set(signal, ms >= 30_000 && listCredentialRecords().length === 1);
+      return signal;
+    });
+    let used: AbortSignal | undefined;
+    try {
+      await getValidMainAccountToken({ codexAuthStatus: async options => {
+        used = options.signal;
+        return { authMethod: "chatgpt", authToken: fakeChatGptJwt("acct-main"), requiresOpenaiAuth: true };
+      } });
+    } finally { timeouts.mockRestore(); }
+    expect(madeWhileRecorded.get(used!)).toBe(true);
   });
 
   test("the RPC answer is used even when Codex moved the login to its keyring", async () => {
@@ -833,7 +890,6 @@ describe("main account in codex refresh mode (#2999)", () => {
   test("an unreachable Codex, a non-ChatGPT login, or the same rejected bearer stay transient", async () => {
     setNativeMainRefreshResolutionForTests(CODEX_MODE);
     const rejected = fakeChatGptJwt("acct-main");
-    seedAuth(rejected);
     const answers: (() => CodexAuthStatus)[] = [
       () => { throw new CodexAuthStatusError("codex app-server exited before answering getAuthStatus"); },
       () => ({ authMethod: "apikey", authToken: "api-key-login-not-a-chatgpt-bearer", requiresOpenaiAuth: true }),
@@ -841,13 +897,57 @@ describe("main account in codex refresh mode (#2999)", () => {
       () => ({ authMethod: "chatgpt", authToken: rejected, requiresOpenaiAuth: true }),
       () => ({ authMethod: "chatgpt", authToken: expired(), requiresOpenaiAuth: true }),
     ];
-    for (const answer of answers) {
+    for (const [index, answer] of answers.entries()) {
+      seedAuth(rejected, "grant-" + index);
       const { codexAuthStatus } = seam(answer);
       const failure = await forceRefreshMainAccountToken(rejected, { codexAuthStatus }).catch(error => error);
       expect(failure).toBeInstanceOf(MainAccountTokenRefreshError);
       expect((failure as MainAccountTokenRefreshError).reason).toBe("transient");
+      expect(isMainAccountRefreshGrantRejected()).toBe(false);
     }
-    expect(isMainAccountRefreshGrantRejected()).toBe(false);
+  });
+
+  test("Codex is not asked twice for a refresh whose outcome is unknown, and a login it saves later is used", async () => {
+    setNativeMainRefreshResolutionForTests(CODEX_MODE);
+    seedAuth(expired());
+    const lost = seam(() => { throw new CodexAuthStatusError("codex app-server exited before answering getAuthStatus"); });
+    await expect(getValidMainAccountToken({ codexAuthStatus: lost.codexAuthStatus })).rejects.toMatchObject({ reason: "transient" });
+    await expect(getValidMainAccountToken({ codexAuthStatus: lost.codexAuthStatus })).rejects.toMatchObject({ reason: "reauth" });
+    expect(lost.calls).toEqual([{ refresh: true }]);
+    const saved = fakeChatGptJwt("acct-main");
+    seedAuth(saved, "grant-of-codex");
+    expect((await getValidMainAccountToken({ codexAuthStatus: lost.codexAuthStatus }))?.accessToken).toBe(saved);
+    seedAuth(expired(), "grant-of-codex");
+    const answer = seam(() => ({ authMethod: "chatgpt", authToken: saved, requiresOpenaiAuth: true }));
+    expect((await getValidMainAccountToken({ codexAuthStatus: answer.codexAuthStatus }))?.accessToken).toBe(saved);
+    expect(answer.calls).toEqual([{ refresh: true }]);
+  });
+
+  test.each([["before", false], ["after", true]] as const)("a login that Codex lost %s it was asked: the token may have been sent is %p", async (_when, sent) => {
+    setNativeMainRefreshResolutionForTests(CODEX_MODE);
+    seedAuth(expired());
+    saveCodexAccountCredential("twin", { accessToken: "old", refreshToken: "codex-owned-grant", expiresAt: 1, chatgptAccountId: "acct-main" });
+    const codexAuthStatus = async (options: { progress?: { asked?: boolean } }): Promise<CodexAuthStatus> => {
+      options.progress!.asked = true;
+      if (sent) writeFileSync(join(home, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: "synthetic" }));
+      return { authMethod: "apikey", authToken: null, requiresOpenaiAuth: true };
+    };
+    await expect(getValidMainAccountToken({ codexAuthStatus })).rejects.toMatchObject({ reason: "transient", requestNotSent: !sent });
+    // The pool account with the same token must not send it a second time.
+    expect(refreshTokenRetired("chatgpt", "codex-owned-grant") || refreshRecordState("chatgpt", "codex-owned-grant") !== "absent").toBe(sent);
+  });
+
+  test("a refresh by Codex also reaches the pool account with the same login", async () => {
+    setNativeMainRefreshResolutionForTests(CODEX_MODE);
+    seedAuth(expired());
+    saveCodexAccountCredential("twin", { accessToken: "old", refreshToken: "codex-owned-grant", expiresAt: 1, chatgptAccountId: "acct-main" });
+    const fresh = fakeChatGptJwt("acct-main");
+    const { codexAuthStatus } = seam(() => {
+      seedAuth(fresh, "grant-of-codex");
+      return { authMethod: "chatgpt", authToken: fresh, requiresOpenaiAuth: true };
+    });
+    expect((await getValidMainAccountToken({ codexAuthStatus }))?.accessToken).toBe(fresh);
+    expect(readCodexAccountRecord("twin")?.credential).toMatchObject({ refreshToken: "grant-of-codex", accessToken: fresh });
   });
 
   test("a fresh token on disk is served without asking Codex", async () => {
@@ -986,7 +1086,6 @@ describe("owned keyring account identity and quota", () => {
     expect(context.kind === "main-pool" && context.mainQuotaWriter).toBeDefined();
     if (context.kind === "main-pool") expect(isMainQuotaWriterLive(context.mainQuotaWriter!)).toBe(true);
     expect(calls).toEqual([false, false]);
-    // Ordinary Pool selection records its active slot; operator policy stays unchanged.
     expect(cfg).toEqual({ ...before, activeCodexAccountId: "__main__" });
     expect(isMainQuotaWriterLive(old.writer)).toBe(false);
   });

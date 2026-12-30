@@ -185,7 +185,6 @@ describe("Windows ownership probe hardening regressions", () => {
       winswStatus: () => "nonexistent",
     });
 
-    // "absent" is the answer that admits the write; "unknown" is what refused it.
     expect(result.kind).toBe("absent");
     // The listing is the only locale-neutral evidence, so it MUST get the budget
     // that a 401-task host can actually finish inside.
@@ -217,7 +216,6 @@ describe("Windows ownership probe hardening regressions", () => {
       winswStatus: () => "nonexistent",
     });
 
-    // A wider budget must not become an excuse to guess when it still expires.
     expect(result.kind).toBe("unknown");
   });
 

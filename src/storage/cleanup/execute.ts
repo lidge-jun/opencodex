@@ -49,7 +49,7 @@ export interface ExecuteCleanupOptions {
 }
 
 /** Serializable cleanup test hooks allowed on the management API wire. */
-export type CleanupWireTestHooks = Omit<
+type CleanupWireTestHooks = Omit<
   NonNullable<ExecuteCleanupOptions["_test"]>,
   "afterSatelliteMutations" | "beforeReconcileLock" | "beforeManifestReplace"
 >;
@@ -58,7 +58,6 @@ function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every(e => typeof e === "string");
 }
 
-/** Pick only allowlisted serializable hooks; drops all function hooks and unknown keys. */
 export function pickWireCleanupTestHooks(raw: unknown): CleanupWireTestHooks | undefined {
   if (!raw || typeof raw !== "object") return undefined;
   const o = raw as Record<string, unknown>;
