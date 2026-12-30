@@ -444,7 +444,6 @@ export async function targetFetch(
     return targetChangedResponse();
   }
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  const mutation = method !== "GET" && method !== "HEAD";
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   if (capture.transport === "relay") {
     // The capture names the target; the live target names the negotiated capability. A
@@ -453,9 +452,10 @@ export async function targetFetch(
     const negotiated = ensureTargets().relayTargetCheck;
     if (negotiated === "expected-target-v1") {
       headers.set(EXPECTED_TARGET_HEADER, capture.origin);
-    } else if (mutation) {
-      const refusal = await legacyRelayPreflight(capture, init?.signal ?? undefined);
-      init?.signal?.throwIfAborted();
+    } else if (method !== "GET" && method !== "HEAD") {
+      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      const refusal = await legacyRelayPreflight(capture, signal);
+      signal?.throwIfAborted();
       if (refusal) return refusal;
       if (!targetCaptureMatches(capture)) return targetChangedResponse();
     }
