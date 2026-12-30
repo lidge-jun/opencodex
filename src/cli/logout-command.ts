@@ -56,7 +56,7 @@ async function signOutLoginOnly(provider: string, remove: RemoveCredential, deps
   const { getAccountSet } = await import("../oauth/store");
   // The route does not say whether there was an account.
   if (!getAccountSet(provider)) return { outcome: "not-found" };
-  const { viaProxy, operatorRequest } = await import("./colab-shared");
+  const { viaProxy, operatorRequest } = await import("./colab-proxy-requests");
   const path = logoutPath(provider);
   const target = await operatorRequest(deps, "POST", path);
   const { outcome, success, warning, accountInUse, cleanupIncomplete } = await viaProxy<Partial<LocalLogout> & { success?: boolean }>(
@@ -88,7 +88,7 @@ export async function handleLogoutCommand(argv: string[], deps: LogoutCommandDep
       return await executeLogout(provider, live, json, deps);
     } catch (error) {
       if (!isLoginOnlyProviderId(provider)) throw error;
-      const { loginConflictText } = await import("./colab-shared");
+      const { loginConflictText } = await import("./colab-proxy-requests");
       const message = error instanceof RuntimeApiError && error.status === 409
         ? loginConflictText(error.body)
         : error instanceof (await import("../oauth/store")).LoginChangedDuringRemovalError
@@ -108,7 +108,7 @@ async function executeLogout(provider: string, live: boolean, json: boolean, dep
     if (!isPublicOAuthProvider(oauthCredentialSlot(provider))) throw new CliUsageError("Live logout requires a public OAuth provider; Codex and native-main logout are not supported.");
     const path = logoutPath(provider);
     const target = isLoginOnlyProviderId(provider)
-      ? await (await import("./colab-shared")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
+      ? await (await import("./colab-proxy-requests")).operatorRequest(deps, "POST", path) : { deps, headers: undefined };
     const pinned = { ...target.deps, baseUrl: await runtimeBaseUrl(target.deps) };
     const data = await runtimeRequest<unknown>(path, {
       method: "POST", headers: target.headers, redirect: "error",

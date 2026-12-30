@@ -571,7 +571,7 @@ async function fetchOAuthRows(
   if (colab && (deps.agentDriven ?? isAgentDriven)()) {
     return { rows: [], activeId: null, status: 403, errorJson: { error: "Only the user can list saved Colab accounts (agent_consent_required)." } };
   }
-  const operator = colab ? await (await import("./colab-shared")).operatorRequest(deps, "GET", path) : undefined;
+  const operator = colab ? await (await import("./colab-proxy-requests")).operatorRequest(deps, "GET", path) : undefined;
   const res = await apiJson(deps, baseUrl, "GET", path, undefined, {
     poolCircuits: deps.includePoolCircuits,
     ...(operator ? { redirect: "error", colabOperator: new Headers(operator.headers).get("x-opencodex-colab-operator") ?? undefined } : {}),

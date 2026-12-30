@@ -36,13 +36,13 @@ export async function removeVerifiedAccount(removal: Removal): Promise<number> {
   if (!before.rows.some(row => row.id === id)) return reportAccountSelectorError("not_found", `account or key "${requestedId}" was not found`, wantsJson);
   const path = deletePath(type, name, id);
   const operator = loginOnly
-    ? await (await import("./colab-shared")).operatorRequest(deps, "DELETE", path) : undefined;
+    ? await (await import("./colab-proxy-requests")).operatorRequest(deps, "DELETE", path) : undefined;
   const colabOperator = new Headers(operator?.headers).get("x-opencodex-colab-operator") ?? undefined;
   const response = await apiJson(deps, baseUrl, "DELETE", path, undefined, operator ? { colabOperator, redirect: "error" } : {});
   if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
   if (response.status !== 200) {
     const conflict = loginOnly && response.status === 409
-      ? (await import("./colab-shared")).loginConflictText(response.json) : undefined;
+      ? (await import("./colab-proxy-requests")).loginConflictText(response.json) : undefined;
     return fail(conflict ?? errorText(response.json, `failed to remove ${requestedId}`), response.status);
   }
   return reportRemoval(removal, before.activeId === id, response);

@@ -5,7 +5,7 @@ import type { ColabClientSummary, ColabSettingsChange, ColabState } from "../col
 import type { ColabStatus } from "../colab/status";
 import type { ColabAccountDeps } from "./colab-accounts";
 import { isAgentDriven } from "./agent-driven";
-import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
+import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-proxy-requests";
 import { CliUsageError, printData, runCliAction, RuntimeApiError, runtimeRequest, takeFlag } from "./runtime-api";
 
 /** Runtimes of saved accounts that are not in use. The running proxy may predate the field. */

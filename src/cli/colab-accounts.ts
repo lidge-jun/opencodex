@@ -8,7 +8,7 @@ import { getAccountCredential, setActiveAccount } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { AccountOperationError } from "./account-usage";
 import { isAgentDriven } from "./agent-driven";
-import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-shared";
+import { operatorRequest, PLAN_LABELS, viaProxy } from "./colab-proxy-requests";
 import { CliUsageError, printData, RuntimeApiError, runtimeRequest, terminalSafeText, type RuntimeApiDeps } from "./runtime-api";
 
 export interface ColabAccountDeps extends RuntimeApiDeps {
