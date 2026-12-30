@@ -359,7 +359,7 @@ En modo Pool, la vista general de proveedores muestra una estimación ponderada 
 
 ## Cuentas y límites · Múltiples cuentas
 
-- **Límites de otros proveedores** muestra los límites, la hora de restablecimiento y el estado de cada cuenta de un proveedor con varias cuentas, como Claude. Cada cuenta aparece con su alias o, si no tiene, con su correo enmascarado. **Gestión de cuentas abiertas** abre la pestaña **Cuentas** de ese proveedor.
+- **Límites de otros proveedores** muestra los límites, la hora de restablecimiento y el estado de cada cuenta de un proveedor con varias cuentas, como Claude. Cada cuenta aparece con su alias o, si no tiene, con su correo enmascarado. Si tampoco hay correo, aparece un identificador corto. **Gestión de cuentas abiertas** abre la pestaña **Cuentas** de ese proveedor.
 - Abre **Mostrar más acciones** en una cuenta y activa **Usar la cuota incluida restante** para seguir usándola tras el umbral de cambio. Se conserva la configuración de créditos de pago. En el espacio de inicio de sesión integrado de Codex Desktop, también se omite el bloqueo de cuota principal aunque cambies de cuenta.
 - En **Configuración avanzada**, **Conservar la cuota de la cuenta conectada** da prioridad a otras cuentas para sesiones nuevas. Las solicitudes de respaldo o dirigidas a una cuenta concreta aún pueden consumir esa cuota. Las sesiones existentes conservan sus vínculos.
 - Confirma **Liberar vínculos existentes** por separado para quitar los vínculos y cualquier fijación correspondiente antes de la próxima solicitud. La vista previa puede cambiar. Al enviar, se aplican la cuenta de escritorio, las cuentas vinculadas y la fijación vigentes. Desactivar la preferencia no los restaura.
