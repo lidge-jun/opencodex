@@ -7,7 +7,7 @@ import RemoteLink from "../src/pages/RemoteLink";
 import { RemoteLinkSheet } from "../src/pages/RemoteLinkSheet";
 import { boundLinkHint, CHILD_RESTART_NOTICE_MS, CHILD_RESTART_POLL_MS, CHILD_RESTART_SLOW_POLL_MS, LINK_ERROR_CODES, LINK_JOIN_DENIALS, LinkApiError, parseRemoteLinkStatus, readLinkJson, waitForChildRuntime, type RemoteLinkStatusWire } from "../src/remote-link-api";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 
 const baseStatus: RemoteLinkStatusWire = { role: "home", listener: { state: "listening", port: 44123 }, links: [], child: null, joinAvailable: false };
 // A dashboard session on a standalone runtime that runs on its configured port may join as a Child.

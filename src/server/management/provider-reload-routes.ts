@@ -12,7 +12,7 @@
 
 
 
-import { clearGatherRoutedModelsInflight } from "../../codex/catalog/provider-fetch";
+import { clearGatherRoutedModelsInflight } from "../../codex/catalog/routed-gather";
 import {
   DEFAULT_SUBAGENT_MODELS,
   adoptPersistedProviderIntoLiveConfig,

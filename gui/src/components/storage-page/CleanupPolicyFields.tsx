@@ -1,4 +1,4 @@
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { NumberStepper } from "../NumberStepper";
 import { clampNumberDraft } from "../../clamp-draft";
 import type { CachedCleanupPolicy } from "./storage-cleanup-types";

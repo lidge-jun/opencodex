@@ -2,11 +2,11 @@ import type { ComboStrategy, ComboTarget, ProviderQuotaStates } from "../combo-w
 import { COMBO_EFFORTS, newComboTarget, retargetComboTarget, withTargetSpeedRules } from "../combo-workspace-data";
 import { COMBO_SPEED_TIERS } from "../../../src/types/combo-speed-tier";
 import { IconArrowDown, IconArrowUp, IconGrip, IconPlus, IconTrash } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Select, Switch } from "../ui";
 import { withStaleSelectOption } from "./shared/model-picker-options";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
-import { clampedNumberInput, comboTargetProviderName, enabledProviders, modelsForProvider } from "./combo-workspace-utils";
+import { clampedNumberInput, comboTargetProviderName, enabledProviders, modelsForProvider } from "./combo-draft";
 
 import { useComboTargetReorder } from "./combo-target-reorder";
 

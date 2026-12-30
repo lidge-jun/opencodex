@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { usedPercentFromFraction } from "../quota/unified-model";
 import QuotaBarRow from "../components/quota/QuotaBarRow";
 import { StateBadge } from "../components/v2-startup/primitives";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { formatRelativeTime, relativeTimeLabelsFromT } from "../provider-workspace/usage";
 import type { ChildQuotaBucketView, ChildQuotaView } from "../remote-link-child-ops-api";
 

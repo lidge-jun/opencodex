@@ -6,7 +6,7 @@ import { parseRequest } from "../../../src/responses/parser";
 import { decodeReasoningEnvelope } from "../../../src/responses/reasoning-envelope";
 import type { AdapterEvent } from "../../../src/types";
 import type { OcxProviderConfig } from "../../../src/types";
-import { createKiroAdapter as createKiroAdapterProduction } from "../../../src/adapters/kiro";
+import { createKiroAdapter as createKiroAdapterProduction } from "../../../src/adapters/kiro/adapter";
 import { encodeMessage } from "../../../src/lib/eventstream-decoder";
 import { createTranslatorBudget } from "../../../src/lib/translator-budget";
 import { withTestTranslatorBudget } from "../../helpers/translator-budget";

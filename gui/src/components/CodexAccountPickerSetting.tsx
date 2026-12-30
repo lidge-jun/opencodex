@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { readJsonOrThrow } from "../fetch-json";
 import { startVisibilityPoll } from "../visibility-poll";
 import { createBoundedFetch } from "../bounded-fetch";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { NoticeTone } from "../ui";
 
 type Feedback = { tone: NoticeTone; message: string } | null;

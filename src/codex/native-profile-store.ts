@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { getConfigDir } from "../config";
 import { MAX_AUTH_BYTES, readBounded, readNativeMainAuthBytes, type BoundedReadTestSeam } from "./native-main-auth-file";
 import { loadKeyringBinding } from "../lib/keyring-native";
-import { extractEmail } from "../oauth/chatgpt-shared";
+import { extractEmail } from "../oauth/chatgpt-tokens";
 import { resolveNativeWorkspace } from "./native-workspace";
 import { getCodexHome, readRootTomlString } from "./paths";
 import {

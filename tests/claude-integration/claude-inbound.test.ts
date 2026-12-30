@@ -7,7 +7,7 @@ import { AnthropicRequestError, anthropicToResponsesBody, anthropicToResponsesTr
 import { parseRequest } from "../../src/responses/parser";
 import { inlineDocumentMarker } from "../../src/responses/inline-document";
 import { responsesRequestSchema } from "../../src/responses/schema";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { satisfiesOpenAiStrictSchema } from "../../src/adapters/anthropic-output-schema";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import type { OcxProviderConfig } from "../../src/types";

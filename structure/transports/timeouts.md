@@ -15,7 +15,7 @@ Responses SSE and direct Chat/Messages encoder watchdogs read that live locality
 reset silence ticks when it changes, including terminal continuations and signature repair.
 `src/adapters/command-code.ts` honors non-positive budgets via the clearable deadline;
 `src/adapters/kiro/adapter.ts` preserves the fetch budget through its internal text fallback.
-`src/server/responses/fetch-helpers.ts` awaits admission only when the executor has a pacing seam,
+`src/server/responses/header-timeout.ts` awaits admission only when the executor has a pacing seam,
 so wrapping an unpaced physical send adds no yield between final credential validation and dispatch.
 
 ## Provider-scoped budgets

@@ -1,6 +1,6 @@
 import type { AnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { useUnifiedPoolCopy } from "../../i18n/unified-pool-copy";
 import {
   getPoolSettings,

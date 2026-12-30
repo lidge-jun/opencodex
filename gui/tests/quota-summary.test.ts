@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { buildQuotaSummary, formatQuotaPercent, quotaSeverity } from "../src/quota-summary";
 import { accountQuotaFromReport, freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { en } from "../src/i18n/en";
-import { interpolate, type TFn } from "../src/i18n/shared";
+import { interpolate, type TFn } from "../src/i18n/translation-context";
 import { parseWorkBuddyCredits } from "../../src/providers/workbuddy-credit-balance";
 
 const now = Date.UTC(2026, 8, 23, 3);

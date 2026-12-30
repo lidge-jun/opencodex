@@ -14,7 +14,7 @@ import {
   parseSubjectDetail,
   parseVerdictPage,
   shortSubjectId,
-} from "../src/pages/compatibility-matrix-shared";
+} from "../src/pages/compatibility-matrix-evidence";
 import {
   fetchAllSubjects,
   fetchLabStatus,

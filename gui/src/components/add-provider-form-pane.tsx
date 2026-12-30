@@ -1,5 +1,5 @@
 import { IconExternal, IconKey } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Trans } from "../i18n/provider";
 import type { RefObject } from "react";
 import { Select } from "../ui";

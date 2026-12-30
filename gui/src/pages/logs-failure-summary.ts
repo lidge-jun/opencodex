@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import type { RequestFailureCause, RequestFailureStage, ResendPermission, RequestSpendTotals } from "../../../src/usage/telemetry-contract";
 import type { UpstreamCondition } from "../../../src/lib/upstream-condition";
 import { boundedFailureDetail, type FailureDetailCode } from "../../../src/lib/failure-detail";

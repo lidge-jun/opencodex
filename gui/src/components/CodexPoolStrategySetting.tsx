@@ -1,6 +1,6 @@
 import { putCodexPoolStrategy } from "../pool-settings";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY,
   DEFAULT_ACCOUNT_POOL_STICKY_LIMIT,

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter, buildOpenAIChatPassthroughRequest } from "../../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../../src/adapters/openai-responses/passthrough";
 import { PROVIDER_REGISTRY } from "../../../src/providers/registry";
 import { routedProviderConfig } from "../../../src/router";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../../src/types";

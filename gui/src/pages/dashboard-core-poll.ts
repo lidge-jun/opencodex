@@ -18,7 +18,7 @@ import {
   type ShadowCallData,
   type SidecarData,
   type UsageSummary30d,
-} from "./dashboard-shared";
+} from "./dashboard-settings";
 
 type InjectionPoll = {
   multiAgentGuidanceEnabled: boolean;

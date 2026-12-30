@@ -2,8 +2,8 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { isCanonicalOpenAiForwardProvider } from "../../../src/providers/openai-forward-destination";
 import { withFetchDeadline } from "../bounded-fetch";
 import { parseComboList } from "../combo-workspace-data";
-import { useT, type TFn } from "../i18n/shared";
-import { requireJson, type ModelInfo, type ProviderInfo } from "../pages/dashboard-shared";
+import { useT, type TFn } from "../i18n/translation-context";
+import { requireJson, type ModelInfo, type ProviderInfo } from "../pages/dashboard-settings";
 import { formatNamespacedModelId } from "../provider-icons";
 import { Select, Switch } from "../ui";
 

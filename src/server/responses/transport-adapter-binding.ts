@@ -28,7 +28,7 @@ import { bindCodexDaybreakWire, isCodexDaybreakAlias, requestsNativeDaybreak } f
 import { attachInheritedConfigurationUpdateReasoning } from "./configuration-update-effort";
 import type { HandleResponsesOptions, ResponsesAdmissionState } from "./core-options";
 import { deepSeekImageFileBody, needsDeepSeekImageFiles } from "./deepseek-image-files";
-import { providerFetch } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
 import type { HostedAdvisorSpendRefusal } from "./policy-request-scope";
 import type { PreparedResponsesRequest } from "./request-prepare";
 import { copilotInferenceReceipts, type DispatchBinding, type TransportMutableState } from "./transport-copilot-negotiation";

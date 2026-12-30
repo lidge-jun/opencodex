@@ -119,7 +119,7 @@ import { redactSecretString } from "../../lib/redact";
 
 
 import { dropProviderCustomModels } from "../../providers/provider-id-rewrite";
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 
 

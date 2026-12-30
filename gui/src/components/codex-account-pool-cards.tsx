@@ -1,7 +1,7 @@
 import { GuardedResume } from "./v2-accounts/guarded-resume";
 import { useState, type ReactNode } from "react";
 import { formatAccountPauseTooltip } from "../account-pause-display";
-import { useT, useI18n } from "../i18n/shared";
+import { useT, useI18n } from "../i18n/translation-context";
 import { useCopyFeedback } from "./use-copy-feedback";
 import { IconPause, IconPlay, IconX } from "../icons";
 import { displayAccountId } from "../lib/privacy";
@@ -9,14 +9,14 @@ import AccountPriorityControl, { AccountPriorityBadge } from "./AccountPriorityC
 import { DEFAULT_ACCOUNT_PRIORITY, normalizeAccountPriority } from "../account-priority";
 import AccountAutoSwitchControl from "./AccountAutoSwitchControl";
 import { AccountCreditsToggle, CreditsOnBadge } from "./CodexCreditSpend";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
 import type { CodexAccountModeState } from "../codex-multi-state";
 import QuotaBars from "./QuotaBars";
 import { weeklyWindowConflictText } from "../codex-weekly-conflict";
 import { AccountMore, AccountRow, AccountSetting } from "./v2-accounts/account-row";
 import { InlineBanner } from "./v2-accounts/surface";
 import CodexCreditsRow from "./CodexCreditsRow";
-import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-badges";
 import CircuitBreakerPill from "./pool/CircuitBreakerPill";
 import {
   doctorCopyButtonLabel,

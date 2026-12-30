@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { atomicWriteFileNoFollow } from "../../config/atomic-write";
 import { getConfigDir } from "../../config/paths";
 import { isStandaloneBinary } from "../../lib/standalone";
-import { helperEntry, prepareOrcaHelper } from "./helper";
+import { helperEntry, prepareOrcaHelper } from "./launcher-build";
 import { nativeCodex, routeMode, routeVariable, type OrcaMode } from "./route";
 
 const run = promisify(execFile);

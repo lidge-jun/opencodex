@@ -1,5 +1,5 @@
-import type { AccountQuota } from "./codex-quota-utils";
-import type { TFn, TKey } from "./i18n/shared";
+import type { AccountQuota } from "./codex-quota-scoring";
+import type { TFn, TKey } from "./i18n/translation-context";
 import type { PassiveQuotaRow } from "./passive-quota-summary";
 import { quotaWindows } from "./pages/tray-data";
 import { accountQuotaFromReport, type ProviderQuotaReportView } from "./provider-workspace/report";

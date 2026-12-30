@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import ts from "typescript";
 import { gatewayClientsCopy } from "../src/i18n/gateway-clients-copy";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import { readLocaleModules } from "./helpers/locale-modules";
 
 const LOCALE_CODES = LOCALES.map(locale => locale.code);

@@ -36,7 +36,7 @@ import { checkQuotaChange, parseSettings, settingsKeys, type SettingsPatch } fro
 import type { ManagementContext } from "./context";
 import { checkEngineSetting, putEngineSetting } from "./engine-settings";
 import { handleMainHardLockUnlockRequest, MAIN_HARD_LOCK_RESUME_KEY, MAIN_HARD_LOCK_UNLOCK_KEY } from "./main-hard-lock-unlock-route";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 function checkLiveSettings(config: OcxConfig, patch: SettingsPatch) {
   const { expectedRevision, memoryModels, compactionRouting, quotaAutoRefreshChange } = patch;

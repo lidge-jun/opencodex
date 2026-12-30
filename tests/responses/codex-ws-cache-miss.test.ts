@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from '../../src/lib/upstream-retry';
 import { codexWsUpstreamFetch } from '../../src/server/responses/ws-upstream';
 import { codexWsPool } from '../../src/server/responses/codex-ws-pool';
-import { providerFetch } from '../../src/server/responses/fetch-helpers';
+import { providerFetch } from '../../src/server/responses/provider-fetch';
 import { setCodexWsIncrementalUpload } from '../../src/server/responses/codex-ws-incremental';
 import { setCodexWsReuseAcrossTurns } from '../../src/config/codex-ws-reuse-setting';
 

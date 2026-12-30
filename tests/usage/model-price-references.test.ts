@@ -11,9 +11,9 @@ import {
 } from "../../src/usage/cost";
 import { computeEntryCost } from "../../src/usage/entry-cost";
 import { appendUsageEntry, readUsageEntries, type PersistedUsageEntry } from "../../src/usage/log";
-import { summarizeUsage } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { refreshUserCostOverlays, userCostOverlayVersion } from "../../src/usage/user-cost-overlays";
-import { costResult } from "../../src/server/management/shared";
+import { costResult } from "../../src/server/management/request-log-metrics";
 import { modelRowPrice } from "../../src/server/management/model-row-price";
 import {
   providerManagementConfigError,

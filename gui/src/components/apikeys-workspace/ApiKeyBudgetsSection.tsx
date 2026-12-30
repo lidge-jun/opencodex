@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { IconPlus, IconTrash } from "../../icons";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice, Select } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
 import {
@@ -16,7 +16,7 @@ import {
   type ApiKeyPolicyPatch,
   type ApiKeyPolicySaveFailure,
   type ApiKeyPolicySaveResult,
-} from "../../pages/api-keys-utils";
+} from "../../pages/api-key-policy";
 import { budgetAmountExample, formatBudgetAmount, parseLocaleNumber } from "./api-key-policy-format";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 

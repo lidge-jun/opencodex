@@ -1,12 +1,12 @@
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../../src/providers/anthropic-instance-id";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { IconAlert, IconCheck } from "../../icons";
 import { binProviderStatus, usesUnverifiedVertexCredentials, type WorkspaceItem } from "../../provider-workspace/catalog";
 import { formatRequestCount, formatTokenCount } from "../../provider-workspace/usage";
 import { modelVisible } from "../../model-visibility";
-import { discoveryFailureLabel, type ModelRow } from "../../pages/models-shared";
+import { discoveryFailureLabel, type ModelRow } from "../../pages/model-options";
 import type { ProviderQuotaReportView } from "../../provider-workspace/report";
 import type { AccountQuotaReading, ProviderUsageTotals } from "./types";
 import { authModeLabel } from "./ProviderRail";

@@ -13,7 +13,7 @@ import { beginDaybreakRequest } from "../../usage/daybreak-program";
 import { hasForwardableCodexBearer } from "../auth-cors";
 import { isThreadSpawnRequest } from "../effort-policy";
 import type { RequestLogContext } from "../request-log";
-import type { PhysicalHeaderGuard } from "./fetch-helpers";
+import type { PhysicalHeaderGuard } from "./http-send";
 
 // A receipt belongs to one serialized adapter request. No credential material is logged or persisted.
 const daybreakReceipts = new WeakMap<AdapterRequest, (actual: Headers, current: CodexAuthContext) => boolean>();

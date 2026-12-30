@@ -82,7 +82,7 @@ admission callback; `src/server/responses/codex-ws-request.ts` carries the reque
 `src/server/responses/codex-ws-exchange.ts` checks frame sizes, handles HTTP fallback, records dispatch and seeds completed prefixes;
 `src/server/responses/codex-ws-session.ts` and `src/server/responses/codex-ws-pool.ts` hold
 socket lifetime and retention limits;
-`src/server/responses/fetch-helpers.ts` keeps the explicit-proxy WS path and history slimming;
+`src/server/responses/provider-fetch.ts` keeps the explicit-proxy WS path and history slimming;
 `src/server/responses/codex-ws-send-accounting.ts` keeps observe-only combo bookings at the physical
 receipt. The selected WebSocket executor captures recovery admission for a proxy delta.
 Auto observes the model and tier on each accepted create, including continuations and recovery.

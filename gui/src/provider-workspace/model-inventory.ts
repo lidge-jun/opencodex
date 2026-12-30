@@ -1,4 +1,4 @@
-import type { ModelRow } from "../pages/models-shared";
+import type { ModelRow } from "../pages/model-options";
 import type { ProviderDiscoverySummary } from "../models-groups";
 import type { ProviderModelCounts, ProviderAvailableModels, ProviderSelectedModels, ProviderLiveModelCounts } from "./usage";
 import { parseSelectedModels } from "../model-visibility";

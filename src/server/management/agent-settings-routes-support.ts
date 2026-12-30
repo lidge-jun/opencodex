@@ -79,7 +79,7 @@ import type { OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 
 
 
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchInitializedModels as fetchAllModels, fetchGrokCandidateModels, buildClaudeDesktopState } from "./shared";
+import { fetchInitializedModels as fetchAllModels } from "./model-discovery";
 
 
 import { managementInferencePort, type ManagementContext } from "./context";

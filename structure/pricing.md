@@ -68,7 +68,7 @@ schedule for the `openai` and `openai-apikey` routes: GPT-6.2 Astra and Sol at 3
 before 2027-03-01 00:00 Pacific (`GPT62_ULTRAFAST_6X_FROM_MS`) and 6x from then on, GPT-6 Astra
 and GPT-6.1 Sol at 6x. The multiplier scales every token bucket. `src/usage/cost.ts` selects the
 step from `ServiceTierContext.pricedAt`, which `serviceTierContext()` takes from the logged row's
-`timestamp`, so Logs (`costResult` in `src/server/management/shared.ts`) and usage totals
+`timestamp`, so Logs (`costResult` in `src/server/management/request-log-metrics.ts`) and usage totals
 (`computeEntryCost` in `src/usage/summary.ts`) price a row by its own request time; without a
 timestamp the current time applies.
 

@@ -10,7 +10,7 @@ import {
   SetBlobResultSchema,
   type KvServerMessage,
 } from "./gen/agent_pb";
-import { clientBytes } from "./native-exec-common";
+import { clientBytes } from "./native-exec-wire";
 import {
   CURSOR_BLOB_MAX_TOTAL_BYTES,
   DEFAULT_BLOB_LIMITS,

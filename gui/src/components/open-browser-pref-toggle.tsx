@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { readOpenBrowserPref, writeOpenBrowserPref } from "../oauth-open-browser-pref";
 
 export function OpenBrowserPrefToggle({ serverDefault = true }: { serverDefault?: boolean }) {

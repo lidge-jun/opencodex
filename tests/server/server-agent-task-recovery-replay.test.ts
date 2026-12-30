@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { createKiroAdapter } from "../../src/adapters/kiro";
+import { createKiroAdapter } from "../../src/adapters/kiro/adapter";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import { keepSessionForTests, takeKeptSession } from "../../src/adapters/agy-acp/adapter";
 import { runWithRequestPeer } from "../../src/lib/request-peer-scope";
