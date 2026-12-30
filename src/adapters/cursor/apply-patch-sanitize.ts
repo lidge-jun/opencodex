@@ -67,7 +67,7 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
   const repeatsName = (line: string) => {
     if (isDevNull(line)) return line.startsWith("-") && isAdd();
     const path = parseGitSidePath(line, "a") ?? parseGitSidePath(line, "b");
-    return path !== undefined && [": ", " a/", " b/"].some(before => file.endsWith(before + path));
+    return path !== undefined && path === namedPath(file);
   };
   const following = (index: number) => {
     let next = index + 1;
@@ -96,7 +96,7 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
       file = "";
       inHunk = false;
     } else if (isCodexFileOpLine(line) || line.startsWith("diff --git ") || isHeader(line, index)) {
-      if (!repeatsName(line)) file = rewriteCodexFileOpLine(line);
+      if (!repeatsName(line)) file = line;
       inHunk = false;
     } else if (line.startsWith("@@")) {
       inHunk = true;
@@ -140,6 +140,11 @@ function parseGitSidePath(line: string, side: "a" | "b"): string | undefined {
   const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/([^\t]+)`).exec(line);
   if (plain) return unquoteGitPath(plain[1]);
   return undefined;
+}
+
+function namedPath(line: string): string | undefined {
+  if (isCodexFileOpLine(line)) return normalizePatchPath(line.slice(line.indexOf(":") + 1));
+  return parseGitSidePath(line, "a") ?? parseGitSidePath(line, "b") ?? parseDiffGitPaths(line)?.b;
 }
 
 function isDevNull(line: string): boolean {

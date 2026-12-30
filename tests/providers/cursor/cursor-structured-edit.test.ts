@@ -1063,7 +1063,7 @@ describe("translateStructuredEditCall", () => {
     for (const body of [["---", "+++ b/hello.txt", "+one"], [dated, "+++ b/hello.txt", "+one", "---"], ["---", "@@", "+one"]]) {
       expect(sanitizeCodexApplyPatch(add(...body))).toBe(add("+one"));
     }
-    expect(sanitizeCodexApplyPatch(add("one", "---", "*** Add File: b.md", "two"))).toBe(add("+one", "*** Add File: b.md", "+two"));
+    expect(sanitizeCodexApplyPatch(add("one", "---", "*** Add File: b a/c.md", "+++ b/c.md", "two"))).toBe(add("+one", "*** Add File: b a/c.md", "+++ b/c.md", "+two"));
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {
