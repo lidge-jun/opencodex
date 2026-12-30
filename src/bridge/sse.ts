@@ -582,7 +582,7 @@ export function bridgeToResponsesSSE(
         return anns;
       };
 
-      const closeCurrentMessage = (inferredPhase?: OcxMessagePhase) => {
+      const closeCurrentMessage = (inferredPhase?: OcxMessagePhase, keepSources = false) => {
         if (!currentMsg) return;
         // Release anything the citation filter was holding for this message, then strip the
         // accumulated text: closeCurrentMessage re-sends it in output_text.done and
@@ -607,7 +607,7 @@ export function bridgeToResponsesSSE(
         // work or completed the turn. Explicit adapter phases always outrank this inference.
         const phase = currentMsg.phase ?? inferredPhase;
         // Bind any pending web-search citations to this assistant message (then they clear).
-        const annotations = takeWebAnnotations();
+        const annotations = keepSources ? [] : takeWebAnnotations();
         // Finalize the text part (Responses protocol). Without these .done events Codex never
         // commits the content part and renders the message as truncated / cut off.
         emit("response.output_text.done", {
@@ -997,7 +997,7 @@ export function bridgeToResponsesSSE(
             case "assistant_boundary": {
               // A guarded continuation starts a fresh assistant output item while keeping the
               // intermediate, suspicious text in the same Responses turn.
-              if (currentMsg) closeCurrentMessage("commentary");
+              if (currentMsg) closeCurrentMessage("commentary", event.keepSources);
               if (currentReasoning) closeCurrentReasoning();
               if (currentRawReasoning) closeCurrentRawReasoning();
               flushHiddenRawReasoning();

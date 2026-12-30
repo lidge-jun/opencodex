@@ -706,6 +706,9 @@ export async function executeResponsesSidecars(
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
     ? (baseSends: number) => expandInferenceSearchSendBudget(options.sendBudget, baseSends)
     : undefined;
+  // The hosted loops deliver the turn themselves, past the terminal guard of the direct path.
+  const guardsTerminal = !options.comboAttempt && !routedCompaction;
+  const browserCompletionGuard = guardsTerminal && inboundWire === "responses";
   if (imgPlan || vidPlan) {
     // Replace any pre-existing image_gen/video_gen aliases instead of appending duplicate wire names.
     const priorTools = parsed.context.tools ?? [];
@@ -745,6 +748,7 @@ export async function executeResponsesSidecars(
     );
     const imgLoopResponse = await runWithImageBridge({
       configureModelSendAllowance,
+      browserCompletionGuard,
       parsed, adapter: transportState.adapter,
       chatRawReasoningVisible: options.chatRawReasoningVisible,
       ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
@@ -869,10 +873,10 @@ export async function executeResponsesSidecars(
         ...sidecarBudget.fetchOptions(transportState.adapter),
       })(input, init)) as typeof globalThis.fetch;
     const loopResponse = await runWithWebSearch({
-      terminalContinuationGuard: route.provider.terminalContinuationGuard === true
-        && !options.comboAttempt && !routedCompaction,
+      terminalContinuationGuard: guardsTerminal && route.provider.terminalContinuationGuard === true,
+      browserCompletionGuard,
       configureModelSendAllowance,
-      emptyCompletionRetry: emptyCompletionRetryEnabled(config) && !options.comboAttempt && !routedCompaction,
+      emptyCompletionRetry: guardsTerminal && emptyCompletionRetryEnabled(config),
       dispatchSidecarSend: sendBudgetState.dispatchSidecarSend,
       parsed, adapter: transportState.adapter,
       ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0], hideCoolingAdvisor) } : {}),
@@ -881,8 +885,7 @@ export async function executeResponsesSidecars(
       ...(imageRecovery ? { imageRecovery } : {}),
       clientToolCatalogRestriction: route.provider.authMode === "forward" ? undefined : requestState.clientToolCatalogRestriction,
       onIterationEnd: releaseSidecarHop,
-      fetchForRequest: (...args) =>
-        Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
+      fetchForRequest: (...args) => Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
       incomingMeta: {
         headers: requestState.selectedForwardHeaders,
         providerName: route.providerName,
@@ -914,9 +917,7 @@ export async function executeResponsesSidecars(
       abortSignal: options.abortSignal,
       onFirstOutput: noteSidecarOutput,
       onAttemptSend: noteSidecarAttempt,
-      onUsage: usage => {
-        transportState.bindKeyUsageFromBridge(usage, true);
-      },
+      onUsage: usage => transportState.bindKeyUsageFromBridge(usage, true),
       recordSidecarOutcome: wsPlan.forwardSidecar?.recordOutcome,
       beforeSidecarDispatch: wsPlan.forwardSidecar?.beforeDispatch,
       connectTimeoutMs: providerConnectTimeoutMs(config, route.provider) ?? 200_000,
