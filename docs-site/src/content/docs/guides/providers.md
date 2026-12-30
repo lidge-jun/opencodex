@@ -195,6 +195,11 @@ malformed or non-positive budgets, malformed currencies, out-of-range percentage
 names are unknown or omitted. Fresh last-good readings survive 402, 408, 429, 5xx and transport
 failures, but 401, 403 and other non-retryable client refusals suppress them.
 
+Vercel AI Gateway at `https://ai-gateway.vercel.sh/v1` shows its token pass from `/v1/credits`,
+using the inference credential and egress: the rolling five-hour window as the 5h row, the monthly
+pass as the monthly row, and a positive paid balance as an extra row. A window of another length
+shows as its own row. These rows are display-only and do not route or pause traffic.
+
 For every model, explicit upstream `Retry-After` deadlines are shared between calls on the same
 credential and model; [the `retryOn429` reference](/reference/configuration/providers/) covers the
 recovery wait after a 429 without one, its single probe, and the `requestPacing` and
