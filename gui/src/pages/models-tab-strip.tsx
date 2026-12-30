@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from "react";
 import { useRef } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import {
   MODELS_TABS,
   modelsPanelDomId,

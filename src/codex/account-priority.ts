@@ -1,5 +1,5 @@
 import { isValidCodexAccountId, MAIN_CODEX_ACCOUNT_ID } from "./account-id";
-import { DEFAULT_ACCOUNT_PRIORITY, normalizeAccountPriority } from "./pool-rotation";
+import { DEFAULT_ACCOUNT_PRIORITY, normalizeAccountPriority } from "../oauth/pool-kernel";
 import type { OcxConfig } from "../types";
 import { deleteConfigTopLevelKey } from "../config/rebase-provenance";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";

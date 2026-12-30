@@ -1,7 +1,7 @@
 import { isCodexAccountGenerationLive } from "../account-store";
 import { noteCodexBearerAccepted, noteCodexBearerRejected, rejectionStandsFor, verdictStandsFor } from "../refresh-grant-state";
 import { markAccountNeedsReauth } from "../account-runtime-state";
-import { POOL_KEY_CODEX, notePoolRotationFailure } from "../pool-rotation";
+import { POOL_KEY_CODEX, notePoolRotationFailure } from "../../oauth/pool-kernel";
 import { isRetiredCodexSparkModel } from "../quota";
 import type { OcxConfig } from "../../types";
 import { captureConfigGeneration } from "../../lib/state-store-sweeper";

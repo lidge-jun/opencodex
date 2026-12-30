@@ -241,8 +241,8 @@ describe("the warmed graph is read from the child, not named by hand", () => {
     // codex-retained-root-serialization's catalog-sync prologue is exactly this one statement. A
     // fragment with no import or export of its own can be read as a script, where top-level await
     // does not parse, so the scan has to establish module context for itself.
-    expect(moduleGraphSpecifiers('const { syncCatalogModels } = await import("./src/codex/catalog/sync.ts");', resolveDir))
-      .toEqual([join(resolveDir, "src/codex/catalog/sync.ts")]);
+    expect(moduleGraphSpecifiers('const { syncCatalogModels } = await import("./src/codex/catalog/retained-sync.ts");', resolveDir))
+      .toEqual([join(resolveDir, "src/codex/catalog/retained-sync.ts")]);
   });
 
   test("a CLI entry's shebang does not stop the scan", () => {

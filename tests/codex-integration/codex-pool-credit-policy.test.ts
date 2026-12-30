@@ -14,12 +14,13 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountNeedsReauth, clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { getAccountQuota, parseUsageQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { providerFetch, fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import {
   CODEX_QUOTA_PROBE_INTERVAL_MS, clearCodexUpstreamHealth, clearThreadAccountMap,
   recordCodexUpstreamOutcome, tryAcquireCodexQuotaProbeLease,
 } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";

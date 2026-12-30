@@ -5,7 +5,7 @@ import type {
   AddCodexAccountUiAction,
   ManualCodeState,
 } from "./add-codex-account-reducer";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { openBrowserRequestField } from "../oauth-open-browser-pref";
 import { parseBrowserLaunch } from "../oauth-browser-launch";

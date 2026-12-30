@@ -6,7 +6,7 @@
  * en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
  */
 import { useContext } from "react";
-import { getActiveLocale, I18nContext, interpolate, type Locale, type Vars } from "./shared";
+import { getActiveLocale, I18nContext, interpolate, type Locale, type Vars } from "./translation-context";
 
 export const UNIFIED_QUOTA_LOCALES: readonly Locale[] = [
   "en",

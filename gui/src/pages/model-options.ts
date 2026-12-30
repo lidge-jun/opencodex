@@ -1,4 +1,4 @@
-import type { TFn, TKey } from "../i18n/shared";
+import type { TFn, TKey } from "../i18n/translation-context";
 import type { ProviderDiscoverySummary } from "../models-groups";
 import { modelVisible, type ProviderModelMap } from "../model-visibility";
 import { formatNamespacedModelId } from "../provider-icons";

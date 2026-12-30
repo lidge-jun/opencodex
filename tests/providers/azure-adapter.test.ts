@@ -234,7 +234,7 @@ describe("Azure Responses include compatibility", () => {
   });
 
   test("normalizes Azure resource URLs configured with the plain Responses adapter", async () => {
-    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses");
+    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses/passthrough");
     const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter({
       adapter: "openai-responses",
       baseUrl: "https://example.openai.azure.com/openai/v1",
@@ -249,7 +249,7 @@ describe("Azure Responses include compatibility", () => {
   });
 
   test("preserves includes on unrelated and lookalike destinations", async () => {
-    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses");
+    const { createResponsesPassthroughAdapter } = await import("../../src/adapters/openai-responses/passthrough");
     for (const baseUrl of [
       "https://api.openai.com/v1",
       "https://gateway.example.test/v1",

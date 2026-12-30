@@ -6,7 +6,7 @@ import { resolveMatchedPrice, type MatchedPrice } from "../usage/cost";
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { syncModelsToCodex } from "../codex/sync";
-import { applyRegistryCapabilitySeedFill, configuredContextWindow } from "../codex/catalog/provider-fetch";
+import { applyRegistryCapabilitySeedFill, configuredContextWindow } from "../codex/catalog/model-hints";
 import { hasOwnProvider, isValidProviderName, loadConfig, saveConfig } from "../config";
 import { readCliConfigForMutation } from "./config-mutation";
 import {

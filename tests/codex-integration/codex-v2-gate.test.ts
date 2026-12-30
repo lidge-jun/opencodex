@@ -14,7 +14,7 @@ import {
 import {
   buildCatalogEntriesFromObservedState,
   mergeCatalogEntriesFromObservedState,
-} from "../../src/codex/catalog/sync";
+} from "../../src/codex/catalog/build-entries";
 import { nativeMultiAgentDefaults } from "../../src/codex/catalog/parsing";
 import {
   getAgentsEnabled,

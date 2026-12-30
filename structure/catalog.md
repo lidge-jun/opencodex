@@ -375,7 +375,7 @@ Pool mode routes across main plus added Codex credentials. Key rules:
   a Reserve row it did not ask for. An install that enables Reserve where it cannot take effect is
   a different silence and is not repeated here.
 - **Rotation is sticky.** A conversation stays on its selected account while that account is
-  usable; failure moves it, success does not (`src/codex/pool-rotation.ts`).
+  usable; failure moves it, success does not (`src/oauth/pool-kernel.ts`).
 - **A transient hold is probed half-open, never opened all at once.** While a bound account is
   held for a 5xx streak, one in-flight probe may test it and every other request keeps the
   remembered detour; the lease carries a deadline and a generation so a late answer from a
@@ -396,7 +396,7 @@ Pool mode routes across main plus added Codex credentials. Key rules:
   generation the binding held, and is handed back by `releaseCodexAuthContextProbeLease` on
   every path that never sends. The pool window observes demand at the initial passthrough send
   and gates the alternate-account replay through `classifyPoolRecoveryDispatch`, which lives
-  with the window itself rather than in the transport: `src/server/responses/fetch-helpers.ts`
+  with the window itself rather than in the transport: `src/server/responses/provider-fetch.ts`
   owns no routing policy and tests/responses/responses-fetch-helpers-boundary.test.ts pins
   its runtime imports to three transport modules. Same-account transient retries remain bounded
   by the per-request send budget alone: refusing inside the retry helper's thunk would surface a

@@ -1,6 +1,6 @@
 import { codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
-import type { PhysicalHeaderGuard } from "./fetch-helpers";
+import type { PhysicalHeaderGuard } from "./http-send";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
 import { isInjectionRequest } from "./native-injection-protocol";
 import type { NativeResponseControl } from "./native-response-control";

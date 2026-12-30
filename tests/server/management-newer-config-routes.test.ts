@@ -12,7 +12,7 @@ import { bindThreadAffinity, clearThreadAccountMap, getThreadAffinity } from "..
 import { commitAccountPause } from "../../src/codex/auth-api/account-list";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
+import { POOL_KEY_CODEX } from "../../src/oauth/pool-kernel";
 import { getEffectiveActiveCodexAccountId, resetCodexRoutingForClearedSelection, resetCodexRoutingForManualSelection, unspentManualPreference } from "../../src/codex/routing/active-account";
 import { getValidMainAccountToken, MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
 import { resetNativeMainRetentionForTests } from "../../src/codex/native-main-credentials";

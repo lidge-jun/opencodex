@@ -17,7 +17,7 @@ import {
   type LocalClientSkipReason,
 } from "./desired-state";
 import { admitCodexWrite, type CodexAdmission } from "./admission";
-import type { CodexCatalogSyncOptions } from "./catalog/sync";
+import type { CodexCatalogSyncOptions } from "./catalog/retained-sync";
 import { resetCodexAppServerCatalogStateCache } from "./app-server-processes";
 import { providerUsesReasoningMetadata, refreshReasoningMetadata } from "../providers/reasoning-metadata";
 import { clientWriteRefusal, featureDisabledHint } from "../features/kill-switches";

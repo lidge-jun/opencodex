@@ -1,8 +1,8 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
-import type { Locale, TFn } from "../i18n/shared";
-import { useI18n } from "../i18n/shared";
+import type { Locale, TFn } from "../i18n/translation-context";
+import { useI18n } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
-import type { AccountQuota } from "../codex-quota-utils";
+import type { AccountQuota } from "../codex-quota-scoring";
 import { classifyQuotaTier, remainingPercentFromUsed } from "../quota/unified-model";
 import {
   buildQuotaRows, formatObservedAge, formatResetAt, formatResetFuture, isCustomQuotaWindowIncomplete,

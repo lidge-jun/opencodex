@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { IconChevron } from "../../icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import type { PromptSectionHeading } from "./api";
 import { DEFAULT_SESSION_FORMATTING, type SessionFormattingOptions } from "./formatting";
 import {

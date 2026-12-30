@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT, type TFn, type TKey } from "../i18n/shared";
+import { useT, type TFn, type TKey } from "../i18n/translation-context";
 import { SESSION_CHANGED_EVENT } from "../api";
 import { isConnectedRuntime, standaloneApiTargets } from "../api-targets";
 import { ConnectPairingForm } from "../connect-pairing";

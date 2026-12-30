@@ -20,7 +20,7 @@ import { isStreamMode } from "../../lib/bun-stream-caps";
 import type { OcxConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 import { MAIN_HARD_LOCK_RESUME_KEY, MAIN_HARD_LOCK_UNLOCK_KEY } from "./main-hard-lock-unlock-route";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 export const settingsKeys = [
   "codexAutoStart", "replayRefusalRetryable", "streamMode", "appOwnedMemoryBudgetMb",

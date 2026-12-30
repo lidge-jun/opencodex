@@ -8,7 +8,7 @@ import { managementBodyTooLargeResponse, readManagementJsonBody } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 import { dispatchManagementRoute } from "./route-dispatcher";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 export const REPLY_LABEL_PATH = "/api/combo-reply-labels";
 

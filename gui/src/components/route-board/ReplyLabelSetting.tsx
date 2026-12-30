@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { hostDocumentHidden, onHostVisibilityChange } from "../../host-visibility";
-import { localeDisplayName, useI18n } from "../../i18n/shared";
+import { localeDisplayName, useI18n } from "../../i18n/translation-context";
 import { SettingsRow } from "../../pages/models-settings-panel";
 import { observeReplyLabels, replyLabelHub, updateReplyLabels, type LabelState } from "../../reply-label-settings";
 import { Switch } from "../../ui";

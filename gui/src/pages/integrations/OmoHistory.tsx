@@ -4,7 +4,7 @@ import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { InlineEmptyState, RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useDataSurface } from "../../data-surface";
 import { readJsonOrThrow } from "../../fetch-json";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import ConsequenceDialog from "./ConsequenceDialog";
 import { HistoryList } from "./RollbackHistory";

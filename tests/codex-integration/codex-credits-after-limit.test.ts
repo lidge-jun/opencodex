@@ -20,7 +20,7 @@ import {
   setCodexAccountCreditsAfterLimit,
 } from "../../src/codex/account-credit-use";
 import { setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";

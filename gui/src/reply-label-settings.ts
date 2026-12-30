@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { isReplyLabelLocale, type ReplyLabelLocale } from "../../src/combos/reply-label";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "./api";
-import { useI18n, type Locale } from "./i18n/shared";
+import { useI18n, type Locale } from "./i18n/translation-context";
 import { useRenderTargetCapture } from "./use-render-target-capture";
 
 export type LabelState = { enabled: false; locale: ReplyLabelLocale | null } | { enabled: true; locale: ReplyLabelLocale };

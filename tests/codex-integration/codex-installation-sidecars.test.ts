@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { tryAcquireCodexQuotaProbeLease, releaseCodexQuotaProbeLease } from "../../src/codex/routing/probe-lease";
 import { unspentManualPreference } from "../../src/codex/routing/active-account";
-import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
+import { POOL_KEY_CODEX } from "../../src/oauth/pool-kernel";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { readCodexAccountRecord, saveCodexAccountCredentialIfGeneration, saveCodexAccountCredential } from "../../src/codex/account-store";

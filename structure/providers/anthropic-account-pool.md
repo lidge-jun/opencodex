@@ -55,7 +55,7 @@ policy in `gui/src/provider-workspace/auth.ts` covers reset-grant dialogs and ac
 confirmations/notifications through `gui/src/hooks/useProviderAccountPools.ts`. The roster label
 `maskedLabel`, which tray surfaces read, never follows the unmasked email projection; malformed
 identities are omitted from both labels in masked mode.
-`gui/src/pages/providers-page-utils.ts` also strips
+`gui/src/pages/provider-account-rows.ts` also strips
 Claude email metadata from the catalog/Add Provider account-status projection without mutating
 the source OAuth status; generic/custom account-status labels remain intact. The current quota section keeps
 that label even if usage is unavailable. Pro, Max 5x and Team retain the measured weekly window regardless

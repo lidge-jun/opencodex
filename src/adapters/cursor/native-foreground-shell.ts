@@ -11,7 +11,7 @@ import {
   ShellSuccessSchema,
   type ExecServerMessage,
 } from "./gen/agent_pb";
-import { execBytes, execStreamCloseBytes } from "./native-exec-common";
+import { execBytes, execStreamCloseBytes } from "./native-exec-wire";
 
 interface ForegroundShellResult {
   stdout: string;

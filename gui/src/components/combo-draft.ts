@@ -6,7 +6,7 @@ import {
   JEV_DECISION_ISSUE_LABEL_KEYS,
   jevDecisionProviderIssue,
 } from "../combo-workspace-data";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import {
   type JevDecisionRow,

@@ -5,13 +5,13 @@ import { act, useEffect, useRef, useState } from "react";
 import type { Root } from "react-dom/client";
 import { deriveProviderPresets } from "../../src/providers/derive";
 import { LanguageProvider } from "../src/i18n/provider";
-import { useT } from "../src/i18n/shared";
+import { useT } from "../src/i18n/translation-context";
 import AddProviderModal from "../src/components/AddProviderModal";
 import { OAUTH_LOGIN_POLL_INTERVAL_MS } from "../src/components/use-add-provider-oauth";
 import { BROWSER_LOGIN_POLL_ATTEMPTS } from "../src/oauth-login-budget";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
 import { serverOwnedLoginAttempts } from "../src/oauth-server-owned-login";
-import type { OAuthAccount, OAuthStatus } from "../src/pages/providers-shared";
+import type { OAuthAccount, OAuthStatus } from "../src/pages/provider-auth";
 import { configureApiTargets } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 

@@ -9,13 +9,13 @@ import {
   jevDecisionProviderIssue,
 } from "../combo-workspace-data";
 import { IconChevron, IconPlus, IconSearch, IconShuffle } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { AddComboModal } from "./combo-workspace-add-modal";
 import { DetailPanel } from "./combo-workspace-detail-panel";
 import { RemoveComboDialog, UnsavedLeaveDialog } from "./combo-workspace-dialogs";
 import { OverviewPanel } from "./combo-workspace-overview-panel";
 import type { ComboWorkspaceProps } from "./combo-workspace-types";
-import { quotaComboDraft } from "./combo-workspace-utils";
+import { quotaComboDraft } from "./combo-draft";
 
 
 export default function ComboWorkspace({

@@ -36,7 +36,7 @@ import {
 import { commitProviderPatch } from "./provider-patch-transaction";
 import { applyProviderPinFields } from "./provider-pin-fields";
 import { providerAliasOverlayOwnershipError, providerTransportValidationCandidate, restorePersistedAliasOverlays } from "./provider-routes-support";
-import { isPlainRecord, stripRegistryOnlyStaticHeaders } from "./shared";
+import { isPlainRecord, stripRegistryOnlyStaticHeaders } from "./request-input";
 
 function validateProviderInput(config: OcxConfig, name: string, rawProvider: Record<string, unknown>) {
   const credentialResponse = providerGcpCredentialInputResponse(rawProvider);

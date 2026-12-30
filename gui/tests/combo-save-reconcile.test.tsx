@@ -12,7 +12,7 @@ import type { ComboItem } from "../src/combo-workspace-data";
 import { ReplyLabelSetting } from "../src/components/route-board/ReplyLabelSetting";
 import { loadLocaleCatalog } from "../src/i18n/loader";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS, LOCALES, useI18n, type Locale } from "../src/i18n/shared";
+import { DICTS, LOCALES, useI18n, type Locale } from "../src/i18n/translation-context";
 import Combos from "../src/pages/Combos";
 import { observeReplyLabels, replyLabelHub, updateReplyLabels, useReplyLabelLanguage } from "../src/reply-label-settings";
 import { useRenderTargetCapture } from "../src/use-render-target-capture";

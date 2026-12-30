@@ -1,5 +1,5 @@
 import { formatErrorResponse } from "../../bridge";
-import { sanitizeReasoningInputContent } from "../../adapters/openai-responses";
+import { sanitizeReasoningInputContent } from "../../adapters/openai-responses/reasoning";
 import { stripProviderInputItemMetadata } from "../../adapters/openai-responses/request-strips";
 import { requiresPlaintextReasoningReplay } from "../../adapters/openai-responses/passthrough";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";

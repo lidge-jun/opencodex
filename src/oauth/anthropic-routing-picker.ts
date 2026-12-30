@@ -1,4 +1,4 @@
-import { peekRoundRobinAccount } from "../codex/pool-rotation";
+import { peekRoundRobinAccount } from "./pool-kernel";
 import { resetNearWeightOf } from "../routing/machine-weighted-routing";
 import type { OcxConfig } from "../types";
 import { effectiveAnthropicAccountThresholdForInstance } from "./anthropic-account-threshold";

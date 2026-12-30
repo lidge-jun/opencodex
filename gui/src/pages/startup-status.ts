@@ -1,4 +1,4 @@
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 
 type StartupStatus = "native" | "protected" | "at-risk";
 type StartupProtection = "service" | "desktop" | "shim" | "none";

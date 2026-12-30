@@ -1,5 +1,5 @@
 import { RetryNotice } from "../components/shared/FeedbackBanner";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice, type NoticeTone } from "../ui";
 
 type Props = {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useI18n, type TFn, type TKey } from "../../i18n/shared";
+import { useI18n, type TFn, type TKey } from "../../i18n/translation-context";
 import { formatQuotaPercent } from "../../quota-summary";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
-import { CreditExpiry } from "../codex-account-pool-helpers";
+import { CreditExpiry } from "../codex-account-pool-badges";
 import { formatCreditDate, formatCreditDateTime } from "../../intl-formatters";
 import { ResetSessionNotice } from "../reset-session-notice";
 import {

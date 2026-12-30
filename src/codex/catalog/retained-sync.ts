@@ -47,7 +47,8 @@ import {
 } from "./bundled";
 import { isMultiAgentV2Enabled } from "../features";
 import { clampCatalogModelsToCodexSupport } from "./effort";
-import { gatherRoutedModels, type CatalogGatherProviderModelOutcome } from "./provider-fetch";
+import { gatherRoutedModels } from "./routed-gather";
+import type { CatalogGatherProviderModelOutcome } from "./gather-capture";
 import { filterCodexCatalogVisibleModels } from "./model-visibility";
 import type { ComboCatalogOmission } from "./aggregation";
 import { withCatalogWriteSerialization, type CatalogWritePermit } from "../catalog-write-serialization";

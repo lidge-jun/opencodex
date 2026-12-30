@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { IconPencil } from "../../icons";
 import {
   CAP_OPTION_SET,
@@ -9,7 +9,7 @@ import {
   THREAD_OPTION_SET,
   THREAD_OPTIONS,
   type V2Status,
-} from "../../pages/models-shared";
+} from "../../pages/model-options";
 import { InfoHint } from "../../pages/models-settings-panel";
 import { Select, Switch } from "../../ui";
 

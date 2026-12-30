@@ -24,7 +24,7 @@ import {
 } from "../../src/clients/config-export";
 import { buildOpencodeProviderBlockFromCatalog, opencodeCatalogFromProxyRows, opencodeGlobalConfigPath } from "../../src/cli/opencode";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
-import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
 import { knownToolsSupport } from "../../src/clients/config-export/contracts";
 import { attachNestedSelectors } from "../../src/clients/config-export/nested-selectors";
 import { routeModel } from "../../src/router";

@@ -1,5 +1,5 @@
 import type { WorkBuddyCreditBalance } from "../../../../src/providers/workbuddy-credit-balance";
-import { useI18n } from "../../i18n/shared";
+import { useI18n } from "../../i18n/translation-context";
 import { cachedNumberFormat, formatMediumDateTime } from "../../intl-formatters";
 import { workBuddyUnavailableShare } from "../../quota-summary";
 import QuotaBars from "../QuotaBars";

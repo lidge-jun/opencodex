@@ -4,12 +4,12 @@ import AccountPriorityControl, { AccountPriorityBadge } from "./AccountPriorityC
 import AccountAutoSwitchControl from "./AccountAutoSwitchControl";
 import { AccountCreditsToggle, CreditsOnBadge } from "./CodexCreditSpend";
 import CodexCreditsRow from "./CodexCreditsRow";
-import { useI18n } from "../i18n/shared";
-import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-helpers";
+import { useI18n } from "../i18n/translation-context";
+import { CodexPauseToggleLabel, CodexPinnedBadge, CodexTicketBadge } from "./codex-account-pool-badges";
 import CircuitBreakerPill from "./pool/CircuitBreakerPill";
-import type { CodexAccountEntry, CodexAccountLoadState } from "./codex-account-pool-types";
+import type { CodexAccountEntry, CodexAccountLoadState } from "../hooks/useCodexAccountPool";
 import type { CodexAccountModeState } from "../codex-multi-state";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import type { MainDeviceReauthState } from "./use-main-device-reauth";
 import { LoginHint } from "./login-url-block";
 import type { NoticeTone } from "../ui";
@@ -17,7 +17,7 @@ import { MainHardLockBanner } from "./main-hard-lock-banner";
 import QuotaBars from "./QuotaBars";
 import { AccountMore, AccountRow, AccountSetting } from "./v2-accounts/account-row";
 import { InlineBanner } from "./v2-accounts/surface";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import {
   doctorCopyButtonLabel,
   formatOAuthHealthLabel,

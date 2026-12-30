@@ -15,13 +15,9 @@ import {
   observeActiveOAuthAccessToken,
   OAUTH_PROVIDERS,
 } from "../../src/oauth";
-import {
-  gatherRoutedModels,
-  gatherRoutedModelsForCatalogGather,
-  fetchProviderModels,
-  type CatalogGatherProviderAuthOutcome,
-  type CatalogGatherProviderModelOutcome,
-} from "../../src/codex/catalog/provider-fetch";
+import { gatherRoutedModels, gatherRoutedModelsForCatalogGather } from "../../src/codex/catalog/routed-gather";
+import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
+import { type CatalogGatherProviderAuthOutcome, type CatalogGatherProviderModelOutcome } from "../../src/codex/catalog/gather-capture";
 import { parseCatalogBuffer, setCachedCatalogForTests } from "../../src/adapters/devin/cloud-direct/catalog";
 import { encodeMessage, encodeString } from "../../src/adapters/devin/cloud-direct/wire";
 import { clearModelCache } from "../../src/codex/model-cache";

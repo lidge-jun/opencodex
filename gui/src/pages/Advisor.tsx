@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice, Select } from "../ui";
-import { cn } from "../lib/utils";
+import { cn } from "../lib/class-names";
 import { useDataSurface } from "../data-surface";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { useAdvisorModelCatalog } from "../use-advisor-model-catalog";
 import { AdvisorModelSelect } from "../components/AdvisorModelSelect";
 import { HelpButton, SettingsRow, SettingsSection } from "../components/v2-proxy/settings-layout";

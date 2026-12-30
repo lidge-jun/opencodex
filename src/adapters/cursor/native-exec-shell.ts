@@ -18,7 +18,7 @@ import {
   WriteShellStdinSuccessSchema,
   type ExecServerMessage,
 } from "./gen/agent_pb";
-import { errorText, execBytes } from "./native-exec-common";
+import { errorText, execBytes } from "./native-exec-wire";
 import {
   createAdmissionGate,
   type AdmissionLease,

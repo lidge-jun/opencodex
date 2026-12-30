@@ -2,7 +2,7 @@ import { useState } from "react";
 import { withStaleSelectOption } from "../components/shared/model-picker-options";
 import { SettingRow } from "../components/shared/SettingRow";
 import { IconList, IconCheck } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 import { Select, type SelectOption } from "../ui";
 import type { ClaudeCodeState } from "./claude-code-types";

@@ -1,5 +1,5 @@
 import { IconGlobe } from "../icons";
-import { LOCALES, localeDisplayName, useI18n, useT, type Locale } from "../i18n/shared";
+import { LOCALES, localeDisplayName, useI18n, useT, type Locale } from "../i18n/translation-context";
 import { Select } from "../ui";
 
 export function SidebarLanguagePicker({ onSelect }: { onSelect: (next: Locale) => void }) {

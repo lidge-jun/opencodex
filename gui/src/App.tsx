@@ -13,7 +13,7 @@ import { IconMenu, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
-import { useT, type TKey } from "./i18n/shared";
+import { useT, type TKey } from "./i18n/translation-context";
 import { Notice, ToastNotice, type NoticeTone } from "./ui";
 import { SidebarLanguagePicker } from "./components/sidebar-language-picker";
 import { useSidebarLanguage } from "./reply-label-settings";

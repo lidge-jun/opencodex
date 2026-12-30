@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import {
   normalizeUsageEntryForTest,
   readRecentUsageEntries,

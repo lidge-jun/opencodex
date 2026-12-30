@@ -1,4 +1,4 @@
-import { quotaAutoRefreshAvailability } from "./codex-quota-utils";
+import { quotaAutoRefreshAvailability } from "./codex-quota-scoring";
 import type { CodexAccountEntry } from "./hooks/useCodexAccountPool";
 
 export type QuotaAutoRefreshSettings = Record<string, { fiveHour?: boolean; weekly?: boolean }>;

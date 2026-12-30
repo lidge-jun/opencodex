@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Notice } from "../ui";
 import { readUsageMetadata, type UsageReadMetadata } from "../usage-summary-resource";
-import { useI18n, LOCALES } from "../i18n/shared";
+import { useI18n, LOCALES } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import { readJsonIfOk, readJsonOrThrow } from "../fetch-json";
 import { isConnectedRuntime } from "../api-targets";
@@ -34,7 +34,7 @@ import {
   type ModelTestResult,
   type ModelTests,
   type RevealKeyResult,
-} from "./api-keys-utils";
+} from "./api-key-policy";
 
 interface KeysResponse extends UsageReadMetadata {
   keys?: Array<Omit<ApiKeyEntry, "usage"> & { usage?: ApiKeyEntry["usage"] }>;
