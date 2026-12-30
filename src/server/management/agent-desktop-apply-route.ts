@@ -170,11 +170,8 @@ async function applyDesktopGateway(ctx: ManagementContext, progress: DesktopAppl
         if (clientWriteRefusal() !== null) return stopped(ops);
         const pickerOff = await ops.disableLocked({ persist: false });
         progress.pickerDisabled = true;
-        let latest = loadConfig();
-        await Promise.resolve();
-        await Promise.resolve();
         const result = await settleConfigRoot(configRoot(), () => {
-          latest = readConfigForAdmittedMutation();
+          const latest = readConfigForAdmittedMutation();
           if (!claudeDesktopIntegrationEnabled(latest) || JSON.stringify(latest.claudeCode?.desktopProfile) !== JSON.stringify(state.profile)) return null;
           return (deps.writeDesktop3pConfig ?? writeDesktop3pConfig)(
             managementInferencePort({ config: latest, deps }),
