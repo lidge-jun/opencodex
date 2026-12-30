@@ -774,25 +774,13 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("keeps unified-diff context lines on an Update File", () => {
-    expect(sanitizeCodexApplyPatch([
-      "diff --git a/a.txt b/a.txt",
-      "--- a/a.txt",
-      "+++ b/a.txt",
-      "@@ -1,3 +1,3 @@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Update File: a.txt",
-      "@@",
-      " keep",
-      "-old",
-      "+new",
-      " also",
-      "*** End Patch",
-    ].join("\n"));
+    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also"];
+    const patch = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...hunk, "*** End Patch"].join("\n");
+    const unified = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,5 +1,4 @@", ...hunk].join("\n");
+    expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(unified)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(`diff --git a/a.txt b/a.txt\n${unified}`)).toBe(patch);
+    expect(sanitizeCodexApplyPatch(patch.replace("@@", unified.slice(0, unified.indexOf("\n "))))).toBe(patch);
   });
 
   test("does not invent an empty Update File for a mode-only git diff", () => {
@@ -873,6 +861,7 @@ describe("translateStructuredEditCall", () => {
       "-old",
       "+new",
       "--- a/b.txt",
+      "",
       "+++ b/b.txt",
       "@@ -1 +1 @@",
       "-x",
@@ -1068,14 +1057,16 @@ describe("translateStructuredEditCall", () => {
     expect(sanitizeCodexApplyPatch([
       "*** Begin Patch",
       "*** Add File: hello.txt",
-      "hello world",
-      "second line",
+      "---",
+      "title: hello",
+      "---",
       "*** End Patch",
     ].join("\n"))).toBe([
       "*** Begin Patch",
       "*** Add File: hello.txt",
-      "+hello world",
-      "+second line",
+      "+---",
+      "+title: hello",
+      "+---",
       "*** End Patch",
     ].join("\n"));
   });

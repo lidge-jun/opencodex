@@ -200,6 +200,8 @@ function tryResolveCheckpointState(
       };
     }
   } catch {
+    conversationState = undefined;
+    continuationMode = "full-replay";
     checkpointInvalidationReason = "decode_failed";
   }
   return { continuationMode, checkpointInvalidationReason, conversationState, rootPromptMessagesState };
