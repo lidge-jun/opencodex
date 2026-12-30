@@ -41,7 +41,6 @@ import { clipAdvisorQuestion } from "./advisor-question";
 
 export const ADVISOR_TOOL_NAME = "advisor";
 
-/** Strip only complete system blocks registered as runtime Advisor policy; preserve caller text. */
 export function removeAdvisorWorkerSystemNotice(
   parsed: OcxParsedRequest,
   messages: readonly OcxMessage[] = parsed.context.messages,
@@ -79,7 +78,6 @@ export function withoutAdvisorChoice(choice: OcxToolChoice | undefined, tools: r
 type AdvisorCallDisposition = "synthetic" | "stale" | "refused" | { clientWireName: string } | undefined;
 const ROOT_ADVISOR_ALIASES = toolChoiceAliases({ namespace: "functions", name: ADVISOR_TOOL_NAME });
 
-/** Resolve provider echoes before interpreting them as synthetic or caller-owned Advisor calls. */
 export function createAdvisorCallResolver(
   parsed: OcxParsedRequest,
   synthetic: boolean | "cooldown",
@@ -153,7 +151,6 @@ const MAX_LEG_THINKING_CHARS = 16 * 1_024;
 /** Outcome of one consultation, as the plan reports it to the guard. */
 export interface AdvisorConsultOutcome {
   ok: boolean;
-  /** Formatted, wrapper-marked advice text ready to hand to the worker. */
   content: string;
   isError: boolean;
   /** The consultation was cancelled by the caller (client abort) — not a provider failure. */
@@ -169,12 +166,7 @@ export interface AdvisorConsultOutcome {
 export interface AdvisorPlan {
   /** Live retry-window or task-budget state, including an allowance spent by a successful call. */
   coolingDown?(parsed: OcxParsedRequest): boolean;
-  /** Synchronous admission: invalid question-only calls do not reserve a consultation. */
   shouldCountManualConsultation?(question: string | undefined): boolean;
-  /**
-   * Run one consultation for the current conversation state. Implementations own dedup,
-   * logging, and usage accounting; the guard only consumes the outcome.
-   */
   consult(
     parsed: OcxParsedRequest,
     reason: "manual",
@@ -395,16 +387,11 @@ export interface AdvisorGuardOptions {
   translatorBudget?: TranslatorBudget;
   /** Override heartbeat cadence (ms) for slow-consult tests. */
   heartbeatIntervalMs?: number;
-  /** One bounded worker continuation re-dispatch (same machinery as the terminal guard). */
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
   /** Physical sends made by this request's continuations so far; see `GuardedEventStreamOptions`. */
   continuationSends?: () => number;
 }
 
-/**
- * Wrap a worker event stream with advisor interception. Registered on the parsed request as
- * `_advisorGuard` by the sidecar planner; adapter delivery applies it when present.
- */
 export function createAdvisorStreamGuard(options: AdvisorGuardOptions): AsyncGenerator<AdapterEvent> {
   const guard = createAdvisorGuard(options.plan, options.heartbeatIntervalMs);
   return guard(options);
@@ -595,7 +582,6 @@ export function createAdvisorGuard(
       };
       if (exhausted) removeAdvisorWorkerSystemNotice(nextParsed);
       parsed = nextParsed;
-      // All replay owners were admitted while the raw leg was still live.
       held.length = legEvents.length = advisorCalls.length = 0;
       pending = null;
       terminalEvent = undefined;

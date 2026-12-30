@@ -1,8 +1,3 @@
-// 260718: Codex-facing slug codec for providers whose NATIVE model ids contain "/"
-// (zenmux `moonshotai/kimi-k3-free`, openrouter `anthropic/...`, nvidia `moonshotai/...`).
-// Codex's models-manager metadata lookup tolerates exactly one "/", so two-slash slugs
-// lost tagging; the proxy aliases inner slashes to "_" and decodes bijectively.
-// Plan: devlog/_plan/260718_slash_model_id_codec/000_plan.md.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   decodeRoutedModelId,
@@ -67,18 +62,14 @@ describe("slug-codec primitives", () => {
 
   test("decode precedence: native exact > unique alias > pass-through", () => {
     const known = ["moonshotai/kimi-k3-free", "a-b", "a/b"];
-    // Native exact (raw selector back-compat) — wins even over the alias it collides with.
     expect(decodeRoutedModelId("a-b", known)).toBe("a-b");
     expect(decodeRoutedModelId("moonshotai/kimi-k3-free", known)).toBe("moonshotai/kimi-k3-free");
-    // Unique alias match decodes.
     expect(decodeRoutedModelId("moonshotai-kimi-k3-free", known)).toBe("moonshotai/kimi-k3-free");
-    // Unknown ids pass through unchanged (honest upstream error, never a blind decode).
     expect(decodeRoutedModelId("unknown/model-x", known)).toBe("unknown/model-x");
     expect(decodeRoutedModelId("moonshotai/kimi-k4", known)).toBe("moonshotai/kimi-k4");
   });
 
   test("ambiguous alias (no native plain form) refuses to guess", () => {
-    // Both `x/y/z` and `x/y-z` encode to `x-y-z`; no native `x-y-z` exists.
     const known = ["x/y/z", "x/y-z"];
     expect(decodeRoutedModelId("x-y-z", known)).toBe("x-y-z");
   });
@@ -186,14 +177,10 @@ describe("routeModel decode (proxy layer)", () => {
     };
     const route = routeModel(config, "nvidia/moonshotai-kimi-k2.6");
     expect(route.modelId).toBe("moonshotai/kimi-k2.6");
-    // And the raw form still routes to the same native id.
     expect(routeModel(config, "nvidia/moonshotai/kimi-k2.6").modelId).toBe("moonshotai/kimi-k2.6");
   });
 
   test("every classified direct registry map independently seeds selector decoding", () => {
-    // All fifteen, not only the ones the old hand-written list omitted. The eight it did carry
-    // are now reached through the same classification as the rest, so they belong in the public
-    // route-level table too rather than resting on helper-level parity alone.
     const cases = [
       ["modelWireDefaults", "openai-chat"],
       ["modelResponsesUpstreamStreaming", false],
@@ -455,11 +442,6 @@ describe("routeModel decode (proxy layer)", () => {
   });
 
   test("commandcode API-key preset decodes its native slash ids from the registry effort table", () => {
-    // Regression: the `commandcode` (API-key) registry entry must share the official
-    // reasoning-facts table with the OAuth `command-code` entry. Without it the router's
-    // known-ids source misses `deepseek/deepseek-v4-flash` / `zai-org/GLM-5.3`, so the
-    // Codex-facing slugs (`commandcode/deepseek-deepseek-v4-flash`) pass through unchanged
-    // and upstream rejects them with `unsupported_model`.
     const prov = {
       adapter: "openai-chat",
       baseUrl: "https://api.commandcode.ai/provider/v1",
@@ -519,7 +501,6 @@ describe("catalog emission (Codex-facing)", () => {
       const slugs = first.map(e => e.slug);
       expect(slugs).toEqual(["p/a-b"]);
       expect(warning).toHaveBeenCalledTimes(1);
-      // Second build: dedupe holds and the warning does not re-fire.
       const second = buildCatalogEntries(nativeTemplate(), [], models);
       expect(second.map(e => e.slug)).toEqual(["p/a-b"]);
       expect(warning).toHaveBeenCalledTimes(1);
@@ -560,7 +541,6 @@ describe("#2491 one selection resolver reports what it actually matched", () => 
     const viaDash = resolveSlugSelection("p", "a-b", both);
     expect(viaDash.ambiguous).toBe(true);
     expect(viaDash.matched.sort()).toEqual(["a-b", "a/b"]);
-    // The caller can still prefer the row the operator literally typed.
     expect(viaDash.exact).toBe("a-b");
 
     const viaSlash = resolveSlugSelection("p", "a/b", both);
@@ -575,7 +555,6 @@ describe("#2491 one selection resolver reports what it actually matched", () => 
   });
 
   test("an id absent from an incomplete roster still reports no match rather than guessing", () => {
-    // Live discovery can omit a published id; the resolver must not invent one.
     const match = resolveSlugSelection("p", "missing", ["a-b"]);
     expect(match.matched).toEqual([]);
     expect(match.exact).toBeUndefined();
@@ -585,7 +564,6 @@ describe("#2491 one selection resolver reports what it actually matched", () => 
   test("a nested-slash id resolves through its fully encoded form", () => {
     const match = resolveSlugSelection("p", "x-y-z", ["x/y/z"]);
     expect(match.matched).toEqual(["x/y/z"]);
-    // Encoded-only: the operator did not type the native spelling.
     expect(match.exact).toBeUndefined();
   });
 

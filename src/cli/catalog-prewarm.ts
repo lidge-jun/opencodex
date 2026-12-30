@@ -2,7 +2,7 @@ import type { OcxConfig } from "../types";
 
 type GatherRoutedModels = (config: OcxConfig) => Promise<unknown>;
 
-export type CatalogPrewarmDeps = {
+type CatalogPrewarmDeps = {
   loadConfig?: () => OcxConfig;
   importCatalog?: () => Promise<{ gatherRoutedModels: GatherRoutedModels }>;
 };

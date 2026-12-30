@@ -4,7 +4,7 @@ import type { Database } from "bun:sqlite";
 /** Distinct conversation ids grow with the ledger; the write cache stays bounded. */
 const MAX_CACHED_NAMES = 200_000;
 
-export type HistoryNameWriter = ((value: unknown) => number | null) & { finalize(): void };
+type HistoryNameWriter = ((value: unknown) => number | null) & { finalize(): void };
 
 /** Returns the id of a name, adding it when new. Call inside the transaction that writes the row. */
 export function historyNameWriter(handle: Database): HistoryNameWriter {

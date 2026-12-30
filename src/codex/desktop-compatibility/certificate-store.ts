@@ -185,7 +185,6 @@ async function publishAuthority(options: DesktopAuthorityStoreOptions, expectedF
         if (readFileSync(path, "utf8") !== original) throw new DesktopAuthorityError("fingerprint_changed");
       } else if (pathPresent(path)) throw new DesktopAuthorityError("unsafe_path");
       renameSync(temporary, path); created = false;
-      // Read back the actual persisted pair before reporting a successful setup.
       const persisted = await readAuthority(path, protection, now);
       return { ...persisted, reused: false };
     } finally { if (created) unlinkSync(temporary); }

@@ -60,7 +60,6 @@ export class FakeKernel {
 
   constructor(readonly path: string, readonly python: () => Python, readonly started: (code: string) => void) {}
 
-  // --- What a test does to it --------------------------------------------------------------------
 
   /** A cell can clear its own history without restarting the process. */
   resetHistory(): void {
@@ -87,7 +86,6 @@ export class FakeKernel {
     if (!silent) this.#send("status", { execution_state: "restarting" });
   }
 
-  // --- What the server does ----------------------------------------------------------------------
 
   accept(id: string): AcceptSocket {
     return client => {

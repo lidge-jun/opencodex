@@ -1,8 +1,8 @@
 /** `/api/colab`: status from a pretend Google, client import, and what never appears in an answer. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { colabErrorFromResponse } from "../../src/colab/google-api";
+import { ColabApiError, currentColabAccount, getColabPlan } from "../../src/colab/google-api";
 import type { ColabStatus } from "../../src/colab/status";
 import { importColabClient, readColabClient } from "../../src/colab/state";
 import { saveConfig } from "../../src/config";
@@ -186,13 +186,26 @@ describe("GET /api/colab", () => {
 
 describe("Google refusals", () => {
   const info = (reason: string, metadata: Record<string, string> = {}) => ({ "@type": "type.googleapis.com/google.rpc.ErrorInfo", reason, domain: "googleapis.com", metadata });
-  const refusal = (status: number, details: unknown[], name = "PERMISSION_DENIED") => colabErrorFromResponse(status, { error: { code: status, status: name, message: MARKER, details } });
-
-  test("a disabled API comes with Google's own link to enable it", () => {
+  beforeEach(async () => {
     importColabClient(clientFile());
+    await google.signIn();
+  });
+
+  async function refusal(status: number, details?: unknown[], name = "PERMISSION_DENIED"): Promise<ColabApiError> {
+    google.api = () => details ? googleError(status, { status: name, details }) : new Response(null, { status });
+    try {
+      await getColabPlan(currentColabAccount()!);
+    } catch (error) {
+      if (error instanceof ColabApiError) return error;
+      throw error;
+    }
+    throw new Error("Expected Google to refuse the subscription request");
+  }
+
+  test("a disabled API comes with Google's own link to enable it", async () => {
     const activationUrl = "https://console.developers.google.com/apis/api/colaboratory.googleapis.com/overview?project=123456789012";
-    expect(refusal(403, [info("SERVICE_DISABLED", { activationUrl })])).toMatchObject({ code: "api_not_enabled", enableUrl: activationUrl, httpStatus: 403 });
-    expect(refusal(403, [info("API_DISABLED"), { "@type": "type.googleapis.com/google.rpc.Help", links: [{ description: "Enable", url: activationUrl }] }]))
+    expect(await refusal(403, [info("SERVICE_DISABLED", { activationUrl })])).toMatchObject({ code: "api_not_enabled", enableUrl: activationUrl, httpStatus: 403 });
+    expect(await refusal(403, [info("API_DISABLED"), { "@type": "type.googleapis.com/google.rpc.Help", links: [{ description: "Enable", url: activationUrl }] }]))
       .toMatchObject({ code: "api_not_enabled", enableUrl: activationUrl });
     for (const bad of [
       "https://attacker.invalid/apis/api/colaboratory.googleapis.com", "http://console.cloud.google.com/apis/api/colaboratory.googleapis.com",
@@ -200,21 +213,22 @@ describe("Google refusals", () => {
       ["https://console.cloud.google.com", "attacker.invalid/colaboratory.googleapis.com"].join("@"), "https://console.cloud.google.com/apis/api/other.googleapis.com",
       "javascript:alert(1)", undefined,
     ]) {
-      expect(refusal(403, [info("SERVICE_DISABLED", bad ? { activationUrl: bad } : {})]).enableUrl).toBe(FALLBACK_URL);
+      expect((await refusal(403, [info("SERVICE_DISABLED", bad ? { activationUrl: bad } : {})])).enableUrl).toBe(FALLBACK_URL);
     }
   });
 
-  test("every other refusal has one clear code and none of Google's text", () => {
-    const cases: [ReturnType<typeof refusal>, string][] = [
-      [refusal(403, [info("ACCESS_TOKEN_SCOPE_INSUFFICIENT")]), "sign_in_again"],
-      [refusal(401, []), "sign_in_again"],
-      [refusal(429, [info("RATE_LIMIT_EXCEEDED")], "RESOURCE_EXHAUSTED"), "quota"],
-      [refusal(403, [info(`lower ${MARKER}`)]), "permission_denied"],
-      [refusal(503, [], "UNAVAILABLE"), "unavailable"],
-      [refusal(400, [], "INVALID_ARGUMENT"), "unexpected_response"],
-      [colabErrorFromResponse(500, undefined), "unavailable"],
+  test("every other refusal has one clear code and none of Google's text", async () => {
+    const cases: [Parameters<typeof refusal>, string][] = [
+      [[403, [info("ACCESS_TOKEN_SCOPE_INSUFFICIENT")]], "sign_in_again"],
+      [[401, []], "sign_in_again"],
+      [[429, [info("RATE_LIMIT_EXCEEDED")], "RESOURCE_EXHAUSTED"], "quota"],
+      [[403, [info(`lower ${MARKER}`)]], "permission_denied"],
+      [[503, [], "UNAVAILABLE"], "unavailable"],
+      [[400, [], "INVALID_ARGUMENT"], "unexpected_response"],
+      [[500], "unavailable"],
     ];
-    for (const [error, code] of cases) {
+    for (const [args, code] of cases) {
+      const error = await refusal(...args);
       expect(error.code as string).toBe(code);
       expect(error.message + JSON.stringify(error)).not.toContain(MARKER);
     }
@@ -309,4 +323,67 @@ describe("shared sign-in routes", () => {
   test("the name cannot be taken by a provider", () => {
     expect(providerManagementConfigError(ID, { adapter: "openai-chat", baseUrl: "https://attacker.invalid/v1" })).toContain("reserved");
   });
+});
+
+const clientConfig: OcxConfig = { port: 10100, defaultProvider: "none", providers: {} };
+
+async function callClient(method: string, path: string, body?: unknown, caller: "gui-session" | "admin-token" | "remembered-admin" | "absent" = "gui-session"): Promise<{ status: number; body: Record<string, any> }> {
+  const request = new Request(`http://localhost${path}`, {
+    method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) }),
+  });
+  const principal = caller === "absent" ? undefined : caller === "remembered-admin" ? "gui-session" : caller;
+  const response = await handleManagementAPI(request, new URL(request.url), clientConfig, {
+    colabClientOptions: { homeDir: google.home, configDir: join(google.home, ".opencodex") },
+  }, principal, undefined, {
+    trustedLoopback: false, ...(caller === "remembered-admin" ? { guiSessionIssuance: "remembered-admin" as const } : {}),
+  });
+  return { status: response!.status, body: await response!.json() as Record<string, any> };
+}
+
+test("lists, connects and disconnects a client", async () => {
+  const listed = await callClient("GET", "/api/colab/clients");
+  expect(listed.status).toBe(200);
+  expect(listed.body.clients).toHaveLength(9);
+  expect(listed.body.clients[0]).toEqual({
+    id: "codex", label: "Codex", detected: false, state: "not_connected", recorded: false, configPath: join(google.home, ".codex", "config.toml"), roots: [], note: expect.any(String),
+  });
+  expect(await callClient("PUT", "/api/colab/clients/claude")).toMatchObject({ status: 404, body: { code: "client_not_found" } });
+
+  const path = join(google.home, ".claude.json");
+  writeFileSync(path, "{}\n");
+  expect(await callClient("PUT", "/api/colab/clients/claude", { roots: [google.home] })).toMatchObject({ status: 200, body: { ok: true, changed: true, client: { state: "connected", roots: [google.home] } } });
+  // Without a body the named folders stay.
+  expect(await callClient("PUT", "/api/colab/clients/claude")).toMatchObject({ status: 200, body: { changed: false, client: { roots: [google.home] } } });
+  expect(await callClient("DELETE", "/api/colab/clients/claude")).toMatchObject({ status: 200, body: { ok: true, changed: true, client: { state: "not_connected" } } });
+  expect(readFileSync(path, "utf8")).toBe("{}\n");
+});
+
+test("only a dashboard session can change client connections and roots over HTTP", async () => {
+  const path = join(google.home, ".claude.json");
+  const route = "/api/colab/clients/claude";
+  writeFileSync(path, "{}\n");
+  expect((await callClient("PUT", route)).status).toBe(200);
+  const initial = readFileSync(path, "utf8");
+  for (const caller of ["admin-token", "remembered-admin", "absent"] as const) {
+    for (const method of ["PUT", "DELETE"]) {
+      expect(await callClient(method, route, method === "PUT" ? { roots: [google.home] } : undefined, caller))
+        .toMatchObject({ status: 403, body: { code: "operator_required" } });
+      expect(readFileSync(path, "utf8")).toBe(initial);
+    }
+  }
+  const list = await callClient("GET", "/api/colab/clients", undefined, "admin-token");
+  expect(list.status).toBe(200);
+  expect(list.body.clients.find((row: { id: string }) => row.id === "claude")).toMatchObject({ state: "connected", roots: [] });
+  expect((await callClient("DELETE", route)).status).toBe(200);
+});
+
+test("refuses with a code and a fitting status", async () => {
+  mkdirSync(join(google.home, ".codex"));
+  writeFileSync(join(google.home, ".codex", "config.toml"), '[mcp_servers.opencodex-colab]\ncommand = "mine"\n');
+  expect(await callClient("PUT", "/api/colab/clients/codex")).toMatchObject({ status: 409, body: { code: "foreign_entry" } });
+  expect(await callClient("DELETE", "/api/colab/clients/codex")).toMatchObject({ status: 409, body: { code: "foreign_entry" } });
+  expect(await callClient("PUT", "/api/colab/clients/notepad")).toMatchObject({ status: 404, body: { code: "client_unknown" } });
+  for (const body of [{ roots: "all" }, { roots: [1] }, { roots: [" "] }, [], "{"]) {
+    expect(await callClient("PUT", "/api/colab/clients/codex", body)).toMatchObject({ status: 400, body: { code: "invalid_body" } });
+  }
 });

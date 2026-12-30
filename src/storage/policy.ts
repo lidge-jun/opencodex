@@ -12,19 +12,17 @@ import { loadConfig, mutatePersistedConfig, saveConfigPreservingClaudeCode } fro
 import type { StorageCleanupPolicy } from "../types";
 import {
   computePreviewDigest,
-  executeArchivedCleanup,
   filterCandidatesExcludingPinned,
   listArchivedCandidates,
   previewExactArchivedCleanup,
   selectOldestPercentSkippingPendingRestore,
   selectReduceToBytesSkippingPendingRestore,
-  type CleanupMode,
-  type CleanupResult,
-  type ExecuteCleanupOptions,
-} from "./cleanup";
+} from "./cleanup/preview";
+import { executeArchivedCleanup, type ExecuteCleanupOptions } from "./cleanup/execute";
+import type { CleanupMode, CleanupResult } from "./cleanup/types";
 
-export const DEFAULT_ARCHIVED_BYTES_OVER = 5 * 1024 ** 3; // 5 GiB
-export const DEFAULT_REMOVE_OLDEST_PERCENT = 25;
+const DEFAULT_ARCHIVED_BYTES_OVER = 5 * 1024 ** 3; // 5 GiB
+const DEFAULT_REMOVE_OLDEST_PERCENT = 25;
 export const BUSY_DEFER_MS = 15 * 60 * 1000;
 
 /** Optional sink so background policy writes stay synced with the live server config. */
@@ -36,9 +34,9 @@ export function setStorageCleanupPolicyLiveSink(
   livePolicySink = sink ?? undefined;
 }
 
-export type PolicySchedule = StorageCleanupPolicy["schedule"];
+type PolicySchedule = StorageCleanupPolicy["schedule"];
 export type PolicyRunReason = "startup" | "schedule" | "manual";
-export type PolicyMetadataPersistenceError = "missing" | "invalid" | "conflict" | "write_failed";
+type PolicyMetadataPersistenceError = "missing" | "invalid" | "conflict" | "write_failed";
 
 export type PolicySkipReason =
   | "disabled"
@@ -59,7 +57,7 @@ export interface PolicyRunResult {
   policy: StorageCleanupPolicy;
 }
 
-export interface PolicyRunDeps {
+interface PolicyRunDeps {
   now?: number;
   reason: PolicyRunReason;
   codexHome?: string;
@@ -98,7 +96,7 @@ function isFinitePositiveInt(n: unknown): n is number {
 }
 
 /** True when target has exactly one of reduceToBytes / removeOldestPercent. */
-export function isValidPolicyTarget(target: StorageCleanupPolicy["target"]): boolean {
+function isValidPolicyTarget(target: StorageCleanupPolicy["target"]): boolean {
   if (!target || typeof target !== "object") return false;
   const reduce = (target as { reduceToBytes?: unknown }).reduceToBytes;
   const percent = (target as { removeOldestPercent?: unknown }).removeOldestPercent;
@@ -183,10 +181,6 @@ export function normalizeStorageCleanupPolicy(raw: unknown): StorageCleanupPolic
   };
 }
 
-/**
- * Validate a PUT body. Returns a normalized policy or an error string.
- * Does not invent enabled=true.
- */
 export function parseStorageCleanupPolicyInput(
   raw: unknown,
   previous?: StorageCleanupPolicy,
@@ -319,10 +313,6 @@ export function selectReduceToBytes(
   return out;
 }
 
-/**
- * Minimal percent in 1..100 such that `selectOldestPercent` returns at least `n` of `m`.
- * Returns 0 when n<=0, 100 when n>=m.
- */
 export function percentForAtLeastCount(totalCount: number, selectedCount: number): number {
   if (selectedCount <= 0 || totalCount <= 0) return 0;
   if (selectedCount >= totalCount) return 100;
@@ -333,7 +323,7 @@ export function percentForAtLeastCount(totalCount: number, selectedCount: number
   return 100;
 }
 
-export interface PolicySelection {
+interface PolicySelection {
   archivedBytes: number;
   percent: number;
   count: number;
@@ -343,7 +333,6 @@ export interface PolicySelection {
   candidateRelPaths?: string[];
 }
 
-/** Build a Phase-2-compatible preview for the active policy target. */
 export function selectPolicyPreview(
   policy: StorageCleanupPolicy,
   codexHome: string = resolveCodexHomeDir(),
@@ -396,7 +385,7 @@ function deferBusy(policy: StorageCleanupPolicy, now: number): StorageCleanupPol
   return { ...policy, nextRun: now + BUSY_DEFER_MS };
 }
 
-export type PolicyRunMetadataPatch = {
+type PolicyRunMetadataPatch = {
   now: number;
   /** Advance nextRun from the *latest* schedule, or defer on codex_busy. */
   nextRun: "advance" | "defer_busy";
@@ -423,7 +412,7 @@ function applyPolicyRunMetadata(
  * (`lastRun` / `nextRun`). Preserves concurrent edits to enabled, trigger,
  * target, schedule, and mode that landed while a long run was in flight.
  */
-export function commitPolicyRunMetadata(
+function commitPolicyRunMetadata(
   load: () => StorageCleanupPolicy,
   save: (policy: StorageCleanupPolicy) => void,
   patch: PolicyRunMetadataPatch,
@@ -494,8 +483,6 @@ export function runStorageCleanupPolicy(deps: PolicyRunDeps): PolicyRunResult {
   const save = deps.savePolicy ?? writeStorageCleanupPolicyToConfig;
   const execute = deps.execute ?? executeArchivedCleanup;
   const policy = normalizeStorageCleanupPolicy(load());
-  // Injected stores retain the existing load/save contract. The production path
-  // recomputes metadata from the latest persisted policy inside the config lock.
   const commitMetadata = deps.loadPolicy !== undefined || deps.savePolicy !== undefined
     ? (patch: PolicyRunMetadataPatch): PolicyRunMetadataCommit => ({
         policy: commitPolicyRunMetadata(load, save, patch),
@@ -585,17 +572,4 @@ export function runStorageCleanupPolicy(deps: PolicyRunDeps): PolicyRunResult {
     removed: result.count,
     ...(result.trashDir ? { trashDir: result.trashDir } : {}),
   }, committed);
-}
-
-/** Startup / schedule tick entry — swallows unexpected errors. */
-export function maybeRunDueStorageCleanupPolicy(
-  reason: PolicyRunReason,
-  deps?: Omit<PolicyRunDeps, "reason">,
-): PolicyRunResult | null {
-  try {
-    return runStorageCleanupPolicy({ ...deps, reason });
-  } catch {
-    logPolicyEvent("error evaluation_failed");
-    return null;
-  }
 }

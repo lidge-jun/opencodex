@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import AccountPoolBar from "../src/components/pool/AccountPoolBar";
@@ -13,8 +14,7 @@ import { LOCALES } from "../src/i18n/shared";
 import { UNIFIED_POOL_COPY_KEYS, unifiedPoolCopy } from "../src/i18n/unified-pool-copy";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
-const DOM_GLOBALS = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let prevGlobals: Record<(typeof DOM_GLOBALS)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let roots: Root[] = [];
 
@@ -25,29 +25,14 @@ async function flush(): Promise<void> {
 }
 
 beforeEach(() => {
-  prevGlobals = Object.fromEntries(DOM_GLOBALS.map(k => [k, Object.getOwnPropertyDescriptor(globalThis, k)])) as typeof prevGlobals;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"] });
+  win = dom.window;
   roots = [];
 });
 
 afterEach(async () => {
-  for (const root of roots) await act(async () => { root.unmount(); });
+  await dom.teardown(roots);
   roots = [];
-  for (const k of DOM_GLOBALS) {
-    const desc = prevGlobals[k];
-    if (desc) Object.defineProperty(globalThis, k, desc);
-    else delete (globalThis as Record<string, unknown>)[k];
-  }
-  await win.happyDOM?.close?.();
 });
 
 async function mount(node: React.ReactNode): Promise<HTMLElement> {

@@ -91,7 +91,6 @@ test("Windows %OS% probe is a fixed literal that trusts only an already recorded
   expectCommonTrustOptions(argv, "yes", knownHostsFile);
   expect(argv).toContain("ClearAllForwardings=yes");
   expect(argv.slice(-3)).toEqual(["--", "gamma.example.test", "cmd.exe /c echo %OS%"]);
-  // Win32-OpenSSH runs `cmd.exe /c "<command>"`; a bare `cmd` there keeps the closing quote in the echo (#8972).
   expect(WINDOWS_OS_PROBE).toBe("cmd.exe /c echo %OS%");
   expect(() => buildWindowsProbeArgv({ alias: "-oProxyCommand=x", knownHostsFile })).toThrow(LinkSshArgumentError);
 });

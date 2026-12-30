@@ -223,7 +223,6 @@ describe("OpenAI provider option migration matrix", () => {
         "openai-multi": { ...forward, modelCosts: multiCosts },
       },
     }));
-    // Disjoint overlays from both legacy rows survive the merge.
     expect(result.config.providers.openai.modelCosts).toEqual({ ...multiCosts, ...costs });
   });
 

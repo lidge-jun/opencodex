@@ -13,10 +13,6 @@ import { cn } from "@/lib/utils";
 
 type Dash = ReturnType<typeof useDashboardData>;
 
-/*
- * The state strip on top of Proxy details: is the proxy up, which build, how long, how much
- * traffic, and whether it is protected at startup. Settings live in the sections below.
- */
 export function DashboardOverviewHead({
   locale,
   health,
@@ -120,10 +116,6 @@ function HeadTile({ label, children, sub, busy, title }: {
   );
 }
 
-/**
- * The subagent engine switch (v1 / base / v2) as a settings-row control. Radio semantics come
- * from the shared segmented control; a disabled fieldset holds it still while a switch is saving.
- */
 export function DashboardMultiAgentControl({ maMode, maSupportsPlaintextV2, maBusy, switchMaMode }: Pick<Dash, "maMode" | "maSupportsPlaintextV2" | "maBusy" | "switchMaMode">) {
   const t = useT();
   return (

@@ -1,9 +1,3 @@
-/**
- * What each login provider allows after an exchange whose outcome is not known (OCP1, 5.6).
- *
- * A provider that is missing here is never replayed. An entry may be relaxed only with evidence that
- * the provider accepts the same refresh token twice.
- */
 export interface CredentialProviderPolicy {
   /** durable: a long-lived key without an exchange, so no lease and no record. */
   class: "never-replay" | "durable";
@@ -37,8 +31,6 @@ export const CREDENTIAL_PROVIDER_POLICIES: Readonly<Record<string, CredentialPro
   nous: rotating("https://portal.nousresearch.com", { omittedRefresh: "rejected", rateLimited: "uncertain" }),
   xai: rotating(XAI),
   "grok-legacy-oauth": rotating(XAI),
-  // Every 400 is a refusal: the refresh already falls back to the token of the Kiro CLI on it.
-  // bad_credentials is how the adapter names the desktop service's 401 for a dead login.
   kiro: rotating("https://auth.desktop.kiro.dev", { refusedStatuses: [400], terminalCodes: ["bad_credentials"] }),
   kimi: rotating("https://auth.kimi.com"),
   cursor: rotating("https://api2.cursor.sh"),

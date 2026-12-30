@@ -224,7 +224,6 @@ describe("log guard path identity survives OS canonicalization", () => {
     const path = join(root, "logs_2.sqlite");
     writeFileSync(path, "");
 
-    // realpathSync.native is exactly what databasePathIsSafe compares against.
     expect(sameLogGuardPathIdentity(realpathSync.native(path), path)).toBe(true);
   });
 

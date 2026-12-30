@@ -80,16 +80,7 @@ interface ConnectedServer {
   client: Client;
 }
 
-/**
- * Owns the lifecycle of MCP client connections for one Cursor stream. Lazily connects to the
- * configured servers, discovers their tools/resources, and executes tool/resource calls.
- *
- * Connection failures are isolated per-server: one unreachable server never blocks the others
- * and never throws out of `ensureConnected`. Tool-level errors from a server resolve as
- * `{ isError: true }` (they do not throw); only protocol/transport failures throw from
- * `callTool`/`listResources`/`readResource`, and callers are expected to map those to typed
- * protobuf error results.
- */
+/** Owns the lifecycle of MCP client connections for one Cursor stream. */
 export class CursorMcpManager {
   private readonly connectTimeoutMs: number;
   private readonly callTimeoutMs: number;

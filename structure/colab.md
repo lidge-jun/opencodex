@@ -185,5 +185,6 @@ A completed download sends MCP an opaque `x-ocx-colab-publish` receipt. For a de
 - `tests/server/colab-accounts.test.ts` and `tests/cli/cli-colab-accounts.test.ts` save two accounts. The pretend Colab hides a runtime from every account but the one that made it.
 - `tests/cli/cli-colab-mcp.test.ts` starts the real `ocx colab mcp` and talks to it over stdio, with a stand-in for the proxy's routes (`tests/helpers/colab-route-stand-in.ts`). `tests/lib/colab-local-files.test.ts` covers folders, links and broken transfers.
 - `tests/e2e-style/colab-end-to-end.test.ts` runs a real proxy, two real `ocx colab mcp` processes and the real commands in one temporary home, in about 80 seconds. `tests/helpers/colab-world.ts` serves the pretend Colab to them, and `tests/helpers/google-redirect-preload.ts` sends their requests and WebSockets for Google there and refuses every other address, so product code needs no way to change Google's address.
-- `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-client-routes.test.ts` connect clients in temporary homes only.
+- `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-routes.test.ts` connect clients in temporary homes only.
+- `tests/server/colab-ownership.test.ts` checks account changes and sign-out with live work. `tests/server/colab-recovery.test.ts` covers lost connections, uncertain submissions and cleanup after a crash.
 - `gui/tests/google-colab-card.test.tsx` uses the card on the real Providers page with a stand-in for the routes.

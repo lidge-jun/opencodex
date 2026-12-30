@@ -208,16 +208,12 @@ describe("the 26.924 placeholder is not an external gateway", () => {
       if (r.status !== 0) throw new Error(r.stderr || r.stdout);
 
       const out = JSON.parse(r.stdout) as { success: boolean; configApplied?: false; injected: string | null; journaled: boolean };
-      // The old guard refused here and deleted the journal, so an app update removed
-      // proxy routing and the model list with no recovery path.
       expect(out.success).toBe(true);
       expect(out.configApplied).not.toBe(false);
       expect(out.journaled).toBe(true);
       expect(out.injected).toContain("openai_base_url");
       expect(out.injected).toContain("http://127.0.0.1:10100");
       expect(out.injected).not.toContain('model_provider = "custom"');
-      // The user's own context experiment survives injection (its activation switches the
-      // written form from /v1 to the /backend-api/codex prefix).
       expect(out.injected).toContain("context_management = true");
       expect(out.injected).toContain("backend-api/codex");
     } finally {

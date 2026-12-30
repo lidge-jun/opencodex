@@ -1,11 +1,4 @@
-/**
- * Where the coding clients keep their MCP servers and what an entry looks like in each of them.
- *
- * Shared by everything that registers an OpenCodex MCP server with a client: the Advisor
- * (`src/advisor/client-mcp.ts`) and Google Colab (`src/colab/client-connect.ts`). Each of them keeps
- * its own ownership records; this module holds the facts about the clients and writes nothing but
- * the routing fingerprint that follows such a write.
- */
+// Colab and Advisor share the client formats and fingerprints but own their registrations separately.
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";

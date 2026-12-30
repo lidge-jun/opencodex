@@ -80,9 +80,6 @@ function expectFailure(wire: string, code: string) {
   expect(wire).not.toContain("data: [DONE]");
 }
 
-// Independent oracle: OpenAI SDK ChatCompletionMessage.refusal: string | null,
-// Choice.Delta.refusal?: string | null; Responses refusal.delta.delta and
-// refusal.done.refusal, keyed by raw output_index/content_index. All text is inert.
 describe("Chat refusal projection", () => {
   test("JSON keeps ordered refusal separate from answer, reasoning and tools", () => {
     const completion = responsesJsonToChatCompletion({ output: [
@@ -395,8 +392,6 @@ describe("Chat refusal collection and native serialization", () => {
   });
 });
 
-// Handler coverage uses only an external fetch stub, never a mocked converter/handler.
-// It also exercises #3770's shared JSON fallback after the parent commit is applied.
 describe("refusal handler delivery matrix", () => {
   const originalFetch = globalThis.fetch;
   let isolatedHome: IsolatedCodexHome | undefined;

@@ -1,10 +1,3 @@
-/**
- * Management routes of the optional Google Colab feature. Signing in and out uses the shared
- * `/api/oauth/*` routes. Loaded on request only, so a user without Colab never runs `src/colab/`.
- *
- * The routes that start or use a runtime serve the agent tools of `ocx colab mcp`. That process
- * holds no Google credential. Every error here carries fixed text and a code.
- */
 import { assertAgentAccess, ColabRequestError, describeColabError } from "../../colab/errors";
 import { colabPolicyRevision } from "../../colab/file-policy";
 import { FILE_PART_MAX_BYTES, remotePath } from "../../colab/files";
@@ -27,14 +20,12 @@ import { isJsonObject, readManagementJsonBodyOr } from "./body";
 import { hasColabOperator, hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
 
-/** The browser step started with the stored client, so replacing it now would waste that sign-in. */
 function signInRunningResponse(): Response | null {
   return getLoginStatus(GOOGLE_COLAB_PROVIDER_ID).status === "pending"
     ? jsonResponse({ error: "A Google Colab sign-in is running. Finish or cancel it first.", code: "sign_in_running" }, 409)
     : null;
 }
 
-/** `change` answers whether it changed anything. A refusal carries fixed text, never file content. */
 function clientChangeResponse(change: () => boolean): Response {
   try {
     const changed = change();
@@ -45,20 +36,15 @@ function clientChangeResponse(change: () => boolean): Response {
   }
 }
 
-/** Below the 255 s after which the listener closes a silent connection. */
 const LONGEST_WAIT_MS = 240_000;
 const DEFAULT_WAIT_MS = 45_000;
 const LONGEST_JOB_MINUTES = 7 * 24 * 60;
-/** A resource ID of Google: also what a session name has to look like. */
 const RESOURCE_ID = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-
-// --- Reading a request -------------------------------------------------------------------------
 
 function invalid(message: string): never {
   throw new ColabRequestError("invalid_body", message);
 }
 
-/** The fields of a JSON body. Every reader below names the field it refuses, never its value. */
 class Fields {
   constructor(readonly values: Record<string, unknown>) {}
 
@@ -81,12 +67,10 @@ class Fields {
     return Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max ? value as number : invalid(`${name} must be a whole number from ${min} to ${max}.`);
   }
 
-  /** A longer wait than possible is shortened, because the job goes on either way. */
   waitMs(): number {
     return Math.min(this.integer("waitMs", 0, Number.MAX_SAFE_INTEGER) ?? DEFAULT_WAIT_MS, LONGEST_WAIT_MS);
   }
 
-  /** The ID of the calling program. */
   client(): string | undefined {
     return this.text("client", 128);
   }
@@ -111,9 +95,6 @@ function queryInteger(url: URL, name: string, min: number, max: number): number 
   return value >= min && value <= max ? value : invalid(`${name} must be a whole number from ${min} to ${max}.`);
 }
 
-// --- Answers -----------------------------------------------------------------------------------
-
-/** A damaged settings file must neither expose output nor prevent an emergency cancellation. */
 function canReadJob(): boolean {
   try {
     return readColabState().agentAccess;
@@ -202,7 +183,6 @@ async function uploadPart(req: Request, url: URL, id: string): Promise<Response>
   return response;
 }
 
-/** A progress response contains JSON whitespace followed by one final boolean. It never carries file bytes. */
 function verificationResponse(req: Request, check: (signal: AbortSignal, progress: () => void) => Promise<void>): Response {
   const cancelled = new AbortController();
   const signal = AbortSignal.any([req.signal, cancelled.signal]);
@@ -274,7 +254,6 @@ function changeSettings(change: unknown, ctx: ManagementContext): Response {
   return jsonResponse({ ok: true, ...updateColabSettings(parsed) });
 }
 
-/** Answer a failure of the feature with its code. Anything else is a defect and goes to the common handler. */
 async function answered(work: () => Promise<Response | JobView>): Promise<Response> {
   try {
     const answer = await work();

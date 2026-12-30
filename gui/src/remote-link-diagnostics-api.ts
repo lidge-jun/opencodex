@@ -1,26 +1,21 @@
 import { requestLinkJson } from "./remote-link-api";
 
-/*
- * The dashboard's view of GET /api/link/diagnostics. The server already re-sanitizes every record
- * against the writer's allowlist; this parser checks the same closed vocabulary again and keeps only
- * the fields the table shows, so no response can put free text into the page.
- */
-export const LINK_DIAGNOSTIC_EVENTS = ["owner_lookup", "relay_retry", "relay_failure", "relay_recovered", "tunnel_transition"] as const;
-export const LINK_DIAGNOSTIC_OUTCOMES = [
+const LINK_DIAGNOSTIC_EVENTS = ["owner_lookup", "relay_retry", "relay_failure", "relay_recovered", "tunnel_transition"] as const;
+const LINK_DIAGNOSTIC_OUTCOMES = [
   "match", "mismatch", "lookup_error", "deadline", "stale", "unavailable", "identity_unknown",
   "identity_mismatch", "auth_timeout", "auth_failed", "transport_error", "client_abort", "header_timeout", "recovered",
   "connected", "spawned", "stopped", "auth", "hostkey", "forward", "remote_forward_conflict", "timeout", "network",
   "unknown", "spawn_failed", "listener_unavailable",
 ] as const;
-export const LINK_DIAGNOSTIC_STATES = ["idle", "connecting", "connected", "reconnecting", "failed"] as const;
+const LINK_DIAGNOSTIC_STATES = ["idle", "connecting", "connected", "reconnecting", "failed"] as const;
 /** Rows the dashboard asks for; the server caps any limit at 1000. */
-export const LINK_DIAGNOSTICS_PAGE_LIMIT = 100;
+const LINK_DIAGNOSTICS_PAGE_LIMIT = 100;
 /** The latest time a JavaScript Date can hold; a larger timestamp would throw when formatted. */
 const MAX_DATE_MS = 8_640_000_000_000_000;
 
-export type LinkDiagnosticEvent = typeof LINK_DIAGNOSTIC_EVENTS[number];
-export type LinkDiagnosticOutcome = typeof LINK_DIAGNOSTIC_OUTCOMES[number];
-export type LinkDiagnosticState = typeof LINK_DIAGNOSTIC_STATES[number];
+type LinkDiagnosticEvent = typeof LINK_DIAGNOSTIC_EVENTS[number];
+type LinkDiagnosticOutcome = typeof LINK_DIAGNOSTIC_OUTCOMES[number];
+type LinkDiagnosticState = typeof LINK_DIAGNOSTIC_STATES[number];
 
 export interface LinkDiagnosticView {
   /** A row key for this response; records have no identity of their own. */

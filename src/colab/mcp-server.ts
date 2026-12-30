@@ -1,35 +1,17 @@
-/**
- * `ocx colab mcp`: Google Colab as tools for a coding agent, over stdio.
- *
- * The process holds no Google credential. It passes requests to the running proxy, which owns the
- * sign-in, the runtimes and the jobs, and it reads and writes the user's local files itself. The
- * agent decides about hardware, sessions, lifetime and files; the descriptions below tell it what it
- * needs for that. Importing this module starts nothing.
- */
 import { randomUUID } from "node:crypto";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { LocalFileError, MAX_CODE_CHARS, readCodeFile, resolveAllowedFolders, type AllowedFolders } from "./local-files";
-import { checkFileAccess, ColabToolError, MAY_RUN, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
+import { checkFileAccess, colabMcpWaitMs, ColabToolError, MAY_RUN, openColabProxy, SHORT_REQUEST_MS, type ColabProxyDeps, type SendToColab } from "./mcp-proxy";
 import { failureFields, jobFields, statusFields, type SentJob, type ToolFields } from "./mcp-results";
 import { startDownload, startUpload, Transfers } from "./mcp-transfers";
 import type { ColabStatus } from "./status";
 
-export const COLAB_MCP_WAIT_MS = 45_000;
-const MIN_WAIT_MS = 5_000;
-// Below the 255 s after which the proxy's listener closes an idle connection.
-const MAX_WAIT_MS = 240_000;
-/** Many clients end a tool call after 60 s, so an answer has to arrive before that. */
 const ANSWER_MARGIN_MS = 10_000;
 const PROGRESS_INTERVAL_MS = 5_000;
 const ROOTS_TIMEOUT_MS = 5_000;
-
-export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_MCP_WAIT_MS): number {
-  const wanted = Number(raw?.trim() || Number.NaN);
-  return Number.isFinite(wanted) ? Math.min(MAX_WAIT_MS, Math.max(MIN_WAIT_MS, Math.floor(wanted))) : COLAB_MCP_WAIT_MS;
-}
 
 const INSTRUCTIONS = `Colab provides Linux machines on the user's Google Colab plan. Check colab_status. If the user has enabled agent access, you can choose Colab without asking again for authorized work that is heavy for this PC, including long tests and builds, big data, OCR, transcription and tasks that need a GPU or more memory.
 Choose hardware, runtime, session and lifetime within the user's limits. Run code with colab_run. If access is off, leave it off.
@@ -44,8 +26,7 @@ const accelerator = (fallback: string) => z.string().min(1).max(40).optional().d
 const highMemory = z.boolean().optional().describe("More memory, where colab_status lists it.");
 const idleMinutes = z.number().int().min(1).max(720).optional().describe("Stop the runtime after this many minutes without a job or file transfer; looking at colab_status does not count. Default 30.");
 
-export interface ColabMcpOptions extends ColabProxyDeps {
-  /** `--root` values: the only folders for local files when given. */
+interface ColabMcpOptions extends ColabProxyDeps {
   roots?: readonly string[];
   waitMs?: number;
   progressIntervalMs?: number;
@@ -53,7 +34,6 @@ export interface ColabMcpOptions extends ColabProxyDeps {
 
 interface ToolCall {
   signal: AbortSignal;
-  /** What is left of the time this call may take. */
   waitLeftMs: () => number;
 }
 
@@ -66,22 +46,34 @@ function errorFields(error: unknown): ToolFields {
     return { status: "error", ...failureFields(error) };
   }
   if (error instanceof LocalFileError) return { status: "error", code: error.code, message: error.message };
-  // An unforeseen text can hold a path or an address, so only the log of this process gets it.
   console.error(error);
   return { status: "error", code: "unexpected", message: "The OpenCodex Colab server failed. Try again, and tell the user if it stays." };
 }
 
-/** Explicit stdio host only: importing this module starts no proxy, timer or listener. */
+async function clientRoots(server: McpServer, signal: AbortSignal): Promise<string[]> {
+  if (!server.server.getClientCapabilities()?.roots) return [];
+  const answer = await server.server.listRoots(undefined, { signal, timeout: ROOTS_TIMEOUT_MS }).catch(() => null);
+  return answer?.roots.map(root => root.uri) ?? [];
+}
+
+async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<{ job: SentJob; fields: ToolFields }> {
+  const wait = call.waitLeftMs();
+  const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
+  try {
+    const job = await response.json() as SentJob;
+    if (!job?.jobId || !["in_progress", "done", "failed", "cancelled"].includes(job.status)) throw new Error();
+    return { job, fields: jobFields(job) };
+  } catch {
+    throw new ColabToolError("no_answer", `OpenCodex did not return a complete job result. ${MAY_RUN}`);
+  }
+}
+
 export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void> {
   const waitMs = options.waitMs ?? colabMcpWaitMs();
-  /** Gives this agent sessions of its own on a runtime that another agent uses too. */
   const client = randomUUID();
-  /** The runtime this agent ran code on, started or uploaded to last. */
   let lastRuntime: string | undefined;
-  /** When that run, start or upload began, by the clock of this computer, which the proxy shares. */
   let lastBegan = 0;
   let lastOrder: number | undefined;
-  // Older proxies have no startOrder. Only a later direct call can break an unranked tie.
   let issued = 0;
   let lastIssued = 0;
   const transfers = new Transfers();
@@ -94,40 +86,14 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
   };
   const server = new McpServer({ name: "opencodex-colab", version: "1.0.0" }, { instructions: INSTRUCTIONS });
 
-  async function clientRoots(signal: AbortSignal): Promise<string[]> {
-    if (!server.server.getClientCapabilities()?.roots) return [];
-    // A client that does not answer offers none; the working directory is checked instead.
-    const answer = await server.server.listRoots(undefined, { signal, timeout: ROOTS_TIMEOUT_MS }).catch(() => null);
-    return answer?.roots.map(root => root.uri) ?? [];
-  }
-
-  /** Resolve projects afresh on every call. Asking the client for roots can take time,
-   * so check access afterwards, before touching any project file or directory. */
   async function allowedFolders(send: SendToColab, signal: AbortSignal, download = false): Promise<AllowedFolders> {
     const { getConfigDir } = await import("../config/config-dir");
     const roots = options.roots ?? [];
-    const offered = roots.length > 0 ? [] : await clientRoots(signal);
+    const offered = roots.length > 0 ? [] : await clientRoots(server, signal);
     await checkFileAccess(send, signal, download);
     return resolveAllowedFolders({ roots, clientRoots: offered, cwd: process.cwd(), openCodexHome: getConfigDir() });
   }
 
-  async function runJob(send: SendToColab, path: string, body: ToolFields, call: ToolCall): Promise<{ job: SentJob; fields: ToolFields }> {
-    const wait = call.waitLeftMs();
-    const response = await send(path, { method: "POST", json: { ...body, waitMs: wait }, signal: call.signal, timeoutMs: wait + ANSWER_MARGIN_MS });
-    try {
-      const job = await response.json() as SentJob;
-      if (!job?.jobId || !["in_progress", "done", "failed", "cancelled"].includes(job.status)) throw new Error();
-      return { job, fields: jobFields(job) };
-    } catch {
-      // A successful header is no receipt: the stream, timeout or JSON parser can fail after submission.
-      throw new ColabToolError("no_answer", `OpenCodex did not return a complete job result. ${MAY_RUN}`);
-    }
-  }
-
-  /**
-   * Answers can get lost or arrive in another order, and `colab_job` can show any job. So the job of
-   * this agent that began last counts, whichever answer names it. One whose runtime is gone names none.
-   */
   function remember(job: SentJob, request?: number): string | undefined {
     const used = job.runtime?.id;
     const { startedAt, startOrder } = job;
@@ -137,7 +103,6 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
     if (used !== undefined && job.client === client && startedAt !== undefined
         && (lastRuntime === undefined || startedAt > lastBegan || laterInTick)) {
       [lastRuntime, lastBegan, lastOrder] = [used, startedAt, startOrder];
-      // A recovered job has no local call number and cannot claim an in-flight upload's turn.
       if (request !== undefined) lastIssued = Math.max(lastIssued, request);
     }
     return used;
@@ -170,7 +135,6 @@ export async function serveColabMcp(options: ColabMcpOptions = {}): Promise<void
       let progress = 0;
       const timer = setInterval(() => {
         progress += 1;
-        // A client that went away needs no progress.
         extra.sendNotification({ method: "notifications/progress", params: { progressToken, progress, message: "Google Colab is working..." } }).catch(() => undefined);
       }, options.progressIntervalMs ?? PROGRESS_INTERVAL_MS);
       try {

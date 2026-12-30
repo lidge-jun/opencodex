@@ -1,7 +1,3 @@
-/**
- * The runtimes, jobs and file transfers of this process, and when they start and end with it.
- * Loaded by the Colab routes, a sign-out, and a server start that finds a ledger.
- */
 import { registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
 import { systemClock, type ColabClock } from "./clock";
 import { ColabConnections } from "./connection";
@@ -29,26 +25,19 @@ let service: ColabService | undefined;
 export function colabService(): ColabService {
   if (!service) {
     service = createColabService({ clock: systemClock });
-    // A stopping proxy gives its runtimes back. The ledger covers what it cannot finish in time.
     registerAsyncOptionalShutdownHook("colab-runtimes", async deadlineMs => { await service?.runtimes.shutdown(deadlineMs); });
   }
   return service;
 }
 
-/** Tests bring their own clock. Undefined goes back to a fresh service. */
 export function setColabServiceForTests(replacement: ColabService | undefined): void {
   service = replacement;
 }
 
-/**
- * Delete what an earlier process or an earlier sign-in of a saved account left behind. Called after
- * a sign-in and at the start of a server whose home has a ledger.
- */
 export async function cleanUpColabRuntimes(): Promise<void> {
   await colabService().runtimes.lookAfterSignInOrStartup();
 }
 
-/** Give the runtimes of an account back while its credential still works, then run `commit`, which removes it. */
 export async function endColabSignIn<T>(account: string, commit: () => Promise<T>): Promise<{ value: T; warning?: string; cleanupIncomplete?: true }> {
   const { value, left, complete } = await colabService().runtimes.endAccount(account, commit);
   if (left.length === 0 && complete) return { value };

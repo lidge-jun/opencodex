@@ -1,9 +1,3 @@
-/**
- * The part of Google Colab that the Providers page always has: whether this proxy knows the sign-in,
- * its row in the list and in "Add provider", and the card itself, which loads when it is opened.
- *
- * Colab brings no models, so it has no provider row and `GET /api/oauth/providers` leaves it out.
- */
 import { Suspense, type ReactNode } from "react";
 import { useT } from "../../i18n/shared";
 import { retryableLazy } from "../../lib/retryable-lazy";
@@ -14,7 +8,8 @@ import { useColabSignInStatus, type ColabNotify } from "./use-colab-sign-in-stat
 
 const GoogleColabCard = retryableLazy(() => import("./GoogleColabCard"));
 
-export interface ColabEntry {
+interface ColabEntry {
+  name: string;
   /** False with a proxy from before Google Colab. */
   available: boolean;
   status?: AccountLoginStatus;
@@ -22,27 +17,30 @@ export interface ColabEntry {
   workspace?: { item: WorkspaceItem; group: string; detail: ReactNode };
 }
 
-export function useColabEntry({ apiBase, targetKey, open, onClose, notify }: {
-  apiBase: string;
-  targetKey?: string;
-  open: boolean;
-  onClose: () => void;
-  notify: ColabNotify;
-}): ColabEntry {
+export function useColabEntry(
+  apiBase: string,
+  targetKey: string | undefined,
+  selectedName: string | null,
+  select: (name: string | null) => void,
+  notify: ColabNotify,
+): ColabEntry {
+  const name = GOOGLE_COLAB_PROVIDER_ID;
+  const open = selectedName === name;
+  const onClose = () => select(null);
   const t = useT();
   const { data, unsupported, error, refreshing, refresh } = useColabSignInStatus(apiBase, targetKey);
-  if (unsupported) return { available: false };
+  if (unsupported) return { name, available: false };
   const saved = data?.loggedIn === true || (data?.accounts?.length ?? 0) > 0;
   const needsReauth = saved && !data?.loggedIn;
   return {
-    available: true,
+    name, available: true,
     status: { loggedIn: saved, ...(data?.email ? { email: data.email } : {}), ...(needsReauth ? { needsReauth } : {}),
       ...(!data && error ? { error: t("colab.loadFailed") } : {}) },
     ...(saved || open ? {
       workspace: {
         group: t("colab.group"),
         item: {
-          name: GOOGLE_COLAB_PROVIDER_ID, adapter: GOOGLE_COLAB_PROVIDER_ID, baseUrl: "",
+          name, adapter: name, baseUrl: "",
           ...(saved ? { authMode: "oauth", activeNeedsReauth: needsReauth } : {}),
         },
         detail: !data ? (

@@ -4,6 +4,7 @@ import { anthropicProviderIdentityError, cmdAnthropicAccountThreshold } from "./
 import { isReservedCodexAccountWord, reportCodexAccountTargetError, resolveCodexAccountTarget } from "./account-target";
 import { hasPassiveAccountQuota } from "../providers/quota";
 import { isWeeklyAllowancePercent } from "../providers/quota-types";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { accountUsage, reportAccountSelectorError } from "./account-usage";
 import { readSecretLine, terminalSafeText } from "./runtime-api";
 import {
@@ -35,10 +36,7 @@ import {
   type AccountDeps, type AccountStdin, type FamilyRows,
   type ProviderQuotaDto, type ProviderQuotaReportDto,
 } from "./account-api";
-import {
-  codexCatalogRefreshPending,
-  warnIfCodexCatalogRefreshPending,
-} from "./account-catalog-refresh";
+import { removeVerifiedAccount } from "./account-removal";
 import {
   ACCOUNT_IMPORT_DEADLINE_MS,
   ACCOUNT_IMPORT_FORMAT,
@@ -51,7 +49,6 @@ import {
 } from "../oauth/account-import";
 
 const MAIN_ID = "__main__";
-const AUTO_NOTE = "auto (no pin — lowest-usage account is selected per request)";
 const EXTENDED_USAGE = `Usage:
   ocx account refresh <provider> [--json]
   ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]
@@ -253,10 +250,6 @@ function familyFailure(result: FamilyRows, fallback: string): number | null {
   return null;
 }
 
-function errorText(json: Record<string, unknown> | undefined, fallback: string): string {
-  return typeof json?.error === "string" ? json.error : fallback;
-}
-
 function resetIso(value: number | undefined): string | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   const date = new Date(value < 10_000_000_000 ? value * 1000 : value);
@@ -281,12 +274,13 @@ function refreshLine(row: FamilyRows["rows"][number]): string {
 function quotaParts(quota: ProviderQuotaDto): string[] {
   const parts: string[] = [];
   const add = (label: string, percent: number | undefined, resetAt?: number, note?: string) => {
-    if (percent === undefined) return;
-    parts.push(`${label} ${percent}%${note ? ` (${note})` : ""}`);
+    const left = remainingPercentFromUsed(percent);
+    if (left === null) return;
+    parts.push(`${label} ${left}% left${note ? ` (${note})` : ""}`);
     const reset = resetIso(resetAt);
     if (reset) parts.push(`resets ${reset}`);
   };
-  add("5h", quota.fiveHourPercent, quota.fiveHourResetAt);
+  add("5h", quota.fiveHourPercent ?? quota.shortPercent, quota.fiveHourResetAt ?? quota.shortResetAt);
   add("weekly", quota.weeklyPercent, quota.weeklyResetAt);
   add("monthly", quota.monthlyPercent, quota.monthlyResetAt);
   for (const window of quota.customWindows ?? []) add(terminalSafeText(window.displayLabel ?? window.label), window.percent, window.resetAt);
@@ -382,12 +376,6 @@ export async function cmdAutoSwitch(args: string[], deps: AccountDeps): Promise<
   return cmdAnthropicAccountThreshold(args, action, wantsJson, deps, name);
 }
 
-function deletePath(type: "codex" | "oauth" | "api-key", name: string, id: string): string {
-  if (type === "codex") return `/api/codex-auth/accounts?id=${encodeURIComponent(id)}`;
-  if (type === "oauth") return `/api/oauth/accounts?provider=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
-  return `/api/providers/keys?name=${encodeURIComponent(name)}&id=${encodeURIComponent(id)}`;
-}
-
 export async function cmdRemove(args: string[], deps: AccountDeps): Promise<number> {
   const usage = accountUsage("remove", args, EXTENDED_USAGE);
   const wantsJson = flag(args, "--json");
@@ -432,62 +420,7 @@ export async function cmdRemove(args: string[], deps: AccountDeps): Promise<numb
     if ("error" in found) return reportAccountSelectorError(found.status === 404 ? "not_found" : "ambiguous", found.error, wantsJson);
     id = found.id;
   }
-  const before = await fetchRows(deps, baseUrl, name, classified.type);
-  if (before.networkDown) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
-  if (before.errorJson) return fail(errorText(before.errorJson, `failed to verify ${name} before removal`), before.status);
-  if (!before.rows.some(row => row.id === id)) return reportAccountSelectorError("not_found", `account or key "${requestedId}" was not found`, wantsJson);
-  const path = deletePath(classified.type, name, id);
-  const operator = loginOnly
-    ? await (await import("./colab-shared")).operatorRequest(deps, "DELETE", path) : undefined;
-  const colabOperator = new Headers(operator?.headers).get("x-opencodex-colab-operator") ?? undefined;
-  const response = await apiJson(deps, baseUrl, "DELETE", path, undefined, operator ? { colabOperator, redirect: "error" } : {});
-  if (response.status === 0) return fail("Proxy not reachable. Start it with 'ocx start' or 'ocx ensure'.");
-  if (response.status !== 200) {
-    const conflict = loginOnly && response.status === 409
-      ? (await import("./colab-shared")).loginConflictText(response.json) : undefined;
-    return fail(conflict ?? errorText(response.json, `failed to remove ${requestedId}`), response.status);
-  }
-  const catalogRefreshPending = classified.type === "codex"
-    && codexCatalogRefreshPending(response.json);
-  const partial = isLoginOnlyProviderId(name) && response.json.ok === true && response.json.cleanupIncomplete === true;
-  const receipt = {
-    ok: true,
-    provider: name,
-    id,
-    removedActive: before.activeId === id,
-    ...(partial ? { removed: true, cleanupIncomplete: true } : {}),
-    ...(typeof response.json.warning === "string" ? { warning: response.json.warning } : {}),
-  };
-  const after = await fetchRows(deps, baseUrl, name, classified.type);
-  if (after.networkDown || after.errorJson) {
-    // A failed read-back must not hide a committed removal or invite another DELETE.
-    if (partial) {
-      if (wantsJson) console.log(JSON.stringify({ ...receipt, verificationFailed: true }, null, 2));
-      else {
-        console.log(`${name}: account removed. Could not verify the remaining accounts.`);
-        if (receipt.warning) console.log(terminalSafeText(receipt.warning));
-      }
-      return 6;
-    }
-    const detail = after.networkDown ? "proxy not reachable" : typeof after.errorJson?.error === "string" ? after.errorJson.error : "unknown error";
-    return fail(`post-delete verification failed; delete may have succeeded: ${detail}`);
-  }
-  const result = {
-    ...receipt,
-    promotedActiveId: after.activeId,
-    ...(classified.type === "codex" ? { catalogRefreshPending } : {}),
-  };
-  if (wantsJson) console.log(JSON.stringify(result, null, 2));
-  else if (classified.type === "codex" && result.removedActive && after.activeId === null) console.log(`openai: ${AUTO_NOTE}`);
-  else if (classified.type === "oauth") {
-    const active = isLoginOnlyProviderId(name) ? terminalSafeText(after.rows.find(row => row.active)?.label ?? "") : after.activeId;
-    console.log(after.rows.length ? `${name}: active account is now ${active}` : `${name}: no accounts remaining`);
-  }
-  else if (classified.type === "api-key") console.log(after.rows.length ? `${name}: active key is now ${after.activeId}` : `${name}: no keys remaining`);
-  else console.log(`${name}: removed account ${requestedId}`);
-  if (!wantsJson && result.warning) console.log(terminalSafeText(result.warning));
-  if (!wantsJson && catalogRefreshPending) warnIfCodexCatalogRefreshPending(response.json);
-  return partial ? 6 : 0;
+  return removeVerifiedAccount({ deps, baseUrl, name, type: classified.type, requestedId, id, wantsJson, fail });
 }
 
 export async function cmdAddKey(args: string[], deps: AccountDeps): Promise<number> {

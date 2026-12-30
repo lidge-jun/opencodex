@@ -65,7 +65,6 @@ export function advisorPlanRootConfig<T extends AdvisorLinkedConfig>(config: T):
   return views.get(config) ?? config;
 }
 
-/** Create the plan from the factory registered for this config, or for the live config it was linked to. */
 export function createRegisteredAdvisorPlan(input: AdvisorPlanInput): Promise<RegisteredAdvisorPlan | null> | null {
   const live = views.get(input.config);
   return (factories.get(input.config) ?? (live && factories.get(live)))?.(input) ?? null;

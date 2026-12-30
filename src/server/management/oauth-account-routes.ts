@@ -1,3 +1,4 @@
+import { deleteOAuthAccount, logoutOAuthAccount, switchRefusal } from "./oauth-account-removal";
 import { ConfigMutationLockError } from "../../config/mutation-lock";
 import { commitPoolPatch } from "./provider-patch-transaction";
 import { genericPoolSnapshot } from "../../providers/account-pool/unified-pool-contract";
@@ -35,7 +36,6 @@ import {
   saveConfigPreservingClaudeCode,
 } from "../../config";
 import {
-  clearLoginState,
   getLoginStatus,
   isCodeLoginFlow,
   isPublicOAuthProvider,
@@ -43,10 +43,7 @@ import {
   loginFlowAccountId,
   loginOnlySignInEnded,
   OAUTH_PROVIDERS,
-  oauthAccountInUse,
   publicOAuthAuthenticationErrorMessage,
-  removeOAuthAccount,
-  signOutOfOAuthAccount,
   startLoginFlow,
   submitLoginCode,
   submitManualLoginCode,
@@ -54,7 +51,7 @@ import {
   supportsDeviceLoginMode,
   waitForLoginSettled,
 } from "../../oauth";
-import { AccountSwitchRefusedError, LoginChangedDuringRemovalError, OAuthMutationBusyError } from "../../oauth/store";
+import { OAuthMutationBusyError } from "../../oauth/store";
 import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialSlot } from "../../oauth/credential-siblings";
 import {
   ANTIGRAVITY_RISK_PROVIDER,
@@ -112,19 +109,6 @@ import { readManagementJsonBodyOr, readManagementJsonFields } from "./body";
 import { codexAccountNamespaceProviderCollisionError } from "../../codex/account-namespace-match";
 
 /**
- * Provider ids that share the Devin cloud-direct client, and therefore share its
- * process-memory caches.
- *
- * `devin-cli` is a deprecated alias for the merged `devin` provider, but a
- * config row the startup migration has not rekeyed yet can still arrive here —
- * and its logout/removal must clear the same caches, because both ids hand the
- * same api_key to the same client and one cache serves both.
- */
-function isDevinCloudDirectProvider(provider: string): boolean {
-  return provider === "devin" || provider === "devin-cli";
-}
-
-/**
  * Quota invalidation after an account mutation. A B mutation retires only B's provider-level
  * report, routing row and per-account rows; A's cache, epochs and in-flight probes survive.
  * Other providers keep the global clear; `accountRows` also drops that provider's account rows.
@@ -139,24 +123,8 @@ function clearQuotaCachesAfterAccountMutation(provider: string, accountRows: boo
   if (accountRows) clearAccountQuotaCache(provider);
 }
 
-async function clearDevinCloudDirectCaches(): Promise<void> {
-  const { clearCachedUserJwt, clearCachedCatalog } = await import("../../adapters/devin/cloud-direct");
-  clearCachedUserJwt();
-  clearCachedCatalog();
-}
 import { ACCOUNT_IMPORT_DEADLINE_MS, ACCOUNT_IMPORT_MAX_REQUEST_BYTES } from "../../oauth/account-import";
 import { readBoundedJsonRequestBody } from "../request-decompress";
-
-// ACCOUNT_IMPORT_DEADLINE_MS is the shared CLI/server import window. Individual
-// provider requests keep their own shorter timeouts; this is only the server-side
-// backstop for the admitted batch. A disconnected request aborts immediately
-// through req.signal below.
-
-/**
- * Parses a bounded JSON object body, or null. Malformed JSON is swallowed; an
- * oversized body still throws so the management dispatcher can return 413.
- * a malformed body, which used to surface as a 500 from the key routes.
- */
 
 function canStartManagementOAuth(provider: string, ctx: ManagementContext): boolean {
   return provider !== "meta-muse" || hasHumanDashboardSession(ctx);
@@ -177,8 +145,6 @@ function genericOAuthProviderConfig(provider: string, config: ManagementContext[
   const definition = OAUTH_PROVIDERS[provider];
   return definition?.resolveProviderConfig?.(config) ?? definition?.providerConfig;
 }
-
-const switchRefusal = () => jsonResponse({ error: "Changing the Google Colab account requires the user (agent_consent_required).", code: "agent_consent_required" }, 409);
 
 let accountProbeRunning = false;
 
@@ -308,18 +274,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
           reconcileLiveStateStores();
         },
       });
-      // Open the browser server-side (the proxy runs on the user's machine) — the GUI's
-      // window.open is popup-blocked because it runs after an await, not a direct click.
-      //
-      // The operator can decline, which is the only way to finish a login in a
-      // browser profile other than the OS default, or on a different machine
-      // than the proxy. Declining changes nothing else: the URL is still
-      // returned below and every login surface renders it with a copy button.
-      //
-      // The launch outcome is returned rather than discarded, the same contract the Codex
-      // account login already keeps: a login whose browser never opened otherwise reads as one
-      // that did, and the dashboard can only say so if it is told. `openUrl` answers within its
-      // short settle window and never rejects.
+      // Open the browser server-side (the proxy runs on the user's machine) — the GUI's window.open
+      // is popup-blocked because it runs after an await, not a direct click.
       const { shouldOpenBrowserForLogin } = await import("../../oauth/open-browser-choice");
       let browserLaunch: "started" | "failed" | "skipped" = "skipped";
       if (authUrl && !deviceCode && shouldOpenBrowserForLogin(body.openBrowser, config)) {
@@ -464,43 +420,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   }
 
   if (url.pathname === "/api/oauth/logout" && req.method === "POST") {
-    // A sibling row (kimi-responses) has no login of its own: logging out of it removes the
-    // active account of the shared slot, exactly as the neighbouring account routes map it.
-    const preventSwitch = url.searchParams.has("providerWithoutSwitch");
-    const provider = oauthCredentialSlot((url.searchParams.get(preventSwitch ? "providerWithoutSwitch" : "provider") ?? "").trim().toLowerCase());
-    if (preventSwitch && (url.searchParams.has("provider") || !isLoginOnlyProviderId(provider))) {
-      return jsonResponse({ error: "invalid guarded logout" }, 400);
-    }
-    if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    let logout: Awaited<ReturnType<typeof signOutOfOAuthAccount>>;
-    try {
-      const guarded = isLoginOnlyProviderId(provider) && !hasColabOperator(ctx);
-      if (guarded) return switchRefusal();
-      logout = await signOutOfOAuthAccount(provider, undefined, preventSwitch);
-    } catch (error) {
-      if (error instanceof AccountSwitchRefusedError) return switchRefusal();
-      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed", cleanup: error.cleanup }, 409);
-      throw error;
-    }
-    const { warning, cleanupIncomplete } = logout;
-    reconcileLiveStateStores();
-    clearLoginState(provider);
-    const { clearModelCache } = await import("../../codex/model-cache");
-    const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
-    clearModelCache(provider);
-    for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
-    clearGatherRoutedModelsInflight();
-    // Drop cached/last-good quota rows tied to the removed credential.
-    clearQuotaCachesAfterAccountMutation(provider, true);
-    // The cached user_jwt's payload contains the api_key, and the catalog is
-    // keyed by that key. Without this they outlive the credential in process
-    // memory until the JWT's own ~24 minute expiry. `devin-cli` is a deprecated
-    // alias whose unmigrated rows share the one cache, so gating on `devin`
-    // alone left a CLI-imported key's JWT resident after its own logout.
-    if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
-    // Another saved account of a login-only sign-in is in use now, and the user has to know which one.
-    const accountInUse = isLoginOnlyProviderId(provider) ? oauthAccountInUse(provider, emailMaskingEnabled(config)) : undefined;
-    return jsonResponse({ success: true, ...(accountInUse ? { accountInUse } : {}), ...(cleanupIncomplete ? { removed: true, cleanupIncomplete } : {}), ...(warning ? { warning } : {}) });
+    return logoutOAuthAccount(ctx, clearQuotaCachesAfterAccountMutation);
   }
 
   // Multiauth account management: list a provider's logged-in accounts, switch the active
@@ -623,11 +543,11 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     if (!body.accountId) return jsonResponse({ error: "missing accountId" }, 400);
     if (isLoginOnlyProviderId(provider) && !hasHumanDashboardSession(ctx)
       && principal !== "local-account-switch-capability") return switchRefusal();
-    const { getAccountCredentialWithStatus, setActiveAccountWithPrevious } = await import("../../oauth/store");
+    const { getAccountCredentialWithStatus, setActiveAccount } = await import("../../oauth/store");
     const current = getAccountCredentialWithStatus(provider, body.accountId);
     if (!current) return jsonResponse({ error: "account not found" }, 404);
     if (current.paused) return jsonResponse({ error: "account is paused" }, 409);
-    const selection = await setActiveAccountWithPrevious(provider, body.accountId);
+    const selection = await setActiveAccount(provider, body.accountId, { returnPrevious: true });
     if (!selection) {
       const latest = getAccountCredentialWithStatus(provider, body.accountId);
       if (!latest) return jsonResponse({ error: "account not found" }, 404);
@@ -647,7 +567,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     const { clearModelCache } = await import("../../codex/model-cache");
     const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
     clearModelCache(provider);
-    // A shared-login row (kimi-responses) caches its roster under its own name.
     for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
     clearGatherRoutedModelsInflight();
     clearQuotaCachesAfterAccountMutation(provider, false);
@@ -758,7 +677,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     });
   }
 
-  // All four pool kinds share the read and partial-write contract.
   if (url.pathname === "/api/pool/settings" && (req.method === "GET" || req.method === "PUT")) {
     const {
       poolSettingsCapability, parseGenericPoolStrategy, parseGenericAutoSwitchThreshold, parseGenericStickyLimit, parseKiroAccountCap,
@@ -794,7 +712,6 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
       if (parsed === null) return jsonResponse({ error: "cacheAffinity must be one of: auto, session, turn, off" }, 400);
       cacheAffinity = parsed;
     }
-    // Validate the strategy for this pool kind before any write.
     let strategy: string | null | undefined;
     if (fields.strategy !== undefined) {
       if ((kind === "api-key" || kind === "generic") && fields.strategy === null) {
@@ -1035,62 +952,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     return jsonResponse({ ok: true, provider, accountId, alias: alias || null });
   }
   if (url.pathname === "/api/oauth/accounts" && req.method === "DELETE") {
-    const provider = oauthCredentialSlot((url.searchParams.get("provider") ?? "").trim().toLowerCase());
-    const preventSwitch = url.searchParams.has("idWithoutSwitch");
-    if (preventSwitch && (url.searchParams.has("id") || !isLoginOnlyProviderId(provider))) {
-      return jsonResponse({ error: "invalid guarded account removal" }, 400);
-    }
-    const id = url.searchParams.get(preventSwitch ? "idWithoutSwitch" : "id") ?? "";
-    if (!isPublicOAuthProvider(provider)) return jsonResponse({ error: "unknown oauth provider" }, 400);
-    if (!id) return jsonResponse({ error: "missing id" }, 400);
-    const retryReset = url.searchParams.get("retryAffinityReset");
-    if (retryReset !== null && retryReset !== "true" && retryReset !== "false") {
-      return jsonResponse({ error: "retryAffinityReset must be true or false" }, 400);
-    }
-    if (retryReset === "true" && !isAnthropicOAuthInstance(provider)) {
-      return jsonResponse({ error: "session-affinity reset is only supported for Anthropic OAuth instances" }, 400);
-    }
-    const { getAccountSet } = await import("../../oauth/store");
-    // removeOAuthAccount holds the selection reservation across runtime cleanup and commit.
-    let result: Awaited<ReturnType<typeof removeOAuthAccount>>;
-    try {
-      const guarded = isLoginOnlyProviderId(provider) && !hasColabOperator(ctx);
-      // Named removal can end another saved account's jobs even without switching.
-      if (guarded) return switchRefusal();
-      result = await removeOAuthAccount(provider, id, preventSwitch);
-    } catch (error) {
-      if (error instanceof AccountSwitchRefusedError) return switchRefusal();
-      if (error instanceof LoginChangedDuringRemovalError) return jsonResponse({ error: error.message, code: "login_changed", cleanup: error.cleanup }, 409);
-      throw error;
-    }
-    const { removed, warning, cleanupIncomplete } = result;
-    if (!removed) return jsonResponse({ error: "account not found" }, 404);
-    reconcileLiveStateStores();
-    let affinityReset: Promise<boolean> | undefined;
-    if (isAnthropicOAuthInstance(provider)) {
-      const { anthropicRoutingFor } = await import("../../oauth/anthropic-routing");
-      const routing = anthropicRoutingFor(provider);
-      routing.clearAnthropicAccountCooldown(id);
-      routing.clearAnthropicSessionAffinityForAccount(id);
-      affinityReset = retryReset === "true" ? routing.resetAnthropicSessionAffinityConfirmed()
-        : routing.flushAnthropicManualSelectionReset();
-    }
-    if (!getAccountSet(provider)) clearLoginState(provider);
-    const { clearModelCache } = await import("../../codex/model-cache");
-    const { clearGatherRoutedModelsInflight } = await import("../../codex/catalog");
-    clearModelCache(provider);
-    for (const row of oauthCredentialSiblingsOf(provider)) clearModelCache(row);
-    clearGatherRoutedModelsInflight();
-    clearQuotaCachesAfterAccountMutation(provider, true);
-    // Same reasoning as logout. Removing the last account for a provider used to
-    // leave the JWT and catalog in memory, because only the logout route cleared
-    // them.
-    if (isDevinCloudDirectProvider(provider)) await clearDevinCloudDirectCaches();
-    if (affinityReset && !await affinityReset) {
-      return jsonResponse({ code: "affinity_reset_not_persisted", provider, accountId: id,
-        deletionCommitted: true, retryable: true }, 503);
-    }
-    return jsonResponse({ ok: true, ...(retryReset === "true" ? { affinityResetConfirmed: true } : {}), ...(cleanupIncomplete ? { removed: true, cleanupIncomplete } : {}), ...(warning ? { warning } : {}) });
+    return deleteOAuthAccount(ctx, clearQuotaCachesAfterAccountMutation);
   }
 
   const keyRoute = await handleProviderKeyRoutes(ctx);

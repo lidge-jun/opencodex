@@ -27,34 +27,15 @@ import { recordRequestBodyFacts, recordRequestBodyReceiveMs } from "./request-bo
  */
 export const MAX_DECOMPRESSED_BODY_BYTES = 256 * 1024 * 1024;
 
-/**
- * Hard ceiling on the opt-in `maxInboundBodyBytes` (#3573).
- *
- * The opt-in exists because a 922k-token session serializes past the 256 MiB default, and the
- * request that crosses it is the compaction request itself — so the session can no longer
- * shrink and is stuck. An UNBOUNDED inbound cap is not an acceptable answer: this admission
- * limit is the only thing standing between one request and the process heap, and
- * `readBoundedJsonRequestBody` materializes the body several times over (retained wire bytes,
- * decoded bytes, the decoded string, the serialized measurement string, and the parsed object
- * graph), so peak RSS is a MULTIPLE of whatever is admitted here. 512 MiB is the largest value
- * that keeps that multiple survivable on an ordinary machine, and it is what #3573 asked for.
- */
+/** Hard ceiling on the opt-in `maxInboundBodyBytes`. */
 export const MAX_CONFIGURABLE_INBOUND_BODY_BYTES = 512 * 1024 * 1024;
 
 /** Floor for the opt-in. Below this an ordinary multi-image turn cannot be admitted at all. */
 export const MIN_CONFIGURABLE_INBOUND_BODY_BYTES = 1024 * 1024;
 
-/**
- * Resolve the configured inbound admission limit, clamped to the supported range.
- *
- * Pure and total on purpose: the schema in `src/config.ts` degrades an invalid hand edit to
- * `undefined` rather than failing the parse, so the schema cannot be the place the ceiling is
- * enforced. Every caller resolves through here, which makes this the single auditable bound
- * regardless of how the config object was produced.
- *
- * Omitted, zero, or non-finite = the 256 MiB default, so an unconfigured proxy admits exactly
- * what it admits today.
- */
+// Pure and total on purpose: the schema in `src/config.ts` degrades an invalid hand edit to
+// `undefined` rather than failing the parse, so the schema cannot be the place the ceiling is
+// enforced.
 export function resolveInboundBodyLimitBytes(configured: number | undefined): number {
   if (configured === undefined || !Number.isFinite(configured) || configured <= 0) {
     return MAX_DECOMPRESSED_BODY_BYTES;
@@ -143,16 +124,7 @@ export class DecompressedBodyTooLargeError extends Error {
   }
 }
 
-/**
- * Name OpenCodex as the refuser, and name the lever.
- *
- * #4112 gave the UPSTREAM context refusal on `/v1/responses` its own HTTP 413 with
- * `context_length_exceeded`. That makes the two 413s on this surface look alike to a client
- * while having opposite remedies: the upstream one means the provider will not take the turn,
- * this one means the proxy never read it and a config key would have let it through. The
- * wording deliberately avoids "context window"/"context length", which `classifyError` treats
- * as evidence of an upstream context verdict.
- */
+/** Name OpenCodex as the refuser, and name the lever. */
 export function describeInboundBodyRefusal(error: DecompressedBodyTooLargeError, limitSource?: "xai-edit"): string {
   if (error instanceof CompressionRatioExceededError || error instanceof TooManyJsonContainersError) return error.message;
   // A lower-bound measurement stopped counting at the cap; reporting it as exact would be a lie.
@@ -189,10 +161,6 @@ export class CompressionRatioExceededError extends DecompressedBodyTooLargeError
 /** Inflation stopped at the caller's reservation, below every limit. The body itself is not refused yet. */
 class DecodeReservationExceededError extends Error {}
 
-/**
- * A client body with more objects and arrays than the proxy accepts. It is a body that is too large, so
- * every route answers it in the format it already uses for one.
- */
 export class TooManyJsonContainersError extends DecompressedBodyTooLargeError {
   constructor(readonly containerLimit: number, bytes: number, limit: number) {
     super(bytes, limit, "decoded_lower_bound");
@@ -201,10 +169,6 @@ export class TooManyJsonContainersError extends DecompressedBodyTooLargeError {
   }
 }
 
-/**
- * Requests the proxy builds for itself from a body it already accepted. Translation can add objects, so
- * counting these again could refuse an accepted request halfway and look like a failed target.
- */
 const internalBodies = new WeakSet<Request>();
 
 export function markInternalRequestBody(req: Request): Request {
@@ -285,7 +249,6 @@ async function readRequestBodyBytesBoxCapped(
     cancel(abortReason);
   };
   signal?.addEventListener("abort", onAbort, { once: true });
-  // Close the narrow race between the preflight check and listener install.
   if (signal?.aborted) onAbort();
 
   try {
@@ -415,11 +378,6 @@ async function growReservation(req: Request, bytes: number, clock?: ReadClock): 
   if (clock) clock.startedAt += performance.now() - waitingSince;
 }
 
-/**
- * Decode inside the request's reservation, so the decoded bodies held at once stay within the shared
- * budget and one more body. A body that needs more first charges everything it may decode to, then decodes again.
- * Only the client leaving ends that wait early: the upload is complete, so a deadline for receiving it is met.
- */
 async function decodeReservedBody(req: Request, bytes: Uint8Array, encoding: string | null, maxBytes: number, clock?: ReadClock): Promise<Uint8Array> {
   try {
     return decodeRequestBody(bytes, encoding, maxBytes, inboundBodyReservation(req));
@@ -500,7 +458,6 @@ export async function readBoundedJsonRequestBody(
     const text = new TextDecoder().decode(decoded);
     decoded = undefined;
     rawBox.bytes = undefined;
-    // Count UTF-8 without allocating another request-sized byte array for diagnostics.
     releaseText = budget?.observeAcceptedRequestCopy(Buffer.byteLength(text, "utf8"));
     if (options && "emptyBodyFallback" in options && text.trim() === "") {
       updateInboundBodyReservation(req, Math.max(rawBytes, decodedBytes));
@@ -522,12 +479,6 @@ export async function readBoundedJsonRequestBody(
   }
 }
 
-/**
- * Parse a JSON data-plane body using the shared admission cap.
- *
- * `maxBytes` is the resolved per-deployment limit from `resolveInboundBodyLimitBytes()`;
- * omitting it keeps the 256 MiB default for callers with no config in scope.
- */
 export function readJsonRequestBody(
   req: Request,
   budget?: TranslatorBudget,
@@ -557,10 +508,6 @@ export async function readBoundedRequestBodyBytes(req: Request, maxBytes: number
   return decoded;
 }
 
-/**
- * Admit a body the caller already parsed (a Remote Link WebSocket create, #8600) as if it had been read: its serialized
- * size is held to the same limit and observed by the same budget as the parse at the end of the bounded reader.
- */
 export function admitParsedJsonRequestBody(body: unknown, maxBytes: number, budget?: TranslatorBudget): unknown {
   const parsedBytes = serializedJsonByteLength(body);
   if (parsedBytes > maxBytes) throw new DecompressedBodyTooLargeError(parsedBytes, maxBytes, "decoded_exact");
@@ -568,10 +515,6 @@ export function admitParsedJsonRequestBody(body: unknown, maxBytes: number, budg
   return body;
 }
 
-/**
- * A parsed body bound to the one Request it stands for (#8600). It goes with that request alone: a request the pipeline
- * builds for a combo child, a recovery or a retry is another Request and reads its own body. Taken once, like a body.
- */
 const parsedBodies = new WeakMap<Request, unknown>();
 
 export function attachParsedRequestBody(req: Request, body: unknown): void {

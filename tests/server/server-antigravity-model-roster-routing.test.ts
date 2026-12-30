@@ -25,7 +25,6 @@ import { createRequestExecutionBudget } from "../../src/lib/request-execution-bu
 import { recoverAntigravityAccount } from "../../src/server/responses/antigravity-model-denial-recovery";
 import * as proxyEnv from "../../src/lib/proxy-env";
 
-// #7500: an Antigravity request reaches only accounts whose own model discovery may serve it.
 const provider = "google-antigravity";
 const origin = "https://daily-cloudcode-pa.googleapis.com";
 const model = "gemini-3.8-flash";
@@ -102,7 +101,6 @@ function config(enabled?: boolean): OcxConfig {
   return cfg;
 }
 
-/** `true` lists the model, `false` lists only another one, `undefined` leaves the roster unknown. */
 function rosters(...lists: Array<boolean | undefined>): void {
   lists.forEach((listed, index) => {
     if (listed === undefined) return;
@@ -175,7 +173,6 @@ test("an active account that lists the model, or has no roster yet, is used unch
 });
 
 test("with failover enabled an omitting active account yields to a sibling that may serve", async () => {
-  // The unknown sibling is chosen even though the existing preference only follows a listing one.
   rosters(false, false, undefined);
   expect((await turn(config(true))).status).toBe(200);
   expect(sends).toEqual([bearer(2)]);

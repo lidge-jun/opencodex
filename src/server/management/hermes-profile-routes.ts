@@ -1,22 +1,3 @@
-/**
- * Hermes profile selection for the client-integration routes (#7674).
- *
- * A Hermes profile is the same integration in a different home, so this module
- * adds no mutation of its own. It turns a `profile` selector into a request
- * scope (that profile's ownership store and the HERMES_HOME Hermes runs it with)
- * and hands the request back to the generic routes, which then read, plan, write,
- * journal and restore exactly as they do for the default profile.
- *
- * Accepted spellings, all with `profile=<name>`:
- * - `/api/client-integrations/hermes` (GET, PUT)
- * - `/api/client-integrations/{journal,preview,recover,restore,restore/preview}` with `client=hermes`
- *
- * The `profile` selector is removed before the request continues (the Aside
- * handlers treat any `profile` as an Aside account id, and a Hermes name such as
- * `123` is also a valid one), and the generic routes skip every Aside delegation
- * for a scoped request, `profile=default` included. A Hermes-scoped request can
- * therefore never reach an Aside operation, and it sees only Hermes rows.
- */
 import {
   HERMES_DEFAULT_PROFILE,
   HermesProfileError,
@@ -61,10 +42,6 @@ const HISTORY_PATHS = [
   "/api/client-integrations/restore/preview",
 ];
 
-/*
- * Keyed by the Request object, which every copy of the management context shares.
- * Entries die with the request.
- */
 const scopes = new WeakMap<Request, HermesRequestScope>();
 
 export function hermesRequestScope(req: Request): HermesRequestScope | undefined {
@@ -88,10 +65,6 @@ function refusal(ctx: ManagementContext, error: HermesProfileError): Response {
   return jsonResponse({ error: error.message, code: error.code, clientId: "hermes" }, error.status, ctx.req, ctx.config);
 }
 
-/**
- * The context to continue with, a refusal, or null when the request names no
- * Hermes profile. `profile=default` keeps the root store and the default paths.
- */
 export function scopeHermesProfileRequest(ctx: ManagementContext, base: HermesScopeBase): ManagementContext | Response | null {
   const { url, req } = ctx;
   if (!url.searchParams.has("profile")) return null;

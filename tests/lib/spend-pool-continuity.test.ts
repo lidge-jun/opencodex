@@ -50,7 +50,6 @@ describe("historical pool identity continuity", () => {
       expect(continuity.resolve(pool(a!))).toBe(pool("target"));
       expect(continuity.resolve(pool(b!))).toBe(pool("target"));
       expect(resolvePoolAliases({ [pool(a!)]: b!, [pool(b!)]: a! }, salt).valid).toBe(false);
-      // Resolution is read-only and cannot change another previously resolved view.
       expect(resolvePoolAliases({ [pool(a!)]: "other" }, salt).resolve(pool(a!))).toBe(pool("other"));
       expect(continuity.resolve(pool(a!))).toBe(pool("target"));
     }
@@ -400,7 +399,6 @@ describe("historical pool identity continuity", () => {
     expect(disk.lines.every(line => parseSpendJournalRecord(line) !== undefined)).toBe(true);
     const oldView = JSON.parse(disk.lines[0]!);
     delete oldView.poolContinuity;
-    // Unmodified old readers retain raw v1 counters, but cannot prove canonical continuity.
     expect(parseSpendJournalRecord(JSON.stringify(oldView))).toBeDefined();
     const restart = createSpendReservationLedger({ journal: disk, salt, policy: policy(), now: () => 3 });
     expect(restart.checkPoolContinuity()).toBeUndefined();
@@ -786,7 +784,6 @@ test("captured reporters retain receipt ownership across handoffs, cancellation 
     a.release();
     a.release();
     expect(budget.used).toBe(finish === "release" ? 1 : 2);
-    // The same reporter's next count is a real retry, never another prepaid receipt.
     expect(reportB.beforeSend?.()).toBe(true);
     reportB(1);
     expect(budget.used).toBe(finish === "release" ? 2 : 3);

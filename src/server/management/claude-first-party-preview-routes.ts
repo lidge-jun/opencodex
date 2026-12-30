@@ -1,9 +1,3 @@
-/**
- * `GET /api/claude-code/first-party/preview` — what the CLI first-party switch would change in
- * the default Claude home's settings.json (catch-up 010, G-002). Key names and change kinds
- * only; read-only. `?enabled=true|false` names the switch value; absent means the flip of the
- * current value, which is what the dashboard switch sends.
- */
 import { displayPath } from "../../lib/display-path";
 import { jsonResponse } from "../auth-cors";
 import { persistedConfigOr } from "./connection-status-routes";

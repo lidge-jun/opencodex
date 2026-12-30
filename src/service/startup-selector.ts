@@ -1,9 +1,3 @@
-/**
- * The startup selector (src/update/selector.mjs) in a service definition.
- *
- * Its call goes in front of the launch line, which stays as it was: earlier releases recognize an installed service by
- * that text. Only an npm installation gets one, because only npm updates keep a previous version beside the package.
- */
 import { join } from "node:path";
 import { getConfigDir } from "../config";
 import { recordOwnedConfigPath } from "../lib/config-ownership";

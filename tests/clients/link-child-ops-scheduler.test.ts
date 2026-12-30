@@ -138,7 +138,6 @@ describe("quiet period", () => {
     h.state.gate = null;
     release();
     await flush();
-    // The first pass synced E1; the rerun sees the link behind E2.
     expect(h.submits.length).toBe(2);
     expect(h.state.synced[A]).toBe("\"E2\"");
   });

@@ -1,3 +1,4 @@
+import { printProviderReadiness } from "./doctor-provider-readiness";
 import {
   cliCommandDoctorChecks,
   collectCliPathDiagnostics,
@@ -88,7 +89,6 @@ import {
   collectOAuthDoctorChecks,
   collectPaths,
   collectProviderApiKeyDiagnostics,
-  collectReservedProviderNames,
   collectProxyEnv,
   collectRunningProxyEnv,
   collectWslDualInstall,
@@ -398,23 +398,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     }
   }
 
-  const reservedProviderNames = collectReservedProviderNames(doctorConfig.providers);
-  if (reservedProviderNames.length > 0) {
-    console.log("\nProvider names");
-    for (const line of reservedProviderNames) console.log(`  !!     ${line}`);
-  }
-
-  console.log("\nCodex env_key launch readiness");
-  if (codexEnvKeyReadiness) {
-    console.log(`  !!     ${codexEnvKeyReadiness.detail}`);
-    console.log(`         Action: ${codexEnvKeyReadiness.action}`);
-  } else {
-    console.log("  ok     no broken OpenCodex env_key launch path detected");
-  }
-  if (codexDesktopEnvKeyNotice) {
-    console.log(`  note   ${codexDesktopEnvKeyNotice.detail}`);
-    console.log(`         Action: ${codexDesktopEnvKeyNotice.action}`);
-  }
+  printProviderReadiness(doctorConfig.providers, codexEnvKeyReadiness, codexDesktopEnvKeyNotice);
 
   console.log("\nRunning proxy process proxy env (presence only)");
   if (runningProxyEnv.status === "not_running") {

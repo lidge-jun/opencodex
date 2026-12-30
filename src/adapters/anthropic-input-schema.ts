@@ -2,26 +2,7 @@ import { stripResponsesOnlyEncryptedMarker } from "./responses-tool-schema";
 import { jsonUtf8Bytes } from "../lib/json-byte-size";
 import { isTranslatorBudgetExceededError, TranslatorBudgetExceededError } from "../lib/translator-budget";
 
-/**
- * Anthropic rejects a root-level missing `type` and root-level `oneOf`/`anyOf`/`allOf` in
- * `input_schema`. Normalize the root only: ensure `type:"object"` + `properties`, flatten root
- * composition while preserving nested schemas, and inline local `#/...` refs (RFC 6901: the
- * fragment is percent-decoded, numeric tokens index arrays) before flattening so a referenced
- * branch keeps its parameters and required members. A `$ref` with siblings merges both property
- * maps, unions `required`, and keeps a property declared on both sides conjunctive under
- * `allOf`; composition on both sides is kept, not replaced. A property met twice on an all-`allOf`
- * path is conjoined the same way. Composition branches and direct alias hops share one 4096-step
- * budget. Reference copies also reserve their JSON UTF-8 size against one 1 MiB catalog allowance
- * before merging. Shared by the anthropic and command-code adapters; Command Code's text-call recovery
- * matches markup against the normalized schema and validates it against the declared one too.
- *
- * Flattening root alternatives is lossy: later branches win for a same-named property, and
- * `oneOf`/`anyOf` branch `required` members are not promoted because no branch is guaranteed.
- * A root `oneOf` whose branches declare `action.enum: ["read"]` and `action.enum: ["write"]`
- * yields a schema that permits only `"write"`. Covered by
- * tests/providers/command-code-tool-schema.test.ts and
- * tests/adapters/anthropic/anthropic-tool-schema.test.ts.
- */
+/** Anthropic rejects a root-level missing `type` and root-level `oneOf`/`anyOf`/`allOf` in `input_schema`. */
 
 const LOCAL_REF_PREFIX = "#/";
 const COMPOSITION_KEYS = ["oneOf", "anyOf", "allOf"] as const;
@@ -63,11 +44,8 @@ function decodePointerSegment(segment: string): string {
   return segment.replace(/~1/g, "/").replace(/~0/g, "~");
 }
 
-/**
- * RFC 6901: a URI fragment is percent-decoded before it is split into tokens, each token then
- * undoes `~1`/`~0`, and a canonical decimal token selects an array element. A malformed escape
- * or a path that does not resolve leaves the reference unresolved.
- */
+// RFC 6901: a URI fragment is percent-decoded before it is split into tokens, each token then undoes
+// `~1`/`~0`, and a canonical decimal token selects an array element.
 function resolveLocalPointer(root: Record<string, unknown>, pointer: string): Record<string, unknown> | undefined {
   if (!pointer.startsWith(LOCAL_REF_PREFIX)) return undefined;
   let decoded: string;
@@ -101,10 +79,8 @@ function asSchemaMap(value: unknown): Record<string, unknown> | undefined {
 /** Conjunctions this module built, so a later collision extends them instead of nesting. */
 const builtConjunctions = new WeakSet<object>();
 
-/**
- * Both schemas apply. A conjunction built here gains one more member; a caller's own `allOf`
- * schema stays a single member so its meaning is not spliced into ours.
- */
+// Both schemas apply. A conjunction built here gains one more member; a caller's own `allOf` schema stays
+// a single member so its meaning is not spliced into ours.
 function conjoin(existing: unknown, schema: unknown): Record<string, unknown> {
   const members = existing && typeof existing === "object" && builtConjunctions.has(existing)
     ? [...((existing as { allOf: unknown[] }).allOf)]
@@ -115,12 +91,7 @@ function conjoin(existing: unknown, schema: unknown): Record<string, unknown> {
   return conjunction;
 }
 
-/**
- * JSON Schema applies a `$ref` sibling's keywords alongside the referenced schema rather than
- * replacing them. Spread would let a sibling that adds one parameter drop the referenced ones, so
- * merge both `properties` maps, union `required`, and keep both constraints under `allOf` when a
- * property appears on both sides.
- */
+/** JSON Schema applies a `$ref` sibling's keywords alongside the referenced schema rather than replacing them. */
 function mergeRefSiblings(
   resolved: Record<string, unknown>,
   siblings: Record<string, unknown>,
@@ -163,11 +134,7 @@ function mergeRefSiblings(
   return merged;
 }
 
-/**
- * Inline a local `#/...` reference so root-composition branches keep their definitions. Each
- * alias hop spends the shared budget, so a long direct chain fails explicitly instead of
- * recursing until the stack or allocation gives out.
- */
+/** Inline a local `#/...` reference so root-composition branches keep their definitions. */
 function dereferenceLocal(
   node: unknown,
   root: Record<string, unknown>,
@@ -189,11 +156,7 @@ function dereferenceLocal(
   return mergeRefSiblings(resolved, siblings);
 }
 
-/**
- * `allOf` applies every branch, so a property met twice on an all-`allOf` path keeps both
- * schemas under `allOf`. On a path through `oneOf`/`anyOf` the documented last-branch-wins
- * flattening still applies. The same schema object reached twice (a shared `$ref`) is kept once.
- */
+/** `allOf` applies every branch, so a property met twice on an all-`allOf` path keeps both schemas under `allOf`. */
 function collectProperty(
   properties: Record<string, unknown>,
   name: string,
@@ -205,14 +168,7 @@ function collectProperty(
   properties[name] = conjunctive && existing !== undefined ? conjoin(existing, schema) : schema;
 }
 
-/**
- * Flatten root-equivalent composition, including composition that a resolved `$ref` branch
- * carries. Only a node standing where the root composition stands contributes; `properties`
- * and nested property schemas are never traversed. `chain` holds the refs already inlined on
- * this path, so a self- or mutually-recursive definition stops instead of recursing forever.
- * `visits` bounds the total expansion so a shared acyclic graph cannot multiply work; exceeding
- * it throws, and the adapter build then fails as an explicit invalid request.
- */
+/** Flatten root-equivalent composition, including composition that a resolved `$ref` branch carries. */
 function collectRootComposition(
   node: Record<string, unknown>,
   root: Record<string, unknown>,

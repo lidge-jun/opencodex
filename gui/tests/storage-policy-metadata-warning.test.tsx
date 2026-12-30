@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import Storage from "../src/pages/Storage";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 const originalFetch = globalThis.fetch;
 
@@ -28,24 +28,16 @@ const POLICY = {
 
 beforeEach(() => {
   clearClientResourceStoresForTests();
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ windowGlobals: ["sessionStorage"] });
+  testWindow = dom.window;
 });
 
-afterEach(() => {
-  globalThis.fetch = originalFetch;
-  clearClientResourceStoresForTests();
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
+afterEach(async () => {
+  try {
+    await dom.teardown();
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearClientResourceStoresForTests();
   }
 });
 
@@ -110,7 +102,7 @@ test("storage policy run warns when cleanup succeeds but metadata persistence fa
   let root!: Root;
   try {
     await act(async () => {
-      root = createRoot(container);
+      root = dom.trackRoot(createRoot(container));
       root.render(<LanguageProvider><Storage apiBase="http://localhost" /></LanguageProvider>);
     });
     await waitFor(() => Array.from(container.querySelectorAll("button")).some(button => button.textContent?.includes("Run now")));

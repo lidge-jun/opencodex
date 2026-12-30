@@ -201,7 +201,6 @@ describe("GPT-6 / OpenAI reasoning sampling parameter stripping (magpie 57fd9d5)
       ).sort(),
     ).toEqual(["temperature", "top_p"]);
 
-    // OpenAI "Only the default" wording (#7867)
     expect(
       detectRefusedSamplingFields(
         400,
@@ -223,7 +222,6 @@ describe("GPT-6 / OpenAI reasoning sampling parameter stripping (magpie 57fd9d5)
       ),
     ).toEqual(["top_p"]);
 
-    // Out-of-range sampling value or similarly prefixed field names must NOT match
     expect(
       detectRefusedSamplingFields(
         400,

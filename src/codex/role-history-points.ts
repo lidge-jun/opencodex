@@ -1,10 +1,3 @@
-/**
- * Restore points over the role model history: list them, read what a restore has to undo, delete one.
- *
- * A point is one whole batch, and restoring it puts every role back to the state just before that
- * batch, so it undoes every later batch as well. Deleting a point hides it and nothing more: its rows
- * still count here for older points, so no role loses the earliest value it is owed.
- */
 import { integrationsDir } from "../integrations/ownership";
 import {
   appendRoleHistory,
@@ -55,7 +48,6 @@ function pointsIn(tail: RoleHistoryTail, codexHome: string): RoleHistoryPoint[] 
   });
 }
 
-/** Every point this Codex home's retained history holds, newest first, whatever a batch's size. */
 export function listRoleHistoryPoints(codexHome: string, dir: string = integrationsDir()) {
   const tail = readRoleHistoryTail(dir);
   // A deleted point cannot be selected, even indirectly through a route snapshot.

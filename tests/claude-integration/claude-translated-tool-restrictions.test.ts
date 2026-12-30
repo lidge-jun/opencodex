@@ -97,7 +97,6 @@ test("forced restricted search refuses locally instead of naming an omitted host
 
 test("ordinary deferred functions can degrade to eager loading even under compatibility enforcement", () => {
   expect(analyzeClaudeCompatibility(request([deferred]), { mode: "enforce" }).decision).toBe("allow");
-  // Unrepresentable top-level deferral and server-executed discovery retain their own admission.
   expect(analyzeClaudeCompatibility({ ...request([deferred]), defer_tools: true }, { mode: "enforce" }).decision).toBe("reject");
   expect(analyzeClaudeCompatibility(request([{ type: "tool_search_tool_regex_20251119", name: "tool_search" }, deferred]),
     { mode: "enforce" }).decision).toBe("reject");

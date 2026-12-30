@@ -3,8 +3,10 @@ import { getProviderRegistryEntry } from "../providers/registry";
 import { resolveVideoImageInput } from "./video-image-input";
 import type { AnthropicImageRecovery } from "../server/responses/image-context-recovery";
 import type { createAnthropicThinkingRecovery } from "../server/responses/anthropic-thinking-recovery";
-import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode, type SidecarLoopFailure } from "../server/responses/context-overflow";
+import { markSidecarContextOverflow, sidecarLoopTerminalEvent, upstreamErrorCode } from "../server/responses/context-overflow";
+import { jsonError, LoopError, loopFailure } from "../server/responses/sidecar-loop-error";
 import { markVerifiedModelNotInPlanResponse, MODEL_NOT_IN_PLAN_CODE, verifiedPlanRefusalMessage } from "../lib/errors";
+import { HostedBrowserTurn } from "../server/responses/terminal-guard";
 import { bindAnthropicRejectionResponse } from "../adapters/anthropic-rejection-memo";
 /**
  * Media bridge agentic loop — supports both image and video generation sidecars.
@@ -33,7 +35,7 @@ import { bridgeToResponsesSSE } from "../bridge";
 import { isTruncatedStopReason } from "../responses/truncated-stop-reason";
 import { clearableDeadline, idleDeadline } from "../lib/abort";
 import { readBoundedResponseBody } from "../lib/bounded-body";
-import { REPLAY_REFUSAL_MESSAGE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, markResponseNonReplayable, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
+import { REPLAY_REFUSAL_MESSAGE, applyUpstreamRecoveryInit, fetchWithResetRetry, prepareSameTarget429Wait, isAutomaticReplayBlocked, isReplayRefusalCode, hasExplicitClientReplayVeto, hasUpstreamReplayRefusal, observedReplayRefusalCode, replayRefusalBodyVerdict, replayRefusalEvent, isSameTargetRetryHold, UPSTREAM_RESET_REPLAY_REFUSED_CODE, RESET_RETRY_MAX_ATTEMPTS, SendBudgetExhaustedError } from "../lib/upstream-retry";
 import { unwrapUpstreamRetryEvidenceError } from "../codex/auth-context";
 import { HostedAdvisorSpendRefusal } from "../server/responses/policy-request-scope";
 import { isLocalOAuthPoolRefusal, localOAuthPoolRefusalEvent, localOAuthPoolRefusalResponse } from "../server/responses/core-errors";
@@ -288,33 +290,20 @@ function extractIterationThinking(events: AdapterEvent[]): OcxThinkingContent[] 
   return parts;
 }
 
-function jsonError(status: number, message: string, event?: Extract<AdapterEvent, { type: "error" }>): Response {
-  const retryable = event?.retryable === false || isReplayRefusalCode(event?.code) ? event?.retryable : undefined;
-  const response = new Response(JSON.stringify({ error: { message, type: event?.errorType ?? "upstream_error", code: event?.code ?? null,
-    ...(retryable !== undefined ? { retryable } : {}) } }), {
-    status,
-    headers: { "Content-Type": "application/json", ...(retryable !== undefined ? { "x-should-retry": String(retryable) } : {}) },
+/** The in-stream error for a failure after the response has started. */
+function loopErrorEvent(e: unknown, deps: ImageBridgeDeps): Extract<AdapterEvent, { type: "error" }> {
+  const localEvent = localOAuthPoolRefusalEvent(e, {
+    comboAttempt: deps.incomingMeta.comboAttempt,
+    logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
   });
-  if (isReplayRefusalCode(event?.code)) markResponseNonReplayable(response);
-  return response;
-}
-
-/** Hard provider/parse failure inside an iteration. The eager first iteration converts it to a
- *  non-2xx jsonError; later (already-streaming) iterations surface it as an in-stream error event. */
-class LoopError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-    readonly event?: Extract<AdapterEvent, { type: "error" }>,
-    readonly detail?: Pick<SidecarLoopFailure, "upstreamCode" | "nonReplayable" | "verifiedPlanRefusal">,
-  ) {
-    super(message);
-    this.name = "LoopError";
+  if (localEvent) return localEvent;
+  if (isTranslatorBudgetExceededError(e)) {
+    return { type: "error", status: 502, errorType: "upstream_error", code: e.code, message: "upstream translation buffer exceeded the safe limit" };
   }
-}
-
-function loopFailure(e: LoopError): SidecarLoopFailure {
-  return { status: e.status, message: e.message, ...(e.event ? { event: e.event } : {}), ...e.detail };
+  if (!(e instanceof LoopError)) return { type: "error", message: e instanceof Error ? e.message : String(e) };
+  // A later iteration's overflow ends the turn as the main path's terminal
+  // context_length_exceeded, so Codex compacts instead of resending (#7316).
+  return sidecarLoopTerminalEvent(loopFailure(e)) ?? { type: "error", message: e.message, status: e.status, ...e.event };
 }
 
 /**
@@ -328,6 +317,8 @@ export interface ImageBridgeDeps {
   parsed: OcxParsedRequest;
   /** Chat delivery only; never copied into parsed generation options. */
   chatRawReasoningVisible?: boolean;
+  /** Anthropic Responses turns only: keep a Browser Use completion marker out of the final answer. */
+  browserCompletionGuard?: boolean;
   clientToolCatalogRestriction?: ClientToolCatalogRestriction;
   adapter: ProviderAdapter;
   incomingMeta: IncomingMeta;
@@ -426,6 +417,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   let adapter = deps.adapter;
   const maxRounds = clampImageMaxRounds(deps.maxRounds ?? DEFAULT_MAX_ROUNDS);
   const HARD_CAP = maxRounds + 1;
+  const browserTurn = new HostedBrowserTurn(parsed, adapter.name, deps.browserCompletionGuard);
+  let browserReasks = 0;
   const connectTimeoutMs = typeof deps.connectTimeoutMs === "number" && Number.isFinite(deps.connectTimeoutMs) && deps.connectTimeoutMs >= 0
     ? Math.floor(deps.connectTimeoutMs)
     : CONNECT_TIMEOUT_MS;
@@ -531,7 +524,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   // configured replay count in total (a per-round reset would multiply it by maxRounds).
   const rateLimitRetryPolicy = deps.retryOn429Policy ?? null;
   deps.configureModelSendAllowance?.((adapter.hostedIterationSendLimit ?? RESET_RETRY_MAX_ATTEMPTS)
-    * (HARD_CAP + (rateLimitRetryPolicy?.attempts ?? 0)));
+    * (HARD_CAP + Number(browserTurn.active) + (rateLimitRetryPolicy?.attempts ?? 0)));
   let rateLimitRetries = 0;
 
   // Acquire one iteration's final response headers. The first call is drained eagerly so an initial
@@ -1062,8 +1055,8 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
   async function* produce(): AsyncGenerator<AdapterEvent> {
     let prepared = firstPrepared;
     try {
-      for (let i = 0; i < HARD_CAP; i++) {
-        const forceFinal = i >= maxRounds;
+      for (let i = 0; i < HARD_CAP + browserReasks; i++) {
+        const forceFinal = i - browserReasks >= maxRounds;
         try {
           // First loop turn reuses the eager HEADERS when present. runTurn (and later iterations)
           // acquire headers inside the live SSE stream so clients already have the response open.
@@ -1075,6 +1068,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           }
           // Raw-byte progress heartbeats reach the bridge; semantic events remain buffered.
           const split = yield* consumeIterationEvents(prepared);
+          const replayBlocked = isAutomaticReplayBlocked(prepared.response);
           prepared = undefined;
 
           // Loop (fulfill + re-ask) ONLY when the model's actionable output is purely image_gen. A
@@ -1085,16 +1079,24 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           const shouldLoop = split.calls.length > 0 && !split.hasRealToolCall && !split.hasIncompleteToolCall && !forceFinal
             && !split.passthrough.some(event => event.type === "incomplete" || event.type === "error"
               || (event.type === "done" && isTruncatedStopReason(event.stopReason)));
-          const terminalIndex = split.passthrough.findLastIndex(e => e.type === "done" || e.type === "incomplete");
-          const terminal = split.passthrough[terminalIndex];
+          const terminal = split.passthrough.findLast(e => e.type === "done" || e.type === "incomplete");
           if (terminal?.type === "done" || terminal?.type === "incomplete") takeUsage(terminal.usage);
           if (!shouldLoop) {
+            browserTurn.beginIteration();
+            const delivered = [...browserTurn.deliver(split.passthrough, translatorBudget)];
+            // The marker alone is commentary, so the user still has no answer. Ask for it once.
+            if (browserTurn.owesAnswer(terminal) && !signal.aborted && split.calls.length === 0) {
+              yield* replay(delivered.filter(event => event.type !== "done"));
+              messages.push(...browserTurn.askForAnswer(parsed, messages, split.passthrough, replayBlocked));
+              browserReasks++;
+              continue;
+            }
             ledgerUsage = hiddenUsage;
             if (terminal?.type === "done" || terminal?.type === "incomplete") {
               const usage = addUsage(rotatedUsage, ledgerUsage, rotatedLegs > 0 && hiddenLegs > 0);
-              split.passthrough[terminalIndex] = { ...terminal, usage };
+              delivered[delivered.lastIndexOf(terminal)] = { ...terminal, usage };
             }
-            yield* replay(split.passthrough);
+            yield* replay(delivered);
             return;
           }
 
@@ -1296,34 +1298,7 @@ export async function runWithImageBridge(deps: ImageBridgeDeps): Promise<Respons
           takeUsage(e instanceof LoopError ? e.event?.usage : undefined);
           ledgerUsage = hiddenUsage;
           const usage = addUsage(rotatedUsage, hiddenUsage, rotatedLegs > 0 && hiddenLegs > 0);
-          const localEvent = localOAuthPoolRefusalEvent(e, {
-            comboAttempt: deps.incomingMeta.comboAttempt,
-            logCtx: deps.proxyErrorContext as { errorCode?: string } | undefined,
-          });
-          if (localEvent) {
-            yield { ...localEvent, ...(usage ? { usage } : {}) };
-          } else if (isTranslatorBudgetExceededError(e)) {
-            yield {
-              type: "error",
-              status: 502,
-              errorType: "upstream_error",
-              code: e.code,
-              message: "upstream translation buffer exceeded the safe limit",
-              ...(usage ? { usage } : {}),
-            };
-          } else {
-            // A later iteration's overflow ends the turn as the main path's terminal
-            // context_length_exceeded, so Codex compacts instead of resending (#7316).
-            const terminal = e instanceof LoopError ? sidecarLoopTerminalEvent(loopFailure(e)) : undefined;
-            yield {
-              type: "error",
-              ...(terminal ?? {
-                message: e instanceof LoopError ? e.message : (e instanceof Error ? e.message : String(e)),
-                ...(e instanceof LoopError ? { status: e.status, ...(e.event ?? {}) } : {}),
-              }),
-              ...(usage ? { usage } : {}),
-            };
-          }
+          yield { ...loopErrorEvent(e, deps), ...(usage ? { usage } : {}) };
           return;
         }
       }

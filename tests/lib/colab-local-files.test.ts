@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, parse } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
-  automaticProjectPaths, createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders, type FolderSources,
+  createLocalFile, FILE_PART_BYTES, LocalFileError, openLocalFile, readCodeFile, resolveAllowedFolders, type AllowedFolders,
 } from "../../src/colab/local-files";
 import { colabPolicyRevision } from "../../src/colab/file-policy";
 import { updateColabSettings } from "../../src/colab/state";
@@ -23,6 +23,7 @@ let outside: string;
 let openCodexHome: string;
 let allowed: AllowedFolders;
 
+type FolderSources = Parameters<typeof resolveAllowedFolders>[0];
 const sources = (overrides: Partial<FolderSources> = {}): FolderSources => ({ roots: [], clientRoots: [], cwd: project, openCodexHome, home, ...overrides });
 const codeOf = async (work: Promise<unknown>): Promise<string> => work.then(() => "no error", (error: unknown) => error instanceof LocalFileError || error instanceof ColabToolError ? error.code : String(error));
 
@@ -37,23 +38,35 @@ beforeEach(async () => {
 afterEach(() => { removeTreeWithRetry(home); });
 
 describe("allowed folders", () => {
-  test("filters automatic Windows paths before any filesystem lookup", () => {
-    const select = (cwd: string) => automaticProjectPaths({ cwd, clientRoots: [] }, true);
+  async function folderLookups(overrides: Partial<FolderSources>, platformName = process.platform) {
+    const platform = platformName !== process.platform && Object.getOwnPropertyDescriptor(process, "platform");
+    const lookup = spyOn(fs, "realpath").mockRejectedValue(new Error("no disk access"));
+    try {
+      if (platform) Object.defineProperty(process, "platform", { value: platformName });
+      await resolveAllowedFolders(sources(overrides));
+      return lookup.mock.calls.map(([path]) => path).filter(path => path !== openCodexHome && path !== home);
+    } finally {
+      if (platform) Object.defineProperty(process, "platform", platform);
+      lookup.mockRestore();
+    }
+  }
+
+  test("filters automatic Windows paths before any filesystem lookup", async () => {
     for (const cwd of [
       "\\\\server.invalid\\share\\project", "//server.invalid/share/project", "\\\\?\\C:\\project",
       "\\\\.\\pipe\\project", "\\project", "/project", "C:project", "C:", "project",
       "C:\\project:stream", "C:\\NUL.txt", "C:/project/COM1",
-    ]) expect(select(cwd)).toEqual([]);
-    for (const cwd of ["C:\\project", "d:/my project/.env", "D:\\작업\\folder"]) expect(select(cwd)).toEqual([cwd]);
+    ]) expect(await folderLookups({ cwd }, "win32")).toEqual([]);
+    for (const cwd of ["C:\\project", "d:/my project/.env", "D:\\작업\\folder"]) expect(await folderLookups({ cwd }, "win32")).toEqual([cwd]);
   });
 
-  test("drops remote file URLs without probing them or falling back to cwd", () => {
+  test("drops remote file URLs without probing them or falling back to cwd", async () => {
     const remote = "file://server.invalid/share/project";
     const local = pathToFileURL(outside).href;
-    expect(automaticProjectPaths({ cwd: project, clientRoots: [remote] })).toEqual([]);
-    expect(automaticProjectPaths({ cwd: project, clientRoots: [remote, local] })).toEqual([outside]);
+    expect(await folderLookups({ clientRoots: [remote] })).toEqual([]);
+    expect(await folderLookups({ clientRoots: [remote, local] })).toEqual([outside]);
     for (const uri of ["file:////server.invalid/share", "file:///C:project", "file:///C:/project%3Astream"]) {
-      expect(automaticProjectPaths({ cwd: project, clientRoots: [uri] }, true)).toEqual([]);
+      expect(await folderLookups({ clientRoots: [uri] }, "win32")).toEqual([]);
     }
   });
 
@@ -62,7 +75,6 @@ describe("allowed folders", () => {
     expect(allowed.folders).toEqual([project]);
     expect((await resolveAllowedFolders(sources({ clientRoots: offered }))).folders).toEqual([outside]);
     expect((await resolveAllowedFolders(sources({ clientRoots: offered, roots: [home] }))).folders).toEqual([home]);
-    // A named folder that is gone must not open another one instead.
     expect((await resolveAllowedFolders(sources({ clientRoots: offered, roots: [join(home, "gone")] }))).folders).toEqual([]);
   });
 
@@ -129,7 +141,6 @@ describe("reading", () => {
     for (const path of ["\\\\127.0.0.1\\share\\a.txt", "//127.0.0.1/share/a.txt", `\\\\?\\${join(project, "code.py")}`, "code.py:hidden", join(project, "code.py:hidden")]) {
       expect(await codeOf(openLocalFile(path, allowed))).toBe("path_not_allowed");
     }
-    // Another spelling of the same place is the same place.
     const file = await openLocalFile(join(project, "code.py").toUpperCase(), allowed);
     expect(file.size).toBe(8);
     await file.close();
@@ -179,7 +190,6 @@ describe("writing", () => {
   describe("on a volume without hard links", () => {
     const path = () => join(project, "fresh.bin");
     const theirs = (): void => { rmSync(path(), { force: true }); writeFileSync(path(), "theirs"); };
-    /** Longer than one step of the copy. */
     const ours = new Uint8Array(2_500_000).map((_, at) => at % 251);
 
     /** Saves `ours`. `meanwhile` happens as soon as the copy has its own file at the name. */
@@ -303,7 +313,6 @@ describe("writing", () => {
     for (const path of ["NUL", "nul.txt", "sub/aux", "COM1", "trail.", "trail ", "sub /z.txt", "what?.txt"]) {
       expect({ path, code: await codeOf(createLocalFile(path, "x", false, allowed)) }).toEqual({ path, code: "name_not_usable" });
     }
-    // The name of the remote file counts when only a folder is given.
     for (const name of ["NUL", "a:b.txt", "results."]) expect(await codeOf(createLocalFile(".", name, false, allowed))).toBe("name_not_usable");
     expect(readdirSync(project).sort()).toEqual([".ocx", "code.py"]);
     for (const path of ["console.txt", "nul-values.csv", "a.b.c", ".env"]) expect(await save(path, "x")).toBe(join(project, path));
@@ -370,7 +379,6 @@ describe("a transfer that takes longer than one call", () => {
     const transfers = new Transfers();
     const upload = (send: SendToColab) => startUpload(transfers, send, { path: "big.bin", remotePath: "out/big.bin", runtime: "ocx-one", client: "a" }, allowed);
     const second = Promise.withResolvers<void>();
-    // The first part arrives, the second one gets this answer.
     const then = (answer: (signal: AbortSignal) => Promise<Response>): SendToColab => async (path, { signal }) => {
       if (path.includes("part=1&")) return Response.json({ path: "/content/out/big.bin" });
       second.resolve();
@@ -395,7 +403,6 @@ describe("a transfer that takes longer than one call", () => {
       });
       expect(attempts).toBe(1);
     }
-    // A refusal of the route already says what is there.
     expect(await messageOf(new ColabToolError("transfer_failed", "The runtime refused the last part."))).toBe("The runtime refused the last part.");
   });
 

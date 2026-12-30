@@ -72,7 +72,6 @@ export interface NativeMainObservationTicket {
 export interface RetainNativeMainLoginOptions {
   /** Content fingerprint; an unchanged login keeps its entry, descriptor and configured mode. */
   fingerprint: string;
-  /** The configured refresh owner, read only when a new login is retained. */
   configuredRefreshMode: () => string;
 }
 
@@ -132,11 +131,6 @@ function missingOrUnreadable(error: unknown): NativeMainAuthObservation {
   return { kind: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unreadable" };
 }
 
-/**
- * One physical observation through the #7918 reader. The bytes come from its plain read and the
- * identity from a stat before and after it; a replacement during the read leaves the identity null,
- * so nothing is retained or served for those bytes.
- */
 export function observeNativeMainAuthFile(path: string): NativeMainAuthObservation {
   let read: ReturnType<typeof readNativeMainAuthBytesWithIdentity>;
   try {
@@ -220,11 +214,6 @@ function heldFileStillLinked(fd: number | undefined): boolean {
   }
 }
 
-/**
- * The retained login for an incomplete observation of the same owner's same file, or undefined.
- * Any mismatch is itself authoritative and ends retention. `configuredRefreshMode` is read only
- * when a retained login exists.
- */
 export function retainedNativeMainLogin<T>(
   owner: NativeMainLoginOwner,
   identity: FileIdentity | null,
@@ -257,7 +246,6 @@ export function invalidationForObservation(observation: NativeMainAuthObservatio
   return undefined;
 }
 
-/** Every resolution of the refresh owner reports here; a different owner ends retention. */
 export function observeNativeMainRefreshMode(mode: string): void {
   if (lastRefreshMode !== undefined && lastRefreshMode !== mode) invalidateRetainedNativeMainLogin("refresh-mode-change");
   lastRefreshMode = mode;

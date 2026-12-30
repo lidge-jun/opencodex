@@ -1,4 +1,3 @@
-/** What the Google Colab tools tell an agent: the proxy's answers, field by field, without account data. */
 import type { ColabRuntimeSpec } from "./google-api";
 import type { JobPhase, JobView } from "./jobs";
 import type { RuntimeView } from "./runtimes";
@@ -28,14 +27,12 @@ export function failureFields({ code, message, enableUrl }: { code: string; mess
 
 const CONSOLE_HOSTS: ReadonlySet<string> = new Set(["console.cloud.google.com", "console.developers.google.com"]);
 
-/** Google's page that turns the API on, without the number of the user's project that comes with it. */
 export function agentEnableUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || !URL.canParse(value)) return undefined;
   const { protocol, host, origin, pathname } = new URL(value);
   return protocol === "https:" && CONSOLE_HOSTS.has(host) ? origin + pathname : undefined;
 }
 
-/** The arguments `colab_run` and `colab_start_runtime` take for each kind of machine. */
 function hardwareFields(specs: readonly ColabRuntimeSpec[]): ToolFields[] {
   const kinds = new Map<string, { accelerator: string; type: string; high_memory: Set<boolean> }>();
   for (const spec of specs) {
@@ -48,7 +45,6 @@ function hardwareFields(specs: readonly ColabRuntimeSpec[]): ToolFields[] {
   return [...kinds.values()].map(kind => ({ ...kind, high_memory: kind.high_memory.size === 2 ? "optional" : kind.high_memory.has(true) ? "always" : "never" }));
 }
 
-/** Why no tool can work now, with what the user can do about it. */
 function unavailable(status: ColabStatus): ToolFields | null {
   const answer = (code: string, message: string): ToolFields => ({ available: false, code, message });
   if (status.agentAccess === false) return answer("agent_access_off", "Google Colab is off for agents. Only the user can enable it with ocx colab agents on.");
@@ -58,10 +54,8 @@ function unavailable(status: ColabStatus): ToolFields | null {
   return answer("signed_out", "The user is not signed in to Google Colab, or the sign-in expired. The user can sign in with: ocx login google-colab");
 }
 
-/** `client` is the ID that came with the request for the job. A proxy from before it was kept leaves it out. */
 export type SentJob = JobView & { client?: string | null };
 
-/** `client` is the ID of the asking process. Other jobs belong to other agents, or to an earlier process of this one. */
 export function statusFields(status: ColabStatus, transfers: ToolFields[], client: string): ToolFields {
   const { runtimes, jobs, otherRuntimes, limits, plan, runtimeSpecs, problem } = status;
   const blocked = unavailable(status);
@@ -89,14 +83,12 @@ export function statusFields(status: ColabStatus, transfers: ToolFields[], clien
   };
 }
 
-/** What a job that goes on is doing, where the name of the phase alone could mislead. */
 const PHASES: Readonly<Partial<Record<JobPhase, string>>> = {
   starting_runtime: "The machine is still starting.",
   waiting_for_session: "Earlier code of the same session is still running, and this one follows it. Another session name runs beside it.",
   reattaching: "The connection to the runtime broke. That does not stop the code, and OpenCodex is connecting to it again. Do not send it again.",
 };
 
-/** The answer of a job that goes on. Changing arguments keep a client from seeing a repeated call. */
 export function unfinishedFields(jobId: string, elapsedMs: number, more: ToolFields, phase = "It keeps running."): ToolFields {
   return {
     status: "in_progress",
@@ -109,8 +101,6 @@ export function unfinishedFields(jobId: string, elapsedMs: number, more: ToolFie
 }
 
 export function jobFields(job: JobView): ToolFields {
-  // A cancellation or a wait can finish after the user withdraws access. A receipt is
-  // not an empty result, and must never instruct the caller to repeat the request.
   if (job.outputWithheld) {
     return {
       status: job.status, job_id: job.jobId, elapsed_ms: job.elapsedMs, output_withheld: true,
@@ -121,7 +111,6 @@ export function jobFields(job: JobView): ToolFields {
     };
   }
   const output = {
-    // First, because the job counts as done and a long output would hide it.
     ...(job.executionError ? { code_error: job.executionError } : {}),
     ...(job.stdout ? { stdout: job.stdout } : {}),
     ...(job.stderr ? { stderr: job.stderr } : {}),

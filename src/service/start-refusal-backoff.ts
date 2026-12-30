@@ -18,30 +18,23 @@ import { serviceRefusalStateFile, waitBeforeRefusedServiceExit } from "./start-r
 
 export { SERVICE_REFUSAL_BACKOFF, serviceRefusalDelayMs } from "./start-refusal-pacing.mjs";
 
-/**
- * Start refusals that only a person or a changed condition clears: every ownership refusal (the start
- * fences in src/cli/start-owner-fence.ts and src/cli/client-start-fence.ts, read by the service health
- * report too, src/service/health.ts) and every client-state refusal (clientStartupRefusalMessage in
- * src/client/state.ts: an interrupted disconnect, an unsafe rotation, invalid or mismatched state).
- */
 const PACED_REFUSAL = /^(?:Proxy ownership is unverified; (?:client )?startup refused|client startup refused: )/;
 
 export function isPacedStartRefusal(error: unknown): error is Error {
   return error instanceof Error && PACED_REFUSAL.test(error.message);
 }
 
-export interface ServiceRefusalBackoffIo {
+interface ServiceRefusalBackoffIo {
   path?: string;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   log?: (line: string) => void;
 }
 
-export function serviceRefusalStatePath(): string {
+function serviceRefusalStatePath(): string {
   return serviceRefusalStateFile(getConfigDir());
 }
 
-/** Wait before a refused service start exits. */
 export async function waitBeforeServiceRefusalExit(io: ServiceRefusalBackoffIo = {}): Promise<number> {
   return waitBeforeRefusedServiceExit({ write: atomicWriteFile, ...io, path: io.path ?? serviceRefusalStatePath() });
 }

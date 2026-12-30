@@ -1,5 +1,5 @@
-import { configuredAnthropicInstance, isAnthropicOAuthInstance } from "../providers/anthropic-instance";
-import { parseQuotaFailureCode, parseQuotaUnknownReason, type QuotaFailureCode, type QuotaUnknownReason, type ProviderQuota, type AccountQuotaMode } from "../providers/quota-types";
+import { configuredAnthropicInstance } from "../providers/anthropic-instance";
+import { type QuotaFailureCode, type QuotaUnknownReason, type ProviderQuota, type AccountQuotaMode } from "../providers/quota-types";
 import { parseWeeklyWindowConflicts, type WeeklyWindowConflict } from "../codex/quota-window-conflict";
 /**
  * Data-access layer for `ocx account` (issue #180) — live-proxy HTTP client and
@@ -16,6 +16,7 @@ import { getProviderRegistryEntry, providerCodexAccountMode } from "../providers
 import type { OcxConfig } from "../types";
 import { projectCodexQuotaRefreshOutcome, type CodexQuotaRefreshOutcome } from "../codex/quota-refresh-outcome";
 
+import { projectOAuthRows } from "./account-oauth-rows";
 import { projectApiKeyQuotaRows } from "./account-key-quota";
 import { projectAccountHealth, projectCircuitState } from "./account-next-actions";
 import type { OAuthHealthLabel } from "../oauth/health";
@@ -84,7 +85,7 @@ export interface AccountRow {
   pauseDetails?: import("../types/account-auto-pause").AccountPauseDetails;
 }
 
-export type ClassifyResult = { type: AccountType } | { error: string };
+type ClassifyResult = { type: AccountType } | { error: string };
 
 export type AccountStdin = NodeJS.ReadableStream & { isTTY?: boolean };
 
@@ -329,7 +330,7 @@ export interface FamilyRows {
   transportError?: string;
 }
 
-export interface CodexQuotaDto {
+interface CodexQuotaDto {
   weeklyPercent?: number;
   monthlyPercent?: number;
   weeklyResetAt?: number;
@@ -351,7 +352,7 @@ export interface CodexQuotaDto {
   credits?: CodexSpendableCredits | null;
 }
 
-export interface ProviderQuotaWindowDto {
+interface ProviderQuotaWindowDto {
   label: string;
   displayLabel?: string;
   percent: number;
@@ -554,35 +555,6 @@ function weeklyQuotaConflictsField(value: unknown): { weeklyQuotaConflicts?: Wee
   return weeklyQuotaConflicts ? { weeklyQuotaConflicts } : {};
 }
 
-interface OAuthAccountDto {
-  circuitState?: unknown;
-  id: string;
-  alias?: string;
-  email?: string;
-  active?: boolean;
-  needsReauth?: boolean;
-  healthLabel?: unknown;
-  /** Present only for providers that support operator pause (generic OAuth pools). */
-  paused?: boolean;
-  pauseDetails?: import("../types/account-auto-pause").AccountPauseDetails;
-  autoSwitchThresholdOverride?: number | null;
-  needsReauthReason?: "verify_account";
-  needsReauthCause?: "tos_violation";
-  autoSelectable?: boolean;
-  skipReason?: unknown;
-  /** Always sent by the management route; explicitly `null` when the tier is unknown. */
-  plan?: string | null;
-  quota?: CodexQuotaDto | null;
-  quotaUnavailable?: boolean;
-  quotaFailure?: unknown;
-  quotaUnknownReason?: unknown;
-}
-
-function isKiroSkipReason(value: unknown): value is NonNullable<AccountRow["skipReason"]> {
-  return value === "paused" || value === "needs_reauth" || value === "suspended"
-    || value === "cooldown" || value === "quota_exhausted";
-}
-
 async function fetchOAuthRows(
   deps: AccountDeps,
   baseUrl: string,
@@ -610,36 +582,7 @@ async function fetchOAuthRows(
   if (res.status !== 200) return { rows: [], activeId: null, status: res.status, errorJson: res.json };
   if (!validRoster(res.json?.accounts)) return malformedRoster();
   const activeId = typeof res.json.activeAccountId === "string" ? res.json.activeAccountId : null;
-  const accounts = res.json.accounts as OAuthAccountDto[];
-  const rows = accounts.map((a, i) => ({
-    provider: name,
-    type: "oauth" as const,
-    id: a.id,
-    label: a.alias ?? a.email ?? `Account ${i + 1}`,
-    email: a.email,
-    active: a.active ?? a.id === activeId,
-    needsReauth: a.needsReauth,
-    ...projectCircuitState(a.circuitState),
-    ...projectAccountHealth(a, name, a.id),
-    // Unknown display details are dropped defensively; paused remains authoritative.
-    ...(a.paused === true ? { paused: true, pauseDetails: accountPauseDetailsSchema.safeParse(a.pauseDetails).data } : {}),
-    ...(isAnthropicOAuthInstance(name) && Object.hasOwn(a, "autoSwitchThresholdOverride") ? { autoSwitchThresholdOverride: a.autoSwitchThresholdOverride } : {}),
-    ...(a.needsReauthReason === "verify_account" ? { needsReauthReason: a.needsReauthReason } : {}),
-    ...(a.needsReauthReason === "verify_account" && a.needsReauthCause === "tos_violation" ? { needsReauthCause: a.needsReauthCause } : {}),
-    ...(name === "kiro" && typeof a.autoSelectable === "boolean"
-      ? { autoSelectable: a.autoSelectable } : {}),
-    ...(name === "kiro" && a.autoSelectable === false && isKiroSkipReason(a.skipReason)
-      ? { skipReason: a.skipReason } : {}),
-    // Forward the server's answer verbatim. An absent key means the proxy predates tier
-    // reporting while `null` means it checked and found no tier — collapsing either
-    // direction would destroy the one distinction this field exists to make.
-    ...(Object.hasOwn(a, "plan") ? { plan: a.plan } : {}),
-    ...(a.quota !== undefined ? { quota: a.quota } : {}),
-    ...(a.quotaUnavailable !== undefined ? { quotaUnavailable: a.quotaUnavailable } : {}),
-    ...(a.quotaUnavailable === true && parseQuotaFailureCode(a.quotaFailure)
-      ? { quotaFailure: parseQuotaFailureCode(a.quotaFailure) } : {}),
-    ...(parseQuotaUnknownReason(a.quotaUnknownReason) ? { quotaUnknownReason: parseQuotaUnknownReason(a.quotaUnknownReason) } : {}),
-  }));
+  const rows = projectOAuthRows(name, res.json.accounts, activeId);
   return { rows, activeId, status: 200, pool: res.json.pool };
 }
 

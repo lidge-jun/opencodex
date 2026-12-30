@@ -281,8 +281,6 @@ describe("Reserve catalog metadata is not permission", () => {
       ],
       default_reasoning_level: "ultra",
     });
-    // Other rows in the merged catalog legitimately lose rungs against {medium}; the point
-    // is that nothing clampable was taken from the Reserve row.
     expect(diagnostic.removedEfforts).not.toContain("max");
     expect(diagnostic.removedEfforts).not.toContain("ultra");
     expect(diagnostic.affectedModels).not.toContain("personal/gpt-reserve");
@@ -305,12 +303,6 @@ describe("Reserve catalog metadata is not permission", () => {
   });
 });
 
-/**
- * #4811: the Reserve row is account-qualified, so an authless install with no main-account
- * selector produces nothing at all. An omission has no row to carry a reason, so the two
- * properties that matter are that the explanation reaches the operator who opted in, and that
- * it stays silent for the default install that never asked for a Reserve row.
- */
 describe("reserve catalog suppression reason", () => {
   const selectors = { mainSelectors: [], includeAccountBoundNativeOpenAi: true } as const;
 

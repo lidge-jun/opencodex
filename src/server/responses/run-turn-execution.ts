@@ -93,7 +93,6 @@ const RUNTURN_WS_ROUTE_STATE_KEYS = [
   "_reasoningReplayScope",
 ] as const;
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function executeResponsesRunTurn(
   requestContext: Pick<ResponsesRequestContext, "req" | "options" | "logCtx" | "config">,
   admissionState: ResponsesAdmissionState,
@@ -192,12 +191,6 @@ export async function executeResponsesRunTurn(
   } = responseEffects;
   const { routedCompaction } = sidecarState;
 
-  // LOCAL PATCH (runturn-websearch): resolving the OpenAI search credential can
-  // hold the account's sole cooldown-recovery probe lease. The fetch path hands
-  // it back through the bridge's onFinalize; runTurn owns no such hook, so this
-  // turn releases it on every exit — normal end, error, cancel, and every
-  // pre-response failure below. After an executed search the outcome recorder
-  // already settled the lease, making each release a generation-bound no-op.
   const releaseSearchProbeLease = (): void => {
     sidecarState.openAiSidecar?.releaseProbeLease?.();
   };
@@ -275,10 +268,6 @@ export async function executeResponsesRunTurn(
       }
     }
   }
-  // When Codex declared hosted web_search and a sidecar plan resolves, drive
-  // the routed model through the same search interception the fetch-path loop
-  // runs — injected as a function tool, calls intercepted, results appended to
-  // the message history between runTurn dispatches.
   let wsPlan: ReturnType<typeof planWebSearch>;
   try {
     wsPlan = !routedCompaction
@@ -333,16 +322,9 @@ export async function executeResponsesRunTurn(
       releaseSearchProbeLease();
       throw error;
     }
-    // One attempt of the runTurn transport, against an explicit queue. The
-    // empty-completion guard re-invokes the IDENTICAL turn (same parsed request,
-    // same forwarded headers, same abort signal) through a fresh queue, so the
-    // attempt body must not capture the first queue. Each attempt consumes its
-    // own provider pacing slot (#1584): retries are paced like first attempts.
-    // LOCAL PATCH (runturn-websearch): dispatch sequence. A 429 preflight
-    // rotation replays the turn while the abandoned attempt may still be
-    // in-flight; only the latest dispatch may merge adapter-written route
-    // state back onto `parsed`, or the superseded attempt would restore the
-    // failed account's cursor/continuation over the rotation's rebind.
+    // One attempt of the runTurn transport, against an explicit queue. The empty-completion guard
+    // re-invokes the IDENTICAL turn (same parsed request, same forwarded headers, same abort signal)
+    // through a fresh queue, so the attempt body must not capture the first queue.
     type KeyBinding = Extract<NonNullable<ReturnType<typeof adapterBindings.get>>, { kind: "api-key" }>;
     const failedKeyBindings = new WeakMap<Extract<AdapterEvent, { type: "error" }>, KeyBinding>();
     const failedKeys = new Set<string>();
@@ -414,9 +396,6 @@ export async function executeResponsesRunTurn(
           {
             providerName: route.providerName,
             modelId: route.modelId,
-            // runTurnAttempt acquired this logical turn's first physical-request slot above.
-            // Cursor HTTP/1.1 consumes it for RunSSE; every BidiAppend and redial then waits on
-            // the same provider queue through this stateful wrapper.
             pacingSlotAcquired: true,
             pacingSlot,
             turnScopedPacing: true,
@@ -484,10 +463,6 @@ export async function executeResponsesRunTurn(
               message: err.message,
             }
           : err instanceof SendBudgetExhaustedError
-            // A structured terminal, not a bare message. The turn is already committed to an
-            // SSE response by the time most of these arrive, so the only way to carry "this
-            // proxy refused" to the client is on the event itself -- an unstructured message
-            // is inferred back to 502, which the Codex client retries.
             ? {
                 type: "error",
                 status: 429,
@@ -528,10 +503,6 @@ export async function executeResponsesRunTurn(
       void runTurnAttempt(iterQueue, undefined, false, iterParsed);
       const stream = iterQueue.stream();
       if (!runTurnFailoverArmed()) return orderMessagesOutput(stream);
-      // LOCAL PATCH (runturn-websearch): a post-search iteration can open on a
-      // 429 too — the search cells already reached the client, so only this
-      // answer call rotates. Preflight replays it on the next account with the
-      // grown history intact; a mid-stream error still ends the turn as before.
       return orderMessagesOutput((async function* () {
         yield* await preflightRunTurnFailover(stream, iterParsed);
       })());
@@ -750,10 +721,6 @@ export async function executeResponsesRunTurn(
           hop.permit?.release();
           return false;
         }
-        // The caller replays the turn on this rotation, and a runTurn adapter dispatches through
-        // its own reservation ladder -- Cursor reserves once per physical send. Confirming here
-        // would leave that ladder to charge the same replay a second time (#4709), so hand the
-        // reservation down and let the send that actually happens spend it.
         sendBudgetState.pendingHopPermit = hop.permit;
         return true;
       } catch {
@@ -934,10 +901,6 @@ export async function executeResponsesRunTurn(
         ? Date.now() + (resolveStallTimeoutSec(stallTimeoutSec) || DEFAULT_STALL_TIMEOUT_SEC) * 1_000
         : undefined;
       if (runTurnFailoverArmed()) {
-        // Preflight holds heartbeats, pre-output reasoning up to the reasoning hold bound,
-        // and the first meaningful event. A first-event 429 or zero-output token-limit terminal
-        // can be replayed transparently; after any output reaches the bridge or the reasoning
-        // hold expires, a later error stays terminal.
         eventSource = await preflightRunTurnFailover(eventSource, wsFirstParsed, preflightDeadlineAt);
       }
       if (authRecoveryRefusal) {
@@ -1089,10 +1052,6 @@ export async function executeResponsesRunTurn(
         },
       );
       const bridgeTurnAc = new AbortController();
-      // LOCAL PATCH (runturn-websearch): sidecar resolution may hold the
-      // account's cooldown-recovery probe. Hand it back when the stream ends —
-      // completion, failure, or client cancel; a search that ran already
-      // settled it through recordOutcome, so this release is a safe no-op then.
       const trackedSse = trackStreamLifetime(sseStream, bridgeTurnAc, releaseSearchProbeLease, options.turnAdmissionLease);
       const response = new Response(delivery ? delivery.track(trackedSse) : trackedSse, {
         headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no" },

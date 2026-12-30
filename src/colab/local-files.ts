@@ -1,11 +1,3 @@
-/**
- * Local files of the Google Colab tools. The MCP process reads and writes them itself, so the
- * running proxy never opens a path an agent names.
- *
- * A file is reached only inside the allowed folders: the path is resolved to its real place first,
- * so no symbolic link or Windows junction leads out, and after opening, the open file is compared
- * with that place again. Contents pass through in parts, never as a whole.
- */
 import { randomUUID } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import fs, { lstat, mkdir, open, readdir, realpath, rm, stat, type FileHandle } from "node:fs/promises";
@@ -15,16 +7,12 @@ import { fileURLToPath } from "node:url";
 import { isPathWithinRoot } from "../agy-delegation/workspace";
 import { transientWindowsReplaceCode } from "../lib/windows-atomic-replace";
 
-/** One request to the proxy carries at most this much of a file. */
 export const FILE_PART_BYTES = 16 * 1024 * 1024;
-/** One part goes through the proxy to Google, over the user's own line. */
 export const FILE_PART_TIMEOUT_MS = 15 * 60_000;
-/** `colab_run` sends code as JSON; anything longer belongs in an uploaded file. */
 export const MAX_CODE_CHARS = 1_000_000;
 
-export type LocalFileErrorCode = "path_not_allowed" | "name_not_usable" | "file_not_found" | "not_a_file" | "file_exists" | "file_changed" | "code_file_invalid" | "file_not_saved";
+type LocalFileErrorCode = "path_not_allowed" | "name_not_usable" | "file_not_found" | "not_a_file" | "file_exists" | "file_changed" | "code_file_invalid" | "file_not_saved";
 
-/** Text for the agent. It names only paths the agent gave and the allowed folders. */
 export class LocalFileError extends Error {
   constructor(readonly code: LocalFileErrorCode, message: string) {
     super(message);
@@ -33,15 +21,13 @@ export class LocalFileError extends Error {
 }
 
 export interface AllowedFolders {
-  /** Real paths. Relative paths start at the first one. */
   folders: string[];
-  /** Kept out also when it lies inside an allowed folder: it holds the sign-ins. */
   openCodexHome: string | null;
 }
 
 async function realFolder(path: string, automatic = false): Promise<string | null> {
   try {
-    const real = await realpath(path);
+    const real = await fs.realpath(path);
     if (automatic && process.platform === "win32" && !isWindowsProjectPath(real)) return null;
     return (await stat(real)).isDirectory() ? real : null;
   } catch {
@@ -49,26 +35,21 @@ async function realFolder(path: string, automatic = false): Promise<string | nul
   }
 }
 
-export interface FolderSources {
-  /** `--root` values. They win over everything else. */
+interface FolderSources {
   roots: readonly string[];
-  /** `file:` addresses the client offers as its MCP roots. */
   clientRoots: readonly string[];
   cwd: string;
   openCodexHome: string;
   home?: string;
 }
 
-// Even probing a UNC path can send credentials. Require a drive and an absolute
-// path on that drive, excluding device names and alternate streams as well.
 function isWindowsProjectPath(path: string): boolean {
   return /^[a-z]:[\\/]/i.test(path) && path.slice(3).split(/[\\/]/).every(
     part => part === "." || part === ".." || !UNUSABLE_ON_WINDOWS.test(part),
   );
 }
 
-/** Select automatic candidates without touching the file system. An invalid offer never enables cwd. */
-export function automaticProjectPaths({ clientRoots, cwd }: Pick<FolderSources, "clientRoots" | "cwd">, windows = process.platform === "win32"): string[] {
+function automaticProjectPaths({ clientRoots, cwd }: FolderSources): string[] {
   const paths = clientRoots.length === 0 ? [cwd] : clientRoots.flatMap(uri => {
     try {
       if (!uri.startsWith("file:")) return [];
@@ -76,7 +57,7 @@ export function automaticProjectPaths({ clientRoots, cwd }: Pick<FolderSources, 
       return url.hostname ? [] : [fileURLToPath(url)];
     } catch { return []; }
   });
-  return windows ? paths.filter(isWindowsProjectPath) : paths;
+  return process.platform === "win32" ? paths.filter(isWindowsProjectPath) : paths;
 }
 
 export async function resolveAllowedFolders(sources: FolderSources): Promise<AllowedFolders> {
@@ -86,8 +67,6 @@ export async function resolveAllowedFolders(sources: FolderSources): Promise<All
   const real = await Promise.all(paths.map(path => realFolder(path, automatic)));
   const candidates = [...new Set(real.filter(folder => folder !== null))];
   if (!automatic) return { folders: candidates, openCodexHome };
-  // A client can advertise its startup folder as a root. Apply the same project checks
-  // to both sources, without substituting an unrelated cwd for a rejected folder.
   const home = await realFolder(sources.home ?? homedir());
   const folders = candidates.filter(folder => parse(folder).root !== folder
     && (home === null || !isPathWithinRoot(home, folder))
@@ -106,12 +85,10 @@ function assertInside(real: string, path: string, allowed: AllowedFolders): void
   if (!allowed.folders.some(folder => isPathWithinRoot(real, folder))) throw notAllowed(path, allowed);
 }
 
-/** The absolute path, before anything is touched. */
 function absolutePath(path: string, allowed: AllowedFolders): string {
   if (allowed.folders.length === 0 || path.includes("\0")) throw notAllowed(path, allowed);
   const absolute = isAbsolute(path) ? resolve(path) : resolve(allowed.folders[0]!, path);
   if (process.platform === "win32") {
-    // Looking at a network path already signs in to that computer, and "file:name" is a hidden stream.
     const network = /^[\\/]{2}/.test(absolute) && !allowed.folders.some(folder => isPathWithinRoot(absolute, folder));
     if (network || absolute.slice(parse(absolute).root.length).includes(":")) throw notAllowed(path, allowed);
   }
@@ -120,7 +97,6 @@ function absolutePath(path: string, allowed: AllowedFolders): string {
 
 const isMissing = (error: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
-/** Whether `handle` is the regular file that stands at `real`, reached through no link. */
 async function standsAt(handle: FileHandle, real: string): Promise<boolean> {
   return stillAt(await handle.stat({ bigint: true }), real);
 }
@@ -130,10 +106,9 @@ async function stillAt(opened: BigIntStats, real: string): Promise<boolean> {
   return opened.isFile() && there.isFile() && opened.dev === there.dev && opened.ino === there.ino && await realpath(real) === real;
 }
 
-export interface LocalSource {
+interface LocalSource {
   name: string;
   size: number;
-  /** Fill `buffer` from `offset` on. Refuses when the file became shorter. */
   read(buffer: Uint8Array, offset: number): Promise<void>;
   close(): Promise<void>;
 }
@@ -145,7 +120,6 @@ export async function openLocalFile(path: string, allowed: AllowedFolders): Prom
     const real = await realpath(absolute);
     assertInside(real, path, allowed);
     if (!(await lstat(real)).isFile()) throw new LocalFileError("not_a_file", `${path} is not a file. Pack a folder into one archive first.`);
-    // Without waiting: opening a pipe put there since would hang until somebody writes to it.
     handle = await open(real, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     if (!await standsAt(handle, real)) throw new LocalFileError("file_changed", `${path} was replaced while it was opened. Try again.`);
   } catch (error) {
@@ -185,7 +159,6 @@ export async function readCodeFile(path: string, allowed: AllowedFolders): Promi
   }
 }
 
-/** Device names, a dot or a space at the end and these characters: Windows would store them for us, but most programs could not open the file again. */
 const UNUSABLE_ON_WINDOWS = /^(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[1-9\u00b9\u00b2\u00b3])[ ]*(?:\.|$)|[. ]$|[<>:"|?*\u0000-\u001f]/i;
 
 function assertUsableName(name: string): void {
@@ -193,7 +166,6 @@ function assertUsableName(name: string): void {
   throw new LocalFileError("name_not_usable", `"${name}" cannot be used as the name of a file or folder on Windows. Give a local path with another name.`);
 }
 
-/** The real path of a folder below an allowed one, created where it is missing. */
 async function realParent(absolute: string, path: string, allowed: AllowedFolders): Promise<string> {
   const missing: string[] = [];
   let existing = dirname(absolute);
@@ -204,7 +176,6 @@ async function realParent(absolute: string, path: string, allowed: AllowedFolder
       if (missing.length === 0) return real;
       missing.forEach(assertUsableName);
       await mkdir(join(real, ...missing), { recursive: true });
-      // Read again: only what stands there now counts.
       const created = await realpath(join(real, ...missing));
       assertInside(created, path, allowed);
       return created;
@@ -217,17 +188,10 @@ async function realParent(absolute: string, path: string, allowed: AllowedFolder
 }
 
 export interface LocalTarget {
-  /** The full path the file will have. */
   path: string;
   write(part: Uint8Array): Promise<void>;
-  /** Keep a staged result from aging out while the source is being verified. */
   touch(): Promise<void>;
-  /**
-   * Give the finished file its name. Until then nothing stands at `path`. It takes one step, except
-   * for a new file on a volume without hard links, where the content is copied under the name.
-   */
   commit(signal?: AbortSignal, authorize?: () => Promise<FileGrant>): Promise<void>;
-  /** Forget an unfinished file. Harmless after `commit`. */
   discard(): Promise<void>;
 }
 
@@ -239,14 +203,10 @@ function alreadyThere(path: string): LocalFileError {
 
 const taken = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "EEXIST";
 
-/** Issue the file operation synchronously. Its completion is awaited outside the policy lock. */
 type FileSubmission = <T>(issue: () => Promise<T>) => Promise<T>;
-/** Only a stale, unused grant can request a new decision and a fresh path check. */
 export type FileGrant = <T>(issue: () => Promise<T>) => Promise<T> | "refresh";
-/** Keep a policy refusal distinct from a filesystem error. */
 class AccessCheckFailed extends Error {}
 
-/** Fails when the name is taken, without a moment in which another file could be replaced. */
 async function publishNew(temporary: string, target: string, path: string, publish: FileSubmission, signal?: AbortSignal): Promise<void> {
   let attempted = false;
   try {
@@ -257,17 +217,11 @@ async function publishNew(temporary: string, target: string, path: string, publi
   } catch (error) {
     if (!attempted) throw error;
     if (taken(error)) throw alreadyThere(path);
-    // For example FAT32, exFAT or a cloud drive: no hard links.
     await copyToNew(temporary, target, path, publish, signal);
   }
-  // The file is saved now. What another program still holds goes with a later download.
   await fs.rm(temporary, { force: true }).catch(() => undefined);
 }
 
-/**
- * Only the open handle identifies our copy. Even after an identity check another writer can take
- * the name before an unlink. Leave the entry in place and try to clear our bytes by handle.
- */
 async function emptyCopy(copy: FileHandle): Promise<void> {
   for (let attempt = 1; attempt <= 5; attempt += 1) {
     try { return await copy.truncate(0); }
@@ -278,10 +232,6 @@ async function emptyCopy(copy: FileHandle): Promise<void> {
   }
 }
 
-/**
- * Write the content into a file that this call creates itself. A rename onto a reserved name could
- * replace what another writer put there meanwhile; here such a file is never written to or removed.
- */
 async function copyToNew(temporary: string, target: string, path: string, publish: FileSubmission, signal?: AbortSignal): Promise<void> {
   const from = await fs.open(temporary, "r");
   let to: FileHandle | undefined;
@@ -309,7 +259,6 @@ async function copyToNew(temporary: string, target: string, path: string, publis
   }
 }
 
-/** Replace what stands at the name. On Windows a virus scanner can hold the old file for a moment. */
 async function publishOver(temporary: string, target: string, publish: FileSubmission): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try { return await publish(() => fs.rename(temporary, target)); }
@@ -322,10 +271,6 @@ async function publishOver(temporary: string, target: string, publish: FileSubmi
 
 const UNFINISHED = /^\.ocx-colab-[0-9a-f-]{36}\.part$/;
 
-/**
- * Remove unfinished downloads of processes that were ended hard. A running one writes at least once
- * per part, so a file that rests much longer has no owner. `now` is the time of the same file system.
- */
 async function removeAbandoned(folder: string, now: number): Promise<void> {
   for (const name of (await readdir(folder)).filter(entry => UNFINISHED.test(entry))) {
     const path = join(folder, name);
@@ -334,7 +279,6 @@ async function removeAbandoned(folder: string, now: number): Promise<void> {
   }
 }
 
-/** `fallbackName` is used when `path` is an existing folder. */
 export async function createLocalFile(path: string, fallbackName: string, overwrite: boolean, allowed: AllowedFolders): Promise<LocalTarget> {
   const notSaved = (error: unknown): LocalFileError => error instanceof LocalFileError ? error
     : new LocalFileError("file_not_saved", `${path} could not be saved. Check that the folder can be written, the disk is not full and no program has the file open.`);
@@ -354,7 +298,6 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
     if (present && !overwrite) throw alreadyThere(path);
     const temporary = join(parent, `.ocx-colab-${randomUUID()}.part`);
     const handle = await open(temporary, "wx");
-    // Somebody else may be faster, or the file may be held: it is only tidying up.
     await handle.stat().then(({ mtimeMs }) => removeAbandoned(parent, mtimeMs)).catch(() => undefined);
     let state: "open" | "closed" | "done" = "open";
     let staged: BigIntStats | undefined;
@@ -392,7 +335,6 @@ export async function createLocalFile(path: string, fallbackName: string, overwr
               let permission: FileGrant | undefined;
               try { permission = await authorize?.(); }
               catch (cause) { throw new AccessCheckFailed("Could not confirm file access", { cause }); }
-              // Check the path after the proxy answers, including on a retry or copy fallback.
               if (await realpath(parent) !== parent || !await stillAt(opened, temporary)) {
                 throw new LocalFileError("file_changed", `The folder or staged file of ${path} changed during the download. Try again.`);
               }

@@ -1,13 +1,3 @@
-/**
- * Presentation-only classification of an upstream failure into a small closed set of conditions.
- *
- * The output is what request logs and client-facing error text may name. It never carries input
- * bytes: callers pass bounded structured tokens (status, type, code, reason) and optionally the
- * upstream message, which is read here only through fixed lowercase keyword sets and never stored
- * or returned. Routing, retry and recovery keep using their own classifiers (src/lib/errors.ts);
- * this module must not feed them.
- */
-
 import { isDefiniteContextOverflow } from "./context-overflow-verdict";
 
 export const UPSTREAM_CONDITIONS = [
@@ -109,10 +99,6 @@ function statusFallback(status: number): UpstreamCondition | undefined {
   return undefined;
 }
 
-/**
- * Precedence starts with 401, then exact transport codes, then other structured evidence.
- * Keywords apply only to 4xx statuses. The bare status is the final fallback.
- */
 export function classifyUpstreamCondition(evidence: UpstreamConditionEvidence): UpstreamCondition | undefined {
   const { status } = evidence;
   if (!Number.isInteger(status)) return undefined;

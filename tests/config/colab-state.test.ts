@@ -189,14 +189,13 @@ describe("stored settings", () => {
 
   test("a write waits for no one: a held settings lock is reported", async () => {
     // Another process holds the lock, as a second CLI or the proxy would.
-    const ready = join(google.home, "ready");
     const holder = Bun.spawn([process.execPath, "-e", `
       const { withConfigMutationLockSync } = await import(${JSON.stringify(join(import.meta.dir, "../../src/config/mutation-lock.ts"))});
-      withConfigMutationLockSync(() => { require("node:fs").writeFileSync(${JSON.stringify(ready)}, ""); Bun.sleepSync(20_000); });
-    `], { env: { ...process.env, OPENCODEX_HOME: google.home }, stdout: "ignore", stderr: "ignore" });
+      withConfigMutationLockSync(() => { require("node:fs").writeSync(1, "ready"); Bun.sleepSync(20_000); });
+    `], { env: { ...process.env, OPENCODEX_HOME: google.home }, stdout: "pipe", stderr: "ignore" });
     try {
-      for (let attempt = 0; attempt < 400 && !existsSync(ready); attempt += 1) await Bun.sleep(25);
-      expect(existsSync(ready)).toBe(true);
+      const ready = await holder.stdout.getReader().read();
+      expect(new TextDecoder().decode(ready.value)).toBe("ready");
       expect(code(() => importColabClient(clientFile()))).toBe("settings_busy");
       expect(existsSync(statePath())).toBe(false);
     } finally {

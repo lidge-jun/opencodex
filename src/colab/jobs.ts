@@ -1,11 +1,3 @@
-/**
- * Jobs: code that runs on a runtime, or the start of one, apart from the request that asked for it.
- *
- * An agent waits a while, gets "in_progress" and asks again, so no client time limit ends the work.
- * The code goes on when an agent stops asking. Only `cancel`, the job's own time limit and the end
- * of the runtime stop it. A cancel is answered soon. When the runtime has not confirmed the end of
- * the code by then, that is pursued without the job, and the next code of the session waits for it.
- */
 import { createHash, randomUUID } from "node:crypto";
 import type { ColabClock } from "./clock";
 import { ColabRequestError, describeColabError, type ColabFailure } from "./errors";
@@ -17,36 +9,25 @@ import { DEFAULT_IDLE_MINUTES, fits, type ColabRuntimes, type ColabSession, type
 const MINUTE_MS = 60_000;
 const MAX_JOBS = 64;
 const KEEP_FINISHED_MS = 30 * MINUTE_MS;
-/** So long an agent that cancels waits for the end of the code. */
 const CANCEL_ANSWER_MS = 20_000;
-/** So many minutes a runtime that exists may leave open whether code ended that has to stop. */
 const STUCK_MINUTES = 10;
-/** What only the user can put right. Until then every try to connect again fails. */
 const NEEDS_USER: ReadonlySet<string> = new Set(["sign_in_again", "permission_denied", "api_not_enabled"]);
 const UNCONFIRMED = "The runtime has not confirmed that the code ended, so it may still be running. OpenCodex goes on stopping it. If the code ignores that, its Python process is ended and the variables are gone. To end it for certain, stop the runtime.";
 
 export interface JobView extends Partial<JobOutput> {
   jobId: string;
-  /** A receipt only. Agent access was off or could not be verified. */
   outputWithheld?: true;
   kind: "run" | "start";
-  /** The ID its client sent, by which that client knows its own jobs. Null when it sent none. */
   client: string | null;
-  /** Code that raised an error is "done": `executionError` says so. */
   status: "in_progress" | "done" | "failed" | "cancelled";
   phase?: JobPhase;
   elapsedMs: number;
-  /** By which a client tells its latest job. Missing in a receipt. */
   startedAt?: number;
-  /** Admission order for jobs that start in the same millisecond. */
   startOrder?: number;
   runtime: RuntimeView | null;
   session?: string;
-  /** In progress, it says what the user has to put right before OpenCodex can reach the runtime again. */
   failure?: ColabFailure;
-  /** Set when `releaseAfter` was asked for: whether Google confirmed that the runtime is gone. */
   releasedRuntime?: boolean;
-  /** The runtime was not given back although `releaseAfter` was asked for, because another client has used it meanwhile. */
   keptRuntime?: true;
 }
 
@@ -62,25 +43,21 @@ export interface Job {
   readonly runtime: OwnRuntime;
   readonly session?: string;
   phase: JobPhase;
-  /** What the user has to put right before OpenCodex can reach the runtime again. */
   obstacle?: ColabFailure;
-  /** Aborts when the agent cancels. */
   readonly cancelled: AbortController;
-  /** What its code has printed so far. It is part of the answer however the job ends. */
   readonly output: OutputCollector;
   outcome?: JobOutcome;
   finishedAt?: number;
   settled: Promise<void>;
 }
 
-export interface StartRequest extends HardwareWish {
+interface StartRequest extends HardwareWish {
   client: string | null;
   idleMinutes: number;
 }
 
-export interface RunRequest extends HardwareWish {
+interface RunRequest extends HardwareWish {
   code: string;
-  /** One coding client. It gets a session of its own unless it names one. */
   client: string;
   runtime?: string;
   session?: string;
@@ -100,8 +77,7 @@ function stillSaved(job: Job, saved = colabRegistrations().saved): boolean {
   return !!job.runtime.registrationId && saved.get(job.runtime.account) === job.runtime.registrationId && !stoppedBySignOut(job);
 }
 
-/** Two agents never share variables by accident, because each client has its own session name. */
-export function sessionOfClient(client: string): string {
+function sessionOfClient(client: string): string {
   return `agent-${createHash("sha256").update(client).digest("hex").slice(0, 16)}`;
 }
 
@@ -113,9 +89,6 @@ export class ColabJobs {
 
   constructor(readonly runtimes: ColabRuntimes, readonly kernels: ColabKernels, readonly clock: ColabClock) {}
 
-  // --- Public surface ----------------------------------------------------------------------------
-
-  /** Start a runtime. Refusals that need no answer from Google's side throw here. */
   async start(request: StartRequest): Promise<Job> {
     this.#makeRoom();
     let runtime: OwnRuntime;
@@ -133,7 +106,6 @@ export class ColabJobs {
     const { client, idleMinutes, releaseAfter } = request;
     const session = request.session ?? sessionOfClient(client);
     const named = request.runtime === undefined ? undefined : this.#named(request.runtime, request);
-    // Ending a runtime takes away what others keep on it.
     let runtime = named ?? this.runtimes.pick(request, { client, session, alone: releaseAfter });
     if (!runtime) {
       this.#starting += 1;
@@ -144,7 +116,6 @@ export class ColabJobs {
       }
     }
     this.runtimes.noteUse(runtime, client, "ran");
-    // Whoever else keeps files on it may count on the time it has now.
     if (idleMinutes !== undefined) runtime.idleMinutes = named || this.runtimes.usedOnlyBy(runtime, client) ? idleMinutes : Math.max(idleMinutes, runtime.idleMinutes);
     return this.#add("run", runtime, client, session, async (job, deadline) => {
       await this.#untilReady(job);
@@ -165,7 +136,6 @@ export class ColabJobs {
     return job;
   }
 
-  /** A new wait cannot discover old jobs. A known job stopped by logout can acknowledge that stop. */
   follow(id: string): Job {
     const job = this.get(id);
     if (stillSaved(job)) return job;
@@ -173,7 +143,6 @@ export class ColabJobs {
     throw new ColabRequestError("job_not_found");
   }
 
-  /** Wait until the job is over, `waitMs` have passed or the caller has gone. The job does not notice. */
   async wait(job: Job, waitMs: number, caller?: AbortSignal): Promise<void> {
     if (job.outcome || waitMs <= 0) return;
     const over = new AbortController();
@@ -182,13 +151,11 @@ export class ColabJobs {
     over.abort();
   }
 
-  /** Following an existing job survives an account switch. Asking it to stop is a new action. */
   cancel(job: Job): void {
     if (job.runtime.account !== currentColabAccount() || !stillSaved(job)) throw new ColabRequestError("job_not_found");
     if (!job.outcome) job.cancelled.abort(CANCELLED);
   }
 
-  /** Null selects all saved accounts. No job metadata survives the removal of its account. */
   views(account: string | null): JobView[] {
     this.#prune();
     const saved = colabRegistrations().saved;
@@ -196,13 +163,11 @@ export class ColabJobs {
       .map(job => this.#view(job, false));
   }
 
-  /** A cancellation must still be possible without granting a read of the job or its runtime. */
   receipt(job: Job): JobView {
     const failure = job.outcome?.failure;
     return {
       jobId: job.id, kind: job.kind, status: job.outcome?.status ?? "in_progress", outputWithheld: true,
       client: null, runtime: null, elapsedMs: Math.max(0, (job.finishedAt ?? this.clock.now()) - job.startedAt),
-      // Only locally generated reasons for stopping may cross this boundary.
       ...(failure?.code === "still_running" || failure?.code === "session_ended" ? { failure } : {}),
       ...(failure?.code === "not_signed_in" && stoppedBySignOut(job)
         ? { failure: { code: "not_signed_in", message: "The Google Colab sign-in ended while this was running, so its runtime was stopped." } } : {}),
@@ -231,14 +196,11 @@ export class ColabJobs {
     };
   }
 
-  // --- Life of a job -----------------------------------------------------------------------------
-
   #prune(): void {
     const now = this.clock.now();
     for (const [id, job] of this.#jobs) if (job.finishedAt !== undefined && now - job.finishedAt >= KEEP_FINISHED_MS) this.#jobs.delete(id);
   }
 
-  /** Forget the oldest finished job when there are too many. Running ones are never forgotten. */
   #makeRoom(): void {
     this.#prune();
     if (this.#jobs.size + this.#starting < MAX_JOBS) return;
@@ -255,7 +217,6 @@ export class ColabJobs {
     return runtime;
   }
 
-  /** `work` gets the result. Releasing the runtime belongs to the job, so a finished one says whether that worked. */
   #add(kind: Job["kind"], runtime: OwnRuntime, client: string | null, session: string | undefined, work: (job: Job, deadline: Promise<JobOutcome>) => Promise<JobOutcome>, wish?: ReleaseWish): Job {
     const startedAt = this.clock.now();
     this.#startOrder = this.#lastStart === startedAt ? this.#startOrder + 1 : 1;
@@ -271,7 +232,6 @@ export class ColabJobs {
       const deadline = this.#unconfirmed(job);
       const outcome = await work(job, deadline).catch((error: unknown) => this.#failed(job, error));
       const output = kind === "run" ? job.output.read() : {};
-      // Cleanup continues even if the cancellation budget was spent waiting for the code.
       const cleanup = this.runtimes.jobEnded(runtime, job.id, wish);
       const released = await Promise.race([cleanup, deadline.then(() => false)]);
       const kept = wish !== undefined && !released && runtime.releaseWish === undefined;
@@ -289,7 +249,6 @@ export class ColabJobs {
     return { status: "failed", failure };
   }
 
-  /** Wait for a runtime that is starting. */
   async #untilReady({ runtime, cancelled: { signal } }: Job): Promise<void> {
     const waiting = new AbortController();
     await Promise.race([runtime.ready, new Promise<never>((_resolve, reject) => {
@@ -298,7 +257,6 @@ export class ColabJobs {
     })]).finally(() => waiting.abort());
   }
 
-  /** A session does one thing after the other: `work` has its turn until it settles. Waiting here instead lets a cancel stop only its own code. */
   async #inTurn<T>(job: Job, name: string, work: (session: ColabSession) => Promise<T>): Promise<T> {
     const { runtime } = job;
     const session: ColabSession = runtime.sessions.get(name) ?? { tail: Promise.resolve(), waiting: 0 };
@@ -306,7 +264,6 @@ export class ColabJobs {
     const before = session.tail;
     let leave = (): void => {};
     session.tail = new Promise<void>(resolve => { leave = resolve; });
-    // Whoever comes next waits for both this call and the ones before it.
     const own = session.tail;
     session.tail = before.then(() => own);
     job.phase = session.waiting > 0 ? "waiting_for_session" : "running";
@@ -332,7 +289,6 @@ export class ColabJobs {
     }
   }
 
-  /** Nobody waits without end for code whose runtime does not answer. */
   async #untilStuck(session: ColabSession, over: AbortSignal): Promise<void> {
     while (!over.aborted) {
       if (session.stuck) throw new ColabRequestError("session_stuck");
@@ -345,7 +301,6 @@ export class ColabJobs {
     if (cancelled.signal.aborted) throw cancelled.signal.reason;
   }
 
-  /** Settles when the code has really ended, which can be long after it was told to. */
   async #execute(job: Job, session: string, code: string, minutes: number | undefined, onStuck: () => void): Promise<JobOutcome> {
     const limit = new AbortController();
     const stop = AbortSignal.any([job.cancelled.signal, limit.signal]);
@@ -376,7 +331,6 @@ export class ColabJobs {
     }
   }
 
-  /** Only a minute in which Google says that the runtime exists counts, because without a network nothing is known. */
   async #countUnconfirmed({ id, account }: OwnRuntime, over: AbortSignal, onStuck: () => void): Promise<void> {
     for (let minutes = 0; minutes < STUCK_MINUTES;) {
       await this.clock.sleep(MINUTE_MS, over, true);
@@ -386,7 +340,6 @@ export class ColabJobs {
     if (!over.aborted) onStuck();
   }
 
-  /** The answer to a cancel when the end of the code is not known in time. */
   async #unconfirmed({ cancelled: { signal } }: Job): Promise<JobOutcome> {
     if (!signal.aborted) await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
     await this.clock.sleep(CANCEL_ANSWER_MS, undefined, true);

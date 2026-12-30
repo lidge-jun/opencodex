@@ -1,7 +1,3 @@
-/**
- * Uploads and downloads of the Google Colab tools. A client ends a tool call after about a minute,
- * so a transfer runs on in this process and is polled like a job.
- */
 import { randomUUID } from "node:crypto";
 import { posix } from "node:path";
 import { idleDeadline } from "./clock";
@@ -10,13 +6,11 @@ import { prepareFilePublication, ColabToolError, type SendToColab } from "./mcp-
 import { unfinishedFields, type ToolFields } from "./mcp-results";
 
 const MAX_FINISHED = 32;
-/** Failures without an answer of the route. Its own refusals say what became of the file. */
 const UNANSWERED: ReadonlySet<string> = new Set(["no_answer", "proxy_unreachable"]);
 
-export interface TransferProgress {
+interface TransferProgress {
   doneBytes: number;
   totalBytes: number | null;
-  /** What an upload that ends now leaves on the runtime. */
   unfinished?: { remote_path: string; note: string };
 }
 
@@ -41,13 +35,11 @@ export class Transfers {
     return jobId.startsWith("transfer-");
   }
 
-  /** Runs at once. What can be refused without a transfer has to be checked before. */
   async start(
     kind: Transfer["kind"], runtime: string,
     run: (progress: TransferProgress, signal: AbortSignal) => Promise<ToolFields>,
     release: () => Promise<void>,
   ): Promise<string> {
-    // A local file can finish opening after close() took its snapshot.
     if (this.#closed) {
       await release();
       throw new ColabToolError("call_ended", "The Colab tools are closing. No transfer was started.");
@@ -59,7 +51,6 @@ export class Transfers {
       stop.signal.throwIfAborted();
       return run(transfer, stop.signal);
     }).finally(release).finally(() => { transfer.finished = true; });
-    // Whoever waits gets the failure. Without a waiter it must not end the process.
     transfer.outcome.catch(() => undefined);
     const old = [...this.#all.values()].filter(other => other.finished);
     for (const other of old.slice(0, Math.max(0, old.length - MAX_FINISHED + 1))) this.#all.delete(other.id);
@@ -74,7 +65,6 @@ export class Transfers {
     };
   }
 
-  /** Wait for the end, but no longer than `waitMs`. */
   async wait(id: string, waitMs: number, signal?: AbortSignal): Promise<ToolFields> {
     const transfer = this.#find(id);
     const pause = Promise.withResolvers<null>();
@@ -115,7 +105,6 @@ export class Transfers {
     }));
   }
 
-  /** The process ends: cancel transfers and wait for local cleanup to finish. */
   async close(): Promise<void> {
     this.#closed = true;
     const all = [...this.#all.values()];
@@ -124,11 +113,9 @@ export class Transfers {
   }
 }
 
-/** `client` tells the proxy which agent prepares the runtime. */
-export interface UploadRequest { path: string; remotePath?: string; runtime: string; client: string }
-export interface DownloadRequest { remotePath: string; path: string; runtime: string; overwrite: boolean; client: string }
+interface UploadRequest { path: string; remotePath?: string; runtime: string; client: string }
+interface DownloadRequest { remotePath: string; path: string; runtime: string; overwrite: boolean; client: string }
 
-/** Send a local file part by part. The proxy gives a file of several parts its name with the last one. */
 export async function startUpload(transfers: Transfers, send: SendToColab, { path, remotePath, runtime, client }: UploadRequest, allowed: AllowedFolders): Promise<string> {
   const file = await openLocalFile(path, allowed);
   return transfers.start("upload", runtime, async (progress, signal) => {
@@ -137,7 +124,6 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
       const remote = remotePath === undefined ? file.name : remotePath.endsWith("/") ? `${remotePath}${file.name}` : remotePath;
       const parts = Math.max(1, Math.ceil(file.size / FILE_PART_BYTES));
       const buffer = new Uint8Array(Math.min(file.size, FILE_PART_BYTES));
-      /** Keeps the parts apart from those of any other upload, also of the same file. */
       const upload = randomUUID();
       let continuation: string | null = null;
       let stored = remote;
@@ -153,8 +139,6 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
         };
         const response = await send(filesPath(runtime, { path: remote, part, last: part === parts ? 1 : 0, upload, client }), { method: "PUT", bytes, continuation, signal, timeoutMs: FILE_PART_TIMEOUT_MS });
         continuation = response.headers.get("x-ocx-colab-next");
-        // The PUT may have committed before a success body was lost or truncated.
-        // Explicit refusals are thrown by send and keep their own error codes.
         const answer: unknown = await response.json().catch(() => null);
         if (!answer || typeof answer !== "object" || !("path" in answer)
           || typeof answer.path !== "string" || !answer.path.trim()) {
@@ -173,7 +157,6 @@ export async function startUpload(transfers: Transfers, send: SendToColab, { pat
   }, () => file.close());
 }
 
-/** A staged result stays private until a single full-file read has matched the parts. */
 async function confirmDownload(send: SendToColab, path: string, ticket: string, signal: AbortSignal, target: LocalTarget) {
   const timeout = idleDeadline(FILE_PART_TIMEOUT_MS);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -214,7 +197,6 @@ async function confirmDownload(send: SendToColab, path: string, ticket: string, 
 
 const unverifiable = () => new ColabToolError("transfer_failed", "The source file changed or verification did not finish. The local file was not replaced.");
 
-/** Fetch a file part by part into a temporary file, which takes its name only when it is complete. */
 export async function startDownload(transfers: Transfers, send: SendToColab, { remotePath, path, runtime, overwrite, client }: DownloadRequest, allowed: AllowedFolders): Promise<string> {
   const target = await createLocalFile(path, posix.basename(remotePath), overwrite, allowed);
   return transfers.start("download", runtime, async (progress, signal) => {

@@ -5,9 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ADVISOR_MCP_SERVER_NAME, advisorCommandArgs, mountAdvisorMcpForClient, unmountAdvisorMcpForClient } from "../../src/advisor/client-mcp";
+import { COLAB_MCP_SERVER_NAME } from "../../src/colab/client-entry-files";
 import {
-  COLAB_CLIENT_IDS, COLAB_MCP_SERVER_NAME, ColabClientError, connectColabClient, disconnectColabClient, disconnectRecordedColabClients, listColabClients,
-  type ColabClientId, type ColabConnectOptions,
+  COLAB_CLIENT_IDS, ColabClientError, connectColabClient, disconnectColabClient, disconnectRecordedColabClients, listColabClients,
+  type ColabClientId,
 } from "../../src/colab/client-connect";
 import { withConfigWriteLock } from "../../src/codex/config-write-lock";
 import * as atomic from "../../src/config/atomic-write";
@@ -17,7 +18,7 @@ import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 let home: string;
-let options: ColabConnectOptions;
+let options: NonNullable<Parameters<typeof connectColabClient>[1]>;
 
 const LOCATIONS: Record<ColabClientId, { path: string; container: string }> = {
   codex: { path: ".codex/config.toml", container: "mcp_servers" },

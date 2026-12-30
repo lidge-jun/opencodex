@@ -256,7 +256,6 @@ export function startCodexCatalogSelfHeal(options: { port?: number; deps?: Catal
   const unsubscribe = (deps.subscribe ?? subscribeCatalogPublication)(event => {
     if (stopped) return;
     const release = event.kind === "native-released" || event.intent === "restore";
-    // Bind publication evidence before comparisons can observe a retargeted alias.
     const stillPublished = !release && event.path !== null ? (deps.retainPath ?? retainCatalogHealPath)(event.path) : null;
     // Native restoration can remove the journal before notification. Fence the known
     // target (and target-less releases) without resolving possibly unavailable evidence.
@@ -280,7 +279,6 @@ export function startCodexCatalogSelfHeal(options: { port?: number; deps?: Catal
     }
     // A committed owner publication supplies a read-only baseline even while heal writes are gated.
     if (event.path === null || path === null || selected !== "same" || stillPublished === null) return;
-    // Read independently of obsolete evidence, but retire it only after current selection proof.
     const seen = read(event.path, true);
     const current = catalogPath();
     if (seen?.namespaces == null || current === null

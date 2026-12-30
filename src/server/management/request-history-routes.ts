@@ -1,16 +1,3 @@
-/**
- * Cursor-paginated request-history API (RI-02).
- *
- * - `GET /api/request-history` - keyset-paginated rows with filters
- * - `GET /api/request-history/:requestId` - one canonical row
- * - `GET /api/request-history/:requestId/route-decision` - why-this-route
- *   explanation (RI-09): durable trace + attempts + outcome
- *
- * The index is a derived projection of `usage.jsonl`; every response carries
- * an `index` status block so callers can see schema version, indexed rows and
- * any repair the indexer performed.
- */
-
 import {
   queryRequestHistory,
   requestHistoryRowById,
@@ -169,8 +156,6 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
       return jsonResponse({
         requestId,
         routeDecision: trace,
-        // The account decision belongs in the why-this-route answer: a rebound with its cause is
-        // the difference between "the pool moved this conversation" and "this is a new session".
         affinity: entry.affinity
           ? { move: entry.affinity, reason: entry.affinityReason ?? null }
           : null,

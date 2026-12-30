@@ -21,7 +21,7 @@ export function buildAddModalAccountRows(
         kind: "codex" as const,
         href: "#codex-set",
       })),
-    ...[...oauthProviders, ...(colabAvailable ? [GOOGLE_COLAB_PROVIDER_ID] : [])]
+    ...[...oauthProviders, ...(colabAvailable && !Object.hasOwn(config.providers, GOOGLE_COLAB_PROVIDER_ID) ? [GOOGLE_COLAB_PROVIDER_ID] : [])]
       .toSorted((a, b) => a.localeCompare(b))
       .map(id => id === GOOGLE_COLAB_PROVIDER_ID
         ? { id, label: oauthLabel(id), kind: "colab" as const, statusLabel: t("colab.catalogHint") }
@@ -32,6 +32,7 @@ export function buildAddModalAccountRows(
 export function buildAccountLoginStatus(
   config: ProvidersConfig,
   oauthStatus: Record<string, OAuthStatus>,
+  colabStatus?: AccountLoginStatus,
 ): Record<string, AccountLoginStatus> {
   const accountLoginStatus: Record<string, OAuthStatus> = { ...oauthStatus };
   const codexStatus = oauthStatus.openai;
@@ -45,6 +46,9 @@ export function buildAccountLoginStatus(
     const publicStatus = { ...status };
     delete publicStatus.email;
     accountLoginStatus[name] = publicStatus;
+  }
+  if (colabStatus && !Object.hasOwn(config.providers, GOOGLE_COLAB_PROVIDER_ID)) {
+    accountLoginStatus[GOOGLE_COLAB_PROVIDER_ID] = colabStatus;
   }
   return accountLoginStatus;
 }

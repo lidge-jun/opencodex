@@ -59,14 +59,7 @@ const RECOGNIZED_FAILURE_CODES: ReadonlySet<string> = new Set([
   "ENOSPC", "EACCES", "EPERM", "EROFS", "ENOENT", "SQLITE_BUSY",
 ]);
 
-/**
- * Reduce a caught error to an allowlisted cause (#1784).
- *
- * Nothing from the error text reaches the caller: `kind` is chosen from a closed set and
- * `code` is only emitted when it is a recognized token. An `Error.message` routinely carries
- * paths, home directories and account ids, and `redactSecretString` masks token shapes but
- * none of those, so the message is never a safe thing to forward from here.
- */
+/** Reduce a caught error to an allowlisted cause. */
 function catalogFailureCause(error: unknown): CatalogFailureCause {
   const raw = (error as { code?: unknown } | null)?.code;
   const code = typeof raw === "string" && RECOGNIZED_FAILURE_CODES.has(raw)
@@ -80,12 +73,6 @@ function catalogFailureCause(error: unknown): CatalogFailureCause {
   return { kind: "unknown" };
 }
 
-/**
- * Classify a failure that is NOT a filesystem problem.
- *
- * `disk` used to be the catch-all, so an operator saw "non-retryable disk failure" for a
- * malformed request. Reserve `disk` for real IO and route the rest to honest reasons.
- */
 function classifiedCatalogFailure(error: unknown, commitBegan: boolean): CatalogDisposition {
   const cause = catalogFailureCause(error);
   const reason = cause.kind === "invalid-request"

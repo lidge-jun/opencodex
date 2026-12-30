@@ -402,7 +402,6 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
       expect(lastUpHdr["x-api-key"]).toBeUndefined();
       expect(lastUpHdr["authorization"]).not.toContain("caller-secret-short");
 
-      // A real Rust daemon must verify this TS Home's signature to distinguish M08 from M09.
       expect(turns).toBe(1);
       future = "future/1;req";
       const refused = await fetch(`http://127.0.0.1:${childListenPort}/v1/responses`, {
@@ -483,7 +482,6 @@ describe.skipIf(process.platform === "win32")("end-to-end Home <-> compiled ocx-
       expect(wrongOut.code).toBe(5);
       expect(classifySyncResult(wrongOut)).toEqual({ state: "skipped", reason: "child-link-mismatch:other_link" });
 
-      // Step E: Simulate #1798 Codex App comment-stripping rewrite on Child, then Home DELETE /api/link/:id!
       const preDetachCfg = readFileSync(join(childCodexHome, "config.toml"), "utf8");
       const stripped1798 = preDetachCfg
         .split("\n")

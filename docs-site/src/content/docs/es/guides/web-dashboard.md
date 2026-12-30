@@ -116,10 +116,10 @@ La vista general usa tarjetas de estado y filas de ajustes de ancho completo. En
 
 ### Barra de resumen de cuotas
 
-La parte superior de cada página, salvo Inicio, muestra en una línea el uso de cuota de los proveedores, por ejemplo `OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Lee los mismos informes de `GET /api/provider-quotas` que la página Proveedores, cada 60 segundos mientras la pestaña está visible, y nunca fuerza una actualización al proveedor.
+En la parte superior de cada página, salvo Inicio, una línea muestra la cuota que le queda a cada proveedor, por ejemplo `OpenAI 31% restante` y `Claude 54% restante`. Lee los mismos informes de `GET /api/provider-quotas` que la página Proveedores, cada 60 segundos mientras la pestaña está visible, y nunca fuerza una actualización al proveedor.
 
 - Cada indicador muestra una ventana preferida entre las informadas: primero la semanal, luego la mensual, la de cinco horas y, por último, una ventana con nombre propio del proveedor o sus créditos prepagados.
-- El indicador se vuelve ámbar al 70 % de uso y rojo al 90 %.
+- El indicador cambia a ámbar cuando queda un 30 % de la cuota y a rojo cuando queda un 10 %.
 - Pasa el puntero o enfoca el indicador con el teclado para ver todas las ventanas informadas, la hora de lectura y, cuando se indique, la hora de reinicio. El detalle sigue abierto al mover el puntero hacia él, incluso al cruzar la separación visual. En una pantalla táctil, el primer toque abre el detalle.
 - Haz clic, o toca por segunda vez, para abrir la pestaña Cuentas de ese proveedor. El enlace **Abrir gestión de cuentas** del detalle abre la misma pestaña; se puede alcanzar con Tab y activar con Enter. Escape cierra el detalle y devuelve el foco al indicador si estaba dentro.
 - La barra permanece en una línea. Si no caben los indicadores, desplázala horizontalmente o usa los botones « y » de los extremos.
@@ -331,7 +331,9 @@ En **Uso y registros → Registros**, cambiar el filtro **Etapa del clasificador
 
 ## Autenticación de Codex y grupos de cuentas
 
-La página **Codex Auth** administra la ruta nativa de ChatGPT/Codex:
+La página **Codex Auth** administra la ruta nativa de ChatGPT/Codex.
+
+Las barras de cinco horas y de la semana muestran la cuota restante de cada cuenta. Tras el reinicio, la barra está llena e indica `100% restante`. Se acorta con el uso hasta quedar vacía en `0% restante`. La hora de reinicio aparece por separado. Las pestañas **Descripción general** y **Uso** del proveedor y la barra de resumen de cuotas también muestran el porcentaje restante.
 
 El modo Pool selecciona en las cuentas Codex principales y agregadas; Direct utiliza solo el inicio de sesión de la persona que llama/principal. Las solicitudes en vuelo mantienen sus credenciales capturadas y una reautenticación 401/403 o un tiempo de reutilización 429 puede borrar la afinidad y rotar a otra cuenta Pool elegible. Esto es separado de `openai-apikey`
 y otros proveedores.
@@ -352,7 +354,7 @@ El grupo de cuentas es una función técnica de administración de cuentas, enru
 - **Apuntar a una cuenta específica de Codex desde el selector de modelos** Es una opción explícita. Cuando está habilitado, Las filas del selector GPT ordinarias se reemplazan por una entrada por selector de cuenta pública. La elección de uno bloquea esa conversación a la cuenta asignada: no rota, retrocede o cambiar la cuenta Pool activa. El inicio de sesión de la aplicación Codex incorporado tiene su propio selector; mapas generados normalmente utilizan `main`con un sufijo de colisión segura como `main-2` cuando sea necesario. Cuentas añadidas reciba etiquetas estables y seguras para la privacidad, y se conservan las etiquetas selectoras personalizadas existentes. Las conversaciones existentes y las selecciones de modelo guardadas continúan el enrutamiento. Desactivar la configuración Oculta las entradas generadas del selector sin eliminar cuentas, selectores ni rutas exactas. Llanura GPT Los ID de modelo continúan usando el comportamiento configurado Pool o Direct.
 - Los cambios de agregar, quitar y seleccionar cuentas se guardan antes de actualizar el catálogo de modelos. Si esa actualización limitada no puede terminar, el panel de control muestra un aviso ámbar de éxito con recuperación; ejecutar `ocx sync` para reintentar. El cambio de cuenta o configuración en sí permanece guardado.
 
-La descripción general de los proveedores resume por separado el uso del modo Pool como una capacidad ponderada solo para pantalla estimación, junto con la cuota bruta de la cuenta efectiva y la próxima recuperación de capacidad. Véase
+En modo Pool, la vista general de proveedores muestra una estimación ponderada de la capacidad restante del grupo, la cuota que le queda a la cuenta activa y la próxima recuperación de capacidad. La estimación es solo informativa. Véase
 [Capacidad del grupo](/es/guides/providers/#providers-overview-pool-capacity) por el campos visibles, significado de cobertura incompleta y límite de enrutamiento.
 
 ## Cuentas y límites · Múltiples cuentas
@@ -475,7 +477,7 @@ Termina un inicio de sesión o borrado OAuth antes de empezar el otro. Si no pue
 
 Los borradores de Ajustes y JSON se conservan en memoria por servidor: cambiarlo aparca el borrador; guardar escribe donde comenzó. Si cambió la configuración guardada, elige conservar tu borrador o cargarla. JSON combina solo tus cambios y señala conflictos; Ajustes solo escribe campos modificados. Un relay antiguo comprueba destino antes de enviar sin garantía atómica y avisa; actualiza el proxy. Cerrar o recargar pierde los borradores.
 
-- Créditos prepagados con 90% usado prevalecen en el titular si la ventana habitual no es crítica; si también lo es, se conserva esa ventana.
+- Cuando queda un 10 % o menos de los créditos prepagados, el resumen muestra el saldo de créditos, salvo que la ventana habitual también esté en nivel crítico. En ese caso, la ventana habitual tiene prioridad.
 
 ## Elegir los proveedores de inferencia de OpenRouter
 

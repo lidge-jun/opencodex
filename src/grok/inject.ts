@@ -41,17 +41,8 @@ function grokConfigLockRefusal(failure: Exclude<ConfigWriteLockOutcome<unknown>,
 
 const BEGIN_MARKER = "# >>> opencodex managed block — do not edit (removed by `ocx stop`) >>>";
 const END_MARKER = "# <<< opencodex managed block <<<";
-// Grok 0.2.109 (2026-07-21) shipped working [model_providers.<id>] inheritance: base_url,
-// api_backend, api_key, and extra_headers declared on the provider are applied to inference
-// routing for inheriting models (verified in grok-build's with_provider_defaults →
-// resolve_model_list → sampling_config_for_model → SamplingClient chain). We emit one shared
-// [model_providers.opencodex] table and each [model.*] references it via model_provider.
 
-/**
- * INTERNAL API shared with `./inspect` (WP2, devlog 260803_integrations_toggle_all/012).
- * The inspector and the writer are its only callers — one parser for one fence, so a
- * read and a strip can never disagree about where our block starts and stops.
- */
+/** INTERNAL API shared with `./inspect` (WP2, devlog 260803_integrations_toggle_all/012). */
 export interface ManagedRegion {
   start: number;
   end: number;
@@ -62,10 +53,6 @@ function tomlString(value: string): string {
   return JSON.stringify(value);
 }
 
-/**
- * INTERNAL API shared with `./inspect`, so the reader and the writer resolve the
- * authoritative home identically (GROK_HOME, then ~/.grok). Not a public surface.
- */
 export function resolveGrokHome(grokHome?: string): string {
   return grokHome ?? (process.env.GROK_HOME || join(homedir(), ".grok"));
 }
@@ -111,7 +98,6 @@ export function grokManagedBlockPresent(grokHome?: string): boolean {
  */
 const KEY_SEGMENT = String.raw`(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')`;
 const DOTTED_KEY = String.raw`${KEY_SEGMENT}(?:[ \t]*\.[ \t]*${KEY_SEGMENT})*`;
-/** One complete TOML table-header line; paired brackets reject array-value lookalikes. */
 const TABLE_HEADER_LINE = new RegExp(
   String.raw`^[ \t]*(?:\[\[[ \t]*(${DOTTED_KEY})[ \t]*\]\]|\[[ \t]*(${DOTTED_KEY})[ \t]*\])[ \t]*(?:#[^\r\n]*)?$`,
 );
@@ -153,7 +139,6 @@ function tomlMultilineStringEnd(content: string, start: number, quote: '"' | "'"
   return content.length;
 }
 
-/** Find one TOML string value's exact source span; semantic decoding uses Bun's parser. */
 function tomlStringSpanAt(content: string, start: number): { end: number } | null {
   const quote = content[start];
   if (quote !== '"' && quote !== "'") return null;
@@ -178,7 +163,6 @@ function tomlStringSpanAt(content: string, start: number): { end: number } | nul
   return null;
 }
 
-/** Find the matching end of one inline table / array while skipping strings and comments. */
 function tomlContainerEnd(content: string, start: number): number | null {
   const opener = content[start];
   if (opener !== "{" && opener !== "[") return null;
@@ -207,10 +191,6 @@ function tomlContainerEnd(content: string, start: number): number | null {
   return null;
 }
 
-/**
- * A same-length lexical projection for structural scans. Triple-quoted string bytes become
- * spaces while line endings and every byte outside those values keep their original offsets.
- */
 function tomlStructuralView(content: string): string {
   let state: "code" | "comment" | "basic" | "literal" = "code";
   let cursor = 0;
@@ -321,26 +301,17 @@ function analyzeTomlStructure(content: string): TomlStructure {
   return { view, headers, containerRootLineStarts };
 }
 
-/** Resolve a header key segment (bare / basic / literal) to the key it actually addresses. */
 function canonicalKeySegment(raw: string): string {
   if (raw.startsWith('"')) return decodeTomlBasicString(raw.slice(1, -1));
   if (raw.startsWith("'")) return raw.slice(1, -1); // literal strings have no escapes
   return raw;
 }
 
-/** Split a TOML dotted key without treating dots inside quoted segments as separators. */
 function canonicalDottedKey(raw: string): string[] {
   return [...raw.matchAll(new RegExp(KEY_SEGMENT, "g"))]
     .map(match => canonicalKeySegment(match[0]!));
 }
 
-/**
- * `[model.<alias>]` table headers the USER owns (outside our fence) — reserved for collisions.
- * TOML admits equivalent header spellings for BOTH segments (`["model"."ocx-mine"]`,
- * `['model'.ocx-mine]`, `[ model . ocx-mine ]`); all of them redefine the same table, so each
- * form is canonicalized before it is reserved. A deeper header only creates an implicit
- * parent, so reserve it only for the conservative path used with malformed user TOML.
- */
 function userModelAliases(content: string, region: ManagedRegion | null, includeNested = false): Set<string> {
   const outsideManagedRegion = region
     ? content.slice(0, region.start) + content.slice(region.end)
@@ -358,13 +329,11 @@ function userModelAliases(content: string, region: ManagedRegion | null, include
 const OPENCODEX_API_KEY = "opencodex-loopback";
 const OPENCODEX_GROK_MARKER = "x-opencodex-grok";
 
-/** The provider id opencodex owns inside ~/.grok/config.toml. */
 const OPENCODEX_PROVIDER_ID = "opencodex";
 
 /** A plain `[model.<alias>]` table outside the fence that opencodex itself wrote. */
 interface OrphanTable {
   alias: string;
-  /** The model id this entry routes to — used to find its replacement alias. */
   modelId: string;
   /** Explicit markers authorize teardown; legacy fingerprints authorize replacement only. */
   ownership: "explicit" | "legacy";
@@ -517,7 +486,6 @@ function findOpencodexOrphans(content: string, region: ManagedRegion | null): Or
   const fenceStart = region ? region.start : -1;
   const clampEnd = (start: number, end: number): number =>
     fenceStart >= 0 && start < fenceStart ? Math.min(end, fenceStart) : end;
-  // Collect every table header first: a table body runs to the NEXT header, whatever it is.
   const headers = analyzeTomlStructure(content).headers;
   // [model_providers.<id>] tables outside the fence, folded with their own sub-tables (see
   // the function doc). A table passing the predicate (our api_key literal + a loopback
@@ -585,14 +553,7 @@ function findOpencodexOrphans(content: string, region: ManagedRegion | null): Or
     const keys = tableBodyKeys(content.slice(header.index + header.length, bodyEnd));
     const modelId = keys.get("model");
     if (!modelId) continue;
-    // Two shapes carry our ownership signal. The current managed block routes every model
-    // through a shared provider table (`model_provider = "opencodex"`), so a re-serialized
-    // unfenced entry has NO api_key/base_url of its own — the evidence lives on the provider
-    // table it references (Codex-side precedent: classifyCodexRouting follows model_provider
-    // for the same reason). Inheritance is accepted only from a provider that itself passed
-    // the strict predicate above, and only for rows whose alias carries the generated
-    // fingerprint: a user is free to reference the managed provider from their own
-    // [model.*] table, and inheritance alone must not grant removal authority over it.
+    // Two shapes carry our ownership signal.
     const providerId = keys.get("model_provider");
     const inheritedOwned =
       providerId === OPENCODEX_PROVIDER_ID
@@ -681,7 +642,6 @@ function managedModelAliases(content: string, region: ManagedRegion | null): Map
   return models;
 }
 
-/** Read one exact path from an already parsed TOML document. */
 type TomlPathSegment = string | number;
 
 function tomlPathString(document: unknown, path: readonly TomlPathSegment[]): string | null {
@@ -698,7 +658,6 @@ function tomlPathString(document: unknown, path: readonly TomlPathSegment[]): st
   return typeof value === "string" ? value : null;
 }
 
-/** Parse a probe document and read one exact semantic path. */
 function parsedTomlPathString(content: string, path: readonly TomlPathSegment[]): string | null {
   try {
     return tomlPathString(Bun.TOML.parse(content), path);
@@ -1230,7 +1189,6 @@ export function injectGrokConfig(
         } else if (content.length === 0) {
           candidate = `${block}\n`;
         } else {
-          // One separator newline preserves the user's original terminator for stripping.
           candidate = `${content}\n${block}\n`;
         }
 
@@ -1294,9 +1252,7 @@ export function injectGrokConfig(
       const offNow = writersOff();
       if (offNow) return offNow;
       // Back up before a first-time fence write AND before any sweep, since adopting an orphan
-      // deletes a table the user has in their file. Previously the adjacent-orphan layout got a
-      // backup only as a side effect of the fence being destroyed (which made `region` falsy);
-      // preserving the fence must not silently drop that safety net.
+      // deletes a table the user has in their file.
       if (opts.refreshOnly) {
         const refreshOnly = opts.refreshOnly;
         publishConfigWrite(configPath, held, (destination, hooks) => atomicWriteFileNoFollow(destination, output, undefined, {
@@ -1445,7 +1401,6 @@ export function stripGrokConfig(opts: { grokHome?: string } = {}): GrokInjectRes
     return errorResult("strip", error);
   }
 }
-/** Decode a TOML basic-string body: JSON-compatible escapes plus TOML's \uXXXX / \UXXXXXXXX. */
 function decodeTomlBasicString(body: string): string {
   return body.replace(
     /\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)/g,

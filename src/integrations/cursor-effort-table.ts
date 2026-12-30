@@ -12,7 +12,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import type { CursorInstall } from "./cursor-detect";
 
-export interface CursorEffortFamily {
+interface CursorEffortFamily {
   id: string;
   pattern: RegExp;
   /** [] = family matched but Cursor shows no control. */
@@ -23,7 +23,7 @@ export interface CursorEffortFamily {
   requiresReasoningCapability: boolean;
 }
 
-export interface CursorBareGpt5Rule {
+interface CursorBareGpt5Rule {
   pattern: RegExp;
   ladder: readonly string[];
   defaultValue: string;
@@ -114,7 +114,7 @@ export interface CursorEffortTableDeps {
   readBundle(path: string, cached?: { mtimeMs: number; size: number }): { mtimeMs: number; size: number; text: string | null } | null;
 }
 
-export function realCursorEffortTableDeps(): CursorEffortTableDeps {
+function realCursorEffortTableDeps(): CursorEffortTableDeps {
   return {
     platform: process.platform,
     readBundle: readCursorBundle,

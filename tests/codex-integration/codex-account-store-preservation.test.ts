@@ -74,7 +74,6 @@ test("pool failure evidence retries with disk extensions and is acknowledged onl
     expect(disk()).toEqual(original);
     expect(readCodexAccountRecord("a")?.lastCodexValidationTerminal).toBe(true);
   } finally { write.mockRestore(); errors.mockRestore(); }
-  // A successful write while the original file is missing proves nothing about a.
   unlinkSync(path());
   saveCodexAccountCredential("b", { ...token, accessToken: "other" });
   writeFileSync(path(), JSON.stringify(original));
@@ -131,7 +130,6 @@ test("pool login refuses an opaque target and unsupported parsed roots without r
     expect(readFileSync(path(), "utf8")).toBe(input);
     expect(backups()).toEqual([]);
   }
-  // Removing a named future row still retires the last on-disk generation.
   expect(tombstoneCodexAccount("a")).toBe(10);
   expect(disk().a).toEqual({ generation: 10, deletedAt: expect.any(Number) });
 });

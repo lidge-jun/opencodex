@@ -3,15 +3,7 @@ import type { OcxConfig } from "../../types";
 import { isPlainObject } from "../../adapters/openai-responses/internal";
 import { CODEX_RESPONSES_HTTP_URL } from "./codex-ws-request";
 
-/**
- * Shorten stale screenshots and fat tool outputs on the outbound ChatGPT Codex
- * body. The local session and previous_response_id cache keep the originals;
- * only the string about to be sent is replaced.
- *
- * Full-context HTTP turns repeat prior inline images, which barely shrink
- * under transport compression. This optional policy changes only outbound
- * history before the latest user message; it is not a lossless image cache.
- */
+/** Shorten stale screenshots and fat tool outputs on the outbound ChatGPT Codex body. */
 export type UpstreamHistorySlim = "off" | "codex";
 
 const TEXT_LIMIT = 32 * 1024;
@@ -125,10 +117,6 @@ function excerptText(text: string, size: number): string {
   return `[tool output shortened, original ${size} bytes, full output remains in the local session]\n${head}\n[${size} bytes omitted]\n${tail}`;
 }
 
-/**
- * Budget against the whole serialized tool output, not one field: an output split into many
- * text parts below 32 KiB each still has its largest parts excerpted until the item fits.
- */
 function trimToolOutput(item: Record<string, unknown>): boolean {
   if (typeof item.type !== "string" || !TOOL_OUTPUT_TYPES.has(item.type)) return false;
   let total = Buffer.byteLength(JSON.stringify(item));
@@ -156,11 +144,6 @@ function isUserMessage(item: unknown): boolean {
   return item.type === undefined || item.type === "message";
 }
 
-/**
- * Returns a new JSON body when a prefix item was shortened, or null when the
- * outbound body should be sent unchanged. Null keeps the caller's bytes intact
- * so an unchanged turn does not get a fresh serialization.
- */
 export function slimCodexHistoryJson(body: string): string | null {
   let parsed: unknown;
   try {

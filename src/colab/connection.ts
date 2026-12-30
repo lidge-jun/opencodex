@@ -1,9 +1,3 @@
-/**
- * The address Google returns for a runtime: a Jupyter server that keeps the files and runs the code.
- *
- * It takes a token of its own for 60 minutes. The token is fetched when needed, kept in memory only
- * and sent to the origin Google named and nowhere else: a redirect is an error.
- */
 import { effectiveProxyFor, isSocks5ProxyUrl, noProxyMatches } from "../lib/proxy-env";
 import type { ColabClock } from "./clock";
 import { ColabRequestError } from "./errors";
@@ -11,20 +5,14 @@ import { ColabApiError, getColabConnection, type ColabConnection } from "./googl
 import type { ColabRuntimes, OwnRuntime } from "./runtimes";
 
 const TOKEN_HEADER = "X-Colab-Runtime-Proxy-Token";
-/** A token that ends sooner than this is replaced before it is used. */
 const TOKEN_MARGIN_MS = 2 * 60_000;
 export const REQUEST_TIMEOUT_MS = 180_000;
-/** The server opens a socket once the Python process answers it, and that may be starting. */
 const OPEN_TIMEOUT_MS = 60_000;
 const PING_MS = 20_000;
-/** A socket on which nothing arrives for this long, not even the answer to a ping, is dead. */
 const SILENT_MS = 50_000;
-/** What even a slow line passes on. The answer to a ping waits behind a long message. */
 const SLOW_LINE_BYTES_PER_MS = 16;
-/** What a runtime does when it does not know the token, besides not knowing the file. */
 const REFUSED = new Set([401, 403, 404]);
 
-/** The runtime gave no answer. The system's own text is dropped, because it can describe the request that carried the token. */
 export class RuntimeUnreachableError extends Error {
   constructor() {
     super("The runtime could not be reached.");
@@ -32,9 +20,8 @@ export class RuntimeUnreachableError extends Error {
   }
 }
 
-export interface SocketListener {
+interface SocketListener {
   message(text: string): void;
-  /** Called once, also when the socket turned out to be dead or was closed here. */
   closed(): void;
 }
 
@@ -43,17 +30,14 @@ export interface RuntimeSocket {
   close(): void;
 }
 
-/** Bun's WebSocket has more than the browser's one, which is what the type library describes. */
 type NativeSocket = WebSocket & { ping(): void; terminate(): void };
 const openNativeSocket = (url: string, options: { headers: Record<string, string>; proxy?: string }): NativeSocket =>
   new WebSocket(url, options as unknown as string[]) as NativeSocket;
 
-/** `path` starts with a slash and is encoded. */
 function addressOf({ url }: ColabConnection, path: string): URL {
   return new URL(`${url.origin}${url.pathname.replace(/\/+$/, "")}${path}`);
 }
 
-/** Bun's WebSocket ignores the proxy variables that its fetch follows. */
 function proxyFor(address: URL): string | undefined {
   const proxy = noProxyMatches(address) ? null : effectiveProxyFor(address);
   if (proxy && isSocks5ProxyUrl(proxy)) throw new ColabRequestError("proxy_not_usable");
@@ -74,12 +58,10 @@ export class ColabConnections {
       return connection;
     } catch (error) {
       if (!(error instanceof ColabApiError) || error.status !== "NOT_FOUND") throw error;
-      // The runtime is there all the same when the second question says so.
       throw await this.runtimes.confirmGone(runtime) ? runtime.gone.signal.reason : new RuntimeUnreachableError();
     }
   }
 
-  /** Send one request. A refused token looks like a missing file, so then it is sent once more with a new one. */
   async send(runtime: OwnRuntime, path: string, init: RequestInit = {}, readDeadline?: AbortSignal): Promise<Response> {
     const first = await this.#connection(runtime, init.signal);
     const response = await this.#sendOnce(runtime, first, path, init, readDeadline);
@@ -104,10 +86,6 @@ export class ColabConnections {
     }
   }
 
-  /**
-   * Open a WebSocket. Why one is refused cannot be seen, so the next try asks Google for a new
-   * token, and with it whether the runtime still exists. `signal` closes the socket at any time.
-   */
   async openSocket(runtime: OwnRuntime, path: string, listener: SocketListener, signal: AbortSignal): Promise<RuntimeSocket> {
     const connection = await this.#connection(runtime, signal);
     const address = addressOf(connection, path);
@@ -130,7 +108,6 @@ export class ColabConnections {
       over.abort();
       signal.removeEventListener("abort", close);
       opened.reject(new RuntimeUnreachableError());
-      // The server learns of it at once and holds back what comes next. One that does not answer is dropped.
       socket.close();
       void this.clock.sleep(1_000, undefined, true).then(() => socket.terminate());
       listener.closed();
@@ -155,7 +132,6 @@ export class ColabConnections {
     return { send, close };
   }
 
-  /** A connection can die without a word, above all when nothing is sent for a long time. */
   async #watch(socket: NativeSocket, over: AbortSignal, heardAt: () => number, close: () => void): Promise<void> {
     for (;;) {
       await this.clock.sleep(PING_MS, over, true);

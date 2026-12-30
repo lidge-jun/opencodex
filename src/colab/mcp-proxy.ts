@@ -1,13 +1,15 @@
-/**
- * The one way from the Google Colab MCP process to OpenCodex: requests to the management routes of
- * the running proxy on this computer. The process holds no Google credential, and no error it
- * passes on names an address, a port or a path.
- */
 import type { RuntimeApiDeps } from "../cli/runtime-api";
 import type { FileGrant } from "./local-files";
 import { agentEnableUrl } from "./mcp-results";
 
-/** Text for the agent, and through it for the user. */
+const COLAB_MCP_WAIT_MS = 45_000;
+const MIN_WAIT_MS = 5_000;
+const MAX_WAIT_MS = 240_000;
+export function colabMcpWaitMs(raw: string | undefined = process.env.OCX_COLAB_MCP_WAIT_MS): number {
+  const wanted = Number(raw?.trim() || Number.NaN);
+  return Number.isFinite(wanted) ? Math.min(MAX_WAIT_MS, Math.max(MIN_WAIT_MS, Math.floor(wanted))) : COLAB_MCP_WAIT_MS;
+}
+
 export class ColabToolError extends Error {
   constructor(readonly code: string, message: string, readonly enableUrl?: string) {
     super(message);
@@ -16,42 +18,33 @@ export class ColabToolError extends Error {
 }
 
 export interface ColabProxyDeps extends RuntimeApiDeps {
-  /** Work that has to be done once before the proxy is looked for. */
   prepareRuntime?: () => Promise<void>;
 }
 
-export interface ColabRequest {
+interface ColabRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
   json?: unknown;
   bytes?: Uint8Array<ArrayBuffer>;
-  /** A one-use Colab file continuation. Local management transport only. */
   continuation?: string | null;
-  /** A completed download's origin. Never put it in a URL or tool result. */
   publication?: string;
-  /** The caller stops waiting. What OpenCodex started goes on. */
   signal?: AbortSignal;
   timeoutMs: number;
-  /** A verification stream renews its deadline on progress. Other requests keep a fixed deadline. */
   readDeadline?: AbortSignal;
 }
 
 export type SendToColab = (path: string, request: ColabRequest) => Promise<Response>;
 
-/** Sending code again would run it twice. */
 export const MAY_RUN = "What was started may be running: look in colab_status before you send it again.";
 
-/** Requests without a wait of their own. The status asks Google and can take a while. */
 export const SHORT_REQUEST_MS = 50_000;
 
 interface DownloadOrigin { receipt: string; client: string }
 
-/** Check with the local proxy. A transfer can outlive both a tool call and an earlier grant. */
 export async function checkFileAccess(send: SendToColab, signal: AbortSignal, publish: boolean | DownloadOrigin = false): Promise<string | undefined> {
   signal.throwIfAborted();
   const origin = typeof publish === "object" ? publish : undefined;
   const path = "/api/colab?accessOnly=1" + (publish ? "&publish=1" : "") + (origin ? `&client=${encodeURIComponent(origin.client)}` : "");
   const response = await send(path, { method: "GET", signal, timeoutMs: SHORT_REQUEST_MS, publication: origin?.receipt });
-  // Older proxies return a complete status here. Never assume a missing decision means yes.
   const status = await response.json().catch(() => null) as { agentAccess?: boolean; signIn?: { state?: string }; revision?: unknown; bound?: unknown } | null;
   if (status?.agentAccess === false) throw new ColabToolError("agent_access_off", "Google Colab is off for agents.");
   if (status?.agentAccess !== true || (status.signIn !== undefined && status.signIn?.state !== "signed_in")) {
@@ -65,7 +58,6 @@ export async function checkFileAccess(send: SendToColab, signal: AbortSignal, pu
   return status.revision;
 }
 
-/** Pin settings across every attempt to save one staged file. Only the proxy checks the original sign-in. */
 export async function prepareFilePublication(send: SendToColab, signal: AbortSignal, origin: DownloadOrigin): Promise<() => Promise<FileGrant>> {
   const { withConfigMutationLockSync, configGenerationFailureReason } = await import("../config/mutation-lock");
   const { withCredentialPublicationFence } = await import("../local-credentials/publication-fence");
@@ -75,7 +67,6 @@ export async function prepareFilePublication(send: SendToColab, signal: AbortSig
   const settings = colabPolicySnapshot(dir)?.settings;
   let refreshed = false;
   const unconfirmed = () => new ColabToolError("access_unverified", "OpenCodex could not confirm permission to save this download. Check colab_status.");
-  // The login writer takes the settings lock first. Only an acquisition failure is retryable.
   const tryLocked = (run: () => void): boolean => {
     let entered = false;
     try {
@@ -93,8 +84,6 @@ export async function prepareFilePublication(send: SendToColab, signal: AbortSig
   return async () => {
     if (waitForWriter) {
       waitForWriter = false;
-      // Do not spend the one fresh grant while the switch is still committing.
-      // Never hold a lock while sleeping or talking to the proxy.
       const deadline = performance.now() + 1_000;
       for (let delay = 10; ; delay = Math.min(100, delay * 2)) {
         signal.throwIfAborted();
@@ -122,8 +111,6 @@ export async function prepareFilePublication(send: SendToColab, signal: AbortSig
         throw error;
       }
       if (submitted) return submitted;
-      // Contention and a stale revision share one retry. Recheck the original registration
-      // and the staged path even if the active account is the only thing that changed.
       if ((!acquired || credentialsChanged) && !refreshed && !signal.aborted) {
         refreshed = true;
         waitForWriter = !acquired;
@@ -144,7 +131,6 @@ async function refusalOf(response: Response): Promise<ColabToolError> {
   return new ColabToolError("proxy_failed", `OpenCodex could not handle the request (status ${response.status}).`);
 }
 
-/** Find the running proxy once and return the function that sends to it. */
 export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab> {
   await deps.prepareRuntime?.();
   const { runtimeBaseUrl, RuntimeApiError } = await import("../cli/runtime-api");
@@ -152,7 +138,6 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
   const { findLiveProxy, isConnectionRefused, SERVICE_STOP_LIVENESS } = await import("../server/proxy-liveness");
   let baseUrl: string;
   try {
-    // A proxy that is busy for a moment misses the usual single short look, and an agent would then tell the user to start it.
     baseUrl = await runtimeBaseUrl({ findLiveProxy: io => findLiveProxy({ ...SERVICE_STOP_LIVENESS, ...io }), ...deps });
   } catch (error) {
     if (!(error instanceof RuntimeApiError)) throw error;
@@ -175,7 +160,6 @@ export async function openColabProxy(deps: ColabProxyDeps): Promise<SendToColab>
     } catch (error) {
       if (signal?.aborted) throw error;
       if (deadline.aborted) throw new ColabToolError("no_answer", `OpenCodex did not answer in time.${method === "POST" ? ` ${MAY_RUN}` : ""}`);
-      // A refused connection carried nothing. Any other one can have broken after the request arrived.
       if (method === "POST" && !isConnectionRefused(error)) {
         throw new ColabToolError("no_answer", `The connection to OpenCodex broke before the answer. ${MAY_RUN}`);
       }

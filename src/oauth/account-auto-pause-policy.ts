@@ -23,14 +23,8 @@ export function classifyPermanentAccountRefusal(status: number, payload: unknown
   if (isConclusiveAccountBan(status, payload)) return "account_permission_denied";
 }
 
-/**
- * A refusal the upstream itself marks permanent for the whole account: the Cloud Code Assist Terms
- * of Service ban. Google's backend has returned the sentence alone and with exactly two closing
- * sentences (google-gemini/gemini-cli #19501, #20813, #27199, #27388); only those whole messages,
- * on a consistent 403 / numeric 403 / PERMISSION_DENIED envelope, qualify. Project-scoped
- * CONSUMER_SUSPENDED, SERVICE_DISABLED and model-permission errors name a project or a model, not
- * the sending identity.
- */
+// A refusal the upstream itself marks permanent for the whole account: the Cloud Code Assist Terms
+// of Service ban.
 export function isConclusiveAccountBan(status: number, payload: unknown): boolean {
   if (status !== 403 || !payload || typeof payload !== "object" || Array.isArray(payload)) return false;
   const error = (payload as { error?: unknown }).error;

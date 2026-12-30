@@ -1,12 +1,5 @@
+import { DEPRECATED_OAUTH_PROVIDER_ALIASES } from "./deprecated-provider-aliases";
 import { unavailableProviders } from "../providers/registry";
-/**
- * The OAuth vendor table: which providers can log in, and how.
- *
- * `src/oauth/index.ts` still runs login, refresh locking, and account
- * publication. This file only names each vendor's login, refresh, and the
- * config row a first login writes. Callers keep importing the table from
- * `src/oauth/index.ts`.
- */
 import type { OAuthController, OAuthCredentials } from "./types";
 import type { OcxConfig, OcxProviderConfig, RefreshPolicy } from "../types";
 import type { LoginOpts } from "./index";
@@ -43,17 +36,8 @@ interface OAuthLoginDef {
     credential?: OAuthCredentials,
     /** Store row being refreshed; passed by the generic lock only. */
     accountId?: string,
-    /**
-     * Puts the new refresh token on disk. Every provider that exchanges a token awaits this as soon as
-     * the answer is parsed, before it checks other fields or makes another request.
-     */
     onRotated?: ReportRotatedToken,
   ): Promise<OAuthCredentials>;
-  /**
-   * Built-in proactive-refresh policy, risk-tiered by the provider's ToS exposure (devlog
-   * 260703_oauth-multi-account-refresh-and-tos). A user's per-provider `config.providers[x].refreshPolicy`
-   * overrides this. Default when unset here: "lazy-only".
-   */
   defaultRefreshPolicy?: RefreshPolicy;
   /** Provider-hosted page that DISPLAYS the code; its presence enables `codeMode`. */
   codeRedirectUri?: string;
@@ -62,7 +46,7 @@ interface OAuthLoginDef {
 }
 
 /** A sign-in that serves models: its first login writes a `config.providers` row. */
-export interface OAuthModelProviderDef extends OAuthLoginDef {
+interface OAuthModelProviderDef extends OAuthLoginDef {
   loginOnly?: undefined;
   signedIn?: undefined;
   endSignIn?: undefined;
@@ -74,7 +58,7 @@ export interface OAuthModelProviderDef extends OAuthLoginDef {
 }
 
 /** A sign-in that serves no models. It owns no row, preset or default model. */
-export interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
+interface OAuthLoginOnlyProviderDef extends OAuthLoginDef {
   loginOnly: true;
   /** A login has saved or renewed an account. */
   signedIn?(): Promise<void>;
@@ -270,3 +254,41 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderDef> = Object.fromEntr
     .filter(([id]) => !unavailableProviders.has(id === "chatgpt" ? "openai" : id))
     .map(([id, create]) => [id, create()]),
 );
+
+export function isOAuthProvider(name: string): boolean {
+  return name in OAUTH_PROVIDERS;
+}
+
+export function isPublicOAuthProvider(name: string): boolean {
+  return name !== "chatgpt" && isOAuthProvider(name);
+}
+
+/** Providers that can log in from a displayed code, with no inbound port and no browser here. */
+export function supportsCodeLoginMode(name: string): boolean {
+  return OAUTH_PROVIDERS[name]?.codeRedirectUri !== undefined;
+}
+
+/** Providers that can log in with a device grant: a URL and a short code, approved in any browser. */
+export function supportsDeviceLoginMode(name: string): boolean {
+  return OAUTH_PROVIDERS[name]?.deviceLogin === true;
+}
+
+function isRefreshPolicy(value: unknown): value is RefreshPolicy {
+  return value === "proactive" || value === "lazy-only" || value === "disabled";
+}
+
+export function resolveRefreshPolicy(provider: string, config: OcxConfig): RefreshPolicy {
+  const override = config.providers[provider]?.refreshPolicy;
+  if (isRefreshPolicy(override)) return override;
+  // Resolve through the alias map so a lingering `devin-cli` row inherits
+  // devin's "disabled" policy. Without it the row would fall to "lazy-only"
+  // and the guardian would attempt refreshes Cognition has no endpoint for,
+  // marking the account needsReauth on a durable key that cannot refresh.
+  const def = OAUTH_PROVIDERS[DEPRECATED_OAUTH_PROVIDER_ALIASES[provider] ?? provider];
+  return def?.defaultRefreshPolicy ?? "lazy-only";
+}
+
+/** Provider ids that support real OAuth login (drives the GUI's "Log in with …" buttons). */
+export function listOAuthProviders(): string[] {
+  return Object.keys(OAUTH_PROVIDERS).filter(isPublicOAuthProvider);
+}

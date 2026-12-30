@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { Window } from 'happy-dom';
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { LanguageProvider } from '../src/i18n/provider';
@@ -7,8 +8,7 @@ import Tray from '../src/pages/Tray';
 
 // #6920: mounted tray routing. The popup must not poll before its targets resolve, and then every
 // read and the account switch go to the resolved shared-plane base (hub origin or local relay).
-const globals = ['document', 'window', 'navigator', 'localStorage', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT', 'fetch'] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let testWindow: Window;
 let container: HTMLElement;
 let root: Root | null = null;
@@ -38,29 +38,18 @@ function stubFetch(base: string) {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  testWindow = new Window({ url: 'http://127.0.0.1:10100/#/tray' });
-  Object.defineProperty(testWindow.navigator, 'language', { configurable: true, value: 'en-US' });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    localStorage: { configurable: true, value: testWindow.localStorage },
-    HTMLElement: { configurable: true, value: testWindow.HTMLElement },
-    IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
-  container = testWindow.document.createElement('div') as unknown as HTMLElement;
-  testWindow.document.body.appendChild(container as never);
+  dom = installDom({ url: 'http://127.0.0.1:10100/#/tray', navigatorLanguage: 'en-US', windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  container = dom.host;
   requests = [];
   root = null;
 });
 
-afterEach(() => {
-  if (root) act(() => root!.unmount());
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else delete (globalThis as Record<string, unknown>)[key];
+afterEach(async () => {
+  try {
+    await dom.teardown(root);
+  } finally {
+    root = null;
   }
 });
 
@@ -77,7 +66,7 @@ async function settle(turns = 30): Promise<void> {
 
 function render(resolveApiBase: (signal: AbortSignal) => Promise<string>, base: string): void {
   Object.defineProperty(globalThis, 'fetch', { configurable: true, writable: true, value: stubFetch(base) });
-  root = createRoot(container);
+  root = dom.trackRoot(createRoot(container));
   act(() => root!.render(<LanguageProvider><Tray resolveApiBase={resolveApiBase} /></LanguageProvider>));
 }
 
@@ -102,6 +91,10 @@ for (const base of ['https://hub.example.test', '/api/machine/hub-relay']) {
     // The header's connection state is read off those same reads; it adds no request of its own.
     expect(container.querySelector('.tray-status')?.getAttribute('data-state')).toBe('up');
 
+    const meter = container.querySelector('.tray-bar[role="meter"]');
+    expect(meter?.getAttribute('aria-valuetext')).toBe('90% left');
+    expect(meter?.getAttribute('aria-valuenow')).toBe('90');
+    expect(meter?.querySelector('i')?.style.width).toBe('90%');
     const use = container.querySelector('button.tray-use') as unknown as HTMLButtonElement | null;
     expect(use).not.toBeNull();
     await act(async () => { use!.click(); });
@@ -217,7 +210,7 @@ test('hiding the tray mid-refresh clears the spinner and chart skeleton, sets da
     },
   });
 
-  root = createRoot(container);
+  root = dom.trackRoot(createRoot(container));
   act(() => root!.render(<LanguageProvider><Tray resolveApiBase={async () => base} /></LanguageProvider>));
   await settle(15);
 

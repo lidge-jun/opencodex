@@ -45,14 +45,11 @@ export interface WindowsEvidenceCommand {
   allowPartialOutput?: boolean;
 }
 
-/** Runs a command. An execFile failure can carry the stdout captured before it failed. */
 export type WindowsEvidenceRunner = (command: WindowsEvidenceCommand) => Promise<string>;
 
-export interface WindowsEvidenceOptions {
+interface WindowsEvidenceOptions {
   timeoutMs: number;
-  /** Checked-stop callers distinguish a known refusal or helper timeout from unreadable data. */
   reportFailure?: boolean;
-  /** Injected in tests. Unset on a simulated platform means no spawn at all. */
   run?: WindowsEvidenceRunner;
 }
 
@@ -179,7 +176,6 @@ function foreignProcessOwner(record: Record<string, unknown>, startTime: number 
   return USER_ACCOUNT_SID_PATTERN.test(current) && USER_ACCOUNT_SID_PATTERN.test(observed) ? true : null;
 }
 
-/** Parse the snapshot JSON. Unparseable output is null: an unread table proves nothing. */
 export function parseWindowsProcessSnapshot(output: string): WindowsStopProcessEntry[] | null {
   return decodeSnapshot(output);
 }
@@ -331,10 +327,6 @@ export async function windowsProcessSnapshot(options: WindowsEvidenceOptions): P
   }
 }
 
-/**
- * sc.exe queryex Schedule: the PID only while STATE is 4 (RUNNING). The field names and
- * the numeric state are not localized; the trailing state word is ignored.
- */
 export function parseScQueryexPid(output: string): number | null {
   const state = /^\s*STATE\s*:\s*(\d+)/m.exec(output);
   if (!state || Number(state[1]) !== 4) return null;

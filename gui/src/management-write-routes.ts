@@ -3,6 +3,23 @@ import {
   CLEANUP_WRITES, FIELDS_MISSING_FROM_LEGACY, READ_ONLY_POSTS, SESSION_WRITES, WRITES_MISSING_FROM_LEGACY, type RouteRow,
 } from "../../src/protocols/management-write-compatibility";
 
+import type { ApiPlane } from "./api-targets";
+
+/** A management request about to be sent, described for the version guard. */
+export interface ManagementWrite {
+  plane: ApiPlane;
+  method: string;
+  /** Path below the plane's base URL. */
+  path: string;
+  /** Only the provider selector is needed. Keep the rest of the query private. */
+  queryProvider?: string;
+  /** The JSON text of the request, when it has one. */
+  body?: string;
+  signal?: AbortSignal;
+  /** False for Desktop operations: checking the server must not renew their session. */
+  renewSession?: boolean;
+}
+
 function bodyFields(body: string | undefined): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(body ?? "null");

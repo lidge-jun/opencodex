@@ -3,10 +3,8 @@
  * no model request may reach it, whichever way the model is named.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { scanGraph } from "../../scripts/import-cycles";
-import { collectReservedProviderNames } from "../../src/cli/doctor";
+import { collectReservedProviderNames } from "../../src/providers/login-only";
 import { mayResolveModelsOAuth } from "../../src/oauth/model-discovery-auth";
 import { routeComboTargetModel, routeModel } from "../../src/router";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
@@ -54,7 +52,8 @@ describe("startup boundary", () => {
     const graph = scanGraph(repoRoot());
     // The scan must see the files it judges, or an empty graph would pass.
     expect(graph.get("src/oauth/google-colab.ts")).toContain("src/colab/state.ts");
-    expect(readFileSync(join(repoRoot(), "src/server/management-api.ts"), "utf8")).toContain('await import("./management/colab-routes")');
+    expect(graph.get("src/server/management-api.ts")).toContain("src/server/management/request-routing.ts");
+    expect(graph.get("src/server/management/colab-routes.ts")).toContain("src/colab/errors.ts");
     for (const entry of ["src/router.ts", "src/server/lifecycle.ts", "src/server/responses/core.ts", "src/server/management-api.ts", "src/server/index.ts", "src/cli/dispatch.ts"]) {
       const seen = new Set([entry]);
       for (const file of seen) for (const next of graph.get(file) ?? []) seen.add(next);

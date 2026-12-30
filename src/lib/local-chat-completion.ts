@@ -36,7 +36,6 @@ export interface LocalChatCompletionRequest {
   readonly body: Record<string, unknown>;
   /** Names the caller in error text and logs, e.g. "routed describe". */
   readonly label: string;
-  /** Log prefix and sidecar breadcrumb, e.g. "vision". */
   readonly logTag: string;
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;

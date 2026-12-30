@@ -1,8 +1,3 @@
-/**
- * Configured native GPT models: a bare `gpt-*` id listed under `providers.openai.models` on the
- * canonical Codex forward provider becomes a native row with GPT-6 Sol capabilities and the GPT-6
- * 272k/872k context pair, with no code change. Plan: devlog/_fin/260923_configured_native_gpt_models/.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   accountBoundNativeOpenAiSlugsBySelector,
@@ -108,11 +103,9 @@ describe("configured native GPT models", () => {
     const row = upstreamNativeEntry(NOVA)!;
     expect(row.slug).toBe(NOVA);
     expect(row.display_name).toBe("GPT-6-Nova");
-    // GPT-6.2 Sol's row is the template, so its default effort (low) comes along; GPT-6 Sol's is medium.
     expect(row.default_reasoning_level).toBe(upstreamNativeEntry(NATIVE_GPT62_SOL_MODEL)!.default_reasoning_level);
     expect(row.default_reasoning_level).not.toBe(upstreamNativeEntry(NATIVE_GPT6_SOL_MODEL)!.default_reasoning_level);
     expect(efforts(row)).toEqual(SOL_LADDER);
-    // #5217: the on-disk block is model-neutral; the destination id is written at request time.
     expect(String(row.base_instructions)).toContain(NEUTRAL_IDENTITY_LINE);
     expect(String(row.base_instructions)).not.toContain("powered by the");
 
@@ -130,12 +123,10 @@ describe("configured native GPT models", () => {
     expect(nativeOpenAiContextWindow(NOVA)).toBe(272_000);
     expect(nativeOpenAiMaxInputTokens(NOVA)).toBe(272_000);
     expect(nativeOpenAiContextTier(NOVA)).toEqual({ defaultWindow: 272_000, longWindow: 872_000 });
-    // The same per-model lever as the built-in GPT-6 rows opts it in, and stops at 872k.
     const optIn = { modelWindows: { [NOVA]: 1_000_000 } };
     expect(nativeOpenAiContextWindow(NOVA, optIn)).toBe(872_000);
     expect(nativeOpenAiMaxInputTokens(NOVA, optIn)).toBe(872_000);
     expect(nativeOpenAiContextWindow(NOVA, { modelWindows: { [NOVA]: 500_000 } })).toBe(500_000);
-    // Built-in GPT-6 rows share the same pair.
     expect(nativeOpenAiContextWindow(NATIVE_GPT6_SOL_MODEL)).toBe(272_000);
     expect(nativeOpenAiContextWindow(NATIVE_GPT6_SOL_MODEL, { modelWindows: { [NATIVE_GPT6_SOL_MODEL]: 1_000_000 } })).toBe(872_000);
   });

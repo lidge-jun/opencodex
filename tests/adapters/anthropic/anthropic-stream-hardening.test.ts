@@ -89,9 +89,6 @@ describe("anthropic stream hardening", () => {
     expect(start && "id" in start && start.id.startsWith("toolu_")).toBe(true);
   });
 
-  // A relay that sends `""` or `"   "` is the case `??` misses: the field is present,
-  // so no synthesis happened and the call went out with an id the client cannot echo
-  // back. Blank must be treated as absent (#765).
   test("tool_use with a blank id synthesizes one instead of shipping it", async () => {
     for (const blank of ['""', '"   "']) {
       const response = new Response([
@@ -147,9 +144,6 @@ describe("anthropic non-stream tool_use input", () => {
   });
 
   test("unparseable string tool_use.input degrades to {} instead of double-encoding", async () => {
-    // Re-encoding the raw text as a JSON string produces `"not json at all"` where the tool
-    // contract requires an object -- that is the double-encoding half of #765. `{}` is still
-    // wrong input, but it fails in the tool's own argument validation rather than as a type error.
     const adapter = createAnthropicAdapter(provider);
     const events = await adapter.parseResponse!(new Response(JSON.stringify({
       content: [{ type: "tool_use", id: "toolu_2", name: "get_weather", input: "not json at all" }],

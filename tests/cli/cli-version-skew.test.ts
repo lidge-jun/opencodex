@@ -10,10 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 
-/**
- * #2701: an older `ocx` earlier on PATH than the running proxy described a different
- * build, and nothing surfaced it because the CLI never compared the two versions.
- */
 describe("version skew detection", () => {
   test("directs an older CLI to upgrade or resolve PATH", () => {
     const skew = computeVersionSkew("2.35.0", "2.36.1");
@@ -138,11 +134,6 @@ describe("version skew detection", () => {
   });
 });
 
-/**
- * #9359: on a Windows Child linked over Remote Link, a Task Scheduler `ocx service restart` refuses
- * (LINK_CHILD_RESTART_REFUSAL), so the generic cli-newer advice sent the user to a command that
- * refuses in the same state.
- */
 describe("linked Windows Child skew advice", () => {
   const linked = { kind: "connected", value: { transport: "link", link: { linkId: "lnk_33a3b52e8971b6ee" } } } as never;
 

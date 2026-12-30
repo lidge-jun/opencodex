@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { captureApiTarget, configureApiTargets, resetApiAuthFetchForTests, targetFetch } from "../src/api";
@@ -24,12 +25,10 @@ const OTHER_RECEIPT = "uai1_" + "b".repeat(64);
 const DAY = 86_400_000;
 const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
 
-const globals = ["document", "window", "navigator", "localStorage", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
-let originalFetch: typeof globalThis.fetch;
 
 type Posted = { route: string; accountId?: string; accountReceipt?: string; creditId?: string; operationId?: string };
 let posts: Posted[];
@@ -98,58 +97,45 @@ beforeEach(() => {
   creditsFor = {};
   consume = async () => Response.json({ code: "reset", remaining: 2 });
   machineStatus = () => Response.json({});
-  previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    HTMLElement: { configurable: true, value: win.HTMLElement },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  originalFetch = globalThis.fetch;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/machine/status") return machineStatus();
-      const path = url.pathname.replace(/^\/api\/machine\/hub-relay/, "");
-      if (path.startsWith("/api/codex-auth/reset-credits")) {
-        creditTraffic.push({ url: url.href, expectedTarget: new Headers(init?.headers).get("x-opencodex-expected-target") });
-      }
-      if (path === "/api/codex-auth/reset-credits") {
-        const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
-        return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
-      }
-      if (init?.method === "POST" && path.startsWith("/api/codex-auth/reset-credits/")) {
-        const route = path.slice("/api/codex-auth/reset-credits/".length);
-        posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
-        return consume();
-      }
-      if (url.pathname === "/api/codex-auth/active") return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
-      if (url.pathname.startsWith("/api/codex-auth/")) return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
-      if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
-      return Response.json({});
-    },
-  });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/machine/status") return machineStatus();
+        const path = url.pathname.replace(/^\/api\/machine\/hub-relay/, "");
+        if (path.startsWith("/api/codex-auth/reset-credits")) {
+          creditTraffic.push({ url: url.href, expectedTarget: new Headers(init?.headers).get("x-opencodex-expected-target") });
+        }
+        if (path === "/api/codex-auth/reset-credits") {
+          const handler = creditsFor[url.searchParams.get("accountId") ?? ""];
+          return handler ? handler(init?.signal) : Response.json({ accountReceipt: ACCOUNT_RECEIPT, credits: [] });
+        }
+        if (init?.method === "POST" && path.startsWith("/api/codex-auth/reset-credits/")) {
+          const route = path.slice("/api/codex-auth/reset-credits/".length);
+          posts.push({ route, ...(JSON.parse(String(init.body)) as Omit<Posted, "route">) });
+          return consume();
+        }
+        if (url.pathname === "/api/codex-auth/active") return Response.json({ activeCodexAccountId: null, pinnedAccountId: null });
+        if (url.pathname.startsWith("/api/codex-auth/")) return Response.json({ accounts: [], activeCodexAccountId: null, autoSwitchThreshold: 80 });
+        if (url.pathname === "/api/settings") return Response.json({ codexQuotaAutoRefresh: {} });
+        return Response.json({});
+      }) as typeof fetch);
   configureApiTargets(standaloneApiTargets(""));
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
+  try {
+    await dom.unmount(root);
     root = null;
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+  } finally {
+    try {
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
-  await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-  resetApiAuthFetchForTests();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
-  await win.happyDOM?.close?.();
 });
 
 const settle = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });

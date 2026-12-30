@@ -1,11 +1,3 @@
-/**
- * Private settings of the optional Google Colab feature: `colab.json` in the OpenCodex home.
- *
- * It holds the user's own Google Desktop client if one was imported, whether agents may use Colab,
- * and optional limits. It is a file of its own because `config.json` is shown, exported and edited
- * by many surfaces and this one can hold a client secret. Only the Google sign-in described in
- * `src/oauth/google-colab.ts` uses that secret; everything shown goes through `summarizeColabClient`.
- */
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { getColabStatePath } from "./file-policy";
 import { hardenExistingSecret } from "../config";
@@ -20,7 +12,6 @@ import { getAccountSet, getAuthStorePath, normalizeAuthStoreBuffer, peekAuthStor
 import type { OAuthCredentials } from "../oauth/types";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 
-/** A client file from Google is under 1 KB. */
 export const COLAB_CLIENT_FILE_MAX_BYTES = 64 * 1024;
 
 const STATE_VERSION = 1;
@@ -46,9 +37,7 @@ const messages = {
 
 export type ColabSettingsErrorCode = keyof typeof messages;
 
-/** Fixed text per code. Neither a path nor file content is ever part of it. */
 export class ColabSettingsError extends Error {
-  /** 409 when the stored state stands in the way, 400 when the offered file does. */
   readonly httpStatus: 400 | 409;
 
   constructor(readonly code: ColabSettingsErrorCode) {
@@ -58,7 +47,6 @@ export class ColabSettingsError extends Error {
   }
 }
 
-/** Optional caps the user may set. An absent field means no limit, which is the default for all. */
 export interface ColabLimits {
   maxRuntimes?: number;
   maxRuntimeMinutes?: number;
@@ -67,18 +55,13 @@ export interface ColabLimits {
 const LIMIT_NAMES = ["maxRuntimes", "maxRuntimeMinutes"] as const satisfies readonly (keyof ColabLimits)[];
 
 export interface ColabState {
-  /** The user's own Google client. It wins over one that OpenCodex owns. */
   client: GoogleOAuthClient | null;
-  /** Only an explicit operator choice permits new Colab work. */
   agentAccess: boolean;
   limits: ColabLimits;
 }
 
-// The login incarnation changes on sign-in, but survives token rotation and account selection.
-// Keep only these opaque ids alongside the last good client, never tokens or a second file.
 let lastRead: { path: string; client: GoogleOAuthClient | null; grants: Set<string> } | undefined;
 
-// Observing a cache binding must neither repair the store nor fail an already committed login.
 function observedAccounts() {
   try { return peekAuthStore()[GOOGLE_COLAB_PROVIDER_ID]?.accounts ?? []; }
   catch { return []; }
@@ -89,15 +72,12 @@ function rememberClient(path: string, client: GoogleOAuthClient | null): void {
   lastRead = { path, client, grants: new Set(accounts.flatMap(row => row.loginId ? [row.loginId] : [])) };
 }
 
-/** Called under the settings lock immediately before the auth-store write. */
 export function prepareColabGrant(client: GoogleOAuthClient): (id: string, issued: OAuthCredentials) => void {
   const path = getColabStatePath();
   const state = readSettings(true);
   if (!sameGoogleClient(resolveGoogleClient(GOOGLE_COLAB_PROVIDER_ID, state.client).client, client)) {
     throw new ColabSettingsError("signed_in");
   }
-  // Status may see the new login id before the save callback and discard the old cache.
-  // Keep this exchange's grant ids independently until its exact committed row is verified.
   const imported = state.client ? client : null;
   const grants = new Set(lastRead?.path === path ? lastRead.grants : []);
   return (id, issued) => {
@@ -113,7 +93,6 @@ export function prepareColabGrant(client: GoogleOAuthClient): (id: string, issue
   };
 }
 
-// A different process may have signed out the old accounts and started over with another client.
 function cachedSignedInClient(path: string): GoogleOAuthClient | null | undefined {
   const cached = lastRead;
   if (cached?.path !== path) return undefined;
@@ -151,10 +130,6 @@ function validLimits(value: unknown): ColabLimits | null {
   return limits;
 }
 
-/**
- * A damaged file cannot safely supply the user's limits or client. An unreadable
- * file is a different error, since it may contain a perfectly good policy.
- */
 export function readColabState(): ColabState {
   return readSettings(false);
 }
@@ -167,7 +142,6 @@ function readSettings(initializeForLogin: boolean): ColabState {
     text = readFileSync(path, "utf8");
   } catch (error) {
     if (isMissingPathError(error)) {
-      // Defaults are a first-use policy. An unreadable store cannot prove this is first use.
       let auth;
       try { auth = normalizeAuthStoreBuffer(readFileSync(getAuthStorePath())); }
       catch (cause) {
@@ -188,7 +162,6 @@ function readSettings(initializeForLogin: boolean): ColabState {
   const limits = validLimits(stored.limits);
   const client = stored.client === undefined ? cachedSignedInClient(path) ?? null : isRecord(stored.client) ? validClient(stored.client) : "client_id_invalid";
   if (limits === null || typeof client === "string") throw new ColabSettingsError("settings_damaged");
-  // A fallback read cannot authorize additional grants that arrived after the check above.
   if (stored.client !== undefined || !client) rememberClient(path, client);
   return { client, agentAccess: stored.agentAccess, limits };
 }
@@ -197,7 +170,6 @@ function parseJson(text: string, failure: ColabSettingsErrorCode): unknown {
   try {
     return JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch {
-    // The parser's own message quotes the text around the fault, which can be the secret.
     throw new ColabSettingsError(failure);
   }
 }
@@ -213,23 +185,19 @@ function writeColabState(state: ColabState): void {
   try {
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     atomicWriteFile(getColabStatePath(), text);
-    // An explicit import/removal starts with no saved accounts. Settings-only writes preserve the binding.
     if (lastRead?.path !== getColabStatePath() || !sameGoogleClient(lastRead.client, state.client)) {
       lastRead = { path: getColabStatePath(), client: state.client, grants: new Set() };
     }
   } catch {
-    // The system's own text names full paths, which include the user's name.
     throw new ColabSettingsError("settings_not_saved");
   }
 }
 
-/** Called synchronously under the settings lock before the auth writer publishes a fallback account. */
 export function pauseForColabPromotion(): void {
   const state = readColabState();
   if (state.agentAccess) writeColabState({ ...state, agentAccess: false });
 }
 
-/** Read, change and write under the cross-process lock, so the CLI and a running proxy do not race. */
 function mutateColabState(change: (state: ColabState) => ColabState | null): boolean {
   try {
     return withConfigMutationLockSync(() => {
@@ -244,9 +212,7 @@ function mutateColabState(change: (state: ColabState) => ColabState | null): boo
   }
 }
 
-/** What may be shown about the Google client that a sign-in uses. */
 export interface ColabClientSummary {
-  /** The user's own client, the one OpenCodex owns, or none: only then is setup needed. */
   source: ResolvedGoogleClient["source"];
   projectNumber: string | null;
 }
@@ -260,28 +226,18 @@ export function readColabClient(): GoogleOAuthClient | null {
   return readColabState().client;
 }
 
-/**
- * The client that renews a saved sign-in. Only the one that issued it can, and it does not change while an account
- * is saved. Keep the last good client while the file is damaged or missing. A built-in client cannot
- * renew an imported client's token.
- */
 export function readColabRenewalClient(): GoogleOAuthClient | null {
   try {
     return readColabState().client;
   } catch (error) {
     if (!(error instanceof ColabSettingsError)) throw error;
     const cached = cachedSignedInClient(getColabStatePath());
-    // Cleanup can still renew with the built-in client when no imported grant is known.
     if (cached === undefined && error.code === "settings_missing") return null;
     if (cached === undefined) throw error;
     return cached;
   }
 }
 
-/**
- * Read a client file downloaded from Google Cloud. Only the id and the secret are kept: the
- * addresses such a file carries are ignored, because OpenCodex uses Google's fixed ones.
- */
 export function parseColabClientFile(text: string): GoogleOAuthClient {
   if (Buffer.byteLength(text, "utf8") > COLAB_CLIENT_FILE_MAX_BYTES) throw new ColabSettingsError("client_file_too_large");
   const file = parseJson(text, "client_file_not_json");
@@ -295,12 +251,10 @@ export function parseColabClientFile(text: string): GoogleOAuthClient {
   return client;
 }
 
-/** The client in use issued the tokens of every saved account, so none is added or removed while there is one. */
 function assertSignedOut(): void {
   if (getAccountSet(GOOGLE_COLAB_PROVIDER_ID)) throw new ColabSettingsError("signed_in");
 }
 
-/** Store the client from `text`. Returns false when that exact client is already stored. */
 export function importColabClient(text: string): boolean {
   const client = parseColabClientFile(text);
   return mutateColabState(state => {
@@ -310,13 +264,11 @@ export function importColabClient(text: string): boolean {
   });
 }
 
-/** What a settings change may carry. A field that is absent stays as it is, and null removes a limit. */
 export interface ColabSettingsChange {
   agentAccess?: boolean;
   limits?: { [Limit in keyof ColabLimits]?: number | null };
 }
 
-/** Check a change that came from outside. Undefined when it is not one. */
 export function parseColabSettingsChange(value: unknown): ColabSettingsChange | undefined {
   if (!isRecord(value) || Object.keys(value).some(key => key !== "agentAccess" && key !== "limits")) return undefined;
   const { agentAccess, limits = {} } = value;
@@ -340,7 +292,6 @@ export function updateColabSettings({ agentAccess, limits = {} }: ColabSettingsC
   return { agentAccess: access, limits: current };
 }
 
-/** Forget the stored client. Returns false when none was stored. */
 export function removeColabClient(): boolean {
   return mutateColabState(state => {
     if (!state.client) return null;

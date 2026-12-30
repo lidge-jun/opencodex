@@ -3038,6 +3038,7 @@
 1	a commit that empties a provider config.json still enables is refused and writes nothing (#6529)
 1	a commit that empties a provider while config.json is missing is refused (#6529)
 1	a committed Aside change retires the roster, and an ordinary load brings it back
+1	a committed image delta releases its full recovery payload before completion
 1	a compact moved from one pool account to another by a 429 leaves by each account's own route
 1	a compaction summary never starts a history, even with the New signal
 1	a compatible catalog never invokes recovery
@@ -3526,6 +3527,7 @@
 1	a journalled revoke that throws before its outcome is written does not stay registered as running
 1	a journalled revoke whose cleanup failed after its commit finishes that cleanup on repeat and settles committed
 1	a junction prefix is refused and prefix retarget attempts fail throughout the coherent observation
+3	a just-bound listener can drop the first %s probe
 1	a key cooled before a restart stays cooled until its expiry
 1	a key disabled after a live sideband handshake stops relaying its next frame and closes the call
 1	a key disabled, expired or deleted after the handshake takes no new turn on its open socket
@@ -6987,6 +6989,7 @@
 1	doctor skips an unavailable default intercept port and probes only a valid override
 1	does not bind a cookie to token claims without independent web identity
 1	does not create a database or adopt an incompatible or foreign provider store
+1	does not find it in the output for a SID without an entry, or in the one for another path
 1	does not prefetch or arm before a downstream read
 6	does not retry an owner refusal without a deadline: %s
 1	does not time out a slow consumer after a single chunk
@@ -7094,6 +7097,7 @@
 1	endpoint teardown releases a lease acquired after the body was aborted
 1	endpoint wiring: configured bodyStallSec bounds a stalled native passthrough stream
 1	enforced spend counts a local refusal after beforeSend as one started send
+1	enforces non-empty same-line gaps, boundary positions, metacharacters, and repeated prefixes
 1	enforces the existing model contract and bounded input and nesting
 2	engine %s retries a released unsupported lease when locking recovers
 2	engine settings wait for parent ACL admission before saving or adopting (timeout=%s)
@@ -7464,6 +7468,7 @@
 1	finally releases the held handler even when the test body throws
 1	finds a model after multi-megabyte Anthropic and Responses inputs
 1	finds the earliest counted gift expiry, excluding daily slices and unrelated packages
+1	finds the path whatever became of the characters outside ASCII
 1	fingerprint comparisons fail closed when identity is missing
 1	finish reservation pressure invalidates capture and preserves foreign retained bytes
 1	finish writes final outcome before releasing mutex; failed marker write keeps mutex
@@ -8446,6 +8451,7 @@
 1	matched credit pricing survives an invalid token breakdown on requests and attempts
 1	matched route excludes active outsider before an upstream send
 1	matches JSON.parse for varied valid object structures and duplicate models
+1	matches in bounded linear time on alternating non-ASCII and ASCII paths
 1	matching install, XDG login entry and the app supervising its sidecar grant desktop protection on Linux
 1	matching install, loaded login item and exact supervisor paths grant desktop protection
 1	matching local import preserves previous plan when profile is unavailable
@@ -10472,6 +10478,7 @@
 1	rollout history preserves a multiline UTF-8 prior turn separately from the current action
 1	rollover uses current personal-plan evidence and still requires matching upstream usage
 1	rolls back unexpected foreign-key changes even when no session uses the provider
+1	root lint rejects debugger statements while isolating dashboard and generated sources
 1	root model edits revoke context but unrelated preference and object order do not
 1	root-only real foreign-owner directory and record are refused
 1	root/provider/per-model overrides keep precedence without stamping the reviewer
@@ -14625,6 +14632,7 @@
 1	artifacts are bounded and catalog exposes task evidence
 1	authoritative route subject is bound into trusted outcomes
 1	canonical TaskSubjectV1 identity is stable
+1	catalog exposes task evidence
 1	declared sandbox policy denies network MCP shell and user repo
 1	deterministic_correct harness passes without trusted authority
 1	duplicate outcome delivery is idempotent; distinct attempts remain distinct
@@ -15059,6 +15067,9 @@
 # CRLF config files with trailing comments
 1	keeps commented project trust entries
 1	reads the same document as the LF file
+# Central-Directory ZIP manifest parser
+1	parses stored, deflated, and bit-3 data-descriptor ZIPs produced by actions/upload-artifact
+1	rejects CRC tampering, multi-entry ZIPs, path traversal, and zip bombs
 # Chat -> IR direct decode parity with the Responses bridge
 1	a model the core settled differently is decoded again for that model
 14	name
@@ -16495,6 +16506,15 @@
 1	restartCodexAppServers skips PIDs whose identity changed before signal
 1	restartCodexAppServers skips recycled PID that matches a different Codex process
 1	restartCodexAppServers treats kill-throw on already-dead pid as stopped
+# Codex app-server startup warning (#1046)
+1	Windows startup yields during discovery and warns once for a newly stale app-server
+1	a defaulted read is memoized, and invalidation is what clears it
+1	a discovery failure is swallowed so startup still comes up
+1	an unknown reading is cached far more briefly than a real one
+1	never signals a process
+1	startup awaits the asynchronous warning after a catalog or cache write
+1	stays quiet for fresh, not_running, and unknown
+1	warns when an app-server predates the catalog write
 # Codex auth context
 1	Codex transient refresh errors are classified as retryable
 1	Desktop session and thread headers derive one opaque reconnect affinity
@@ -20705,6 +20725,8 @@
 1	the refresh lock stays held while the Copilot exchange is slow
 1	the rotated token is on disk before the second call, and the final save lands
 1	the rotated token is on disk before the second call, and the final save still lands
+# GitHub artifact download redirect security
+1	strips Authorization header on cross-origin 302 Azure Blob redirect and refuses non-HTTPS redirects
 # Go upgrade boundaries
 1	does not erase previously invalid or denied hosted preferences on repeated passes
 1	leaves historical pins, unknown ids, case variants and invalid override values to validation
@@ -25815,6 +25837,13 @@
 # SiliconFlow provider
 1	registers canonical GUI display names for both providers
 1	uses the official live OpenAI-compatible endpoint without frozen reasoning claims
+# Stage 1 affected GUI test selector
+1	checkStateRegistry pre-filter still catches escaped data extensions (\\j, \\., line continuations)
+1	covers every directory- and glob-scanning GUI test including v2 components, pages, and unimported i18n modules
+1	falls back to full gui/tests on GUI config, CSS, helper, fixture, lockfile, or CI harness changes
+1	gui/package.json defines build:bundle and ci.yml keeps full tsc -b build in gates while shards use build:bundle
+1	returns none when only unrelated non-GUI modules changed
+1	traces reverse imports across src/ -> gui/src/ -> gui/tests/ including @/ aliases
 # Step SDK tool bridge
 1	keeps a namespaced client tool distinct under its flattened wire name
 1	passes through a required-tool choice so the catalog is not silently widened
@@ -26167,6 +26196,7 @@
 1	runs through plain Node without importing Bun or TypeScript
 1	snapshots whose updater died before the new package went live do not pile up
 1	validates the completion marker attempt and entry count
+1	works in a home directory whose name icacls does not print in UTF-8
 1	write failure leaves no accepted complete snapshot
 # U-06 Node state snapshots > starting while a state restore is unfinished
 1	agrees with the parsers of the CLI about which arguments ask for help
@@ -27426,7 +27456,6 @@
 1	keeps its indentation and line breaks, and disappears again when it was made for the entry
 1	shared by two clients keeps the entry until both are disconnected
 1	uninstall keeps unreadable and incomplete ownership records for repair
-1	with a comment is refused with what to do, and no longer once the user has taken the entry out
 1	with the entry twice is left alone
 # a Python process that ends
 1	a kernel that only looks idle goes on
@@ -31404,6 +31433,7 @@
 1	the wire parser rejects malformed amounts and never trusts a wire link
 1	without a balance source the state is unavailable, with a reason, a billing link and no amount
 # barWidth
+1	remaining fill starts full and has no minimum width
 1	zero stays invisible; tiny usage clamps to the 4% visibility floor
 # bare credential shapes with no label to key off
 1	a Devin session token is masked wherever it appears
@@ -36380,6 +36410,11 @@
 1	check and apply always carry --json and the Home's version, run the gated script on POSIX only, and name no URL
 1	every Desktop hint fits the job document's 256-character strings
 1	the check needs a run whose document exit code is the process exit code
+# comment discipline
+1	checks new-side coordinates across commits, renames, index and working files
+1	only a real comment can document an exemption
+1	permits documented reasoning, license headers, linked work and plain JS type documentation
+1	rejects newly added low-value comments of every kind
 # commit fallback: untrusted-input and carry hardening
 1	a non-hex sha is dropped rather than rendered
 1	a unit separator in subject OR author cannot forge a field boundary
@@ -38807,6 +38842,12 @@
 1	reset-window treats non-finite reset timestamps as unknown
 1	routes a concrete combo target without re-entering its shadowing alias
 1	smooth weights and sticky successes have a deterministic sequence
+# deterministic slice hashing and invalidation
+1	adding or modifying root Cargo.toml or Cargo.lock invalidates every Cargo-running slice
+1	editing one test file invalidates only its owning Linux shard (and static/test-changed), keeping other shards, gates, and smokes identical
+1	guiChanged keeps gates fresh across follow-up commits so dashboard-preview-<sha> is always uploaded
+1	lockfile, workflow, and shared test helper changes invalidate every slice; Stage 1 vs Stage 2 gates hashes differ
+1	rust-crates slice hashes keep netns-parity reusable across unrelated tests/ edits and invalidate on src/ or e2e edits
 # dev release helper
 1	acquires gh authentication for the resolver without exporting it to dispatch
 1	dispatches the selected green source from dev with dry-run by default
@@ -39150,6 +39191,10 @@
 1	the ingress gate is off by default and only takes one non-Responses target
 # direct generic HTTP sidecar send accounting
 4	`${tool}: charges the first send and gates the reset retry with cap ${cap}`
+# direct-witness planning and fail-closed verification
+1	adversarial: rejects transitive skipped witnesses, failed/cancelled runs, cross-PR spoofing, fork PRs, and forged hashes
+1	lookup deadline aborts slow in-flight requests cleanly and fails open to empty reuse
+1	reuses and verifies direct green witnesses (including Re-run failed jobs where jobAttempt exceeds manifestAttempt)
 # disable
 1	disabling a config we never touched is a no-op, not an error
 1	kimi loses its provider AND every model entry it owns
@@ -40977,6 +41022,7 @@
 1	a deleted file still reaches the tests that name it
 1	a new file reaches the tests that scan its folder
 1	an imported file also reaches the tests that read its source
+1	ordinary and escape-bearing filenames both match after transpilation
 1	reach the tests that name them, directly or through a helper
 1	text inside a template string counts, a comment does not
 # filling the ocx-child cache for the running version
@@ -41581,6 +41627,18 @@
 1	explains the missing Windows drive and expands tilde with the selected platform
 6	preserves a Windows drive or UNC-qualified path %s
 7	refuses Windows current-drive/cwd-dependent path %s on every CI host
+# function budgets
+1	accepts both limits and rejects one extra code line or decision
+1	assigns decisions to their own scope and separates methods, callback arguments and arrows
+1	counts code inside braces, preserves literals and ignores only comment and blank lines
+1	counts inheritance through exported variable aliases
+1	follows class expressions, aliases and re-exports across files and rejects cycles
+1	keeps callback caps attached to their bindings when another call is inserted
+1	never trades one frozen metric for the other and never seeds new excess
+1	rejects edited or committed cap increases and new entries even when source counts agree
+1	repository caps match all outstanding debt
+1	resolves an exported class alias independently of a private class with the same name
+1	updates atomically and refuses mixed growth, new debt or invalid input
 # gajae
 1	emits only schema-known fields, because unknown ones fail validation
 1	exports a declared effort ladder as GJC reasoning metadata
@@ -43222,6 +43280,7 @@
 # image turns that overlap
 1	a WebSocket image turn that ends is collected while another turn is still running
 1	a running WebSocket turn holds its images and the outbound body, and no serialized copy between them
+1	a running WebSocket turn releases the serialized image request while streaming
 4	a small %s message to %s that continues an image conversation counts the history it restores
 1	an HTTP image turn that ends is collected while another turn is still running
 # image-capability rejection failover regression
@@ -44289,10 +44348,12 @@
 1	conversation scopes isolate entries with the same call id
 1	empty and oversized entries are ignored
 1	entries expire after the TTL
+1	escaped replay charges unique parts and skips repeated scans on rejected turns
 1	expired entries are swept on the next remember without a peek
 1	older entries are evicted when the entry cap is exceeded
 1	oldest valid entries are evicted when their combined size exceeds 256 KiB
 1	recorded reasoning is readable under the same call id and does not leak across ids
+1	shared aliases retain their byte charge until the last eviction at 4 MiB
 1	unscoped entries are rejected instead of sharing a process-wide namespace
 # issue #950 — tool-call reasoning replay invariant (openai-chat wire)
 1	CONTROL: canonical full-history tool round keeps reasoning_content
@@ -57100,6 +57161,7 @@
 1	raw metadata alone never admits a continuation: New on a non-empty parent with no entry is off
 1	two chats with the same first message get different minted ids, so their prefixes differ
 # reclaim after settled turns
+1	active turns at high water collect before any settlement and share the cooldown
 1	collects once per 32 MiB of settled bodies while other turns are active
 1	ignores sizes that are not a size, survives a failing collection and stops with the watchdog
 1	rests twenty times as long as the last collection took, and at least a second
@@ -60545,6 +60607,9 @@
 1	run-bun-test-batches.sh avoids here-strings that can self-deadlock Git Bash 5.2
 2	windows scope handles a %d-byte selection inside the Git Bash 5.2 64 KiB pipe window without deadlocking
 1	windows scope stops before running tests when selection is empty or fails
+# run-static-checks planner and concurrent runner
+1	docs-only pull request runs privacy and structure checks; ci-scoped PR runs all 11 checks with base roster comparison
+1	runs Track A and Track B concurrently without short-circuiting on failure and preserves deterministic order
 # run-turn adapter event preflight
 1	10,000 leading heartbeats retain only the bounded tail and still complete
 1	a cooldown heartbeat commits preflight while preserving later output
@@ -62705,11 +62770,9 @@
 1	the sign-in poll rejects a successful response after the overall deadline
 1	waits for the new sign-in, not for the one that is there, and leaves that in use
 # signing out
-2	%s rechecks consent at the selected proxy when a second login arrives
 2	%s refuses agent logout before contacting the proxy even for one login
 4	%s reports conflict cleanup counts without exposing the response body
 8	%s: unconfirmed cleanup reports a committed removal exactly once
-1	a guarded local logout still removes the only login
 1	local agent logout cannot remove the only login, but the user can
 1	names the account that takes over, and the client stays bound until the last one is gone
 # single leading Chat system message (#7761)
@@ -62755,6 +62818,9 @@
 1	a NaN heartbeat interval waits the full duration instead of aborting after one beat
 1	a non-positive heartbeat interval is clamped instead of spinning forever
 1	zero wait yields nothing
+# slice-reuse eligibility and trust boundary
+1	admits only same-repo non-bot pull_request runs without ci:no-reuse
+1	rejects external forks, Dependabot/Renovate, non-PR events, unsupported workflows, and ci:no-reuse
 # slimCodexHistoryJson
 1	a 20 MiB prefix of screenshots falls under 1 MiB
 1	a single user message is sent unchanged, including its image
@@ -64930,14 +64996,11 @@
 1	a stale timestamp cannot displace the live registration writer
 1	account removal pins one discovery for both reads and the operator request
 1	an agent can rename an inactive Colab account by number without learning its ID
-1	an agent can still remove a saved account without switching
 1	an agent cannot remove a saved account even with confirmation
 1	failed cleanup releases the reservation and preserves the saved account
-2	inactive removal by number limits the receipt only for agents (agent %s)
 2	inactive removal by number requires a user (agent %s)
 1	list, use, alias and remove work with the same names
 1	losing the writer before handoff returns no reservation and leaves no lock
-1	the guarded command prevents a competing switch until removal commits
 1	the guarded reservation prevents a competing switch until removal commits
 1	the list and current account use one-use operator reads
 # the acp-pool kill switch
@@ -65241,7 +65304,6 @@
 1	a login conflict reports an unconfirmed stop even if the ledger update failed
 3	a pause before runtime submission preserves earlier uncertainty (%s)
 1	a pause during hardware lookup blocks reservation and submission
-1	a runtime whose account is not saved any more is left alone, and forgotten once Google must have ended it
 1	a second proxy cannot admit a runtime while logout releases the first one
 1	a start waiting for specs cannot use a replacement login after sign-out
 1	a surviving unmarked row warns after a failed stop and a fresh registration
@@ -68529,7 +68591,9 @@
 # warn and exhaustion tones
 1	99.5 is the exhaustion boundary
 1	bar tone: warn or exhausted flips to bar-warn; threshold 0 still flips at exhaustion
+1	critical and exhausted tiers follow raw consumption
 1	threshold 0 disables warn entirely
+1	warnings start at 30 percent left regardless of account settings
 # warnIfStaleCodexAppServersAfterStartupWrite (#1046)
 1	a defaulted read is memoized, and invalidation is what clears it
 1	a discovery failure is swallowed so startup still comes up
@@ -69197,6 +69261,12 @@
 1	distinct children are capped
 1	physical starts claim the root allowance atomically
 1	the physical-send ceiling refuses before dispatch
+# workflow security invariants for slice reuse and release evidence
+1	assert-requested-jobs.sh rejects reuse on workflow_dispatch and requires Windows on Windows-sensitive ci:train
+1	every lidge runs-on expression in ci.yml and rust-crates.yml excludes external forks and Dependabot
+1	release, windows-full, and service-lifecycle workflows never enable or mention slice reuse
+1	run-bun-test-batches.sh excludes the exact 9 repo-wide tests/ guards in general scope while static runs them
+1	test, platform-windows, and platform-macos matrices always expand to hardcoded full shards on workflow_dispatch and schedule
 # workflow spend reservation
 1	a spend-exhausted idle root survives eviction pressure
 1	a turn that never reached upstream books no spend at all

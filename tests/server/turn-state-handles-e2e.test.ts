@@ -97,7 +97,6 @@ afterEach(() => {
   removeTreeWithRetry(home);
 });
 
-/** One HTTP turn; returns the turn-state value the client received. */
 async function httpTurn(server: { url: URL }, caller: keyof typeof KEYS, input: string, turnState?: string): Promise<string | null> {
   const response = await fetch(new URL("/v1/responses", server.url), {
     method: "POST",
@@ -113,7 +112,6 @@ async function httpTurn(server: { url: URL }, caller: keyof typeof KEYS, input: 
   return response.headers.get("x-codex-turn-state");
 }
 
-/** One WebSocket turn per frame on a single connection; returns the handle each metadata frame carried. */
 async function wsTurns(server: { url: URL }, caller: keyof typeof KEYS, turns: Array<{ input: string; turnState?: string }>): Promise<Array<string | undefined>> {
   const ws = new WebSocket(new URL("/v1/responses", server.url).href.replace(/^http/, "ws"), {
     headers: { authorization: bearer, "x-opencodex-api-key": KEYS[caller] },

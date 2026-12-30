@@ -1,17 +1,10 @@
 /**
- * Multi-profile directory isolation and D18 optional-label store for `Mistral Vibe (ACP)` (`vibe-acp`).
- *
- * Each named profile owns a private `0o700` (POSIX) / private NTFS ACL (Windows) `VIBE_HOME`
- * directory under `<homedir>/.vibe/opencodex-acp-profiles/<name>` with isolated XDG subdirectories,
- * keeping its sign-in state separate from `~/.vibe` and from every other provider.
- *
- * D18 Optional Label:
- * - Creating a profile with a blank/omitted label auto-assigns `account-2`, `account-3`, ...
- *   (`"default"` occupies slot 1).
- * - Display label precedence: CLI-reported real `identity` -> user `displayLabel` -> profile slug.
+ * Multi-profile directory isolation and D18 optional-label store for `Mistral Vibe (ACP)`
+ * (`vibe-acp`). Each named profile owns a private `0o700` (POSIX) / private NTFS ACL (Windows)
+ * `VIBE_HOME` directory under `<homedir>/.vibe/opencodex-acp-profiles/<name>` with isolated XDG
+ * subdirectories, keeping its sign-in state separate from `~/.vibe` and from every other provider.
  */
-import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
@@ -27,6 +20,7 @@ import {
   isPrivateDirectory,
   isPrivateNonEmptyFile,
   validAcpProfileName,
+  writePrivateFileAtomic,
 } from "../acp-core/profiles";
 
 export { AcpProfileError as VibeProfileError, validAcpProfileName as validVibeProfileName };
@@ -37,11 +31,7 @@ export const VIBE_ACP_SELECTED_FILE = "vibe-acp-selected-account";
 export const VIBE_ACP_PROFILES_META_FILE = "vibe-acp-profiles-meta.json";
 
 export const MAX_LABEL_LEN = 64;
-/**
- * Real Mistral Vibe file-backed credential markers under `$VIBE_HOME`.
- * `config.toml` and `auth_mechanism.json` are excluded because neither proves profile-local
- * credentials are present (API keys in the OS keyring still write `auth_mechanism.json`).
- */
+/** Real Mistral Vibe file-backed credential markers under `$VIBE_HOME`. */
 const CREDENTIAL_MARKER_FILES = [
   "oidc_tokens.json",
   "oidc_tokens.sealed.json",
@@ -66,10 +56,7 @@ export function vibeProfileRoot(home?: string): string {
   return join(resolvedHome, ".vibe", "opencodex-acp-profiles");
 }
 
-/**
- * True when a named Vibe profile directory holds a private, non-empty Vibe config/auth file.
- * Inspects filesystem metadata only; Mistral Vibe owns and refreshes its own sign-in.
- */
+/** True when a named Vibe profile directory holds a private, non-empty Vibe config/auth file. */
 export function signedInVibeProfile(profileDir: string): boolean {
   if (!isPrivateDirectory(profileDir)) return false;
   return CREDENTIAL_MARKER_FILES.some(file => isPrivateNonEmptyFile(join(profileDir, file)));
@@ -137,15 +124,7 @@ export function readVibeProfilesMeta(configDir = getConfigDir(), mode: "display"
 }
 
 function writeVibeProfilesMetaUnlocked(meta: VibeProfileMetadataMap, configDir: string): void {
-  mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  const file = join(configDir, VIBE_ACP_PROFILES_META_FILE);
-  const temp = `${file}.${randomUUID()}`;
-  try {
-    writeFileSync(temp, `${JSON.stringify(meta, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-    renameSync(temp, file);
-  } finally {
-    rmSync(temp, { force: true });
-  }
+  writePrivateFileAtomic(configDir, VIBE_ACP_PROFILES_META_FILE, `${JSON.stringify(meta, null, 2)}\n`);
 }
 
 export function updateVibeProfileMeta(
@@ -213,9 +192,7 @@ export function recordVibeProfileIdentity(
   return sanitized;
 }
 
-/**
- * D18 display label resolution: CLI-reported identity -> optional user label -> profile slug.
- */
+/** D18 display label resolution: CLI-reported identity -> optional user label -> profile slug. */
 export function vibeDisplayText(value: string | undefined, maskEmails: boolean): string | undefined {
   return value && value.indexOf("@") > 0 ? accountDisplayLabel(value, maskEmails) : value;
 }
@@ -349,11 +326,9 @@ export function vibeProfileSignInCommand(profileDir: string, platform: NodeJS.Pl
   return `VIBE_HOME=${quoted} VIBE_TOKEN_STORE=file VIBE_TEST_DISABLE_KEYRING=1 vibe`;
 }
 
-/**
- * Make subdirectories inside a verified private directory owner-writable without following
- * symlinks and without changing file modes (unlinking on POSIX only requires directory write
- * permission, so hard-linked files are never modified).
- */
+// Make subdirectories inside a verified private directory owner-writable without following symlinks and
+// without changing file modes (unlinking on POSIX only requires directory write permission, so
+// hard-linked files are never modified).
 function makeDirsOwnerWritableNoFollow(rootPath: string): void {
   if (process.platform === "win32") return;
   if (!isPrivateDirectory(rootPath)) return;
@@ -430,9 +405,7 @@ export function listVibeProfileNames(root = vibeProfileRoot()): string[] {
   }
 }
 
-/**
- * Resolve isolated launch env and profile identity for `"default"` or a named Vibe profile.
- */
+/** Resolve isolated launch env and profile identity for `"default"` or a named Vibe profile. */
 export function launchForVibeProfile(
   name: string,
   options: { root?: string; requireSignedIn?: boolean } = {},

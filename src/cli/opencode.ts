@@ -63,31 +63,19 @@ export { parseJsonc };
 /**
  * The provider-block serializer, its constants, and the config-path helpers now live in
  * `src/clients/config-export.ts`, shared with every other client-config export surface.
- * They are re-exported here so the launcher's long-standing import surface is unchanged.
  */
 export {
   OPENCODE_API_KEY_ENV,
   OPENCODE_API_KEY_ENV_REF,
-  OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
   OPENCODE_PROVIDER_ID,
   SCHEMA_REQUIRED_OUTPUT_BUDGET,
   buildOpencodeProviderBlockFromCatalog,
   opencodeGlobalConfigPath,
   opencodeProxyBaseUrl,
-  opencodeV2ProviderBlock,
-} from "../clients/config-export";
-export type {
-  OpencodeCatalogModel,
-  OpencodeGeneratedConfig,
-  OpencodeLaunchEnv,
-  OpencodeModelEntry,
-  OpencodeProviderBlock,
-  OpencodeProviderBlocks,
-  OpencodeV2ProviderBlock,
 } from "../clients/config-export";
 
 /** One proxy-routed model destined for the generated provider block. */
-export interface OpencodeRoutedModel {
+interface OpencodeRoutedModel {
   provider: string;
   id: string;
   /** Authoritative context window (CatalogModel.contextWindow); optional. */
@@ -240,12 +228,8 @@ export function buildOpencodeV2ProviderBlock(
   hostname?: string,
   config: OcxConfig = OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
 ): OpencodeV2ProviderBlock {
-  return opencodeBlocks(
-    port,
-    opencodeLaunchCatalog(nativeSlugs, routedModels, nativeContextWindow),
-    hostname,
-    config,
-  ).v2;
+  const catalog = opencodeLaunchCatalog(nativeSlugs, routedModels, nativeContextWindow);
+  return opencodeV2ProviderBlock(opencodeProxyBaseUrl(port, hostname), catalog, config);
 }
 
 /**
@@ -259,20 +243,11 @@ export function buildOpencodeProviderBlocksFromCatalog(
   hostname?: string,
   config: OcxConfig = OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
 ): OpencodeProviderBlocks {
-  return opencodeBlocks(port, catalogModels, hostname, config);
-}
-
-function opencodeBlocks(
-  port: number,
-  catalogModels: readonly OpencodeCatalogModel[],
-  hostname?: string,
-  config: OcxConfig = OPENCODE_PROVIDER_BLOCK_DEFAULT_CONFIG,
-): OpencodeProviderBlocks {
   return opencodeProviderBlocks(opencodeProxyBaseUrl(port, hostname), catalogModels, config);
 }
 
 /** Default deadline for authenticated GET /api/models during `ocx opencode` launch. */
-export const OPENCODE_PROXY_MODELS_TIMEOUT_MS = 8_000;
+const OPENCODE_PROXY_MODELS_TIMEOUT_MS = 8_000;
 
 function opencodeManagementOrigin(live: LiveProxy, override?: string): string {
   if (!override && (!Number.isInteger(live.port) || live.port < 1 || live.port > 65535)) {
@@ -432,7 +407,7 @@ export function opencodeCatalogFromProxyRows(
   return catalog;
 }
 
-export type OpencodeRuntimeConfigError = { error: string };
+type OpencodeRuntimeConfigError = { error: string };
 
 /** True when mergeOpencodeRuntimeConfig rejected inherited inline config. */
 export function isOpencodeRuntimeConfigError(
@@ -662,7 +637,7 @@ export function opencodeNotFoundHint(
   return platform === "win32" && code === 9009 && !signal ? OPENCODE_INSTALL_HINT : null;
 }
 
-export interface OpencodeLaunchDeps {
+interface OpencodeLaunchDeps {
   /** Whether an opencode background service is running (#9045); stubbed in tests. */
   serviceStatus?: (env: NodeJS.ProcessEnv) => Promise<OpencodeServiceState>;
 }

@@ -123,12 +123,15 @@ describe("CI review lanes", () => {
     // PRs always create the workflow and aggregate check; this list decides
     // whether the costly Ubuntu jobs run.
     const ciPaths = [
+      "**/*baseline*.json",
+      "**/*ratchet*.json",
       ".dockerignore",
       ".gitattributes",
       ".github/ISSUE_TEMPLATE/**",
       ".github/scripts/**",
       ".github/workflows/**",
       ".npmignore",
+      ".oxlintrc.json",
       "Dockerfile",
       "LICENSE",
       "README.md",
@@ -136,6 +139,7 @@ describe("CI review lanes", () => {
       "assets/**",
       "bin/**",
       "bun.lock",
+      "bunfig.toml",
       "compose.yaml",
       "desktop/**",
       "docker/**",
@@ -174,7 +178,7 @@ describe("CI review lanes", () => {
     expect(changesJob?.outputs?.ci).toBe("${{ steps.scope.outputs.ci }}");
     expect(scopeStep?.id).toBe("scope");
     expect(scopeStep?.shell).toBe("bash");
-    expect(scopeStep?.env?.CI_SCOPE).toBe("${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.labels.outputs.full == 'true' && 'true' || steps.filter.outputs.ci }}");
+    expect(scopeStep?.env?.CI_SCOPE).toBe("${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || (steps.labels.outputs.full == 'true' || steps.labels.outputs.train == 'true') && 'true' || steps.filter.outputs.ci }}");
     expect(scopeStep?.run).not.toContain("${{");
     expect(scopeStep?.run).toContain('case "$CI_SCOPE" in');
     expect(scopeStep?.run).toContain("true|false)");
@@ -185,7 +189,7 @@ describe("CI review lanes", () => {
     expect(filterIndex).toBeGreaterThanOrEqual(0);
     expect(scopeIndex).toBeGreaterThan(filterIndex);
 
-    const scopedCondition = "github.event_name != 'pull_request' || needs.changes.outputs.ci == 'true'";
+    const scopedCondition = "github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.run_gates != 'false')";
     // platform-macos is native-gated and pinned to the native condition above,
     // so it must not be read against this ci-only condition.
     for (const jobName of ["gates"]) {
@@ -193,23 +197,23 @@ describe("CI review lanes", () => {
       expect(`${jobName}:${job?.needs}`).toBe(`${jobName}:changes`);
       expect(`${jobName}:${job?.if}`).toBe(`${jobName}:${scopedCondition}`);
     }
-    // The pull-request fast lane swaps the two full shards for `test changed`; every
+    // The pull-request fast lane swaps the four full shards for `test changed`; every
     // other event keeps the shards, and `fast` is only ever true on a pull request.
     const shards = ci.jobs?.test as { needs?: string; if?: string } | undefined;
     expect(shards?.needs).toBe("changes");
-    expect(shards?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')");
+    expect(shards?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true' && needs.changes.outputs.run_test != 'false')");
     const changedTests = ci.jobs?.["test-changed"] as { needs?: string; if?: string } | undefined;
     expect(changedTests?.needs).toBe("changes");
-    expect(changedTests?.if).toBe("github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true'");
+    expect(changedTests?.if).toBe("github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true' && needs.changes.outputs.run_test_changed != 'false'");
     expect((ci.jobs?.changes as { outputs?: Record<string, string> } | undefined)?.outputs?.fast)
       .toBe("${{ steps.lane.outputs.fast }}");
     // The two smoke jobs keep the ci scope and, on a pull request only, also need their
     // own narrow filter. Every other event still requests them unconditionally.
-    for (const [jobName, output] of [["keyring-smoke", "keyring"], ["docker-smoke", "docker"]] as const) {
+    for (const [jobName, output, runOut] of [["keyring-smoke", "keyring", "run_keyring_smoke"], ["docker-smoke", "docker", "run_docker_smoke"]] as const) {
       const job = ci.jobs?.[jobName] as { needs?: string; if?: string } | undefined;
       expect(`${jobName}:${job?.needs}`).toBe(`${jobName}:changes`);
       expect(`${jobName}:${job?.if}`).toBe(
-        `${jobName}:github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.${output} == 'true')`,
+        `${jobName}:github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.${output} == 'true' && needs.changes.outputs.${runOut} != 'false')`,
       );
       expect((ci.jobs?.changes as { outputs?: Record<string, string> } | undefined)?.outputs?.[output])
         .toBe(`\${{ steps.narrow.outputs.${output} }}`);
@@ -447,8 +451,9 @@ describe("Windows and nightly CI contracts", () => {
     const aggregate = ci.jobs.ci!;
     const step = aggregate.steps?.find(candidate => candidate.name === "Assert every job this event requested succeeded");
     expect(step?.shell).toBe("bash");
-    // The Windows-sensitive path flag is advice. Only the label requests the shards.
-    expect(step?.env?.CHANGES_WINDOWS).toBeUndefined();
+    // Stage 1 PRs still skip Windows even when CHANGES_WINDOWS=true; Stage 2 `ci:train` adds Windows when sensitive.
+    expect(step?.env?.CHANGES_WINDOWS).toBe("${{ needs.changes.outputs.windows }}");
+    expect(step?.env?.WANT_TRAIN).toBe("${{ needs.changes.outputs.want_train }}");
     expect(step?.env?.WANT_MACOS).toBe("${{ needs.changes.outputs.want_macos }}");
     expect(step?.env?.WANT_WINDOWS).toBe("${{ needs.changes.outputs.want_windows }}");
     // Execute only the expectation block (as ci-scope-reduction.test.ts does): the

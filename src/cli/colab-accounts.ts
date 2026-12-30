@@ -1,16 +1,10 @@
-/**
- * The Google accounts saved for Colab: `ocx colab accounts`, `ocx colab use`, and what sign-in and
- * sign-out say about them.
- *
- * Only the user switches. Colab forbids several accounts used to get around its limits, so nothing
- * calls this by itself, and a run that an agent drives is refused.
- */
+// Only the user switches saved accounts. Never rotate accounts to evade Colab limits.
 import { readLedger } from "../colab/ledger";
 import { ColabSettingsError } from "../colab/state";
 import { readConfigDiagnostics } from "../config";
 import { emailMaskingEnabled } from "../lib/privacy";
 import { getLoginStatus, loginOnlySignInEnded } from "../oauth/index";
-import { getAccountCredential, setActiveAccountWithPrevious } from "../oauth/store";
+import { getAccountCredential, setActiveAccount } from "../oauth/store";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../providers/login-only";
 import { AccountOperationError } from "./account-usage";
 import { isAgentDriven } from "./agent-driven";
@@ -25,7 +19,7 @@ export interface ColabAccountDeps extends RuntimeApiDeps {
 }
 
 /** One saved account. The JSON output is exactly this. */
-export interface SavedAccount {
+interface SavedAccount {
   /** Its place in the list, which is the order the accounts were saved in. */
   number: number;
   id: string;
@@ -38,7 +32,7 @@ export interface SavedAccount {
   signInAgain: boolean;
 }
 
-export function savedAccounts(): SavedAccount[] {
+function savedAccounts(): SavedAccount[] {
   const maskEmails = emailMaskingEnabled(readConfigDiagnostics({ passive: true }).config);
   return (getLoginStatus(GOOGLE_COLAB_PROVIDER_ID, maskEmails).accounts ?? []).map((account, index) => ({
     number: index + 1, id: account.id, alias: account.alias ?? null, email: account.email ?? null, plan: account.plan,
@@ -78,7 +72,7 @@ export function findSavedAccount(text: string, accounts = savedAccounts(), agent
 }
 
 /** Why a run that an agent or a script drives may not do `command`, which changes the account in use. Undefined for a person. */
-export function agentRefusal(command: string, agentDriven = isAgentDriven): string | undefined {
+function agentRefusal(command: string, agentDriven = isAgentDriven): string | undefined {
   return agentDriven() ? `Which Google account Colab uses is the user's decision (agent_consent_required). The user can run this in a terminal of their own: ${command}` : undefined;
 }
 
@@ -129,7 +123,7 @@ interface SelectionReceipt {
 }
 
 async function switchLocally(accountId: string): Promise<SelectionReceipt> {
-  const selection = await setActiveAccountWithPrevious(GOOGLE_COLAB_PROVIDER_ID, accountId);
+  const selection = await setActiveAccount(GOOGLE_COLAB_PROVIDER_ID, accountId, { returnPrevious: true });
   if (!selection) throw new RuntimeApiError("This account is not saved any more, so nothing was changed.", 404, null);
   return { ...selection, needsReauth: await loginOnlySignInEnded(GOOGLE_COLAB_PROVIDER_ID, accountId) };
 }

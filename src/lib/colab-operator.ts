@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { createLocalAttestationChallenge, isLocalAttestationSecret } from "./local-management-attestation";
 import { LOCAL_MANAGEMENT_CAPABILITY_TTL_MS } from "./local-management-capability";
 
-export const COLAB_OPERATOR_HEADER = "x-opencodex-colab-operator";
+const COLAB_OPERATOR_HEADER = "x-opencodex-colab-operator";
 type Target = { attestationSecret: string; pid: number; port: number };
 
 function permitted(method: string, path: string): boolean {

@@ -17,19 +17,10 @@ import {
   markPreinspectedJsonResponse,
 } from "../relay";
 
-// runTurn adapters own an event queue and perform their combo preflight before
-// bridging. A second byte-stream reader would reinterpret that transport's
-// already-committed event boundary and can replay custom adapter work.
 export const runTurnAdapterSseResponses = new WeakSet<Response>();
 
-
-// Whole-body policy for non-streaming upstream JSON responses (see the application/json
-// branch of the passthrough return path). 32 MiB matches the continuation snapshot read
-// bound and is far above any legitimate non-streaming completion, including base64 image
-// payloads. The stall deadlines only govern the body transfer — generation time before
-// the response headers is untouched. Generation after early/chunked headers but before
-// the first body byte previously used the 30-second inactivity deadline; this call site
-// gives it the full body deadline instead.
+// Whole-body policy for non-streaming upstream JSON responses (see the application/json branch of
+// the passthrough return path).
 export const MAX_UPSTREAM_JSON_BODY_BYTES = 32 * 1024 * 1024;
 
 export const UPSTREAM_JSON_BODY_TOTAL_TIMEOUT_MS = 180_000;

@@ -27,12 +27,7 @@ export function skipsCodexShimAutoRestore(command: string | undefined, args: str
   if (command === "internal" && args[1] === "codex-exec-target") return true;
   // `lab` is read-only inspection; it must not trigger shim side effects.
   if (command === "lab") return true;
-  // Local messaging owns its helpers; even malformed usage must not repair/start anything.
-  if (command === "message") return true;
-  // Explicit Antigravity task delegation owns its stdio MCP and CLI subcommands without shim repair.
-  if (command === "agy-task") return true;
-  // Google Colab owns its commands and its stdio MCP server; none of them needs the Codex shim.
-  if (command === "colab") return true;
+  if (["message", "agy-task", "colab"].includes(command ?? "")) return true;
   // `resolve` is read-only inspection for embedding shells: a lookup made to populate
   // a consent surface must not trigger a shim repair side effect first.
   if (command === "resolve") return true;

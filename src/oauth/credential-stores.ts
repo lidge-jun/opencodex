@@ -1,7 +1,3 @@
-/**
- * The files behind OCP1: auth.json, codex-accounts.json and the native Codex login, as one list of
- * rows that can share a refresh token.
- */
 import { explicitChatGptAccountId } from "./chatgpt";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -84,8 +80,7 @@ function readAuthStore() {
     if (!lstatSync(path, { throwIfNoEntry: false })) return {};
     const snapshot = normalizeAuthStoreBuffer(readFileSync(path));
     if (snapshot.kind === "ready") return snapshot.store;
-    // With one directory for OpenCodex and Codex this is Codex's file, and nativeRows reads the login in it. Either path
-    // can lead there through a link.
+    // With one directory for OpenCodex and Codex, also through a link, this is Codex's file, and nativeRows reads its login.
     if (resolveWriteTarget(path) === nativeMainAuthPath() && nativeLoginIsReadable()) return {};
   } catch (cause) { throw new CredentialStoreUnreadableError("auth.json", { cause }); }
   throw new CredentialStoreUnreadableError("auth.json");
@@ -120,7 +115,6 @@ function unreadAccounts(issuer: string): UnreadAccount[] {
     else if (!Array.isArray(set?.accounts)) {
       if (!store[provider] && text(set, "refresh")) unread.push({ store: "auth", provider, ...grantOf(text(set, "refresh")) });
     } else for (const entry of set.accounts as ({ credential?: unknown } | null)[]) {
-      // Each entry on its own: a damaged one can have the ID and the token of a readable one.
       if (isReadableAccount(entry)) continue;
       const account = text(entry, "id");
       unread.push({ store: "auth", provider, ...(account ? { account } : {}), ...grantOf(text(entry?.credential, "refresh")) });
@@ -198,10 +192,6 @@ function legacyLockFile(row: CredentialRow): LegacyLockFile {
 }
 const codexLockFile = (refreshToken: string): LegacyLockFile => ({ path: codexTokenLockPath(refreshToken), staleMs: CODEX_REFRESH_LOCK_STALE_MS, perToken: true });
 
-/**
- * Releases before OCP1 left a file when they did not learn the outcome of a refresh. The token it covers
- * may be used up, so it moves to the list of used tokens. The caller holds the refresh lock of the row.
- */
 function settleOlderIntent(row: CredentialRow): void {
   if (row.provider === "nous") {
     if (!nousRefreshIntentBlocksReplay(row.refresh)) return;
@@ -274,17 +264,21 @@ export function credentialStores(options: CredentialStoreOptions = {}): Credenti
       // A pool account can get a ChatGPT token at any time, so its lock is taken even if none has it now.
       const chatgpt = issuer === CHATGPT_CREDENTIAL_ISSUER ? rows.filter(row => row.grant === grant).slice(0, 1).map(row => codexLockFile(row.refresh)) : [];
       const locks = await acquireLegacyLocks([...rows.map(legacyLockFile), ...chatgpt], { grant, ...options });
-      try { for (const row of rows) if (row.store === "auth") settleOlderIntent(row); }
-      catch (error) { await releaseLegacyLocks(locks, issuer, rows, grant); throw error; }
-      const abandoned = new Set(rows.map(row => legacyLockFile(row)).filter(file => !file.perToken && wasLockAbandoned(file.path)).map(file => file.path));
+      const abandoned = new Set<string>();
       const exposed = (): CredentialRow[] => abandoned.size === 0 ? [] : authRows(issuer).filter(row => !row.pausedForOlder && abandoned.has(legacyLockFile(row).path));
       return {
+        settle() {
+          for (const row of rows) if (row.store === "auth") settleOlderIntent(row);
+          for (const row of rows) {
+            const file = legacyLockFile(row);
+            if (!file.perToken && wasLockAbandoned(file.path)) abandoned.add(file.path);
+          }
+        },
         // With the account paused, an older process that removes our lock stops once it has its own. Other accounts
         // are not paused, because an older process that starts now would fail instead of waiting for the new token.
         prepare: () => pauseForOlder(exposed()),
         beforeSend() {
           if (exposed().length > 0) throw new CredentialLeaseBusyError();
-          // Checked last: an older process that had the lock before the pause was stored may have read the row.
           locks.beforeSend();
         },
         release: () => releaseLegacyLocks(locks, issuer, rows, grant),
@@ -328,9 +322,8 @@ async function releaseLegacyLocks(locks: LegacyLocks, issuer: string, rows: Cred
           locks.release(new Set(keep));
           released = true;
         };
-        // A pool login is stored under the configuration lock, so none can come between this look and the release. A
-        // process that lost the home does not get that lock again, and the new owner sees the record. A token that may
-        // be sent needs no lasting lock.
+        // A pool login is stored under the configuration lock, which a process that lost the home does not get again, so none
+        // can come between this look and the release. A token that may be sent needs no lasting lock.
         if (issuer === CHATGPT_CREDENTIAL_ISSUER && !superseded && mustNotSend(grant)) withConfigMutationLockSync(giveBack); else giveBack();
         if (released) return;
       } else await pauseForOlder(wrong);
@@ -351,10 +344,6 @@ function readableAuthRows(issuer: string): CredentialRow[] {
   try { return authRows(issuer); } catch { return []; }
 }
 
-/**
- * Locks named after the token, for as long as a Codex login holds it, one that came while it was used included.
- * before: the lasting lock that was there already.
- */
 function tokenLocksToKeep(issuer: string, rows: CredentialRow[], grant: string, before: LegacyLockFile[]): LegacyLockFile[] {
   if (!mustNotSend(grant)) return [];
   const files = STORE_READERS.filter(([store]) => store !== "auth").flatMap(([store, read]) => {
@@ -439,15 +428,10 @@ export function withNativeStores<T>(codexHome: string, work: (stores: Credential
 const withNativeClaim = <T>(work: (stores: CredentialStores) => Promise<T>, signal?: AbortSignal): Promise<T> =>
   withNativeStores(resolveCodexHomeDir(), work, { waitMs: NATIVE_CLAIM_WAIT_MS, signal });
 
-/** Records that only a caller with the native claim can finish. */
 const awaitsNativeClaim = (grant?: string): boolean => listCredentialRecords().some(read => read.kind === "record"
   && (grant === undefined || read.record.baseGrant === grant) && read.record.state === "rotated"
   && read.record.targets.some(target => target.store === "native"));
 
-/**
- * Run one exchange with the stores of its authority. The claim on the native login comes before every
- * other lock, so it is taken up front when that login holds the token.
- */
 export async function withCredentialStores<T>(
   issuer: string, refreshToken: string, work: (stores: CredentialStores) => Promise<T>, signal?: AbortSignal,
 ): Promise<T> {
@@ -501,7 +485,6 @@ export async function settleAfterLogin(provider: string): Promise<void> {
   await blockUsedTokensQuietly();
 }
 
-/** Startup: finish every interrupted exchange, with the native claim only when a record needs it. */
 export async function recoverStoredCredentials(): Promise<CredentialRecoverySummary> {
   try { return await recoverEveryRecord(); } finally { await blockUsedTokensQuietly(); }
 }

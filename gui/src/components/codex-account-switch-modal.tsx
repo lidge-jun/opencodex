@@ -5,10 +5,6 @@ import type { CodexAccountEntry } from "./codex-account-pool-types";
 import type { CodexAccountModeState } from "../codex-multi-state";
 import { computeCodexUsageScore } from "../codex-quota-utils";
 
-/**
- * Modal dialog confirming manual switch to a specific Codex pool account.
- * Displays a warning when the target account meets or exceeds the auto-switch threshold.
- */
 export function CodexAccountSwitchModal({
   confirm,
   mainEmail,
@@ -24,19 +20,8 @@ export function CodexAccountSwitchModal({
   mainEmail?: string;
   accountModeState: CodexAccountModeState | null;
   switchingId: string | null;
-  /**
-   * An in-flight selection-order write. It clears the pin this switch would set, so the
-   * controller refuses to run the two together and drops the loser without a toast --
-   * the button has to be unavailable rather than silently ineffective.
-   */
   orderBusy?: boolean;
   threshold?: number;
-  /**
-   * Release variant: `confirm` is the account carrying the pin, and confirming sends the
-   * null selection that clears it — the server resolves that as automatic selection. The
-   * threshold warning is skipped (no account is being newly loaded); the thread-affinity
-   * note still applies; no replacement account is loaded and no cache-reset warning is needed.
-   */
   unpin?: boolean;
   onCancel: () => void;
   onConfirm: () => void;

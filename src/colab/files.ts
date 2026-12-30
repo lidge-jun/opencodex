@@ -1,7 +1,3 @@
-/**
- * Files of a runtime, one part per call. The bytes come from and go to the MCP process of the
- * agent, so nothing here opens a local file.
- */
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { posix } from "node:path";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
@@ -12,31 +8,24 @@ import type { ColabRuntimes, OwnRuntime } from "./runtimes";
 
 export const FILE_PART_MAX_BYTES = 16 * 1024 * 1024;
 
-export interface FilePart {
+interface FilePart {
   bytes: Uint8Array;
   continuation?: string;
-  /** The receiving MCP must check this receipt before publishing the last part. */
   verification?: string;
-  /** An opaque, client-bound receipt for the final local save. */
   publication?: string;
-  /** Size of the whole file when the runtime says it. */
   fileSize: number | null;
 }
 
-/** One part of an upload as its sender hands it over. */
-export interface SentPart {
+interface SentPart {
   part: number;
   last: boolean;
   bytes: Uint8Array;
-  /** The ID its sender gave this upload. A file in one part needs none. */
   upload: string | null;
   client: string | null;
   continuation?: string | null;
-  /** Aborts when the sender stops waiting. It sends no further part then. */
   caller: AbortSignal;
 }
 
-/** An absolute path on the runtime. A relative one means `/content/...`, where Colab starts. */
 export function remotePath(path: string): string {
   const absolute = posix.normalize(posix.isAbsolute(path) ? path : `/content/${path}`);
   if (path.trim() === "" || path.length > 4_096 || /[\u0000-\u001f\u007f]/.test(path) || absolute.endsWith("/")) {
@@ -45,7 +34,6 @@ export function remotePath(path: string): string {
   return absolute;
 }
 
-/** Where the parts of an upload are collected. No two uploads share it, also not when one is sent again while it still runs. */
 function partialPath(path: string, upload: string | null): string {
   if (upload === null || !/^[A-Za-z0-9-]{1,64}$/.test(upload)) {
     throw new ColabRequestError("invalid_body", "upload must be an ID of this upload, the same for each of its parts: 1 to 64 letters, digits or hyphens.");
@@ -59,8 +47,6 @@ function totalSize(response: Response): number | null {
   return Number.isSafeInteger(size) ? size : null;
 }
 
-// A weak ETag or a modification time can cover different bytes. Without a strong
-// validator compare the assembled parts to one independent read before releasing the last part.
 type DownloadVersion = { size: number | null } & ({ etag: string; digest?: never } | { digest: Hash; etag?: never });
 
 function changedFile(): ColabRequestError {
@@ -76,10 +62,7 @@ interface Continuation {
 }
 
 export class ColabFiles {
-  // A byte offset or a part number alone cannot establish that a transfer began before
-  // an account switch. Keep at most 128 short-lived receipts, never file bytes or credentials.
   readonly #continuations = new Map<string, Continuation>();
-  // A completed download can outlive its runtime. Keep no handles, file bytes or credentials.
   readonly #publications = new Map<string, { client: string; account: string; registrationId: string; expires: number }>();
 
   #ready(runtime: OwnRuntime, client: string, receipt: string = randomUUID()): string {
@@ -90,7 +73,6 @@ export class ColabFiles {
     return receipt;
   }
 
-  /** Reusable only for policy checks, including a retry of a local rename. Never grants file reads. */
   assertPublication(receipt: string, client: string | null): void {
     const origin = this.#publications.get(receipt);
     if (!origin || this.clock.now() >= origin.expires) {
@@ -111,7 +93,6 @@ export class ColabFiles {
   }
 
   #take(key: string | null | undefined, scope: string, next: number): { runtime: OwnRuntime; download?: DownloadVersion } | undefined {
-    // Without a receipt this must pass the normal active-account check, including a fresh range read.
     if (key == null) return undefined;
     const entry = this.#continuations.get(key);
     const runtime = entry?.runtime.deref();
@@ -120,14 +101,10 @@ export class ColabFiles {
       throw new ColabRequestError("runtime_not_found");
     }
     if (entry.scope !== scope || entry.next !== next) throw new ColabRequestError("runtime_not_found");
-    this.#continuations.delete(key); // consume before the first await
+    this.#continuations.delete(key);
     return { runtime, download: entry.download };
   }
 
-  /**
-   * Write part `part` of a file. Several parts are collected beside the target, whose name they get
-   * with the last one. So an upload that breaks off leaves what was there before, and never half a file.
-   */
   upload(id: string, path: string, { part, last, bytes, upload, client, caller, continuation }: SentPart): Promise<string | undefined> {
     if (bytes.byteLength > FILE_PART_MAX_BYTES) throw new ColabRequestError("file_too_large");
     const whole = part === 1 && last;
@@ -142,7 +119,6 @@ export class ColabFiles {
         if (!response.ok) throw new ColabRequestError("transfer_failed", `The runtime did not accept the file (HTTP ${response.status}). Nothing at the remote path was changed.`);
         if (caller.aborted) throw new ColabRequestError("transfer_failed");
       } catch (error) {
-        // The upload ends here, and the next one collects its parts elsewhere.
         if (!whole) void this.#contents(runtime, "DELETE", written).catch(() => undefined);
         throw error;
       }
@@ -151,7 +127,6 @@ export class ColabFiles {
     });
   }
 
-  /** Keep both files recoverable until publication is confirmed. */
   async #rename(runtime: OwnRuntime, from: string, to: string, caller: AbortSignal): Promise<void> {
     const name = posix.basename(from);
     const backup = `.ocx-previous-${randomUUID()}`;
@@ -161,7 +136,6 @@ export class ColabFiles {
         return await this.#contents(runtime, "PATCH", source, { path: destination.slice(1) });
       } catch (error) {
         if (runtime.gone.signal.aborted) throw error;
-        // A lost answer does not tell us which name the runtime kept. Never retry it or delete either file.
         const previous = saving ? ` The previous file may be at the requested path or at ${backup}.` : "";
         throw new ColabRequestError("transfer_failed", `The runtime did not confirm the rename. Check the requested path and ${name} in the same folder before continuing.${previous}`);
       }
@@ -176,8 +150,6 @@ export class ColabFiles {
     }
     const published = caller.aborted ? null : await move(from, to, true);
     if (!published?.ok) {
-      // Another writer can claim the name. The runtime offers no atomic no-replace
-      // guarantee for a rollback, so keep both names and let the caller reconcile them.
       const reason = published ? `HTTP ${published.status}` : "cancelled";
       throw new ColabRequestError("transfer_failed", `The completed upload is at ${name} (${reason}). The previous file is at ${backup}. Check the requested path before restoring either file.`);
     }
@@ -190,11 +162,9 @@ export class ColabFiles {
   async #isFile(runtime: OwnRuntime, path: string): Promise<boolean> {
     const response = await this.#send(runtime, "files", path, { headers: { Range: "bytes=0-0" } });
     await response.body?.cancel();
-    // An empty file has no first byte.
     return response.ok || response.status === 416;
   }
 
-  /** Read up to `length` bytes from `offset`. No bytes mean that the file ends before it. */
   download(id: string, path: string, offset: number, length: number, client: string | null = null, continuation?: string | null,
     options: { deferVerification?: boolean; caller?: AbortSignal } = {}): Promise<FilePart> {
     const scope = JSON.stringify(["download", id, path, client]);
@@ -215,7 +185,7 @@ export class ColabFiles {
         return complete();
       }
       const next = offset + bytes.byteLength;
-      if (offset !== 0 && !version) return { bytes, fileSize }; // independent range
+      if (offset !== 0 && !version) return { bytes, fileSize };
       if (fileSize !== null && (next > fileSize || (!bytes.byteLength && next < fileSize))) throw changedFile();
       const more = bytes.byteLength > 0 && (fileSize === null || next < fileSize);
       if (!more && !version) return complete();
@@ -232,7 +202,6 @@ export class ColabFiles {
     });
   }
 
-  /** Runtimes that ignore Range must stream the skipped prefix too. Only idle time counts. */
   async #readPart(runtime: OwnRuntime, path: string, offset: number, length: number, version?: DownloadVersion, caller?: AbortSignal) {
     const headers = new Headers({ Range: `bytes=${offset}-${offset + length - 1}`, "Accept-Encoding": "identity" });
     if (version?.etag) headers.set("If-Match", version.etag);
@@ -246,7 +215,6 @@ export class ColabFiles {
         if (version && ((fileSize !== null && offset !== fileSize) || (version.size !== null && version.size !== fileSize))) throw changedFile();
         if (version?.etag) {
           if (etag === null && totalSize(response) === offset) {
-            // A 416 can omit entity headers. Confirm the tag on a satisfiable request.
             await this.#checkTag(runtime, path, version.etag, offset, caller);
           } else if (etag !== version.etag || fileSize !== offset) throw changedFile();
         }
@@ -258,7 +226,6 @@ export class ColabFiles {
         if (response.status === 412) throw changedFile();
         throw new ColabRequestError("transfer_failed", `The runtime did not send the file (HTTP ${response.status}).`);
       }
-      // Some runtimes ignore conditional requests. Check their replies as well.
       if ((version?.etag && etag !== version.etag) || (version?.size != null && version.size !== fileSize) ||
           (response.status === 206 && !response.headers.get("content-range")?.startsWith(`bytes ${offset}-`))) {
         await response.body?.cancel();
@@ -280,7 +247,6 @@ export class ColabFiles {
       : probe.status !== 200 || totalSize(probe) !== size)) throw changedFile();
   }
 
-  /** Consume a one-use receipt. Only its original client may verify that exact transfer. */
   verification(id: string, path: string, size: number, client: string | null, ticket: string | null) {
     const receipt = this.#take(ticket, JSON.stringify(["verify", id, path, client]), size);
     const digest = receipt?.download?.digest;
@@ -291,12 +257,10 @@ export class ColabFiles {
         client, kind: "download", previous: receipt.runtime,
       }, runtime => this.#verifyDownload(runtime, path, digest, size, knownEnd, caller, progress));
       caller.throwIfAborted();
-      // Verification consumed the continuation. Only a complete match enables its publication check.
       if (client && ticket) this.#ready(receipt.runtime, client, ticket);
     };
   }
 
-  /** One streaming pass. Ask for an extra byte to detect growth even without a known size. */
   async #verifyDownload(runtime: OwnRuntime, path: string, assembled: Hash, size: number, knownEnd: boolean,
     caller?: AbortSignal, progress?: () => void): Promise<void> {
     const timeout = idleDeadline(REQUEST_TIMEOUT_MS);
@@ -360,7 +324,6 @@ export class ColabFiles {
     return kept.subarray(0, filled);
   }
 
-  /** The runtime makes one level per request and accepts one that exists. The upload itself shows whether they are there. */
   async #makeFolders(runtime: OwnRuntime, folder: string): Promise<void> {
     const names = folder.split("/").filter(Boolean);
     for (const [index] of names.entries()) {
@@ -372,12 +335,10 @@ export class ColabFiles {
 
   async #contents(runtime: OwnRuntime, method: "PUT" | "PATCH" | "DELETE", path: string, body?: Record<string, unknown>): Promise<Response> {
     const response = await this.#send(runtime, "api/contents", path, { method, ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}) });
-    // The answer describes the file, which nobody asked for.
     await readBoundedResponseBytes(response, { maxBytes: 64 * 1024 }).catch(() => undefined);
     return response;
   }
 
-  /** `path` is normalized, so it cannot climb out of the service it is put behind. */
   async #send(runtime: OwnRuntime, service: string, path: string, init: RequestInit, readDeadline?: AbortSignal): Promise<Response> {
     try {
       return await this.connections.send(runtime, `/${service}${path.split("/").map(encodeURIComponent).join("/")}`, init, readDeadline);

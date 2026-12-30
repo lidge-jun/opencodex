@@ -713,7 +713,6 @@ test("a missing or still-open operation has no terminal replay", () => {
   expect(readFileSync(ledger.grokCouponJournalPath(), "utf8")).toBe(before);
 });
 
-// ---- #6897: post-open uncertainty contract -------------------------------------------------
 
 /** Hold the shared config mutation transaction from a second SQLite connection (real contention). */
 function holdMutationLock(): () => void {

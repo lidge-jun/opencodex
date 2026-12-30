@@ -18,16 +18,18 @@ const STANDARD_OAUTH_ERROR_CODES = new Set([
 /** Google sign-in failures that are about the client on this machine, not about Google. */
 const CONFIGURATION_KINDS: ReadonlySet<GoogleAuthErrorKind> = new Set(["client-missing", "client-changed", "client-unreadable"]);
 
+function googleSignInDiagnostic(kind: GoogleAuthErrorKind): string {
+  if (kind === "timed-out") return "timeout";
+  return CONFIGURATION_KINDS.has(kind) ? "configuration_error" : "oauth_authentication_failed";
+}
+
 /** Fixed, machine-readable reason for a failed login; never derived from free-form text. */
 export function oauthLoginFailureDiagnostic(error: unknown): string {
   if (error instanceof OAuthProviderNamespaceCollisionError || error instanceof OAuthProviderPublicationError
     || error instanceof AnthropicInstanceCollisionError || error instanceof AnthropicInstanceConfigReadError) {
     return "configuration_error";
   }
-  if (error instanceof GoogleAuthError && error.status === undefined) {
-    if (error.kind === "timed-out") return "timeout";
-    return CONFIGURATION_KINDS.has(error.kind) ? "configuration_error" : "oauth_authentication_failed";
-  }
+  if (error instanceof GoogleAuthError && error.status === undefined) return googleSignInDiagnostic(error.kind);
   // A refused redirect is a definitive server answer, not a transport fault: the request was
   // not delivered anywhere it was allowed to go. Reporting it as `network_error` would invite a
   // retry that can only be refused again.

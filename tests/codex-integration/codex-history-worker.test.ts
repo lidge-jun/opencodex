@@ -131,12 +131,9 @@ test("the run message is structured-clone safe and fully explicit", () => {
     expect(isHistoryWorkerRunMessage({ ...message, [field]: "  " })).toBe(false);
   }
 
-  // A direction is not part of the protocol at all: the operation is the only
-  // thing that decides which way history moves.
   expect(Object.keys(message)).not.toContain("targetProvider");
   expect(Object.keys(message)).not.toContain("direction");
 
-  // An unknown operation is refused rather than coerced.
   expect(isHistoryWorkerRunMessage({ ...message, operation: "delete-everything" })).toBe(false);
 });
 
@@ -392,7 +389,6 @@ test("a second holder of H makes the unit report blocked rather than wait", asyn
     const started = Date.now();
     const result = runHistoryUnitUnderLock(runMessage(fixture));
     expect(result).toMatchObject({ type: "blocked", reason: "busy" });
-    // Fail-fast, not a stall: blocking here is the freeze this phase removes.
     expect(Date.now() - started).toBeLessThan(2_000);
 
     // Nothing was written while the other process held the lock.

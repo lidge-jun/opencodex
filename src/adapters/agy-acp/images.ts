@@ -1,16 +1,4 @@
-/**
- * Fit retained inline images to the ACP encoded byte caps before the prompt is built.
- *
- * Long Codex conversations replay earlier image results every turn; one valid screenshot over the
- * per-image cap, or several that add up past the aggregate cap, used to abort the whole turn. Images
- * that already fit are left byte-identical. Oversized ones are re-encoded with the shared image codec
- * (its deterministic encode cache only) behind the normalizer's pre-decode guards; this module never
- * touches the normalizer's shared emitted-position store, so ACP preparation cannot change how another
- * adapter tiers the same image. Image-part admission is bounded before parsing or codec work. Malformed
- * images and developer-role images stay untouched so
- * `acpPromptBlocks` keeps rejecting them with its existing error. When an image that needs fitting cannot
- * be decoded safely, the request is returned unchanged and the existing cap error still applies.
- */
+/** Fit retained inline images to the ACP encoded byte caps before the prompt is built. */
 import {
   bunImageEncode, bunImageValidate, MAX_INPUT_BASE64_LENGTH, MAX_INPUT_PIXELS, processAt, TERMINAL_POS, TIER_SPECS,
   type EncodeFn, type ValidateFn,

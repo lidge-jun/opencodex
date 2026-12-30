@@ -61,7 +61,6 @@ export interface ServiceDiagnostic {
   conflict: boolean;
   backend: ServiceBackend | "launchd" | "systemd" | null;
   summary: string;
-  /** Set only by a backend that positively verified a stopped registration. */
   confirmedStopped?: boolean;
 }
 
@@ -111,7 +110,6 @@ export interface WindowsServiceDiagnosticInputs {
    * silently reintroduce the stale-status false positive (#432).
    */
   schedulerXml: string;
-  /** Resolved effective account for explicit scheduler trigger scopes; null means unknown. */
   schedulerExpectedUserId?: ExpectedWindowsTaskUserId | null;
   /** null means the launcher or its assets could not be inspected. */
   schedulerAssetsPresent: boolean | null;
@@ -337,7 +335,7 @@ export function warnForegroundStartService(
   }
 }
 
-export interface SystemdServiceDiagnosticInputs {
+interface SystemdServiceDiagnosticInputs {
   installed: boolean;
   enabled: boolean;
   running: boolean;

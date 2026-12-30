@@ -10,7 +10,6 @@ import {
 } from "./picker-ca";
 import { untrustPickerCa, type SecurityRunner } from "./picker-trust";
 
-/** Drain exactly the recorded public predecessor; keep its journal on any uncertainty. */
 export async function drainPendingPickerCaUntrust(
   configDir: string,
   security?: SecurityRunner,

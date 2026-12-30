@@ -1,4 +1,3 @@
-/** What the Google Colab card reads and writes: the shapes of `/api/colab` and one request helper. */
 import { targetFetch, type ApiTargetCapture } from "../../api";
 import { isTargetChangedError } from "../../api-error";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../../../../src/providers/login-only";
@@ -6,7 +5,7 @@ import type { TFn, TKey } from "../../i18n/shared";
 
 export { GOOGLE_COLAB_PROVIDER_ID };
 
-export interface ColabProblem { code: string; message: string; enableUrl?: string }
+interface ColabProblem { code: string; message: string; enableUrl?: string }
 
 export interface ColabHardware { variant: "CPU" | "GPU" | "TPU"; accelerator: string | null; highMemory: boolean }
 
@@ -77,7 +76,7 @@ export interface ColabClient {
   state: "connected" | "outdated" | "not_connected" | "foreign_entry" | "unreadable";
 }
 
-export type ColabAnswer<T> = { ok: true; data: T } | { ok: false; code?: string; error?: string; enableUrl?: string };
+type ColabAnswer<T> = { ok: true; data: T } | { ok: false; code?: string; error?: string; enableUrl?: string };
 
 /** A refusal is an answer, not an exception. Only a request that never got one has no `error`. */
 export async function colabRequest<T>(capture: ApiTargetCapture, path: string, method = "GET", body?: unknown): Promise<ColabAnswer<T>> {

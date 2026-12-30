@@ -1,20 +1,12 @@
-/**
- * Page zoom for the desktop shell, owned by the dashboard.
- *
- * Tauri's own zoom-hotkey polyfill keeps the level in a script variable that starts at 1 on
- * every page load: a restart forgot the level, and so did the hop from the bootstrap page to
- * the dashboard, after which the first shortcut jumped from the real level to 120%. The
- * dashboard therefore keeps the level itself, remembers it, and drives the webview through the
- * one command `desktop/src-tauri/capabilities/dashboard-zoom.json` already grants to this
- * origin. Outside the shell the global is absent and every call is a no-op.
- */
+// Tauri's zoom-hotkey polyfill resets to 1 on navigation/reload, so the dashboard stores the zoom level itself
+// and drives the webview via the command granted by `desktop/src-tauri/capabilities/dashboard-zoom.json`.
 import type { HostOs } from "./desktop-shell";
 
 export const ZOOM_STORAGE_KEY = "ocx-desktop-zoom";
 export const ZOOM_MIN = 0.5;
 export const ZOOM_MAX = 3;
-export const ZOOM_STEP = 0.1;
-export const ZOOM_DEFAULT = 1;
+const ZOOM_STEP = 0.1;
+const ZOOM_DEFAULT = 1;
 
 export type ZoomAction = "in" | "out" | "reset";
 
@@ -26,10 +18,8 @@ declare global {
   }
 }
 
-/**
- * Whether the dashboard drives zoom on this host. Windows keeps WebView2's native zoom, which
- * the shell leaves enabled there, so a second owner would only disagree with it.
- */
+// Windows keeps WebView2's native zoom, which the shell leaves enabled there, so a second owner would only
+// disagree with it.
 export function zoomManagedOn(os: HostOs): boolean {
   return os === "macos" || os === "linux";
 }
@@ -73,10 +63,6 @@ export function writeSavedZoom(
   }
 }
 
-/**
- * The key combinations the shell always answered to: Cmd on macOS, Ctrl elsewhere, with plus,
- * minus and zero. `=` is accepted because plus shares its key on most layouts.
- */
 export function zoomKeyAction(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey">,
   os: HostOs,
@@ -92,10 +78,6 @@ export function zoomKeyAction(
 /** Distance a Ctrl + wheel gesture must add up to before it steps once. */
 export const WHEEL_STEP_PX = 50;
 
-/**
- * Ctrl + wheel, as before: up zooms in. A mouse notch is one step, while a touchpad pinch
- * arrives as many tiny deltas, so the distance accumulates instead of stepping on every event.
- */
 export function accumulateWheel(
   accumulated: number,
   deltaY: number,

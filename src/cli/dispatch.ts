@@ -116,8 +116,7 @@ async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
 
 const commandRunners: Record<string, CommandRunner> = {
   init: async () => {
-    const { runInit } = await import("./init");
-    await runInit();
+    await (await import("./init")).runInit();
     // runInit sets process.exitCode = 1 on stdin EOF/closed; preserve it.
     return Number(process.exitCode ?? 0);
   },

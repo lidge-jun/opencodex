@@ -1,11 +1,3 @@
-/**
- * The runtimes OpenCodex created: `colab-runtimes.json` in the OpenCodex home.
- *
- * A row is written before Google is asked to create the runtime and removed after Google confirmed
- * that it is gone. So neither a crash nor a lost answer can hide a runtime that goes on using the
- * plan, and only runtimes in this file are ever stopped. Several OpenCodex processes share it: each
- * row names the process that looks after the runtime. The file holds no token and no address.
- */
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { atomicWriteFile, isMissingPathError } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
@@ -19,22 +11,15 @@ const LOCK_TRIES = 40;
 const LOCK_PAUSE_MS = 50;
 
 export interface LedgerRow {
-  /** The runtime ID, "ocx-" and 12 hexadecimal digits. */
   id: string;
-  /** The Google account it belongs to, as the ID of the stored account. That is a digest. */
   account: string;
-  /** Local digest of the registration at creation. Older rows lack this field. */
   registrationTag?: string;
-  /** The process that looks after it, in the form of `src/lib/process-holder.mjs`. */
   owner: { pid: number; startTime?: string; ownerScope?: unknown };
   hardware: ColabHardware;
   idleMinutes: number;
   createdAt: number;
-  /** Google confirmed that the runtime exists. */
   confirmed: boolean;
-  /** Another process requested a stop. The owner must finish cleanup even after a failed sign-out deletion. */
   stopWanted?: true;
-  /** Automatic retries ended. Only explicit cleanup can release the record now. */
   retired?: true;
 }
 
@@ -55,7 +40,6 @@ function isRow(value: unknown): value is LedgerRow {
     && Number.isFinite(new Date(value.createdAt).getTime()) && typeof value.confirmed === "boolean";
 }
 
-/** A damaged file is an error and never an empty list, which would forget runtimes that still run. */
 export function readLedger(): LedgerRow[] {
   let text: string;
   try {
@@ -88,7 +72,6 @@ function writeLedger(rows: LedgerRow[]): void {
   const path = colabLedgerPath();
   const dir = getConfigDir();
   try {
-    // Without a row there is nothing to clean up, and the next start need not load this feature.
     if (rows.length === 0) return rmSync(path, { force: true });
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
     const unconfirmed = rows.filter(row => row.retired);
@@ -96,12 +79,10 @@ function writeLedger(rows: LedgerRow[]): void {
     const record = { version: LEDGER_VERSION, runtimes, ...(unconfirmed.length ? { unconfirmed } : {}) };
     atomicWriteFile(path, `${JSON.stringify(record, null, 2)}\n`);
   } catch {
-    // The system's own text names full paths, which include the user's name.
     throw new ColabSettingsError("ledger_not_saved");
   }
 }
 
-/** Read, change and write under the lock all OpenCodex processes share. Null leaves the file as it is. */
 export async function changeLedger(change: (rows: LedgerRow[]) => LedgerRow[] | null): Promise<void> {
   for (let tries = 1; ; tries += 1) {
     try {
@@ -119,7 +100,6 @@ export async function changeLedger(change: (rows: LedgerRow[]) => LedgerRow[] | 
   }
 }
 
-/** An asynchronous result for an older runtime must never remove its replacement. */
 export function sameRuntime(a: LedgerRow, b: LedgerRow): boolean {
   return a.id === b.id && a.account === b.account && a.createdAt === b.createdAt
     && a.owner.pid === b.owner.pid && a.owner.startTime === b.owner.startTime

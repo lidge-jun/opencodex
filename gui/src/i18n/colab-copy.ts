@@ -1,10 +1,7 @@
 import { copyTable, type Row } from "./v2-pages/copy-table";
 
-/*
- * Copy for the Google Colab card on the Providers page. Columns: en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
- * Keys render as `colab.<key>`. The names of Google's own pages carry the English name in brackets,
- * because Google shows them in the language of the user's Google account.
- */
+// Columns: en, ko, de, fr, zh, zh-TW, ru, ja, tr, vi, pt, es.
+// Google page names include English for users with a different account locale.
 const rows = {
   group: ["Agent tools", "에이전트 도구", "Werkzeuge für Agenten", "Outils pour agents", "智能体工具", "代理工具", "Инструменты агентов", "エージェント用ツール", "Ajan araçları", "Công cụ cho tác nhân", "Ferramentas para agentes", "Herramientas para agentes"],
   catalogHint: [

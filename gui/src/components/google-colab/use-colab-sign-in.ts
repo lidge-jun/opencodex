@@ -1,8 +1,4 @@
-/**
- * The browser sign-in, over the shared `/api/oauth/*` routes. Its state is the proxy's own, so a
- * sign-in goes on when the user leaves the page and shows up again when they return. The proxy ends
- * one that nobody finishes.
- */
+/** The proxy keeps a pending browser sign-in alive after navigation. */
 import { useEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData } from "../../client-resource";
 import { useT } from "../../i18n/shared";

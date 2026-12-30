@@ -7,13 +7,13 @@ import { Switch } from "../../ui";
 import { ModelBadges } from "./ModelBadges";
 import "./models-catalog.css";
 
-export interface ModelRowAliasInfo {
+interface ModelRowAliasInfo {
   alias: string;
   source: "user" | "builtin";
   stale?: boolean;
 }
 
-export interface ModelCatalogRowProps {
+interface ModelCatalogRowProps {
   model: ModelRow;
   visible: boolean;
   alias?: ModelRowAliasInfo;
@@ -36,11 +36,6 @@ export interface ModelCatalogRowProps {
   onDeleteCustom: () => void;
 }
 
-/**
- * Single model row in the provider catalog card.
- * Custom-model Edit and Delete controls are surfaced directly in the keyboard-accessible
- * action bar (never buried inside hover tooltips), while the tooltip stays purely informational.
- */
 export function ModelCatalogRow({
   model,
   visible,

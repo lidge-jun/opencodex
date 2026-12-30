@@ -115,27 +115,9 @@ export {
 } from "./auth-context-errors";
 export type { CodexModelAvailabilityReason } from "./auth-context-errors";
 
-/**
- * One conversation tree keys as ONE cohort (#4780).
- *
- * Upstream keys its prompt cache on something the whole tree shares -- `prompt_cache_key` is the
- * session id, or `{source}:{parent_thread_id}` for an internal session -- and one `AgentControl`
- * whose `session_id` is the root thread's id is shared with every sub-agent. While the proxy
- * keyed per thread, two requests could carry an identical `prompt_cache_key` and be served by
- * different accounts, so the split member asserted a warm prefix that was deterministically cold
- * on its account. Nothing failed; the prompt was replayed in full and the tokens burned.
- *
- * THIS IS NOT A REVERT OF #4546 wp8. wp8 fixed a different defect -- a child bound under the RAW
- * parent id, an identity unrelated to the root's own binding, so siblings shared an entry the
- * root was not on and a grandchild landed on a key nobody had bound. A cohort key has no such
- * incoherence, because the root's own binding IS the cohort key. What wp8 additionally gave each
- * thread, a binding of its own, is what this deliberately gives up.
- *
- * Which requests produce no key at all is unchanged, through both units.
- *
- * The derivation itself lives in ./lineage so a lineage record's conversation key and the key
- * the thread actually binds under can never drift apart.
- */
+// Upstream keys its prompt cache on something the whole tree shares -- `prompt_cache_key` is the
+// session id, or `{source}:{parent_thread_id}` for an internal session -- and one `AgentControl`
+// whose `session_id` is the root thread's id is shared with every sub-agent.
 export function codexPoolAffinityKey(headers: Headers, now = Date.now()): string | undefined {
   // `now` is threaded rather than read inside because a parent-only turn resolves its key
   // through the recorded lineage, and that record is TTL-bounded: a caller working against a
@@ -162,33 +144,13 @@ function poolStateEligible(
   return fixedAccountId === undefined && !requestScopedMainCredential;
 }
 
-/**
- * Does main have a live credential for a request that carries main's own bearer?
- *
- * The one expression final authentication and every preview must agree on, for the same reason
- * `poolStateEligible` is: preview exists to predict the resolution, and a preview that scores main
- * differently hands subagent fallback a different account than the one that serves (#4850).
- *
- * A forwardable request-owned bearer IS main's live credential -- it is exactly what would be
- * sent if selection named main -- so the honest answer is yes, without reading the stored
- * credential. An effective manual pin answers yes as it always did. The answer is no while the
- * physical identity is fenced for a different reason, because retained recovery and a profile
- * drain must keep main out of routing even for a request holding its own bearer.
- */
+/** Does main have a live credential for a request that carries main's own bearer? */
 export function requestOwnedMainCredentialIsLive(inputs: {
   preserveRequestOwnedMainPin: boolean;
   requestScopedMainCredential: boolean;
   nativeMainTrafficBlocked: boolean;
   mainProfileDraining: boolean;
-  /**
-   * The caller's own credential is one of the Pool subscriptions currently in cooldown.
-   *
-   * Final authentication only. Cooldown identity is not modelled by preview and never was --
-   * `callerIsCooledPoolAccount` has no other caller -- because it decides a refusal rather than
-   * which account serves, so a preview that scores main while the resolution refuses still hands
-   * subagent fallback the right account. Passed explicitly at both preview sites so the asymmetry
-   * is stated rather than inherited from a default.
-   */
+  /** The caller's own credential is one of the Pool subscriptions currently in cooldown. */
   callerOwnsCooledPoolSubscription: boolean;
 }): boolean {
   return inputs.preserveRequestOwnedMainPin
@@ -198,20 +160,7 @@ export function requestOwnedMainCredentialIsLive(inputs: {
       && !inputs.callerOwnsCooledPoolSubscription);
 }
 
-/**
- * May this request use stored-credential Pool lineage?
- *
- * Two credentials authenticate outside stored Pool state: an exact account selector (including
- * Reserve) and a request-owned main bearer, which must never fold into durable account state.
- * Neither may read or write a stored-credential binding or lineage. The optional request-owned
- * affinity namespace is separate from this predicate.
- *
- * Exported so that a preview asks the question with the code that answers it, instead of a
- * restatement that can drift. It drifted once already: preview read a family relation from raw
- * request headers before this function had decided anything, so it could follow a Pool family
- * binding while the resolution below deliberately created no affinity -- and model fallback then
- * evaluated eligibility against an account the request would never be authenticated as.
- */
+/** May this request use stored-credential Pool lineage? */
 export function codexPoolStateEligible(
   headers: Headers,
   policy: CodexAuthPolicyConfig | undefined,
@@ -311,7 +260,6 @@ export type CodexAuthContext =
       affinityDecision?: CodexAffinityDecision;
     };
 
-/** Probe lease carried by this context, when it holds one. */
 export function codexProbeLeaseId(ctx: CodexAuthContext | undefined): string | undefined {
   return ctx?.kind === "pool" || ctx?.kind === "main-pool" ? ctx.probeLeaseId : undefined;
 }
@@ -326,15 +274,7 @@ export function codexTransientProbeGrant(ctx: CodexAuthContext | undefined): Tra
   return ctx?.kind === "pool" || ctx?.kind === "main-pool" ? ctx.transientProbe : undefined;
 }
 
-/**
- * Hand back a probe lease for a request that will not reach upstream. Safe to call with a context that holds no lease.
- *
- * BOTH leases, deliberately. A context can carry the quota-cooldown probe or the transient-hold
- * probe, and every one of the ~30 call sites that already hands back the first is a path where
- * the second would leak too. Releasing them together is what makes those sites correct for the
- * new lease without re-deriving the discard set by hand -- the failure mode being avoided is a
- * held account nobody may probe because the request that held the trial went away quietly.
- */
+/** Hand back a probe lease for a request that will not reach upstream. */
 export function releaseCodexAuthContextProbeLease(ctx: CodexAuthContext | undefined): void {
   const transientProbe = codexTransientProbeGrant(ctx);
   if (transientProbe) releaseTransientProbe(transientProbe.lease);
@@ -410,7 +350,6 @@ async function authorizeReserveCredential(
       token, writer, signal,
       onDispatch() { sequence = nextQuotaDispatchSequence(); },
       observeOrdinaryQuota(data, capturedWriter) {
-        // Reset evidence ends a temporary unlock whatever the dispatch order, as before sequencing.
         observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), capturedWriter, writerGeneration);
         if (!isQuotaDispatchCurrent(sequence)) return;
         const parsed = parseUsageQuota(data);
@@ -508,18 +447,7 @@ function assertMainAccountPolicy(
   if (mode === "dispatch") noteMainAccountActivity();
 }
 
-/**
- * Does the caller's own credential belong to a Pool subscription that is currently cooled?
- *
- * The cooldown fallback below asks this of the SELECTED account, which was sufficient while a
- * request-owned bearer could not make main a candidate: the cooled account was the selection, so
- * the question and the refusal sat at the same place. Once main takes part in ordering (#5019) the
- * cooled account is no longer selected, and serving its own credential as main would resurrect the
- * cooldown it is inside — so eligibility has to ask the same question of every cooled sibling.
- *
- * `callerIsCooledPoolAccount` fails closed on an unreadable caller identity, which is preserved
- * here: an opaque bearer counts as owning any cooled subscription rather than escaping it.
- */
+/** Does the caller's own credential belong to a Pool subscription that is currently cooled? */
 function callerOwnsAnyCooledPoolSubscription(
   headers: Headers,
   config: OcxConfig,
@@ -562,7 +490,6 @@ export { MAIN_HARD_LOCK_MIN_POOL_RETRY_MS, mainHardLockRetryAt } from "./main-ha
 export interface ResolveCodexAuthContextOptions {
   /** Initial automatic Pool selection produced no account. Contains fixed enums only. */
   onInitialPoolEmpty?: (reasons: readonly CodexPoolCandidateExclusion[]) => void;
-  /** Run Pool selection only to establish a policy refusal for fallback-only Search. */
   verifyPoolHardLockOnly?: boolean;
   serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
@@ -572,9 +499,7 @@ export interface ResolveCodexAuthContextOptions {
   /** Request-local visited accounts, applied before candidate ranking and auth. */
   excludeAccountIds?: ReadonlySet<string>;
   excludeIdentities?: readonly CodexCollisionIdentity[];
-  /** Resolve exactly this account without consulting or mutating Pool selection. */
   accountId?: string;
-  /** Final native model selected for this request, used to select its quota group. */
   modelId?: string;
   /** Short reservation converted to turn ownership before native `__main__` token materialization. */
   beginCodexAccountSelection?: () => CodexAccountSelectionAdmission | undefined;
@@ -597,10 +522,6 @@ export interface ResolveCodexAuthContextOptions {
   requestScopedMainCredential?: boolean;
   /** Test seam for a Direct request's own forwarded ChatGPT credential. */
   isDirectCallerEntitledToCodexModel?: (headers: Headers, modelId: string) => Promise<boolean>;
-  /**
-   * This request's conversation carries live uploaded-file references (#4778). Retains the bound
-   * account across a VOLUNTARY quota move; involuntary release is untouched.
-   */
   retainAccountForUploadedFiles?: boolean;
 }
 
@@ -654,7 +575,6 @@ export async function mainAccountHardLockAppliesToCaller(
  * can change across the await; the hard-lock reroute rechecks the proof with no await between it
  * and the body rewrite, so a replacement main's lock never reroutes the original caller.
  */
-/** Synchronous ownership plus what the reroute's fresh usage read needs. */
 export interface MainHardLockCallerProof { owns: () => boolean; refusalCaller: MainHardLockRefusalCaller | null | undefined; signal?: AbortSignal }
 export async function mainAccountHardLockCallerProof(
   headers: Headers,
@@ -667,11 +587,6 @@ export async function mainAccountHardLockCallerProof(
     refusalCaller: callerOwnedMainRefusal(headers, "direct", options), signal: options.signal };
 }
 
-/**
- * Resolve the credential for one Codex turn. A main hard-lock reached through unpinned pool
- * selection is annotated with the earliest known pool recovery, so the refusal can name a retry
- * time that a sibling account may meet (#7046).
- */
 export async function resolveCodexAuthContext(
   headers: Headers,
   config: OcxConfig,
@@ -706,7 +621,6 @@ function callerOwnedMainRefusal(
 ): { bearer: string; accountId: string } | null | undefined {
   if (options.substituteMainCredentialForDirect === true || !hasCallerCodexBearer(headers)) return undefined;
   if (mode !== "direct" && options.requestScopedMainCredential !== true) return undefined;
-  // An explicit stored-account selection resolves the proxy-owned credential, whatever bearer arrived.
   if (options.accountId !== undefined && options.requestScopedMainCredential !== true) return undefined;
   const bearer = authorizationCredential(headers);
   const accountId = headers.get("chatgpt-account-id") ?? (bearer ? explicitChatGptAccountId(bearer) : undefined);
@@ -1020,15 +934,8 @@ async function resolveCodexAuthContextUnannotated(
     }
     if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
-    // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
-    // an automatic selection from resending while current refusal evidence remains valid.
-    //
-    // Under the SAME exclusion the entitlement snapshot above uses. The reader validates each
-    // cached roster against the account's current credential, and for native main that is a
-    // synchronous read of the physical stored token -- exactly what this request is forbidden to
-    // touch while a profile switch drains it or while it is served by a request-owned credential.
-    // Excluding main here costs nothing: the preference is an ordering hint, so main becomes
-    // unknown rather than denied, and unknown leaves selection exactly as it was.
+    // Roster absence is an ordering preference. Exact upstream refusals additionally prevent an
+    // automatic selection from resending while current refusal evidence remains valid.
     if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
     const deniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(
       options.modelId,
@@ -1078,10 +985,6 @@ async function resolveCodexAuthContextUnannotated(
       }
       throw new CodexPoolAuthenticationError("Pool selection did not prove a hard-lock refusal");
     }
-    // Annotated, not inferred. The two literals below carry neither `affinity` nor
-    // `transientProbe`, so an inferred union makes `"k" in resolution` widen those reads to
-    // `unknown` and a discriminant narrowing fail outright. Contextually typing every branch to
-    // the resolver's own union is what lets the reads below stay total.
     const resolution: CodexThreadResolution = fixedAccountId !== undefined
       ? { status: "selected" as const, accountId: fixedAccountId }
       : options.excludeAccountId
@@ -1118,7 +1021,6 @@ async function resolveCodexAuthContextUnannotated(
     const selected = resolution.status === "selected" ? resolution.accountId : null;
     affinityDecision = selected ? honestAffinityDecision(resolution.affinity, affinityKey, selected, quotaScope, options.modelId, requestScopedMainCredential && config.codexPool?.requestOwnedAffinity !== true) : resolution.affinity;
     transientProbe = resolution.status === "selected" ? resolution.transientProbe : undefined;
-    // Every selector that can still name main (sentinels, preserved actives) ends here.
     if (selected === MAIN_CODEX_ACCOUNT_ID && poolOnlyApplies) {
       releaseTransientProbeGrant();
       throw new CodexPoolAuthenticationError();
@@ -1148,10 +1050,6 @@ async function resolveCodexAuthContextUnannotated(
         reportInitialPoolEmpty();
         throw new CodexAuthContextError(MAIN_CODEX_ACCOUNT_ID, mainDiscoveryFailure);
       }
-      // A retry that excluded a failed Pool account may still use the validated caller-owned
-      // main credential. Treating every exclusion as if main itself had failed strands a healthy
-      // native bearer after the first Pool attempt. Preserve the exactly-once boundary by refusing
-      // this fallback only when the excluded credential is main.
       if (
         requestScopedMainCredential
         && (!daybreakRanks || modelEligibleAccountIds?.has(MAIN_CODEX_ACCOUNT_ID))
@@ -1323,7 +1221,6 @@ async function resolveCodexAuthContextUnannotated(
     if (options.primeCodexPoolQuotas) {
       void options.primeCodexPoolQuotas(config, reason).catch(() => {});
     } else {
-      // Tracked from the import on: the prime registers itself only once the module resolves.
       void trackBackgroundWork(`codex-pool-quota-prime-import:${reason}`, import("./auth-api")
         .then(({ primeCodexPoolQuotas }) => primeCodexPoolQuotas(config, reason))
         .catch(() => {}));
@@ -1514,20 +1411,7 @@ function selectedMainQuotaDispatch(selected: Headers): MainQuotaDispatch | undef
   return captureMainQuotaDispatch(bearer, accountId, captureConfigGeneration());
 }
 
-/**
- * Build the upstream auth headers for one Codex turn.
- *
- * The two credential domains meet here, and only here:
- *
- * - `pool` / `main-pool` always OVERWRITE with the stored account credential. Whatever the
- *   caller sent is irrelevant to what we send upstream.
- * - `main` with an admission-bearer caller (#1686) must substitute the stored main credential.
- *   The caller proved admission with one of OUR secrets, which must never leave the process, so
- *   the only two acceptable outcomes are replaced-with-stored-main or fail-before-any-IO.
- *   Silently forwarding would be the leak validateForwardAdmissionCredential exists to prevent.
- * - `main` with a dedicated-header caller keeps the existing intentional passthrough: the bearer
- *   there is the user's own ChatGPT credential, not ours.
- */
+/** Build the upstream auth headers for one Codex turn. */
 export function materializeCodexUpstreamAuth(
   headers: Headers,
   ctx: CodexAuthContext,
@@ -1591,7 +1475,6 @@ export function materializeCodexUpstreamAuth(
   return selected;
 }
 
-/** The model producer, not an optional context marker, decides whether a grant is required. */
 async function materializeReserveUpstreamAuth(
   headers: Headers,
   ctx: CodexAuthContext,
@@ -1616,8 +1499,6 @@ async function materializeReserveUpstreamAuth(
       writer = captureObservedMainWriter();
       assertReserveAdmission(config);
     }
-    // Build the real credential first, without recursively requiring a not-yet-fetched proof.
-    // The ordinary hard lock remains enabled, including the post-refresh check.
     const selected = await materializeCodexUpstreamAuthAsync(headers, ctx, {
       ...options, modelId: undefined, substituteMainCredential: storedMain,
     });

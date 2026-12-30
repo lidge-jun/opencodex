@@ -1,4 +1,3 @@
-/** The proxy's own state of the sign-in, shared by the row in the provider list and the open card. */
 import { targetFetch } from "../../api";
 import { useKeyedClientResource } from "../../client-resource";
 import { useRenderTargetCapture } from "../../use-render-target-capture";

@@ -1,4 +1,3 @@
-/** The way in: the client file while OpenCodex has no Google client, then the sign-in and the saved accounts. */
 import { useRef, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { confirmAction } from "../../action-dialogs";

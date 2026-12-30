@@ -161,7 +161,6 @@ const DEFAULT_TEST_PARALLELISM = defaultTestParallelism();
 // Bun's own per-test default is 5 s. Every CI lane passes 60 s, so a local run under load
 // reports the same verdicts as CI instead of failing slow-but-correct tests early.
 const DEFAULT_TEST_TIMEOUT_MS = 60_000;
-const DEFAULT_MAIN_TIMEOUT_MS = 900_000;
 
 // Bun 1.4.0 builds `bun test` options from its test, runtime, transpiler, and base tables.
 // Only required values consume the next argument. Optional values such as `--parallel=2`
@@ -455,17 +454,6 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Synchronous injection subprocesses can wedge the long-lived macOS isolate
   // parent while reaping a history Worker; contain them in a fresh bounded lane.
   "codex-integration/codex-inject-write-lock.test.ts",
-  // Recovery matrices took up to 98 s each in runs 52493039081 and 52495766309.
-  // Run them separately so they do not share one 120 s batch deadline.
-  "codex-integration/codex-interrupted-injection-journal.test.ts",
-  "codex-integration/codex-interrupted-injection-lock.test.ts",
-  "codex-integration/codex-interrupted-injection-profile.test.ts",
-  "codex-integration/codex-interrupted-injection-sync.test.ts",
-  "codex-integration/codex-interrupted-injection.test.ts",
-  "codex-integration/codex-interrupted-restore-provider-restart.test.ts",
-  "codex-integration/codex-interrupted-restore-record-restart.test.ts",
-  "codex-integration/codex-interrupted-restore-startup.test.ts",
-  "codex-integration/codex-interrupted-restore.test.ts",
   // Its management API import stalled the long-lived macOS isolate pool before
   // any case ran; the complete file finishes in under a second in a fresh process.
   "routing/subagent-roster-retention.test.ts",
@@ -474,16 +462,6 @@ export const SERIAL_FULL_SUITE_FILES = [
   // Keep its real listener lifecycle in a fresh process on every platform.
   "codex-integration/active-registry-admission.test.ts",
   "update/update-stop-first.test.ts",
-  // Keep upstream's two real-proxy rollback files separate even without timing data.
-  "update/update-rollback-launcher.test.ts",
-  "update/update-rollback-launcher-prepare.test.ts",
-  // On hosted Linux the combined matrix used 119.6 s of a 120 s batch (job 162248200982).
-  // Preserve each installer's full matrix, but isolate it from the other installers
-  // and the registered-service cases. Do not raise the hosted batch deadline.
-  "update/update-plain-downgrade.test.ts",
-  "update/update-plain-downgrade-npm.test.ts",
-  "update/update-plain-downgrade-pnpm.test.ts",
-  "update/update-plain-downgrade-bun.test.ts",
   // Relays a 50 MiB WebSocket frame end to end against a 15s deadline, so its result is a
   // measurement of the whole process, not of the relay. On a healthy 3-CPU macOS runner the
   // echo leg alone spends 7.4s of that budget; whichever half of `--shard=N/2` it lands in
@@ -512,10 +490,6 @@ export const SERIAL_FULL_SUITE_FILES = [
   "clients/client-link-stop.test.ts",
   "clients/client-link-stop-recovery.test.ts",
   "clients/client-link-stop-sibling.test.ts",
-  // These subprocess matrices took 51.46 s and 68.01 s alone in hosted run 52275312937.
-  // Separate their processes while keeping the shard assignment and default deadline.
-  "integrations/gemini-cli-crash-recovery.test.ts",
-  "integrations/integration-crash-recovery.test.ts",
   // Real processes that wait 25 to 60 s for locks of an older version. Together they outlast one batch.
   "oauth/credential-protocol-kill.test.ts",
   "oauth/credential-protocol-kill-older.test.ts",
@@ -582,7 +556,7 @@ export function resolveBunTestPlan(
   env: Record<string, string | undefined> = process.env,
 ): BunTestLane[] {
   const rawTimeout = env.OCX_TEST_MAIN_TIMEOUT_MS;
-  const mainTimeout = rawTimeout === undefined ? DEFAULT_MAIN_TIMEOUT_MS : Number(rawTimeout);
+  const mainTimeout = rawTimeout === undefined ? 900_000 : Number(rawTimeout);
   if (rawTimeout !== undefined && (!/^\d+$/.test(rawTimeout)
     || !Number.isSafeInteger(mainTimeout) || mainTimeout < 60_000 || mainTimeout > 3_600_000)) {
     throw new Error("OCX_TEST_MAIN_TIMEOUT_MS must be an integer between 60000 and 3600000");
@@ -601,10 +575,7 @@ export function resolveBunTestPlan(
     ...SERIAL_FULL_SUITE_FILES.map(file => ({
       label: basename(file),
       args: resolveBunTestArgs(["--parallel=1", ...serialRequested, `./tests/${file}`]),
-      // The update cases have long per-test deadlines. Keep their former local suite budget
-      // without extending the separate hosted batch deadline.
-      timeoutMs: file.startsWith("update/update-plain-downgrade") || file.startsWith("update/update-rollback-launcher")
-        ? DEFAULT_MAIN_TIMEOUT_MS : serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
+      timeoutMs: serialLaneTimeoutMs(file) ?? 3 * 60 * 1000,
     })),
   ];
 }
@@ -784,7 +755,7 @@ export async function runTestLane(
     if (stderr) writers.stderr(stderr);
     const output = stdout + "\n" + stderr;
     if (result && !result.complete) {
-      writers.stderr("[test] captured output is incomplete; collected output is shown above.\n");
+      console.error("[test] captured output is incomplete; collected output is shown above.");
       if (exitCode === 0) exitCode = 1;
     }
     if (exitCode === null) {

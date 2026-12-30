@@ -143,6 +143,12 @@ is_general_test_file() {
       */api-storage-policy*.test.ts|*/api-storage.test.ts|*/api-usage.test.ts)
         return 1
         ;;
+      # On Linux the `static` job of ci.yml runs these nine repo-wide `tests/`-scanning guards so the
+      # four Linux shards remain mutually independent for test-file edits (enabling per-shard slice
+      # reuse on PRs without false hits). macOS (`all`) and Windows (`windows`) keep them.
+      tests/test-layout.test.ts|tests/ci-workflows/file-size-ratchet.test.ts|tests/ci-workflows/fixture-dir-uniqueness.test.ts|tests/ci-workflows/ci-windows-test-set.test.ts|tests/ci-workflows/ci-affected-tests.test.ts|tests/ci-workflows/cold-spawn-warmup.test.ts|tests/ci-workflows/test-home-guard.test.ts|tests/ci-workflows/repo-hygiene.test.ts|tests/ci-workflows/structure-ssot.test.ts)
+        return 1
+        ;;
     esac
   fi
 

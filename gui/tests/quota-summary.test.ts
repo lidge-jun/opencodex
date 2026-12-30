@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { buildQuotaSummary, formatQuotaPercent, quotaSeverity } from "../src/quota-summary";
 import { accountQuotaFromReport, freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
+import { en } from "../src/i18n/en";
+import { interpolate, type TFn } from "../src/i18n/shared";
 import { parseWorkBuddyCredits } from "../../src/providers/workbuddy-credit-balance";
 
 const now = Date.UTC(2026, 8, 23, 3);
+const t: TFn = (key, vars) => interpolate(en[key], vars);
 const name = (provider: string) => provider;
 
 describe("quota summary", () => {
@@ -24,10 +27,10 @@ describe("quota summary", () => {
   });
 
   test("displayed percent never crosses a severity threshold the color has not reached", () => {
-    expect([formatQuotaPercent(69.6), quotaSeverity(69.6)]).toEqual(["69%", "normal"]);
-    expect([formatQuotaPercent(89.6), quotaSeverity(89.6)]).toEqual(["89%", "warn"]);
-    expect([formatQuotaPercent(90), quotaSeverity(90)]).toEqual(["90%", "critical"]);
-    expect(formatQuotaPercent(undefined)).toBe("-");
+    expect([formatQuotaPercent(69.6, t), quotaSeverity(69.6)]).toEqual(["31% left", "normal"]);
+    expect([formatQuotaPercent(89.6, t), quotaSeverity(89.6)]).toEqual(["11% left", "warn"]);
+    expect([formatQuotaPercent(90, t), quotaSeverity(90)]).toEqual(["10% left", "critical"]);
+    expect(formatQuotaPercent(undefined, t)).toBe("-");
   });
 
   test("headline prefers weekly, then monthly, then 5h, then provider windows", () => {
@@ -61,7 +64,7 @@ describe("quota summary", () => {
     ]);
   });
 
-  test("WorkBuddy shows unavailable credits neutrally, including frozen balance, without a reset", () => {
+  test("WorkBuddy shows remaining credits neutrally, including frozen balance, without a reset", () => {
     const balance = (total: number, used: number, remaining: number, frozen = 0) => ({
       total, used, remaining, frozen, groups: [],
       expiring: { amount: 10, at: now + 3_600_000 },
@@ -77,15 +80,16 @@ describe("quota summary", () => {
     ], now);
     const rows = buildQuotaSummary(reports, name);
     expect(rows.map(row => [row.provider, row.headline.labelKey, row.headline.percent, row.severity])).toEqual([
-      ["workbuddy-ai", "quotaSummary.creditsUnavailable", 75, "normal"],
-      ["frozen", "quotaSummary.creditsUnavailable", 100, "normal"],
-      ["fractional", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
-      ["below", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
-      ["close-below", "quotaSummary.creditsUnavailable", expect.any(Number), "normal"],
+      ["workbuddy-ai", "quota.creditsBalance", 75, "normal"],
+      ["frozen", "quota.creditsBalance", 100, "normal"],
+      ["fractional", "quota.creditsBalance", expect.any(Number), "normal"],
+      ["below", "quota.creditsBalance", expect.any(Number), "normal"],
+      ["close-below", "quota.creditsBalance", expect.any(Number), "normal"],
     ]);
-    expect(formatQuotaPercent(rows[2]!.headline.percent)).toBe("90%");
-    expect(formatQuotaPercent(rows[3]!.headline.percent)).toBe("89%");
-    expect(formatQuotaPercent(rows[4]!.headline.percent)).toBe("90%");
+    // The reported remainder 9 - 8.1 is just over 10% of 9.
+    expect(formatQuotaPercent(rows[2]!.headline.percent, t)).toBe("11% left");
+    expect(formatQuotaPercent(rows[3]!.headline.percent, t)).toBe("11% left");
+    expect(formatQuotaPercent(rows[4]!.headline.percent, t)).toBe("11% left");
     expect(rows[0]!.headline.resetAt).toBeUndefined();
   });
 
@@ -98,38 +102,38 @@ describe("quota summary", () => {
       { provider: "workbuddy-ai", updatedAt: now, quota: { updatedAt: now, workbuddyCredits } },
     ], now);
     const [row] = buildQuotaSummary(reports, name);
-    expect(formatQuotaPercent(row!.headline.percent)).toBe("90%");
+    expect(formatQuotaPercent(row!.headline.percent, t)).toBe("10% left");
   });
 
-  test("summed WorkBuddy packages retain decimal half-percent and below-half distinctions", () => {
+  test("summed WorkBuddy packages retain decimal whole-percent boundaries", () => {
     const balance = (remaining: number) => parseWorkBuddyCredits({ Packages: Array.from({ length: 5 }, () => ({
       CycleTotalCapacity: 1, CycleUsedCapacity: 0, CycleRemainCapacity: remaining,
     })) });
     const reports = freshQuotaReportsFromResponse([
-      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.935) } },
-      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93500000001) } },
+      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93) } },
+      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(0.93000000001) } },
     ], now);
-    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent))).toEqual(["7%", "6%"]);
+    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent, t))).toEqual(["93% left", "94% left"]);
   });
 
-  test("exact WorkBuddy decimals separate a below-half share from an exact tie after transport", () => {
+  test("exact WorkBuddy decimals separate a below-integer share from an exact integer after transport", () => {
     const balance = (...remaining: string[]) => JSON.parse(JSON.stringify(parseWorkBuddyCredits({ Packages: remaining.map(value => ({
       CycleTotalCapacity: "0.5", CycleUsedCapacity: "0", CycleRemainCapacity: value,
     })) })));
     const reports = freshQuotaReportsFromResponse([
-      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.49750000000000005") } },
-      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.4975") } },
-      { provider: "above", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.4975", "0.49749999999999995") } },
+      { provider: "below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.49500000000000005") } },
+      { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.495") } },
+      { provider: "above", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.495", "0.49499999999999995") } },
       { provider: "full", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance("0.5", "0.5") } },
       { provider: "over-total", updatedAt: now, quota: { updatedAt: now, weeklyPercent: 25, workbuddyCredits: balance("0.5", "0.50000000000000001") } },
     ], now);
     const rows = buildQuotaSummary(reports, name);
-    expect(rows.map(row => [row.provider, formatQuotaPercent(row.headline.percent)]))
-      .toEqual([["below", "0%"], ["tie", "1%"], ["above", "1%"], ["full", "0%"], ["over-total", "25%"]]);
+    expect(rows.map(row => [row.provider, formatQuotaPercent(row.headline.percent, t)]))
+      .toEqual([["below", "100% left"], ["tie", "99% left"], ["above", "99% left"], ["full", "100% left"], ["over-total", "75% left"]]);
     expect(rows[4]!.windows.map(window => window.labelKey)).toEqual(["quota.weeklyLimit"]);
   });
 
-  test("WorkBuddy rounds an exact half percent up and a smaller share down", () => {
+  test("WorkBuddy uses the display floor separately from suggestion ordering", () => {
     const balance = (total: number, remaining: number) => ({ total, used: 0, remaining, frozen: 0, groups: [] });
     const reports = freshQuotaReportsFromResponse([
       { provider: "tie", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(100, 93.5) } },
@@ -138,8 +142,20 @@ describe("quota summary", () => {
       { provider: "decimal-below", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(3, 2.9550000000001) } },
       { provider: "tiny", updatedAt: now, quota: { updatedAt: now, workbuddyCredits: balance(1e-300, 5e-301) } },
     ], now);
-    expect(buildQuotaSummary(reports, name).map(row => formatQuotaPercent(row.headline.percent)))
-      .toEqual(["7%", "6%", "2%", "1%", "50%"]);
+    const rows = buildQuotaSummary(reports, name);
+    expect(rows.map(row => row.headline.suggestionPercent)).toEqual([7, 6, 2, 1, 50]);
+    expect(rows.map(row => formatQuotaPercent(row.headline.percent, t)))
+      .toEqual(["94% left", "94% left", "99% left", "99% left", "50% left"]);
+  });
+
+  test("WorkBuddy checks exhaustion before flooring and preserves the suggestion rank", () => {
+    const reports = freshQuotaReportsFromResponse([71.5, 0.50001, 0.5].map(remaining => ({
+      provider: String(remaining), updatedAt: now, quota: { updatedAt: now,
+        workbuddyCredits: { total: 100, used: 0, remaining, frozen: 0, groups: [] } },
+    })), now);
+    const windows = buildQuotaSummary(reports, name).map(row => row.headline);
+    expect(windows.map(window => formatQuotaPercent(window.percent, t))).toEqual(["72% left", "1% left", "0% left"]);
+    expect(windows[0]!.suggestionPercent).toBe(29);
   });
 
   test("contradictory WorkBuddy balances are omitted without hiding valid quota windows", () => {
@@ -315,9 +331,9 @@ describe("quota summary", () => {
     ]);
   });
 
-  test("99.5% unified exhaustion cutoff promotes display to 100% and clears expired Antigravity exhaustion", () => {
-    expect(formatQuotaPercent(99.4)).toBe("99%");
-    expect(formatQuotaPercent(99.5)).toBe("100%");
+  test("99.5% unified exhaustion cutoff shows zero remaining and clears expired Antigravity exhaustion", () => {
+    expect(formatQuotaPercent(99.4, t)).toBe("1% left");
+    expect(formatQuotaPercent(99.5, t)).toBe("0% left");
     const past = now - 60_000;
     const future = now + 3_600_000;
     const reports = freshQuotaReportsFromResponse([
@@ -356,7 +372,7 @@ describe("quota summary", () => {
     ]);
     expect(activeAcp!.severity).toBe("critical");
     expect(activeAcp!.tier).toBe("exhausted");
-    expect(formatQuotaPercent(activeAcp!.headline.percent)).toBe("100%");
+    expect(formatQuotaPercent(activeAcp!.headline.percent, t)).toBe("0% left");
   });
 
   test("expired non-exhausted Antigravity windows never mask active siblings, and expired-only chips normalize severity", () => {
@@ -443,7 +459,7 @@ describe("quota summary", () => {
 
     expect(weekly996!.headline.label).toBe("Cla (Weekly)");
     expect(weekly996!.headline.resetAt).toBe(reset96h);
-    expect(formatQuotaPercent(weekly996!.headline.percent)).toBe("100%");
+    expect(formatQuotaPercent(weekly996!.headline.percent, t)).toBe("0% left");
     expect(weekly996!.chipWindows?.find(w => w.label?.startsWith("Cla"))?.resetAt).toBe(reset96h);
   });
 

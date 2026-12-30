@@ -52,10 +52,8 @@ function sniffRasterType(head: Buffer): string | undefined {
   return undefined;
 }
 
-/**
- * Details the CLI honors. It answers `low` by replacing the image with a text note, so that hint is
- * left out and the image is sent at the default detail.
- */
+// Details the CLI honors. It answers `low` by replacing the image with a text note, so that hint is left
+// out and the image is sent at the default detail.
 const IMAGE_DETAILS: ReadonlySet<string> = new Set(["auto", "high", "original"]);
 
 export function nativeImage(imageUrl: unknown, detail: unknown): NativeMedia {

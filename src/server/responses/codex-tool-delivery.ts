@@ -1,8 +1,3 @@
-/**
- * Adapter EOF permits translation to finish. Only normal body EOF with all calls present in
- * the translated response permits custody to park. A failed bridge or a cancelled reader
- * must settle the same receipt, including cancellation after the producer has returned.
- */
 export class CodexToolDelivery {
   private receipt?: { ids: readonly string[]; finish: (delivered: boolean) => void };
   private complete = false;

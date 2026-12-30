@@ -1,4 +1,3 @@
-/** What the account offers and what runs on it: plan, hardware, runtimes and jobs. */
 import { useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { formatUptime } from "../../formatUptime";

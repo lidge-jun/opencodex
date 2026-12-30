@@ -5,7 +5,6 @@ import { OCX_ROUTING_MARKER_LINE } from "../../src/codex/injected-marker";
 const OWN = [10100];
 const NO_JOURNAL: JournaledCodexRouting = { openaiBaseUrl: null, realtimeWsBaseUrl: null };
 
-/** The Design B root pair exactly as injection writes it. */
 function designB(url: string, realtime = url): string {
   return [
     OCX_ROUTING_MARKER_LINE,

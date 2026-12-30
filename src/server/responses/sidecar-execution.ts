@@ -87,7 +87,6 @@ function webSearchTurnTools(requested: readonly RoutedTool[], advisorTool?: Rout
   ];
 }
 
-/** One responsibility of the Responses request pipeline; state owners are explicit. */
 export async function executeResponsesSidecars(
   requestContext: Pick<ResponsesRequestContext, "req" | "config" | "options" | "logCtx">,
   requestState: Pick<
@@ -175,32 +174,13 @@ export async function executeResponsesSidecars(
     cancelResponseCompletion,
   } = responseEffects;
 
-  // Resolving the OpenAI search credential may hold the account's sole
-  // cooldown-recovery probe lease. A streamed sidecar result keeps it until the
-  // stream settles — completion or client cancel — so a later in-stream search
-  // outcome can still clear the cooldown; a response with no live body is
-  // terminal, so the lease is handed back before returning it. A recorded
-  // search outcome already settled the lease, making each release a
-  // generation-bound no-op.
   const releaseSearchProbeLease = (): void => {
     openAiSidecar?.releaseProbeLease?.();
   };
 
-
   // Tool results are PAIRED by call_id. parseRequest writes it into OcxToolResultMessage.toolCallId
   // (parser.ts:738/752) without validating it, because inputItemSchema's permissive catch-all
-  // (schema.ts:106) accepts a tool item whose strict schema failed only for a missing call_id. A
-  // translating adapter then consumes `toolCallId: string` holding undefined: kiro-wire.ts:32
-  // TypeErrors, ollama-native.ts:334 throws, and anthropic.ts:775 sends
-  // "[tool_result without adjacent tool_use: undefined]" upstream (issue #3259).
-  //
-  // This CANNOT move into the schema. parseRequest (:2812) runs before the passthrough branch
-  // (:3719), so a parse-time rejection would also kill forward/key passthrough and routed
-  // compaction — paths that never read context.messages, build from _rawBody, and already
-  // degrade an unpaired output to "[tool output for unknown call]" on their own.
-  //
-  // Keyed on the adapter, not on position: routedCompaction skips the passthrough branch above
-  // yet still builds from _rawBody (see the :3703 comment).
+  // (schema.ts:106) accepts a tool item whose strict schema failed only for a missing call_id.
   if (!("passthrough" in transportState.adapter && transportState.adapter.passthrough)) {
     const unpaired = parsed.context.messages.find(
       message => message.role === "toolResult"
@@ -248,7 +228,6 @@ export async function executeResponsesSidecars(
   }
   const normalizeWithheldAdvisorChoice = (request = parsed) => {
     const choice = request.options.toolChoice;
-    // Wait for the final catalog: a client function or the later proxy Advisor may own this name.
     if (!hostedAdvisorSpendScope.optionalWithheld || typeof choice !== "object" || choice === null || !("name" in choice)
       || choice.name !== ADVISOR_TOOL_NAME || toolChoiceCandidates(request.context.tools, choice.name).length !== 0) return;
     request.options = { ...request.options, toolChoice: "auto" };
@@ -370,8 +349,6 @@ export async function executeResponsesSidecars(
     || (logCtx.activeAttempt?.deliverySummary?.semanticBytes ?? 0) > 0
     || (logCtx.activeAttempt?.deliverySummary?.sideEffectEvents ?? 0) > 0;
   const noteSidecarOutput = () => { sidecarOutputStarted = true; options.onFirstOutput?.(); };
-  // A single request may rotate once for a verification refusal. Keep this separate from the
-  // broader OAuth failover count: a sidecar turn can also spend that count on rate-limit recovery.
   let antigravityValidationRotationAttempted = false;
   // A replacement credential whose Copilot Auto negotiation leaves the key's scope ends the turn.
   // The loops only see "no rotation" and fail with the original, replayable 429, so the refusal
@@ -438,10 +415,6 @@ export async function executeResponsesSidecars(
     if (monthlyCooldownMs !== undefined) persistKiroAccountState();
     if (route.providerName === "kiro" && refusal === "suspended" && transportState.genericFailoverAccountId)
       quarantineKiroSuspendedAccount(transportState.genericFailoverAccountId, sent?.generation);
-    // Which credential axis actually moved. The main routed path already reports these three
-    // separately (`adapter-dispatch`: key-429 / anthropic-oauth-429 / oauth-account-429); the
-    // sidecar loops used to flatten all three to `key-429`, so an account rotation read as a key
-    // rotation in the attempt row and in the Logs UI.
     let recoveryKind: AttemptRecoveryKind = "key-429";
     if (antigravityVerification) {
       const sent = transportState.replayOAuthCredentialSnapshot;
@@ -733,6 +706,9 @@ export async function executeResponsesSidecars(
   const configureModelSendAllowance = !options.comboAttempt && !options.comboInitialSend && !routedCompaction
     ? (baseSends: number) => expandInferenceSearchSendBudget(options.sendBudget, baseSends)
     : undefined;
+  // The hosted loops deliver the turn themselves, past the terminal guard of the direct path.
+  const guardsTerminal = !options.comboAttempt && !routedCompaction;
+  const browserCompletionGuard = guardsTerminal && inboundWire === "responses";
   if (imgPlan || vidPlan) {
     // Replace any pre-existing image_gen/video_gen aliases instead of appending duplicate wire names.
     const priorTools = parsed.context.tools ?? [];
@@ -772,6 +748,7 @@ export async function executeResponsesSidecars(
     );
     const imgLoopResponse = await runWithImageBridge({
       configureModelSendAllowance,
+      browserCompletionGuard,
       parsed, adapter: transportState.adapter,
       chatRawReasoningVisible: options.chatRawReasoningVisible,
       ...(transportState.adapter.name === "anthropic" ? { thinkingRecovery } : {}),
@@ -889,8 +866,6 @@ export async function executeResponsesSidecars(
       });
     }
     normalizeWithheldAdvisorChoice();
-    // Resolve the mutable route at send time: a 429 rotation replaces route.provider, so retaining
-    // one pre-rotation providerFetch would keep the old credential and transport pin.
     const routedProviderFetch = ((input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit) =>
       providerFetch(route.provider, options.codexWsRuntimeIdentity, {
         providerName: route.providerName,
@@ -898,10 +873,10 @@ export async function executeResponsesSidecars(
         ...sidecarBudget.fetchOptions(transportState.adapter),
       })(input, init)) as typeof globalThis.fetch;
     const loopResponse = await runWithWebSearch({
-      terminalContinuationGuard: route.provider.terminalContinuationGuard === true
-        && !options.comboAttempt && !routedCompaction,
+      terminalContinuationGuard: guardsTerminal && route.provider.terminalContinuationGuard === true,
+      browserCompletionGuard,
       configureModelSendAllowance,
-      emptyCompletionRetry: emptyCompletionRetryEnabled(config) && !options.comboAttempt && !routedCompaction,
+      emptyCompletionRetry: guardsTerminal && emptyCompletionRetryEnabled(config),
       dispatchSidecarSend: sendBudgetState.dispatchSidecarSend,
       parsed, adapter: transportState.adapter,
       ...(webSearchAdvisor ? { advisor: createAdvisorSidecarStep(webSearchAdvisor as Parameters<typeof createAdvisorSidecarStep>[0], hideCoolingAdvisor) } : {}),
@@ -910,8 +885,7 @@ export async function executeResponsesSidecars(
       ...(imageRecovery ? { imageRecovery } : {}),
       clientToolCatalogRestriction: route.provider.authMode === "forward" ? undefined : requestState.clientToolCatalogRestriction,
       onIterationEnd: releaseSidecarHop,
-      fetchForRequest: (...args) =>
-        Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
+      fetchForRequest: (...args) => Object.assign(sidecarRequestFetch(...args), { reportsPhysicalDispatch: true as const }),
       incomingMeta: {
         headers: requestState.selectedForwardHeaders,
         providerName: route.providerName,
@@ -943,9 +917,7 @@ export async function executeResponsesSidecars(
       abortSignal: options.abortSignal,
       onFirstOutput: noteSidecarOutput,
       onAttemptSend: noteSidecarAttempt,
-      onUsage: usage => {
-        transportState.bindKeyUsageFromBridge(usage, true);
-      },
+      onUsage: usage => transportState.bindKeyUsageFromBridge(usage, true),
       recordSidecarOutcome: wsPlan.forwardSidecar?.recordOutcome,
       beforeSidecarDispatch: wsPlan.forwardSidecar?.beforeDispatch,
       connectTimeoutMs: providerConnectTimeoutMs(config, route.provider) ?? 200_000,
@@ -1057,12 +1029,6 @@ export async function executeResponsesSidecars(
     withholdShadowedAdvisorTool();
     // The advisor tool joined AFTER prepare computed the bridge maps; recompute so the tool is
     // declared (undeclared-tool guard, tool_choice mapping, schema repair) on this turn.
-    //
-    // Rebuild WITHOUT the budget: prepare already charged every tool in the catalog, and
-    // buildToolBridgeMaps charges each name it registers, so re-passing the budget would bill the
-    // whole catalog a second time and can trip `translation_buffer_limit` for a large MCP catalog.
-    // Charge only the one entry that is genuinely new — the synthetic advisor tool is a bare
-    // function tool, so it retains its wire name and its bare name (collaboration.ts:187, :233).
     requestState.toolBridgeMaps = buildToolBridgeMaps(parsed);
     translatorBudget.chargeRetained(new TextEncoder().encode(ADVISOR_TOOL_NAME).byteLength * 2, {
       kind: "retained_collectors",

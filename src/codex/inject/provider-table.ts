@@ -106,7 +106,6 @@ export function extractOcxProviderTableBlock(content: string): string | null {
   return captureProviderTable(content)?.text ?? null;
 }
 
-/** Parse just the provider, without decoding unrelated user settings or oversized integers. */
 export function matchesDesktopAuth(content: string, authless: boolean): boolean {
   const provider = captureProviderTable(content)?.value;
   return provider?.requires_openai_auth === !authless;

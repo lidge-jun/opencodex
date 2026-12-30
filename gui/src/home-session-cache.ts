@@ -1,5 +1,4 @@
 import { usageSessionSnapshot } from "./api";
-export { purgeHomeSessionCaches } from "./home-session-purge";
 import type { ManagementHealth } from "./lib/proxy-health";
 import {
   clearSessionListCache,
@@ -113,7 +112,7 @@ function isStartupStatus(value: unknown): value is "native" | "protected" | "at-
   return value === "native" || value === "protected" || value === "at-risk";
 }
 
-export function isCacheableStartupChecklistBody(value: unknown): value is StartupChecklistBody {
+function isCacheableStartupChecklistBody(value: unknown): value is StartupChecklistBody {
   if (!isPlainRecord(value) || value.diagnosticStale === true) return false;
   return isStartupStatus(value.status)
     || typeof value.protection === "string"

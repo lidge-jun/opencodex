@@ -60,17 +60,17 @@ export const LINK_ERROR_CODES = [
 
 export type LinkErrorCode = typeof LINK_ERROR_CODES[number];
 
-export type LinkWireDirection = "hub-initiated" | "client-initiated";
+type LinkWireDirection = "hub-initiated" | "client-initiated";
 export type LinkWireState = "connecting" | "connected" | "reconnecting" | "failed" | "idle";
-export type LinkListenerState = "off" | "listening" | "failed";
-export type LinkRuntimeKind = "full" | "ephemeral" | "missing";
+type LinkListenerState = "off" | "listening" | "failed";
+type LinkRuntimeKind = "full" | "ephemeral" | "missing";
 export const LINK_JOIN_DENIALS = ["pairing_required", "standalone_required", "join_port_mismatch"] as const;
 export type LinkJoinDenied = typeof LINK_JOIN_DENIALS[number];
 
 export interface LinkCandidateView { alias: string; source: string }
 export interface LinkProbeView { alias: string; fingerprint: string; keyType: string }
 export interface ExplicitRouteView { proxyCommand: string; user: string; port: number; identityFile?: string }
-export interface LinkRouteStatusView { name: string; eligibleAt: string | null; lastOutcome: { class: string; at: string } | null }
+interface LinkRouteStatusView { name: string; eligibleAt: string | null; lastOutcome: { class: string; at: string } | null }
 export interface LinkRouteListView { linkId: string; pin: string; routes: string[]; exclusive?: true }
 export interface LinkConfirmHostView {
   alias: string;
@@ -97,7 +97,6 @@ export interface LinkRowWire {
   route?: { name: string; index: number; since: string } | null;
   routeBlocked?: string | null;
   appliedCodexSettingsDigest?: string | null;
-  /** Present only on a Home that runs wp2 or later; absent rows render exactly as before. */
   child?: ChildOpsRowView | null;
 }
 export interface RemoteLinkStatusWire {
@@ -105,11 +104,6 @@ export interface RemoteLinkStatusWire {
   listener: { state: LinkListenerState; port: number | null };
   links: LinkRowWire[];
   child: null | { alias: string; state: LinkWireState; since: string; reason: string | null };
-  /**
-   * Whether this dashboard session may join a Home as a Child: a paired dashboard session on a
-   * standalone runtime that listens on its configured port. The server omits the field for
-   * non-dashboard callers, read as false.
-   */
   joinAvailable: boolean;
   /** GUI-only gate explanation. Older servers may omit it; unknown reasons normalize to null. */
   joinDenied?: LinkJoinDenied | null;
@@ -119,14 +113,8 @@ export interface RemoteLinkStatusWire {
 const LINK_STATES: readonly LinkWireState[] = ["connecting", "connected", "reconnecting", "failed", "idle"];
 const LINK_ROLES = ["standalone", "home", "child"] as const;
 
-/**
- * The Child may still be connected after a refused apply (`residual: true`). The server's closed words pick the step:
- * residualKind plant (a purge, by remotePlatform), else residualInstall (ephemeral, full), else an install not recorded
- * (unknown). Each step is bound to the attempt's link id the answer names, used only in its exact shape; without one nothing
- * can be bound (noLink). The server's recovery prose is never read or shown.
- */
 /** purgeAny: a plant whose Child platform is not known (a journalled reply), so every managed location is named. */
-export type LinkResidualStep = "purge" | "purgeWindows" | "purgeAny" | "ephemeral" | "full" | "unknown" | "noLink";
+type LinkResidualStep = "purge" | "purgeWindows" | "purgeAny" | "ephemeral" | "full" | "unknown" | "noLink";
 /** platform: the Child's, when the answer names it; it picks the lightweight agent's managed path. */
 export interface LinkResidual { readonly step: LinkResidualStep; readonly linkId: string | null; readonly platform?: "posix" | "windows" }
 
@@ -170,10 +158,6 @@ function isHintControl(code: number): boolean {
     || (code >= 0x202a && code <= 0x202e) || (code >= 0x2060 && code <= 0x206f) || code === 0xfeff;
 }
 
-/**
- * The server already bounds hints; the dashboard re-bounds them so no response can grow the UI.
- * The cap counts and cuts code points, so an astral character is never split into a lone surrogate.
- */
 export function boundLinkHint(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const clean = Array.from(value, char => isHintControl(char.codePointAt(0) ?? 0) ? " " : char).join("").replace(/\s+/g, " ").trim();
@@ -183,7 +167,7 @@ export function boundLinkHint(value: unknown): string | null {
 }
 
 /** A link-bound refusal (#8662): the Child answered and refused, so the force dialog says that instead of "could not reach". */
-export const BOUND_REFUSALS = ["child_link_mismatch", "child_residual", "child_disconnect_pending", "expect_link_unsupported"] as const;
+const BOUND_REFUSALS = ["child_link_mismatch", "child_residual", "child_disconnect_pending", "expect_link_unsupported"] as const;
 export type BoundRefusal = typeof BOUND_REFUSALS[number];
 export function boundRefusal(hint: string | null): BoundRefusal | null { return BOUND_REFUSALS.find(item => item === hint) ?? null; }
 
@@ -283,7 +267,7 @@ export async function requestLinkJson<T>(apiBase: string, path: string, init?: R
 }
 
 /** The identity `/healthz` reports without a session: the runtime role and process id. */
-export interface RuntimeHealthView { role: string | null; pid: number | null }
+interface RuntimeHealthView { role: string | null; pid: number | null }
 
 /** Read the serving runtime's `/healthz`. Never throws: no answer, or not OpenCodex, is null. */
 export async function readRuntimeHealth(apiBase: string, signal?: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<RuntimeHealthView | null> {
@@ -301,12 +285,6 @@ export async function readRuntimeHealth(apiBase: string, signal?: AbortSignal, f
 export const CHILD_RESTART_POLL_MS = 1_000;
 /** The poll interval once the restart is slower than the server's own handoff budget. */
 export const CHILD_RESTART_SLOW_POLL_MS = 5_000;
-/**
- * The server's handoff budget plus a margin, the window `ocx restart` also observes: up to 60 s of
- * drain (`MEMORY_DRAIN_RESTART_MS`), then up to 70 s for the replacement to answer
- * (`REPLACEMENT_READY_TIMEOUT_MS`), plus 15 s. Past it the page says the restart is slow and keeps
- * checking, so a Child that comes up late still reloads the page.
- */
 export const CHILD_RESTART_NOTICE_MS = 145_000;
 const CHILD_RESTART_PROBE_TIMEOUT_MS = 2_000;
 
@@ -326,14 +304,6 @@ function sleepUnlessAborted(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/**
- * Wait for the Child runtime that replaces this standalone after a join. It is ready when
- * `/healthz` reports `role: "client"` under a pid other than the one read before the join; only
- * then is reloading safe, because the draining parent keeps answering as standalone until it
- * exits. One small unauthenticated read per second until `CHILD_RESTART_NOTICE_MS`, then one
- * every 5 seconds, until the Child answers or the caller aborts. The wait never gives up by
- * itself: a Child that is late, or restarted by its supervisor, still brings the page back.
- */
 export async function waitForChildRuntime(
   apiBase: string,
   previousPid: number | null,

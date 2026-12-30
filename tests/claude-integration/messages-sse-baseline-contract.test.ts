@@ -16,7 +16,6 @@ test("base roster, exact pins, recorder hashes and literal row dispositions", ()
   for (const row of messagesSseCases) expect(["error-block", "non-error", "rename", "local", "OVERSIZE-1M", "FOLD-502"]).toContain(row.kind);
   expect(readFileSync(fixturePath("messages-sse-895a85989.json")).byteLength).toBeLessThan(300_000);
 });
-// Decompress each unique body once; no hook precomputes an endpoint matrix.
 for (let offset = 0; offset < golden.dictionaries.bodies.length; offset += 40) test(`recorded raw bytes ${offset}-${offset + 40}`, () => {
   for (const [index, gzip] of golden.dictionaries.bodies.entries()) {
     if (index < offset || index >= offset + 40) continue;

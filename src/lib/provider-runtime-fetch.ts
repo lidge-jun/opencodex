@@ -8,7 +8,6 @@ export interface RuntimeProviderFetch {
   fetch: typeof globalThis.fetch;
 }
 
-/** Return only an explicitly injected executor matching the provider and exact destination origin. */
 export function runtimeProviderFetch(
   provider: OcxProviderConfig,
   providerName: string | undefined,

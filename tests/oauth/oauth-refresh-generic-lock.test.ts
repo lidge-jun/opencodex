@@ -95,7 +95,6 @@ describe("generic OAuth refresh lock + CAS", () => {
     await markAccountNeedsReauth("kimi", accountId, true);
     guard.release();
     await expect(usable).rejects.toBeInstanceOf(OAuthLoginRequiredError);
-    // The unrestricted joiner retries as its own owner; a successful refresh clears the mark.
     await expect(unrestricted).resolves.toBe("kimi-fresh");
     expect(tracker.calls()).toBe(1);
     expect(getAccountSet("kimi")?.accounts.find(row => row.id === accountId)?.needsReauth).not.toBe(true);
@@ -119,7 +118,6 @@ describe("generic OAuth refresh lock + CAS", () => {
     await expect(usable).rejects.toBeInstanceOf(OAuthLoginRequiredError);
     const row = getAccountSet("kimi")?.accounts.find(candidate => candidate.id === accountId);
     expect(row?.needsReauth).toBe(true);
-    // The rotated refresh token is still persisted; only the mark is kept.
     expect(row?.credential.refresh).toBe("rotated-refresh");
   });
 

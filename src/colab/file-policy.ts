@@ -1,4 +1,3 @@
-/** Internal to the local proxy and MCP process. This helper never opens a Colab credential. */
 import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -8,10 +7,6 @@ export function getColabStatePath(dir = getConfigDir()): string {
   return join(dir, "colab.json");
 }
 
-/**
- * Follow the same regular-file targets as the settings and account readers.
- * OpenCodex replaces them atomically. Neither paths nor credentials cross the protocol.
- */
 export function colabPolicySnapshot(dir = getConfigDir()): { settings: string; revision: string } | undefined {
   try {
     const home = statSync(dir, { bigint: true });

@@ -47,10 +47,6 @@ const GENERATED_FILES: readonly RegExp[] = [
     + optional(literal(OCX_PROVIDER_CAPABILITIES_LINE))),
 ];
 
-/**
- * Whether a value is spelled as tomlString spells it, and one "accepts" lets through. Any other spelling was typed by
- * someone.
- */
 function isWrittenByUs(raw: string | undefined, accepts: (value: string) => boolean): boolean {
   if (raw === undefined) return true;
   try {
@@ -59,10 +55,6 @@ function isWrittenByUs(raw: string | undefined, accepts: (value: string) => bool
   } catch { return false; }
 }
 
-/**
- * Whether OpenCodex would route to the URL, and the comment above names its host. The URL has the host as it was
- * configured. The comment has it like that in earlier releases, and as a URL is normally spelled in this one.
- */
 function isOurRoute(url: string | undefined, host: string | undefined): boolean {
   // The first releases wrote a profile without the provider table, and so without a URL. The comment still names the host.
   const baseUrl = url ?? `http://${host}/v1`;
@@ -74,16 +66,6 @@ function isOurRoute(url: string | undefined, host: string | undefined): boolean 
   } catch { return false; }
 }
 
-/**
- * Whether opencodex.config.toml holds nothing but what a release of OpenCodex writes there.
- *
- * Without a journal the content is the only evidence of whose the file is, and restore deletes it on this answer. So the
- * whole file has to be one of the templates, byte by byte: a key, comment or table of the user, also one an injection
- * carried over, makes it theirs, and so does another empty line. Restore and its preview both ask here, through isGeneratedCodexProfileFile.
- *
- * An edit that ends in another file OpenCodex writes, such as the other fast_mode or a form without an optional line,
- * cannot be told apart. The next injection replaces such an edit too (buildProfileFileForTarget).
- */
 export function isGeneratedCodexProfile(content: string | null): boolean {
   if (content === null) return false;
   return GENERATED_FILES.some(form => {
@@ -95,10 +77,6 @@ export function isGeneratedCodexProfile(content: string | null): boolean {
   });
 }
 
-/**
- * The same for the file "content" was read from. The usual read turns bytes that are no text into U+FFFD, so a file with
- * that character is read again in a way that refuses them.
- */
 export function isGeneratedCodexProfileFile(path: string, content: string | null): boolean {
   if (content === null || !isGeneratedCodexProfile(content)) return false;
   if (!content.includes("\ufffd")) return true;

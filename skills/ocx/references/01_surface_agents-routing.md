@@ -337,7 +337,7 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit the access switch, and without on or off also the state of every client. |
 
-- The first sign-in enables access by default. Later sign-ins preserve settings. Only the user can turn access on again.
+- Agent access is off by default. Only the user may enable it. Later sign-ins preserve the setting.
 - Changes the switch through the running proxy, or in colab.json itself when none runs.
 
 ### `ocx colab connect`

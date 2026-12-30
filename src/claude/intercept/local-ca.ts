@@ -368,8 +368,6 @@ export function ensureLocalInterceptCa(configDir: string): LocalInterceptCa {
   );
 }
 
-/** Startup may race a settings apply publishing the same CA. Retry only lease
- * contention, before binding listeners, without blocking the main event loop. */
 export async function ensureLocalInterceptCaForStartup(configDir: string): Promise<LocalInterceptCa> {
   for (let attempt = 0; ; attempt += 1) {
     try { return await withConfigDirHardeningSettled(configDir, () => ensureLocalInterceptCa(configDir)); }

@@ -3,7 +3,7 @@
  * commands, each a process of its own in one temporary home, with the pretend Google of
  * `google-colab-server.ts` behind them. Time is real here, so the tests keep it short.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, watch } from "node:fs";
 import { finished } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,14 +27,14 @@ const PRELOAD = ["--preload", helperPath("google-redirect-preload.ts"), repoPath
  * Just enough Python for a test, one statement per line: `x = text`, `print(x)`, `sleep(seconds)` and
  * `raise Name(text)`. `drop()` breaks the connection, and `die()` ends the process.
  */
-async function pretendPython(code: string, variables: Map<string, string>, shell: Shell): Promise<PythonOutcome> {
+async function pretendPython(clock: ColabClock, code: string, variables: Map<string, string>, shell: Shell): Promise<PythonOutcome> {
   const failure = (name: string, value: string): PythonOutcome => ({ executionError: { name, value, traceback: [`${name}: ${value}`] } });
   for (const line of code.split("\n")) {
     const [, name, value] = /^(\w+) = (.*)$/.exec(line) ?? [];
     const [, call, argument] = /^(print|sleep|drop|die)\((.*)\)$/.exec(line) ?? [];
     const [, raised, text] = /^raise (\w+)\((.*)\)$/.exec(line) ?? [];
     if (name) variables.set(name, value!);
-    else if (call === "sleep") await Bun.sleep(Number(argument) * 1_000);
+    else if (call === "sleep") await clock.sleep(Number(argument) * 1_000);
     else if (call === "drop") shell.kernel.drop({ lost: 1 });
     else if (call === "die") {
       shell.kernel.die();
@@ -78,7 +78,7 @@ export class ColabWorld {
 
   static async create(): Promise<ColabWorld> {
     const world = new ColabWorld();
-    world.colab.python = pretendPython;
+    world.colab.python = pretendPython.bind(null, world.colab.clock);
     mkdirSync(world.project);
     const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
     const port = probe.port!;
@@ -136,11 +136,25 @@ export class ColabWorld {
     const child = Bun.spawn([process.execPath, ...PRELOAD, "start"], { cwd: this.root, env: this.#env(), stdout: "pipe", stderr: "pipe" });
     this.#proxy = child;
     const printed = [this.#record(child.stdout), this.#record(child.stderr)];
-    const deadline = Date.now() + SPAWN_BUDGET_MS;
-    while (Date.now() < deadline && child.exitCode === null) {
-      const port = existsSync(this.#runtimeFile) ? (JSON.parse(readFileSync(this.#runtimeFile, "utf8")) as { pid: number; port: number }) : undefined;
-      if (port?.pid === child.pid && await fetch(`http://127.0.0.1:${port.port}/healthz`).then(response => response.ok, () => false)) return;
-      await Bun.sleep(50);
+    const deadline = AbortSignal.timeout(SPAWN_BUDGET_MS);
+    let changed = Promise.withResolvers<void>();
+    const wake = () => changed.resolve();
+    const watcher = watch(this.google.home, wake);
+    deadline.addEventListener("abort", wake);
+    void child.exited.then(wake);
+    try {
+      while (!deadline.aborted && child.exitCode === null) {
+        const port = existsSync(this.#runtimeFile) ? (JSON.parse(readFileSync(this.#runtimeFile, "utf8")) as { pid: number; port: number }) : undefined;
+        if (port?.pid === child.pid) {
+          if (await fetch(`http://127.0.0.1:${port.port}/healthz`, { signal: deadline }).then(response => response.ok, () => false)) return;
+        } else {
+          await changed.promise;
+          changed = Promise.withResolvers<void>();
+        }
+      }
+    } finally {
+      watcher.close();
+      deadline.removeEventListener("abort", wake);
     }
     child.kill();
     throw new Error(`The proxy did not start: ${(await Promise.all(printed)).join("\n").slice(-2_000)}`);

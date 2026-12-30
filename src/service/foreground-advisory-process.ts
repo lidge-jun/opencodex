@@ -41,7 +41,7 @@ export interface ContainedWindowsAdvisoryChild {
   reapUnstarted(): boolean;
 }
 
-export interface ForegroundAdvisoryDeps {
+interface ForegroundAdvisoryDeps {
   /** Probe launcher override for tests, including on Windows. */
   launch?: () => ReturnType<typeof spawn>;
   /**
@@ -59,7 +59,7 @@ export interface ForegroundAdvisoryDeps {
   platform?: NodeJS.Platform;
 }
 
-export type StopForegroundAdvisory = (sync?: boolean) => void;
+type StopForegroundAdvisory = (sync?: boolean) => void;
 
 /** True only for an eligible interactive foreground owner after readiness. */
 export function shouldStartForegroundAdvisory(state: ForegroundAdvisoryEligibility): boolean {
@@ -72,7 +72,6 @@ export function shouldStartForegroundAdvisory(state: ForegroundAdvisoryEligibili
     && Boolean(state.stderrIsTTY);
 }
 
-/** Start the background advisory probe only when foreground eligibility holds. */
 export function maybeStartForegroundAdvisory(
   state: ForegroundAdvisoryEligibility,
   warn: (line: string) => void,
@@ -176,10 +175,6 @@ function reapFailedSetupWindowsChild(
     schedulePoll(performance.now() - startedAt >= reapMs ? settlePollMs : pollMs);
   };
 
-  // Check WaitForSingleObject first: startWindowsCliChild's catch block already ran reapUnstarted()
-  // once, and a second TerminateProcess on an already-terminated process can return false.
-  // Gate handle disposal strictly on WaitForSingleObject(child.process, 0) === 0, retaining the
-  // original process handle and retrying reapUnstarted() until termination is confirmed.
   if (tryReap()) {
     finalizeAsync();
     return () => { /* failed-setup process already confirmed terminal and disposed */ };
@@ -346,7 +341,6 @@ function startWindowsContainedAdvisory(
   return stop;
 }
 
-/** Run an optional OS diagnostic without blocking the listener or keeping the CLI alive. */
 export function startForegroundAdvisory(
   warn: (line: string) => void,
   deps: ForegroundAdvisoryDeps = {},

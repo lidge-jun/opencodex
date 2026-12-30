@@ -1,30 +1,16 @@
-/**
- * In-memory provider drafts, scoped to the dashboard server target that owns them.
- *
- * The Providers page can be pointed at another dashboard server while it stays mounted
- * (`apiBase` changes after target discovery). A provider name is only unique within one
- * server, so a draft keyed by name alone can either be reset by the next server's config
- * or be submitted through that server's save callback. Every entry here carries the
- * target it was started on, and the baseline (saved values) it was derived from, so a
- * returning target can restore the draft or report that its saved values moved.
- *
- * This store is deliberately memory-only. Provider settings can include an API key in a
- * future field, and a browser-persisted draft would outlive the tab and the server it was
- * written for. Nothing here touches localStorage or sessionStorage.
- */
 import { canConfigureResponsesReasoningReplay } from "../responses-reasoning-replay";
 import { isCatalogProviderId } from "../provider-icons";
 import { openAiAccountProviderState } from "../provider-payload";
 import { isVertexProvider, providerSupportsLiveModelDiscovery, type WorkspaceItem } from "./catalog";
 import type { ProviderUpdatePatch, SubscriptionRetryEdit } from "../components/provider-workspace/types";
 
-export type ProviderSettingsPacingRule = {
+type ProviderSettingsPacingRule = {
   requestsPerMinute?: number;
   minIntervalMs?: number;
   maxConcurrentRequests?: number;
 };
 
-export type ProviderSettingsKeyPacing = {
+type ProviderSettingsKeyPacing = {
   keySelection?: "active" | "round-robin";
   keys?: ProviderSettingsPacingRule;
 };
@@ -55,7 +41,7 @@ export interface ProviderSettingsDraft {
   pacingModels: Record<string, ProviderSettingsPacingRule>;
 }
 
-export interface ProviderSettingsDraftEntry {
+interface ProviderSettingsDraftEntry {
   draft: ProviderSettingsDraft;
   /** Saved values the draft was derived from; a later saved change is a conflict. */
   baseline: ProviderSettingsDraft;
@@ -102,7 +88,7 @@ export function createProviderDraftStore(): ProviderDraftStore {
   };
 }
 
-export function effectiveCursorHttpVersion(value: WorkspaceItem["upstreamHttpVersion"]): "http2" | "http1.1" {
+function effectiveCursorHttpVersion(value: WorkspaceItem["upstreamHttpVersion"]): "http2" | "http1.1" {
   return value === "http1.1" || value === "h1" ? "http1.1" : "http2";
 }
 
@@ -118,7 +104,7 @@ export function positiveInteger(value: string): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-export function numberDraft(value: number | undefined): string {
+function numberDraft(value: number | undefined): string {
   return value === undefined ? "" : String(value);
 }
 
@@ -138,7 +124,7 @@ export function draftRequestPacing(draft: ProviderSettingsDraft): NonNullable<Wo
 }
 
 /** Stable comparison for pacing objects; model and key order never changes the answer. */
-export function pacingSignature(value: WorkspaceItem["requestPacing"] | undefined): string {
+function pacingSignature(value: WorkspaceItem["requestPacing"] | undefined): string {
   const models = Object.entries(value?.models ?? {})
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([model, rule]) => [model, rule.requestsPerMinute ?? null, rule.minIntervalMs ?? null, rule.maxConcurrentRequests ?? null]);
@@ -217,14 +203,10 @@ export function providerSettingsDraftSignature(draft: ProviderSettingsDraft): st
   return JSON.stringify(stableValue(draft));
 }
 
-export function providerSettingsValueSignature(value: unknown): string {
+function providerSettingsValueSignature(value: unknown): string {
   return JSON.stringify(stableValue(value));
 }
 
-/**
- * Merge pacing field-by-field. The user's changed subfields win; untouched subfields take
- * the latest saved value. Different models and key rules merge independently.
- */
 export function mergeProviderPacing(
   baseline: ProviderSettingsDraft,
   draft: ProviderSettingsDraft,
@@ -311,13 +293,6 @@ export function providerPacingConflicts(
   return conflicts;
 }
 
-/**
- * Does this draft differ from the saved provider in a field the Settings tab can write?
- *
- * Fields that do not apply to the current adapter/auth pair are ignored, matching what the
- * form actually saves: a Vertex project on a non-Vertex provider, or an Anthropic-only key
- * transport, must not make an otherwise clean form dirty.
- */
 export function providerSettingsFieldsDirty(draft: ProviderSettingsDraft, saved: WorkspaceItem): boolean {
   const adapter = draft.adapter.trim();
   const vertexSettings = isVertexProvider(saved) && (saved.name === "google-vertex" || adapter === "google");
@@ -353,11 +328,6 @@ export function providerSettingsDirty(draft: ProviderSettingsDraft, saved: Works
   return providerSettingsFieldsDirty(draft, saved) || providerSettingsPacingDirty(draft, saved);
 }
 
-/**
- * The PATCH for the fields the user actually changed, relative to the saved values the
- * draft started from. A field the user did not touch is omitted, so a saved change that
- * landed while the draft was parked survives a keep-draft save.
- */
 export function providerSettingsDeltaPatch(
   draft: ProviderSettingsDraft,
   baseline: ProviderSettingsDraft,
@@ -419,10 +389,6 @@ export function providerSettingsDeltaPatch(
   return { patch, fieldsDirty, pacingDirty };
 }
 
-/**
- * Rebase a kept draft onto the latest saved values: fields the user changed keep their
- * draft value, and fields the user did not touch adopt the saved change.
- */
 export function rebaseProviderSettingsDraft(
   oldBaseline: ProviderSettingsDraft,
   draft: ProviderSettingsDraft,

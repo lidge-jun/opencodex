@@ -116,7 +116,6 @@ describe("probeAntigravityAccounts", () => {
     try {
       setAntigravityAccountQuotaTransportForTests({
         resolveAddresses: async () => ({ hostname: "daily-cloudcode-pa.googleapis.com", addresses: [pinned], privateNetwork: false }),
-        // Keep the probe's options but send only the synthetic requests to the local fixture.
         pinnedPost: (_url, address, body, signal, options) => pinnedHttpPost(upstream.url.href, address, body, signal, options),
       });
       expect(await probeAntigravityAccounts()).toEqual([
@@ -275,7 +274,6 @@ describe("probeAntigravityAccounts", () => {
     expect(byId.expired1).toMatchObject({ status: "token_expired", httpStatus: null, paused: false });
     expect(byId.noproj1).toMatchObject({ status: "error", reason: "missing_project" });
 
-    // Paused, expired and project-less accounts send nothing; every request uses the CLI fingerprint.
     expect(seen.map(row => row.auth).sort()).toEqual(["Bearer tok-denied", "Bearer tok-limit", "Bearer tok-ok", "Bearer tok-verify"]);
     for (const row of seen) {
       expect(row.url).toBe(SUMMARY_URL);

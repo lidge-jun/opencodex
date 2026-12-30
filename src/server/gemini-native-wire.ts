@@ -43,7 +43,6 @@ export function geminiNativeReasoningFields(body: Record<string, unknown>, model
   return { effectiveEffort: wireEffort };
 }
 
-/** Find a top-level member's original value, including exact numeric/string spelling. */
 export function rawJsonMember(raw: string, member: string): string {
   validateGeminiObject(raw);
   let depth = 0, start = -1, key: string | undefined, found: string | undefined;
@@ -79,7 +78,6 @@ export function unwrapGeminiResponse(raw: string): string {
   return response;
 }
 
-/** Check validated JSON source, including escaped strings and duplicate members. */
 export function containsGeminiCredential(raw: string, credentials: readonly string[]): boolean {
   if (!credentials.length) return false;
   const contains = (text: string) => credentials.some(value => text.includes(value));
@@ -238,7 +236,6 @@ export function geminiSseTransform(
   });
 }
 
-/** Read source text with a byte cap and cancellation, without parsing or re-encoding it. */
 export async function readGeminiText(body: ReadableStream<Uint8Array> | null, limit: number, signal: AbortSignal): Promise<string | null> {
   signal.throwIfAborted();
   if (!body) return "";

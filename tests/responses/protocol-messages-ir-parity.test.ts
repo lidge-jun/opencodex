@@ -1,13 +1,3 @@
-/**
- * Antigravity direct lane: the Messages -> IR decoder is held to the bridge it replaces.
- *
- * For every body below, the request the core prepares on the direct lane (the settings-only body
- * parsed by `parseRequest`, plus `messagesConversationToIr` for the conversation) must equal what
- * `parseRequest(anthropicToResponsesTranslation(body).body)` builds on the bridge, field for field
- * except `_rawBody`, timestamps and the random reasoning item ids both sides mint. The native
- * reasoning replay map must match too, and bodies the bridge's conversation walk refuses must be
- * refused with the same message. If either side changes alone, this file fails.
- */
 import { describe, expect, test } from "bun:test";
 import { anthropicSettingsTranslation, anthropicToResponsesTranslation } from "../../src/claude/inbound";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
@@ -35,7 +25,6 @@ const SKILL_BUNDLE = `Base directory for this skill: /home/u/.claude/skills/clau
 
 type Body = Record<string, unknown>;
 
-/** A JSON round trip, as the ingress reads bodies: keeps an own `__proto__` key. */
 function clone(body: Body): Body {
   return JSON.parse(JSON.stringify(body)) as Body;
 }

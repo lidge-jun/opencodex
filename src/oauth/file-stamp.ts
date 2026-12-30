@@ -1,10 +1,3 @@
-/**
- * A stamp that changes with every write of a file, also with one that restores the old content.
- *
- * Two writes within one step of the filesystem's clock can leave the same times. That step is two seconds on some
- * filesystems. A stamp is therefore only good once that clock has passed the times in it, because every later
- * write then gets another time.
- */
 import { randomUUID } from "node:crypto";
 import { lstatSync, realpathSync, statSync, unlinkSync, writeFileSync, type BigIntStats } from "node:fs";
 import { dirname, join } from "node:path";
@@ -21,7 +14,6 @@ const FAR_AHEAD_NS = 120_000_000_000n;
 type Round = (ns: bigint) => bigint;
 const exact: Round = ns => ns;
 
-/** The path itself and what it leads to, because either can be replaced. */
 function statsOf(path: string): BigIntStats[] | undefined {
   try { return [lstatSync(path, { bigint: true }), statSync(path, { bigint: true })]; } catch { return undefined; }
 }
@@ -41,7 +33,6 @@ function clockOf(directory: string, device: bigint): bigint | undefined {
     writeFileSync(probe, "", { flag: "wx", mode: 0o600 });
     try {
       const stat = statSync(probe, { bigint: true });
-      // A single mounted file has another clock than the directory around it.
       return stat.dev === device ? stat.mtimeNs : undefined;
     } finally { unlinkSync(probe); }
   } catch { return undefined; }
@@ -61,11 +52,6 @@ function clockPassed(path: string, stats: BigIntStats[], round: Round): boolean 
   return known ? true : undefined;
 }
 
-/**
- * Wait until no later write can leave the stamp unchanged, and return it. Without a readable clock the same stamp
- * has to stand for longer than the coarsest step, which no clock has to confirm. Throws a retryable error if the
- * file does not come to rest.
- */
 export async function settledFileStamp(path: string, options: { signal?: AbortSignal; round?: Round } = {}): Promise<string | undefined> {
   const round = options.round ?? exact;
   const until = performance.now() + SETTLE_WAIT_MS;

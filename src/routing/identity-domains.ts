@@ -1,66 +1,22 @@
 /**
- * Authentication identity, quota domain, and cache domain are three different
- * questions (#4546, wp6).
- *
- * A credential pool is stored as a flat list, which smuggles in two assumptions that are
- * each wrong in the opposite direction: two API keys are treated as two independent pools
- * of capacity, and two accounts on one provider are treated as not sharing a cache. The
- * first overcounts available capacity -- OpenAI rate limits are per organization and
- * project, so failing over from key A to key B inside the same limit buys nothing while
- * still paying a cold prefix. The second discards warm prefixes the provider would have
- * served, or worse, assumes a hit the provider never promised.
- *
- * This module is a conservative CLASSIFIER, not a claim about where a provider stores
- * anything. Every answer carries provenance: "operator-declared" comes from configured
- * credential groups, "provider-documented" comes from the small built-in table below for
- * the cases the PRD names, and "unknown" is a first-class result. "unknown" is never
- * silently read as "no sharing" and never as "shared" -- relations report it explicitly
- * so the caller applies its own conservative rule.
- *
- * Provenance is only half of it. A documented rule can prove that two credentials are in
- * DIFFERENT domains without proving that two others are in the SAME one, so every domain
- * also carries which of those two facts its key supports ({@link DomainEvidence}). That
- * is why two OpenAI keys in one organization and region relate "unknown" for cache: the
- * documentation separates, then declines to promise the hit.
- *
- * Conversational-state portability is a separate question from cache compatibility and
- * is deliberately not folded into the domain keys: a request carrying
- * previous_response_id, a provider-side conversation id, uploaded file ids, or encrypted
- * reasoning cannot be replayed onto another credential at all, no matter how the domains
- * relate. `canPortConversationState` is that separate check.
+ * Authentication identity, quota domain, and cache domain are three different questions. A credential
+ * pool is stored as a flat list, which smuggles in two assumptions that are each wrong in the
+ * opposite direction: two API keys are treated as two independent pools of capacity, and two accounts
+ * on one provider are treated as not sharing a cache.
  */
 
 /** Where a domain answer comes from. Order of trust: operator > provider docs > nothing. */
-export type IdentityDomainProvenance = "operator-declared" | "provider-documented" | "unknown";
+type IdentityDomainProvenance = "operator-declared" | "provider-documented" | "unknown";
+
+/** What a domain key is evidence FOR, which is two facts rather than one. */
+type DomainEvidence = "separates" | "separates-and-shares";
 
 /**
- * What a domain key is evidence FOR, which is two facts rather than one.
- *
- * Proven SEPARATION and proven SHARING are different claims, and a provider routinely
- * gives the first without the second. OpenAI's prompt-caching guide states the separating
- * half outright -- "Caches are not shared across organizations and cannot be reused across
- * regional processing boundaries" -- and never states a sharing half at all. The page does
- * not discuss two API keys inside one organization, and what it does say about keys is that
- * they "influence routing; they do not pin requests to a machine or guarantee a cache hit."
- * So a different org-or-region key proves two domains, while an identical one proves
- * nothing. A positive cache inference needs the provider to promise the hit, and no such
- * promise exists here -- the silence is the evidence, not a documented denial. Inferring
- * "shared" from an equal key would be the same guess this module exists to refuse, only
- * pointed the other way.
- *
- * "separates" therefore means two different keys are two different domains while two
- * identical keys stay "unknown". "separates-and-shares" means the same source also
- * promised that one key is one domain.
+ * An opaque, comparable domain. `key` is only meaningful for equality when both sides are known; two
+ * "unknown" domains never compare shared because each carries a key derived from its own credential
+ * id.
  */
-export type DomainEvidence = "separates" | "separates-and-shares";
-
-/**
- * An opaque, comparable domain. `key` is only meaningful for equality when both sides
- * are known; two "unknown" domains never compare shared because each carries a key
- * derived from its own credential id. `evidence` decides whether an equal key is even
- * allowed to mean "shared".
- */
-export interface IdentityDomain {
+interface IdentityDomain {
   readonly key: string;
   readonly provenance: IdentityDomainProvenance;
   readonly evidence: DomainEvidence;
@@ -71,7 +27,7 @@ export interface IdentityDomain {
  * optional evidence; a documented rule that needs a field this ref does not have yields
  * "unknown", never a guess.
  */
-export interface CredentialDomainRef {
+interface CredentialDomainRef {
   readonly credentialId: string;
   readonly provider?: string;
   readonly organizationId?: string;
@@ -89,37 +45,24 @@ export interface CredentialIdentity {
   /** The conservative prompt-cache compatibility class. */
   readonly cacheDomain: IdentityDomain;
   /**
-   * Group ids that claim this credential when the declaration is ambiguous: the same
-   * group id declared twice, or the credential listed in more than one group. An
-   * ambiguous declaration is never resolved by list order -- the quota domain falls back
-   * to the provider-documented or unknown answer and the conflict is reported here.
-   * `pool.credentialGroups` rejects such a declaration on write and drops it on load, so
-   * this covers a caller that assembled groups some other way.
+   * Group ids that claim this credential when the declaration is ambiguous: the same group id
+   * declared twice, or the credential listed in more than one group.
    */
   readonly declaredGroupConflict?: readonly string[];
 }
 
 /**
- * How two domains relate. "unknown" is returned rather than collapsed into either
- * answer, because treating it as "distinct" rotates within a shared limit (paying a
- * cold prefix for zero capacity) and treating it as "shared" strands capacity that may
- * be independent. An equal key whose evidence only proves separation also relates
- * "unknown", which is how a documented non-sharing rule stays a non-sharing rule.
+ * How two domains relate. "unknown" is returned rather than collapsed into either answer, because
+ * treating it as "distinct" rotates within a shared limit (paying a cold prefix for zero capacity)
+ * and treating it as "shared" strands capacity that may be independent.
  */
-export type DomainRelation = "shared" | "distinct" | "unknown";
+type DomainRelation = "shared" | "distinct" | "unknown";
 
 /**
- * Operator-declared grouping from `pool.credentialGroups`.
- *
- * `credentials` holds PROVIDER-QUALIFIED ids, `"<provider>:<credential-id>"`. A bare id
- * is ambiguous: credential ids are provider-scoped everywhere else -- `src/oauth/store.ts`
- * keys an account by provider and id -- so `"acct-1"` names one credential per provider,
- * and a bare declaration would silently merge unrelated quota domains. The provider
- * segment normalizes through the same alias table as a classified ref, so
- * `"chatgpt:acct-1"` and `"codex:acct-1"` name the same credential.
- *
- * Group ids must be unique, `credentials` must be non-empty, and a credential may appear
- * in at most one group. {@link credentialGroupIssues} is the shared checker.
+ * Operator-declared grouping from `pool.credentialGroups`. `credentials` holds PROVIDER-QUALIFIED
+ * ids, `"<provider>:<credential-id>"`. A bare id is ambiguous: credential ids are provider-scoped
+ * everywhere else -- `src/oauth/store.ts` keys an account by provider and id -- so `"acct-1"` names
+ * one credential per provider, and a bare declaration would silently merge unrelated quota domains.
  */
 export interface DeclaredCredentialGroup {
   readonly id: string;
@@ -127,23 +70,7 @@ export interface DeclaredCredentialGroup {
   readonly note?: string;
 }
 
-/**
- * The provider-documented cases the PRD names, and only those. A rule returns
- * undefined when the ref lacks the evidence the documentation requires; the caller
- * then classifies "unknown" rather than extrapolating.
- *
- * - OpenAI: rate limits are per organization and project, with model groups sharing a
- *   limit ("Rate limits are defined at the organization level and at the project level, not
- *   user level", plus the documented shared limit across a model family); prompt caches are
- *   not shared across organizations or regional processing boundaries.
- * - Anthropic: prompt cache is isolated per workspace even inside one organization.
- *   (Cache-read tokens are also excluded from input TPM there, which is quota
- *   accounting, not domain shape, so it does not appear here.)
- * - Azure: limits and cache breakpoints are per deployment.
- *
- * Each rule also carries what its documented sentence proves ({@link DomainEvidence}),
- * because two of these are separation rules and the rest promise sharing as well.
- */
+/** The provider-documented cases the PRD names, and only those. */
 interface DocumentedDomainRule {
   key(ref: CredentialDomainRef): string | undefined;
   readonly evidence: DomainEvidence;
@@ -163,14 +90,7 @@ const PROVIDER_DOCUMENTED_DOMAINS: Record<string, {
       evidence: "separates-and-shares",
     },
     cache: {
-      // Separation only, and the asymmetry is in the source. The prompt-caching guide says
-      // "Caches are not shared across organizations and cannot be reused across regional
-      // processing boundaries", which settles a DIFFERENT org or region as distinct. It
-      // states no counterpart for an identical one: the guide never discusses two keys in
-      // one organization, and a key is documented to "influence routing" without
-      // guaranteeing a hit. Same org and region therefore stays "unknown" -- claiming
-      // "shared" would assert a warm prefix the provider never promised, and the caller
-      // would pay for the guess by replaying a long prompt that misses.
+      // Separation only, and the asymmetry is in the source.
       key: (ref) => ref.organizationId !== undefined && ref.region !== undefined
         ? `openai:org:${ref.organizationId}:region:${ref.region}`
         : undefined,
@@ -259,12 +179,9 @@ function memberMatches(member: string, ref: CredentialDomainRef): boolean {
 }
 
 /**
- * Every way a declared grouping can be ambiguous, reported by position only. Messages
- * name group and member indexes, never the operator-supplied strings — a malformed
- * credential pasted into this list would otherwise be printed verbatim into shared
- * logs. The config write path rejects on any of these and the load path drops the
- * list, so an ambiguous declaration is reported rather than resolved by whichever
- * group came first.
+ * Every way a declared grouping can be ambiguous, reported by position only. Messages name group and
+ * member indexes, never the operator-supplied strings — a malformed credential pasted into this list
+ * would otherwise be printed verbatim into shared logs.
  */
 export function credentialGroupIssues(groups: readonly DeclaredCredentialGroup[]): string[] {
   const issues: string[] = [];
@@ -320,16 +237,10 @@ function resolveDeclaredGroup(
 }
 
 /**
- * Classify one credential. `declaredGroups` is `pool.credentialGroups`; an operator
- * declaration wins over the provider table because the operator can observe account
- * topology the table cannot. Declared groups speak only to quota: sharing a usage
- * limit says nothing about cache compatibility, so the cache domain never reads them.
- *
- * An ambiguous declaration -- a duplicated group id, or a credential claimed by two
- * groups -- is not resolved by taking the first match. It is reported on
- * `declaredGroupConflict` and the quota domain falls back to the documented or unknown
- * answer, so a config that slipped past validation cannot silently merge two unrelated
- * quota domains.
+ * Classify one credential. `declaredGroups` is `pool.credentialGroups`; an operator declaration wins
+ * over the provider table because the operator can observe account topology the table cannot. An
+ * ambiguous declaration -- a duplicated group id, or a credential claimed by two groups -- is not
+ * resolved by taking the first match.
  */
 export function classifyCredential(
   ref: CredentialDomainRef,
@@ -369,12 +280,10 @@ export function relateCacheDomain(a: CredentialIdentity, b: CredentialIdentity):
 }
 
 /**
- * What a quota refusal on `from` means for rotating to `to`. A refusal inside a known
- * shared domain must not be answered by rotating within it -- the limit is the same,
- * so the move pays a cold prefix for zero new capacity. "unknown" hands the decision
- * back to the caller, which applies its own conservative rule.
+ * What a quota refusal on `from` means for rotating to `to`. "unknown" hands the decision back to the
+ * caller, which applies its own conservative rule.
  */
-export type QuotaRotationVerdict = "same-domain" | "distinct-domain" | "unknown";
+type QuotaRotationVerdict = "same-domain" | "distinct-domain" | "unknown";
 
 export function assessQuotaRotation(
   from: CredentialIdentity,
@@ -386,11 +295,7 @@ export function assessQuotaRotation(
   return "unknown";
 }
 
-/**
- * Available capacity across a credential set. Credentials in one known quota domain
- * count ONCE. Unknown-domain credentials are reported separately rather than merged
- * into either count, so the caller decides whether each is its own pool or not.
- */
+/** Available capacity across a credential set. Credentials in one known quota domain count ONCE. */
 export function countQuotaCapacity(identities: readonly CredentialIdentity[]): {
   readonly known: number;
   readonly unknown: number;
@@ -408,7 +313,7 @@ export function countQuotaCapacity(identities: readonly CredentialIdentity[]): {
 }
 
 /** Why a conversation cannot be replayed onto a different credential. */
-export type PortabilityDenial =
+type PortabilityDenial =
   | "previous-response-id"
   | "provider-conversation-id"
   | "uploaded-file-ids"
@@ -418,14 +323,14 @@ export type PortabilityDenial =
  * The parts of a request that bind it to the credential that produced them. Presence
  * is what matters; the values stay opaque so nothing here logs or inspects ids.
  */
-export interface ConversationStateCarriers {
+interface ConversationStateCarriers {
   readonly previousResponseId?: string | null;
   readonly providerConversationId?: string | null;
   readonly fileIds?: readonly string[];
   readonly encryptedReasoning?: unknown;
 }
 
-export type PortabilityVerdict =
+type PortabilityVerdict =
   | { readonly portable: true }
   | { readonly portable: false; readonly reason: PortabilityDenial };
 
@@ -436,13 +341,11 @@ function present(value: unknown): boolean {
 }
 
 /**
- * Whether a request's conversational state can move credentials at all. This is NOT
- * cache compatibility: a shared cacheDomain means a replayed prefix might hit, while a
- * refusal here means replaying is wrong regardless of warmth -- a previous_response_id
- * or provider conversation id names server-side state another credential cannot see,
- * and an uploaded file id or encrypted reasoning payload is bound to the account that
- * issued it. A same-cacheDomain answer must never be read as portability, and a
- * portable request gains no cache promise.
+ * Whether a request's conversational state can move credentials at all. This is NOT cache
+ * compatibility: a shared cacheDomain means a replayed prefix might hit, while a refusal here means
+ * replaying is wrong regardless of warmth -- a previous_response_id or provider conversation id names
+ * server-side state another credential cannot see, and an uploaded file id or encrypted reasoning
+ * payload is bound to the account that issued it.
  */
 export function canPortConversationState(
   state: ConversationStateCarriers,

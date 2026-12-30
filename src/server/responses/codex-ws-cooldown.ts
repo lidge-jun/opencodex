@@ -1,14 +1,3 @@
-/**
- * Process-local transport policy for canonical pooled Codex WebSocket turns.
- *
- * Two distinct qualifying transport disconnects (after the frame left, before any
- * upstream application event) inside a rolling window open a temporary HTTP/SSE
- * preference for the affected caller, conversation window (when the client supplies a bounded
- * x-codex-window-id), account, destination and effective egress path. The window id is client
- * input, so the caller is always part of the key and no caller can move another one to HTTP.
- * The state is deliberately bounded, timer-free and memory-only: no account
- * display label, credential, URL or close reason is retained or emitted.
- */
 import { createHmac, randomBytes } from "node:crypto";
 import { CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS } from "./codex-ws-wire";
 
@@ -85,7 +74,6 @@ interface Entry {
   epoch: number;
   lastTouched: number;
   failureTimes: number[];
-  /** Logical turns paired with failureTimes so an internal retry counts at most once. */
   failureTurns: string[];
   /** Ordinary turns started in this epoch that have not settled yet. */
   activeTurns: Set<string>;
@@ -292,7 +280,6 @@ export class CodexWsCooldownPolicy {
     return true;
   }
 
-  /** Whether this decision still owns the exact probe lease it claimed. */
   ownsProbeLease(decision: CodexWsCooldownDecision, now = this.now()): boolean {
     if (decision.transport !== "wss" || decision.bypass || decision.probeGeneration === null) return false;
     const entry = this.entries.get(decision.key);
@@ -400,7 +387,6 @@ export class CodexWsCooldownPolicy {
   }
 }
 
-/** One logical submission's frozen decisions, keyed by route. */
 export class CodexWsCooldownTurn {
   private readonly decisions = new Map<string, CodexWsCooldownDecision>();
 

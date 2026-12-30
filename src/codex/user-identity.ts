@@ -382,15 +382,8 @@ export type CoordinatorNamespaceProbe =
   | { readonly status: "ok"; readonly root: string }
   | { readonly status: "missing" };
 
-/**
- * Read-only namespace probe for diagnostics (`ocx doctor`).
- *
- * Unlike the runtime resolvers, this never creates the root or the lock
- * directories: a doctor run must observe the namespace, not initialize it.
- * A missing namespace is reported as `missing` instead of refused, so a fresh
- * machine does not read as a broken one; an existing but unsafe namespace is
- * refused exactly like the creating path would refuse it.
- */
+// Unlike the runtime resolvers, this never creates the root or the lock directories: a doctor run
+// must observe the namespace, not initialize it.
 export function probeCodexCoordinatorNamespace(identity: UserIdentity): CoordinatorNamespaceProbe {
   if (identity.platform === "posix") {
     const root = join(resolveTrustedPosixTmp(), `opencodex-runtime-v1-${identity.uid}`);
@@ -531,18 +524,7 @@ export const resolveCodexCoordinatorDatabasePath: ResolveCodexCoordinatorDatabas
   return join(locks, `${homeDigest}.sqlite`);
 };
 
-/**
- * K's FINAL database path. Never the native coordinator path.
- *
- * Catalog serialization is a different ownership surface from the native
- * coordinator N: `K -> C` is a legal order and `N -> K` nests, so sharing one
- * database would make the required nesting self-contend. The two live in
- * sibling directories under the same per-user runtime root — same identity
- * namespace, same environment-independent parent, distinct exclusion.
- *
- * Consumers use the returned path verbatim and append nothing
- * (`005_contract.md:1256-1330`).
- */
+/** K's FINAL database path. Never the native coordinator path. */
 export const resolveCodexCatalogSerializationDatabasePath:
   ResolveCodexCatalogSerializationDatabasePath = (identity, canonicalCodexHome) => {
     if (!isAbsolute(canonicalCodexHome)) {
@@ -563,16 +545,6 @@ export const resolveCodexCatalogSerializationDatabasePath:
     return join(locks, `${homeDigest}.sqlite`);
   };
 
-/**
- * H's FINAL database path.
- *
- * Keyed by the canonical state DB in addition to the canonical home, unlike N and
- * K. One `CODEX_HOME` can name a different `state_5.sqlite` — `model_catalog_json`
- * has the same shape of indirection for catalogs — and two operations against
- * different history databases are not the same exclusion. Hashing only the home
- * would serialize them together, and hashing the raw request path would let two
- * spellings of one database take different locks.
- */
 export const resolveCodexHistorySerializationDatabasePath:
   ResolveCodexHistorySerializationDatabasePath = (
     identity,

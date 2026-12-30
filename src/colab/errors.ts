@@ -1,8 +1,6 @@
-/** Refusals of the Colab routes and jobs that do not come from Google, and one projection for all. */
 import { ColabApiError, type ColabApiErrorCode } from "./google-api";
 import { ColabSettingsError, readColabState } from "./state";
 
-/** Fixed text and HTTP status per code. A caller may replace the text by one that names limits or hardware. */
 const refusals = {
   invalid_body: [400, "The request is not valid."],
   agent_access_off: [403, "Google Colab is off for agents. Only the user can enable it in the dashboard or with ocx colab agents on."],
@@ -21,7 +19,7 @@ const refusals = {
   shutting_down: [503, "OpenCodex is stopping, so nothing new is started."],
 } as const satisfies Record<string, readonly [number, string]>;
 
-export type ColabRequestErrorCode = keyof typeof refusals;
+type ColabRequestErrorCode = keyof typeof refusals;
 
 export class ColabRequestError extends Error {
   readonly httpStatus: number;
@@ -33,14 +31,12 @@ export class ColabRequestError extends Error {
   }
 }
 
-/** Check at admission and again at the first irreversible send after a wait. */
 export function assertAgentAccess() {
   const state = readColabState();
   if (!state.agentAccess) throw new ColabRequestError("agent_access_off");
   return state;
 }
 
-/** Never 401: a client of these routes would read that as its own key being refused. */
 const API_STATUS: Readonly<Record<ColabApiErrorCode, number>> = {
   not_signed_in: 409,
   sign_in_again: 409,
@@ -61,7 +57,6 @@ export interface ColabFailure {
   enableUrl?: string;
 }
 
-/** What may be shown about an error of the Colab feature, or undefined for an error of another kind. */
 export function describeColabError(error: unknown): { httpStatus: number; failure: ColabFailure } | undefined {
   if (error instanceof ColabApiError) {
     const { code, message, enableUrl } = error;

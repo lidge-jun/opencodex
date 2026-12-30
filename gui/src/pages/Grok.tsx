@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { EmptyState, Notice, Switch } from "../ui";
 import { IconChevron } from "../icons";
 import { useT, type TKey } from "../i18n/shared";
+import { formatContextWindow } from "../intl-formatters";
 import { readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";
@@ -9,8 +10,6 @@ import { setClientResourceData } from "../client-resource";
 import { DataSurfaceSkeleton } from "../components/data-surface";
 import { makeCollapseStore, toggleInSet } from "./collapse-store";
 import { grokGroupView, type GrokCandidate } from "./grok-groups";
-
-type TFn = (key: TKey, vars?: Record<string, string | number>) => string;
 
 interface GrokStatusModel {
   alias: string;
@@ -37,31 +36,6 @@ const GROUPS = [
 
 const DEFAULT_COLLAPSED_GROUPS = new Set(GROUPS.map((group) => group.id));
 
-/** Same context formatting the Desktop page uses, so the two surfaces read alike. */
-function formatContext(value: number | undefined, t: TFn): string {
-  if (!value) return "—";
-  // 1 MiB and above is a whole "1M": providers report 2^20 (1048576), and
-  // 1048576 / 1e6 = 1.048576 reads as a bug.
-  if (value >= 1_048_576) return t("claudeDesktop.contextM", { n: Math.round(value / 1_048_576) });
-  return value >= 1_000_000
-    ? t("claudeDesktop.contextM", { n: value / 1_000_000 })
-    : t("claudeDesktop.contextK", { n: Math.round(value / 1_000) });
-}
-
-/**
- * Grok Build surface: per-model switches over the candidate catalog, plus save/apply.
- *
- * The page writes ONLY the selection (config.json, via /api/grok/selection) and asks the
- * proxy to re-run the guarded sync (/api/grok/apply). The fence itself is written only
- * by injectGrokConfig — the same path `ocx start`/`ensure`/`restart` use. Aliases shown
- * here come from readGrokStatus (what the writer actually wrote), never computed.
- */
-/**
- * `active` gates the status resource. Grok is one panel of the Integrations
- * tab strip and stays mounted while hidden to preserve an unsaved selection,
- * so the gate is what stops a hidden panel from polling. The `signal` makes a
- * request in flight at deactivation abortable rather than orphaned.
- */
 export default function Grok({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const cacheKey = `ocx.grok.status.v1:${apiBase}`;
@@ -323,7 +297,7 @@ export default function Grok({ apiBase, active = true }: { apiBase: string; acti
                           <strong title={model.id}>{model.id}</strong>
                           <code title={model.alias ?? undefined}>{model.alias ?? "—"}</code>
                         </span>
-                        <span className="claude-model-context">{formatContext(model.contextWindow, t)}</span>
+                        <span className="claude-model-context">{formatContextWindow(model.contextWindow, t) ?? "—"}</span>
                       </div>
                     ))}
                   </div>

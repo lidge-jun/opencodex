@@ -96,7 +96,6 @@ describe("#9847 relay-suffixed encrypted-content verification rejections", () =>
   });
 
   test("accepts anchored verification reasons followed by one bounded trailing relay tag", () => {
-    // Exact payload shape observed in #9847 (nested invalid_request_error with code: null).
     expect(check(JSON.stringify({
       error: {
         message: `${DECRYPT_REASON} [hub-]`,

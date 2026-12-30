@@ -1,14 +1,5 @@
-/**
- * The Google OAuth client that OpenCodex owns. This file is the one place to fill it in.
- *
- * It is empty until the maintainers have registered a client of type "Desktop app" in a Google Cloud
- * project that belongs to OpenCodex, with the API of each service enabled. From the release that
- * carries it, Google sign-ins need no setup by the user. Never enter a client that belongs to Google,
- * to another product or to a contributor.
- *
- * Every install carries a Desktop client, so Google does not treat its secret as confidential.
- * OpenCodex still never shows it.
- */
+// Only register a project-owned Desktop app. Leave it empty until the maintainers enable the service APIs.
+// The distributed client is public, but diagnostics must never print its secret.
 export interface GoogleOAuthClient {
   clientId: string;
   clientSecret: string;

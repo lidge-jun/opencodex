@@ -1,12 +1,3 @@
-/**
- * The Colab REST API (`colaboratory.googleapis.com/v1beta`) as the signed-in Google account.
- *
- * Every call asks for a token at the moment it is sent and sends it to this one origin only.
- * Failures become a `ColabApiError` with a closed code and fixed text. Google's own error text is
- * never passed on; of its structured details only the reason constant and a checked link survive.
- * An answer about a runtime also carries a token for that runtime. Each function here names the
- * fields it returns, and only `getColabConnection` returns that token.
- */
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { getLoginOnlyAccessSnapshot, OAuthLoginRequiredError, publicOAuthAuthenticationErrorMessage, type OAuthAccessSnapshot } from "../oauth/index";
 import { getAccountCredential, getAccountSet, listAccounts } from "../oauth/store";
@@ -16,7 +7,6 @@ import { readColabClient, summarizeColabClient } from "./state";
 const API_BASE = "https://colaboratory.googleapis.com/v1beta";
 const API_SERVICE = "colaboratory.googleapis.com";
 const REQUEST_TIMEOUT_MS = 20_000;
-/** Google may answer a creation only once the runtime runs. */
 const CREATE_TIMEOUT_MS = 120_000;
 const RESPONSE_MAX_BYTES = 256 * 1024;
 const CONSOLE_HOSTS: ReadonlySet<string> = new Set(["console.cloud.google.com", "console.developers.google.com"]);
@@ -37,15 +27,11 @@ const messages = {
 
 export type ColabApiErrorCode = keyof typeof messages;
 
-export interface ColabApiErrorFacts {
+interface ColabApiErrorFacts {
   httpStatus?: number;
-  /** Google's status name, for example "NOT_FOUND". */
   status?: string;
-  /** Google's `ErrorInfo.reason`, an UPPER_SNAKE_CASE constant. */
   reason?: string;
-  /** Page that enables the API, for `api_not_enabled` only. */
   enableUrl?: string;
-  /** Replaces the text of the code. It must be as fixed as that one. */
   message?: string;
 }
 
@@ -83,20 +69,16 @@ async function accessSnapshot(account: string, rejected?: OAuthAccessSnapshot): 
   }
 }
 
-/** fetch() reports a refused connection or a DNS failure as a TypeError with a string code. */
 function isTransportError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return error.name === "TimeoutError" || error.name === "AbortError"
     || (error instanceof TypeError && typeof (error as { code?: unknown }).code === "string");
 }
 
-/** Names the Google account in use, which new work goes to, without saying which one it is. Null while signed out. */
 export function currentColabAccount(): string | null {
   return getAccountSet(GOOGLE_COLAB_PROVIDER_ID)?.activeAccountId ?? null;
 }
 
-/** Read selection and identity from one store snapshot. Login refresh and account removal
- * have different lifetimes. Never forward either identity to an agent or a runtime. */
 export function colabRegistrations() {
   const set = getAccountSet(GOOGLE_COLAB_PROVIDER_ID);
   const active = set?.accounts.find(row => row.id === set.activeAccountId);
@@ -104,21 +86,11 @@ export function colabRegistrations() {
   return { account: active?.id ?? null, loginId: active?.loginId, saved };
 }
 
-/**
- * The saved accounts. OpenCodex looks after the runtimes of each one, also of those not in use. The
- * value is another one after each sign-in, also after one in another process.
- */
 export function savedColabAccounts(): ReadonlyMap<string, string | undefined> {
   return new Map(listAccounts(GOOGLE_COLAB_PROVIDER_ID).map(account => [account.id, account.loginId]));
 }
 
-/**
- * Send one request with a fresh token of `account` and of no other one: Google would answer that the
- * runtime does not exist, and OpenCodex would then forget one that runs. A token can be withdrawn
- * before it expires, so a 401 renews it once; a second refusal is final.
- */
 async function sendWithColabToken(send: (accessToken: string) => Promise<Response>, account: string, signal: AbortSignal): Promise<Response> {
-  // A renewal may be shared. Stop waiting for it without cancelling it for other callers.
   if (signal.aborted) throw new ColabApiError("unreachable");
   const aborted = Promise.withResolvers<never>();
   const stop = () => aborted.reject(new ColabApiError("unreachable"));
@@ -142,10 +114,8 @@ async function sendWithColabToken(send: (accessToken: string) => Promise<Respons
   }
 }
 
-/** `fetch` for Google's addresses. Its failure says nothing: a transport error can describe the request that carried the token. */
 async function fetchFromGoogle(url: string, init: RequestInit): Promise<Response> {
   try {
-    // A redirect would carry the token to an address nobody approved.
     return await fetch(url, { ...init, redirect: "manual" });
   } catch {
     throw new ColabApiError("unreachable");
@@ -157,12 +127,10 @@ async function readGoogleJson(response: Response, signal: AbortSignal): Promise<
     const body = await readBoundedResponseBody(response, { signal, maxBytes: RESPONSE_MAX_BYTES });
     return body.displaySafe && !body.truncated ? JSON.parse(body.text) as unknown : undefined;
   } catch {
-    // An unreadable or non-JSON body is reported by the caller from the status alone.
     return undefined;
   }
 }
 
-/** Only a Google Cloud console page of this very API may be shown as the link to open. */
 function checkedEnableUrl(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > 512 || !URL.canParse(value)) return undefined;
   const url = new URL(value);
@@ -191,11 +159,7 @@ function rpcStatus(error: JsonRecord, httpStatus: number | undefined): string | 
     ?? (httpStatus === undefined ? undefined : RPC_STATUS_BY_HTTP[httpStatus]);
 }
 
-/**
- * Map a refusal from Google: a REST error, or the error of an operation. Both follow
- * `google.rpc.Status` with `ErrorInfo` and `Help`.
- */
-export function colabErrorFromResponse(httpStatus: number | undefined, body: unknown): ColabApiError {
+function colabErrorFromResponse(httpStatus: number | undefined, body: unknown): ColabApiError {
   const error = isRecord(body) && isRecord(body.error) ? body.error : {};
   const details = Array.isArray(error.details) ? error.details.filter(isRecord) : [];
   const status = rpcStatus(error, httpStatus);
@@ -220,11 +184,9 @@ export function colabErrorFromResponse(httpStatus: number | undefined, body: unk
 interface ColabCall {
   method?: "GET" | "POST" | "DELETE";
   body?: JsonRecord;
-  /** The account to ask as. For a runtime it is the one that started it. */
   account: string;
   signal?: AbortSignal;
   timeoutMs?: number;
-  /** The account in use may change while a shared token refresh is pending. */
   beforeSend?: () => void;
 }
 
@@ -242,7 +204,6 @@ async function colabCall(path: string, { method = "GET", body, account, signal, 
   }, account, requestSignal);
   const answer = await readGoogleJson(response, requestSignal);
   if (!response.ok) throw colabErrorFromResponse(response.status, answer);
-  // A deletion has nothing to say beyond its status.
   if (method === "DELETE") return {};
   if (!isRecord(answer)) throw new ColabApiError("unexpected_response", { httpStatus: response.status });
   return answer;
@@ -263,13 +224,11 @@ export async function getColabPlan(account: string, signal?: AbortSignal): Promi
 
 export interface ColabRuntimeSpec {
   variant: "CPU" | "GPU" | "TPU";
-  /** Google's model name, for example "T4". Null for a CPU runtime. */
   accelerator: string | null;
   highMemory: boolean;
   eligible: boolean;
 }
 
-/** What identifies a runtime type. */
 export type ColabHardware = Omit<ColabRuntimeSpec, "eligible">;
 
 const VARIANTS: Readonly<Record<string, ColabRuntimeSpec["variant"]>> = {
@@ -289,29 +248,22 @@ function runtimeSpec(value: unknown): ColabRuntimeSpec[] {
     variant,
     accelerator: variant === "CPU" ? null : model!,
     highMemory: key.shape === "SHAPE_HIGHMEM",
-    // Google leaves a false boolean out of its JSON.
     eligible: value.eligible === true,
   }];
 }
 
-/** Every runtime type Colab offers, with whether this account may use it. Rows it cannot name are left out. */
 export async function listColabRuntimeSpecs(account: string, signal?: AbortSignal): Promise<ColabRuntimeSpec[]> {
   const { runtimeSpecs } = await colabCall("runtimespecs", { account, signal });
   return Array.isArray(runtimeSpecs) ? runtimeSpecs.flatMap(runtimeSpec) : [];
 }
 
-// --- Runtimes ----------------------------------------------------------------------------------
-
-export interface ColabRuntimeRequest {
-  /** Chosen by OpenCodex, so that it is known before Google answers. */
+interface ColabRuntimeRequest {
   id: string;
-  /** Google creates one runtime per request ID, however often the request is repeated. */
   requestId: string;
   hardware: ColabHardware;
   account: string;
 }
 
-/** Null once the operation is done, otherwise its name. A failed one throws, except that the runtime exists. */
 function unfinishedOperation(operation: JsonRecord): string | null {
   if (operation.done === true) {
     if (!isRecord(operation.error)) return null;
@@ -324,7 +276,6 @@ function unfinishedOperation(operation: JsonRecord): string | null {
   return name;
 }
 
-/** Ask for a runtime. Null means it is ready, otherwise the answer names the operation to ask about. */
 export async function requestColabRuntime({ id, requestId, hardware, account }: ColabRuntimeRequest, signal: AbortSignal, beforeSend?: () => void): Promise<string | null> {
   const runtimeSpec = {
     variant: `VARIANT_${hardware.variant}`,
@@ -345,7 +296,6 @@ export async function pollColabOperation(name: string, account: string, signal: 
   return unfinishedOperation(await colabCall(name, { account, signal }));
 }
 
-/** "absent" means that Google knows no such runtime. */
 export async function deleteColabRuntime(id: string, account: string, signal?: AbortSignal, beforeSend?: () => void): Promise<"deleted" | "absent"> {
   try {
     await colabCall(`runtimes/${id}`, { method: "DELETE", account, signal, beforeSend });
@@ -366,7 +316,6 @@ export async function colabRuntimeExists(id: string, account: string, signal?: A
   }
 }
 
-/** One entry per runtime of the account, whoever started it: its ID, or null for a name of another form. */
 export async function listColabRuntimeIds(account: string, signal?: AbortSignal): Promise<(string | null)[]> {
   const { runtimes } = await colabCall("runtimes", { account, signal });
   return Array.isArray(runtimes)
@@ -374,7 +323,6 @@ export async function listColabRuntimeIds(account: string, signal?: AbortSignal)
     : [];
 }
 
-/** How to reach the files of a runtime. The token is for the request to that address and for nothing else. */
 export interface ColabConnection {
   url: URL;
   token: string;

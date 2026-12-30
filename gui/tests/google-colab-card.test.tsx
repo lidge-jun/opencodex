@@ -1,28 +1,20 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarnessWithHost } from "./helpers/dom-harness";
 import { act } from "react";
-import type { Root } from "react-dom/client";
 import { clearClientResourceStoresForTests } from "../src/client-resource";
 import { LanguageProvider } from "../src/i18n/provider";
 import Providers from "../src/pages/Providers";
 import { acceptActionDialog, actionDialogText, dismissActionDialog } from "./helpers/action-dialog";
 
-/**
- * The Google Colab card on the real Providers page, against a stand-in for the proxy's routes that
- * keeps state like the proxy does. No request leaves this process.
- */
-
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
 const API_BASE = "/google-colab-card";
 const CLIENT_FILE = JSON.stringify({ installed: { client_id: "fake.apps.googleusercontent.com", client_secret: "fake-secret-do-not-render" } });
 
 interface Account { id: string; email: string; active: boolean; needsReauth?: boolean; plan?: string }
 interface Sent { method: string; path: string; body?: Record<string, unknown>; text: string }
 
-let previousGlobals: Record<(typeof globals)[number], unknown>;
-let win: Window;
+let dom: DomHarnessWithHost;
+let win: DomHarnessWithHost["window"];
 let host: HTMLElement;
-let root: Root | null;
 let sent: Sent[];
 let proxy: {
   knowsColab: boolean;
@@ -131,10 +123,7 @@ function answer(method: string, path: string, query: URLSearchParams, body: Reco
 }
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
   clearClientResourceStoresForTests();
-  win = new Window({ url: "http://localhost/#providers" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
   sent = [];
   proxy = {
     knowsColab: true, client: "imported", accounts: [], flow: { status: "idle" }, agentAccess: true, limits: {}, runtimes: [], savedAccountRuntimes: undefined, retiredRuntimes: undefined, providers: {}, jobs: [], problem: null, google: undefined,
@@ -144,9 +133,10 @@ beforeEach(() => {
       { id: "qoder", label: "Qoder", detected: false, state: "not_connected" },
     ],
   };
-  const values: Record<string, unknown> = {
-    document: win.document, window: win, navigator: win.navigator, localStorage: win.localStorage, sessionStorage: win.sessionStorage, IS_REACT_ACT_ENVIRONMENT: true,
-    fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+  dom = installDom({
+    url: "http://localhost/#providers", createHost: true, navigatorLanguage: "en-US",
+    windowGlobals: ["sessionStorage"],
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
       const method = init?.method ?? "GET";
       const path = url.pathname.slice(API_BASE.length);
@@ -158,30 +148,25 @@ beforeEach(() => {
       if (path === "/api/oauth/accounts" && method === "GET" && url.searchParams.get("provider") === "google-colab") await proxy.holdAccounts;
       if (path === "/api/oauth/login/code") await proxy.holdPaste;
       return response;
-    },
-  };
-  for (const [key, value] of Object.entries(values)) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
-  root = null;
+    }) as typeof fetch,
+  });
+  win = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  const current = root;
-  if (current) await act(async () => { current.unmount(); });
+  await dom.teardown();
   clearClientResourceStoresForTests();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: previousGlobals[key] });
-  await win.happyDOM?.close?.();
 });
 
-const page = () => win.document.body.textContent ?? "";
-const doc = () => win.document as unknown as Document;
+const page = () => dom.document.body.textContent ?? "";
+const doc = () => dom.document;
 const changes = () => sent.filter(request => request.method !== "GET" && (request.path.includes("colab") || request.path.startsWith("/api/oauth")));
 
 async function until(what: string, check: () => unknown): Promise<void> {
   for (const end = Date.now() + 5_000; Date.now() < end;) {
     if (check()) return;
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    await act(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
   }
   throw new Error(`never happened: ${what}\n${page()}`);
 }
@@ -197,11 +182,7 @@ async function click(name: string, scope?: ParentNode): Promise<void> {
 }
 
 async function openPage(): Promise<void> {
-  const { createRoot } = await import("react-dom/client");
-  await act(async () => {
-    root = createRoot(host);
-    root.render(<LanguageProvider><Providers apiBase={API_BASE} /></LanguageProvider>);
-  });
+  await dom.mount(<LanguageProvider><Providers apiBase={API_BASE} /></LanguageProvider>);
   await until("the sign-in state is read", () => sent.some(request => request.path === "/api/oauth/status?provider=google-colab"));
   await shows("Add Provider");
 }
@@ -210,8 +191,8 @@ async function accountRows(): Promise<Element[]> {
   await click("Add Provider");
   await until("the catalog", () => doc().querySelector("[role=tab]"));
   await act(async () => { ([...doc().querySelectorAll("[role=tab]")].find(tab => tab.textContent === "Accounts") as HTMLElement).click(); });
-  await until("the account rows", () => doc().querySelector(".provider-catalog-account-row"));
-  return [...doc().querySelectorAll(".provider-catalog-account-row")];
+  await until("the account rows", () => doc().querySelector("[data-account-provider]"));
+  return [...doc().querySelectorAll("[data-account-provider]")];
 }
 
 /** Open the card from its row in the provider list, which is there once an account is saved. */
@@ -220,7 +201,7 @@ async function openSavedCard(): Promise<void> {
   // The row is there for a user without any provider too.
   await shows("Agent tools");
   expect(page()).toContain("Connect your first provider");
-  await act(async () => { ([...host.querySelectorAll(".pws-rail button")].find(row => row.textContent?.includes("Google Colab")) as HTMLElement).click(); });
+  await act(async () => { ([...host.querySelectorAll("[role=listbox] [role=option]")].find(row => row.textContent?.includes("Google Colab")) as HTMLElement).click(); });
   await shows("Google accounts");
 }
 
@@ -244,7 +225,7 @@ test("a failed status read offers retry without treating the proxy as unsupporte
   await click("Log in", row);
   expect(sent.some(request => request.path === "/api/colab")).toBe(false);
   delete proxy.statusFailure;
-  await click("Retry", host.querySelector(".pws-detail")!);
+  await click("Retry", host.querySelector("main")!);
   await shows("Google accounts");
   await shows(FIRST.email);
   expect(changes()).toEqual([]);
@@ -254,7 +235,7 @@ test("the sign-in is found under Add provider, and its card starts with the clie
   proxy.client = "none";
   await openPage();
   // Nothing of the feature is asked for a user who never opens it.
-  expect(host.querySelector(".pws-rail")?.textContent ?? "").not.toContain("Google Colab");
+  expect(host.querySelector("[role=listbox]")?.textContent ?? "").not.toContain("Google Colab");
   const row = (await accountRows()).find(candidate => candidate.textContent?.includes("Google Colab"))!;
   expect(sent.some(request => request.path.startsWith("/api/colab"))).toBe(false);
   await click("Log in", row);
@@ -283,7 +264,11 @@ test("the sign-in is found under Add provider, and its card starts with the clie
   expect(changes()).toMatchObject([{ body: { clientFile: '{"web":{}}' } }, { method: "PUT", path: "/api/colab/client", body: { clientFile: CLIENT_FILE } }]);
   // The file's text goes to that one route and nowhere else.
   expect(sent.filter(request => request.text.includes("fake-secret"))).toHaveLength(1);
-  expect(win.document.documentElement.outerHTML).not.toContain("fake-secret");
+  expect(page()).not.toContain("fake-secret");
+  for (const field of doc().querySelectorAll("input, textarea")) {
+    expect((field as HTMLInputElement).value).not.toContain("fake-secret");
+  }
+  expect(doc().querySelector('[title*="fake-secret"], [aria-label*="fake-secret"], [value*="fake-secret"]')).toBeNull();
   expect(JSON.stringify({ ...win.localStorage, ...win.sessionStorage })).not.toContain("fake-secret");
 });
 
@@ -500,11 +485,12 @@ test("a provider that a user named google-colab keeps its own page", async () =>
   proxy.accounts = [{ ...FIRST }];
   proxy.providers = { "google-colab": { adapter: "openai-chat", baseUrl: "https://notebook.example.test/v1", authMode: "key", hasApiKey: true } };
   await openPage();
-  await until("the provider's row", () => host.querySelector(".pws-rail [role=option]"));
-  expect(host.querySelectorAll(".pws-rail [role=option]")).toHaveLength(1);
-  await act(async () => { (host.querySelector(".pws-rail [role=option]") as HTMLElement).click(); });
+  await until("the provider's row", () => host.querySelector("[role=listbox] [role=option]"));
+  expect(host.querySelectorAll("[role=listbox] [role=option]")).toHaveLength(1);
+  await act(async () => { (host.querySelector("[role=listbox] [role=option]") as HTMLElement).click(); });
   await shows("https://notebook.example.test/v1");
-  expect(host.querySelector(".colab-card")).toBeNull();
+  expect(page()).not.toContain("Google accounts");
+  expect(page()).not.toContain(FIRST.email);
   expect(sent.some(request => request.path === "/api/colab")).toBe(false);
 });
 

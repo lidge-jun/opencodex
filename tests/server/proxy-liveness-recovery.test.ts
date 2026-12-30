@@ -35,7 +35,6 @@ for (const [name, fetchFn, kind, attempts] of [
     const fetchProbe = (async () => { calls++; return fetchFn(); }) as unknown as typeof fetch;
     expect(await observeProxyLiveness({ ...io, fetchFn: fetchProbe })).toEqual({ kind, live: null });
     expect(calls).toBe(attempts * 2); // Existing budget independently bounds each loopback family.
-    // Legacy callers still collapse every negative into null.
     expect(await findLiveProxy({ ...io, fetchFn: fetchProbe })).toBeNull();
   });
 }
@@ -430,7 +429,6 @@ test("mirrored WSL startup stays unknown while a real wildcard listener holds th
   });
   try {
     const port = (holder.address() as { port: number }).port;
-    // No bindProofFn: the real exclusive bind decides, and the held wildcard must fail it.
     const opts = wslStartup("127.0.0.1", "mirrored", {
       configFn: () => ({ port, hostname: "127.0.0.1" }),
       fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused"),
@@ -490,7 +488,6 @@ test("the WSL networking mode lookup is shared, budgeted, and caches only conclu
     expect(await wslNetworkingMode(1_000, async () => "mirrored")).toBeUndefined();
     expect(await wslNetworkingMode(0, async () => "mirrored")).toBeUndefined();
 
-    // Empty or garbled output is not conclusive and is asked again.
     resetWslNetworkingModeForTests();
     expect(await wslNetworkingMode(1_000, async () => "")).toBeUndefined();
     expect(await wslNetworkingMode(1_000, async () => "mir\u0000rored")).toBeUndefined();

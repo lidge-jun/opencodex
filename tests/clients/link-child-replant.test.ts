@@ -430,9 +430,7 @@ describe("a Home downgrade never leaves a Child behind", () => {
       expect(guard(record, checked(HOME)).blocking).toMatchObject([{ linkId: record.id, version: HOME, ocxChild: record === ocxChild }]);
       expect(guard(record, checked(TARGET))).toEqual(CLEAR);
       expect(guard(record, checked("2.100.37"))).toEqual(CLEAR);
-      // Between the target and the Home it is still newer than what the Home goes back to.
       expect(guard(record, checked("2.100.38"), "2.100.37").blocking).toHaveLength(1);
-      // An update or the same version is not a downgrade.
       expect(guard(record, checked(HOME), HOME)).toEqual(CLEAR);
       expect(guard(record, checked("2.101.0"), "2.100.40")).toEqual(CLEAR);
     }

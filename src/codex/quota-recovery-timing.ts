@@ -1,23 +1,8 @@
-/**
- * Timing contract shared by the credential refresh, the WHAM quota request, and the
- * 401-recovery budget (#3019).
- *
- * A leaf on purpose: `auth-api.ts` imports the recovery store to claim and settle, so the
- * recovery store cannot import `auth-api.ts` back for the WHAM timeout. Both of them, and
- * `account-store.ts`, import this instead.
- *
- * These were three inline literals in three files. The lease has to outlast the operations
- * it fences — a lease that expires mid-refresh admits a second claim for a lineage that is
- * already being refreshed — so it is derived here rather than restated as a round number
- * that drifts away from what it covers.
- */
-
 import { CREDENTIAL_SEND_TIMEOUT_MS } from "../oauth/credential-protocol/timing";
 
 /** The time limit of one token request. */
 export const CODEX_REFRESH_FLIGHT_CEILING_MS = CREDENTIAL_SEND_TIMEOUT_MS;
 
-/** Age at which a version before OCP1 takes over a refresh grant's file lock. */
 export const CODEX_REFRESH_LOCK_STALE_MS = 60_000;
 
 /** Deadline for one `backend-api/wham/usage` request. */

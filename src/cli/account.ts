@@ -4,8 +4,8 @@ import { redactSecretArgs } from "./secret-args";
 import { cellWidth, padCell } from "./table-cells";
 import { emptyAccountNextAction, projectListPool, recoveryAccountLabel } from "./account-next-actions";
 import { accountJsonFailure, accountUsage, reportAccountSelectorError } from "./account-usage";
-import { CliUsageError } from "./runtime-api";
-import { isValidProviderName } from "../config/provider-name";
+import { CliUsageError, runCliAction } from "./runtime-api";
+import { candidateNames, listAccountTargets } from "./account-list-targets";
 import { loadConfig } from "../config";
 import { codexUsageLimitResetAt } from "../codex/account-credit-use";
 import { isThirtyDayOnlyCodexPlan } from "../codex/plan";
@@ -14,27 +14,16 @@ import { explainCodexUseOutcome, reportCodexAccountTargetError, resolveCodexUseT
 import { isLoginOnlyProviderId } from "../providers/login-only";
 import { isAgentDriven } from "./agent-driven";
 import { providerCodexAccountMode } from "../providers/registry";
-import type { OcxConfig } from "../types";
-import { runCliAction } from "./runtime-api";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import {
-  cmdAddKey,
-  cmdAlias,
-  cmdAutoSwitch,
-  cmdClearCooldown,
-  cmdImport,
-  cmdPause,
-  cmdPauseExhausted,
-  cmdPriority,
-  cmdRefresh,
-  cmdRemove,
-  cmdRoutes,
+  cmdAddKey, cmdAlias, cmdAutoSwitch, cmdClearCooldown, cmdImport,
+  cmdPause, cmdPauseExhausted, cmdPriority, cmdRefresh, cmdRemove, cmdRoutes,
 } from "./account-extended";
-import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, pinAccountProxy, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type AccountType, type ApiResult }
+import { accountClassificationConfig, apiError, apiJson, cachedStatusQuota, classifyAccount, fetchRows, pinAccountProxy, proxyUnreachable, resolveBaseUrl, type AccountDeps, type AccountRow, type ApiResult }
   from "./account-api";
 
 export { classifyAccount } from "./account-api";
-export type { AccountDeps, AccountRow, AccountType, ClassifyResult } from "./account-api";
-type TargetProvenance = "live-oauth-list" | "config" | "codex";
+export type { AccountDeps } from "./account-api";
 
 const MAIN_ALIAS = "main";
 const MAIN_CODEX_ID = "__main__";
@@ -124,12 +113,6 @@ function leftoverArgsError(args: string[]): string | null {
   return unknown.length > 0
     ? `Unknown flag(s): ${unknown.join(", ")}`
     : `Unexpected argument(s): ${shown.join(", ")}`;
-}
-
-function candidateNames(config: OcxConfig): string {
-  const names = new Set<string>(["openai"]);
-  for (const n of Object.keys(config.providers ?? {})) names.add(n);
-  return [...names].join(", ");
 }
 
 function displayId(id: string): string {
@@ -251,12 +234,14 @@ function quotaText(row: AccountRow): string {
   const parts: string[] = [];
   // Two spellings reach this DTO: the per-account provider probe reports `fiveHourPercent`,
   // while the Codex pool reports the same idea as `shortPercent`.
-  const short = quota.fiveHourPercent ?? quota.shortPercent;
-  if (typeof short === "number") parts.push(`5h ${short}%`);
-  if (typeof quota.weeklyPercent === "number") parts.push(`wk ${quota.weeklyPercent}%`);
+  const short = remainingPercentFromUsed(quota.fiveHourPercent ?? quota.shortPercent);
+  if (short !== null) parts.push(`5h ${short}% left`);
+  const weekly = remainingPercentFromUsed(quota.weeklyPercent);
+  if (weekly !== null) parts.push(`wk ${weekly}% left`);
   // Kiro bills a monthly allowance and reports no shorter window, so without this arm a
   // perfectly healthy Kiro account prints "-" and reads as broken.
-  if (typeof quota.monthlyPercent === "number") parts.push(`mo ${Math.round(quota.monthlyPercent)}%`);
+  const monthly = remainingPercentFromUsed(quota.monthlyPercent);
+  if (monthly !== null) parts.push(`mo ${monthly}% left`);
   // #8574: the stored weekly reading follows whichever of two live windows came last; say so.
   if (row.weeklyQuotaConflicts?.length) parts.push("(weekly windows conflict)");
   return parts.length > 0 ? parts.join(" ") : "-";
@@ -316,31 +301,8 @@ async function cmdList(rest: string[], deps: AccountDeps): Promise<number> {
   const baseUrl = await resolveBaseUrl(deps);
   if (!baseUrl) return wantsJson ? accountJsonFailure(null) : proxyUnreachable();
 
-  const targets: { name: string; type: AccountType; provenance: TargetProvenance }[] = [];
-  if (name) {
-    const c = classifyAccount(config, name);
-    if ("error" in c) return reportAccountSelectorError("invalid", `${c.error}. Known candidates: ${candidateNames(config)}`, wantsJson);
-    targets.push({ name, type: c.type, provenance: "config" });
-  } else {
-    const seen = new Set<string>();
-    const push = (n: string, provenance: TargetProvenance) => {
-      if (seen.has(n) || (agent && isLoginOnlyProviderId(n.trim().toLowerCase()))) return;
-      seen.add(n);
-      const c = classifyAccount(config, n);
-      if ("error" in c) return; // fan-out silently skips no-credential providers
-      targets.push({ name: n, type: c.type, provenance });
-    };
-    push("openai", "codex");
-    const providersRes = await apiJson(deps, baseUrl, "GET", "/api/oauth/providers");
-    if (providersRes.status === 0) return wantsJson ? accountJsonFailure(null) : proxyUnreachable(providersRes.transportError);
-    if (providersRes.status !== 200) return wantsJson ? accountJsonFailure(providersRes.status) : apiError(providersRes.json, "failed to list OAuth providers", providersRes.status);
-    const providers = providersRes.json?.providers;
-    if (!Array.isArray(providers) || providers.some(p => typeof p !== "string" || !isValidProviderName(p))) {
-      return wantsJson ? accountJsonFailure(null) : apiError({}, "Malformed OAuth provider list.", providersRes.status);
-    }
-    for (const p of providers) push(p, "live-oauth-list");
-    for (const n of Object.keys(config.providers ?? {})) push(n, "config");
-  }
+  const targets = await listAccountTargets(deps, config, baseUrl, name, agent, wantsJson);
+  if (typeof targets === "number") return targets;
 
   const rows: AccountRow[] = [];
   const pools = [];

@@ -68,11 +68,7 @@ function stableMessageText(message: OcxMessage, vendorNameByWire?: ReadonlyMap<s
   }, vendorNameByWire);
 }
 
-/**
- * One legal user frame, with byte-stable blocks per message, including the current message.
- * Claude Code owns cache breakpoints. Stable blocks make reuse possible, not guaranteed.
- * Each message's native images stay in order with its text, including tool results and history.
- */
+/** One legal user frame, with byte-stable blocks per message, including the current message. */
 export function buildStableClaudeConversationInput(
   parsed: OcxParsedRequest,
   options: { maxHistoryChars?: number; vendorNameByWire?: ReadonlyMap<string, string> } = {},
@@ -209,10 +205,7 @@ function canonicalContentParts(content: string | readonly OcxContentPart[]): unk
 
 /**
  * Deterministic SHA-256 digest of a single non-developer conversation message for strict
- * persistent-session prefix validation. Covers user content, assistant text + tool calls
- * (including call ID, canonical wire name, and key-sorted arguments), and tool results
- * (including `toolCallId`, `isError`, and content). Thinking blocks are excluded so optional
- * client thinking stripping never falsely invalidates a valid continuation.
+ * persistent-session prefix validation.
  */
 export function hashCanonicalClaudeMessage(message: OcxMessage): string {
   let payload: unknown;

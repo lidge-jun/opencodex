@@ -10,7 +10,7 @@ import { getColabStatePath, readColabClient, readColabState, updateColabSettings
 import type { ColabStatus } from "../../src/colab/status";
 import { getAccountSet, getCredential, setActiveAccount } from "../../src/oauth/store";
 import { managementPrincipal, requireManagementAuth, type ManagementAuthState } from "../../src/server/management-auth";
-import { COLAB_OPERATOR_HEADER, colabOperatorHeaders } from "../../src/lib/colab-operator";
+import { colabOperatorHeaders } from "../../src/lib/colab-operator";
 import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
 import { handleManagementAPI } from "../../src/server/management-api";
 import type { LiveProxy } from "../../src/server/proxy-liveness";
@@ -179,7 +179,7 @@ describe("with a running proxy", () => {
         const headers = new Headers(init.headers);
         headers.set("x-opencodex-api-key", auth.token);
         expect(init.redirect).toBe("error");
-        expect(headers.has(COLAB_OPERATOR_HEADER)).toBe(true);
+        expect(headers.has("x-opencodex-colab-operator")).toBe(true);
         const make = (address = url) => new ManagementRequest(address, { ...init, headers });
         const req = make();
         expect(requireManagementAuth(req, auth, config, target)).toBeNull();

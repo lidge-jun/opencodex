@@ -1,11 +1,4 @@
-/**
- * When the request-history index file itself may be removed.
- *
- * The index can be rebuilt from `usage.jsonl`, so a file nobody can read any more (another format)
- * or nobody has read for `HISTORY_INDEX_UNUSED_DAYS` only costs disk space. It is removed only
- * while the ledger still holds everything it was built from: the same file, at least as long as
- * the indexed part. Otherwise it might be the last trace of rows the ledger lost, and it stays.
- */
+/** When the request-history index file itself may be removed. */
 import { Database } from "bun:sqlite";
 import { existsSync, renameSync, statfsSync, statSync, unlinkSync } from "node:fs";
 import { rm } from "node:fs/promises";
@@ -316,11 +309,6 @@ export function inspectHistoryFileWithBoundary(
   }
 }
 
-/** The state of the file at `path`, or null when it cannot be read as a history index. */
-export function inspectHistoryFile(path: string): HistoryFileState | null {
-  return inspectHistoryFileWithBoundary(path)?.state ?? null;
-}
-
 /** Whether the ledger still holds every row the index was built from. */
 export function ledgerCoversIndex(
   state: HistoryFileState,
@@ -333,23 +321,18 @@ export function ledgerCoversIndex(
 }
 
 /**
- * Run `move`, which renames the file, while no other connection in any process has it open. Returns
- * false when one does. OpenCodex always opens the index in WAL mode, and leaving that mode needs
- * sole access, so SQLite answers the question itself and folds the WAL into the file.
- *
- * On POSIX the exclusive lock is held across the rename, so a process that opens the file meanwhile
- * gets SQLITE_BUSY on its first statement and cannot attach a WAL to the file on its way out. Windows
+ * Run `move`, which renames the file, while no other connection in any process has it open. On POSIX
+ * the exclusive lock is held across the rename, so a process that opens the file meanwhile gets
+ * SQLITE_BUSY on its first statement and cannot attach a WAL to the file on its way out. Windows
  * refuses to rename an open file, which protects such a process but means closing it here first.
  */
 let beforeRemovalOpenHookForTests: (() => void) | undefined;
 let removalBoundaryHookForTests: (() => void) | undefined;
 
-/** Test seam: run right before `withSoleAccessGuarded` stats and opens the index for guarded move/removal. */
 export function setHistoryBeforeRemovalOpenHookForTests(hook: (() => void) | undefined): void {
   beforeRemovalOpenHookForTests = hook;
 }
 
-/** Test seam: run right after sole access is acquired and before the removal-boundary guard checks. */
 export function setHistoryRemovalBoundaryHookForTests(hook: (() => void) | undefined): void {
   removalBoundaryHookForTests = hook;
 }
@@ -437,17 +420,13 @@ function removeSideFiles(path: string): void {
 
 const deletions = new Set<Promise<void>>();
 
-/** Test seam: wait until every removed file is gone from the disk. */
 export async function flushHistoryFileDeletionsForTests(): Promise<void> {
   await Promise.all(deletions);
 }
 
-export type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-use" } | { kind: "aborted" };
+type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-use" } | { kind: "aborted" };
 
-/**
- * Remove the file unless something has it open or `canRemove` rejects at the removal boundary.
- * Deleting 16 GB takes about 0.2 s, so the renamed file is deleted off the serving thread.
- */
+/** Remove the file unless something has it open or `canRemove` rejects at the removal boundary. */
 export function removeHistoryFile(
   path: string,
   canRemove?: (handle: Database) => boolean,
@@ -506,7 +485,6 @@ let freeBytesAt = (dir: string): number | null => {
   }
 };
 
-/** Test seam: replace the free-space probe; `undefined` keeps the current one. */
 export function setHistoryFreeBytesForTests(probe: (dir: string) => number | null): () => void {
   const previous = freeBytesAt;
   freeBytesAt = probe;

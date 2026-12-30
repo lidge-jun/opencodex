@@ -1,20 +1,4 @@
-/**
- * Tool-schema compatibility for Gemini models behind GetChatMessage.
- *
- * Measured live on gemini-3-8-flash-medium: any schema node whose `type` is a
- * JSON-Schema type array (`["string", "null"]`) is refused with an opaque
- * `invalid_argument` on every turn, while the same union spelled as
- * `anyOf: [{type: "string"}, {type: "null"}]` is accepted, as are `$schema`,
- * `additionalProperties: false`, `const`, and `$ref`/`$defs`. Claude models
- * accept type arrays, so only the Gemini family is rewritten, and only that one
- * keyword: the full Google subset sanitizer would strip keywords this backend
- * accepts.
- *
- * Claude models behind the same wire answer `invalid_argument` for a root
- * `oneOf` (#8302), as Anthropic rejects a root composition in any
- * `input_schema`. Claude uids get the same root flattening as Claude Chat
- * gateways; a schema without a root composition is passed through unchanged.
- */
+/** Tool-schema compatibility for Gemini models behind GetChatMessage. */
 import { flattenClaudeRootToolParameters } from '../../openai-chat/tool-schema.js';
 
 export function isDevinGeminiModelUid(modelUid: string): boolean {
@@ -47,11 +31,7 @@ function rewriteMap(map: unknown): unknown {
 type Schema = Record<string, unknown>;
 const isSchema = (value: unknown): value is Schema => !!value && typeof value === 'object' && !Array.isArray(value);
 
-/**
- * Replace a type array with an equivalent type-only union. Constraints remain on
- * the surrounding node so nested schemas are represented exactly once rather
- * than copied into every branch.
- */
+/** Replace a type array with an equivalent type-only union. */
 function splitTypeArray(node: Schema, types: unknown[]): Schema {
   const annotations: Schema = {};
   const rest: Schema = {};

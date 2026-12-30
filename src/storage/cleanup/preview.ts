@@ -111,8 +111,7 @@ export function selectOldestPercent(candidates: ArchivedCandidate[], percent: nu
   return candidates.slice(0, n);
 }
 
-/** Count implied by percent selection over the full candidate list. */
-export function percentSelectionTargetCount(totalCount: number, percent: number): number {
+function percentSelectionTargetCount(totalCount: number, percent: number): number {
   const pct = clampPercent(percent);
   if (pct <= 0 || totalCount === 0) return 0;
   if (pct >= 100) return totalCount;
@@ -131,7 +130,7 @@ export function candidateOverlapsPendingRestore(
 }
 
 /** Drop cleanup candidates whose physical paths overlap an in-progress restore. */
-export function filterCandidatesExcludingPendingRestore(
+function filterCandidatesExcludingPendingRestore(
   candidates: ArchivedCandidate[],
   codexHome: string = resolveCodexHomeDir(),
 ): ArchivedCandidate[] {
@@ -140,10 +139,6 @@ export function filterCandidatesExcludingPendingRestore(
   return candidates.filter(c => !candidateOverlapsPendingRestore(c, pendingDestRels));
 }
 
-/**
- * Oldest-first percent selection that skips pending-restore destinations without
- * consuming the percent budget, backfilling with the next oldest safe candidates.
- */
 export function selectOldestPercentSkippingPendingRestore(
   candidates: ArchivedCandidate[],
   percent: number,
@@ -271,10 +266,6 @@ export function previewExactArchivedCleanup(
   };
 }
 
-/**
- * Resolve an exact candidate list from current archive state.
- * Returns null when any requested path is missing or drifted (caller maps to stale_preview).
- */
 export function resolveExactArchivedCandidates(
   candidateRelPaths: string[],
   codexHome: string = resolveCodexHomeDir(),

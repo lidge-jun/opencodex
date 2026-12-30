@@ -36,27 +36,26 @@ import {
   ADVISOR_MCP_CLIENT_IDS,
   advisorRunnable,
   isAdvisorMcpClientId,
-  normalizeAdvisorMcpClients,
   resolveAdvisorSettings,
   type AdvisorMcpClientId,
 } from "./settings";
 
 export const ADVISOR_MCP_SERVER_NAME = "opencodex-advisor";
-export const ADVISOR_MCP_TIMEOUT_MS = MCP_CALL_TIMEOUT_MS;
-export const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = MCP_CALL_TIMEOUT_MS / 1_000;
+const ADVISOR_MCP_TIMEOUT_MS = MCP_CALL_TIMEOUT_MS;
+const CLINE_ADVISOR_MCP_TIMEOUT_SECONDS = MCP_CALL_TIMEOUT_MS / 1_000;
 export const ADVISOR_SKILL_MARKER = "<!-- ocx-managed:opencodex-advisor-skill:v1 -->";
 export const ADVISOR_HOOK_MARKER = "# ocx-managed:opencodex-advisor-hook:v1";
 
-export { ADVISOR_MCP_CLIENT_IDS, isAdvisorMcpClientId, normalizeAdvisorMcpClients, type AdvisorMcpClientId };
+export { isAdvisorMcpClientId };
 
-export type AdvisorMcpTrustStatus =
+type AdvisorMcpTrustStatus =
   | "trusted"
   | "action_required"
   | "needs_confirmation"
   | "auto_enabled"
   | "not_mounted";
 
-export interface AdvisorMcpClientStatus {
+interface AdvisorMcpClientStatus {
   clientId: AdvisorMcpClientId;
   label: string;
   detected: boolean;
@@ -77,7 +76,7 @@ export interface AdvisorMcpClientStatus {
   trustNoteEn: string;
 }
 
-export type AdvisorMcpSyncOptions = McpClientOptions;
+type AdvisorMcpSyncOptions = McpClientOptions;
 
 export interface AdvisorMcpSyncResult {
   mounted: AdvisorMcpClientId[];
@@ -398,11 +397,6 @@ export function advisorHookCommand(hookScriptPath: string): string {
   return shellQuote(hookScriptPath);
 }
 
-/** A hook item running exactly this command. */
-function isHookItemWithCommand(item: unknown, command: string): boolean {
-  return isPlainObject(item) && typeof item.command === "string" && item.command === command;
-}
-
 /**
  * What OpenCodex installed for each client besides the MCP entry: the hook registration (hook config file and exact
  * command), the hook script and the skill file. A registration OpenCodex did not record is the user's and is never
@@ -697,6 +691,30 @@ function reconcilePendingCleanup(
   let changed = false;
   // Registrations before files, so a hook script goes only after nothing runs it.
   const ordered = [...pending.filter(item => item.kind !== "file"), ...pending.filter(item => item.kind === "file")];
+  const cleanFile = (item: Extract<PendingCleanup, { kind: "file" }>): void => {
+    const { clientId } = item;
+    const target = canonicalClientPath(item.path);
+    if (Object.values(artifacts).some(record => [record.hookScriptPath, record.skillPath]
+      .some(path => !!path && canonicalClientPath(path) === target))) return;
+    const protectedSet = item.marker === "hook" ? protectedPaths?.hookScriptPaths : protectedPaths?.skillPaths;
+    if (protectedSet?.has(target)) { keep.push(item); return; }
+    // Only the exact content OpenCodex recorded writing is removed; a changed or unrecorded file is the user's.
+    // A file that exists but cannot be read stays queued: neither its absence nor its ownership is known.
+    const file = inspectPlainTextFile(item.path);
+    if (file.state === "unreadable") {
+      keep.push(item);
+      errors.push({ clientId, message: `Could not read ${item.path} (${file.message}); Advisor cleanup will retry` });
+      return;
+    }
+    if (file.state !== "text" || !item.sha256 || contentSha256(file.text) !== item.sha256) return;
+    // A registration (the user's, or one whose ownership is ambiguous) still runs this script, or nothing says which
+    // config could run it: keep it.
+    if (item.marker === "hook" && (!item.hookConfigPath || !item.command || hookStillRegistered(item.hookConfigPath, item.command))) {
+      keep.push(item);
+      return;
+    }
+    if (unlinkOwnedFile(item)) changed = true;
+  };
   const step = (item: PendingCleanup): void => {
     const clientId = item.clientId as AdvisorMcpClientId;
     if (item.kind === "mcp") {
@@ -765,27 +783,7 @@ function reconcilePendingCleanup(
       if (error) errors.push({ clientId, message: error });
       return;
     }
-    const target = canonicalClientPath(item.path);
-    if (Object.values(artifacts).some(record => [record.hookScriptPath, record.skillPath]
-      .some(path => !!path && canonicalClientPath(path) === target))) return;
-    const protectedSet = item.marker === "hook" ? protectedPaths?.hookScriptPaths : protectedPaths?.skillPaths;
-    if (protectedSet?.has(target)) { keep.push(item); return; }
-    // Only the exact content OpenCodex recorded writing is removed; a changed or unrecorded file is the user's.
-    // A file that exists but cannot be read stays queued: neither its absence nor its ownership is known.
-    const file = inspectPlainTextFile(item.path);
-    if (file.state === "unreadable") {
-      keep.push(item);
-      errors.push({ clientId, message: `Could not read ${item.path} (${file.message}); Advisor cleanup will retry` });
-      return;
-    }
-    if (file.state !== "text" || !item.sha256 || contentSha256(file.text) !== item.sha256) return;
-    // A registration (the user's, or one whose ownership is ambiguous) still runs this script, or nothing says which
-    // config could run it: keep it.
-    if (item.marker === "hook" && (!item.hookConfigPath || !item.command || hookStillRegistered(item.hookConfigPath, item.command))) {
-      keep.push(item);
-      return;
-    }
-    if (unlinkOwnedFile(item)) changed = true;
+    cleanFile(item);
   };
   for (const item of ordered) {
     if (onlyClient !== undefined && item.clientId !== onlyClient) {
@@ -1087,6 +1085,39 @@ function ownsAdvisorEntry(
     && canonicalClientPath(record.configPath) === canonicalClientPath(configPath) && record.entry === currentText);
 }
 
+function mountCodexAdvisor(
+  paths: ResolvedClientPaths, configDir: string, options: AdvisorMcpSyncOptions | undefined,
+  protectionForCleanup: () => ProtectedClientPaths,
+): ReturnType<typeof mountAdvisorMcpForClient> {
+  const clientId = "codex";
+  const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
+    paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
+  );
+  if (!result.ok && !result.changed) return result;
+  const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
+  // A failed verification or status read does not undo the confirmed rename.
+  if (!result.ok && !record) return { ...result, status };
+  try {
+    // Only hand off a previous home after the new destination accepted the registration.
+    // An equivalent operator entry is usable but must never acquire an ownership record.
+    queueRecordedArtifacts(CLIENT_SPECS.codex, paths, configDir, !!record);
+    if (record) {
+      const owned = readOwnedAdvisorEntries(configDir);
+      if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
+        writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
+      }
+    }
+    if (!result.ok) return { ...result, status };
+    const protection = protectionForCleanup();
+    const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
+    const changed = result.changed || cleanup.changed;
+    if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
+    return { ok: true, changed, status };
+  } catch (error) {
+    return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
+  }
+}
+
 export function mountAdvisorMcpForClient(
   clientId: AdvisorMcpClientId,
   options?: AdvisorMcpSyncOptions,
@@ -1104,32 +1135,7 @@ export function mountAdvisorMcpForClient(
   const paths = spec.resolvePaths(home, env, explicitHome);
 
   if (clientId === "codex") {
-    const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
-      paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
-    );
-    if (!result.ok && !result.changed) return result;
-    const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
-    // A failed verification or status read does not undo the confirmed rename.
-    if (!result.ok && !record) return { ...result, status };
-    try {
-      // Only hand off a previous home after the new destination accepted the registration.
-      // An equivalent operator entry is usable but must never acquire an ownership record.
-      queueRecordedArtifacts(spec, paths, configDir, !!record);
-      if (record) {
-        const owned = readOwnedAdvisorEntries(configDir);
-        if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
-          writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
-        }
-      }
-      if (!result.ok) return { ...result, status };
-      const protection = cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome);
-      const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
-      const changed = result.changed || cleanup.changed;
-      if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
-      return { ok: true, changed, status };
-    } catch (error) {
-      return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
-    }
+    return mountCodexAdvisor(paths, configDir, options, () => cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome));
   }
 
   const read = readJsonObject(paths.mcpConfigPath);

@@ -19,24 +19,24 @@ import * as installDetection from "../update/install-detection.mjs";
 
 const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-export const BUNDLED_BUN_MISSING_DETAIL = "the `bun` dependency is not installed";
-export const NPM_BUN_REPAIR_COMMAND = "npm install -g --allow-scripts=bun @bitkyc08/opencodex";
+const BUNDLED_BUN_MISSING_DETAIL = "the `bun` dependency is not installed";
+const NPM_BUN_REPAIR_COMMAND = "npm install -g --allow-scripts=bun @bitkyc08/opencodex";
 
 type PackageInstaller = "npm" | "pnpm" | "bun" | "mise";
 
-export type BundledBunDiagnostic =
+type BundledBunDiagnostic =
   | { status: "ready"; path: string }
   | { status: "not-applicable" }
   | { status: "missing"; installer: PackageInstaller; lines: string[] };
 
-export interface BundledBunDiagnosticDeps {
+interface BundledBunDiagnosticDeps {
   platform?: NodeJS.Platform;
   bundledPath?: () => string | null;
   detectOwnership?: () => { installer: string; owner?: { tool: string } | null };
 }
 
 /** The command that reinstalls this package while allowing bun's postinstall. */
-export function bundledBunRepairCommand(installer: PackageInstaller, tool?: string | null): string | null {
+function bundledBunRepairCommand(installer: PackageInstaller, tool?: string | null): string | null {
   if (installer === "npm") return NPM_BUN_REPAIR_COMMAND;
   if (installer === "pnpm") return "pnpm add -g --allow-build=bun @bitkyc08/opencodex";
   if (installer === "bun") return "bun add -g @bitkyc08/opencodex";

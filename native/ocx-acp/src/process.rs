@@ -204,10 +204,6 @@ impl ManagedChild {
         self.stdout.take()
     }
 
-    pub fn put_stdout(&mut self, stdout: ChildStdout) {
-        self.stdout = Some(stdout);
-    }
-
     pub fn stderr_receiver(&self) -> StderrFailureReceiver {
         self.stderr_rx.clone()
     }

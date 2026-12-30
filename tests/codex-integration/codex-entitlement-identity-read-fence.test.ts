@@ -40,7 +40,6 @@ const previousHome = process.env.OPENCODEX_HOME;
 
 const ICACLS_OK = { success: true, exitCode: 0, timedOut: false, stdout: "" };
 
-/** Count reads of the pool account store, whoever performs them. */
 function countAccountStoreReads(): { reads: () => number; restore: () => void } {
   // Spying the `node:fs` namespace DOES observe production code that binds `readFileSync` as an
   // ESM named import, which is how `src/codex/account-store.ts` binds it. Established in-process
@@ -95,8 +94,6 @@ describe("the denial pass resolves credential identity once, not once per cache 
   });
 
   test("six cache entries across three accounts cost one store read", () => {
-    // Each account carries two client versions, which is two cache entries and, before this,
-    // two full-store reads.
     for (const accountId of ["pool-a", "pool-b", "pool-c"]) {
       const identity = storedIdentity(accountId);
       seedCodexModelEntitlementsForTests(accountId, ["gpt-5.5"], NOW, VERSION_A, identity);
@@ -106,7 +103,6 @@ describe("the denial pass resolves credential identity once, not once per cache 
     const counter = countAccountStoreReads();
     try {
       const denied = cachedDeniedCodexAccountIdsForModel(ASTRA, NOW);
-      // The answer is unchanged: every account's confirmed roster omits Astra.
       expect([...(denied ?? [])].sort()).toEqual(["pool-a", "pool-b", "pool-c"]);
       expect(counter.reads()).toBe(1);
     } finally {

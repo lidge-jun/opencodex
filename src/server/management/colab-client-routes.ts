@@ -1,20 +1,8 @@
-/**
- * Which coding agents can use Google Colab: the state per client, connecting and disconnecting.
- * Loaded on request only. The dashboard uses these routes; `ocx colab connect` does the same work in
- * its own process, so that the client folders set in the user's terminal count.
- */
 import { ColabClientError, connectColabClient, disconnectColabClient, isColabClientId, listColabClients, type ColabClientChange } from "../../colab/client-connect";
-import type { McpClientOptions } from "../../integrations/mcp-client-config";
 import { jsonResponse } from "../auth-cors";
 import { isJsonObject, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import { hasHumanDashboardSession } from "./consent-session";
 import type { ManagementContext } from "./context";
-
-let clientOptions: McpClientOptions | undefined;
-/** Test seam: the folders of a pretend user. The real ones are never used under a test. */
-export function setColabClientOptionsForTests(options: McpClientOptions | undefined): void {
-  clientOptions = options;
-}
 
 function changeResponse(change: () => ColabClientChange): Response {
   try {
@@ -25,7 +13,6 @@ function changeResponse(change: () => ColabClientChange): Response {
   }
 }
 
-/** Undefined keeps the recorded folders. Null means that the body has another form. */
 async function readRoots(req: Request): Promise<string[] | undefined | null> {
   let body: unknown;
   try {
@@ -41,6 +28,7 @@ async function readRoots(req: Request): Promise<string[] | undefined | null> {
 }
 
 export async function handleColabClientRoutes(ctx: ManagementContext): Promise<Response | null> {
+  const clientOptions = ctx.deps.colabClientOptions;
   const { req, url } = ctx;
 
   if (url.pathname === "/api/colab/clients" && req.method === "GET") {

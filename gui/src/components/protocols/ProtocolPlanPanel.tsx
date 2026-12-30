@@ -1,12 +1,3 @@
-/**
- * "Request path preview" on the API page: which path a request for one model would take,
- * asked of the server and rendered as it answers.
- *
- * Delivery mode (native / translated / legacy bridge / blocked) is how a request travels,
- * not whether it was verified. Verification is a Lab verdict and lives on the compatibility
- * matrix; this panel shows no verification badge and never borrows `ExternalModelRow.native`,
- * which means "an OpenAI model id", not "a native path".
- */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { DeliveryMode, Fidelity, Protocol, ProtocolHop } from "../../../../src/protocols/contract";
 import type { ProtocolPlanV1 } from "../../../../src/protocols/dto";
@@ -64,11 +55,6 @@ function FeatureNames({ features }: { features: readonly ProtocolFeature[] }) {
   );
 }
 
-/**
- * One plan, candidate by candidate. Each candidate links to its provider's settings (which
- * wire it receives) and to the compatibility matrix for its pair (what the Lab has verified);
- * the plan itself never claims verification. Shared with the combo detail panel.
- */
 export function PlanResult({ plan }: { plan: ProtocolPlanV1 }) {
   const t = useT();
   return (

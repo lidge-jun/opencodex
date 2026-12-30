@@ -1,10 +1,5 @@
-/** Time as the Colab feature sees it, so that a test can let hours pass at once. */
 export interface ColabClock {
   now(): number;
-  /**
-   * Resolves after `ms`, or as soon as `signal` aborts. It never rejects: the caller looks at the
-   * signal. A `background` wait does not keep the process running.
-   */
   sleep(ms: number, signal?: AbortSignal, background?: boolean): Promise<void>;
 }
 
@@ -23,7 +18,6 @@ export const systemClock: ColabClock = {
   }),
 };
 
-/** A long read can take many request intervals. Only real progress renews its deadline. */
 export function idleDeadline(ms: number) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), ms);

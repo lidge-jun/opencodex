@@ -97,7 +97,6 @@ describe("applyReasoningRetention", () => {
       archiveDir: setup(), contextWindow, maxContextPercent: 20, maxTokens: 100,
     });
     expect(result.retainedReasoning).toBeUndefined();
-    // 100 frames of 138 Latin characters plus 99 separators: ceil(13899 / 4) = 3475.
     expect(result.archived?.tokens).toBe(3_475);
     expect(result.archived?.cap).toBe(100);
     expect(readFileSync(result.archived!.path, "utf-8")).toBe(texts.join("\n\n---\n\n"));

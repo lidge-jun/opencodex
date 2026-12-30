@@ -11,7 +11,7 @@ import { cleanupOwnedIntegrationsBeforeUninstall } from "./uninstall-integration
 import { disconnectRecordedGatewayClients, productionGatewayClientContext } from "../integrations/gateway-clients";
 
 /** Outcome of retiring the Desktop picker profile and every picker root this install trusted. */
-export interface PickerUninstallCleanup { ok: boolean; residual?: string[] }
+interface PickerUninstallCleanup { ok: boolean; residual?: string[] }
 
 export interface UninstallClientStateDeps {
   readConnection: typeof readClientConnectionState;

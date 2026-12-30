@@ -87,7 +87,6 @@ function removeOldest(): number {
   return bytes;
 }
 
-/** Record one inbound request. No-op (and ring flush) when the claude debug flag is off. */
 export function captureClaudeInbound(
   endpoint: "messages" | "count_tokens",
   body: unknown,

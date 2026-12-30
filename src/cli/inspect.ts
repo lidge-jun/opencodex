@@ -240,5 +240,3 @@ export async function handleIntegrationCommand(argv: string[], deps: RuntimeApiD
     else throw new CliUsageError(`unknown integration command ${sub}`, USAGE);
   });
 }
-
-export const INSPECT_USAGE = USAGE;

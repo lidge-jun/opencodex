@@ -1,4 +1,3 @@
-/** Offline wire contracts for #7816; no model task-selection claim. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
@@ -73,7 +72,6 @@ describe("default portable compaction and replacement replay (#7816)", () => {
       expect(sent[0]!.tools).toBeUndefined();
       expect(sent[0]!.tool_choice).toBeUndefined();
       expect(JSON.stringify(sent[0])).not.toContain(HISTORICAL_REQUEST_START);
-      // Reproduce the reporter's replacement history, without a separately retained external envelope.
       const replay = [structuredClone(requestA), checkpoints[0]];
       const canonical = structuredClone(replay);
       const continued = await send(replay);
@@ -179,7 +177,6 @@ describe("retained external task input", () => {
       expect(outbound.input[0]).toEqual(statelessResponses ? { ...item, content: [
         { type: "input_text", text: HISTORICAL_REQUEST_START_SHORT }, ...item.content, { type: "input_text", text: HISTORICAL_REQUEST_END_SHORT },
       ] } : item);
-      // The retained delivery is the last item before the checkpoint and keeps the full guidance once.
       expect(JSON.stringify(outbound.input).split(HISTORICAL_REQUEST_END)).toHaveLength(2);
     }
   });

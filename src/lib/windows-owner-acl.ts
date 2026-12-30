@@ -350,14 +350,12 @@ const timeoutScope = new AsyncLocalStorage<TimeoutScope>();
 export function withWindowsOwnerAclTimeouts<T>(run: () => T): T {
   return timeoutScope.run({ count: 0, outer: timeoutScope.getStore() }, run);
 }
-/** Whether a check of the surrounding operation did not finish in time. A refusal alone does not say that. */
 export const windowsOwnerAclTimedOut = (): boolean => (timeoutScope.getStore()?.count ?? 0) > 0;
 function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
   if (result.timedOut) for (let scope = timeoutScope.getStore(); scope; scope = scope.outer) scope.count++;
   return result;
 }
 
-/** Reads one descriptor and the account of this process without starting another one. */
 export interface WindowsNativeAclSource {
   userSid(): string;
   /** "unknown" unless a file or a folder is at the path, as the caller says, on a local drive and without a link. */
@@ -534,7 +532,6 @@ export async function verifyWindowsPrivateEntriesAsync(entries: readonly Windows
   return verifyWindowsEntriesAclAsync(entries.map(({ path, directory }) => ({ path, directory, policy: "private" as const })), timeoutMs);
 }
 
-/** Synchronous admission/commit boundaries use the identical mixed-policy parser. */
 export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], timeoutMs: number): boolean {
   return refusedWindowsEntry(entries, timeoutMs) === null;
 }

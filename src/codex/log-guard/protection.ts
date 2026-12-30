@@ -194,10 +194,6 @@ function observeTriggers(db: Database): CodexLogGuardObservedMode {
 }
 
 function exactCurrentSchema(db: Database): boolean {
-  // Delegates to the inspector's predicate so the locked recheck is exactly as
-  // strict as the compatibility report. Column names alone let a schema change
-  // between inspection and the locked write slip a mutation onto a database the
-  // inspector calls monitor-only.
   return hasCurrentLogsSchema(db);
 }
 
@@ -212,8 +208,6 @@ function openReadOnly(databasePath: string): Database {
 }
 
 function openReadWrite(databasePath: string): Database {
-  // READWRITE without CREATE: a missing/moved canonical DB is a refusal, not a
-  // reason for OpenCodex to materialise a new foreign database.
   return new Database(databasePath, sqliteConstants.SQLITE_OPEN_READWRITE);
 }
 
@@ -470,8 +464,6 @@ function performMutation(
   if (refusal) throw refusal;
   if (!locked.value.ok) return locked.value;
 
-  // Report the mode that was actually applied under the lock, not the one the
-  // caller guessed before acquiring it.
   return { ok: true, status: successfulMutationStatus(codexHome, effectiveMode) };
 }
 

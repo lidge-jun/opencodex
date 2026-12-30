@@ -4,7 +4,7 @@ import { sendClientRequest } from "./client-request";
 import { IntegrationApiError, readIntegrationResponse, type IntegrationState } from "./integration-api";
 
 /** One Hermes profile as GET /api/client-integrations/hermes/profiles reports it (#7674). */
-export interface HermesProfileStatus {
+interface HermesProfileStatus {
   hermesProfile: string;
   configPath: string;
   state: IntegrationState;

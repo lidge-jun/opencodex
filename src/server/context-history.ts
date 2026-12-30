@@ -42,13 +42,6 @@ export function contextSelectionHeaders(headers: Headers, sessionId: string): He
   return result;
 }
 
-/**
- * One deadline covers the whole operation, starting before the body is read.
- *
- * Reading the body and selecting a credential are both waits a caller controls, and this route
- * holds an admitted turn slot for their duration. A deadline that started at dispatch would let
- * an unfinished body or a stalled refresh hold that slot with no bound at all.
- */
 export async function handleContextHistory(
   req: Request, config: OcxConfig, logCtx: RequestLogContext,
   endpoint: string, turnAdmissionLease?: AdmissionLease, admission?: DataPlaneAdmission,
@@ -142,7 +135,6 @@ async function relayContextHistory(
       config, modelId: "context_history", admission, substituteMainCredential,
     }));
     if (authContext.kind === "pool") upstreamBody = isolateCodexPoolClientMetadata(body, authContext.chatgptAccountId);
-    // Check the assembled outbound headers, including configured provider headers.
     validateForwardAdmissionCredential(headers, config);
     // Recheck actual wire identity after async selection/materialization. A replaced
     // account slot or login must not receive another physical account's history.

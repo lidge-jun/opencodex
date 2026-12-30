@@ -1,11 +1,3 @@
-/**
- * Refresh tokens that must never be sent again (credential-retired.sqlite).
- *
- * A record goes away once its result is stored, but a copy of the old token can return later: from a
- * vendor CLI file, a login in another process or a restored auth.json. This list outlives the record.
- * It holds hashes only, and for a rotation the hash of the token that followed. Nothing prunes it,
- * because no provider states a lifetime after which a spent token is safe to send.
- */
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -20,7 +12,6 @@ export const CREDENTIAL_RETIRED_FILENAME = "credential-retired.sqlite";
 const FORMAT = 1;
 const BUSY_WAIT_MS = 2_000;
 
-/** The list could not be read or written. A refresh stops here, because the answer is not known. */
 export class CredentialRetiredListError extends Error {
   readonly code = "CREDENTIAL_RETIRED_LIST";
   readonly retryable = true;
@@ -72,12 +63,10 @@ export function checkCredentialRetiredList(home = getConfigDir()): void {
     database.exec("PRAGMA busy_timeout=" + BUSY_WAIT_MS);
     const format = database.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
     if (format > FORMAT) throw new Error("written by a newer version");
-    // Format 0 is a list whose creation was interrupted. The next refresh completes it.
     if (format === FORMAT) lookUp(database, "");
   } catch (cause) { throw new CredentialRetiredListError({ cause }); } finally { database?.close(); }
 }
 
-/** Returns once the entry is on disk. A successor that is already known is kept. */
 export function retireCredentialGrant(grant: string, successor: string | null, home = getConfigDir()): void {
   if (!isCredentialGrant(grant) || (successor !== null && !isCredentialGrant(successor))) throw new TypeError("invalid credential grant");
   withList(home, database => {

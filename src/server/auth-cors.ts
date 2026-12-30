@@ -96,7 +96,6 @@ export function markDashboardProxyPeer(req: Request, address: string | undefined
   if (normalized) dashboardProxyPeers.set(req, normalized);
 }
 
-/** One forwarded value: undefined when absent, null when empty or a multi-hop list. */
 function singleForwardedValue(req: Request, name: string): string | null | undefined {
   const value = req.headers.get(name);
   if (value === null) return undefined;
@@ -491,14 +490,7 @@ function secretEquals(actual: string, expected: string | undefined): boolean {
  * point at, and a sentinel string in the id would collide with a hand-edited
  * entry that happens to be named `loopback`.
  */
-/**
- * HOW an admission credential was presented.
- *
- * The credential IDENTITY (which key matched) and its PRESENTATION (which header carried it)
- * are different facts, and #1686 needs both: a proxy secret arriving as a bearer on the
- * Responses transport is admissible, but only if the upstream credential is then guaranteed to
- * be substituted. Collapsing the two is what made that flow unexpressible.
- */
+/** HOW an admission credential was presented. */
 export type DataPlaneAdmissionSource = "loopback" | "dedicated" | "bearer" | "x-api-key";
 
 /**
@@ -549,10 +541,6 @@ export function resolveDataPlaneAdmissionSecret(
   }
   for (const k of config.apiKeys ?? []) {
     if (options.linkIngress && !options.linkIngress.has(k.id)) continue;
-    // A disabled or expired key is refused exactly like an unknown one, so a holder learns
-    // nothing from the answer. Skipping it before the comparison keeps every surface consistent:
-    // they all admit through this loop. Whether a secret is ours at all is a different question,
-    // answered by isConfiguredDataPlaneSecret whatever the key's status.
     if (apiKeyStatus(k) !== "active") continue;
     if (secretEquals(actual, k.key)) {
       return { kind: "configured", keyId: k.id, source, contextPrincipalId: mintContextPrincipal("configured", k.id, actual) };
@@ -588,12 +576,6 @@ export function contextPrincipalIdOf(admission: DataPlaneAdmission | undefined):
   return admission && "contextPrincipalId" in admission ? admission.contextPrincipalId : undefined;
 }
 
-/**
- * Whether an admission resolved earlier still admits now. A connection that outlives its
- * handshake asks before each new turn: a configured key disabled, expired or deleted since then,
- * or whose secret was rotated away, is refused like an unknown key, as a fresh request presenting
- * the handshake's secret would be. The principal names that secret, so it answers all four.
- */
 export function isAdmissionCurrent(admission: DataPlaneAdmission | undefined, config: Pick<OcxConfig, "apiKeys">): boolean {
   if (admission?.kind !== "configured") return true;
   return isContextPrincipalCurrent(admission.contextPrincipalId, config);
@@ -685,19 +667,11 @@ export function resolveDurableReplayPrincipal(
     .digest("hex");
 }
 
-/** Whether `token` admits a data-plane request now. */
 export function isDataPlaneAdmissionSecret(token: string, config: OcxConfig): boolean {
   return resolveDataPlaneAdmissionSecret(token, config) !== null;
 }
 
-/**
- * Whether `token` is a data-plane secret this proxy holds: the environment token, or a configured
- * key's secret or pending rotation, whatever the key's status or the rotation's expiry.
- *
- * Recognition must not lapse with admission. A disabled or expired key's secret, hand-written
- * without the `ocx_` prefix, is still ours: it must not be forwarded upstream, must not survive a
- * client environment cleanup, and must not be accepted as the management token.
- */
+/** Recognition must not lapse with admission. */
 export function isConfiguredDataPlaneSecret(token: string, config: Pick<OcxConfig, "apiKeys">): boolean {
   const actual = token.trim();
   if (!actual) return false;
@@ -722,11 +696,6 @@ export function admissionLogFields(admission: DataPlaneAdmission): {
     : { admissionKind: admission.kind };
 }
 
-/**
- * `admissionLogFields` for the request being admitted. Every admitted data-plane path builds its
- * log context here, so this is also where the request's caller is recorded for turn-state handle
- * binding (src/server/turn-state-handles.ts).
- */
 export function admissionFields(admission: DataPlaneAdmission): ReturnType<typeof admissionLogFields> {
   noteTurnStateCaller(admission);
   return admissionLogFields(admission);
@@ -741,16 +710,8 @@ export interface ApiAuthMatrixRow {
   xApiKey: ApiAuthDisposition;
 }
 
-/**
- * Which headers each data-plane endpoint actually accepts, shipped to the GUI so
- * it stops describing the rule from memory. The dashboard has been telling users
- * that Chat Completions takes `Authorization: Bearer`, which this file has never
- * allowed — that route uses the dedicated-header-only wrapper because
- * `Authorization` there may belong to Codex Direct passthrough.
- *
- * It lives next to the wrappers it describes, and a test drives real requests
- * against every cell rather than reading the table back to itself.
- */
+// Which headers each data-plane endpoint actually accepts, shipped to the GUI so it stops describing
+// the rule from memory.
 export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   { endpoint: "/v1/audio/transcriptions", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
   { endpoint: "/v1/live", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" },
@@ -783,7 +744,6 @@ export const AUTH_MATRIX: readonly ApiAuthMatrixRow[] = [
   { endpoint: "/v1/key/info", bearer: "accepted", dedicated: "accepted", xApiKey: "rejected" },
 ];
 
-/** Whether `token` is the environment-provided management secret. */
 export function isManagementAdmissionSecret(token: string): boolean {
   const actual = token.trim();
   return !!actual && secretEquals(actual, configuredAdminAuthToken());
@@ -809,7 +769,6 @@ export function validateForwardAdmissionCredential(headers: Headers, config: Ocx
   if (bearer && isProxyAdmissionSecret(bearer, config)) throw new ForwardAdmissionCredentialError();
 }
 
-/** Whether Authorization carries a caller-owned native Codex credential safe to forward. */
 export function hasForwardableCodexBearer(headers: Headers, config: OcxConfig): boolean {
   const bearer = authorizationCredential(headers);
   const accountId = headers.get("chatgpt-account-id")?.trim()
@@ -905,14 +864,7 @@ function positiveWindowValue(value: unknown): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
-/**
- * Shape-check the two context overlays before the canonical seed comparison drops them.
- *
- * `null` means "clear this" and is normalized by the PATCH field mask, but this validator
- * also runs for POST and reload, where a whole provider object lands on disk verbatim. A
- * `null` surviving there would be a value no reader expects, so full objects must carry a
- * real number or omit the field.
- */
+/** Shape-check the two context overlays before the canonical seed comparison drops them. */
 function nativeContextOverlayError(raw: Record<string, unknown>): string | null {
   if (Object.hasOwn(raw, "contextWindow") && !positiveWindowValue(raw.contextWindow)) {
     return "provider openai contextWindow must be a positive safe integer";
@@ -965,23 +917,13 @@ export function providerManagementConfigError(
   if (capabilitiesError) return capabilitiesError;
   const pinsError = providerReasoningPinsConfigError(raw);
   if (pinsError) return pinsError;
-  if (name === "openai" && (Object.hasOwn(raw, "autoReviewModel") || Object.hasOwn(raw, "autoReviewModelOverrides"))) {
-    return "provider openai must not include autoReviewModel or autoReviewModelOverrides";
-  }
-  // Canonical OpenAI is the ChatGPT forward seed. allowPrivateNetwork is the explicit
-  // opt-in that skips destination DNS classification (loopback, RFC1918, metadata).
-  // Overlay-tolerant comparison would otherwise treat it as an extra key and persist it.
-  if (name === "openai" && Object.hasOwn(raw, "allowPrivateNetwork")) {
-    return "provider openai must not include allowPrivateNetwork";
-  }
-  // The same reasoning applies to `headers`, and it is not hypothetical. Canonical OpenAI
-  // has no registry `staticHeaders`, so any header block on this row is operator-authored,
-  // and the forward adapter copies it onto the ChatGPT request BEFORE the incoming forward
-  // headers — a persisted value therefore wins whenever the caller omits that header. The
-  // exact-key comparison rejected it as an extra key; overlay tolerance would silently admit
-  // it on every merge-based write path while POST still refused it.
-  if (name === "openai" && Object.hasOwn(raw, "headers")) {
-    return "provider openai must not include headers";
+  if (name === "openai") {
+    if (Object.hasOwn(raw, "autoReviewModel") || Object.hasOwn(raw, "autoReviewModelOverrides")) {
+      return "provider openai must not include autoReviewModel or autoReviewModelOverrides";
+    }
+    // Overlay writes must not change destination checks or forwarded headers on the canonical seed.
+    if (Object.hasOwn(raw, "allowPrivateNetwork")) return "provider openai must not include allowPrivateNetwork";
+    if (Object.hasOwn(raw, "headers")) return "provider openai must not include headers";
   }
   const autoReviewTargetError = autoReviewModelTargetConfigError(raw.autoReviewModel, "autoReviewModel", true);
   if (autoReviewTargetError) return autoReviewTargetError;
@@ -1011,7 +953,6 @@ export function providerManagementConfigError(
     delete canonicalCandidate.responsesSnapshotRepair;
     // Explicit history-loss opt-in changes request content, never auth or transport identity.
     delete canonicalCandidate.projectResponsesLiteHostedSearchHistory;
-    // Validated operator transport overlay, independent of the canonical auth/endpoint seed.
     delete canonicalCandidate.upstreamWebsocketCooldown;
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
@@ -1026,7 +967,6 @@ export function providerManagementConfigError(
     delete canonicalCandidate.retryOnReset;
     delete canonicalCandidate.transientRetryOn5xx;
     delete canonicalCandidate.codexDaybreakModel;
-    // Validated account eligibility policy is independent of the canonical transport.
     delete canonicalCandidate.accountAutoPause;
     // Context windows are the same kind of user-owned overlay as requestPacing: the operator
     // narrowing what their own native rows advertise. They can only ever LOWER the measured
@@ -1068,9 +1008,6 @@ export function providerManagementConfigError(
   const typed = provider as unknown as OcxProviderConfig;
   const markerError = anthropicOAuthInstanceConfigError({ providers: { [name]: provider } });
   if (markerError) return markerError;
-  // Every write path (POST, PUT, reload, both PATCH passes) funnels through here, so a PATCH
-  // that changes authMode/baseUrl/adapter under a retained tlsProfile is refused before it
-  // persists a row the config schema would later reject as document-fatal.
   const tlsProfileError = providerTlsProfileConfigError(name, typed);
   if (tlsProfileError) return `provider ${JSON.stringify(redactSecretString(name))} ${tlsProfileError}`;
   const baseUrlError = providerBaseUrlConfigError(typed.baseUrl);

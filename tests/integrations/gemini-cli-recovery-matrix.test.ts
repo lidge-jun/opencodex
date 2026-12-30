@@ -1,15 +1,3 @@
-/**
- * Gemini CLI's two files: every change, stopped at every step, with edits of every kind to the files before the restart.
- *
- * gemini-cli-crash-recovery.test.ts kills real processes and names the results. Here a stopped change is one whose IO
- * refuses everything from some step on, and the rules hold for all combinations:
- *
- * - An edit is never lost.
- * - The backup is dropped only when the old files are there, or nothing it holds is missing in them.
- * - Otherwise an undo gives both files back, or the change stays pending and nothing was touched.
- * - Nothing is claimed that the files do not hold, and our lines never stay without an owner or an undo.
- * - A recovery that is stopped itself ends like one that was not.
- */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -214,7 +202,6 @@ async function check(operation: Operation, stop: Stop, edits: Record<Name, strin
   const { scene, before, owned, rows, stopped, edited } = await interrupt();
   const recovered = await recoverIntegrationCoordinated(scene.input) === null;
   const files = scene.files();
-  // A refused recovery left the ownership from before the change, and the status says that it waits.
   const claims = recovered ? scene.owned() : [];
   const row = scene.rows().length > rows;
 

@@ -216,20 +216,20 @@ dashboard.
 
 ### Quota summary bar
 
-A one-line summary at the top of every page except the Startup page shows each provider's current
-quota usage, for example `OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. It reads the same provider
-quota reports as the Providers workspace (`GET /api/provider-quotas`, every 60 seconds while the tab
-is visible) and never forces an upstream refresh.
+At the top of every page except Startup, the summary shows each provider's remaining
+quota, for example `OpenAI 31% left` and `Claude 54% left`. It reads the same reports as the
+Providers workspace (`GET /api/provider-quotas`, every 60 seconds while the tab is visible)
+and never forces an upstream refresh.
 
 - Each chip shows the preferred reported window: weekly first, then monthly, then 5-hour, then a
   provider-named window or prepaid credits.
-- Critical prepaid credits (90% or more used) take the headline when the preferred regular window
-  is not critical. If that window is also critical, it remains the headline.
-- A chip turns amber at 70% used and red at 90% used.
-- A row marked **Model** shows usage against that model’s own limit. For example, Opus can reach
-  100% while the account has used 20% of its weekly allowance. The account card and provider
-  summary use the shared allowance. If only model limits are available, the card shows those
-  readings without claiming the account is exhausted.
+- When 10% or less of the prepaid credits remain, the chip shows the credit balance unless
+  the preferred regular window is also critical. In that case, the regular window takes priority.
+- A chip turns amber at 30% left and red at 10% left.
+- A **Model** row shows the remaining quota for that model. For example, Opus can have `0% left`
+  while the account still has `80% left` for the week. The account card and provider summary use
+  the shared allowance. When only model limits are available, the card shows those readings
+  without marking the account as exhausted.
 - Hover or keyboard-focus a chip to see each reported window, its observation time and any
   reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
@@ -645,12 +645,12 @@ catalog entry.
 
 ## Codex Auth and account pools
 
-The **Codex Auth** page manages the native ChatGPT/Codex route:
+The **Codex Auth** page manages the native ChatGPT/Codex route.
 
-Each account's 5-hour and weekly rows show what is left of the quota, as Codex does. A bar is full at
-`100% left` after a reset and shrinks with use, so 90% used reads `10% left` on a one-tenth bar in the
-warning color. The reset time is listed separately. The provider's **Overview** and **Usage** tabs and
-the quota summary bar show the used percentage.
+Each account's 5-hour and weekly bars show how much quota remains. A full bar reads `100% left`
+after a reset. It shrinks with use, so `10% left` fills one-tenth of the bar and `0% left` leaves
+it empty. The reset time appears separately. The provider's **Overview** and **Usage** tabs and
+the quota summary bar also show the remaining percentage.
 
 Pool mode selects across the main and added Codex accounts; Direct uses only the caller/main login.
 In-flight requests keep their captured credentials, and a 401/403 reauthentication or 429 cooldown
@@ -718,8 +718,8 @@ maintainers do not provide policy advice and cannot resolve provider enforcement
   If that bounded refresh cannot finish, the dashboard shows an amber success-with-recovery notice;
   run `ocx sync` to retry. The account or setting change itself remains saved.
 
-The Providers overview separately summarizes Pool-mode usage as a display-only weighted capacity
-estimate, alongside the effective account's raw quota and the next capacity recovery. See
+In Pool mode, the Providers overview shows a weighted estimate of remaining pool capacity,
+the effective account's remaining quota and the next capacity recovery. The estimate is for display only. See
 [Providers overview pool capacity](/guides/providers/#providers-overview-pool-capacity) for the
 visible fields, incomplete-coverage meaning, and routing boundary.
 

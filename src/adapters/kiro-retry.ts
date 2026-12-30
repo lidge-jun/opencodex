@@ -32,11 +32,7 @@ const RESET_ATTEMPTS = 3;
 const RESET_RETRY_BASE_MS = 150;
 const RESET_RETRY_MAX_MS = 1_000;
 const THROTTLE_ATTEMPTS = 3;
-/**
- * A pooled request still retries its own account once when the throttle is a short burst (#9307).
- * Handing off on the first 429 moved the pool's active account for good on a refusal one quick
- * retry would have absorbed; a longer stated delay is a real limit, and the sibling serves now.
- */
+/** A pooled request still retries its own account once when the throttle is a short burst. */
 const POOLED_SAME_ACCOUNT_RETRY_MAX_MS = 5_000;
 // A throttle round can try both the runtime and legacy endpoint.
 export const KIRO_FETCH_SEND_LIMIT = THROTTLE_ATTEMPTS * 2 * RESET_ATTEMPTS;
@@ -196,9 +192,7 @@ async function fetchWithResetRecovery(
     const slot = (await executor.waitForPacing?.(ctx.abortSignal)) || undefined;
     try {
       if (ctx.abortSignal?.aborted) throw abortError(ctx.abortSignal);
-      // Every physical send is admitted, not just the adapter entry. Kiro nests a throttle loop
-      // over this ladder and can run the ladder twice per throttle round, so counting one entry
-      // as one send hid up to eighteen upstream requests from the per-request cap (#4546).
+      // Every physical send is admitted, not just the adapter entry.
       const decision = ctx.sendBudget?.reserveDispatch({
         sendClass: "transient", targetKey: destination, rebasedTarget: destinationRebased,
       });
@@ -375,11 +369,7 @@ async function fetchKiroAttempt(
   return response;
 }
 
-/**
- * Kiro owns replay-safe reset recovery, one endpoint fallback, and bounded process-wide transient
- * throttle recovery. The shared probe starts only after a 429, so healthy parallel traffic remains
- * parallel while a throttled account cannot burn every caller's independent retry budget (#532).
- */
+/** Kiro owns replay-safe reset recovery, one endpoint fallback, and bounded process-wide transient throttle recovery. */
 export async function fetchKiroWithRetry(request: AdapterRequest, ctx: KiroFetchContext = {}): Promise<Response> {
   const timeoutMs = ctx.timeoutMs ?? 200_000;
   let probeToken: symbol | undefined;

@@ -1,8 +1,3 @@
-/**
- * OCX-8: a Home reports each Child's version and a compatibility verdict from what the link
- * already carries. A Child from 2.91.0 sends its version and features on the relay challenge; an
- * older Child shows only the relay-auth version its challenge names.
- */
 import { describe, expect, test } from "bun:test";
 import { relayLinkDataRequest, HOME_INITIATED_LINK_TUNNEL } from "../../src/client/link-relay";
 import { runLinkCommand } from "../../src/cli/link";

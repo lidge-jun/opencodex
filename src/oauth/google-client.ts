@@ -1,11 +1,5 @@
-/**
- * The Google sign-in that OpenCodex's own Google features share.
- *
- * A feature describes itself as a `GoogleService` and gets a login and a token renewal; nothing here
- * knows what the feature does. It is standard Google OAuth: PKCE, a loopback callback on a free port
- * and addresses fixed here. Tokens and the client secret are never logged, and errors carry fixed
- * text only. Google Antigravity is no caller: its terms tie that sign-in to Google's own app.
- */
+// Shared PKCE and renewal for OpenCodex Google services. Antigravity uses its own app.
+// Keep endpoints fixed and diagnostics free of token and client data.
 import { reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import { OAuthCallbackFlow } from "./callback-server";
@@ -51,7 +45,6 @@ const TOKEN = /^[\x21-\x7e]{1,8192}$/;
 const CLIENT_ID = /^(\d{1,32})(?:-[a-z0-9]{1,128})?\.apps\.googleusercontent\.com$/;
 const CLIENT_SECRET = /^[A-Za-z0-9_-]{1,256}$/;
 
-// --- Client choice -----------------------------------------------------------------------------
 
 export function isGoogleClientId(value: unknown): value is string {
   return typeof value === "string" && CLIENT_ID.test(value);
@@ -108,7 +101,6 @@ function requireClient(service: GoogleService): GoogleOAuthClient {
   return client;
 }
 
-// --- Errors ------------------------------------------------------------------------------------
 
 const messages = {
   "client-missing": service => service.texts.clientMissing,
@@ -183,7 +175,6 @@ export class GoogleAuthError extends Error {
   }
 }
 
-// --- Token requests ----------------------------------------------------------------------------
 
 function parseRecord(text: string): Record<string, unknown> | undefined {
   try {

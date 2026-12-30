@@ -1,11 +1,3 @@
-/**
- * Phase 3-Muse-Vibe tests for Meta Muse (MSP 1.4):
- * - Multi-account MSP 1.4 server-side 429 rate-limit observation (`deriveServerMuseLimitObservationsByAccount`)
- * - Cold-start hydrated `projectUnifiedQuotas` (SSE `response.subscription_usage` + multi-account 429 + `extensions.museMsp`)
- * - Unified pool selection (`sticky-cache`, pre-flight 0% skip, D12 zero-output 429 failover, 403 plan refusal non-rotation)
- * - Circuit-breaker state reporting via `unified-pool-contract.ts` (single-account & multi-account, cooldowns + 429 observations)
- * - D0-1 OAuth path preservation (`provider-table.ts` untouched).
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -436,7 +428,6 @@ describe("Meta Muse unified pool (sticky-cache, pre-flight 0% skip, D12 429, cir
     );
     expect(rotateGenericOAuthAccountOn429(config, MUSE_PROVIDER_ID, acctA, "120", now)).toBe(acctC);
 
-    // 403 plan refusal NEVER rotates or cools
     expect(isMetaMusePlanRefusal(403, {
       error: {
         code: "client_attestation_denied",
@@ -503,7 +494,6 @@ describe("Meta Muse unified pool (sticky-cache, pre-flight 0% skip, D12 429, cir
     });
     expect(nonCodexLivePoolHealthEvidence(config, MUSE_PROVIDER_ID, now)?.cooldownUntilMs).toBeGreaterThanOrEqual(resetA);
 
-    // Clear cooldown on B brings provider back to half-open
     expect(clearGenericAccountCooldown(MUSE_PROVIDER_ID, acctB)).toBe(true);
     expect(collectProviderCircuitStates(config, MUSE_PROVIDER_ID, "generic", now)).toEqual({
       circuitState: "half-open",

@@ -326,7 +326,6 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     const body1 = await res1.text();
     await terminalDone;
     expect(body1).toContain("usage_limit_reached");
-    // Invariant: NEVER resend after output/stream started!
     expect(seenWorkspaces).toEqual(["ws-a"]);
     const snap = getCodexQuotaHealthSnapshot("acc-a", "shared");
     expect(snap?.cooldownUntil).toBeGreaterThan(Date.now());
@@ -368,22 +367,18 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
       quotaScope: "shared",
     };
 
-    // 1. Non-429/402 (e.g. 503, 400) does NOT bind
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolCtx, outcomeStatus: 503, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")).toBeUndefined();
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolCtx, outcomeStatus: 400, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")).toBeUndefined();
 
-    // 2. Failed move does NOT bind
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolCtx, outcomeStatus: 429, succeeded: false, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")).toBeUndefined();
 
-    // 3. Caller-owned main (non-stored) does NOT bind
     const callerMainCtx: CodexAuthContext = { kind: "main", accountId: null, affinityKey: "thread-rescue" };
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: callerMainCtx, outcomeStatus: 429, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")).toBeUndefined();
 
-    // 4. Request-owned affinity key does NOT bind
     const reqOwnedKey = `${REQUEST_OWNED_AFFINITY_KEY_PREFIX}thread-rescue`;
     bindCodexRescuingAccount({
       firstAuthCtx: { ...firstCtx, affinityKey: reqOwnedKey },
@@ -394,7 +389,6 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     });
     expect(getThreadAffinity(reqOwnedKey, "shared")).toBeUndefined();
 
-    // 5. Mismatched quota scope (including defined firstScope vs undefined retryScope) does NOT bind
     bindCodexRescuingAccount({
       firstAuthCtx: { ...firstCtx, quotaScope: "shared" },
       retryAuthCtx: { ...retryPoolCtx, quotaScope: "spark" },
@@ -414,11 +408,9 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     expect(getThreadAffinity("thread-rescue", undefined)).toBeUndefined();
     expect(getThreadAffinity("thread-rescue", "spark")).toBeUndefined();
 
-    // 6. Successful 429 move binds rescuing stored account in matching scope
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolCtx, outcomeStatus: 429, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")?.accountId).toBe("acc-b");
 
-    // 7. NEVER overwrites an existing live binding
     const retryPoolC: CodexAuthContext = {
       kind: "pool",
       accountId: "acc-c",
@@ -432,7 +424,6 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolC, outcomeStatus: 402, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")?.accountId).toBe("acc-b");
 
-    // 8. After clearing, 402 move binds
     deleteThreadAffinity("thread-rescue", "shared");
     bindCodexRescuingAccount({ firstAuthCtx: firstCtx, retryAuthCtx: retryPoolC, outcomeStatus: 402, succeeded: true, modelId: "gpt-5.3-codex" });
     expect(getThreadAffinity("thread-rescue", "shared")?.accountId).toBe("acc-c");
@@ -475,7 +466,6 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     expect(convKey).toBeDefined();
     expect(getThreadAffinity(convKey, "shared")?.accountId).toBe(rescuerId);
 
-    // An unrelated conversation advances round-robin onto the other sibling.
     const otherRes = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
       headers: { "content-type": "application/json", "session-id": "sess-other", "thread-id": "thr-other" },
@@ -484,7 +474,6 @@ describe("Commit 2: Codex stream usage limit cooling + rescuing account binding"
     expect(otherRes.status).toBe(200);
     await otherRes.text();
 
-    // Turn 2 of the rescued conversation stays pinned to the rescuing account!
     const res2 = await handleResponses(new Request("http://localhost/v1/responses", {
       method: "POST",
       headers: convHeaders,

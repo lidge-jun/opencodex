@@ -1,16 +1,4 @@
-/**
- * Turns one usage entry into its ledger line, never longer than readers accept.
- *
- * Only the attempt list can grow without bound. Totals, attempt counts and the breakdowns by provider,
- * model and account are computed from that list, so shortening it must not change them:
- * - An attempt that goes is folded into the newest one like it (`foldKey`): its usage is added there, and
- *   `merged` says for how many attempts that one stands.
- * - What was dropped is recorded per target in `droppedAttempts`, and the counters add it back.
- * - Attempts that provably cost nothing go first, oldest first. Once others go as well, their group is
- *   marked, and the cost of the request is unknown instead of too low.
- * - Only a request with thousands of different targets loses the last attempt of some. Those are counted
- *   as `missing`, and every total they would belong to is reported as not fully measured.
- */
+/** Turns one usage entry into its ledger line, never longer than readers accept. */
 import { cacheTokensFromUsage } from "./cache-provenance";
 import { spentNothing } from "./entry-cost";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "./ledger-layout";

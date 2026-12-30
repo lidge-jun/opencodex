@@ -93,7 +93,6 @@ test("a malformed creation identity string on a live runtime keeps the fence", a
   const deps = { ownScope: scope, platform: "darwin" as const, kill: () => {}, teardownEvidence: () => [],
     readStart: () => "linux:00000000-0000-0000-0000-000000000000:42" };
   expect(staleStoppingRuntimeVerdict(record, deps)).toBe("preserve");
-  // Both identities well-formed and different is still positive evidence of reuse.
   expect(staleStoppingRuntimeVerdict({ ...record, startTime: "linux:00000000-0000-0000-0000-000000000000:41" },
     { ...deps, validIdentity: () => true })).toBe("stale");
 });

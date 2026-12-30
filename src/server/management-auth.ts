@@ -61,9 +61,7 @@ import {
 } from "../lib/gui-pair-capability";
 import { forgetEphemeralSecretPath, forgetHardenedSecretPath, hardenSecretDir, hardenSecretPath } from "../lib/windows-secret-acl";
 import type { OcxConfig } from "../types";
-import {
-  isConfiguredDataPlaneSecret,
-} from "./auth-cors";
+import { isConfiguredDataPlaneSecret } from "./auth-cors";
 import {
   authorizeGuiSessionRequest,
   issueGuiSession as issueGuiSessionFromState,
@@ -270,7 +268,6 @@ export function issueGuiSession(
   return resumeGuiDevice(req, config, state, context?.now) ?? issueGuiSessionFromState(req, config, state, context);
 }
 
-/** Returns the recorded issuance for the session that authorized this request. */
 export function managementSessionIssuance(
   req: Request,
   state: ManagementAuthState,
@@ -606,11 +603,9 @@ function resolveManagementAdmission(
   else if (state.available) {
     if (actual && equalSecret(actual, state.token)) {
       principal = admitColabOperator(req, local) ? "local-colab-operator" : "admin-token";
-    }
-    else if (actual && isOpencodeCatalogRequest(req) && equalSecret(actual, opencodeCatalogToken(state.token))) {
+    } else if (actual && isOpencodeCatalogRequest(req) && equalSecret(actual, opencodeCatalogToken(state.token))) {
       principal = "opencode-catalog-token";
-    }
-    else if (config) {
+    } else if (config) {
       const admission = authorizeGuiSessionRequest(req, config, state);
       if (admission.ok && rememberedGuiSessionIsCurrent(req, config, state, admission.session, "logout")) principal = "gui-session";
     }

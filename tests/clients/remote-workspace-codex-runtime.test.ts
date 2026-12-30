@@ -8,13 +8,9 @@ import {
   beginCodexCliSelectionParentWrite,
   createWorkerCommitWindow, createCodexCliUpdateFence,
 } from "../../src/codex/cli-update-selection-gate";
-import {
-  CodexRemoteWorkspaceRuntimeFactory,
-  RemoteWorkspaceCoordinator,
-  type RemoteWorkspaceRuntimeFactory,
-  type RemoteWorkspaceSessionEvent,
-  type RemoteWorkspaceTransport,
-} from "../../src/remote-control";
+import { CodexRemoteWorkspaceRuntimeFactory } from "../../src/remote-control/workspace-codex-runtime";
+import { RemoteWorkspaceCoordinator, type RemoteWorkspaceTransport } from "../../src/remote-control/workspace-coordinator";
+import type { RemoteWorkspaceRuntimeFactory, RemoteWorkspaceSessionEvent } from "../../src/remote-control/workspace-sessions";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 test("Codex Remote Workspace runtime owns the model process on the Hub", async () => {
@@ -388,8 +384,6 @@ test("CLI commit window blocks Remote Workspace native spawn and release restore
   finally { if (parent.entered) parent.exit(); }
 });
 
-// Unlike a gate-wrapper unit test, this reaches the existing prompt/interrupt/
-// close implementation. The emitted marker replaces a scheduling sleep.
 test("an existing Remote Workspace turn can interrupt and close while the worker gate is held", async () => {
   let ready!: () => void;
   const sawHeldTurn = new Promise<void>(resolveReady => { ready = resolveReady; });

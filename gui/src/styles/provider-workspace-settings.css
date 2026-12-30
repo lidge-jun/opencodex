@@ -1,10 +1,4 @@
-/* WP091 — provider workspace settings / auth / JSON editor */
-
-/* ── ProviderAuthPanel ─────────────────────────────────────── */
-
 .pwi-auth-section { display: flex; flex-direction: column; gap: 12px; }
-/* Title left, operator refresh right. Wraps rather than truncating: the refresh
-   result is a full sentence in several locales. */
 .pwi-auth-head {
   display: flex; align-items: center; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
@@ -61,13 +55,11 @@
 .pwi-auth-row:hover { background: var(--hover); }
 .pwi-auth-row--active { background: var(--accent-soft); }
 
-/* One account entry: the row itself plus (optionally) that account's own rate-limit bars. */
 .pwi-auth-acct { display: flex; flex-direction: column; gap: 2px; border-radius: var(--radius-xs); }
 .pwi-auth-acct--active { background: var(--accent-soft); }
 .pwi-auth-acct--active .pwi-auth-row--active { background: none; }
 .pwi-auth-acct-quota { padding: 0 8px 8px 26px; }
 .pwi-auth-acct-quota-stale { margin: 4px 0 0; font-size: 0.85em; }
-/* Observation age for a passively reported quota (meta-muse). Sits above the bars. */
 .quota-observed { margin: 0 0 4px; font-size: 0.85em; }
 .pwi-auth-row-main  {
   appearance: none; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
@@ -103,8 +95,6 @@
   border-radius: var(--radius-round);
   animation: pwi-spin 0.7s linear infinite;
 }
-
-/* ── ProviderSettings ──────────────────────────────────────── */
 
 .pwi-settings-form { display: flex; flex-direction: column; gap: 14px; position: relative; }
 
@@ -159,7 +149,7 @@
 .pwi-pacing-card {
   display: flex; flex-direction: column; gap: 12px; padding: 14px;
   border: 1px solid var(--border); border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--surface) 88%, var(--accent) 12%);
+  background: var(--ocx-surface, var(--surface));
 }
 .pwi-pacing-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .pwi-pacing-head h3, .pwi-pacing-card h4 { margin: 0; color: var(--text); font-size: var(--text-control); }
@@ -167,7 +157,6 @@
 .pwi-pacing-toggle { display: flex; align-items: center; gap: 6px; white-space: nowrap; font-size: var(--text-label); }
 .pwi-pacing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; align-items: end; }
 .pwi-pacing-grid--model { grid-template-columns: minmax(160px, 2fr) repeat(3, minmax(110px, 1fr)) auto; }
-/* Four fields and the button need about 630px, more than the panel has beside the provider rail. */
 @container provider-workspace (max-width: 1100px) {
   .pwi-pacing-grid--model { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .pwi-pacing-grid--model > :is(:first-child, .btn) { grid-column: 1 / -1; }
@@ -181,7 +170,6 @@
 .pwi-pacing-row code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pwi-pacing-row span { color: var(--muted); font-size: var(--text-caption); }
 
-/* ── ProviderAutoReviewPanel ───────────────────────────────── */
 .pwi-auto-review-table { width: 100%; border-collapse: separate; border-spacing: 0 6px; table-layout: fixed; }
 .pwi-auto-review-table th, .pwi-auto-review-table td { padding: 6px 8px; text-align: start; vertical-align: middle; font-weight: normal; }
 .pwi-auto-review-table thead th { color: var(--muted); font-size: var(--text-caption); }
@@ -197,10 +185,6 @@
   .pwi-auto-review-table tbody th, .pwi-auto-review-table tbody td:last-child { border-radius: 0; }
 }
 
-/* ── OpenRouterRoutingPanel ─────────────────────────────────
- * Selection and emphasis stay grayscale (raised surface, inverse-accent rank, heavier weight);
- * colour is kept for status (saved) and warning (no tool calls). Press feedback is instant.
- */
 .pwi-openrouter-rules { display: flex; flex-direction: column; gap: 6px; }
 .pwi-openrouter-slot { display: flex; flex-direction: column; }
 .pwi-openrouter-actions { display: flex; align-items: center; gap: 4px; }
@@ -212,7 +196,6 @@
 .pwi-openrouter-saved { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 4px; color: var(--green); font-size: var(--text-caption); white-space: nowrap; }
 .pwi-openrouter-saved svg { width: 12px; height: 12px; }
 .pwi-openrouter-undo { grid-template-columns: minmax(0, 1fr) auto; }
-/* The model id is the row's name: it keeps its width, and the summary wraps beside it. */
 .pwi-openrouter-rule { grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto; }
 .pwi-openrouter-rule > span { white-space: normal; line-height: 1.4; }
 
@@ -227,7 +210,6 @@
 .pwi-openrouter-load-error { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 .pwi-openrouter-table-wrap { max-height: 360px; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--border-soft); border-radius: var(--radius-xs); }
-/* Translucent sticky header: rows scroll under it instead of behind an opaque strip. */
 .pwi-openrouter-table thead th {
   position: sticky; top: 0; z-index: 1; white-space: nowrap; border-bottom: 0;
   background: color-mix(in srgb, var(--surface) 74%, transparent);
@@ -235,7 +217,6 @@
   backdrop-filter: blur(14px) saturate(160%);
   box-shadow: inset 0 -1px 0 var(--border);
 }
-/* Column labels are UI text; only the values below them are numeric data (beats `.tbl .num`). */
 .pwi-openrouter-table thead th.num, .pwi-openrouter-table thead th { font-family: var(--font-ui); }
 .pwi-openrouter-table td { vertical-align: top; }
 .pwi-openrouter-table tbody tr { cursor: pointer; user-select: none; }
@@ -300,7 +281,6 @@
 .pwi-openrouter-advanced-body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
 .pwi-openrouter-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
 .pwi-openrouter-footer .pwi-settings-hint { margin: 0 auto 0 0; }
-/* While a save is in flight the draft is frozen (the panel ignores edits), and it looks it. */
 .pwi-openrouter-editor[aria-busy="true"] > :not(.pwi-openrouter-footer) { opacity: 0.6; pointer-events: none; }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -316,14 +296,12 @@
 
 @media (max-width: 760px) {
   .pwi-pacing-head { flex-direction: column; }
-  .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: 1fr; }
+  .pwi-pacing-grid, .pwi-pacing-grid--model, .pwi-pacing-status { grid-template-columns: minmax(0, 1fr); }
   .pwi-pacing-grid--model .btn { width: 100%; }
   .pwi-pacing-row { grid-template-columns: minmax(0, 1fr) auto; }
   .pwi-pacing-row span { grid-column: 1 / -1; grid-row: 2; }
-  .pwi-openrouter-model-row { grid-template-columns: 1fr; }
+  .pwi-openrouter-model-row { grid-template-columns: minmax(0, 1fr); }
 }
-
-/* ── ProviderJsonEditor ────────────────────────────────────── */
 
 .pwi-json-panel { display: flex; flex-direction: column; gap: 8px; }
 .pwi-json-panel-header {
@@ -347,8 +325,6 @@
 }
 .pwi-json-textarea:focus { border-color: var(--accent-ring); outline: none; }
 
-/* ── ProviderDialogs (only if absent globally) ─────────────── */
-
 .dialog-backdrop {
   position: fixed; inset: 0; z-index: 900;
   background: rgba(0, 0, 0, 0.45); display: flex; align-items: center; justify-content: center;
@@ -358,4 +334,4 @@
   border-radius: var(--radius); padding: 24px; width: 90%; max-width: 420px;
   box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px;
 }
-.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }

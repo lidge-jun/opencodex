@@ -83,7 +83,6 @@ describe("Antigravity ACP recovery classifier (GOAT2 parity)", () => {
       retireSession: true,
     });
 
-    // Echoed JSON key with empty value must NOT trigger corrupted thinking signature.
     expect(classifyAgyPromptError({
       code: -32602,
       message: "invalid parameter",

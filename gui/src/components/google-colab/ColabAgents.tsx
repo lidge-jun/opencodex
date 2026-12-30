@@ -1,4 +1,3 @@
-/** Who may use Colab: the switch for agents, the coding clients that have the tools, and optional limits. */
 import { useId, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";

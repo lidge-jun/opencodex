@@ -1,3 +1,4 @@
+import { handleColabRoutesOnDemand, managementBodyTooLarge, pathInManagementNamespace } from "./management/request-routing";
 import { assertConfigWriteAllowed, withConfigRefusalBoundary } from "./management/config-refusal-boundary";
 import { remoteWorkspaceEnabled } from "../remote-control/workspace-activation";
 import { randomUUID } from "node:crypto";
@@ -85,7 +86,6 @@ export const VERSION = packageVersion(MANAGEMENT_VERSION_FALLBACK);
 const CONFIG_BOOKKEEPING_WARNING = "config_bookkeeping_failed" as const;
 
 function publishedConfigWriteResponse(req: Request, config: OcxConfig, error: ConfigWritePublishedError): Response {
-  // The response remains explicitly published and unverified, also when nothing can be adopted.
   adoptPublishedWrite(config, error);
   notifyLiveConfigObservers(config);
   return jsonResponse({
@@ -103,23 +103,9 @@ const managementConvergenceBindings = new WeakMap<object, Readonly<{
   converge: ConvergeCodex;
 }>>();
 
-/**
- * Namespace match for management route prefixes: exact hit or a child path, never a
- * prefix collision (`/api/labfoo` must not match `/api/lab`).
- */
-function pathInManagementNamespace(pathname: string, prefix: string, includeChildren = true): boolean {
-  return pathname === prefix || (includeChildren && pathname.startsWith(`${prefix}/`));
-}
-
-/**
- * Routing-profile and Compatibility Lab handlers statically import the Lab module graph,
- * so mounting them eagerly would pull ~70 `src/lab/` modules into every management
- * request -- including installs that never opted into Lab. Loading them per namespace
- * keeps `management-api.ts` on the same footing as the three protected core files.
- *
- * Cherry-picked from @Wibias's PR #1676, which solved this before the boundary work
- * reached it. See devlog/_fin/260814_lab_core_decoupling/.
- */
+// Routing-profile and Compatibility Lab handlers statically import the Lab module graph, so mounting
+// them eagerly would pull ~70 `src/lab/` modules into every management request -- including installs
+// that never opted into Lab.
 async function handleRoutingProfileRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/routing-profiles")) return null;
   const { handleRoutingProfileRoutes } = await import("./management/routing-profile-routes");
@@ -138,11 +124,6 @@ async function handleLabRoutesOnDemand(ctx: ManagementContext): Promise<Response
   return handleLabRoutes(ctx);
 }
 
-/**
- * Lazy like the Lab and routing-profile handlers, and for the same recorded reason: this file is
- * mounted for every dashboard request, so a static import would put the quota-reset store and
- * its config resolution on all of them.
- */
 async function handleQuotaResetRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/quota-resets", false)) return null;
   const { handleQuotaResetRoutes } = await import("./management/quota-reset-routes");
@@ -189,11 +170,6 @@ async function handleRouteToRoutesOnDemand(ctx: ManagementContext): Promise<Resp
   return handleRouteToRoutes(ctx);
 }
 
-/**
- * Lazy like the Lab and routing-profile handlers, and for the same recorded reason: this file is
- * mounted for every dashboard request, so a static import would put the workflow-budget ledger
- * on all of them.
- */
 async function handleWorkflowBudgetRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/workflow-budget", true)) return null;
   const { handleWorkflowBudgetRoutes } = await import("./management/workflow-budget-routes");
@@ -264,17 +240,6 @@ async function handleFeatureSafetyRoutesOnDemand(ctx: ManagementContext): Promis
   return handleFeatureSafetyRoutes(ctx);
 }
 
-/** Lazy: Google Colab is optional, so a user without it never runs `src/colab/`. */
-async function handleColabRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
-  if (!pathInManagementNamespace(ctx.url.pathname, "/api/colab")) return null;
-  if (pathInManagementNamespace(ctx.url.pathname, "/api/colab/clients")) {
-    const { handleColabClientRoutes } = await import("./management/colab-client-routes");
-    return handleColabClientRoutes(ctx);
-  }
-  const { handleColabRoutes } = await import("./management/colab-routes");
-  return handleColabRoutes(ctx);
-}
-
 /** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
 async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
@@ -338,9 +303,6 @@ async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise
   return handleClaudeRemoteRoutes(ctx);
 }
 
-/** Source code and file parts for Google Colab. Their handlers stop reading at 4 and 16 MiB. */
-const COLAB_CONTENT_PATH = /^\/api\/colab\/(?:run|runtimes\/[a-z0-9-]{1,63}\/files)$/;
-
 export function handleManagementAPI(...args: Parameters<typeof routeManagementRequest>): Promise<Response | null> {
   const [req, , config, , principal] = args;
   return withConfigRefusalBoundary(req, config, principal, async () => {
@@ -382,13 +344,8 @@ async function routeManagementRequest(
     req = new Request(req.url, { method: req.method, headers: req.headers, body: Buffer.from(verified.body) });
     inheritTrustedHubManagementRequest(sourceReq, req);
   }
-  // Management bodies are small JSON (provider names, key ids, settings). Reject oversized
-  // payloads before any handler buffers them — the data plane has its own decompression cap.
-  if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
-    const contentLength = Number(req.headers.get("content-length") ?? "0");
-    if (Number.isFinite(contentLength) && contentLength > 2 * 1024 * 1024 && !COLAB_CONTENT_PATH.test(url.pathname)) {
-      return jsonResponse({ error: "request body too large" }, 413, req, config);
-    }
+  if (managementBodyTooLarge(req, url.pathname)) {
+    return jsonResponse({ error: "request body too large" }, 413, req, config);
   }
   async function convergeCodexCatalog(): Promise<CatalogDisposition> {
     let convergenceInvoked = false;
@@ -418,9 +375,6 @@ async function routeManagementRequest(
       }
       return catalogRefresh;
     } catch (error) {
-      // #1784: this used to manufacture `reason: "disk"` for every escaping error, so a
-      // programming fault and a full filesystem were indistinguishable and both reported
-      // non-retryable. Classify honestly and keep the cause allowlisted.
       const invalidRequest = error instanceof TypeError
         || error instanceof RangeError
         || error instanceof SyntaxError;
@@ -637,9 +591,6 @@ async function routeManagementRequest(
         }
         throw err;
       }
-      // The boolean helper collapses "failed" into the same false as "no service installed",
-      // so this route used to tear down shared config and exit while a manager that refused
-      // to stop was still there to respawn the proxy (#3008).
       if (serviceStop === "failed") {
         return jsonResponse({
           success: false,
@@ -653,12 +604,6 @@ async function routeManagementRequest(
           message: "The Windows service or process state could not be verified, so the stop could not be confirmed. Shared client config was left alone.",
         }, 409, req, config);
       }
-      // The pre-check above already refused the respawnable case without a receipt, so
-      // reaching here with one means the parent owns the verification.
-      // Both managed configs come down together on an explicit teardown. The daemon's own
-      // syncCleanup skips this when OCX_SERVICE is set (so a crash/respawn keeps the fence),
-      // which is exactly why an intentional stop has to do it here — unless the caller is
-      // `ocx stop`, which does it itself once the proxy is proven down.
       const teardown = await performStopTeardown(url, { ownsReceipt: ownsThisReceipt });
       if (teardown.sharedTeardown === "refused") return jsonResponse(teardown, 409, req, config);
       noteExplicitShutdownRequested(); // Accepted stops and signals remain irreversible.

@@ -47,27 +47,10 @@ function asideBinding(
   return { operation: expected, fingerprint: planFingerprint };
 }
 
-/**
- * The guard a bound profile change runs before it writes anything.
- *
- * It re-plans the same profile scope and compares. The hooks that call it sit ahead of the
- * preference write and the journal import, which is the only placement that helps here: those two
- * happen before any writer lock is taken, so a check under that lock would fire after the thing it
- * was meant to prevent.
- */
-/**
- * The check a bound Aside change runs, against the input that change is about to write from.
- *
- * It plans the prepared input it is given rather than building one of its own. Rebuilding meant
- * reading the live configuration a second time, so a configuration edited to something else and
- * back again while this action was in flight produced a check that agreed with a plan the write
- * never described.
- *
- * Exported so the check itself can be exercised with a real prepared input and a roster that
- * actually moved. The window it closes needs an ordinary load to complete while a mutation is
- * preparing, which no test seam reaches from outside; a copy of the guard would prove nothing
- * about the one the route installs. It takes only the configuration from the request context.
- */
+// The hooks that call it sit ahead of the preference write and the journal import, which is the only
+// placement that helps here: those two happen before any writer lock is taken, so a check under that
+// lock would fire after the thing it was meant to prevent.
+/** The check a bound Aside change runs, against the input that change is about to write from. */
 export function asideGuardFor(
   ctx: Pick<ManagementContext, "config">,
   capturedIdentity: string,
@@ -78,14 +61,6 @@ export function asideGuardFor(
 ): (prepared: IntegrationWriteInput) => Promise<AsideProfileWriteOutcome | null> {
   return async prepared => {
     const plan = planFor(prepared, profileIdValue, binding, request);
-    /*
-     * The roster this confirmation was planned against has to still be the retained one. Only its
-     * rows were carried into the mutation, so an ordinary load completing while this action
-     * prepared could have replaced or retired the snapshot, and fingerprinting the carried rows
-     * would then accept a confirmation for a roster the operator no longer has. The non-Aside
-     * guard verifies the same identity; this one verifies it before the preference write, which is
-     * the last moment that still precedes every effect this action has.
-     */
     const rosterMoved = exportSnapshotIdentity(ctx.config) !== capturedIdentity;
     if (!rosterMoved && plan.canApply && plan.fingerprint === binding.fingerprint) return null;
     capture.plan = plan;
@@ -102,19 +77,7 @@ export function asideGuardFor(
   };
 }
 
-/**
- * The same comparison, run again immediately before the document is written.
- *
- * Aside's preference write and journal import sit between the first check and the write that check
- * authorizes, outside the writer lock. A target edited in that window is read fresh by the
- * writer, which then compares it against itself and finds nothing to object to, so a confirmation
- * about the earlier file would still overwrite the later one.
- *
- * The roster is deliberately not re-examined here. This action has just written the operator's
- * preference into the configuration, which retires the retained roster by design, so asking that
- * question at this point would refuse every confirmation on principle. What is asked is the one
- * thing this moment can answer: does the plan the operator confirmed still describe this file.
- */
+/** The same comparison, run again immediately before the document is written. */
 export function asideLateGuardFor(
   profileIdValue: number,
   binding: { operation: IntegrationPlanOperation; fingerprint: string },
@@ -147,8 +110,6 @@ function planFor(
     operation: binding.operation,
     ...(request.opId === undefined ? {} : { opId: request.opId }),
     ...(request.confirmDrift === undefined ? {} : { confirmDrift: request.confirmDrift }),
-    // The row the route selected, so the guard and the mutation mean the same operation even
-    // when more than one valid copy exists.
     ...(request.resolved === undefined
       ? {}
       : { resolved: { entry: request.resolved.entry, store: request.resolved.store } }),

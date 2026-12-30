@@ -1,10 +1,3 @@
-/**
- * The Claude Code CLI subscription publishes no quota endpoint OpenCodex may call on a
- * dashboard load, so `/api/provider-quotas` reports the admission's last observation instead.
- * It must carry the `observed` marker: a subscription row older than the 30-minute last-good
- * bound is the only measurement that exists, not a probe that went quiet. The row only ever
- * shows the signed-in account: sign-out or an account switch clears it.
- */
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -114,7 +107,6 @@ test("keeps an observation past the last-good bound instead of deleting it", asy
   const row = again.reports.find(report => report.provider === "claude-cli");
 
   expect(row).toBeDefined();
-  // The age is reported, never re-stamped as now.
   expect(row?.updatedAt).toBe(observedAt);
 });
 

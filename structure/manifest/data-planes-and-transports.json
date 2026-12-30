@@ -382,7 +382,7 @@
     "path": "data-planes/protocol-paths.md",
     "tier": 3,
     "title": "Protocol Paths",
-    "scope": "Shared protocol vocabulary, declared feature dispositions, the ingress-by-upstream baseline, plan/trace shapes, and protocol settings.",
+    "scope": "Shared protocol vocabulary, declared feature dispositions, plan/trace shapes, and protocol settings.",
     "documents": [
       "src/protocols/"
     ]

@@ -1,11 +1,4 @@
-/**
- * Request-time provider resolution: merge a saved config row with its registry entry.
- *
- * This lives outside `src/router.ts` because `providers/api-key-selection.ts` needs exactly
- * one function from the router, and importing the router for it dragged the whole routing
- * graph into an import cycle. The router re-exports both symbols below so every existing
- * import keeps working.
- */
+/** Request-time provider resolution: merge a saved config row with its registry entry. */
 import type { OcxProviderConfig } from "../types";
 import { providerUsesKeyAuthOverride, resolveProviderApiKey } from "./key-store";
 import { GCP_CREDENTIAL_MARKER_PREFIX } from "../lib/gcp-adc";
@@ -31,16 +24,11 @@ function isSameEndpoint(a: string, b: string): boolean {
 }
 
 /**
- * Origin of a user-configured URL, with the path withheld.
- *
- * A configured `baseUrl` is user-controlled and its path may itself be the credential — an
- * account-scoped route token such as `https://proxy.example/v1/8fK2mP7qR4nV6x` is opaque and
- * high-entropy, so it matches none of the prefix patterns in `redactSecretString`. Pattern
- * redaction cannot be trusted for this value, so no path segment is logged at all. `URL.origin`
- * also excludes userinfo, query and fragment.
- *
- * `…/…` marks that a path was present without revealing it, so a reader can tell an origin-only
- * config apart from one whose path was dropped.
+ * Origin of a user-configured URL, with the path withheld. A configured `baseUrl` is user-controlled
+ * and its path may itself be the credential — an account-scoped route token such as
+ * `https://proxy.example/v1/8fK2mP7qR4nV6x` is opaque and high-entropy, so it matches none of the
+ * prefix patterns in `redactSecretString`. Pattern redaction cannot be trusted for this value, so no
+ * path segment is logged at all.
  */
 function configuredOriginForLog(url: string): string {
   try {
@@ -67,23 +55,12 @@ export function reconcileRouterWarningMemos(generation: number): number {
   return removed;
 }
 
-/**
- * A pinned registry entry — non-template `baseUrl`, no `allowBaseUrlOverride` — outranks a saved
- * `baseUrl`. Dropping it silently is a footgun: requests go to an endpoint the user never
- * configured, and a wrong-region or wrong-account URL then surfaces only as a 401 with nothing
- * pointing back at the discarded setting.
- *
- * Warns rather than throws. The effective route is exactly what it was before, so a hard error
- * here would break configs that route fine today (a stale `baseUrl` left over from an earlier
- * provider is harmless whenever it names the same endpoint the registry pins).
- */
+/** A pinned registry entry — non-template `baseUrl`, no `allowBaseUrlOverride` — outranks a saved `baseUrl`. */
 function warnIfBaseUrlDiscarded(providerName: string, userBaseUrl: string, effectiveBaseUrl: string): void {
   if (isSameEndpoint(userBaseUrl, effectiveBaseUrl)) return;
   // Asymmetric on purpose. Past the guard above, `effectiveBaseUrl` is necessarily
-  // `registryEntry.baseUrl`: the caller passes the resolved URL, and whenever that resolution
-  // kept the user's value the two are equal and we have already returned. So the effective side
-  // is a constant from this repo's registry and safe to print in full — it is also the useful
-  // half, naming the endpoint requests will actually use. The configured side is untrusted.
+  // `registryEntry.baseUrl`: the caller passes the resolved URL, and whenever that resolution kept the
+  // user's value the two are equal and we have already returned. The configured side is untrusted.
   const discarded = configuredOriginForLog(userBaseUrl);
   const effective = redactSecretString(redactUrlForLog(effectiveBaseUrl));
   // Key off the logged forms: no raw credential is retained for the process lifetime, and
@@ -145,12 +122,9 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
   }
   if (!registryEntry || !providerMatchesRegistryTransportWithStaticGuards(providerName, provider)) {
     assertProviderDestinationAllowed(providerName, provider);
-    // A row whose adapter no longer matches its registry entry still reaches the Responses
-    // adapter when one model opts in through `modelAdapters` — a Volcengine Coding Plan config
-    // saved on Chat, for instance. The replay-drop flag belongs to the DESTINATION rather than
-    // to the provider-wide wire, so it is filled here too; without it that continuation forwards
-    // the reasoning item the upstream answers 400 to. Destination matching refuses templated and
-    // overridable base URLs, so this cannot follow a retargeted row, and an explicit value wins.
+    // A row whose adapter no longer matches its registry entry still reaches the Responses adapter when
+    // one model opts in through `modelAdapters` — a Volcengine Coding Plan config saved on Chat, for
+    // instance.
     const destination = registryEntryForProviderDestination(provider);
     const inputModalities = provider.inputModalities === undefined
       ? registryInputModalitiesForDestination(providerName, provider) : undefined;
@@ -205,10 +179,9 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
   const modelDefaultReasoningEfforts = staticPolicy.modelDefaultReasoningEfforts;
   const modelContextWindows = staticPolicy.modelContextWindows;
   const modelInputModalities = staticPolicy.modelInputModalities;
-  // Registry static headers are documented as applying to every upstream request, so they are
-  // filled at resolve time rather than only at seed time: a config written before a header
-  // existed, or one carrying any header of its own, would otherwise never receive it. User
-  // headers win, matched case-insensitively so an override replaces rather than duplicates.
+  // Registry static headers are documented as applying to every upstream request, so they are filled at
+  // resolve time rather than only at seed time: a config written before a header existed, or one carrying
+  // any header of its own, would otherwise never receive it.
   const headers = staticPolicy.headers;
   const modelMaxInputTokens = staticPolicy.modelMaxInputTokens;
   const modelMaxOutputTokens = staticPolicy.modelMaxOutputTokens;
@@ -276,13 +249,12 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     // An off Fast switch is a provider-wide denial on the runtime provider, so a Fast policy
     // resolved without the provider name still refuses (providerFastSwitchOff).
     ...(fastSwitchOff(provider, registryEntry) ? { supportsServiceTier: false } : {}),
-    // Registry-only web-search capability: without this backfill a saved provider row reaches
-    // the Responses adapter with the flag `undefined`, so the capability gate added in #2262
-    // reads "unclassified" and forwards Codex's OpenAI-only `web_search` config fields. xAI
-    // rejects the whole request before inference ("Argument not supported:
-    // external_web_access"), which killed every routed Grok turn on the Responses lane.
-    // enrichProviderFromRegistry() already fills this, but the request path resolves through
-    // routedProviderConfig() and never called it.
+    // Registry-only web-search capability: without this backfill a saved provider row reaches the
+    // Responses adapter with the flag `undefined`, so the capability gate added in #2262 reads
+    // "unclassified" and forwards Codex's OpenAI-only `web_search` config fields. xAI rejects the whole
+    // request before inference ("Argument not supported: external_web_access"), which killed every routed
+    // Grok turn on the Responses lane. enrichProviderFromRegistry() already fills this, but the request
+    // path resolves through routedProviderConfig() and never called it.
     ...(provider.supportsOpenAiWebSearchToolFields === undefined
       && registryEntry.supportsOpenAiWebSearchToolFields !== undefined
       ? { supportsOpenAiWebSearchToolFields: registryEntry.supportsOpenAiWebSearchToolFields }
@@ -309,9 +281,8 @@ export function routedProviderConfig(providerName: string, provider: OcxProvider
     ...(provider.showThinkingSummary === undefined && registryEntry.showThinkingSummary !== undefined
       ? { showThinkingSummary: registryEntry.showThinkingSummary }
       : {}),
-    // Registry-only client-facing repair policy (#938): fill only when the
-    // saved provider has no explicit policy; clone so runtime never aliases
-    // the registry constant.
+    // Registry-only client-facing repair policy: fill only when the saved provider has no explicit
+    // policy; clone so runtime never aliases the registry constant.
     ...(provider.responsesItemIdRepair === undefined && registryEntry.responsesItemIdRepair
       ? {
         responsesItemIdRepair: {

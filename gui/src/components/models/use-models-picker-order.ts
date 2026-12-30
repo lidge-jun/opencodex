@@ -18,7 +18,7 @@ import {
 import type { ModelRow } from "../../pages/models-shared";
 import { readSessionListCache, writeSessionListCache } from "../../session-list-cache";
 
-export interface UseModelsPickerOrderOptions {
+interface UseModelsPickerOrderOptions {
   apiBase: string;
   cacheKey: string;
   catalogActive: boolean;
@@ -33,13 +33,6 @@ interface FlightState {
   flight: BoundedFetch | null;
 }
 
-/**
- * Owns `/api/subagent-models` picker-order reads, per-visit mode draft, and single-flight PUT saves.
- *
- * Every transition of `apiBase` or `catalogActive` starts a new monotonic `visitId`, ensuring
- * neither an aborted in-flight `busy` state nor an unsaved mode draft survives a tab round-trip
- * or API-target switch.
- */
 export function useModelsPickerOrder({
   apiBase,
   cacheKey,

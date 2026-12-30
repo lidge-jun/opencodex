@@ -44,8 +44,6 @@ test("request-owned bindings and issuers are never saved or restored, even with 
   const conversationKey = codexPoolAffinityKey(headers())!;
   const requestOwnedKey = requestOwnedAffinityKey(headers())!;
   expect(isRequestOwnedAffinityKey(requestOwnedKey)).toBe(true);
-  // No production path anchors a request-owned key today; feed one in as a future derivation might.
-  // A distinct anchor matters: sharing the conversation's anchor would collapse both onto one row.
   noteCodexAffinityAnchorForTests(requestOwnedKey, "future-anchor", "future-anchor");
   const now = Date.now();
   bindThreadAffinity(conversationKey, "account-a", now);
@@ -53,7 +51,6 @@ test("request-owned bindings and issuers are never saved or restored, even with 
   bindThreadAffinity(requestOwnedKey, "account-a", now);
   rememberConversationStateIssuer(requestOwnedKey, "account-a", now, credential);
   flushCodexAffinityStoreForTests();
-  // Only the ordinary conversation reached disk.
   expect(rows()).toEqual({ threads: 1, issuers: 1 });
 
   // Restart: a new lease scope reads the database. Live memory survives an in-process lease change,

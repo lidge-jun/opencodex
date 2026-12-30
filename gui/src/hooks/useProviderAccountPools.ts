@@ -28,7 +28,7 @@ export interface Config {
   providers: Record<string, { adapter: string; baseUrl: string; hasApiKey?: boolean; hasHeaders?: boolean; defaultModel?: string; models?: string[]; liveModels?: boolean; anthropicOAuthInstance?: "anthropic2"; upstreamHttpVersion?: "auto" | "http1.1" | "h1" | "http2" | "h2"; authMode?: string; keyOptional?: boolean; disabled?: boolean; note?: string; codexAccountMode?: "direct" | "pool" }>;
 }
 
-export interface OAuthStatus { loggedIn: boolean; email?: string; error?: string; done?: boolean; needsReauth?: boolean; activeAccountId?: string | null }
+interface OAuthStatus { loggedIn: boolean; email?: string; error?: string; done?: boolean; needsReauth?: boolean; activeAccountId?: string | null }
 export interface OAuthAccount extends AccountQuotaReading {
   id: string;
   alias?: string;
@@ -136,13 +136,6 @@ export function buildActiveAccountNeedsReauthMap(
   return map;
 }
 
-/**
- * One bounded roster read, released on every path.
- *
- * This lives outside the hook on purpose: a `try`/`finally` inside the memoized callback
- * makes the compiler unable to infer its dependencies, so it reports the capture the read
- * actually uses as an extra dependency. The callback below stays a plain delegation.
- */
 async function readRosterWithCleanup<T>(
   capture: ApiTargetCapture,
   url: string,
@@ -228,10 +221,6 @@ export function useProviderAccountPools(deps: {
   const switchingAccountRef = useRef(new Map<string, { provider: string; accountId: string }>());
   const mountedRef = useRef(true);
   const serverRef = useRef(serverIdentity);
-  // The target identity this render owns, readable by an in-flight read's continuation.
-  // A layout effect is early enough: a superseded read settles in a microtask after the
-  // commit's layout phase but before its passive effects, so a passive ref write would
-  // still name the old target when the response lands.
   const apiBaseRef = useRef(apiBase);
   useLayoutEffect(() => { apiBaseRef.current = apiBase; }, [apiBase]);
   useLayoutEffect(() => { serverRef.current = serverIdentity; }, [serverIdentity]);
@@ -570,12 +559,6 @@ export function useProviderAccountPools(deps: {
     }
   };
 
-  /**
-   * One per-account routing-policy write (usage threshold, selection order). Every such write
-   * shares the same guards: it is refused while a switch, pause or other selection mutation is
-   * in flight, its response is validated before the row is patched, and the roster is re-read
-   * afterwards so the row shows what the server confirmed.
-   */
   const writeAccountPolicy = async <T,>(provider: string, account: OAuthAccount, write: {
     path: string; body: Record<string, unknown>;
     parse: (json: unknown) => T | null; apply: (row: OAuthAccount, result: T) => OAuthAccount;
@@ -1144,12 +1127,7 @@ export function useProviderAccountPools(deps: {
   );
   useEffect(() => {
     if (oauthCardProviders.length === 0) return;
-    // Deferred by a microtask, not a timer: a timer had to be cancelled in cleanup, so a mount
-    // followed by an immediate unmount (tab switch, provider list churn) issued no request and
-    // never retried. A microtask keeps the state update out of the effect body while still
-    // guaranteeing the request goes out.
-    // Keyed on the provider list because this effect re-runs whenever that memo changes, and
-    // StrictMode double-invokes it on mount; an uncancellable microtask would otherwise duplicate.
+    // Keyed per provider list so StrictMode's double-invoke on mount does not duplicate the uncancellable microtask fetch.
     const key = `${serverIdentity}:${apiBase}:${oauthCardProviders.join(",")}`;
     if (accountSetsKeyRef.current === key) return;
     accountSetsKeyRef.current = key;
@@ -1168,14 +1146,6 @@ export function useProviderAccountPools(deps: {
     void Promise.resolve().then(() => { void fetchKeyPools(keyCardProviders); });
   }, [apiBase, fetchKeyPools, keyCardProviders, serverIdentity]);
 
-  /**
-   * Live quota updates for the provider on screen: the plain `&quota=1` read, never `&refresh=1`,
-   * so the server answers from its TTL cache and the readings live response headers keep current,
-   * and probes a credential again only after that cache entry expires.
-   * A tick waits out any read or mutation already in flight, sets no loading or pending state,
-   * writes quota fields onto surviving rows only (membership and selection stay with their own
-   * reads), and drops a failure, so a missed tick never replaces good bars with an error.
-   */
   const readLiveQuota = async (provider: string, kind: AccountSelectionTarget["kind"]) => {
     const key = `${kind === "oauth" ? "oauth" : "key"}:${provider}`;
     if (!aliveRef.current || !mountedRef.current || serverRef.current !== serverIdentity || !captureIsCurrent(renderCapture)

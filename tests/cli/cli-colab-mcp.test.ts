@@ -8,7 +8,7 @@ import { ListRootsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { LocalFileError } from "../../src/colab/local-files";
 import { Transfers } from "../../src/colab/mcp-transfers";
 import { openColabProxy } from "../../src/colab/mcp-proxy";
-import { colabMcpWaitMs } from "../../src/colab/mcp-server";
+import { colabMcpWaitMs } from "../../src/colab/mcp-proxy";
 import { ColabStandIn, jobView, runtimeView, statusView, TOKEN_MARKER, type ColabMcpSession } from "../helpers/colab-route-stand-in";
 import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
@@ -94,10 +94,12 @@ describe("colab_status", () => {
 
   test("knows the agent's own jobs also when the call that started one was ended, and names no other account", async () => {
     const arrived = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
     proxy.answer = async request => {
       if (request.path === "/api/colab/run") {
         arrived.resolve(request.json!.client as string);
-        await Bun.sleep(60_000);
+        await release.promise;
+        return Response.json(jobView());
       }
       const client = await arrived.promise;
       const job = (jobId: string, by: string | null) => ({ ...jobView({ jobId, status: "in_progress" }), client: by });
@@ -109,9 +111,14 @@ describe("colab_status", () => {
     };
     const giveUp = new AbortController();
     const waiting = agent.call("colab_run", { code: "train()" }, giveUp.signal).catch(() => "given up");
-    const client = await waitForRequest(arrived.promise, waiting);
-    giveUp.abort();
-    expect(await waiting).toBe("given up");
+    let client: string;
+    try {
+      client = await waitForRequest(arrived.promise, waiting);
+      giveUp.abort();
+      expect(await waiting).toBe("given up");
+    } finally {
+      release.resolve();
+    }
     const { fields, text } = await call("colab_status");
     expect((fields.jobs as { job_id: string; started_by: string }[]).map(job => [job.job_id, job.started_by === "you"])).toEqual([["mine", true], ["other", false], ["unknown", false]]);
     expect(text).not.toContain(client);
@@ -367,81 +374,88 @@ describe("running code", () => {
   }, SPAWN_BUDGET_MS);
 
   test("the runtime used last is that of the job that began last, whichever answer names it", async () => {
-    let client = "";
-    let clock = Date.now();
-    const jobs = new Map<string, { began: number; runtime: string | null; by?: string }>();
-    const on = (jobId: string) => {
-      const { began, runtime, by = client } = jobs.get(jobId)!;
-      return Response.json(jobView({ jobId, client: by, startedAt: began, runtime: runtime === null ? null : runtimeView({ id: runtime }) }));
-    };
-    const send = async (jobId: string, runtime: string | null, answer: () => Response | Promise<Response> = () => on(jobId)) => {
-      proxy.answer = request => {
-        client = String(request.json!.client);
-        jobs.set(jobId, { began: ++clock, runtime });
-        return answer();
+    const session = await proxy.connect();
+    const invoke = (name: string, args: Record<string, unknown>) => call(name, args, session);
+    try {
+      let client = "";
+      let clock = Date.now() - 60_000;
+      const jobs = new Map<string, { began: number; runtime: string | null; by?: string }>();
+      const on = (jobId: string) => {
+        const { began, runtime, by = client } = jobs.get(jobId)!;
+        return Response.json(jobView({ jobId, client: by, startedAt: began, runtime: runtime === null ? null : runtimeView({ id: runtime }) }));
       };
-      return (await call("colab_run", { code: "train()" })).fields;
-    };
-    const lose = async (jobId: string, runtime: string) => {
-      expect((await send(jobId, runtime, () => new Response("{"))).code).toBe("no_answer");
-    };
-    const look = async (jobId: string) => {
-      proxy.answer = () => on(jobId);
-      expect((await call("colab_job", { job_id: jobId })).fields.job_id).toBe(jobId);
-    };
-    /** Runs on `runtime` and says whether that is announced as another one than the last. */
-    const changed = async (runtime: string) => "runtime_changed" in await send(`next-${++clock}`, runtime);
+      const send = async (jobId: string, runtime: string | null, answer: () => Response | Promise<Response> = () => on(jobId)) => {
+        proxy.answer = request => {
+          client = String(request.json!.client);
+          jobs.set(jobId, { began: ++clock, runtime });
+          return answer();
+        };
+        return (await invoke("colab_run", { code: "train()" })).fields;
+      };
+      const lose = async (jobId: string, runtime: string) => {
+        expect((await send(jobId, runtime, () => new Response("{"))).code).toBe("no_answer");
+      };
+      const look = async (jobId: string) => {
+        proxy.answer = () => on(jobId);
+        expect((await invoke("colab_job", { job_id: jobId })).fields.job_id).toBe(jobId);
+      };
+      /** Runs on `runtime` and says whether that is announced as another one than the last. */
+      const changed = async (runtime: string) => "runtime_changed" in await send(`next-${++clock}`, runtime);
 
-    // An older job, and one of another agent.
-    await send("a", "ocx-one");
-    await send("b", "ocx-two");
-    jobs.set("foreign", { began: ++clock, runtime: "ocx-one", by: "somebody-else" });
-    await look("a");
-    await look("foreign");
-    expect(await changed("ocx-two")).toBe(false);
-
-    // Two lost answers, found again in either order.
-    for (const order of [["c", "d"], ["d", "c"]]) {
-      await lose("c", "ocx-one");
-      await lose("d", "ocx-two");
-      for (const jobId of order) await look(jobId);
+      // An older job, and one of another agent.
+      await send("a", "ocx-one");
+      await send("b", "ocx-two");
+      jobs.set("foreign", { began: ++clock, runtime: "ocx-one", by: "somebody-else" });
+      await look("a");
+      await look("foreign");
       expect(await changed("ocx-two")).toBe(false);
+
+      // Two lost answers, found again in either order.
+      for (const order of [["c", "d"], ["d", "c"]]) {
+        await lose("c", "ocx-one");
+        await lose("d", "ocx-two");
+        for (const jobId of order) await look(jobId);
+        expect(await changed("ocx-two")).toBe(false);
+      }
+
+      // A lost one that is watched on after later runs, one of them lost as well.
+      await lose("e", "ocx-one");
+      await send("f", "ocx-two");
+      await look("e");
+      await lose("g", "ocx-two");
+      await look("e");
+      expect(await changed("ocx-two")).toBe(false);
+
+      // A later run whose machine is gone names none, and the lost one before it still counts.
+      await send("earlier", "ocx-one");
+      await lose("h", "ocx-two");
+      await send("gone", null);
+      await look("h");
+      expect(await changed("ocx-two")).toBe(false);
+
+      // The earlier of two runs answers after the later one.
+      const release = Promise.withResolvers<void>();
+      const arrived = Promise.withResolvers<void>();
+      const early = send("i", "ocx-one", async () => { arrived.resolve(); await release.promise; return on("i"); });
+      await arrived.promise;
+      await send("j", "ocx-two");
+      release.resolve();
+      await early;
+      expect(await changed("ocx-two")).toBe(false);
+
+      // An upload is later than every job before it.
+      writeFileSync(join(proxy.project, "data.txt"), "x");
+      proxy.answer = () => undefined;
+      expect(clock).toBeLessThan(Date.now());
+      expect((await invoke("colab_upload", { path: "data.txt", runtime: "ocx-one" })).fields.status).toBe("done");
+      await look("j");
+      clock = Date.now();
+      expect(await changed("ocx-one")).toBe(false);
+    } finally {
+      await session.client.close();
+      seen.push(session.stderr);
     }
-
-    // A lost one that is watched on after later runs, one of them lost as well.
-    await lose("e", "ocx-one");
-    await send("f", "ocx-two");
-    await look("e");
-    await lose("g", "ocx-two");
-    await look("e");
-    expect(await changed("ocx-two")).toBe(false);
-
-    // A later run whose machine is gone names none, and the lost one before it still counts.
-    await send("earlier", "ocx-one");
-    await lose("h", "ocx-two");
-    await send("gone", null);
-    await look("h");
-    expect(await changed("ocx-two")).toBe(false);
-
-    // The earlier of two runs answers after the later one.
-    const release = Promise.withResolvers<void>();
-    const arrived = Promise.withResolvers<void>();
-    const early = send("i", "ocx-one", async () => { arrived.resolve(); await release.promise; return on("i"); });
-    await arrived.promise;
-    await send("j", "ocx-two");
-    release.resolve();
-    await early;
-    expect(await changed("ocx-two")).toBe(false);
-
-    // An upload is later than every job before it.
-    writeFileSync(join(proxy.project, "data.txt"), "x");
-    proxy.answer = () => undefined;
-    if (clock >= Date.now()) await Bun.sleep(Math.max(1, clock + 1 - Date.now()));
-    expect((await call("colab_upload", { path: "data.txt", runtime: "ocx-one" })).fields.status).toBe("done");
-    await look("j");
-    clock = Date.now();
-    expect(await changed("ocx-one")).toBe(false);
-  });
+  }, SPAWN_BUDGET_MS);
 
   test("a connection that breaks after the code was sent does not invite to send it again", async () => {
     const codeOf = async (baseUrl: string, method: "POST" | "GET") => {

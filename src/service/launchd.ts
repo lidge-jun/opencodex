@@ -92,10 +92,6 @@ ${envLines}
 `;
 }
 
-/**
- * The single `EnvironmentVariables` line {@link buildPlist} fills from the env of whatever
- * process happens to be repairing.
- */
 const PLIST_PATH_ENTRY = /^(\s*<key>PATH<\/key><string>)([^\n]*)(<\/string>)$/m;
 const PLIST_INTERACTIVE_POLICY = /^[ \t]*<key>ProcessType<\/key><string>Interactive<\/string>\r?\n/m;
 
@@ -144,7 +140,7 @@ export function reusePreviousPlistPathVariable(previous: string, rendered: strin
 }
 
 /** The homes a launchd plist pins, resolved once per definition. */
-export type LaunchdPinnedHomes = { codexHome: string; opencodexHome: string };
+type LaunchdPinnedHomes = { codexHome: string; opencodexHome: string };
 
 function currentLaunchdPinnedHomes(): LaunchdPinnedHomes {
   return { codexHome: currentCodexHome(), opencodexHome: currentOpenCodexHome() };
@@ -192,7 +188,6 @@ function launchdServiceCommand(
   homes: LaunchdPinnedHomes = currentLaunchdPinnedHomes(),
 ): string {
   const { bun, cli } = cliEntry(runtime);
-  // The token file lives under the pinned OpenCodex home, so it follows the homes too.
   const tokenFile = serviceApiTokenFileUnder(homes.opencodexHome);
   return `${pinnedServiceHomeShellAssignments(homes.codexHome, homes.opencodexHome)} ${buildServiceShellCommand(bun, cli, port, tokenFile)}`;
 }
@@ -411,23 +406,9 @@ function bootstrapWaitingOutTeardown(
   return result;
 }
 
-/**
- * Every domain target an eviction has to cover.
- *
- * {@link probeLaunchdLoadState} asks `gui/<uid>` AND `user/<uid>` because the two domains
- * are independent and hold separate service sets, while every MUTATING verb in this file
- * addressed `gui/<uid>` alone. So a `user/`-domain registration of our Label used to:
- * survive `ocx service stop` (`bootout gui/<uid>/<label>` exits 3, "No such process", which
- * the stop path correctly reads as "nothing was loaded" — in the wrong domain); survive the
- * install cleanup whose whole job is evicting a live manager before new assets land, which
- * then installed over a serving job; and stay registered while `installLaunchd` bootstrapped
- * a SECOND registration of the same Label into `gui/`, leaving two KeepAlive jobs fighting
- * for one port.
- *
- * Both domains unconditionally rather than the one a probe reports: `bootout` against a
- * label a domain does not hold exits 3 and changes nothing, so enumerating first would buy
- * an extra round trip to learn what the verb itself already reports.
- */
+// `probeLaunchdLoadState` asks `gui/<uid>` AND `user/<uid>` because the two domains are independent
+// and hold separate service sets, while every MUTATING verb in this file addressed `gui/<uid>`
+// alone.
 export function launchdEvictionTargets(uid: number = process.getuid?.() ?? 0): string[] {
   return [`gui/${uid}/${LABEL}`, `user/${uid}/${LABEL}`];
 }
@@ -526,17 +507,7 @@ const LAUNCHD_SETTLE_ATTEMPTS = 125;
 
 const LAUNCHD_SETTLE_DELAY_MS = 200;
 
-/**
- * Wait for a `bootout` to finish.
- *
- * `bootout` is asynchronous: it returns before the job has exited, so an immediate
- * re-registration races it and gets "Bootstrap failed: 5: Input/output error" — which is
- * exactly what made the old back-to-back retry useless (#4236, defect 1d). Bounded on
- * purpose: a genuinely wedged domain must reach the diagnosable throw rather than hang.
- *
- * Synchronous because `installLaunchd` is (`ServiceOps.install` / `repairLaunchd` are
- * `() => void`), so this uses `Bun.sleepSync` and exposes the seam for tests.
- */
+/** Bounded on purpose: a genuinely wedged domain must reach the diagnosable throw rather than hang. */
 function settleLaunchdEviction(
   run: typeof runLaunchctl,
   target: string,
@@ -1001,19 +972,8 @@ export function startLaunchd(deps: {
   );
 }
 
-/**
- * Evict the job with the modern, domain-explicit verb, in EVERY domain that can hold it;
- * fall back to legacy `unload` only when `bootout` could not be run at all.
- *
- * `unload` cannot evict a job bootstrapped into the GUI domain (the same reason
- * `installLaunchd` stopped using it), so a stop built on it reported success while the
- * proxy kept serving. Exit 3 ("Boot-out failed: 3: No such process") is the not-loaded
- * case and is not a failure here.
- *
- * `gui/<uid>` alone was the remaining half of that bug: `probeLaunchdLoadState` reports a
- * `user/<uid>` job too, and against one of those this function exited 3 in the wrong domain
- * and returned as if it had stopped something. See {@link launchdEvictionTargets}.
- */
+// Evict the job with the modern, domain-explicit verb, in EVERY domain that can hold it; fall back
+// to legacy `unload` only when `bootout` could not be run at all.
 export function stopLaunchd(deps: { launchctl?: typeof runLaunchctl } = {}): void {
   const run = deps.launchctl ?? runLaunchctl;
   let spawnable = true;

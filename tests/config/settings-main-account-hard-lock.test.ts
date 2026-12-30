@@ -68,7 +68,6 @@ describe("main-account hard-lock setting", () => {
     expect(await response!.json()).toMatchObject({ ok: true, codexMainAccountHardLock: true });
     expect(Object.hasOwn(cfg, "codexMainAccountHardLock")).toBe(false);
     expect(Object.hasOwn(JSON.parse(readFileSync(getConfigPath(), "utf8")), "codexMainAccountHardLock")).toBe(false);
-    // The projection cannot distinguish an absent key from an explicit true: both are on.
     expect(loadConfig().codexMainAccountHardLock).toBeUndefined();
     expect(cfg.providers.example.baseUrl).toBe("https://example.test/v1");
   });

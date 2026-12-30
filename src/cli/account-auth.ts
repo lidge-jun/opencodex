@@ -251,6 +251,15 @@ function codexLoginCancelFailure(flowId: string | undefined): string {
   return `Could not cancel the started login flow.${flowId ? ` Flow: ${terminalSafeText(flowId)}` : ""}`;
 }
 
+function printOAuthInstructions(start: LoginStart, xaiDevice: boolean, managedM365: boolean): void {
+  writeLoginInstructions([
+    start.url ? `Open this URL to sign in:\n${terminalSafeText(start.url)}` : "",
+    xaiDevice ? terminalSafeText(start.instructions ?? "") : start.instructions ?? "",
+    start.deviceCode ? `Device code: ${terminalSafeText(start.deviceCode)}` : "",
+    managedM365 && start.flowId ? `Flow ID: ${terminalSafeText(start.flowId)}` : "",
+  ]);
+}
+
 async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | void> {
   const args = [...argv];
   const provider = args.shift()?.trim().toLowerCase();
@@ -446,14 +455,7 @@ async function login(argv: string[], deps: RuntimeApiDeps): Promise<number | voi
     } catch { cleanupFailed = true; }
     throw new AccountOperationError(`Running proxy does not support xAI device login; restart or upgrade it.${cleanupFailed ? " Could not cancel the unintended login flow." : ""}`);
   }
-  if (!wantsJson) {
-    writeLoginInstructions([
-      start.url ? `Open this URL to sign in:\n${terminalSafeText(start.url)}` : "",
-      provider === "xai" && device ? terminalSafeText(start.instructions ?? "") : start.instructions ?? "",
-      start.deviceCode ? `Device code: ${terminalSafeText(start.deviceCode)}` : "",
-      managedM365 && start.flowId ? `Flow ID: ${terminalSafeText(start.flowId)}` : "",
-    ]);
-  }
+  if (!wantsJson) printOAuthInstructions(start, xaiDevice, managedM365);
   if (code) {
     const submitted = await runtimeRequest("/api/oauth/login/code", {
       method: "POST", redirect: "error",
@@ -575,5 +577,3 @@ export async function handleAccountAuthCommand(sub: string, argv: string[], deps
   if (!action) return null;
   return runAccountAction(sub, argv, action, runCliAction);
 }
-
-export const ACCOUNT_AUTH_USAGE = USAGE;

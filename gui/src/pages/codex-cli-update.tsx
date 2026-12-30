@@ -9,12 +9,6 @@ import {
   type CodexCliUpdateJobView, type CodexCliUpdatePlanView,
 } from "../codex-cli-update-api";
 
-/*
- * Codex CLI update (#2811): a read-only Check, then one explicitly confirmed Apply of exactly the
- * plan on screen. The server binds the planId, refuses a changed plan and owns the install; this
- * panel never re-plans, never retries an ambiguous result and never reaches another machine.
- */
-
 const POLL_MS = 1500;
 const POLL_READ_FAILURES = 5;
 const PERMANENT_STORE = new Set(["store_full", "unsupported_store", "unsafe_store"]);

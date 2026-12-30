@@ -2,23 +2,9 @@ import { createHash } from "node:crypto";
 import type { OcxParsedRequest, OcxProviderConfig } from "../../types";
 import type { IncomingMeta } from "../base";
 
-/**
- * Conversation identity and turn ordering.
- *
- * Both live together because they answer one question: which turn may run, and on whose state. A
- * conversation is neither a model id nor a request — it is the thing that owns a StepCode process.
- */
+/** Conversation identity and turn ordering. */
 
-/**
- * Identify the conversation this request belongs to.
- *
- * StepCode keeps a conversation only inside one process, so every request of a Codex thread has to
- * land on the same session. The thread identity is what Codex already sends on EVERY request —
- * `thread-id`, then the session-affinity headers — which is the resolution `devin`, `zed`, `cursor`
- * and `google` use, and it works on the first request of a conversation. `previous_response_id` and
- * the proxy's continuation store are only fallbacks: depending on persisted provider state would mean
- * a conversation silently restarting whenever that store misses an entry.
- */
+/** Identify the conversation this request belongs to. */
 export function conversationHandle(parsed: OcxParsedRequest, incoming: IncomingMeta): string | undefined {
   const own = incoming.headers.get("thread-id")?.trim() || parsed._codexOwnThreadId?.trim();
   if (own) return `own:${own}`;
@@ -35,9 +21,8 @@ export function conversationHandle(parsed: OcxParsedRequest, incoming: IncomingM
   }
   if (parsed.previousResponseId) return `response:${parsed.previousResponseId}`;
   // Deliberately undefined rather than a shared "default": Claude Code, Grok Build and generic Chat
-  // clients all send requests with no identity, and collapsing them onto one handle would let one
-  // client read another's context and deliver its tool result into another's query. The caller mints
-  // a private ref instead, so an identity-less request gets its own process and forgets it.
+  // clients all send requests with no identity, and collapsing them onto one handle would let one client
+  // read another's context and deliver its tool result into another's query.
   return undefined;
 }
 
@@ -63,13 +48,7 @@ export function ownedConversationHandle(
 /** How many turns may queue behind one conversation before a caller is told to retry. */
 export const MAX_QUEUED_TURNS = 2;
 
-/**
- * Hard ceiling on waiting for a terminal event from the CLI.
- *
- * The turn would otherwise wait for the client's abort, and a client that never aborts (or a CLI that
- * went quiet) would hold the conversation lock for the life of the process. Set well above
- * StepCode's own 120s tool window so a legitimate slow tool is never cut short.
- */
+/** Hard ceiling on waiting for a terminal event from the CLI. */
 
 interface ConversationLock {
   /** Settles when every queued turn ahead of this one has finished. */
@@ -78,26 +57,10 @@ interface ConversationLock {
   waiters: number;
 }
 
-/**
- * Per-conversation serialisation.
- *
- * StepCode serves ONE query per process, and this proxy's turn state is keyed by that process, so two
- * overlapping turns on one conversation overwrite each other's runtime, interrupt each other's query
- * and close each other's session — which is exactly what two clients sharing a `thread-id` produce,
- * and it was measured as both requests failing with `SESSION_NOT_FOUND` and `step_cli_session_closed`.
- * Turns are therefore queued in arrival order.
- *
- * Sequential traffic is unaffected: a turn that finishes before the next arrives takes an empty chain
- * and completes without yielding.
- */
+/** Per-conversation serialisation. */
 const conversationLocks = new Map<string, ConversationLock>();
 
-/**
- * The caller was turned away at the queue cap and never owned the conversation.
- *
- * A distinct class so the adapter can tell an admission refusal (the current owner and its queue are
- * untouched and must stay that way) from a failure raised by a turn that did own the conversation.
- */
+/** The caller was turned away at the queue cap and never owned the conversation. */
 export class ConversationQueueFullError extends Error {
   override readonly name = "ConversationQueueFullError";
 }

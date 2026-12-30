@@ -4,13 +4,7 @@ import { repairFreeformToolInput } from "../../responses/apply-patch-envelope";
 import { contextAfter, deferredContinuationBreak, splitAtPossibleSerializedToolCall, MAX_TAG_LENGTH, TAG_SUFFIX, type TextContext } from "./serialized-tool-call-markup";
 export { splitAtPossibleSerializedToolCall } from "./serialized-tool-call-markup";
 
-/**
- * Streaming bounds (ingestStreaming only; buffered reconciliation already knows its structured calls).
- * MAX_HELD_BYTES is a runaway guard on held text plus queued events, far below the translator budget,
- * so a large duplicated write inside the block is still reconciled. MAX_TRAILING_CHARS bounds the
- * latency case: a duplicated block is the tail of the content (#5548), so a closed block followed by
- * this much prose, with no block open after it, is treated as prose and released.
- */
+/** Streaming bounds (ingestStreaming only; buffered reconciliation already knows its structured calls). */
 const MAX_HELD_BYTES = 4 * 1024 * 1024;
 const MAX_TRAILING_CHARS = 8 * 1024;
 export const MAX_STANDALONE_CANDIDATES = 128;
@@ -58,15 +52,7 @@ function endsWithAt(text: string, from: number, to: number, suffix: string): boo
   return to - suffix.length >= from && text.startsWith(suffix, to - suffix.length);
 }
 
-/**
- * The block starting at `offset`, read by delimiter scan so an unterminated block costs linear time.
- * MiMo's echo may close a freeform body with a stray `</parameter>` and may omit `</function>`
- * (#5724), the grammar the Command Code reader accepts too. The first `</tool_call>` preceded by
- * `</function>` closes the block, so a body can still carry a literal `</tool_call>` or header;
- * with none before the next line-start block header, the first `</tool_call>` does. That header only
- * bounds an unclosed candidate: with no close at all before it, it is body text, and a closed
- * `</function></tool_call>` after it still ends the block.
- */
+/** The block starting at `offset`, read by delimiter scan so an unterminated block costs linear time. */
 function blockAt(text: string, offset: number, nextHeaderAt: (from: number) => number): SerializedToolCall | undefined {
   BLOCK_HEADER.lastIndex = offset;
   const header = BLOCK_HEADER.exec(text);
@@ -153,10 +139,8 @@ export function recoverStandaloneBareBlocks(
   });
 }
 
-/**
- * The first block, and only when the text after it is exactly one repetition of that same block
- * (trailing whitespace allowed). The returned range covers the pair and any trailing whitespace.
- */
+// The first block, and only when the text after it is exactly one repetition of that same block (trailing
+// whitespace allowed).
 function repeatedCallIn(text: string, context?: TextContext): SerializedToolCall | undefined {
   const first = callsIn(text, context)[0];
   if (!first) return undefined;
@@ -164,12 +148,7 @@ function repeatedCallIn(text: string, context?: TextContext): SerializedToolCall
   return { ...first, end: text.length };
 }
 
-/**
- * Holds possible duplicate text within the shared translator budget until the dispatch outcome is
- * known. While a block candidate is open, any other event (reasoning) is queued at its position in
- * the held text rather than overtaking it or forcing the block out early, and `drain` restores the
- * original order.
- */
+/** Holds possible duplicate text within the shared translator budget until the dispatch outcome is known. */
 export class SerializedToolCallContentBuffer {
   releasedAnswerText = false;
   private text = "";
@@ -273,12 +252,7 @@ export class SerializedToolCallContentBuffer {
     return split.emit;
   }
 
-  /**
-   * Streaming ingest with bounded retention. Past either bound the stream prefers delivering text
-   * over suppressing a possible duplicate: everything held is released in order, nothing is
-   * suppressed (the behaviour before #5548 for that block), and scanning resumes from the carried
-   * context. The size bound is checked before the delta is retained.
-   */
+  /** Streaming ingest with bounded retention. */
   ingestStreaming(delta: string): AdapterEvent[] {
     const deltaBytes = this.appendedByteLength(delta);
     if (this.hasOpenTag && this.bytes + deltaBytes > MAX_HELD_BYTES) {
@@ -308,11 +282,7 @@ export class SerializedToolCallContentBuffer {
     return this.text;
   }
 
-  /**
-   * Passes a non-text event through, in order. With an open block candidate held, the event is
-   * queued behind the held text and a heartbeat stands in for it; with only a partial prefix held (no complete opening tag yet),
-   * that prefix cannot be a whole duplicate and is released ahead of the event.
-   */
+  /** Passes a non-text event through, in order. */
   hold(event: AdapterEvent): AdapterEvent[] {
     if (!this.hasOpenTag) return [...this.drain([]), event];
     const eventBytes = Buffer.byteLength(JSON.stringify(event));
@@ -325,10 +295,8 @@ export class SerializedToolCallContentBuffer {
     return [{ type: "heartbeat" }];
   }
 
-  /**
-   * Drains held text and queued events in their original order, suppressing only blocks that
-   * duplicate a dispatched call; pass an empty list on failure to preserve everything.
-   */
+  // Drains held text and queued events in their original order, suppressing only blocks that duplicate a
+  // dispatched call; pass an empty list on failure to preserve everything.
   drain(structuredCalls: readonly StructuredToolCallReference[]): AdapterEvent[] {
     return this.drainRanges(duplicatedSerializedToolCallRanges(this.text, structuredCalls, this.context));
   }
@@ -407,11 +375,7 @@ function freeformBody(value: string): string {
   return value.replace(/^\r?\n/, "").trimEnd();
 }
 
-/**
- * Whether a structured call's freeform input already equals the body of `repeated`. Such a call
- * explains the repeated pair on its own, which is what competes with a doubled call in the same
- * batch: both readings account for the two blocks, and the response never says which one it meant.
- */
+/** Whether a structured call's freeform input already equals the body of `repeated`. */
 function agreesWithRepeatedBlock(
   structured: StructuredToolCallReference,
   repeated: SerializedToolCall,
@@ -472,11 +436,8 @@ export function stripDuplicatedSerializedToolCalls(
   return result + text.slice(cursor);
 }
 
-/**
- * The reduced arguments when the freeform body of the repeated block is written twice in the
- * single string "input" field, or undefined for any other shape. Only the batch reconciler may
- * apply it: the reduction rewrites executable arguments, so it needs a uniqueness proof.
- */
+// The reduced arguments when the freeform body of the repeated block is written twice in the single
+// string "input" field, or undefined for any other shape.
 function doubledInputReduction(
   argumentsText: string,
   functionNames: ReadonlySet<string>,
@@ -546,11 +507,7 @@ export interface StructuredToolCallInput {
 
 /**
  * Repairs the arguments of every structured call in one response against the visible text that
- * response carried, and returns them in input order. The per-call prefix repair stands alone,
- * because the markup it proves is matched against that call's own repaired input. The
- * doubled-input reduction is applied only when exactly one call in the batch explains the repeated
- * pair, including doubled shapes that cannot themselves be rewritten. It rewrites executable
- * arguments, so a second explanatory call leaves the pair ambiguous.
+ * response carried, and returns them in input order.
  */
 export function reconcileStructuredToolCalls(
   calls: readonly StructuredToolCallInput[],
@@ -597,15 +554,7 @@ function emptyObjectArguments(text: string): boolean {
   }
 }
 
-/**
- * Applies the doubled-input reduction across the batch. The doubled shape is valid JSON, so the
- * prefix repair returns it untouched, and the reduction only ever rewrites a call the repair left
- * alone. A call whose input already equals the repeated body is a competing explanation, not a
- * bystander: both readings account for the pair and the response never picks one, so a batch with
- * two qualifying calls keeps every argument exactly as sent. The reduction then rewrites nothing,
- * and the range matcher keeps the markup when a doubled call competes with an agreeing call.
- * An already-agreeing call leaves nothing to reduce.
- */
+/** Applies the doubled-input reduction across the batch. */
 function reduceUnambiguousDoubledInput(
   references: readonly StructuredToolCallReference[],
   serializedText: string,
@@ -629,9 +578,6 @@ function reduceUnambiguousDoubledInput(
 /**
  * One structured call as the reconciler sees it: both the wire name and its restored client name
  * identify it, and its arguments are repaired against the visible text the same response carried.
- * A single call is its own batch, so the doubled-input reduction still applies here; a caller
- * holding several calls of one response must pass them together to
- * `reconcileStructuredToolCalls` so the reduction sees all of them.
  */
 export function reconcileStructuredToolCall(
   wireName: string,
@@ -644,10 +590,7 @@ export function reconcileStructuredToolCall(
 
 /**
  * Buffered-response counterpart of the streaming path, applied in place to the content events in
- * `events[start, end)`. It replays them through the same buffer the stream uses, so both paths
- * share one rule set: text carries its line and fence context across events (the inline-think
- * splitter may cut one answer into several), any other event keeps its place relative to held
- * text, and only text still held at the end is matched against the structured calls.
+ * `events[start, end)`.
  */
 export function reconcileSerializedToolCallEvents(
   events: AdapterEvent[],

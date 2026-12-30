@@ -586,10 +586,6 @@ function classifyHistoryDatabase(path: string, budget: RolloutInspectionBudget):
         return indeterminate("history", resolved.path, "history row has no provider metadata");
       }
     }
-    // A bare opencodex row is not proof that OpenCodex owns a reversible transition: it may
-    // belong to any routed provider and has no native target without the backup manifest.
-    // Keep detecting interrupted metadata on native rows, but let the manifest classifier
-    // below be the authority for provenance-backed routed rows.
     const rollouts = classifyReferencedRollouts(
       "history",
       rows

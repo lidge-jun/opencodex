@@ -15,7 +15,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
-export type CursorBuild = "private-inference" | "regular";
+type CursorBuild = "private-inference" | "regular";
 
 export interface CursorInstall {
   build: CursorBuild;
@@ -32,7 +32,7 @@ export interface CursorDetectDeps {
   listDir(path: string): string[];
 }
 
-export function realCursorDetectDeps(): CursorDetectDeps {
+function realCursorDetectDeps(): CursorDetectDeps {
   return {
     platform: process.platform,
     homedir: homedir(),

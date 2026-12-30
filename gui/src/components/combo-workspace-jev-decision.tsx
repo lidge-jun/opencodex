@@ -19,7 +19,7 @@ import {
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { Select } from "../ui";
 
-export type JevDecisionPatch = {
+type JevDecisionPatch = {
   decisionProvider?: string | null;
   decisionModel?: string | null;
   decisionTimeoutMs?: number | null;
@@ -39,11 +39,6 @@ const METHOD_LABEL_KEYS: Record<JevDecisionMethod, TKey> = {
   model: "cws.jev.method.model",
 };
 
-/**
- * "Decision method" for a JEV combo: TypeSafe, a System One-compatible server, or any model
- * opencodex routes. Callers render it only for `strategy: "jev"`. The Test button probes the
- * unsaved selection through POST /api/combos/decision-test; nothing is written.
- */
 export function ComboJevDecisionSection({
   idPrefix,
   apiBase,

@@ -17,11 +17,9 @@ export interface UsageSummaryCacheEntry {
   /** path/dev/ino/birthtime only; appends keep this stable. */
   identityKey: string;
   maxReadBytes: number;
-  /** Shape of the cached summary; absent on entries built before coverage counts existed. */
   shapeVersion?: number;
   /** userCostOverlayVersion() when the summary was computed; overlay edits invalidate the entry. */
   overlayVersion: number;
-  /** Local calendar zone used to build day/range buckets. */
   timeZone: string;
   expiresAt: number;
   /** Generation freshness: ignore size/mtime until this instant. */

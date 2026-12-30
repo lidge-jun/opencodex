@@ -175,7 +175,6 @@ function completedResponses(model = PREFERRED_MODEL): Response {
   });
 }
 
-/** Canonical ChatGPT always answers the adapter-forced upstream stream with SSE. */
 function completedCanonicalSse(model = PREFERRED_MODEL): Response {
   const response = {
     id: "resp_main_read_fence",
