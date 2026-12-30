@@ -94,6 +94,7 @@ function createApplyContext(planId: string, deps: CodexCliApplyDeps) {
     if (!state.preserveStage || !owner?.rollback || state.uncertain || state.cleanupPending || state.ownerRegistrationPending || owner.child) return false;
     try {
       if (!await owner.rollback()) return false;
+      if (state.releaseSelection) { await state.releaseSelection(); state.releaseSelection = undefined; }
       owner.rollback = undefined;
       state.preserveStage = false;
       return true;
@@ -240,7 +241,6 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
           await owner.authority.verify();
           await observeWindowsInstall(evidence.prefix); await inspect();
         }
-        if (state.releaseSelection) { await state.releaseSelection(); state.releaseSelection = undefined; }
         if (state.installationWindowHeld) { deps.commitWindow!.exit(); state.installationWindowHeld = false; }
         await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
         await owner.authority.removeStaging();

@@ -816,7 +816,7 @@ function deferOnConcurrentWrite(restore: () => RestoreJournalResult): RestoreJou
   try { return restore(); }
   catch (error) {
     if (!(error instanceof ConfigWriteContentChanged)) throw error;
-    console.error("⚠️ A Codex configuration file changed during journal recovery; the change was not overwritten and the journal was kept for the next start.");
+    console.error(`⚠️ ${error.retryable ? "A Codex configuration file changed during journal recovery; the change was not overwritten and the" : `${error.message}. The`} journal was kept for the next start.`);
     return null;
   }
 }

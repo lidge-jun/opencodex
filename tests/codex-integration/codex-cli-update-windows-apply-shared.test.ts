@@ -48,6 +48,7 @@ async function exerciseDesktopRecovery(unmodified: boolean) {
   let finalPins: boolean[] = [];
   const unchanged = unmodified ? spyOn(desktopPublication, "installDesktopPackages")
     .mockImplementation(() => { unchangedCalls++; return "unmodified"; }) : undefined;
+  let finalChecks = 0, heldAfterRefusal = 0;
   const aclCheck = spyOn(acl, "verifyWindowsEntriesAclAsync");
   const verify = aclCheck.getMockImplementation();
   if (!verify) throw new Error("missing_temp_ancestry_verifier");
@@ -59,6 +60,7 @@ async function exerciseDesktopRecovery(unmodified: boolean) {
       if (terminal && entries.some(entry => entry.path.endsWith("codex-shim.json"))) {
         await Promise.resolve();
         finalPins = d.paths.map(path => { try { open(path); return false; } catch { return true; } });
+        if (unmodified && ++finalChecks === 1) return false;
       }
       return verify(entries, timeout);
     });
@@ -71,7 +73,9 @@ async function exerciseDesktopRecovery(unmodified: boolean) {
       inspect: async input => {
         const readingOriginal = unmodified ? unchangedCalls > 0 : terminal && deferredScans === 2;
         if (readingOriginal && ++restorationReads === 1) throw new Error("fixture_read_interrupted");
-        return inspectCodexCliInstall(input);
+        const seen = await inspectCodexCliInstall(input);
+        if (unmodified && restorationReads === 3) return { ...seen, packageVersion: "0.0.0" };
+        return seen;
       },
       scanProcesses: () => terminal && ++deferredScans === 1 ? { kind: "unavailable" } : f.deps.scanProcesses(),
       startWindowsChild: command => {
@@ -97,6 +101,12 @@ async function exerciseDesktopRecovery(unmodified: boolean) {
     const deadline = performance.now() + WINDOWS_APPLY_CHILD_BUDGET_MS;
     do {
       recovered = await recoverWindowsCodexCliInstallations();
+      if (unmodified && finalChecks === 1) {
+        expect(recovered).toBe(0);
+        expect(d.owner()).not.toBe(0);
+        for (const path of d.paths) expect(() => open(path)).toThrow();
+        heldAfterRefusal++;
+      }
       if (deferredScans === 1 || restorationReads === 1) {
         expect(deferredScans === 1 && restorationReads === 1).toBe(false);
         expect(recovered).toBe(0);
@@ -106,7 +116,8 @@ async function exerciseDesktopRecovery(unmodified: boolean) {
       if (!recovered) await new Promise<void>(resolve => setImmediate(resolve));
     } while (!recovered && performance.now() < deadline && (!deferredScans && !restorationReads || ++retries < 100));
     if (recovered) liveFixtureRoots.delete(f.root);
-    expect([deferredScans, restorationReads]).toEqual([unmodified ? 0 : 2, 2]);
+    if (unmodified) expect([heldAfterRefusal, finalChecks]).toEqual([2, 2]);
+    expect([deferredScans, restorationReads]).toEqual(unmodified ? [0, 4] : [2, 2]);
     expect(finalPins).toEqual(d.paths.map(() => true));
     expect([recovered, await recoverWindowsCodexCliInstallations(), d.calls.installs]).toEqual([1, 0, 1]);
     expect([unchangedCalls, d.calls.probes, waits]).toEqual(unmodified ? [1, 0, 0] : [0, 1, 2]);

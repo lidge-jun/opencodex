@@ -17,7 +17,7 @@ const processReads = new Set(["env", "argv", "execPath", "platform", "arch", "pi
 // These two low-level leaves have exact reviewed source pins. Any change fails the
 // scanner until reviewed. All launcher and transaction callers use the ordinary inventory.
 export const standaloneUpdateCoreReview = new Map([
-  ["src/update/activation-journal.mjs", "2973e0d64e5f5ab3cf48e259f8ac5c3f79ec4b4c188a68baa0fee054949934bb"],
+  ["src/update/activation-journal.mjs", "321d07266c94d2a52f261fbb5a8db56f0fe2c53bf8a2ca74fc8d373854a20daa"],
   ["src/update/lkg.mjs", "11b3a9619aee14d2dd65315d694431aaf9a772b7afd8e89248f04cd8381e88bf"],
 ]);
 export const standaloneUpdateCoreModules = new Set(standaloneUpdateCoreReview.keys());

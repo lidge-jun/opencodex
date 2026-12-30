@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { atomicWriteFile, type AtomicWriteHooks } from "../../config/atomic-write";
 import { readBoundedRegularFileSync } from "../../lib/bounded-file-read";
+import { editableText } from "../../lib/editable-text";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
 import { claudeConfigDir } from "../auth-detect";
 import { invalidateClaudeCodeServedCatalog } from "./cli-catalog";
@@ -82,18 +83,20 @@ function settingsPath(configDir: string): string {
 function readSettings(
   path: string,
   options: SettingsReadOptions = {},
-): { doc: SettingsDoc; raw: string } | { error: "missing" | "unreadable" } {
+): { doc: SettingsDoc; bytes: Buffer } | { error: "missing" | "unreadable" } {
+  let bytes: Buffer;
   let raw: string;
   try {
-    raw = options.maxBytes === undefined ? readFileSync(path, "utf8")
-      : readBoundedRegularFileSync(path, options.maxBytes, { followFinalSymlink: true }).toString("utf8");
+    bytes = options.maxBytes === undefined ? readFileSync(path)
+      : readBoundedRegularFileSync(path, options.maxBytes, { followFinalSymlink: true });
+    raw = editableText(bytes, path);
   } catch (error) { // no-excuse-ok: catch -- an absent settings file is the fresh-install state.
     return { error: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unreadable" };
   }
   try {
     const parsed = JSON.parse(raw) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { error: "unreadable" };
-    return { doc: parsed as SettingsDoc, raw };
+    return { doc: parsed as SettingsDoc, bytes };
   } catch { // no-excuse-ok: catch -- a corrupt settings file must be reported, not overwritten.
     return { error: "unreadable" };
   }
@@ -269,7 +272,7 @@ export function captureClaudeInterceptSettingsRollback(
       const next = settingsText(current.doc);
       const receipt = { before: readNoProxyReceiptBytes(configDir), beforeValid: false,
         next: !restoreNoProxy ? "keep" as const : previousReceipt === null ? null : { text: previousReceipt } };
-      return recordClaudeSettingsChange(configDir, { kind: "connect", from: current.raw, next, receipt }, publish => {
+      return recordClaudeSettingsChange(configDir, { kind: "connect", from: current.bytes, next, receipt }, publish => {
         publish(hooks => writeSettings(path, next, hooks));
         if (restoreNoProxy) {
           if (previousReceipt === null) return invalidateNoProxyReceipt(configDir);
@@ -321,7 +324,7 @@ function applyAlone(env: ClaudeInterceptEnv, configDir: string, onlyStale = fals
   // An interrupted apply never puts the earlier receipt back: it is dropped below because it may describe the wrong value.
   const receipts = { before: readNoProxyReceiptBytes(configDir), beforeValid: false,
     next: receipt !== null ? { text: receipt } : state.kind === "absent" ? null : "keep" as const };
-  return recordClaudeSettingsChange(configDir, { kind: "connect", from: "raw" in read ? read.raw : null, next, receipt: receipts }, publish => {
+  return recordClaudeSettingsChange(configDir, { kind: "connect", from: "bytes" in read ? read.bytes : null, next, receipt: receipts }, publish => {
     // A new ownership episode, or a new NO_PROXY value, makes any existing receipt describe the
     // wrong value. Drop it before writing, and write nothing when it cannot be dropped.
     if ((state.kind === "absent" || noProxy !== null) && !invalidateNoProxyReceipt(configDir)) {
@@ -394,7 +397,7 @@ function removeAlone(ownedCaPath: string, configDir: string): ClaudeInterceptSet
   else read.doc.env = env;
   const next = settingsText(read.doc);
   const receipts = { before: receiptBytes, beforeValid: receiptValid, next: null };
-  const refused = recordClaudeSettingsChange(configDir, { kind: "disconnect", from: read.raw, next, receipt: receipts }, (publish): ClaudeInterceptSettingsWrite | null => {
+  const refused = recordClaudeSettingsChange(configDir, { kind: "disconnect", from: read.bytes, next, receipt: receipts }, (publish): ClaudeInterceptSettingsWrite | null => {
     if (!invalidateNoProxyReceipt(configDir)) return { ok: false, reason: "unreadable", path: noProxyReceiptPath(configDir) };
     try {
       publish(hooks => persistSettings(path, next, hooks));
