@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../src/bridge";
 import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { decodeReasoningEnvelope, encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { parseRequest } from "../../src/responses/parser";

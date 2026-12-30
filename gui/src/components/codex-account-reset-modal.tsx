@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useI18n, type TFn } from "../i18n/shared";
+import { useI18n, type TFn } from "../i18n/translation-context";
 import { IconAlert, IconTicket } from "../icons";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { CodexCreditItem, CreditExpiry } from "./codex-account-pool-helpers";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
+import { CodexCreditItem, CreditExpiry } from "./codex-account-pool-badges";
 import type { ResetCreditRequest, ResetCreditResult } from "./codex-account-pool-handlers";
 import { readResetCreditHold, writeResetCreditHold, type ResetCreditHold } from "./codex-reset-credit-hold";
 import { formatCreditDate } from "../intl-formatters";
-import { expiryTime, usableResetCredits, type CodexResetCredit } from "./codex-account-pool-utils";
+import { expiryTime, usableResetCredits, type CodexResetCredit } from "./codex-reset-credits";
 import { ResetSessionNotice } from "./reset-session-notice";
 import type { ResetSessionPairing } from "../reset-session-pairing";
 

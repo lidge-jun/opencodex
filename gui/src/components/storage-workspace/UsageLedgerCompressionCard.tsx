@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { formatBytes } from "../../format-bytes";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 
 interface UsageLedgerStatusDto {

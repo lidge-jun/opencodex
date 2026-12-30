@@ -1,5 +1,5 @@
 import { useCallback, useId, useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
 import { type SubagentSurfaceMode, subagentSurfaceLabel } from "../subagent-surface";
 import { useManagedDialog } from "./shared/use-managed-dialog";

@@ -41,7 +41,7 @@ export function parseNumericVersionToken(output: string, maxLength = 4096): stri
   return undefined;
 }
 
-export interface AcpVersionProbeCache<TVerdict> {
+interface AcpVersionProbeCache<TVerdict> {
   probe(params: {
     binary: string;
     run: (resolvedPath: string) => Promise<string | undefined>;

@@ -4,7 +4,6 @@
  */
 import type { ArtifactClass } from "../constants";
 import { MAX_SANITIZED_STRING_FIELD } from "../constants";
-import { jcsStringify } from "../digest";
 import { redactSecretString } from "../../lib/redact";
 
 const FORBIDDEN_KEY = /^(?:authorization|proxy-authorization|cookie|set-cookie|api[-_]?key|x-api-key|token|secret|password|email|prompt|messages|content|body|url|hostname|baseUrl|path|account|alias)$/i;
@@ -620,8 +619,4 @@ export function truncateUtf8(value: string, maxBytes: number): string {
 /** Stable privacy boundary for diagnostic text that may be persisted. */
 export function sanitizeDiagnostic(value: unknown): string {
   return scrubString(value instanceof Error ? value.message : String(value));
-}
-
-export function sanitizedJsonBytes(value: unknown): Uint8Array {
-  return new TextEncoder().encode(jcsStringify(scrubValue(value, 0)));
 }

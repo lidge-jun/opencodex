@@ -1,5 +1,5 @@
 import { providerIconPaint, providerIconSrc } from "../../provider-icons";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 
 export function ProviderMark({ name, className }: { name: string; className?: string }) {
   const src = providerIconSrc(name);

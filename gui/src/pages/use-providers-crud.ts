@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import type { ProviderUpdatePatch, ProviderUpdateResult } from "../components/provider-workspace/types";
 import { apiErrorMessage, errorMessageFrom } from "../api-error";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";

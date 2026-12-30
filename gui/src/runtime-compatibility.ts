@@ -3,7 +3,7 @@ import { apiSessionRevision, currentApiTargets, fetchApiSessionValidation, setMa
 import { isConnectedRuntime, type ApiPlane } from "./api-targets";
 import { withFetchDeadline } from "./bounded-fetch";
 import { catalogValue, type TKey } from "./i18n/loader";
-import { getActiveLocale, interpolate } from "./i18n/shared";
+import { getActiveLocale, interpolate } from "./i18n/translation-context";
 import { isCleanupWrite, isMissingFromLegacy, isVersionedWrite } from "./management-write-routes";
 import { NO_BUILD, readServerRuntime, type BuildIdentity, type RuntimeSource, type ServerRuntime } from "./server-build";
 import { hasUnsavedInput } from "./unsaved-input";

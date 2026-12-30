@@ -5,7 +5,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import Usage from "../src/pages/Usage";
 import { LanguageProvider } from "../src/i18n/provider";
-import { LOCALES } from "../src/i18n/shared";
+import { LOCALES } from "../src/i18n/translation-context";
 import { usageV2Copy } from "../src/i18n/v2-pages/usage-copy";
 import { isUsageReport } from "../src/components/v2-usage/usage-validation";
 import { SOURCE_CLIENTS } from "../src/components/v2-usage/usage-source";

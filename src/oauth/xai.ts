@@ -314,7 +314,7 @@ export async function postXaiToken(
    // No `cause`: a JSON parse error can quote the token response.
    throw new XaiTokenRequestError(undefined,undefined,"xAI token request failed: unreadable response");
   }
-  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal);}throw last;
+  }const error=await readTokenError(response);last=error;if(!(response.status===429||(retryAmbiguous&&response.status>=500))||attempt===max)throw error;if(signal?.aborted)throw error;const delay=retryDelay(attempt,response.headers.get("retry-after"),random);if(delay===undefined)throw error;await sleepAbortable(delay,sleep,signal).catch((reason:unknown)=>{throw retryAmbiguous?reason:error;});}throw last;
 }
 
 function credentialsFromTokenPayload(payload: XaiTokenPayload, refreshFallback = ""): OAuthCredentials {

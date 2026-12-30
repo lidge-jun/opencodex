@@ -84,5 +84,5 @@ be released by an ordinary run.
 
 Apps up to v2.100.38 only know the stable feed. They reach the preview channel after one stable update.
 
-Tests: `tests/update/update-desktop-channel.test.ts`, `tests/ci-workflows/desktop-update-feed.test.ts`,
-`desktop/src-tauri/src/updater_channel_tests.rs` and `desktop/src-tauri/src/updater_switch_tests.rs`.
+Tests: tests/update/update-desktop-channel.test.ts, tests/ci-workflows/desktop-update-feed.test.ts,
+desktop/src-tauri/src/updater_channel_tests.rs and desktop/src-tauri/src/updater_switch_tests.rs.

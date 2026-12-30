@@ -9,7 +9,7 @@ import { getConfigPath, loadConfig } from "../../src/config";
 import { coldRosterIds, knownModelIdsForProvider, routeModel } from "../../src/router";
 import { parseSyntheticRowId } from "../../src/server/fast-row";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
-import { fetchAllModels } from "../../src/server/management/shared";
+import { fetchAllModels } from "../../src/server/management/model-discovery";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 

@@ -28,7 +28,7 @@ const decoder = new TextDecoder();
 export const CURSOR_EXTERNAL_ROOT_BLOB_LIMIT = 192;
 export const CURSOR_EXTERNAL_ROOT_BYTE_LIMIT = 512 * 1024;
 /** Honest placeholder when native Composer history has a toolCall with no matching toolResult. */
-export const CURSOR_MISSING_TOOL_RESULT = "[missing tool_result for this tool_use in history]";
+const CURSOR_MISSING_TOOL_RESULT = "[missing tool_result for this tool_use in history]";
 /** Byte budget for the serialized arguments named inside ONE replayed tool-result envelope. */
 export const CURSOR_INVOCATION_ARGUMENTS_BYTE_LIMIT = 2 * 1024;
 
@@ -41,12 +41,12 @@ const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
 const LEGACY_IMAGE_PLACEHOLDER_BUDGET =
   "[image input unsupported by Cursor adapter phase 3: auto]".length;
 
-export type DecodedResultPart =
+type DecodedResultPart =
   | { kind: "text"; text: string }
   | { kind: "image"; bytes: Uint8Array; mimeType: string }
   | { kind: "undecodable" };
 
-export type NormalizedToolResult = { text: string; isError: boolean };
+type NormalizedToolResult = { text: string; isError: boolean };
 
 /**
  * Join message content parts into plain text with an explicit policy for image parts:

@@ -4,7 +4,7 @@ import { act, createElement, StrictMode, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import { CodexAccountPoolMainCard } from "../src/components/codex-account-pool-main-card";
-import type { CodexAccountEntry } from "../src/components/codex-account-pool-types";
+import type { CodexAccountEntry } from "../src/hooks/useCodexAccountPool";
 import { useMainDeviceReauth } from "../src/components/use-main-device-reauth";
 
 type Hook = ReturnType<typeof useMainDeviceReauth>;

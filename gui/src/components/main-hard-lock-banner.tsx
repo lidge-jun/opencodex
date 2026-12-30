@@ -4,7 +4,7 @@ import { formatQuotaPercent } from "../quota-summary";
 import { navigateHash } from "../hash-routing";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 import { parseHardLockOverrides } from "../main-hard-lock-parse";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
 import { isValidDateTimestampMs } from "../../../src/codex/quota-types";
 

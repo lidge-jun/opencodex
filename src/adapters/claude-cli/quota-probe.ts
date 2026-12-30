@@ -40,9 +40,9 @@ export { computeCanonicalClaudeIdentityKey } from "./profile-identity";
 const execFileAsync = promisify(nodeExecFile);
 const STATUS_PROBE_TIMEOUT_MS = 8_000;
 
-export type ClaudeQuotaProbeStatus = ClaudeProfileQuotaStatus;
+type ClaudeQuotaProbeStatus = ClaudeProfileQuotaStatus;
 
-export interface ClaudeRateLimitObservation {
+interface ClaudeRateLimitObservation {
   quota: Partial<ProviderQuota>;
   rejected: boolean;
   resetAt?: number;
@@ -52,7 +52,7 @@ export interface ClaudeRateLimitObservation {
   modelFamily?: string;
 }
 
-export interface ClaudeParsedUsageOutput {
+interface ClaudeParsedUsageOutput {
   status: ClaudeQuotaProbeStatus;
   quota?: ProviderQuota;
   identity?: ClaudeCliProfileIdentity;

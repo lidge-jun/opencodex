@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { upstreamWireForAdapter } from "../../../../src/protocols/contract";
 import type { ProtocolAdapterSource, ProtocolProviderSummaryV1 } from "../../../../src/protocols/dto";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { fetchProtocolProviderSummary } from "../../protocol-api";
 import { protocolHopLabel } from "../protocols/protocol-labels";
 import { vllmAdapterMismatch } from "../../provider-payload";

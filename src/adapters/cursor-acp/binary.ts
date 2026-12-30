@@ -14,10 +14,10 @@ import {
 } from "../acp-core/binary";
 import { extractAcpAgentIdentityFields } from "../acp-core/framing";
 
-export const CURSOR_ACP_DEFAULT_BIN = "cursor-agent";
+const CURSOR_ACP_DEFAULT_BIN = "cursor-agent";
 export const CURSOR_ACP_BIN_ENV = "OPENCODEX_CURSOR_ACP_BIN";
 export const CURSOR_ACP_DEFAULT_ARGS = ["--disable-auto-update", "acp"] as const;
-export const MAX_CURSOR_VERSION_OUTPUT_LENGTH = 4096;
+const MAX_CURSOR_VERSION_OUTPUT_LENGTH = 4096;
 /** Maximum binary size hashed when checking whether `cursor-agent` is byte-identical to `grok`. */
 const MAX_GROK_HASH_BYTES = 256 * 1024 * 1024;
 
@@ -129,7 +129,7 @@ export type CursorVersionProbe =
   | { ok: false; reason: "grok_unified" | "grok_binary"; message: string; version?: string }
   | { ok: false; reason: "unreadable"; message: string };
 
-export type RunCursorVersion = (binary: string) => Promise<string | undefined>;
+type RunCursorVersion = (binary: string) => Promise<string | undefined>;
 
 const versionCache = createAcpVersionProbeCache<CursorVersionProbe>();
 

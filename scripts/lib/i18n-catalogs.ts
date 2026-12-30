@@ -17,7 +17,7 @@ import {
 } from "./i18n-layout";
 import {
   checkLocaleLayout,
-  findCopyTableOverlaps,
+  inspectCopyTables,
   planLocaleLayout,
   type LocaleLayoutOptions,
 } from "./i18n-locale-files";
@@ -61,39 +61,6 @@ export interface CatalogCheckResult {
     docsDataFiles: number;
     tReferencesChecked: number;
   };
-}
-
-/**
- * Build a key -> relative sidecar file path map by inspecting every `*-copy.ts` under `gui/src/i18n/`.
- */
-async function loadSidecarKeyOwners(repoRoot: string): Promise<{
-  keyOwners: Map<string, string>;
-  sidecarCount: number;
-}> {
-  const i18nDir = join(repoRoot, "gui/src/i18n");
-  const sidecars = walkFiles(
-    i18nDir,
-    p => p.endsWith("-copy.ts") && !p.endsWith("native-main-copy.ts") && !p.endsWith("native-main-error-copy.ts"),
-  );
-  const keyOwners = new Map<string, string>();
-  for (const file of sidecars) {
-    const rel = normalizeRel(repoRoot, file);
-    const mod = (await import(pathToFileURL(file).href)) as Record<string, unknown>;
-    for (const exported of Object.values(mod)) {
-      if (typeof exported !== "function") continue;
-      try {
-        const sample = (exported as (loc: GuiLocale) => Record<string, string>)("en");
-        if (sample && typeof sample === "object") {
-          for (const key of Object.keys(sample)) {
-            if (!keyOwners.has(key)) keyOwners.set(key, rel);
-          }
-        }
-      } catch {
-        // non-locale helper function
-      }
-    }
-  }
-  return { keyOwners, sidecarCount: sidecars.length };
 }
 
 function compareDictionary(params: {
@@ -427,11 +394,16 @@ export async function runCatalogChecks(
   if (existsSync(join(i18nDir, "en.ts"))) {
     // 1. Source layout: key placement, duplicates, entry files, order and file size
     const plan = planLocaleLayout(repoRoot, layout);
-    catalogErrors.push(...checkLocaleLayout(repoRoot, plan), ...await findCopyTableOverlaps(repoRoot, plan));
+    const tables = await inspectCopyTables(repoRoot, plan);
+    for (const error of [...checkLocaleLayout(repoRoot, plan), ...tables.errors]) {
+      catalogErrors.push({ ...error, key: error.key ?? "-" });
+    }
 
-    // 2. Load sidecar key ownership map
-    const sidecarInfo = await loadSidecarKeyOwners(repoRoot);
-    sidecarFiles = sidecarInfo.sidecarCount;
+    // 2. Count all translation sidecars for the report, including standalone ones.
+    sidecarFiles = walkFiles(
+      i18nDir,
+      p => p.endsWith("-copy.ts") && !p.endsWith("native-main-copy.ts") && !p.endsWith("native-main-error-copy.ts"),
+    ).length;
 
     // 3. Load base locale exports (NOT overlaid by LAB_CATALOG_OVERRIDES, so masked lab.* keys surface!)
     const baseExports = new Map<GuiLocale, Record<string, string>>();
@@ -465,7 +437,7 @@ export async function runCatalogChecks(
         if (!enBase[key]?.trim()) {
           catalogErrors.push({
             kind: "empty-value",
-            file: plan.keyFiles.get("en")?.get(key) ?? sidecarInfo.keyOwners.get(key) ?? "gui/src/i18n/en.ts",
+            file: tables.keyFiles.get("en")?.get(key) ?? "gui/src/i18n/en.ts",
             locale: "en",
             key,
             detail: `Empty English value for "${key}"`,
@@ -477,15 +449,14 @@ export async function runCatalogChecks(
       for (const locale of NON_ENGLISH_GUI_LOCALES) {
         const dict = baseExports.get(locale);
         if (!dict) continue;
-        const keyFiles = plan.keyFiles.get(locale);
+        const keyFiles = tables.keyFiles.get(locale);
         compareDictionary({
           enDict: enBase,
           locale,
           localeDict: dict,
           resolveFile: key =>
             keyFiles?.get(key)
-              ?? sidecarInfo.keyOwners.get(key)
-              ?? plan.keyFiles.get("en")?.get(key)?.replace("/locales/en/", `/locales/${locale}/`)
+              ?? tables.keyFiles.get("en")?.get(key)?.replace("/locales/en/", `/locales/${locale}/`)
               ?? `gui/src/i18n/${locale}.ts`,
           errors: catalogErrors,
           untranslated,

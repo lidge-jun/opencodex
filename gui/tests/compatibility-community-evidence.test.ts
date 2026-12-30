@@ -5,7 +5,7 @@ import {
   parseCommunityEvidenceContext,
   type CommunityEvidenceContextDto,
 } from "../src/pages/compatibility-matrix-api";
-import type { VerdictDto } from "../src/pages/compatibility-matrix-shared";
+import type { VerdictDto } from "../src/pages/compatibility-matrix-evidence";
 import {
   LAB_CATALOG_OVERRIDES,
   labSupplement,

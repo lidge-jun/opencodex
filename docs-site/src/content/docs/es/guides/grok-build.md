@@ -38,7 +38,7 @@ default = true
 # <<< opencodex managed block <<<
 ```
 
-- **Aditivo:** tu configuración fuera de los delimitadores nunca se modifica. Antes de la primera inserción en un archivo existente, se guarda una única copia de seguridad en `~/.grok/config.toml.bak-opencodex`.
+- **Aditivo:** tu configuración fuera de los delimitadores nunca se modifica. Antes de la primera inserción en un archivo existente, se guarda una única copia de seguridad en `~/.grok/config.toml.bak-opencodex`. Un archivo que no es texto UTF-8 se deja como está, porque volver a escribirlo dañaría sus caracteres.
 - **Idempotente:** cada `ocx start` (y `ocx ensure` mientras el inicio automático esté habilitado) sustituye el bloque delimitado por el catálogo actual.
 - **Eliminación al detener:** `ocx stop`, `ocx eject`, `ocx uninstall` y el apagado ordenado del daemon sin servicio eliminan el bloque delimitado y restauran tu archivo byte por byte. Con un administrador de servicios, la eliminación se realiza mediante `ocx stop`/`ocx uninstall` (los procesos en modo servicio conservan intencionalmente el bloque entre reinicios).
 - **Protección frente a conflictos:** se respetan los alias que ya hayas definido en tus tablas `[model.*]` (opencodex añade sufijos a sus propias entradas). Si los delimitadores están dañados (hay un marcador de inicio sin marcador de fin), se rechaza cualquier cambio automático y se solicita una reparación manual.

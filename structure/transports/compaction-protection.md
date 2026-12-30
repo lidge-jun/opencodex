@@ -76,10 +76,10 @@ than blindly retrying an unchanged automatic compaction.
 
 ## Evidence
 
-`tests/responses/compaction-history-budget.test.ts` covers immutable raw input,
+tests/responses/compaction-history-budget.test.ts covers immutable raw input,
 181 historical user items, whole Unicode/multipart messages and native isolation.
-`tests/responses/compaction-loop-guard.test.ts` covers resets, failed requests,
-stale receipts and finite memory. `tests/responses/compaction-protection.test.ts`
+tests/responses/compaction-loop-guard.test.ts covers resets, failed requests,
+stale receipts and finite memory. tests/responses/compaction-protection.test.ts
 covers strict configuration, principal/transport isolation, actual handler wire
 projection, canonical previous-response replay and stopping before upstream.
 These offline contracts do not prove multi-day model behavior.

@@ -39,7 +39,7 @@ export function maxSseFramesPerFeed(maxFrameBytes: number): number {
   return Math.max(1, Math.ceil(maxFrameBytes / 1024));
 }
 
-export type BoundedSseFrame = {
+type BoundedSseFrame = {
   block: Uint8Array;
   delimiter: Uint8Array;
   continuation?: true;

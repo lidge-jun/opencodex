@@ -171,10 +171,7 @@ export function compareDictionaries(
 /**
  * Compare every key and value of all locales in the working tree with those at `ref`. This runs the
  * locale modules and the loader of that ref, so pass only a ref whose code you would run.
- *
- * This compares texts. Code that works on them at run time, such as `interpolate` in shared.ts, is not a
- * key or a value and is not compared. It throws when either
- * side cannot be read completely, and never reports that as "no differences".
+ * Runtime formatters are outside this comparison. Incomplete reads throw.
  */
 export async function compareWithRef(repoRoot: string, ref: string): Promise<CompareRefResult> {
   const commit = new TextDecoder()

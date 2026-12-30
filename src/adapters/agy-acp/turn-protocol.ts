@@ -59,8 +59,8 @@ import type { AccountAttempt, LiveAgy, PromptCount, ResumeFrom, StderrState } fr
 /** Model turns only capture client tools: agy's own file, command and subagent tools stay off in every session. */
 const RESTRICT_LOCAL_BUILTINS = true;
 
-export type AgyPendingKind = "initialize" | "session/new" | "session/resume" | "set_model" | "set_thought" | "prompt";
-export type AgyStagedTools = Awaited<ReturnType<typeof stageClientTools>>;
+type AgyPendingKind = "initialize" | "session/new" | "session/resume" | "set_model" | "set_thought" | "prompt";
+type AgyStagedTools = Awaited<ReturnType<typeof stageClientTools>>;
 export type AgyCapturedTool = NonNullable<ReturnType<AgyStagedTools["capture"]>>;
 
 export interface AgyTurnParams extends AccountAttempt {
@@ -111,7 +111,7 @@ export interface AgyTurnCtx {
   resolveTurn: () => void; rejectTurn: (error: unknown) => void;
 }
 
-export function sendAgyFrame(ctx: AgyTurnCtx, frame: Record<string, unknown>): void {
+function sendAgyFrame(ctx: AgyTurnCtx, frame: Record<string, unknown>): void {
   writeJsonRpcFrame(ctx.child, frame);
 }
 

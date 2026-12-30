@@ -1,5 +1,5 @@
 import { ConnectPairingForm } from "../connect-pairing";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { connectedToHub, inPagePairingTarget, sshForwardCommand, type ResetSessionPairing } from "../reset-session-pairing";
 import { useCopyFeedback } from "./use-copy-feedback";
 import "../styles/reset-session-notice.css";

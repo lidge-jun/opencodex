@@ -8,7 +8,7 @@ import {
 } from "../../src/adapters/qoder/live-models";
 import { clearQoderBinaryCache, QODER_GLOBAL_PROFILE } from "../../src/adapters/qoder/profiles";
 import { collectDefaultModelExposure } from "../../src/cli/doctor";
-import { fetchProviderModels } from "../../src/codex/catalog/provider-fetch";
+import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { clearGatherRoutedModelsInflight, gatherRoutedModels } from "../../src/codex/catalog/routed-gather";
 import { clearModelCache, getProviderDiscoveryStatus, providerCacheGenerations } from "../../src/codex/model-cache";
 import { probeQoderProvider } from "../../src/server/management/qoder-provider-probe";

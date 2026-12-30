@@ -14,7 +14,7 @@ import {
 export const ACP_IMAGE_TOO_LARGE_NOTE = "[image omitted: exceeds the ACP per-image encoded byte limit]";
 export const ACP_IMAGE_BUDGET_NOTE = "[image omitted: inline images exceeded the ACP total image budget; older images were dropped]";
 /** One delta plus one full-replay fallback, with at most one call per image and ladder position. */
-export const MAX_ACP_IMAGE_PROCESS_CALLS_PER_REQUEST = MAX_ACP_IMAGES * TIER_SPECS.length * 2;
+const MAX_ACP_IMAGE_PROCESS_CALLS_PER_REQUEST = MAX_ACP_IMAGES * TIER_SPECS.length * 2;
 
 export interface AcpImageWorkBudget {
   remaining: number;
@@ -24,7 +24,7 @@ export function createAcpImageWorkBudget(): AcpImageWorkBudget {
   return { remaining: MAX_ACP_IMAGE_PROCESS_CALLS_PER_REQUEST };
 }
 
-export interface FitAcpImagesOptions {
+interface FitAcpImagesOptions {
   /** Test seam for the encode step. */
   encode?: EncodeFn;
   /** Test seam for pass-through decode validation. */

@@ -11,7 +11,8 @@ import { carryReplayRefusal, hasExplicitClientReplayVeto, hasUpstreamReplayRefus
 import { COMPACT_PROMPT, SUMMARY_PREFIX } from "../../responses/compaction";
 import { sameProviderContinuationOwner } from "../../responses/provider-continuation";
 import { deferPhysicalSendReporter } from "./deferred-send-reporter";
-import { fetchWithHeaderTimeout, providerFetch } from "./fetch-helpers";
+import { fetchWithHeaderTimeout } from "./header-timeout";
+import { providerFetch } from "./provider-fetch";
 import { transientSendCapFor, type ResponsesSendBudget } from "./request-send-budget";
 import { bindAdapterResponseSpend } from "./request-spend";
 import { splitAnthropicImageContext } from "./anthropic-image-context";

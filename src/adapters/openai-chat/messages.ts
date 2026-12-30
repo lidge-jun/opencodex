@@ -11,7 +11,7 @@ import { EMPTY_TOOL_OUTPUT_ANNOTATION, isWhitespaceOnlyTextPartArray } from "../
 import { identifyRoutedModel } from "../identity";
 import { buildNonOpenAIToolCatalogNudgeForTools, shouldInjectNonOpenAIToolCatalogNudge } from "../tool-catalog-nudge";
 import { peekReasoningForCall } from "../../responses/reasoning-replay-cache";
-import { chatReasoningReplayPolicy, isReflectionThinkingModel } from "./reasoning-replay";
+import { chatReasoningReplayPolicy, createReasoningReplayBudget, isReflectionThinkingModel } from "./reasoning-replay";
 import type { ClaudeThinkingProjection } from "../../lib/claude-request-projection";
 import { inlineDocumentDataUrl } from "../../responses/inline-document";
 import { inlineVideoRefusal, parseInlineVideo } from "../../responses/video-input";
@@ -23,7 +23,7 @@ import { modelInList, namespacedToolName } from "../../types";
  * text-only on every chat provider, so these ride in a follow-up user message instead of being
  * flattened to the "[image]" marker the model can't actually see.
  */
-export function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
+function toolResultTextForWire(content: string | OcxContentPart[], annotateEmpty = false): string {
   // An empty content array is a present-but-empty result; `contentPartsToText` would
   // otherwise fall back to the "[image]" marker and hide the emptiness from the model.
   if (annotateEmpty && Array.isArray(content) && content.length === 0) return EMPTY_TOOL_OUTPUT_ANNOTATION;
@@ -45,7 +45,7 @@ export function toolResultTextForWire(content: string | OcxContentPart[], annota
   return contentPartsToText(content);
 }
 
-export function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultImageChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   const parts: unknown[] = [];
   for (const p of content) {
@@ -56,7 +56,7 @@ export function toolResultImageChatParts(content: string | OcxContentPart[]): un
 }
 
 /** Chat input_audio parts for audio carried inside a tool result. */
-export function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
+function toolResultAudioChatParts(content: string | OcxContentPart[]): unknown[] {
   if (typeof content === "string") return [];
   return content
     .filter((p): p is Extract<OcxContentPart, { type: "audio" }> => p.type === "audio")
@@ -194,6 +194,7 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
 
   const poll = toolCatalogNudge && parsed.modelId === "qwen3.8-flash-sfnx-arena"
     ? qwenExecPollHint(parsed) : undefined;
+  const cachedReplayBudget = createReasoningReplayBudget();
   for (const msg of context.messages) {
     switch (msg.role) {
       case "user":
@@ -290,17 +291,12 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           && (toolCalls.length > 0 || thinkingParts.length > 0 || reflectionPlaceholder)
           && wireSerializesThinking
         ) {
-          const cached = toolCalls
-            .map(tc => (tc.id ? peekReasoningForCall(tc.id, replayCacheScope) : undefined))
-            .filter((text): text is string => typeof text === "string" && text.length > 0);
-          // Parallel calls share one preceding reasoning block, which is
-          // recorded under every call id — join unique texts only.
-          if (cached.length > 0) {
-            reasoningContent = [...new Set(cached)].join("\n");
+          const replayed = cachedReplayBudget.take(
+            toolCalls.map(tc => peekReasoningForCall(tc.id, replayCacheScope)),
+          );
+          if (replayed) {
+            reasoningContent = replayed.join("\n");
           } else if (!mistralThinking && chatReasoningReplayPolicy(provider, parsed.modelId).placeholder) {
-            // Fallback (extends #950 and #1193; fixes #5421): the replay cache is bounded (64 entries /
-            // 256 KiB / 1 h TTL) and always misses on long sessions, and some thinking/tool rounds carry
-            // no recorded reasoning at all.
             reasoningContent = " ";
           }
         }
@@ -396,10 +392,9 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
           if (!toolCallId) toolCallId = `call_orphan_${out.length}`;
           flushPendingToolCalls();
           const name = safeToolName(msg.toolName);
-          const cachedReasoning =
-            toolCallId && wireSerializesThinking
-              ? peekReasoningForCall(toolCallId, replayCacheScope)
-              : undefined;
+          const cachedReasoning = wireSerializesThinking
+            ? cachedReplayBudget.take([peekReasoningForCall(toolCallId, replayCacheScope)])?.[0]
+            : undefined;
           // Same fallback as the main-assistant path: never emit a bare orphan tool_call continuation on
           // a thinking-mode provider — inject a placeholder when the replay cache missed (the bounded
           // cache can always miss on long sessions), or DeepSeek thinking mode 400s.
@@ -448,13 +443,13 @@ export function messagesToChatFormat(parsed: OcxParsedRequest, provider: OcxProv
   return prepareChatImages(singleLeadingSystemMessages(out, provider), provider, parsed.modelId) as unknown[];
 }
 
-export function safeToolName(name: string | undefined): string {
+function safeToolName(name: string | undefined): string {
   const raw = name && name.trim().length > 0 ? name : "tool_result";
   const sanitized = raw.replace(/[^A-Za-z0-9_-]/g, "_");
   return sanitized;
 }
 
-export function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
+function emptyAssistantContent(provider: OcxProviderConfig, modelId = ""): string | { type: "text"; text: string }[] {
   // Kimi K3.1 Pro rejects Ark's legacy empty-text array during tool continuations.
   const upstreamModelId = provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId;
   const kimi31Pro = /^kimi-k3-1-pro(?:-\d{6})?$/.test(upstreamModelId);

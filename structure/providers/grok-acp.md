@@ -92,7 +92,7 @@ tool calls, their endpoint and the account switch rules are described in [parked
   interception stays active even on profiles with custom approval defaults. On POSIX the
   CLI's process group is ended when its exit is reported and gets no signal after that. A turn waits
   one more second for `close`, which a helper outside of the group can hold up, and then ends
-  (`tests/adapters/cli-exit-descendants.test.ts`).
+  (tests/adapters/cli-exit-descendants.test.ts).
 
 ## xAI Grok (Legacy OAuth) (`src/providers/grok-legacy-oauth.ts`)
 
@@ -139,5 +139,5 @@ tool calls, their endpoint and the account switch rules are described in [parked
   cancellation or that read fails, it says that the outcome is unknown. It names no account, because `email` in the
   answer belongs to the active account and not to the flow.
 
-Tests: `tests/adapters/grok-acp-core.test.ts`, `tests/adapters/grok-acp-adapter.test.ts`,
-`tests/providers/grok-legacy-oauth.test.ts`, and `tests/adapters/grok-acp-wiring.test.ts`.
+Tests: tests/adapters/grok-acp-core.test.ts, tests/adapters/grok-acp-adapter.test.ts,
+tests/providers/grok-legacy-oauth.test.ts, and tests/adapters/grok-acp-wiring.test.ts.

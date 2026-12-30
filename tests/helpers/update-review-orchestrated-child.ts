@@ -42,6 +42,8 @@ export const orchestratedChildReview: UpdateReviewTable = {
       'import { basename, dirname, isAbsolute, join } from "node:path";',
       'import { inspectUpdateMarker, pathStatMatchesDescriptor, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";',
       'import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";',
+      // Bounded Windows transient-lock retry for marker read and atomic rename.
+      'import { retryWindowsTransientFs } from "./windows-fs-retry.mjs";',
       // Read-only: this worker's creation identity and PID scope, stamped into the marker.
       'import { selfHolderIdentity } from "../lib/process-holder.mjs";',
     ],

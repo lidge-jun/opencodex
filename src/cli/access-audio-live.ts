@@ -9,7 +9,7 @@ const SESSION_UPDATE = {
   type: "session.update",
   session: { instructions: "", audio: { output: { voice: "cove" } }, delegation: { type: "client" } },
 };
-export type AudioClientSocket = WebSocket & { terminate(): void };
+type AudioClientSocket = WebSocket & { terminate(): void };
 export interface AudioLiveDeps {
   audioReadyTimeoutMs?: number;
   audioCloseTimeoutMs?: number;

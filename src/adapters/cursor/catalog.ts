@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { composeCursorClaudeWireId, normalizeCursorClaudeId, type NormalizedCursorClaudeId } from "./claude-id";
 import { CURSOR_CAPABILITIES, clampCursorEffortLevel, type CursorVariantKind, type CursorVariantSpec } from "./catalog-capabilities";
 
-export { CURSOR_CAPABILITIES, type CursorCapability, type CursorThinkingOrder, type CursorVariantKind, type CursorVariantSpec } from "./catalog-capabilities";
+export { CURSOR_CAPABILITIES } from "./catalog-capabilities";
 
 const LEVEL_TOKENS = ["extra-high", "minimal", "low", "medium", "high", "xhigh", "max", "none"] as const;
 
-export interface ParsedCursorVariantId {
+interface ParsedCursorVariantId {
   readonly baseId: string;
   readonly kind: CursorVariantKind;
   readonly level?: string;
@@ -116,7 +116,7 @@ function defaultKindFor(baseId: string): CursorVariantKind {
 }
 
 /** Promote a variant to its fast sibling when the base declares one, else leave it alone. */
-export function upgradeToFast(baseId: string, kind: CursorVariantKind): CursorVariantKind {
+function upgradeToFast(baseId: string, kind: CursorVariantKind): CursorVariantKind {
   const variants = CURSOR_CAPABILITIES[baseId]?.variants;
   if (!variants) return kind;
   if (kind === "thinking" || kind === "thinkingFast") {
@@ -144,11 +144,11 @@ export function cursorFastIdFor(baseId: string): string | undefined {
 }
 
 /** Pick this variant's effort rung for a Codex reasoning label: literal-first, else rank clamp. */
-export function cursorVariantEffort(spec: CursorVariantSpec, reasoning: string | undefined): string | undefined {
+function cursorVariantEffort(spec: CursorVariantSpec, reasoning: string | undefined): string | undefined {
   return clampCursorEffortLevel(spec.levels, reasoning);
 }
 
-export interface CursorResolvedSelection {
+interface CursorResolvedSelection {
   /** Flattened wire id for AgentService/Run (with any required cursor- prefix). */
   readonly wireId: string;
   /** Canonical prefix-free id for discovery/catalog comparison. */
@@ -262,10 +262,6 @@ export function recordLiveCursorClaudeModels(liveIds: readonly string[], scope?:
   }
 }
 
-export function liveCursorClaudeWireIdentitiesForTests(): ReadonlyMap<string, CursorLiveClaudeWireIdentity> {
-  return liveCursorClaudeWireIdentities;
-}
-
 export function resetLiveCursorClaudeWireIdentitiesForTests(): void {
   liveCursorClaudeWireIdentities = new Map();
   liveCursorClaudeWireIdentitiesByScope.clear();
@@ -296,11 +292,7 @@ export function clearLiveCursorRosterState(provider?: string): void {
   liveCursorRosterScopesByProvider.delete(provider);
 }
 
-export function liveCursorMaxModeBasesForTests(): ReadonlySet<string> {
-  return liveCursorMaxModeBases;
-}
-
-export interface CursorUmbrellaRow {
+interface CursorUmbrellaRow {
   readonly id: string;
   readonly displayName: string;
   readonly efforts: readonly string[];

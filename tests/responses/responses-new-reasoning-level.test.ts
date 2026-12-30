@@ -10,7 +10,7 @@ import { keepReasoningLevels, mapReasoningEffort } from "../../src/reasoning-eff
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
-import { fetchAllModels } from "../../src/server/management/shared";
+import { fetchAllModels } from "../../src/server/management/model-discovery";
 import { resolveAdapter } from "../../src/server/adapter-resolve";
 import { effectiveModelReasoningEfforts } from "../../src/server/management/model-rows";
 import { newReasoningLevelVerdict } from "../../src/server/new-reasoning-level";

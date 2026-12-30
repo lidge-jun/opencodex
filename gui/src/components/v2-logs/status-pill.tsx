@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import type { RequestOutcomeClass } from "../../../../src/usage/request-outcome";
 
 const TONE: Record<RequestOutcomeClass, string> = {

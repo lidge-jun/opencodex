@@ -10,7 +10,7 @@ import { QuotaBarRow } from "../src/components/quota/QuotaBarRow";
 import { UnifiedQuotaCard } from "../src/components/quota/UnifiedQuotaCard";
 import type { CodexAccountEntry, CodexAccountPoolController } from "../src/hooks/useCodexAccountPool";
 import { LanguageProvider } from "../src/i18n/provider";
-import { DICTS, interpolate, type TFn } from "../src/i18n/shared";
+import { DICTS, interpolate, type TFn } from "../src/i18n/translation-context";
 import { remainingPercentFromUsed } from "../src/quota/unified-model";
 
 const HOUR = 3_600_000;

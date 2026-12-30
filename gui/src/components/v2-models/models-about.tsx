@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
 export function ModelsAbout({ text, children }: { text: string; children?: ReactNode }) {
   const t = useT();

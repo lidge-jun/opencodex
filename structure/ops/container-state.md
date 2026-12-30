@@ -50,6 +50,6 @@ never as a rollback. A damaged manifest stops a restore before it changes anythi
 another image that ran last, whose start writes it again. A container command that replaces the default one
 bypasses all of this.
 
-`tests/service/container-state.test.ts` covers the rules, and `tests/service/container-state-rollback.test.ts`
+tests/service/container-state.test.ts covers the rules, and tests/service/container-state-rollback.test.ts
 runs the real image command, the healthcheck and the command blocks of the guide without a Docker daemon.
 `scripts/ci/docker-smoke.ts` builds the image, waits for the healthcheck and recreates the container in CI.

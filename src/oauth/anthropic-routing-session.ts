@@ -1,4 +1,4 @@
-import { notePoolRotationSuccess, pickRoundRobinAccount, seedPoolRotationAccount } from "../codex/pool-rotation";
+import { notePoolRotationSuccess, pickRoundRobinAccount, seedPoolRotationAccount } from "./pool-kernel";
 import type { subscribeAccountSelections, subscribeOAuthAccountRoutingPolicyChanges } from "../lib/account-selection-events";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import type { OcxConfig } from "../types";

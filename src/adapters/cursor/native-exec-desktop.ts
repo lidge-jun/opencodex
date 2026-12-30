@@ -16,7 +16,7 @@ import {
   type RecordScreenArgs,
   type RecordScreenResult,
 } from "./gen/agent_pb";
-import { errorText } from "./native-exec-common";
+import { errorText } from "./native-exec-wire";
 import type { CursorNativeToolDeps } from "./native-exec-tools";
 import type { DesktopExecutorConfig } from "./desktop-executor-contract";
 

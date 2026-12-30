@@ -13,11 +13,9 @@ import { finalizeTurnEvents, hasBufferedTextToolCalls, type CursorProtobufEventS
 import type { CursorStreamBinding, CursorStreamHost, CursorStreamIo, CursorStreamPipeline } from "./transport";
 import type { CursorServerMessage } from "./types";
 
-export type { CursorStreamBinding, CursorStreamIo, CursorStreamPipeline };
-
 export const CURSOR_CLIENT_VERSION = "cli-2026.07.08-0c04a8a";
-export const CURSOR_FIRST_FRAME_TIMEOUT_MS = 30_000;
-export const CURSOR_TIMEOUT_DESTROY_GRACE_MS = 1_000;
+const CURSOR_FIRST_FRAME_TIMEOUT_MS = 30_000;
+const CURSOR_TIMEOUT_DESTROY_GRACE_MS = 1_000;
 
 export function createTerminalSettler(hooks: {
   fail: (error: Error) => void;
@@ -75,7 +73,7 @@ export function redactCursorForLog(message: string): string {
   return safeCursorErrorMessage(message).slice(0, 300);
 }
 
-export function cursorConnectErrorCode(payload: Uint8Array): string | undefined {
+function cursorConnectErrorCode(payload: Uint8Array): string | undefined {
   try {
     const parsed = JSON.parse(new TextDecoder().decode(payload)) as { error?: { code?: string } };
     return parsed?.error?.code;

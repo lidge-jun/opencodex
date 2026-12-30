@@ -6,7 +6,7 @@ import { saveConfig } from "../../src/config";
 import { collectAnthropicMessage } from "../../src/claude/outbound";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
-import { tapAnthropicSseForLog } from "../../src/server/messages-shared";
+import { tapAnthropicSseForLog } from "../../src/server/messages-sse-relay";
 import { getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";

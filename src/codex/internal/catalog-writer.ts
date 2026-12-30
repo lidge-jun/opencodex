@@ -34,7 +34,7 @@ export interface PreparedCatalogFileWrite {
   readonly content: string;
 }
 
-export type CatalogBackupPublication = "written" | "preserved";
+type CatalogBackupPublication = "written" | "preserved";
 
 export interface CatalogBackupWriteIO {
   readonly resolveTarget: (path: string) => string;

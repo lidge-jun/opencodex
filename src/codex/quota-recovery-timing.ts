@@ -1,7 +1,7 @@
 import { CREDENTIAL_SEND_TIMEOUT_MS } from "../oauth/credential-protocol/timing";
 
 /** The time limit of one token request. */
-export const CODEX_REFRESH_FLIGHT_CEILING_MS = CREDENTIAL_SEND_TIMEOUT_MS;
+const CODEX_REFRESH_FLIGHT_CEILING_MS = CREDENTIAL_SEND_TIMEOUT_MS;
 
 export const CODEX_REFRESH_LOCK_STALE_MS = 60_000;
 

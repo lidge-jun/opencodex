@@ -60,12 +60,11 @@ preserves those requested tiers; any backend-specific normalization remains Clin
 available in the Cline IDE/CLI, not through the API; `minimax/minimax-m2.5` is the documented API
 free-experimentation model.
 
-**OrcaRouter** ([sponsor](https://github.com/lidge-jun/opencodex/blob/dev/SPONSORS.md)) is an
+**OrcaRouter** is an
 OpenAI-compatible gateway at `https://api.orcarouter.ai/v1` with vendor-namespaced model ids
 (`openai/gpt-5.5`, `anthropic/claude-opus-4.8`, `deepseek/deepseek-v4-flash`, ...) and an adaptive
 router, `orcarouter/auto`, that grades each prompt and picks the model. Create a key in the
-[OrcaRouter console](https://www.orcarouter.ai/console); the preset pins the row near the top of the
-Add provider picker and marks it as a sponsor, and nothing else about routing or defaults changes.
+[OrcaRouter console](https://www.orcarouter.ai/console).
 
 **PackyCode** is an API
 relay for Claude Code, Codex, Gemini and more. The preset targets their OpenAI-compatible Chat
@@ -215,8 +214,8 @@ The protection does not change other providers or their retry defaults.
 Replay requires explicit `store: false`, complete input, and client-executed tools only; a hosted
 tool such as `web_search` prevents automatic replay even if no tool event was observed.
 
-**TokenLab** ([sponsor](https://github.com/lidge-jun/opencodex/blob/dev/SPONSORS.md)) is an
-OpenAI-compatible API gateway at [tokenlab.sh](https://tokenlab.sh/r/OPENCODEX),
+**TokenLab** is an
+OpenAI-compatible API gateway at [tokenlab.sh](https://tokenlab.sh),
 operated by TOKENLAB AI INC.
 Create a workspace [API key](https://tokenlab.sh/dashboard/api?tab=keys), then run
 `ocx provider add tokenlab` or select **TokenLab** in the dashboard's **Add provider** picker.
@@ -246,8 +245,7 @@ policy. Use a valid key with a funded workspace for inference. `gpt-6.2-sol` is 
 default; choose another discovered model if your key does not allow it. The provider and model
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
-apply to requests sent to this service. The preset pins the row near the top of the Add provider
-picker and marks it as a sponsor, and nothing else about routing or defaults changes.
+apply to requests sent to this service.
 
 **Modelflare** is an OpenAI-compatible relay at `https://modelflare.dev/v1`. Select **Modelflare**
 in `ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add modelflare`, and

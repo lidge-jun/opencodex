@@ -75,7 +75,7 @@ export interface GrokTurnParams {
   reap: (child: AcpChildProcess, immediate?: boolean) => Promise<void>;
 }
 
-export type GrokStage =
+type GrokStage =
   | { name: "initialize"; id: JsonRpcId }
   | { name: "session_start"; id: JsonRpcId; via: "new" | "resume" | "load" }
   | { name: "set_model"; id: JsonRpcId; selectorId: string; targetValue: string }
@@ -126,7 +126,7 @@ export function failGrok(ctx: GrokTurnCtx, code: GrokAcpFailureCode, detail?: st
   ctx.resolveTurn();
 }
 
-export function refuseGrok(ctx: GrokTurnCtx, error: unknown): void {
+function refuseGrok(ctx: GrokTurnCtx, error: unknown): void {
   if (ctx.settled) return;
   ctx.settled = true;
   ctx.thrownError = error;

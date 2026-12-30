@@ -85,7 +85,7 @@ export function setLinkWebsocketLimitsForTests(overrides: Partial<LinkWebsocketL
 }
 
 /** The link pump's stall timer (sendStallMs); tests replace it to fire the bound without waiting. */
-export interface LinkPumpTimer {
+interface LinkPumpTimer {
   start(callback: () => void, ms: number): unknown;
   stop(handle: unknown): void;
 }

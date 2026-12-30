@@ -11,11 +11,11 @@ import { getOrAllocateRequestSessionLane } from "./request-log-conversation";
 
 export { linkRequestSessionLane } from "./request-log-conversation";
 
-export type OllamaRouteError =
+type OllamaRouteError =
   | { status: 400; code: "provider_capability_unsupported" | "unsupported_synthetic_selector" | "unsupported_shadow_rewrite"; message: string }
   | { status: 403; code: "unsupported_credential_domain"; message: string }
   | { status: 404; code: "model_not_found"; message: string };
-export type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: false; error: OllamaRouteError };
+type OllamaRoutePreflight = { ok: true; route: RouteResult } | { ok: false; error: OllamaRouteError };
 
 function fail(error: OllamaRouteError): OllamaRoutePreflight { return { ok: false, error }; }
 const credentialError = (): OllamaRoutePreflight => fail({ status: 403, code: "unsupported_credential_domain", message: "This model requires an unsupported credential domain" });

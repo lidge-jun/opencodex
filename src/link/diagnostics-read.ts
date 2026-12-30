@@ -27,10 +27,10 @@ const MAX_DATE_MS = 8_640_000_000_000_000;
 const FILE_NAMES = ["diagnostics.jsonl.1", "diagnostics.jsonl"] as const;
 
 export type LinkDiagnosticEntry = LinkDiagnosticRecord & { timestamp?: number; suppressed?: number };
-export type LinkDiagnosticsFileName = typeof FILE_NAMES[number];
+type LinkDiagnosticsFileName = typeof FILE_NAMES[number];
 /** `refused`: a symlink, a non-regular file, or a file under a symlinked link directory. */
-export type LinkDiagnosticsFileState = "absent" | "read" | "refused" | "unreadable";
-export interface LinkDiagnosticsFileReport { name: LinkDiagnosticsFileName; state: LinkDiagnosticsFileState; truncated: boolean }
+type LinkDiagnosticsFileState = "absent" | "read" | "refused" | "unreadable";
+interface LinkDiagnosticsFileReport { name: LinkDiagnosticsFileName; state: LinkDiagnosticsFileState; truncated: boolean }
 export interface LinkDiagnosticsReadResult {
   /** Backup first, then the current file, each in line order; the newest `limit` matches. */
   records: LinkDiagnosticEntry[];
@@ -51,7 +51,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** One parsed line through the writer's allowlist, plus the sink's `timestamp` and `suppressed`. */
-export function sanitizeLinkDiagnosticEntry(value: unknown): LinkDiagnosticEntry | null {
+function sanitizeLinkDiagnosticEntry(value: unknown): LinkDiagnosticEntry | null {
   if (!isPlainRecord(value)) return null;
   const base = linkDiagnosticMetadata(value as unknown as LinkDiagnosticRecord);
   if (!base) return null;

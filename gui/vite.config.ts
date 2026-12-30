@@ -23,7 +23,7 @@ function buildCommit(): string | null {
 const proxyTarget = process.env.OPENCODEX_PROXY_TARGET
 // Only pure static locale catalog/data files under src/i18n/ (the locale entries, their domain modules
 // in locales/, native-main/ and the copy tables) are side-effect-free; stateful
-// runtime modules (provider.tsx, shared.ts, loader.ts) keep default side-effect semantics.
+// runtime modules (provider.tsx, translation-context.ts, loader.ts) keep default side-effect semantics.
 const PURE_I18N_DATA_RE =
   /\/src\/i18n\/(?:catalogs|lab-translations|lab-en-overrides|en|de|fr|ko|zh|zh-TW|ru|ja|tr|vi|pt|es|[^/]+-(?:copy|labels|translations)|v2-pages\/[^/]+|native-main\/[^/]+|locales\/[^/]+\/[^/]+)\.ts$/
 
@@ -36,7 +36,7 @@ export default defineConfig({
   build: {
     rolldownOptions: {
       treeshake: {
-        // `src/i18n/shared.ts` re-exports `DICTS` from `catalogs.ts` for test compatibility;
+        // `src/i18n/translation-context.ts` re-exports `DICTS` from `catalogs.ts` for test compatibility;
         // marking only pure i18n data modules side-effect-free drops unused static locale
         // catalogs and emits the 11 non-English locales purely as lazy chunks.
         moduleSideEffects: (id) => !PURE_I18N_DATA_RE.test(id.replaceAll('\\', '/')),

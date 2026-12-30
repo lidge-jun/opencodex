@@ -3,7 +3,7 @@ import type { Window } from "happy-dom";
 import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { promptForAdminToken } from "../src/admin-token-dialog";
 import { loadLocaleCatalog } from "../src/i18n/loader";
-import { setActiveLocale } from "../src/i18n/shared";
+import { setActiveLocale } from "../src/i18n/translation-context";
 
 let dom: DomHarness;
 let testWindow: Window;

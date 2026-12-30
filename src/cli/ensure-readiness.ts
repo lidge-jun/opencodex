@@ -13,7 +13,7 @@
  */
 
 export const ENSURE_READY_TIMEOUT_MS = 40_000;
-export const ENSURE_EXITED_CHILD_TIMEOUT_MS = 8_000;
+const ENSURE_EXITED_CHILD_TIMEOUT_MS = 8_000;
 const POLL_MS = 150;
 
 interface LiveProxyWaitOptions<T> {

@@ -66,8 +66,8 @@ is a no-op and does not adopt file drift. Disabled or unowned profiles are not
 reconnected, and a failure is reported per client without stopping catalog fan-out.
 The unscoped journal lists the root store only, so named-profile history
 is read and undone from that profile's page.
-`tests/clients/hermes-profile-routes.test.ts` and `tests/clients/hermes-profiles.test.ts` cover
+tests/clients/hermes-profile-routes.test.ts and tests/clients/hermes-profiles.test.ts cover
 discovery, scoping, journal and undo isolation, plan binding, flights, ownership moves, junction swaps
 and uninstall.
-`tests/clients/hermes-catalog-refresh.test.ts` covers default-only updates, visible named-profile
+tests/clients/hermes-catalog-refresh.test.ts covers default-only updates, visible named-profile
 staleness, disabled connections, external edits during catalog loading and isolated IO failures.

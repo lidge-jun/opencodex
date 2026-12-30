@@ -32,7 +32,7 @@ function distance(left: string, right: string, limit: number): number {
 }
 
 /** Return complete help destinations, never user-supplied trailing operands. */
-export function suggestHelpPaths(path: readonly string[]): string[][] {
+function suggestHelpPaths(path: readonly string[]): string[][] {
   if (!path.length || path.length > MAX_PATH_DEPTH || !path.every(safeToken)) return [];
   const result = resolveHelpPath(path);
   if (result.kind !== "unavailable" || result.path.length > MAX_PATH_DEPTH) return [];

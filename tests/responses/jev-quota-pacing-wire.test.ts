@@ -7,7 +7,7 @@ import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routin
 import { capturePoolQuotaWriter, isPoolQuotaWriterLive, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import { resetCodexAccountEgressConfigForTests } from "../../src/codex/account-egress-runtime";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
@@ -25,7 +25,7 @@ import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS } from "../../src/code
 import { CodexAutoSpeedDispatchError } from "../../src/server/responses/codex-auth-error";
 import { fastPolicyForModel } from "../../src/providers/service-tier";
 import { captureServiceTier } from "../../src/providers/fastwire";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { providerRequestPacingStatus, resetProviderRequestPacingForTest, waitForProviderRequestSlot } from "../../src/providers/request-pacing";
 import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver, planJevQuotaPacing, recordJevPacingDispatch } from "../../src/server/responses/jev-quota-pacing-apply";
 import type { CodexAccountCredentialRecord, OcxParsedRequest } from "../../src/types";

@@ -80,8 +80,7 @@ function readAuthStore() {
     if (!lstatSync(path, { throwIfNoEntry: false })) return {};
     const snapshot = normalizeAuthStoreBuffer(readFileSync(path));
     if (snapshot.kind === "ready") return snapshot.store;
-    // With one directory for OpenCodex and Codex this is Codex's file, and nativeRows reads the login in it. Either path
-    // can lead there through a link.
+    // With one directory for OpenCodex and Codex, also through a link, this is Codex's file, and nativeRows reads its login.
     if (resolveWriteTarget(path) === nativeMainAuthPath() && nativeLoginIsReadable()) return {};
   } catch (cause) { throw new CredentialStoreUnreadableError("auth.json", { cause }); }
   throw new CredentialStoreUnreadableError("auth.json");
@@ -265,11 +264,16 @@ export function credentialStores(options: CredentialStoreOptions = {}): Credenti
       // A pool account can get a ChatGPT token at any time, so its lock is taken even if none has it now.
       const chatgpt = issuer === CHATGPT_CREDENTIAL_ISSUER ? rows.filter(row => row.grant === grant).slice(0, 1).map(row => codexLockFile(row.refresh)) : [];
       const locks = await acquireLegacyLocks([...rows.map(legacyLockFile), ...chatgpt], { grant, ...options });
-      try { for (const row of rows) if (row.store === "auth") settleOlderIntent(row); }
-      catch (error) { await releaseLegacyLocks(locks, issuer, rows, grant); throw error; }
-      const abandoned = new Set(rows.map(row => legacyLockFile(row)).filter(file => !file.perToken && wasLockAbandoned(file.path)).map(file => file.path));
+      const abandoned = new Set<string>();
       const exposed = (): CredentialRow[] => abandoned.size === 0 ? [] : authRows(issuer).filter(row => !row.pausedForOlder && abandoned.has(legacyLockFile(row).path));
       return {
+        settle() {
+          for (const row of rows) if (row.store === "auth") settleOlderIntent(row);
+          for (const row of rows) {
+            const file = legacyLockFile(row);
+            if (!file.perToken && wasLockAbandoned(file.path)) abandoned.add(file.path);
+          }
+        },
         // With the account paused, an older process that removes our lock stops once it has its own. Other accounts
         // are not paused, because an older process that starts now would fail instead of waiting for the new token.
         prepare: () => pauseForOlder(exposed()),
@@ -318,9 +322,8 @@ async function releaseLegacyLocks(locks: LegacyLocks, issuer: string, rows: Cred
           locks.release(new Set(keep));
           released = true;
         };
-        // A pool login is stored under the configuration lock, so none can come between this look and the release. A
-        // process that lost the home does not get that lock again, and the new owner sees the record. A token that may
-        // be sent needs no lasting lock.
+        // A pool login is stored under the configuration lock, which a process that lost the home does not get again, so none
+        // can come between this look and the release. A token that may be sent needs no lasting lock.
         if (issuer === CHATGPT_CREDENTIAL_ISSUER && !superseded && mustNotSend(grant)) withConfigMutationLockSync(giveBack); else giveBack();
         if (released) return;
       } else await pauseForOlder(wrong);

@@ -1,4 +1,4 @@
-import type { TFn } from '../../i18n/shared';
+import type { TFn } from '../../i18n/translation-context';
 import { IconAlert } from '../../icons';
 import { formatProviderDisplayName } from '../../provider-icons';
 import { ProviderIcon } from '../../components/provider-workspace/ProviderRail';

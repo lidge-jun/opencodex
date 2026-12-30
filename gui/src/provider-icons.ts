@@ -1,4 +1,4 @@
-import type { TFn, TKey } from "./i18n/shared";
+import type { TFn, TKey } from "./i18n/translation-context";
 
 const PROVIDER_ICON_ALIASES: Record<string, string> = {
   anthropic: "claude-color.svg",

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { codexWsUpstreamFetch } from "../../src/server/responses/ws-upstream";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import { CodexPoolAccountCreditsOffError, CodexReserveHelperUnsupportedError, CodexReserveUnavailableError, createCodexAuthDispatchGuard, createCodexReserveDispatchGuard } from "../../src/codex/auth-context";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";

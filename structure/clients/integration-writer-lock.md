@@ -102,6 +102,6 @@ no path. Deleting every named file by hand is the recovery: a claim left behind 
 
 ## Verification
 
-`tests/clients/integrations-writer-lock.test.ts` covers the record, each verdict, takeover interleavings and the files each
-client locks. `tests/clients/integrations-writer-lock-processes.test.ts` runs real processes: two writers toggling one
+tests/clients/integrations-writer-lock.test.ts covers the record, each verdict, takeover interleavings and the files each
+client locks. tests/clients/integrations-writer-lock-processes.test.ts runs real processes: two writers toggling one
 config, several contenders on one abandoned lock, and a killed holder.

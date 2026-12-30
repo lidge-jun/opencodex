@@ -30,7 +30,7 @@ export function normalizeCodexCliJobResult(result: CodexCliApplyResult): CodexCl
   return safe ? result : { ...result, outcome: "ambiguous", reason: "job_result_unknown", leaseRetained: true,
     cleanupErrors: cleanup.filter(error => CODEX_CLI_JOB_CLEANUP_ERRORS.has(error)).slice(0, 8) };
 }
-export async function retryCodexCliJobStoreOperation<T>(operation: () => T,
+async function retryCodexCliJobStoreOperation<T>(operation: () => T,
   delay: (milliseconds: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   persistence = false): Promise<T> {
   for (let attempt = 0; ; attempt++) {

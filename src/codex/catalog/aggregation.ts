@@ -74,7 +74,7 @@ export function replaceLastComboCatalogOmissions(items: readonly ComboCatalogOmi
   lastComboCatalogOmissions = [...items];
 }
 
-export function intersectStrings(values: readonly string[][]): string[] {
+function intersectStrings(values: readonly string[][]): string[] {
   if (values.length === 0) return [];
   const rest = values.slice(1).map(value => new Set(value));
   return [...new Set(values[0])].filter(value => rest.every(set => set.has(value)));
@@ -85,7 +85,7 @@ export function intersectStrings(values: readonly string[][]): string[] {
  * resolver so the request path (src/combos/request.ts) cannot drift from what the
  * catalog advertised (#3108).
  */
-export function effectiveComboDefault(
+function effectiveComboDefault(
   configured: string | null | undefined,
   common: readonly string[],
 ): string | undefined {
@@ -262,14 +262,14 @@ export function deriveComboCatalogModel(
   };
 }
 
-export function safeCatalogWarningLabel(value: string): string {
+function safeCatalogWarningLabel(value: string): string {
   return redactSecretString(value)
     .replace(/[\u0000-\u001f\u007f]/g, "?")
     .slice(0, 200);
 }
 
 /** Keep the first row of each slug and drop the rest. */
-export function dedupeCatalogEntriesBySlug(models: RawEntry[]): RawEntry[] {
+function dedupeCatalogEntriesBySlug(models: RawEntry[]): RawEntry[] {
   const seen = new Set<string>();
   const out: RawEntry[] = [];
   for (const entry of models) {
@@ -316,7 +316,7 @@ export function enforceCatalogSlugUniqueness(models: RawEntry[], warn: boolean):
   return deduped;
 }
 
-export function comboCatalogWarningSignature(
+function comboCatalogWarningSignature(
   combo: NormalizedComboConfig,
   members: readonly CatalogModel[],
 ): string {
@@ -340,7 +340,7 @@ export function comboCatalogWarningSignature(
   }).sort((a, b) => a.key.localeCompare(b.key)));
 }
 
-export function comboCatalogOmissionDetail(reason: ComboCatalogOmissionReason): string {
+function comboCatalogOmissionDetail(reason: ComboCatalogOmissionReason): string {
   return reason === "incompatible_modalities"
     ? "members have no common input modalities"
     : "member capabilities are incomplete";

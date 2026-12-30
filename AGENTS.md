@@ -86,7 +86,12 @@ Class inheritance chains may span at most **3 edges**.
 Existing overages have **zero growth**. Keep baselines downward-only with
 `Math.min(previousCap, measuredValue)`. Never raise or drop a cap in any
 baseline or ratchet JSON file. Use `check:baseline-tamper` to compare limits
-against the trusted base. If two changes touch a capped file, check their
+against the trusted base. In `scripts/ratchets.json`, only `test-files-total`,
+`test-lines-total`, `prod-comment-lines-total` and `repo-comment-lines-total`
+are advisory snapshots. `check:ratchets --update` refreshes them in either
+direction. The other ten metrics, including `arch-exceptions-total`, have
+hard ceilings. All fourteen keys are required. Per-PR growth and comment
+checks still apply. If two changes touch a capped file, check their
 combined size and simplify or split by responsibility before merging.
 
 ### Test discipline
@@ -286,7 +291,7 @@ If a check is missing, review its rule directly and report the gap.
 
 ```bash
 bun run lint:root              # lint runtime and scripts
-bun run check:ratchets         # check limits against downward-only baselines
+bun run check:ratchets         # enforce quality ceilings and report growth totals
 bun run check:source-oracles   # detect tests that grep implementation files
 bun run check:function-budgets # check function size and complexity
 bun run check:comments         # check comment discipline

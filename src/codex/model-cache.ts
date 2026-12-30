@@ -15,7 +15,7 @@ interface CacheEntry {
   expired?: true;
 }
 
-export type ProviderModelDiscoveryFailureReason =
+type ProviderModelDiscoveryFailureReason =
   | "http"
   | "blocked"
   | "invalid_response"
@@ -39,7 +39,7 @@ export type ProviderModelDiscoveryFailure = ProviderModelDiscoveryStatus extends
 
 export type ProviderModelDiscoveryWarningCondition = "xai-legacy-privacy-mode";
 
-export type ModelCacheClearReason = "authority" | "eviction";
+type ModelCacheClearReason = "authority" | "eviction";
 
 const cache = new Map<string, CacheEntry>();
 let globalCacheGeneration = 0;

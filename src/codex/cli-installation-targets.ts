@@ -11,7 +11,7 @@ export interface CodexCliInstallationSnapshot {
   readonly pathExt?: string | null;
 }
 
-export type CodexCliInstallationTargetRefusal =
+type CodexCliInstallationTargetRefusal =
   | "unsupported_platform"
   | "candidate_unavailable"
   | "unsupported_layout"
@@ -21,7 +21,7 @@ export type CodexCliInstallationTargetDerivation =
   | { readonly kind: "derived"; readonly input: CodexCliInstallationIdentityInput }
   | { readonly kind: "unavailable"; readonly reason: CodexCliInstallationTargetRefusal };
 
-export interface CodexCliInstallationTargetDeps {
+interface CodexCliInstallationTargetDeps {
   readonly platform?: NodeJS.Platform;
   /** `refused` means the probe could not decide; a PATH scan must stop rather than
    *  attest a later candidate that the real launcher would never reach. */
