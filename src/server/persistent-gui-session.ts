@@ -7,7 +7,6 @@ import { atomicWriteFileNoFollowStreamed } from "../config/atomic-write";
 import { parseDashboardRememberHttpOrigins } from "../config/dashboard-remember-http";
 import type { OcxConfig } from "../types";
 import { dashboardProxyOrigin, isApiAuthRequired, isLoopbackHostname, isTrustedHubManagementRequest, managementRequestOrigin } from "./auth-cors";
-import type { ServerIngress } from "./index/serve-contract";
 import { mintSession, type GuiSessionRecord, type GuiSessionState } from "./gui-session";
 
 export const REMEMBERED_GUI_TTL_MS = 30 * 86400_000;
@@ -36,21 +35,11 @@ function rememberHttpOriginAllowed(origin: string, config: OcxConfig): boolean {
   return typeof origins !== "string" && origins.has(origin);
 }
 
-function rememberOverHttpOffered(req: Request, config: OcxConfig): boolean {
+/** True when the page at this request's address may offer Remember although it is plain HTTP. */
+export function rememberOverHttpOffered(req: Request, config: OcxConfig): boolean {
   if (config.dashboardRememberHttpOrigins === undefined) return false;
   const origin = directOrigin(req, config);
   return origin !== null && rememberHttpOriginAllowed(origin, config);
-}
-
-/** What the dashboard page is told about its server: role, whether sign-in is required, and Remember over plain HTTP. */
-export function dashboardPageState(
-  req: Request, config: OcxConfig, policy: Pick<OcxConfig, "hostname">, ingress: ServerIngress,
-): [runtimeRole: string, managementAuthRequired: boolean, rememberOverHttp: boolean] {
-  return [
-    config.runtimeRole ?? "standalone",
-    isApiAuthRequired(policy),
-    ingress === "public" && rememberOverHttpOffered(req, config),
-  ];
 }
 
 function directOrigin(req: Request, config: OcxConfig): string | null {
