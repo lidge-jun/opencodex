@@ -1,14 +1,9 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { SecurityCheckIcon } from "@hugeicons/core-free-icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/class-names";
 
-/*
- * Context-sharing consent as its own callout: the advisor cannot run without it, so it is not
- * one more row in the form. The state badge says whether it is given; the cost, privacy and
- * disclosure notes stay folded underneath (the checkbox itself never is).
- */
 export function AdvisorConsentCallout({ agreed, disabled, onChange }: {
   agreed: boolean;
   disabled: boolean;

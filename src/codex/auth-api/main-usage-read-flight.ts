@@ -1,15 +1,4 @@
-/**
- * One main usage read at a time per main identity and credential, whichever path asked for it: the
- * refusal read, the passed-reset recheck and the recovery sweep.
- *
- * Callers join an existing same-key read first, before any pacing or lease check of their own, so
- * a refusal or a reroute never decides on an old reading while a fresh one is in flight. A caller
- * that finds nothing to join claims the key synchronously, before any await, then runs its own
- * guards and either reads or releases the claim without reading. A different key (replaced identity
- * or credential) never joins an older read; late results of that read stay fenced by their writers.
- */
-
-export interface MainUsageReadFlightKey {
+interface MainUsageReadFlightKey {
   identity: number;
   credential: number;
 }
@@ -31,10 +20,6 @@ export function joinMainUsageReadFlight(key: MainUsageReadFlightKey): Promise<bo
   return current && sameKey(current.key, key) ? current.done : undefined;
 }
 
-/**
- * Claim the key synchronously. Undefined when a same-key read is already in flight (join it
- * instead). A claim under a new key supersedes an older key's flight for joiners of the new key.
- */
 export function claimMainUsageReadFlight(
   key: MainUsageReadFlightKey,
 ): { finish(published: boolean): void; updateCredential(expectedIdentity: number, credential: number): void } | undefined {

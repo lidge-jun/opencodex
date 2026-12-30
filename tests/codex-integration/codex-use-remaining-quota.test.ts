@@ -10,7 +10,7 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { registerCodexLowQuotaProtection } from "../../src/codex/low-quota-protection";
 import { observeCodexLowQuota } from "../../src/codex/low-quota-observer";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../../src/codex/account-runtime-state";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { deleteCodexAccount } from "../../src/codex/account-lifecycle";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { configSchema } from "../../src/config/schema/config-schema";

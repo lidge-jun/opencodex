@@ -33,7 +33,6 @@ function fullFlushDarwin(fd: number): void {
   }
 }
 
-/** Returns once the file's data and size are on the disk. */
 export function flushFileToDisk(fd: number): void {
   if (process.platform === "darwin") fullFlushDarwin(fd);
   else fsyncSync(fd);
@@ -82,8 +81,6 @@ export function renameDurably(from: string, to: string, options: { replace?: boo
   try {
     const source = wide(from);
     const target = wide(to);
-    // Write-through returns only after the move is on the disk. A file that is open is no obstacle if it
-    // was opened with delete sharing, as Bun does. Other programs, a virus scanner for example, may not.
     const flags = MOVEFILE_WRITE_THROUGH | (options.replace ? MOVEFILE_REPLACE_EXISTING : 0);
     for (let attempt = 1; kernel.symbols.MoveFileExW(ptr(source), ptr(target), flags) === 0; attempt += 1) {
       if (attempt === MOVE_ATTEMPTS) throw Object.assign(new Error(`could not move ${from}`), { code: "EBUSY" });

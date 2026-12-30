@@ -33,7 +33,6 @@ export async function refreshCatalogAutoRefreshSources(
   config: OcxConfig,
   current: () => boolean,
 ): Promise<void> {
-  // Runtime selection also supplies the roster's trusted client version after an upgrade.
   await bestEffortSource(async (active, signal) => {
     const { loadBundledCodexCatalogAsync } = await import("./catalog/bundled");
     if (active() && current()) await loadBundledCodexCatalogAsync({}, () => active() && current(), signal);

@@ -28,8 +28,6 @@ export const OBSERVATION_LIMIT_NAMES = [
   "maxArtifactBytes",
 ] as const;
 
-export type ObservationLimitName = (typeof OBSERVATION_LIMIT_NAMES)[number];
-
 export const EVENT_KINDS = [
   "observation",
   "claim_snapshot",
@@ -105,7 +103,7 @@ export const ARTIFACT_CLASSES = [
 
 export type ArtifactClass = (typeof ARTIFACT_CLASSES)[number];
 
-export const CONTRACT_ARTIFACT_CLASSES = [
+const CONTRACT_ARTIFACT_CLASSES = [
   "scenario_manifest",
   "suite_manifest",
   "fixture",

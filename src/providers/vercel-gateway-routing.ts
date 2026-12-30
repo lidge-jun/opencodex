@@ -11,7 +11,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-export function isCanonicalVercelGatewayTarget(baseUrl: string): boolean {
+function isCanonicalVercelGatewayTarget(baseUrl: string): boolean {
   try {
     const url = new URL(baseUrl);
     return url.origin === "https://ai-gateway.vercel.sh"

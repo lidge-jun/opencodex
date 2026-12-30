@@ -112,7 +112,6 @@ describe("Cursor target-specific tool wording", () => {
     expect(codeHint).toContain("text(await tools.exec_command(");
     expect(codeHint).toContain("not top-level tools");
     expect(codeHint).toContain("Every other listed tool is called directly, outside `exec`.");
-    // #8132: Cursor may defer listed tools behind CallDynamicTool, so the hint names that path.
     expect(codeHint).not.toContain("callable at the top level");
     expect(codeHint).toContain("call `CallDynamicTool` with namespace `opencodex-responses`, `toolName`");
     const codeGuidance = buildCursorToolGuidanceSystemNote(legacy.catalogs.code, undefined, modelId)!;

@@ -17,7 +17,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 
-export type RaycastPlan = "pro" | "free" | "unknown";
+type RaycastPlan = "pro" | "free" | "unknown";
 
 export interface RaycastInstall {
   /** The app bundle or install directory, or null when none of the well-known locations exist. */

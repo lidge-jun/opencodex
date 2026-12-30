@@ -62,7 +62,6 @@ describe("OpenGateway completion exact-head receipts", () => {
     replacement.headers.set("x-should-retry", "false");
     const held = deferProtocolSafeResetRecovery(original, { model: "fixture", provider: "opengateway" },
       async () => { replacementSends++; return replacement; });
-    // The veto arrives only while the completion guard reads the held stream.
     expect(isAutomaticReplayBlocked(held)).toBe(false);
     const f = await run(held);
     expect(replacementSends).toBe(1);
@@ -108,13 +107,11 @@ describe("OpenGateway completion exact-head receipts", () => {
       const stream = await run(sse([completed]), { max_output_tokens: 64 });
       expect(stream.retries).toBe(0);
       expect(stream.result.status).toBe(200);
-      // The whole frame, byte for byte: usage and every other snapshot field stay as sent.
       expect(await stream.result.text()).toBe(new TextDecoder().decode(encode(completed)));
     }
   });
 
   test("an upstream failed terminal carrying output_text is delivered as upstream sent it (#8333)", async () => {
-    // Text was produced, so nothing is replayed, and the guard does not restate upstream's verdict.
     const failed = { ...snapshot(), status: "failed", output_text: "partial answer",
       error: { type: "server_error", code: "upstream_failed", message: "upstream failed" } };
     const frame = { type: "response.completed", response: failed };

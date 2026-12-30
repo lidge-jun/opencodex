@@ -1,7 +1,7 @@
 import type { ComboItem, ProviderQuotaStates } from "../combo-workspace-data";
 import { buildComboAttention, groupCombos, jevDecisionSummary } from "../combo-workspace-data";
 import { IconAlert, IconChevron, IconPlus } from "../icons";
-import { useT, type TFn } from "../i18n/shared";
+import { useT, type TFn } from "../i18n/translation-context";
 import type { ProviderOption } from "./combo-workspace-types";
 
 function attentionCopy(

@@ -1,8 +1,3 @@
-/* v2 styles for the Usage page. Imported by design/theme.css into the `bridge`
-   layer, after bridge.css: above every v1 sheet, below Tailwind utilities. Prefer
-   Tailwind classes in the components; keep this file for what utilities cannot say. */
-
-/* ---- cold load: the skeleton takes the report's shape (4 stats, chart, table) ---- */
 .usage-v2-skeleton {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -23,14 +18,12 @@
   .usage-v2-skeleton { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* ---- toolbar ---------------------------------------------------------------- */
 .usage-v2 .usage-segmented { flex: 0 0 auto; }
 .usage-v2 .usage-segmented-btn { font-size: 13px; }
 .usage-v2 .usage-segmented-btn.active { font-weight: 500; }
 .usage-v2 .usage-range-toggle[aria-expanded="true"] .usage-range-chevron { transform: rotate(90deg); }
 .usage-v2 .usage-range-fields { gap: 10px; }
 
-/* ---- breakdown tables: sit flush inside their section card -------------------- */
 .usage-v2 .usw-section .tbl-wrap.usage-v2-tbl {
   margin-inline: -12px;
   border: 0;
@@ -52,10 +45,8 @@
 }
 .usage-v2-tbl .tbl td.num { font-family: var(--font-code); font-size: 12.5px; color: var(--ocx-fg); }
 .usage-v2-tbl .tbl th.num { font-family: inherit; }
-/* Sections are cards now; the v1 rule between stacked sections would double their edge. */
 .usage-v2 .usw-section-block + .usw-section-block { margin-top: 0; padding-top: 0; border-top: 0; }
 .usage-v2-tbl .tbl tbody tr:hover td { background: var(--ocx-surface-2); }
-/* The sticky header and the pinned identity columns repaint the card they sit in. */
 .usage-v2 .usw-section .tbl-wrap.usage-v2-tbl thead th {
   background: var(--ocx-surface);
   box-shadow: 0 -12px 0 var(--ocx-surface), inset 0 -1px 0 var(--ocx-line);
@@ -66,7 +57,6 @@
 .usage-v2-tbl .tbl.usage-models-tbl tbody td:nth-child(1) { box-shadow: inset -1px 0 0 var(--ocx-line); }
 .usage-v2-tbl .usage-cost-note { margin-top: 2px; font-family: var(--font-ui); font-size: 11px; color: var(--ocx-fg-subtle); }
 
-/* ---- menu bar & widget tab ---------------------------------------------------- */
 .usage-companion-panel { padding-top: 0; }
 .usage-companion-panel .usage-companion-chart svg { height: auto; max-height: 240px; }
 .usage-companion-panel .usage-companion-axis { stroke: var(--ocx-line-strong); }
@@ -83,7 +73,6 @@
 .usage-companion-panel .usage-companion-model-row code { font-size: 12.5px; }
 .usage-companion-panel .usage-companion-install-guide > summary { list-style-position: inside; }
 
-/* ---- chart tooltips--------------------------------------------------------- */
 :is(.daybar-tip, .heatmap-tip).chart-overlay {
   padding: 8px 10px;
   border: 0;
@@ -99,7 +88,6 @@
 .daybar-tip .daybar-tip-name { color: var(--ocx-fg-muted); min-width: 0; }
 .daybar-tip .daybar-tip-val { flex-shrink: 0; color: var(--ocx-fg); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 
-/* ---- calendar heatmap: one neutral ramp, not a second accent colour ------------ */
 .usage-v2-heatmap { --hm-cell: 12px; --hm-gap: 3px; }
 .usage-v2-heatmap .heatmap-cell { border-radius: 3px; }
 .usage-v2-heatmap .heatmap-cell-0 { background: var(--ocx-surface-2); }

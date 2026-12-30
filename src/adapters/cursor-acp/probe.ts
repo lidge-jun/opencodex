@@ -1,9 +1,8 @@
-/**
- * Cursor CLI probe parsers and live model discovery (`--version`, `status`, `--list-models`,
- * and auth error classification). Mirrors GOAT2 `goat2-engine-cursor/src/probe.rs` and `flavor.rs`.
- */
+// Cursor CLI probe parsers and live model discovery (`--version`, `status`, `--list-models`, and auth
+// error classification).
 import { getConfigDir } from "../../config/paths";
 import type { OcxProviderConfig } from "../../types";
+import { AcpCleanupError, runBoundedCliCommand } from "../acp-core/process";
 import {
   CURSOR_ACP_INSTALL_HINT,
   probeCursorVersion,
@@ -16,7 +15,6 @@ import { cursorAcpNetworkEnv, cursorAcpProbeEnv, prepareCursorConfigDir } from "
 import {
   CursorAcpTreeCleanupError,
   createCursorTurnWorkspace,
-  cursorSpawnCreatedNoProcess,
   defaultCursorAcpSpawn,
   reapCursorProcessTree,
   type CursorAcpChild,
@@ -34,26 +32,19 @@ const STATUS_TIMEOUT_MS = 15_000;
 const MODELS_TIMEOUT_MS = 20_000;
 const REAP_TIMEOUT_MS = 5_000;
 
-export type CursorAuthStatus = "authenticated" | "unauthenticated" | "unknown";
+type CursorAuthStatus = "authenticated" | "unauthenticated" | "unknown";
 
-export interface CursorStatusResult {
+interface CursorStatusResult {
   status: CursorAuthStatus;
   email?: string;
 }
 
-/**
- * Parse human-readable `cursor-agent status` output.
- * Unknown text is never treated as proof of authentication.
- */
+/** Parse human-readable `cursor-agent status` output. */
 export function parseCursorStatus(output: string): CursorStatusResult {
   for (const rawLine of output.split(/\r?\n/)) {
     const line = rawLine.trim();
     const lower = line.toLowerCase();
-    if (
-      lower.includes("not logged in")
-      || lower.includes("not signed in")
-      || lower.includes("logged out")
-    ) {
+    if (lower.includes("not logged in") || lower.includes("not signed in") || lower.includes("logged out")) {
       return { status: "unauthenticated" };
     }
     for (const marker of ["logged in as ", "signed in as "]) {
@@ -67,7 +58,7 @@ export function parseCursorStatus(output: string): CursorStatusResult {
   return { status: "unknown" };
 }
 
-export interface CursorCliModel {
+interface CursorCliModel {
   id: string;
   name: string;
   isDefault: boolean;
@@ -95,16 +86,8 @@ export function parseCursorListModels(output: string): CursorCliModel[] {
       while (end > 0 && /\s/.test(rawLabel[end - 1]!)) end--;
       if (end >= 9) {
         const suffix = rawLabel.slice(end - 9, end).toLowerCase();
-        if (suffix === "(default)") {
-          isDefault = true;
-          end -= 9;
-          continue;
-        }
-        if (suffix === "(current)") {
-          isCurrent = true;
-          end -= 9;
-          continue;
-        }
+        if (suffix === "(default)") { isDefault = true; end -= 9; continue; }
+        if (suffix === "(current)") { isCurrent = true; end -= 9; continue; }
       }
       break;
     }
@@ -116,10 +99,7 @@ export function parseCursorListModels(output: string): CursorCliModel[] {
   return models;
 }
 
-/**
- * Classify a Cursor ACP / CLI error into an actionable sign-in hint when it represents an
- * authentication failure (`401`, `-32000`, `not logged in`, `authentication`, etc.).
- */
+/** Classify a Cursor ACP / CLI error into an actionable sign-in hint on auth failures. */
 export function classifyCursorAuthError(error: { code?: unknown; message?: unknown } | undefined): string | undefined {
   if (!error) return undefined;
   if (error.code === 401 || error.code === -32000) return CURSOR_SIGN_IN_HINT;
@@ -151,75 +131,48 @@ export async function runCursorCliCommand(
     reap?: (child: CursorAcpChild) => Promise<void>;
   },
 ): Promise<{ ok: boolean; stdout: string } | undefined> {
-  const spawnChild = options.spawn ?? defaultCursorAcpSpawn;
-  const maxBytes = options.maxBytes ?? MAX_PROBE_STDOUT_BYTES;
-  let child: CursorAcpChild | undefined;
-  let releaseTracking: (() => void) | undefined;
-  let spawnFailed = false;
-  let stdout = "";
-  let overflowed = false;
+  const baseSpawn = options.spawn ?? defaultCursorAcpSpawn;
+  const tracked = new WeakMap<CursorAcpChild, () => void>();
+  const spawnWithTrack: CursorAcpSpawn = (bin, argv, opts) => {
+    const child = baseSpawn(bin, argv, opts);
+    if (!options.spawn && child.pid !== undefined) tracked.set(child, trackCursorChild(child));
+    return child;
+  };
   try {
-    child = spawnChild(binary, args, { cwd: options.cwd, env: options.env });
-    if (!options.spawn && child.pid !== undefined) {
-      releaseTracking = trackCursorChild(child);
-    }
-    const exitCode = await new Promise<number | null | undefined>(resolve => {
-      const finish = (code?: number | null): void => {
-        clearTimeout(timer);
-        options.signal?.removeEventListener("abort", onAbort);
-        resolve(code);
-      };
-      const onAbort = (): void => finish(undefined);
-      const timer = setTimeout(onAbort, options.timeoutMs);
-      child!.on("error", (error: NodeJS.ErrnoException) => {
-        spawnFailed = cursorSpawnCreatedNoProcess(child!, error);
-        finish(undefined);
-      });
-      child!.once("close", finish);
-      options.signal?.addEventListener("abort", onAbort, { once: true });
-      if (options.signal?.aborted) return onAbort();
-      const { stdin, stdout: out, stderr } = child!;
-      if (!stdin || !out || !stderr) return;
-      out.setEncoding("utf8");
-      let bytes = 0;
-      out.on("data", (chunk: string) => {
-        if (overflowed) return;
-        const next = bytes + Buffer.byteLength(chunk, "utf8");
-        if (next > maxBytes) {
-          overflowed = true;
-          return;
+    const result = await runBoundedCliCommand(binary, args, {
+      label: "Cursor ACP",
+      cwd: options.cwd,
+      env: options.env,
+      timeoutMs: options.timeoutMs,
+      maxStdoutBytes: options.maxBytes ?? MAX_PROBE_STDOUT_BYTES,
+      signal: options.signal,
+      spawn: spawnWithTrack,
+      reap: async child => {
+        try {
+          if (options.reap) await options.reap(child);
+          else await reapCursorProcessTree(child, { graceMs: 500, reapTimeoutMs: REAP_TIMEOUT_MS });
+          tracked.get(child)?.();
+          tracked.delete(child);
+        } catch (error) {
+          if (!(error instanceof CursorAcpTreeCleanupError) || error.platform !== "win32") throw error;
         }
-        bytes = next;
-        stdout += chunk;
-      });
-      stderr.on("data", () => {});
-      stdin.on("error", () => {});
-      stdin.end();
+      },
     });
-    if (!spawnFailed && child) {
-      try {
-        if (options.reap) await options.reap(child);
-        else await reapCursorProcessTree(child, { graceMs: 500, reapTimeoutMs: REAP_TIMEOUT_MS });
-        releaseTracking?.();
-      } catch (error) {
-        if (!(error instanceof CursorAcpTreeCleanupError) || error.platform !== "win32") return undefined;
-      } finally {
-        try { child.stdout?.destroy(); } catch { /* ignore */ }
-        try { child.stderr?.destroy(); } catch { /* ignore */ }
-      }
+    if (options.signal?.aborted || result.aborted || result.timedOut || result.overflowed || result.spawnFailed || result.exitCode === null) {
+      return undefined;
     }
-    if (options.signal?.aborted || overflowed || exitCode === undefined) return undefined;
-    return { ok: exitCode === 0, stdout };
-  } catch {
+    return { ok: result.ok, stdout: result.stdout };
+  } catch (error) {
+    if (error instanceof AcpCleanupError) return undefined;
     return undefined;
   }
 }
 
-export type CursorDiscoveryResult =
+type CursorDiscoveryResult =
   | { ok: true; version: string; models: CursorCliModel[]; auth: CursorStatusResult }
   | { ok: false; reason: "provider" | "network" | "invalid_response"; error: string };
 
-export interface CursorDiscoveryDeps {
+interface CursorDiscoveryDeps {
   resolveBinary?: () => string | undefined;
   probeVersion?: (binary: string, run: (path: string) => Promise<string | undefined>) => Promise<CursorVersionProbe>;
   createWorkspace?: () => Promise<CursorTurnWorkspace>;
@@ -229,10 +182,7 @@ export interface CursorDiscoveryDeps {
   profileHome?: string;
 }
 
-/**
- * Discover Cursor CLI installation, version (with Grok Build refusal), auth status, and live
- * models via `cursor-agent --version`, `status`, and `--list-models`.
- */
+/** Discover Cursor CLI installation, version (with Grok Build refusal), auth status, and live models. */
 export async function discoverCursorAcpModels(
   provider?: Pick<OcxProviderConfig, "proxy" | "noProxy" | "apiKey">,
   deps: CursorDiscoveryDeps = {},
@@ -249,42 +199,28 @@ export async function discoverCursorAcpModels(
     const probeEnv = cursorAcpProbeEnv(workspace, { hostEnv: deps.hostEnv, configDir });
     const runVersion = async (path: string): Promise<string | undefined> => {
       const res = await runCursorCliCommand(path, ["--version"], {
-        cwd: workspace!.dir,
-        env: probeEnv,
-        timeoutMs: VERSION_TIMEOUT_MS,
-        maxBytes: 4096,
-        spawn: deps.spawn,
-        reap: deps.reap,
+        cwd: workspace!.dir, env: probeEnv, timeoutMs: VERSION_TIMEOUT_MS, maxBytes: 4096,
+        spawn: deps.spawn, reap: deps.reap,
       });
       return res?.ok ? res.stdout : undefined;
     };
     const version = deps.probeVersion
       ? await deps.probeVersion(executable.path, runVersion)
       : await probeCursorVersion(executable.path, runVersion, path => sharesGrokBuildBinary(path, probeEnv));
-    if (!version.ok) {
-      return { ok: false, reason: "provider", error: version.message };
-    }
+    if (!version.ok) return { ok: false, reason: "provider", error: version.message };
+
     const networkEnv = cursorAcpNetworkEnv(workspace, provider, { hostEnv: deps.hostEnv, configDir });
     const hasApiKey = Boolean(networkEnv.CURSOR_API_KEY || networkEnv.CURSOR_AUTH_TOKEN);
     const statusRes = await runCursorCliCommand(executable.path, ["status"], {
-      cwd: workspace.dir,
-      env: networkEnv,
-      timeoutMs: STATUS_TIMEOUT_MS,
-      spawn: deps.spawn,
-      reap: deps.reap,
+      cwd: workspace.dir, env: networkEnv, timeoutMs: STATUS_TIMEOUT_MS, spawn: deps.spawn, reap: deps.reap,
     });
     const auth: CursorStatusResult = hasApiKey
       ? { status: "authenticated" }
       : statusRes ? parseCursorStatus(statusRes.stdout) : { status: "unknown" };
-    if (auth.status === "unauthenticated") {
-      return { ok: false, reason: "provider", error: CURSOR_SIGN_IN_HINT };
-    }
+    if (auth.status === "unauthenticated") return { ok: false, reason: "provider", error: CURSOR_SIGN_IN_HINT };
+
     const modelsRes = await runCursorCliCommand(executable.path, ["--list-models"], {
-      cwd: workspace.dir,
-      env: networkEnv,
-      timeoutMs: MODELS_TIMEOUT_MS,
-      spawn: deps.spawn,
-      reap: deps.reap,
+      cwd: workspace.dir, env: networkEnv, timeoutMs: MODELS_TIMEOUT_MS, spawn: deps.spawn, reap: deps.reap,
     });
     const models = modelsRes?.ok ? parseCursorListModels(modelsRes.stdout) : [];
     if (models.length === 0) {
@@ -292,13 +228,9 @@ export async function discoverCursorAcpModels(
     }
     return { ok: true, version: version.version, models, auth };
   } catch (error) {
-    return {
-      ok: false,
-      reason: "provider",
-      error: error instanceof Error ? error.message : "Cursor CLI probe failed.",
-    };
+    return { ok: false, reason: "provider", error: error instanceof Error ? error.message : "Cursor CLI probe failed." };
   } finally {
-    await workspace?.remove().catch(() => {});
+    await workspace?.remove().catch(() => { /* best-effort workspace removal */ });
   }
 }
 

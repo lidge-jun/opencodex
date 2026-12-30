@@ -12,17 +12,14 @@ export type LowQuotaNotice = {
   resetAt: number | null;
 };
 
-/** Resolves when the OS notifier accepted the notice; rejects on failure, timeout or abort. */
 export type LowQuotaNoticeSink = (notice: LowQuotaNotice, signal: AbortSignal) => Promise<void>;
 
 type SpawnedNotifier = { exited: Promise<number | null>; kill(): void };
 export type LowQuotaNotifierIo = {
   platform?: NodeJS.Platform;
-  /** Returns true when the absolute path is an existing executable candidate. */
   exists?: (path: string) => boolean;
   spawn?: (argv: string[]) => SpawnedNotifier;
   timeoutMs?: number;
-  /** Formats the reset time for display; defaults to the host locale. */
   formatTime?: (epochMs: number) => string;
 };
 
@@ -50,11 +47,6 @@ function escapeMarkup(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-/**
- * Builds the fixed argv for the host notifier. The notice text is always a separate argv item:
- * the AppleScript source is constant and reads its arguments, and notify-send stops option
- * parsing at `--`, so no account or quota text is ever interpreted as script or flags.
- */
 export function lowQuotaNotifierArgv(
   platform: NodeJS.Platform,
   exists: (path: string) => boolean,

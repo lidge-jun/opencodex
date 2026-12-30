@@ -7,7 +7,8 @@
  * looking straight at stale numbers could not see it.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderAuthPanel from "../src/components/provider-workspace/ProviderAuthPanel";
@@ -15,8 +16,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { acceptActionDialog, dismissActionDialog } from "./helpers/action-dialog";
 import type { WorkspaceItem } from "../src/provider-workspace/catalog";
 
-const domGlobals = ["document", "window", "navigator", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previousDomGlobals: Record<(typeof domGlobals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let mountedRoots: Root[];
 
@@ -83,30 +83,15 @@ function headButton(host: ParentNode): HTMLButtonElement {
 }
 
 beforeEach(() => {
-  previousDomGlobals = Object.fromEntries(
-    domGlobals.map((key) => [key, Reflect.get(globalThis, key)]),
-  ) as typeof previousDomGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-  });
-  globalThis.fetch = (async () => new Response("{}", { status: 200 })) as typeof fetch;
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  dom = installDom({ navigatorLanguage: "en-US", omit: ["localStorage"], saveGlobals: ["fetch"] });
+  testWindow = dom.window;
+  dom.setFetch((async () => new Response("{}", { status: 200 })) as typeof fetch);
   mountedRoots = [];
 });
 
 afterEach(async () => {
-  for (const root of mountedRoots) {
-    await act(async () => { root.unmount(); });
-  }
+  await dom.teardown(mountedRoots);
   mountedRoots = [];
-  for (const key of domGlobals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousDomGlobals[key] });
-  }
-  await testWindow.happyDOM?.close?.();
 });
 
 test("the refresh control renders above the account quota table", async () => {

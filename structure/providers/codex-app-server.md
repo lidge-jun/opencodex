@@ -168,6 +168,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   discovered host/profile skills (`method: "skills/list"`) and refuses the turn fail-closed if either
   read fails. Active clients and PIDs stay tracked until process-tree reap finishes so concurrent
   `runOptionalShutdownHooks` awaits full teardown, and spawns during/after shutdown are refused.
+- On Windows `codex` is usually the `codex.cmd` of npm, started as described under
+  [Windows batch launchers](../home-lease.md#windows-batch-launchers). `close()` kills the process tree before it ends
+  the input there. Codex exits at the end of its input, and `taskkill` can only confirm the tree of a live leader.
 - `src/adapters/codex-app-server/adapter.ts` exposes the `runTurn`-only `codex-app-server`
   `ProviderAdapter`, reserves physical sends against `IncomingMeta.sendBudget`, propagates
   `beforePhysicalSend` exceptions directly, maps `TurnError` failures to fixed non-retryable proxy
@@ -196,9 +199,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
 - `ocx account codex-app-server` (`src/cli/account-acp-profiles.ts`) drives all three routes. It offers no
   rotation or failover action: `use` takes one name and always sends `selectionMode: "manual"`.
 
-Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
-`tests/adapters/codex-app-server-usage.test.ts`,
-`tests/adapters/codex-app-server-adapter.test.ts`,
-`tests/adapters/codex-app-server-native-inputs.test.ts`,
-`tests/adapters/codex-app-server-dynamic-tools.test.ts`, and
-`tests/adapters/codex-app-server-wiring.test.ts`.
+Tests: tests/adapters/codex-app-server-profiles.test.ts,
+tests/adapters/codex-app-server-usage.test.ts,
+tests/adapters/codex-app-server-adapter.test.ts,
+tests/adapters/codex-app-server-native-inputs.test.ts,
+tests/adapters/codex-app-server-dynamic-tools.test.ts, and
+tests/adapters/codex-app-server-wiring.test.ts.

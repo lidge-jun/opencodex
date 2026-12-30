@@ -6,14 +6,13 @@
  * plan, schedules no timer and never authorizes an upstream warmup or activation.
  */
 /** Matches the existing capacity display bound (src/providers/codex-capacity.ts); routing freshness is unchanged. */
-export const POOL_WINDOW_DIAGNOSTIC_MAX_EVIDENCE_AGE_MS = 30 * 60_000;
+const POOL_WINDOW_DIAGNOSTIC_MAX_EVIDENCE_AGE_MS = 30 * 60_000;
 export const POOL_FIVE_HOUR_WINDOW_SECONDS = 5 * 60 * 60;
 export const POOL_FIVE_HOUR_WINDOW_MS = 300 * 60_000;
-/** Reset-time jitter for one stable window; a sliding reset moves with observation time instead. */
 const RESET_STABILITY_TOLERANCE_MS = 2 * 60_000;
 const HYPOTHETICAL_NOTE = "Hypothetical spacing only; provider activation semantics are unverified and nothing is scheduled or executed.";
 
-export type PoolWindowDiagnosticStatus =
+type PoolWindowDiagnosticStatus =
   | "comparable"
   | "stale"
   | "missing"
@@ -22,7 +21,7 @@ export type PoolWindowDiagnosticStatus =
   | "window_unknown"
   | "excluded";
 
-export type PoolWindowDiagnosticReason =
+type PoolWindowDiagnosticReason =
   | "paused"
   | "plan_excluded"
   | "needs_reauth"
@@ -53,7 +52,6 @@ export interface PoolWindowDiagnosticSample {
   source: "wham" | "response-header";
   credentialGeneration: number;
   windows: readonly PoolWindowDiagnosticWindow[];
-  /** Set only when a complete WHAM read proved there is no short window. */
   shortWindowAbsent?: true;
 }
 
@@ -68,19 +66,18 @@ export interface PoolWindowDiagnosticAccount {
   samples: readonly PoolWindowDiagnosticSample[];
 }
 
-export interface PoolWindowObservedEvidence {
+interface PoolWindowObservedEvidence {
   observedAt: number;
   source: "wham" | "response-header";
   usedPercent: number;
   resetAtMs?: number;
   windowSeconds?: number;
-  /** resetAtMs minus the exact five-hour duration, only for a future observed window. */
   windowStartedAtMs?: number;
   weeklyUsedPercent?: number;
   weeklyResetAtMs?: number;
 }
 
-export interface PoolWindowDiagnosticRow {
+interface PoolWindowDiagnosticRow {
   accountId: string;
   logLabel: string;
   status: PoolWindowDiagnosticStatus;
@@ -88,7 +85,7 @@ export interface PoolWindowDiagnosticRow {
   observed?: PoolWindowObservedEvidence;
 }
 
-export interface PoolWindowDiagnosticCoverage {
+interface PoolWindowDiagnosticCoverage {
   configured: number;
   comparable: number;
   stale: number;
@@ -99,7 +96,7 @@ export interface PoolWindowDiagnosticCoverage {
   excluded: number;
 }
 
-export interface PoolWindowObservedPhase {
+interface PoolWindowObservedPhase {
   accountId: string;
   logLabel: string;
   observedAt: number;
@@ -110,7 +107,7 @@ export interface PoolWindowObservedPhase {
   windowStartedAtMs: number;
 }
 
-export interface PoolWindowHypotheticalSpacing {
+interface PoolWindowHypotheticalSpacing {
   kind: "hypothetical";
   executes: false;
   activationSemantics: "unverified";
@@ -119,7 +116,7 @@ export interface PoolWindowHypotheticalSpacing {
   note: string;
 }
 
-export interface PoolWindowDiagnosticResult {
+interface PoolWindowDiagnosticResult {
   generatedAt: number;
   evidenceMaxAgeMs: number;
   fiveHourWindowMs: number;

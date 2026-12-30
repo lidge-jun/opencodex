@@ -209,7 +209,7 @@ function prepareProviderPolicy(shared: ProviderPolicyInput): (modelInput: PerMod
     "supportsVerbosity", "responsesItemIdRepair",
     "showThinkingSummary", "escapeBuiltinToolNames", "googleMode", "project", "location",
   ] as const) putScalar(key, entry?.[key] as StaticProviderPolicyShape[typeof key] | undefined);
-  // Operator-only display policy; no registry entry declares it (#8363).
+  // Operator-only display policy; no registry entry declares it.
   put("thinkingDisplay", provider.thinkingDisplay, provider.thinkingDisplay !== undefined ? "operator" : "unknown");
   const legacyClinePassLadder = entry !== undefined && shared.providerName === "cline-pass"
     && provider.reasoningWireFormat === "gateway-object"

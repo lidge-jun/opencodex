@@ -19,7 +19,6 @@ import {
   FallbackRefusedError, fallbackDeviceIds, fallbackHopKind, guardFallbackHop, resolveFallbackPolicy,
   type FallbackAdmission, type FallbackHop, type FallbackTarget,
 } from "../../routing/fallback-policy";
-/** Resolves to a synchronous ownership proof, or null when the caller does not own the locked main. */
 export type MainHardLockCallerCheck = (sourceModel: string) => Promise<MainHardLockCallerProof | null>;
 
 function isConfiguredComboSelector(config: OcxConfig, modelId: string): boolean {
@@ -41,11 +40,6 @@ function targetsBlockedCanonicalOpenAi(config: OcxConfig, modelId: string): bool
   });
 }
 
-/**
- * What one rewritten request carries so the log can show the model the client asked for
- * while the pipeline routes the fallback. The rewrite happens before combo dispatch reads
- * `model`, so the rest of the pipeline sees an ordinary request for the target selector.
- */
 export interface MainHardLockFallbackOverride {
   sourceModel: string;
   targetModel: string;
@@ -181,11 +175,6 @@ export async function applyMainHardLockFallbackOverride(
   return { sourceModel: parsed.model, targetModel: fallback.model };
 }
 
-/**
- * Pure policy feasibility over declared concrete destinations. Unknown resolution is not denial.
- * No picker, history, cooldown, event or send-budget operation runs for individual candidates.
- * The first denied hop is only a refusal witness once every declaration is known denied.
- */
 function allDeclaredTargetsDenied(
   config: OcxConfig, targets: readonly FallbackTarget[], hop: Omit<FallbackHop, "to">,
 ): FallbackHop | undefined {
@@ -216,11 +205,6 @@ function hardLockTargetOf(config: OcxConfig, model: string): FallbackTarget {
   }
 }
 
-
-/**
- * The accounts entitled to an account-gated model, from the same snapshot authentication consults;
- * undefined for ungated models or when entitlement is unknown, which keeps every eligible account.
- */
 async function modelEntitledAccountIds(config: OcxConfig, model: string, ultraFast: boolean): Promise<ReadonlySet<string> | undefined> {
   if (!ultraFast && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model)) return undefined;
   try {
@@ -256,10 +240,6 @@ async function loadModelRefusalReader(model: string, now: number | undefined): P
   }
 }
 
-/**
- * Whether the pool can serve the request itself: an eligible account under the model's quota scope
- * that is entitled to the model and has not refused it, unless explicitly pinned by the operator.
- */
 function poolAlternativeExists(
   config: OcxConfig,
   model: string,

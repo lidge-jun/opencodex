@@ -1,4 +1,3 @@
-/** A restore that was stopped at any file operation and then lost its manifest. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { compaction, hook, layouts, real, scenarios, Stopped, World } from "../helpers/usage-ledger-faults";

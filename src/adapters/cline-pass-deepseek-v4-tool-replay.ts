@@ -8,18 +8,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isClinePassDeepSeekV4Model(modelId: string): boolean {
+function isClinePassDeepSeekV4Model(modelId: string): boolean {
   return CLINE_PASS_DEEPSEEK_V4_MODELS.has(modelId);
 }
 
 /**
- * DeepSeek V4 can copy historical pre-tool narration back into the next turn and
- * eventually degenerate into text-only "I'll call the tool" loops. For the two
- * affected ClinePass models, replay historical assistant tool turns as the
- * structured call only. Normal assistant messages, tool results, and separate
- * reasoning metadata remain untouched.
+ * DeepSeek V4 can copy historical pre-tool narration back into the next turn and eventually
+ * degenerate into text-only "I'll call the tool" loops.
  */
-export function stripClinePassDeepSeekV4ToolReplayNarration(
+function stripClinePassDeepSeekV4ToolReplayNarration(
   body: string,
   modelId: string,
 ): string {
@@ -48,9 +45,8 @@ export function stripClinePassDeepSeekV4ToolReplayNarration(
 }
 
 /**
- * Apply the ClinePass DeepSeek V4 replay compatibility policy after the ordinary
- * OpenAI-chat request has been serialized. The adapter's response parsing and all
- * non-target request behavior stay identical.
+ * Apply the ClinePass DeepSeek V4 replay compatibility policy after the ordinary OpenAI-chat request
+ * has been serialized.
  */
 export function withClinePassDeepSeekV4ToolReplayCompatibility(
   adapter: ProviderAdapter,

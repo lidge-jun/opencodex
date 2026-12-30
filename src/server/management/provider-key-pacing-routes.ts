@@ -5,7 +5,6 @@ import type { OcxProviderConfig } from "../../types";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 
-/** Read-only provider/key pacing diagnostics; configuration writes stay in the provider PATCH owner. */
 export function handleProviderKeyPacingRoutes(
   { req, url, config }: Pick<ManagementContext, "req" | "url" | "config">,
 ): Response | null {

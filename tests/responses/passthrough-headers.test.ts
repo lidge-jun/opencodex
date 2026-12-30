@@ -53,7 +53,6 @@ describe("passthrough header sanitization (RC5 / F4)", () => {
     expect([unknown.has("openai-model"), unknown.has("x-codex-safety-buffering-faster-model")]).toEqual([false, false]);
     const routed = sanitizePassthroughHeaders(upstream("custom-route-model"), { knownModels: ["custom-route-model"] });
     expect(routed.get("openai-model")).toBe("custom-route-model");
-    // Without route context only a bundled catalog id passes.
     expect(sanitizePassthroughHeaders(upstream("gpt-5.6-sol")).get("openai-model")).toBe("gpt-5.6-sol");
     expect(sanitizePassthroughHeaders(upstream("custom-route-model")).has("openai-model")).toBe(false);
   });

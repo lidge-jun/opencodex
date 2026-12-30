@@ -1,12 +1,3 @@
-/**
- * #4587: the bridge shows the CALLER a hosted web_search_call cell for a search it ran
- * proxy-side. The caller replays that cell on the next turn, so the destination — which never
- * produced a web_search_call — saw an unknown item type carrying a query and no result, and
- * usually just searched again.
- *
- * These pin the repair and, just as importantly, its refusals: a miss must leave the replayed
- * item alone rather than re-running the search or inventing a result.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createPassthroughWebSearchBridgeStream,
@@ -18,7 +9,7 @@ import {
   clearBridgeSearchReplayCacheForTests,
   rememberBridgeSearchReplay,
 } from "../../src/responses/bridge-search-replay-cache";
-import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses";
+import { createResponsesPassthroughAdapter as createResponsesPassthroughAdapterProduction } from "../../src/adapters/openai-responses/passthrough";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import type { OcxProviderConfig, OcxReasoningReplayScopeRef } from "../../src/types";
 
@@ -191,7 +182,6 @@ describe("bridged web_search replay to the destination", () => {
       call_id: "call_1",
       output: "opencodex 2.50.0 shipped",
     });
-    // The client's own call and result are untouched and still adjacent.
     expect(restored.input[3]).toEqual({ type: "function_call", id: "fc_2", call_id: "call_2", name: "exec", arguments: "{}" });
     expect(restored.input[4]).toEqual({ type: "function_call_output", call_id: "call_2", output: "ok" });
   });
@@ -266,7 +256,6 @@ describe("bridged web_search replay to the destination", () => {
     clearBridgeSearchReplayCacheForTests(() => clockMs);
     const cellId = await runBridgedMixedLeg(GATEWAY_BASE_URL);
     const body = nextTurnBody(cellId);
-    // Still inside the TTL.
     expect(restoreBridgedWebSearchCalls(body, bridgeSearchReplayScope(replayScope()))).not.toBe(body);
     clockMs += 61 * 60 * 1000;
     expect(restoreBridgedWebSearchCalls(body, bridgeSearchReplayScope(replayScope()))).toBe(body);

@@ -282,7 +282,6 @@ describe("Google Antigravity OAuth 429 retry and multi-account budget (#5880)", 
     expect(res.status).toBe(429);
 
     expect(await res.text()).toContain("rate_limit_exceeded");
-    // Four accounts pin 3,3,3,3; five also proves the snapshot can exceed the old hop cap.
     expect(observedSends).toHaveLength(accountCount * 3);
 
     for (let acctIdx = 0; acctIdx < accountCount; acctIdx++) {
@@ -379,7 +378,6 @@ describe("Google Antigravity OAuth 429 retry and multi-account budget (#5880)", 
     );
 
     expect(res.status).toBe(429);
-    // Hard quota must return immediately without burning transient retry attempts
     expect(observedSends).toEqual(accounts.map(({ auth, project }) => ({ auth, project })));
     await res.text();
   });

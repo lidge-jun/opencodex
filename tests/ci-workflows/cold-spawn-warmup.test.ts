@@ -60,6 +60,14 @@ const DISPOSITIONS: Readonly<Record<string, Disposition>> = {
     warmed: true,
     why: "the isolated quarantine fixture loads the StepCode session registry and its runtime imports",
   },
+  "tests/ci-workflows/ci-batch-runner-large-selection.test.ts": {
+    warmed: false,
+    why:
+      "Its children invoke bash/Git Bash running scripts/ci/run-bun-test-batches.sh with a "
+      + "shell stub for bun, so no repository TypeScript/JavaScript module graph loads in the "
+      + "child and an import scan would fail closed. The INTERNAL_DEADLINE_MS spawnSync bound "
+      + "exists to catch the Git Bash 5.2 64 KiB here-string pipe self-deadlock promptly.",
+  },
   "tests/ci-workflows/ci-gui-typecheck-gate.test.ts": {
     warmed: false,
     why:
@@ -233,8 +241,8 @@ describe("the warmed graph is read from the child, not named by hand", () => {
     // codex-retained-root-serialization's catalog-sync prologue is exactly this one statement. A
     // fragment with no import or export of its own can be read as a script, where top-level await
     // does not parse, so the scan has to establish module context for itself.
-    expect(moduleGraphSpecifiers('const { syncCatalogModels } = await import("./src/codex/catalog/sync.ts");', resolveDir))
-      .toEqual([join(resolveDir, "src/codex/catalog/sync.ts")]);
+    expect(moduleGraphSpecifiers('const { syncCatalogModels } = await import("./src/codex/catalog/retained-sync.ts");', resolveDir))
+      .toEqual([join(resolveDir, "src/codex/catalog/retained-sync.ts")]);
   });
 
   test("a CLI entry's shebang does not stop the scan", () => {

@@ -1,12 +1,3 @@
-/**
- * How the read-only Codex history preflight opens the state store.
- *
- * Split out of `history-provider.ts` deliberately. That file is the single largest module in
- * `src/codex/` and sits just under the repository's 2000-line ratchet; the reasoning below is
- * load-bearing and long, and appending it there would have pushed the file over. Keeping the
- * open policy in one small module also puts the decision somewhere it can be read on its own,
- * which matters because getting it wrong is silent in both directions.
- */
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { Database, constants as sqliteConstants } from "bun:sqlite";
@@ -21,7 +12,7 @@ import { Database, constants as sqliteConstants } from "bun:sqlite";
 const IMMUTABLE_READONLY_FLAGS = sqliteConstants.SQLITE_OPEN_READONLY | sqliteConstants.SQLITE_OPEN_URI;
 
 /** Is this the "there is no shared memory and I may not create it" open failure? */
-export function isStateDbCantOpenError(error: unknown): boolean {
+function isStateDbCantOpenError(error: unknown): boolean {
   const code = typeof error === "object" && error && "code" in error ? String((error as { code?: unknown }).code) : "";
   const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
   // Matched on the code with a message fallback, exactly like classifyRecoverableHistoryError:

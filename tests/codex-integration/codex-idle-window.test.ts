@@ -5,7 +5,7 @@ import { markAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, getAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, previewCodexAccountForRequest,
   resolveCodexAccountForThread, resolveCodexAccountForThreadDetailed, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { bindThreadAffinity, bindModelDetourAffinity } from "../../src/codex/routing/thread-affinity";

@@ -1,11 +1,8 @@
 /**
- * Signing in again to an account label that already exists.
- *
- * The official CLI owns the sign-in, which runs in a Terminal (src/cli/account-agy.ts), while the dashboard
- * route starts it and reports on it. The two processes meet in one private ticket file per label: it admits
- * one sign-in at a time, including a default CLI still stopping. A named label signs in to a separate private
- * directory first, so the old credential keeps working until the new one replaces it, and the label keeps
- * its CLI data, its place in the pool and its selection. OpenCodex moves the credential file but never reads it.
+ * Signing in again to an account label that already exists. A named label signs in to a separate
+ * private directory first, so the old credential keeps working until the new one replaces it, and the
+ * label keeps its CLI data, its place in the pool and its selection. OpenCodex moves the credential
+ * file but never reads it.
  */
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
@@ -148,7 +145,7 @@ function commitRelogin(
   }, config);
 }
 
-export interface ReloginOptions {
+interface ReloginOptions {
   config: string;
   root: string;
   /** The reservation of the dashboard request that opened this Terminal. */
@@ -156,10 +153,7 @@ export interface ReloginOptions {
   cancelPollMs?: number;
 }
 
-/**
- * Run one sign-in for an existing label. `login` signs in to the given private directory, or to the CLI's own
- * storage for the default account, and rejects when the person does not finish. `signal` aborts on cancellation.
- */
+/** Run one sign-in for an existing label. */
 export async function reloginProfile(
   name: string, login: (dir: string | undefined, signal: AbortSignal, recordWriter?: (pid: number) => Promise<void>) => Promise<void>,
   options: ReloginOptions,

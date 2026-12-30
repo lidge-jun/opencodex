@@ -266,7 +266,6 @@ describe("Antigravity family-scoped cooldown and routing", () => {
     const cfg = config();
     // Rotating on Claude 429 chooses id2
     expect(rotateGenericOAuthAccountOn429(cfg, "google-antigravity", id1, null, Date.now(), "claude-sonnet-4-5")).toBe(id2);
-    // id1 is in Claude cooldown, but still eligible for Gemini
     expect(eligibleFailoverAccounts("google-antigravity", Date.now(), "gem")).toContain(id1);
     expect(eligibleFailoverAccounts("google-antigravity", Date.now(), "cla")).not.toContain(id1);
     expect(genericFailoverRetryAfterSeconds("google-antigravity")).toBeGreaterThan(0);
@@ -315,7 +314,6 @@ describe("Antigravity family-scoped cooldown and routing", () => {
     seedWindows(id2, 50, 20);
 
     const cfg = config();
-    // Gemini: active account has 80% Gem headroom -> keep active (null)
     expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "gemini-3.8-flash")).toBeNull();
     // Claude: active account is spent for Claude -> switch to id2
     expect(preferredInitialAccount(cfg, "google-antigravity", Date.now(), "claude-sonnet-4-5")).toBe(id2);

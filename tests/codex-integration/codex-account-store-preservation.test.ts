@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync, unlinkSync, writeFileSync } from "
 import * as config from "../../src/config";
 import * as atomic from "../../src/config/atomic-write";
 import {
-  commitRefreshedCodexCredentialWithAliases, loadCodexAccountRecordSnapshot, markCodexAccountValidated,
+  commitExchangedCodexCredentials, loadCodexAccountRecordSnapshot, markCodexAccountValidated,
   readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration, tombstoneCodexAccount,
 } from "../../src/codex/account-store";
 import { markCodexBearerTerminal, noteCodexBearerAccepted, noteCodexBearerRejected, resetRefreshGrantStateForTests } from "../../src/codex/refresh-grant-state";
@@ -27,7 +27,9 @@ test("pool refresh, active switch, validation and logout keep extensions scoped 
   writeFileSync(path(), JSON.stringify({ ...sections, a: row("a"), b: row("b") }));
   expect(Object.keys(loadCodexAccountRecordSnapshot())).toEqual(["a", "b"]);
   const fresh = { ...token, accessToken: "fresh", refreshToken: "rotated" };
-  expect(commitRefreshedCodexCredentialWithAliases("a", 1, fresh).propagatedAliases).toEqual([{ id: "b", generation: 2 }]);
+  const { chatgptAccountId: _workspace, ...issued } = fresh;
+  expect(commitExchangedCodexCredentials(["a", "b"].map(id => ({ id, expectedGeneration: 1, ...issued }))).map(update => update.id)).toEqual(["a", "b"]);
+  expect([disk().a.generation, disk().b.generation]).toEqual([2, 2]);
   const check = () => {
     const raw = disk();
     for (const [key, value] of Object.entries(sections)) expect(raw[key]).toEqual(value);
@@ -72,7 +74,6 @@ test("pool failure evidence retries with disk extensions and is acknowledged onl
     expect(disk()).toEqual(original);
     expect(readCodexAccountRecord("a")?.lastCodexValidationTerminal).toBe(true);
   } finally { write.mockRestore(); errors.mockRestore(); }
-  // A successful write while the original file is missing proves nothing about a.
   unlinkSync(path());
   saveCodexAccountCredential("b", { ...token, accessToken: "other" });
   writeFileSync(path(), JSON.stringify(original));
@@ -129,7 +130,6 @@ test("pool login refuses an opaque target and unsupported parsed roots without r
     expect(readFileSync(path(), "utf8")).toBe(input);
     expect(backups()).toEqual([]);
   }
-  // Removing a named future row still retires the last on-disk generation.
   expect(tombstoneCodexAccount("a")).toBe(10);
   expect(disk().a).toEqual({ generation: 10, deletedAt: expect.any(Number) });
 });
@@ -203,7 +203,8 @@ test("grant-only rotation retains each holder's private bearer metadata without 
     a: { ...row("a"), sameBearer401State: state("a") },
     b: { ...row("b"), sameBearer401State: state("b") },
   }));
-  expect(commitRefreshedCodexCredentialWithAliases("a", 1, { ...token, refreshToken: "fresh" }).committed).toBe(true);
+  const { chatgptAccountId: _workspace, ...issued } = { ...token, refreshToken: "fresh" };
+  expect(commitExchangedCodexCredentials(["a", "b"].map(id => ({ id, expectedGeneration: 1, ...issued })))).toHaveLength(2);
   for (const id of ["a", "b"]) {
     expect(disk()[id].sameBearer401State).toMatchObject(state(id));
     expect(JSON.stringify(readCodexAccountRecord(id))).not.toContain("privateClaim");

@@ -53,7 +53,6 @@ describe("ocx status --json install-method matrix", () => {
     test(name, () => {
       const verdict = verdictFor(packagePath, deps);
       expect(verdict).toEqual(expected);
-      // Evidence is a class, never the path it was read from.
       expect(JSON.stringify(verdict)).not.toContain("test-user");
       expect(JSON.stringify(verdict)).not.toContain("/work/");
     });

@@ -652,12 +652,10 @@ describe("resolveCodexRuntime", () => {
       command: "C:\\Users\\Bob\\codex.exe",
       version: "0.154.0",
     })).toBe(false);
-    // Same path, same version is still the runtime that produced it.
     expect(effortClampAppliesToRuntime(loaded, {
       command: "C:\\Users\\Bob\\codex.exe",
       version: "0.135.0",
     })).toBe(true);
-    // An unknown version on either side is not evidence of an upgrade: stay conservative.
     expect(effortClampAppliesToRuntime(loaded, {
       command: "C:\\Users\\Bob\\codex.exe",
       version: null,
@@ -1033,8 +1031,6 @@ describe("resolveCodexRuntime", () => {
   test("clamp diagnostics include unsupported default_reasoning_level changes", async () => {
     const { clampCatalogModelsToCodexSupport } = await import("../../src/codex/catalog/effort");
     const diagnostics: Array<{ removedEfforts: string[]; affectedModels: string[] }> = [];
-    // A genuinely unsupported (and clampable) default rung: xhigh. The exempt rungs
-    // (max/ultra) are covered by the no-diagnostic case below.
     const models = [{
       slug: "openrouter/example",
       supported_reasoning_levels: [
@@ -1107,11 +1103,6 @@ describe("resolveCodexRuntime", () => {
 
 describe("dead configured pin recovery (#4035)", () => {
   test("a dead configured pin is cleared when resolution degrades to fallback", () => {
-    // A Codex App update deletes the hashed plugin directory the pin names. The probe
-    // rejects the vanished absolute path ("path does not exist"), no PATH candidate
-    // exists, and resolution degrades to `fallback` — which the persist guard skipped,
-    // so the dead pin survived forever and every later resolve re-probed a path that
-    // cannot exist.
     const configDir = tempConfigDir();
     const dead = join(configDir, "gone", "codex");
     persistCodexRuntime({ command: dead, version: "0.153.0", source: "configured" }, { configDir });
@@ -1144,7 +1135,6 @@ describe("dead configured pin recovery (#4035)", () => {
   });
 
   test("a live configured pin is NOT cleared when the resolve succeeds", () => {
-    // The clear is bound to a dead pin, not to every fallback-shaped result.
     const configDir = tempConfigDir();
     const live = join(configDir, "bin", "codex");
     persistCodexRuntime({ command: live, version: "0.153.0", source: "configured" }, { configDir });
@@ -1160,8 +1150,6 @@ describe("dead configured pin recovery (#4035)", () => {
   });
 
   test("a pin rejected for a NON-path reason is left alone", () => {
-    // "unrecognized --version output" means the file is present but unusable; that is a
-    // different failure than a vanished path and is not this issue's recovery case.
     const configDir = tempConfigDir();
     const weird = join(configDir, "weird", "codex");
     persistCodexRuntime({ command: weird, version: "0.153.0", source: "configured" }, { configDir });

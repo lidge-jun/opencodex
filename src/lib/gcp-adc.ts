@@ -33,8 +33,7 @@ import {
   type GenerationContext,
 } from "./state-store-sweeper";
 
-/** Injectable fetch (tests pass a mock); defaults to the global fetch. */
-export type FetchImpl = typeof fetch;
+type FetchImpl = typeof fetch;
 
 const OAUTH_TOKEN_URL = "https://oauth2.googleapis.com/token";
 const METADATA_TOKEN_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token";
@@ -61,7 +60,7 @@ export function gcpCredentialMarkerAccount(value: string | undefined): string | 
   return account;
 }
 
-export type VertexConfiguredCredentialKind = "marker" | "ambient" | "reference" | "api-key";
+type VertexConfiguredCredentialKind = "marker" | "ambient" | "reference" | "api-key";
 
 /**
  * Classify a Vertex row's configured `apiKey` text without resolving it, so no caller has to read a
@@ -268,7 +267,6 @@ function currentAdcSourceKey(markerAccount: string | undefined): string {
   }
 }
 
-/** Every observed source transition gets a fresh incarnation, including A→B→A. */
 function observeAdcSource(markerAccount: string | undefined): { source: string; generation: number } {
   const scope = adcScope(markerAccount);
   const source = currentAdcSourceKey(markerAccount);
@@ -548,7 +546,6 @@ function requestDigest(value: string): string {
   return createHmac("sha256", requestDigestKey).update(value).digest("hex");
 }
 
-/** Bind the exact credential and target used by a built Vertex request without storing the secret. */
 export function bindVertexRequestAuthority(request: object, target: string, header: string,
   authority: { source: string; generation: number; markerAccount?: string } | { ambientKey: VertexAmbientKeyAuthority }): void {
   requestAuthorities.set(request, {

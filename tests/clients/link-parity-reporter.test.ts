@@ -1,8 +1,3 @@
-/**
- * OCX-6: the linked client runtime reports its last apply and its start to the Home: soon after
- * start with backoff while the tunnel comes up, then once a minute, and never again to a Home
- * that predates the route.
- */
 import { describe, expect, test } from "bun:test";
 import {
   createLinkParityReporter,

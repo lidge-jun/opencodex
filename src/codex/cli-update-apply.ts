@@ -29,9 +29,6 @@ export interface CodexCliApplyResult {
   readonly cleanupErrors: readonly CodexCliApplyCleanupError[];
 }
 export type CodexCliApplyCleanupError = "lease_release_unverified" | "lease_release_exception" | "staging_cleanup_failed" | "child_cleanup_failed";
-/** Every cleanup phase is attempted even if another fails. Preserve the
- * computed readback outcome and expose path-free cleanup uncertainty separately.
- */
 export function cleanupCodexCliApply(lease: { release(): boolean } | null, staging?: string) {
   const cleanupErrors: CodexCliApplyCleanupError[] = [];
   let leaseRetained = false;
@@ -55,12 +52,6 @@ export interface CodexCliApplyDeps extends CodexCliUpdatePlanDeps {
    * rather than only on the next event-loop turn.
    */
   readonly isCancelled?: () => boolean;
-  /**
-   * The worker holds admission from the final process scan through terminal
-   * installer evidence and readback. commit()'s fence CAS is the last check
-   * before spawn. Unknown lifetime retains admission until terminal recovery.
-   * Absent preserves the ungated in-process behavior tests rely on.
-   */
   readonly commitWindow?: CodexCliUpdateCommitWindow;
   readonly temporaryRoot?: string;
   readonly fetchArtifact?: (artifact: CodexCliArtifact, signal?: AbortSignal) => Promise<Buffer>;
@@ -261,10 +252,6 @@ export async function applyCodexCliUpdate(planId: string, deps: CodexCliApplyDep
     const backingRoot = join(prefix, "lib", "node_modules", ...artifacts.backing.installName.split("/"));
     const originalRoots = [evidence.packageRoot, ...(evidence.backingRoot ? [evidence.backingRoot] : []), targetMainRoot, backingRoot];
     const original = observeCodexCliPreimage(originalRoots);
-    // Metadata, content, selection and process observation are renewed after
-    // potentially slow downloads; the awaited process scan is the last yield
-    // before install, and a synchronous identity/preimage/selection guard runs
-    // in the same event-loop turn as the spawn.
     const finalPlan = await freshPlan();
     if (!finalPlan.applicable) return result("refused", finalPlan.refusal ?? "plan_refused");
     if (finalPlan.planId !== planId) return result("refused", "plan_changed");
@@ -284,12 +271,6 @@ export async function applyCodexCliUpdate(planId: string, deps: CodexCliApplyDep
       `${artifacts.main.installName}@file:${paths[0]}`, `${artifacts.backing.installName}@file:${paths[1]}`];
     const invocation = isolatedNpmTarget(args, isolation);
     if (!invocation) return result("refused", "npm_unavailable");
-    // The shared selection gate serializes this commit window against the
-    // parent's own selection writers and session-spawn paths, which a worker
-    // realm can no longer exclude just by occupying its own event-loop turn.
-    // waitEnter can yield while a parent writer holds the gate, so the final
-    // process observation is taken only after the window is held; a gate that
-    // stays busy or a cancel that lands first refuses before the spawn.
     const commitWindow = deps.commitWindow;
     if (commitWindow) {
       windowHeld = commitWindow.tryEnter() || await commitWindow.waitEnter();
@@ -302,13 +283,6 @@ export async function applyCodexCliUpdate(planId: string, deps: CodexCliApplyDep
         : await scanCodexSessionProcessesAsync(deps.processIo ?? {});
     if (lastScan.kind !== "observed") return result("refused", "blocked_process_state_unknown");
     if (lastScan.processes.length) return result("refused", "blocked_active_session");
-    // Every earlier await could have yielded the event loop to a mutation of
-    // the install tree, the prefix or the selected command, so the last turn
-    // before spawn re-verifies them synchronously: prefix identity, the
-    // byte-level preimage taken before the downloads, the launcher's live
-    // canonical selection and the signal. Nothing can interleave between
-    // this block and the install invocation on the same event-loop turn,
-    // and the held gate keeps the gated parent operations out of the window.
     if (cancelled()) return result("refused", "cancelled");
     try {
       if (!sameCodexCliMutationPaths(mutationPaths, observeCodexCliMutationPaths(prefix))) {

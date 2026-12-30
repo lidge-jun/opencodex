@@ -20,7 +20,7 @@ import {
 
 export type StartupInstallAction = "install-service" | "install-shim";
 
-export type StartupInstallState =
+type StartupInstallState =
   | { status: "idle" }
   | {
       status: "running";
@@ -85,7 +85,7 @@ export function getStartupInstallState(): StartupInstallState {
 }
 
 /** True when this attempt still owns the active/indeterminate/blocked lock. */
-export function ownsStartupInstallAttempt(attemptId: string): boolean {
+function ownsStartupInstallAttempt(attemptId: string): boolean {
   return (installState.status === "running"
     || installState.status === "indeterminate"
     || installState.status === "blocked")
@@ -137,7 +137,7 @@ export function startupInstallArgv(
   return ["codex-shim", "install"];
 }
 
-export interface CliInstallFailure {
+interface CliInstallFailure {
   /** Machine marker such as OCX_ERROR_CODE=..., when present in any stream. */
   code: string | null;
   stdout: string;
@@ -152,10 +152,6 @@ function extractOcxErrorCode(text: string): string | null {
   return match ? match[0] : null;
 }
 
-/**
- * Classify a CLI install failure, keeping the machine marker separate from the
- * truncated user-facing diagnostic.
- */
 export function classifyCliInstallFailure(stdout: string, stderr: string, error: Error): CliInstallFailure {
   const stdoutText = stdout.trim();
   const stderrText = stderr.trim();
@@ -177,10 +173,6 @@ export function installFailureDetail(stdout: string, stderr: string, error: Erro
   return classifyCliInstallFailure(stdout, stderr, error).detail;
 }
 
-/**
- * Under OpenCodex Desktop the proxy has the GUI launch PATH, where no user-installed Codex is
- * visible. The shim installer gets the user's login-shell PATH instead (#6971).
- */
 async function installChildEnv(action: StartupInstallAction): Promise<NodeJS.ProcessEnv> {
   if (action !== "install-shim" || !(installLaunch.isDesktopSupervised ?? isDesktopSupervised)()) return process.env;
   return (installLaunch.withLoginShellPath ?? withLoginShellPath)(process.env);

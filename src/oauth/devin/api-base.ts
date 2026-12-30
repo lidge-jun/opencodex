@@ -1,18 +1,3 @@
-/**
- * Allowlist for the Cognition/Devin api-server origin.
- *
- * RegisterUser returns the tenant's api-server host, and that host then receives
- * GetUserJwt, GetCascadeModelConfigs and GetChatMessage - the first of which
- * carries the long-lived api_key. A host taken from the network without
- * validation turns a spoofed or compromised RegisterUser response into
- * credential exfiltration, so every value that reaches a request URL or the
- * credential store passes through here first.
- *
- * This lives in its own module rather than in `../devin.ts` because the
- * credential store imports the validator and `../devin.ts` imports the store's
- * sibling types; a shared leaf keeps that from becoming a cycle.
- */
-
 export const DEVIN_DEFAULT_API_SERVER = "https://server.codeium.com";
 
 /**

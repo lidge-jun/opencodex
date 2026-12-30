@@ -11,12 +11,6 @@ import {
  * continuation cache. Bodies are bounded and discarded at connection teardown.
  */
 export const MAX_NATIVE_STEERING_REPLAY_BYTES = 32 * 1024 * 1024;
-/**
- * Aggregate ceiling across every live steering and injection journal. The operator
- * budget is an eviction target that can be raised to 4 GiB; pinned control journals
- * keep their own finite admission cap so the documented pin-capable aggregate stays
- * below the process-owned 512 MiB worst case.
- */
 export const MAX_NATIVE_CONTROL_REPLAY_TOTAL_BYTES = 128 * 1024 * 1024;
 let aggregateCapBytes = MAX_NATIVE_CONTROL_REPLAY_TOTAL_BYTES;
 const activeReplays = new Set<{ readonly retainedBytes: number }>();
@@ -28,7 +22,6 @@ export function nativeControlReplayRetainedStoreSnapshot(): RetainedStoreSnapsho
   return { count: activeReplays.size, bytes, evictableBytes: 0, pinnedBytes: bytes, oldestAt: null };
 }
 
-/** Track one live control journal (steering or injection) and return its detach hook. */
 export function registerNativeControlReplayJournal(journal: { readonly retainedBytes: number }): () => void {
   activeReplays.add(journal);
   return () => { activeReplays.delete(journal); };
@@ -56,7 +49,6 @@ type Frame = Record<string, unknown>;
 function record(value: unknown): value is Frame {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-/** Normalize string input to one user message while preserving array order. */
 function inputItems(input: unknown): unknown[] {
   if (typeof input === "string") return [{ type: "message", role: "user", content: [{ type: "input_text", text: input }] }];
   return Array.isArray(input) ? input : [];

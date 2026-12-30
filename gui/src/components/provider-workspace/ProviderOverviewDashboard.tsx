@@ -1,10 +1,5 @@
-/**
- * ProviderOverviewDashboard — aggregate overview when no provider is selected.
- * Shows summary cards, attention list, per-provider rate limits (QuotaBars stacked),
- * recently-used ranking, and Edit JSON entry.
- */
 import { useMemo, useState } from "react";
-import { useT, useI18n } from "../../i18n/shared";
+import { useT, useI18n } from "../../i18n/translation-context";
 import { IconAlert, IconChevron, IconRefresh } from "../../icons";
 import type { WorkspaceSections, WorkspaceItem } from "../../provider-workspace/catalog";
 import {
@@ -21,7 +16,7 @@ import {
   relativeTimeLabelsFromT,
   type ProviderUsageTotals,
 } from "../../provider-workspace/usage";
-import { maxQuotaUtilisation } from "../QuotaBars";
+import { maxQuotaUtilisation } from "../../quota/bar-model";
 import { ProviderIcon } from "./ProviderRail";
 import { formatProviderDisplayName } from "../../provider-icons";
 import QuotaBars from "../QuotaBars";
@@ -53,14 +48,6 @@ export default function ProviderOverviewDashboard({
   const [refreshingQuotas, setRefreshingQuotas] = useState(false);
   const [refreshResult, setRefreshResult] = useState<{ ok: boolean; text: string } | null>(null);
 
-  /*
-   * Same contract as the per-provider control in ProviderUsage: the reported result
-   * comes from the settled promise, not from the click. `fetchProviderQuotas(true)` is a
-   * synchronous state bump, so a button that resolved on its own would claim success
-   * while the stale numbers were still on screen. The disabled guard is not cosmetic
-   * either: a second forced read cancels the first effect, and a cancelled read never
-   * settles its waiters.
-   */
   const refreshAllQuotas = async () => {
     if (!onRefreshAllQuotas || refreshingQuotas) return;
     setRefreshingQuotas(true);
@@ -68,14 +55,6 @@ export default function ProviderOverviewDashboard({
     setRefreshResult(null);
     try {
       const ok = await onRefreshAllQuotas();
-      /*
-       * "Quota check complete", not "Quotas refreshed". The boolean reports whether the
-       * READ succeeded, and the server answers 200 even when an individual upstream probe
-       * failed: fetchProviderQuotaReports keeps that provider's last-good row rather than
-       * dropping it. Claiming every number is fresh would be exactly the lie this control
-       * was built to avoid. Each row carries its own age, which is where per-provider
-       * staleness is already visible.
-       */
       setRefreshResult({ ok, text: t(ok ? "pws.quotaRefreshDone" : "codexAuth.quotaRefreshFailed") });
     } catch {
       setRefreshResult({ ok: false, text: t("codexAuth.quotaRefreshFailed") });
@@ -113,7 +92,6 @@ export default function ProviderOverviewDashboard({
     return result.sort((a, b) => b.urgency - a.urgency || a.item.name.localeCompare(b.item.name));
   }, [allItems, quotaReports]);
 
-  /* Recently-used: filter to known provider names and cap at 4 (PR #139 parity) */
   const mostUsed = useMemo(() => {
     const filtered: Record<string, ProviderUsageTotals> = {};
     for (const [name, totals] of Object.entries(usageTotals)) {
@@ -241,7 +219,7 @@ export default function ProviderOverviewDashboard({
                     <span className="pws-skel pws-skel--meta" />
                   </div>
                   <div className="pws-dashboard-row-bars">
-                    <QuotaBars quota={null} threshold={80} t={t} layout="stacked" pending />
+                    <QuotaBars quota={null} t={t} layout="stacked" pending />
                   </div>
                 </div>
               ))}

@@ -1,11 +1,3 @@
-/**
- * Per-provider opt-in that skips individually invalid /models rows (#7910).
- *
- * The reduced listing from the issue — one empty-id row plus one valid row — must keep failing
- * by default, with a diagnostic that counts the invalid rows and names the opt-in, and must
- * publish the valid row once `providers.<name>.modelDiscovery.skipInvalidRows` is true. A listing
- * with no surviving row stays malformed: it never becomes an authoritative empty roster.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -115,7 +107,6 @@ describe("row extraction with modelDiscovery.skipInvalidRows (#7910)", () => {
     };
     expect(extractProviderModelItems({ data: [{ id: "" }, { id: "embed", kind: "embedding" }] }, discovery))
       .toEqual({ ok: false, reason: "invalid_shape", diagnostic: "row 0 has an empty id; 1 of 2 rows invalid" });
-    // An empty listing with nothing skipped keeps today's authoritative-empty result.
     expect(extractProviderModelItems({ data: [] }, resolved(true))).toStrictEqual({ ok: true, rawCount: 0, items: [] });
   });
 

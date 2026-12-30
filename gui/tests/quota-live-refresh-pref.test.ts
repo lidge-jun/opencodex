@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import {
   QUOTA_LIVE_REFRESH_DEFAULT,
   clampQuotaLiveRefreshSeconds,
@@ -10,24 +11,15 @@ import {
 } from "../src/quota-live-refresh-pref";
 
 const KEY = "ocx.quota.liveRefresh";
-const globals = ["window"] as const;
-let previous: Record<(typeof globals)[number], PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)])) as typeof previous;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: win });
+  dom = installDom({ omit: ["document", "navigator", "localStorage"], reactActEnvironment: false });
+  win = dom.window;
 });
 
-afterEach(() => {
-  win.close();
-  for (const key of globals) {
-    const descriptor = previous[key];
-    if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-    else Reflect.deleteProperty(globalThis, key);
-  }
-});
+afterEach(() => { dom.restore(); });
 
 test("nothing stored means live updates are on at 15 seconds", () => {
   expect(QUOTA_LIVE_REFRESH_DEFAULT).toEqual({ enabled: true, intervalSeconds: 15 });

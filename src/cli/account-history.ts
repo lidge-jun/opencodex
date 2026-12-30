@@ -1,5 +1,6 @@
 import { parseCapacityReason } from "../codex/quota-capacity";
 import { isValidCodexAccountId } from "../codex/account-id";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { apiError, apiJson, proxyUnreachable, resolveBaseUrl, type AccountDeps } from "./account-api";
 import { accountUsage } from "./account-usage";
 
@@ -44,7 +45,7 @@ function renderPoolWindows(payload: Record<string, unknown>): number {
   const lines = [
     "OBSERVED",
     `Generated ${historyDate(payload.generatedAt)}; max evidence age ${Math.round((payload.evidenceMaxAgeMs as number) / 60_000)} minutes; 5-hour window ${Math.round((payload.fiveHourWindowMs as number) / 60_000)} minutes`,
-    "ACCOUNT\tSTATUS\tOBSERVED\tSOURCE\tUSED\tRESET\tWINDOW START\tREASON",
+    "ACCOUNT\tSTATUS\tOBSERVED\tSOURCE\tLEFT\tRESET\tWINDOW START\tREASON",
   ];
   if (rows.length === 0) lines.push("No configured Codex pool accounts.");
   for (const row of rows as Array<Record<string, unknown>>) {
@@ -54,7 +55,7 @@ function renderPoolWindows(payload: Record<string, unknown>): number {
       row.status as string,
       evidence.observedAt !== undefined ? historyDate(evidence.observedAt) : "-",
       typeof evidence.source === "string" ? evidence.source : "-",
-      finiteNumber(evidence.usedPercent) ? `${evidence.usedPercent}%` : "-",
+      finiteNumber(evidence.usedPercent) ? `${remainingPercentFromUsed(evidence.usedPercent)}%` : "-",
       evidence.resetAtMs !== undefined ? historyDate(evidence.resetAtMs) : "-",
       evidence.windowStartedAtMs !== undefined ? historyDate(evidence.windowStartedAtMs) : "-",
       typeof row.reason === "string" ? row.reason : "-",
@@ -119,13 +120,14 @@ export async function cmdAccountHistory(args: string[], deps: AccountDeps): Prom
   if (json) { console.log(JSON.stringify(result.json, null, 2)); return 0; }
   const observations = result.json.observations;
   if (!Array.isArray(observations)) return apiError({}, "Invalid quota history response", 502);
-  console.log("OBSERVED\tSOURCE\tWINDOW\tUSED\tRESET");
+  console.log("OBSERVED\tSOURCE\tWINDOW\tLEFT\tRESET");
   if (!observations.length) console.log("No quota observations for this credential publication.");
   for (const observation of observations) {
     if (!observation || typeof observation !== "object" || !Array.isArray(observation.windows)
       || !Number.isFinite(observation.observedAt)) return apiError({}, "Invalid quota history response", 502);
     for (const window of observation.windows) {
-      console.log(`${historyDate(observation.observedAt)}\t${observation.source}\t${window.family}/${window.window}\t${window.usedPercent}%\t${historyDate(window.resetAtMs)}`);
+      const left = finiteNumber(window.usedPercent) ? `${remainingPercentFromUsed(window.usedPercent)}%` : "-";
+      console.log(`${historyDate(observation.observedAt)}\t${observation.source}\t${window.family}/${window.window}\t${left}\t${historyDate(window.resetAtMs)}`);
     }
   }
   const capacity = result.json.capacity;

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as changeRecord from "../../src/codex/change-record";
 import * as entitlements from "../../src/codex/model-entitlements";
 import * as managementConvergence from "../../src/codex/management-convergence";
 import {
@@ -11,7 +12,7 @@ import {
 } from "../../src/codex/catalog-auto-refresh";
 import { clearModelCache } from "../../src/codex/model-cache";
 import * as siblingStart from "../../src/codex/sibling-start";
-import * as managementShared from "../../src/server/management/shared";
+import * as managementShared from "../../src/server/management/model-discovery";
 import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -271,4 +272,19 @@ test("a stopped generation cannot publish an own-model refresh after its await",
 
   expect(convergenceSpy).not.toHaveBeenCalled();
   expect(snapshotTree(codexHome)).toEqual({ kind: "missing" });
+});
+
+test("an unclear Codex interruption stops the catalog, and not the refresh of our own provider models", async () => {
+  const skip = spyOn(changeRecord, "automaticCodexWriteSkip")
+    .mockReturnValue({ success: true, status: "skipped", skippedReason: "recovery-pending", message: "interrupted" });
+  try {
+    await runCatalogAutoRefreshTickForTests();
+    expect(fetchAllModelsSpy).toHaveBeenCalledTimes(1);
+    writeConfig({ catalogAutoRefresh: { enabled: true } });
+    await runCatalogAutoRefreshTickForTests();
+    expect(convergenceSpy).not.toHaveBeenCalled();
+    skip.mockReturnValue(null);
+    await runCatalogAutoRefreshTickForTests();
+    expect(convergenceSpy).toHaveBeenCalled();
+  } finally { skip.mockRestore(); }
 });

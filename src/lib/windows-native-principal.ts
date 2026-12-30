@@ -32,7 +32,6 @@ function accountName(api: WindowsNativePrincipalApi, sid: number): string {
     throw lookupError();
   }
   const name = new Uint16Array(nameLength[0]!);
-  // An empty domain is valid; its storage still needs a non-null, addressable NUL.
   const domain = new Uint16Array(Math.max(1, domainLength[0]!));
   domainLength[0] = domain.length;
   if (api.lookupAccountSid(sid, name, nameLength, domain, domainLength, use) === 0) {
@@ -121,7 +120,7 @@ const timing: NativePrincipalTiming = {
 /** A worker may remain in FFI after a caller expires; its slot belongs to closure, not the caller. */
 export function createWindowsNativePrincipalLookup(
   createWorker: () => Worker = () => spawnWorker(
-    new URL("./windows-native-principal-worker.ts", import.meta.url).href, "windows-native-principal-worker"),
+    () => new URL("./windows-native-principal-worker.ts", import.meta.url).href, "windows-native-principal-worker"),
 ): (timeoutMs: number, clock?: NativePrincipalTiming) => Promise<NativeWindowsPrincipal | null> {
   let active: { result: Promise<NativeWindowsPrincipal | null> } | null = null;
   const start = () => {

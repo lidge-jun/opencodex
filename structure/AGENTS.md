@@ -19,6 +19,11 @@ subsystem. That is the whole job.
 If you cannot write a sentence in the present tense about how the system behaves today, it is not a
 structure doc.
 
+Structure docs describe architecture contracts and source ownership. They do not maintain a roster
+of individual test files or repeat ordinary regression-coverage paths. Keep test-file paths in
+backticks only for an `INV-*` enforcement binding in `overview.md` or for explicit security-invariant
+evidence. Describe other verification in terms of the contract it protects.
+
 ## Layout rules
 
 - File names are kebab-case, start with a letter, and sit at most one directory deep:
@@ -28,9 +33,10 @@ structure doc.
   is how `04_transports-and-sidecars.md` reached 1,860 lines before this folder was reorganised.
 - Doc entries live in one JSON file per tier under `manifest/`, listed in order by `docFiles` in
   `manifest.json`; within a tier, a doc's position in its file is its reading order. A single
-  manifest reached the repository's 2,000-line file cap, so the doc map is split by
+  manifest reached the former 2,000-line file cap, so the doc map is split by
   tier and `manifest.json` keeps the tiers, contracts and grace lists.
-- A doc stays under the line budget in `manifest.json`. Over budget, split it along a topic boundary
+- [`AGENTS.md`](../AGENTS.md#hard-size-and-complexity-caps) sets the tiered code limits.
+  The `structure/` doc cap remains **600 lines** per `manifest.json`. Split longer docs along a topic boundary
   and give each half its own manifest entry. A `grace.oversizeDocs` entry is for a split already
   planned; the gate drops it again once the doc is back under budget.
 - **Stage a new file before running the gate.** Repository paths are resolved through the git index,
@@ -107,12 +113,15 @@ choice, why, and consequences.
 ## Invariants
 
 [`overview.md`](overview.md) is the invariant index. Each entry needs a stable `INV-<AREA>-NN` id, and a
-bound entry adds an `Enforced by` line naming exactly one `tests/**.test.ts` path, with that id repeated
-in a comment inside the test.
+bound entry adds an `Enforced by` line naming exactly one test path, with that id repeated in a comment
+inside the test. These comments are machine-checked anchors.
+Keep each one with the behavioral test or static guard that enforces the invariant.
+Never bind an invariant to a throwaway grep of implementation source.
 
 Be precise about the strength of that binding, because it is easy to overstate:
 
-- It proves the test file exists and claims the id. Deleting or renaming the file fails the gate.
+- The gate checks that the test file exists and contains the id. Reviewers check that the id
+  appears in a comment beside the relevant assertions.
 - It does **not** prove the assertions inside still cover the rule. Moving the assertions to another
   file while leaving the comment behind passes. Only review catches that.
 
@@ -132,7 +141,7 @@ violated is worse than admitting the gap: it converts an open question into fals
 
 ## What the gate checks
 
-`bun run structure:check` — also run by `tests/ci-workflows/structure-ssot.test.ts`, so it blocks CI —
+`bun run structure:check` — also run by tests/ci-workflows/structure-ssot.test.ts, so it blocks CI —
 verifies that:
 
 - every doc on disk is in the manifest and every manifest doc exists, exactly once, with a failure

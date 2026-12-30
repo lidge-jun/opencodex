@@ -62,14 +62,12 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
     }
     const foreign = JSON.stringify({ input: JSON.stringify({ input: source }) });
     expect(published(foreign, "")).toBe(JSON.stringify({ input: source }));
-    // A valid JS block can begin like an object too; it streams once it cannot be a wrapper.
     const block = "{ let x = 1; return x; }";
     const wrappedBlock = JSON.stringify({ input: block });
     expect(unwrapFreeformToolInput(wrappedBlock, tool)).toBe(block);
     expect(published(wrappedBlock, tool)).toBe(block);
   });
 
-  // The extra-wrapper hold covers only prefixes that can still become {"input":<string>}.
   test.each(["exec", "apply_patch"])("object-leading %s bodies keep streaming progressively", tool => {
     for (const body of [
       "{ let x = 1; text(x); }",
@@ -118,10 +116,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
     }
   });
 
-  // `progressive` records whether the value can be previewed before the object closes. It is
-  // the liveness half of the contract and it is asserted, because holding everything until
-  // completion would satisfy the agreement half on its own while quietly ending progressive
-  // streaming for the wrappers this change exists to preview.
   const REORDERED_AND_ESCAPED: Array<[label: string, body: string, progressive: boolean]> = [
     ["a scalar property before the canonical key", '{"metadata":1,"input":"cmd"}', true],
     ["an escaped canonical key", '{"\\u0069nput":"cmd"}', true],
@@ -137,21 +131,14 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
   test("a reordered or escaped wrapper agrees with completion at every split", () => {
     for (const [label, body, progressive] of REORDERED_AND_ESCAPED) {
       const { deltas, retractions } = stream(body, "exec");
-      // The authoritative answer, read the way the completed item is read.
       expect({ label, completed: unwrapFreeformToolInput(body, "exec") })
         .toEqual({ label, completed: "cmd" });
-      // Characterwise, which covers every split boundary at once.
       expect({ label, streamed: deltas.join("") }).toEqual({ label, streamed: "cmd" });
-      // And as one chunk, which is how a non-streaming upstream delivers it.
       expect({ label, whole: progressiveFreeformInput(body, "exec") })
         .toEqual({ label, whole: "cmd" });
-      // No prefix may even PROPOSE a value that does not extend what was already published.
       expect({ label, retractions }).toEqual({ label, retractions: [] });
-      // A decidable wrapper previews as it arrives; an undecidable one publishes once.
       expect({ label, multiple: deltas.length > 1 }).toEqual({ label, multiple: progressive });
 
-      // The defect was not a wrong total but wrapper syntax reaching the client and then being
-      // removed at completion, so assert the published bytes rather than only their sum.
       for (const delta of deltas) {
         expect({ label, delta, leaked: delta.includes("{") || delta.includes('"') })
           .toEqual({ label, delta, leaked: false });
@@ -160,8 +147,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
   });
 
   test("bodies that are not wrappers keep their original bytes", () => {
-    // Two string fallback fields: completion declines to guess. A non-string canonical value is
-    // not a wrapper either. Both must reach the client byte-exact, not as a repaired body.
     for (const body of ['{"code":"a","script":"b"}', '{"code":1}', '{"input":1}', "{}"]) {
       expect({ body, completed: unwrapFreeformToolInput(body, "exec") })
         .toEqual({ body, completed: body });
@@ -208,9 +193,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
   });
 
   test("a closed object's trailing whitespace streams byte-exact", () => {
-    // The review gap in the first fix: once the object closed, later whitespace prefixes held
-    // forever, so the concatenated deltas lost the whitespace the completed item keeps. Every
-    // raw-object spelling must publish all of its bytes, fragmented or in one chunk.
     for (const body of ["{} ", '{"a":1}   ', '{"code":"a","script":"b"}\t\n', '{ "x" : [ 1 , 2 ] } ']) {
       expect({ body, completed: unwrapFreeformToolInput(body, "exec") })
         .toEqual({ body, completed: body });
@@ -231,7 +213,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
   });
 
   test("canonical input and plain bodies stay progressive", () => {
-    // Holding an undecided object must not cost the progressive streaming these paths provide.
     const canonical = '{"input":"line one\\nline two"}';
     expect(emissions(canonical, "exec").length).toBeGreaterThan(1);
     expect(published(canonical, "exec")).toBe("line one\nline two");
@@ -263,8 +244,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
   });
 
   test("a fenced body inside a reordered wrapper still publishes nothing", () => {
-    // The fence hold is decided on the DECODED value, so reaching the canonical key through a
-    // reordered object must not let fence bytes out that completion strips.
     const fence = "\u0060\u0060\u0060";
     const body = JSON.stringify({ metadata: 1, input: fence + "js\nconst x = 1;\n" + fence });
     expect(unwrapFreeformToolInput(body, "exec")).toBe("const x = 1;");
@@ -297,7 +276,6 @@ describe("freeform wrapper keys the literal matcher could not see", () => {
       expect(unwrapFreeformToolInput(args, "exec")).toBe(source);
       const reader = new ProgressiveFreeformInputReader();
       for (let end = 1; end <= args.length; end++) {
-        // The wrapper stays hidden at every prefix, including the complete one.
         expect(reader.update(args.slice(0, end), "exec")).toBeNull();
       }
       return { chars: reader.scannedChars, args: args.length };

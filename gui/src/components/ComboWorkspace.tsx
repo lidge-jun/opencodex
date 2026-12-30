@@ -9,15 +9,14 @@ import {
   jevDecisionProviderIssue,
 } from "../combo-workspace-data";
 import { IconChevron, IconPlus, IconSearch, IconShuffle } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { AddComboModal } from "./combo-workspace-add-modal";
 import { DetailPanel } from "./combo-workspace-detail-panel";
 import { RemoveComboDialog, UnsavedLeaveDialog } from "./combo-workspace-dialogs";
 import { OverviewPanel } from "./combo-workspace-overview-panel";
 import type { ComboWorkspaceProps } from "./combo-workspace-types";
-import { quotaComboDraft } from "./combo-workspace-utils";
+import { quotaComboDraft } from "./combo-draft";
 
-export type { ModelOption, ProviderOption, ComboWorkspaceProps } from "./combo-workspace-types";
 
 export default function ComboWorkspace({
   apiBase,
@@ -165,7 +164,7 @@ export default function ComboWorkspace({
             <div className="combos-workspace-rail-title">{t("nav.combos")}</div>
             <div className="combos-workspace-rail-count">{combos.length}</div>
           </div>
-          <button type="button" className={`btn ${creatingFirstCombo ? "btn-ghost" : "btn-primary"} btn-sm`} onClick={handleAdd} disabled={mutationBlocked} aria-label={t("cws.add")}>
+          <button type="button" className={`btn ${!baseline ? "btn-ghost" : "btn-primary"} btn-sm`} onClick={handleAdd} disabled={mutationBlocked} aria-label={t("cws.add")}>
             <IconPlus width={14} height={14} /> {t("cws.add")}
           </button>
         </div>

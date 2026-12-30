@@ -4,8 +4,8 @@ import { LanguageProvider } from "../src/i18n/provider";
 import { ProviderCapacityQuota } from "../src/components/provider-workspace/ProviderCapacityQuota";
 import ProviderAccountQuota from "../src/components/provider-workspace/ProviderAccountQuota";
 import { accountQuotaFromReport } from "../src/provider-workspace/report";
-import { normalizeQuotaForPlan } from "../src/codex-quota-utils";
-import { maxQuotaUtilisation } from "../src/components/QuotaBars";
+import { normalizeQuotaForPlan } from "../src/codex-quota-scoring";
+import { maxQuotaUtilisation } from "../src/quota/bar-model";
 
 const balance = { total: 350, used: 0, remaining: 350, frozen: 0, groups: [
   { kind: "plan_base", total: 100, used: 0, remaining: 100, frozen: 0 },
@@ -31,7 +31,16 @@ test("display-only balance survives Free plan projection and never ranks as exha
   expect(normalizeQuotaForPlan(value, "Free")?.workbuddyCredits?.remaining).toBe(0);
   expect(maxQuotaUtilisation(value)).toBe(-1);
   const html = renderToStaticMarkup(<LanguageProvider><ProviderAccountQuota quota={value} quotaMode="probe" /></LanguageProvider>);
-  expect(html).toContain("0 credits"); expect(html).toContain("100% used");
+  expect(html).toContain("0 credits"); expect(html).toContain("0% left");
+});
+
+test("reserved credits reduce the remaining meter and a zero budget has no meter", () => {
+  const render = (total: number) => {
+    const value = { ...quota(), workbuddyCredits: { ...balance, total, used: 0, remaining: 0, frozen: total } };
+    return renderToStaticMarkup(<LanguageProvider><ProviderAccountQuota quota={value} quotaMode="probe" /></LanguageProvider>);
+  };
+  expect(render(350)).toContain("0% left");
+  expect(render(0)).not.toContain("progressbar");
 });
 
 test("malformed balances and unsafe dates cannot break the quota panel", () => {

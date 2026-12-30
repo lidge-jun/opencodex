@@ -54,6 +54,11 @@ describe("grok-legacy-oauth metadata and URL pinning", () => {
   });
 });
 
+const afterDiscovery = (answer: (url: string) => Response): typeof globalThis.fetch => (async (input: string | URL | Request) => {
+  const url = input instanceof Request ? input.url : String(input);
+  return url === GROK_LEGACY_OAUTH_DISCOVERY_URL ? jsonResponse(DISCOVERY_PAYLOAD) : answer(url);
+}) as typeof globalThis.fetch;
+
 describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () => {
   test("acquires credentials through discovery -> device_code -> authorization_pending -> token", async () => {
     let clock = 1_700_000_000_000;
@@ -65,17 +70,10 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     const fakeFetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       seenRedirects.push(init?.redirect);
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) {
-        return jsonResponse(DISCOVERY_PAYLOAD);
-      }
+      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
       if (url === DISCOVERY_PAYLOAD.device_authorization_endpoint) {
-        return jsonResponse({
-          device_code: "dev-code-1",
-          user_code: "ABCD-EFGH",
-          verification_uri_complete: "https://accounts.x.ai/device?user_code=ABCD-EFGH",
-          expires_in: 900,
-          interval: 2,
-        });
+        const verification_uri_complete = "https://accounts.x.ai/device?user_code=ABCD-EFGH";
+        return jsonResponse({ device_code: "dev-code-1", user_code: "ABCD-EFGH", verification_uri_complete, expires_in: 900, interval: 2 });
       }
       if (url === DISCOVERY_PAYLOAD.token_endpoint) {
         pollCount++;
@@ -122,67 +120,31 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     let clock = 1_700_000_000_000;
     const sleeps: number[] = [];
 
-    const fakeFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-      if (url === DISCOVERY_PAYLOAD.device_authorization_endpoint) {
-        return jsonResponse({
-          device_code: "dev-clamp",
-          user_code: "CLMP-1234",
-          verification_uri: "https://accounts.x.ai/device",
-          expires_in: 9_999_999,
-          interval: 0,
-        });
-      }
-      return jsonResponse({ error: "slow_down" }, 400, { "Retry-After": "9" });
-    }) as typeof globalThis.fetch;
+    const device = { device_code: "dev-clamp", user_code: "CLMP-1234", verification_uri: "https://accounts.x.ai/device", expires_in: 9_999_999, interval: 0 };
+    const fakeFetch = afterDiscovery(url => url === DISCOVERY_PAYLOAD.device_authorization_endpoint
+      ? jsonResponse(device) : jsonResponse({ error: "slow_down" }, 400, { "Retry-After": "9" }));
 
     const grant = await startGrokLegacyDeviceAuth({ fetch: fakeFetch, now: () => clock });
     expect(grant.ttlMs).toBe(30 * 60 * 1000);
     // interval: 0 is non-positive so it safely falls back to the 5s default; fractional positive intervals clamp to 1s.
     expect(grant.intervalMs).toBe(5000);
 
-    const fractionalGrant = await startGrokLegacyDeviceAuth({
-      fetch: (async (input: string | URL | Request) => {
-        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-        return jsonResponse({
-          device_code: "dev-frac",
-          user_code: "FRAC-1234",
-          verification_uri: "https://accounts.x.ai/device",
-          expires_in: 60,
-          interval: 0.1,
-        });
-      }) as typeof globalThis.fetch,
-      now: () => clock,
-    });
+    const fractional = { ...device, device_code: "dev-frac", user_code: "FRAC-1234", expires_in: 60, interval: 0.1 };
+    const fractionalGrant = await startGrokLegacyDeviceAuth({ fetch: afterDiscovery(() => jsonResponse(fractional)), now: () => clock });
     expect(fractionalGrant.intervalMs).toBe(1000);
 
     // Run short grant to verify HTTP 400 slow_down expiry -> expired_token vs 5xx -> provider_unreachable.
     const shortGrant = { ...grant, ttlMs: 12_000, intervalMs: 2_000, issuedAtMs: clock };
-    await expect(
-      pollGrokLegacyDeviceToken(shortGrant, {
-        fetch: fakeFetch,
-        now: () => clock,
-        sleep: async ms => {
-          sleeps.push(ms);
-          clock += ms;
-        },
-      }),
-    ).rejects.toMatchObject({ reason: "expired_token", oauthError: "expired_token" });
-    // First sleep = 2000ms, then Retry-After 9s (9000ms), then remaining 1000ms until deadline.
+    const wait = async (ms: number) => { sleeps.push(ms); clock += ms; };
+    await expect(pollGrokLegacyDeviceToken(shortGrant, { fetch: fakeFetch, now: () => clock, sleep: wait }))
+      .rejects.toMatchObject({ reason: "expired_token", oauthError: "expired_token" });
     expect(sleeps).toEqual([2000, 9000, 1000]);
 
     // 503 outage at expiry preserves provider_unreachable instead of reporting expired_token.
     const outageFetch = (async () => jsonResponse({ error: "slow_down" }, 503)) as typeof globalThis.fetch;
     const outageGrant = { ...grant, ttlMs: 3_000, intervalMs: 1_500, issuedAtMs: clock };
-    await expect(
-      pollGrokLegacyDeviceToken(outageGrant, {
-        fetch: outageFetch,
-        now: () => clock,
-        sleep: async ms => { clock += ms; },
-      }),
-    ).rejects.toMatchObject({ reason: "provider_unreachable", status: 503 });
+    await expect(pollGrokLegacyDeviceToken(outageGrant, { fetch: outageFetch, now: () => clock, sleep: wait }))
+      .rejects.toMatchObject({ reason: "provider_unreachable", status: 503 });
   });
 
   test("refuses HTTP redirects deterministically on Bun and Node/undici without leaking cause", async () => {
@@ -190,10 +152,7 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
       code: "UnexpectedRedirect",
     });
     let calls = 0;
-    const bunFetch = (async () => {
-      calls++;
-      throw bunRedirectError;
-    }) as typeof globalThis.fetch;
+    const bunFetch = (async () => { calls++; throw bunRedirectError; }) as typeof globalThis.fetch;
 
     try {
       await discoverGrokLegacyOAuthEndpoints({ fetch: bunFetch });
@@ -207,68 +166,44 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
 
     const undiciRedirectError = new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
     let pollCalls = 0;
-    const undiciFetch = (async () => {
-      pollCalls++;
-      throw undiciRedirectError;
-    }) as typeof globalThis.fetch;
-
-    await expect(
-      pollGrokLegacyDeviceToken(
-        {
-          deviceCode: "secret-device-code",
-          userCode: "XXXX",
-          verificationUri: "https://accounts.x.ai/device",
-          ttlMs: 10_000,
-          intervalMs: 1_000,
-          tokenEndpoint: DISCOVERY_PAYLOAD.token_endpoint,
-          issuedAtMs: 1_000,
-        },
-        { fetch: undiciFetch, now: () => 1_000, sleep: async () => {} },
-      ),
-    ).rejects.toBeInstanceOf(GrokLegacyOAuthRedirectError);
+    const undiciFetch = (async () => { pollCalls++; throw undiciRedirectError; }) as typeof globalThis.fetch;
+    const grant = {
+      deviceCode: "secret-device-code", userCode: "XXXX", verificationUri: "https://accounts.x.ai/device",
+      ttlMs: 10_000, intervalMs: 1_000, tokenEndpoint: DISCOVERY_PAYLOAD.token_endpoint, issuedAtMs: 1_000,
+    };
+    await expect(pollGrokLegacyDeviceToken(grant, { fetch: undiciFetch, now: () => 1_000, sleep: async () => {} }))
+      .rejects.toBeInstanceOf(GrokLegacyOAuthRedirectError);
     expect(pollCalls).toBe(1);
   });
 
   test("refreshes token with fallback refresh token, retries a 429, and classifies invalid_grant as needs_login", async () => {
     const accessToken = makeSyntheticJwt({ sub: "usr-ref-1" });
     let tokenCalls = 0;
-    const retryFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-      tokenCalls++;
-      if (tokenCalls === 1) return jsonResponse({}, 429, { "Retry-After": "1" });
-      return jsonResponse({ access_token: accessToken, expires_in: 3600 });
-    }) as typeof globalThis.fetch;
-
-    const refreshed = await refreshGrokLegacyOAuthToken("keep-this-refresh", {
-      fetch: retryFetch,
-      sleep: async () => {},
-      now: () => 5_000,
-    });
+    const retryFetch = afterDiscovery(() => ++tokenCalls === 1
+      ? jsonResponse({}, 429, { "Retry-After": "1" }) : jsonResponse({ access_token: accessToken, expires_in: 3600 }));
+    const refreshed = await refreshGrokLegacyOAuthToken("keep-this-refresh", { fetch: retryFetch, sleep: async () => {}, now: () => 5_000 });
     expect(tokenCalls).toBe(2);
     expect(refreshed.access).toBe(accessToken);
     expect(refreshed.refresh).toBe("keep-this-refresh");
     expect(refreshed.accountId).toBe("usr-ref-1");
 
-    const revokedFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-      return jsonResponse({ error: "invalid_grant", error_description: "Token revoked" }, 400);
-    }) as typeof globalThis.fetch;
+    const revokedFetch = afterDiscovery(() => jsonResponse({ error: "invalid_grant", error_description: "Token revoked" }, 400));
+    await expect(refreshGrokLegacyOAuthToken("stale-ref", { fetch: revokedFetch, sleep: async () => {} }))
+      .rejects.toMatchObject({ reason: "needs_login", oauthError: "invalid_grant" });
+  });
 
-    await expect(
-      refreshGrokLegacyOAuthToken("stale-ref", { fetch: revokedFetch, sleep: async () => {} }),
-    ).rejects.toMatchObject({ reason: "needs_login", oauthError: "invalid_grant" });
+  test("a time limit that ends the wait after a 429 reports the refusal, because nothing else was sent", async () => {
+    const limit = new AbortController();
+    let tokenCalls = 0;
+    const throttled = afterDiscovery(() => { tokenCalls++; return jsonResponse({}, 429, { "Retry-After": "50" }); });
+    const sleep = () => { queueMicrotask(() => limit.abort(new DOMException("timed out", "TimeoutError"))); return new Promise<void>(() => {}); };
+    await expect(refreshGrokLegacyOAuthToken("throttled", { fetch: throttled, signal: limit.signal, sleep })).rejects.toMatchObject({ status: 429 });
+    expect(tokenCalls).toBe(1);
   });
 
   test("regression: scrubs error_description secrets, rejects oversized/non-JSON OAuth bodies safely, and preserves user aborts", async () => {
     // 1. Upstream error_description echoing a secret must never reach the error message.
-    const echoSecretFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-      return jsonResponse({ error: "invalid_grant", error_description: "bad secret_device_code_xyz" }, 400);
-    }) as typeof globalThis.fetch;
-
+    const echoSecretFetch = afterDiscovery(() => jsonResponse({ error: "invalid_grant", error_description: "bad secret_device_code_xyz" }, 400));
     try {
       await refreshGrokLegacyOAuthToken("tok-1", { fetch: echoSecretFetch, sleep: async () => {} });
       throw new Error("expected failure");
@@ -278,12 +213,7 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     }
 
     // 2. Non-JSON 200 token response throws GrokLegacyOAuthError without leaking token fragments.
-    const badJsonFetch = (async (input: string | URL | Request) => {
-      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-      if (url === GROK_LEGACY_OAUTH_DISCOVERY_URL) return jsonResponse(DISCOVERY_PAYLOAD);
-      return new Response("not-json-secret-fragment-999", { status: 200 });
-    }) as typeof globalThis.fetch;
-
+    const badJsonFetch = afterDiscovery(() => new Response("not-json-secret-fragment-999"));
     try {
       await refreshGrokLegacyOAuthToken("tok-2", { fetch: badJsonFetch, sleep: async () => {} });
       throw new Error("expected failure");
@@ -297,16 +227,12 @@ describe("grok-legacy-oauth RFC 8628 Device Flow acquisition and refresh", () =>
     // 3. Oversized (> 256 KiB) discovery body is rejected cleanly.
     const bigBody = JSON.stringify({ ...DISCOVERY_PAYLOAD, pad: "x".repeat(300 * 1024) });
     const hugeFetch = (async () => new Response(bigBody, { status: 200 })) as typeof globalThis.fetch;
-    await expect(discoverGrokLegacyOAuthEndpoints({ fetch: hugeFetch })).rejects.toMatchObject({
-      reason: "invalid_response",
-    });
+    await expect(discoverGrokLegacyOAuthEndpoints({ fetch: hugeFetch })).rejects.toMatchObject({ reason: "invalid_response" });
 
     // 4. User abort rethrows abort error rather than misclassifying as provider_unreachable.
     const ac = new AbortController();
     ac.abort(new Error("user_cancelled"));
-    const abortFetch = (async () => {
-      throw ac.signal.reason;
-    }) as typeof globalThis.fetch;
+    const abortFetch = (async () => { throw ac.signal.reason; }) as typeof globalThis.fetch;
     await expect(discoverGrokLegacyOAuthEndpoints({ fetch: abortFetch, signal: ac.signal })).rejects.toThrow("user_cancelled");
   });
 });
@@ -402,6 +328,14 @@ describe("grok-legacy-oauth 0-turn billing/credits quota probe", () => {
     expect(monthly.status).toBe("ok");
     expect(monthly.source).toBe("billing_monthly");
     expect(monthly.quota?.monthlyPercent).toBe(25);
+    for (const [used, expected] of [[2900, 29], [5800, 58]] as const) {
+      const scaled = await probeGrokLegacyCreditsQuota({ accessToken: token }, {
+        fetch: (async (input: string | URL | Request) => jsonResponse(
+          String(input) === GROK_LEGACY_BILLING_CREDITS_URL ? { config: {} } : { config: { monthlyLimit: 10_000, used, billingPeriodEnd: "2027-02-01T00:00:00Z" } },
+        )) as typeof globalThis.fetch,
+      });
+      expect(scaled.quota?.monthlyPercent).toBe(expected);
+    }
 
     // Timeout while streaming the quota response body returns status:"error" (timeout) instead of rejecting.
     const timeoutStream = new ReadableStream({

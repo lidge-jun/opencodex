@@ -1,11 +1,3 @@
-/**
- * Pure recovery decision model for the native-main profile design spike.
- *
- * This module deliberately performs no credential, vault, or filesystem I/O.
- * The eventual transaction runner must make its observations first, then apply
- * exactly one decision returned here while holding the home-scoped lock.
- */
-
 import type { NativeProfileJournalPhase } from "./native-profile-types";
 
 export type { NativeProfileJournalPhase } from "./native-profile-types";
@@ -24,7 +16,7 @@ export type NativeProfileAuthObservation =
       digest: "unknown";
     };
 
-export type NativeProfileRecoveryDecision =
+type NativeProfileRecoveryDecision =
   | {
       action: "rollback-source";
       publishRuntimeTransition: false;

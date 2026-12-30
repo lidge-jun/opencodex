@@ -1,6 +1,6 @@
 import { fromBinary, toBinary, toJson } from "@bufbuild/protobuf";
 import { ValueSchema } from "@bufbuild/protobuf/wkt";
-import { textDecoder } from "./native-exec-common";
+import { textDecoder } from "./native-exec-wire";
 
 function parseJsonText(text: string): unknown {
   try {
@@ -19,12 +19,11 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * `preserveStrings` is for freeform tool bodies (#7049). A freeform `input` is text whatever it
- * looks like, so a body that happens to be valid JSON (`{}`, `42`, `null`) must not be
- * re-parsed into a non-string. A protobuf string Value is taken as-is; raw UTF-8 bytes are still
- * unquoted when they are one JSON string literal, and otherwise kept as the raw text.
+ * `preserveStrings` is for freeform tool bodies. A freeform `input` is text whatever it looks like,
+ * so a body that happens to be valid JSON (`{}`, `42`, `null`) must not be re-parsed into a
+ * non-string.
  */
-export function decodeCursorArgValue(value: Uint8Array, options: { preserveStrings?: boolean } = {}): unknown {
+function decodeCursorArgValue(value: Uint8Array, options: { preserveStrings?: boolean } = {}): unknown {
   try {
     const parsed = fromBinary(ValueSchema, value);
     if (!sameBytes(toBinary(ValueSchema, parsed), value)) throw new Error("not canonical protobuf Value bytes");

@@ -1,19 +1,19 @@
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 import { IconPencil } from "../../icons";
 import { modelLabel } from "../../model-display";
-import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/models-shared";
+import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/model-options";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { Switch } from "../../ui";
 import { ModelBadges } from "./ModelBadges";
 import "./models-catalog.css";
 
-export interface ModelRowAliasInfo {
+interface ModelRowAliasInfo {
   alias: string;
   source: "user" | "builtin";
   stale?: boolean;
 }
 
-export interface ModelCatalogRowProps {
+interface ModelCatalogRowProps {
   model: ModelRow;
   visible: boolean;
   alias?: ModelRowAliasInfo;
@@ -36,11 +36,6 @@ export interface ModelCatalogRowProps {
   onDeleteCustom: () => void;
 }
 
-/**
- * Single model row in the provider catalog card.
- * Custom-model Edit and Delete controls are surfaced directly in the keyboard-accessible
- * action bar (never buried inside hover tooltips), while the tooltip stays purely informational.
- */
 export function ModelCatalogRow({
   model,
   visible,

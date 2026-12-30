@@ -1,10 +1,10 @@
 import { IconLock } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { LoginHint } from "./login-url-block";
 import type { BrowserLaunch } from "../oauth-browser-launch";
 import { OpenBrowserPrefToggle } from "./open-browser-pref-toggle";
 import type { CatalogPreset } from "./provider-catalog/provider-presets";
-import { oauthLabel } from "../pages/providers-shared";
+import { oauthLabel } from "../pages/provider-auth";
 import { sharedLoginRow } from "./shared-login-row";
 
 export function AddProviderOAuthPane({

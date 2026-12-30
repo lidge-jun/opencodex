@@ -34,7 +34,7 @@ export interface PreparedCatalogFileWrite {
   readonly content: string;
 }
 
-export type CatalogBackupPublication = "written" | "preserved";
+type CatalogBackupPublication = "written" | "preserved";
 
 export interface CatalogBackupWriteIO {
   readonly resolveTarget: (path: string) => string;
@@ -48,28 +48,7 @@ export interface CatalogBackupWriteIO {
 
 let backupTempSequence = 0;
 
-/**
- * Do the prepared bytes differ from what is already on disk at `prepared.path`?
- *
- * The single no-op rule for both files the catalog layer owns — the active catalog
- * and Codex's models cache — so the two writers cannot drift apart. Every
- * mtime-keyed reader has to treat a rewrite as a change: the app-server staleness
- * classifier (#857) compares a file's mtime against each running Codex's start
- * time, so rewriting identical bytes marks every already-running Codex as stale
- * even though nothing changed. #1459 established this rule for the catalog; the
- * cache is the second writer that has to apply it, because
- * `refreshCodexModelCatalog` reports `cacheSynced` straight into the startup
- * warning in `handleStart`.
- *
- * Deliberately a Buffer rather than a decoded string: `readFileSync(path, "utf8")`
- * substitutes U+FFFD for every invalid byte, so a file holding a raw 0x80 decodes
- * equal to prepared content holding a legitimately encoded U+FFFD. Comparing
- * decoded strings would then classify a malformed file as identical, skip the
- * atomic repair write, and leave the corruption on disk.
- *
- * An unreadable or absent file reports "differs", so the caller performs the real
- * write; that also converges a file that does not exist yet.
- */
+/** Do the prepared bytes differ from what is already on disk at `prepared.path`? */
 function readExistingCatalogBytes(path: string): Buffer | null {
   try { return readFileSync(path); } catch { return null; }
 }
@@ -260,7 +239,6 @@ export function auditRefusedCatalogReplacement(
   }, true);
 }
 
-/** One funnel for exact-byte idempotence and intent admission, under a live K permit. */
 export function replaceActiveCodexCatalog(
   permit: CatalogWritePermit,
   owningCodexHome: string,

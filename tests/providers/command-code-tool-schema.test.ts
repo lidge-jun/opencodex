@@ -468,7 +468,6 @@ describe("normalizeAnthropicInputSchema review follow-ups (#8873)", () => {
     });
     expect(normalized.properties).toEqual({ path: { type: "string" } });
     expect(normalized.required).toEqual(["path"]);
-    // A token that is not a canonical index does not select an element.
     expect(normalizeAnthropicInputSchema({
       $defs: { Wrapper: { allOf: [ARGS] } },
       allOf: [{ $ref: "#/$defs/Wrapper/allOf/00" }],

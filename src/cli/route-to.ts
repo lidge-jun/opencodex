@@ -7,7 +7,7 @@ import { readLinkChildContext, linkChildRefusal, type LinkChildContext } from ".
 import { isRouteClientId, parseRouteClientIntent } from "../link/route-intent";
 import type { RouteToStatus } from "../routing/route-to-status";
 
-export const ROUTE_TO_USAGE = `Usage:
+const ROUTE_TO_USAGE = `Usage:
   ocx route to status [--device <alias|id|all|this>] [--json]
   ocx route to sync [--device <alias|id|all|this>] [--overwrite-conflict] [--json]
   ocx route to <client> <on|off|inherit> [--device <alias|id|this>] [--accounts <all|none|userId,...>] [--model-names <alias|routed>] [--overwrite-conflict] [--json]
@@ -19,7 +19,7 @@ export interface RouteToDeps extends RuntimeApiDeps {
   loadLocal?: typeof loadLocal;
 }
 
-export function routeToStatusLines(status: RouteToStatus): string[] {
+function routeToStatusLines(status: RouteToStatus): string[] {
   return ["DEVICE  CLIENT  INTENT  SOURCE  APPLIED  TARGET", ...status.devices.flatMap(device =>
     device.routeIntent === "unsupported" ? [`${device.alias || device.id}  route intent unsupported (${device.reason ?? "unsupported"})`]
       : device.clients.map(row => [device.alias || device.id, row.client, row.intent, row.source,

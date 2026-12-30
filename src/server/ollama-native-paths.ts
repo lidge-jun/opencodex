@@ -1,9 +1,4 @@
-/**
- * Exact Ollama-compatible paths served on the authenticated data-plane listener. Kept free of
- * handler imports so listener allowlists and the package-tree fence can classify a path cheaply.
- * Anything else under /api/ stays with the management API.
- */
-export type OllamaNativeKind = "version" | "tags" | "show" | "chat" | "generate";
+type OllamaNativeKind = "version" | "tags" | "show" | "chat" | "generate";
 
 export const OLLAMA_NATIVE_ROUTES: ReadonlyMap<string, { method: "GET" | "POST"; kind: OllamaNativeKind }> = new Map([
   ["/api/version", { method: "GET", kind: "version" }],

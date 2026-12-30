@@ -15,16 +15,6 @@ export { SAFE_AGENT_MODEL_ID } from "../config/subagent-models";
  * id first so the alias joins the raw-native context-window map (context-windows.ts). */
 
 /**
- * Generated subagent defs cannot rely on the parent's auto-context compaction
- * pairing, so their [1m] marker follows the unpaired long-context rule
- * (long-context.ts): mark when the effective window (exact selector, then the
- * canonical [1m] form, then bare) is >= 1M or can host the default compact window,
- * whose overflow Claude Code compacts on as `prompt is too long`; strip an inherited
- * marker the window cannot carry; with no window information, keep the selector as it
- * was. Genuine routed [1m] ids are preserved through the canonical-exact lookup.
- * (#854; devlog/_plan/261009_claude_1m_default/020)
- */
-/**
  * The marking mode a subagent selector gets: real Anthropic models (a bare `claude-*` passthrough
  * id, or a Claude row on either Anthropic pool) need a genuine 1M; everything else follows the
  * unpaired long-context rule. Connected launches read windows from the published catalog, which
@@ -39,10 +29,6 @@ function subagentSelectorMode(bare: string): AutoContextMode {
   return anthropic ? AUTO_CONTEXT_OFF : UNPAIRED_AUTO_CONTEXT;
 }
 
-/**
- * `accounting200k` (claudeCode.contextAccounting "200k") stops automatic marking only: an unmarked
- * selector stays bare, while an explicit [1m] still follows its selector's safety rule.
- */
 export function withSubagentContextMarker(selector: string, windows: Record<string, number>, accounting200k = false): string {
   const bare = stripOneMillionMarker(selector);
   const wasMarked = selector !== bare;
@@ -87,8 +73,6 @@ export function entryParts(entry: string, config: OcxConfig): { alias: string; i
         && isNativeAliasCombo(config.combos?.[comboId] ?? {});
       if (!bareNativeAlias || !isComboDisabled(config, comboId)) {
         const canonical = `${comboId}${suffix}`;
-        // The route is the canonical combo; the id names the generated agent, so an alias keeps the
-        // agent name it had before aliases resolved here and existing references to it stay valid.
         const aliasSlash = entry.indexOf("/");
         const id = bare.startsWith(`${COMBO_NAMESPACE}/`) ? canonical : entry.slice(aliasSlash + 1);
         return { alias: claudeCodeAlias(COMBO_NAMESPACE, canonical), id, provider: COMBO_NAMESPACE };
@@ -107,7 +91,7 @@ export function entryParts(entry: string, config: OcxConfig): { alias: string; i
   return { alias: claudeCodeNativeAlias(entry), id: entry, provider: "native" };
 }
 
-export type SubagentForceExposure = { entries: readonly string[] } | { selectors: readonly string[] };
+type SubagentForceExposure = { entries: readonly string[] } | { selectors: readonly string[] };
 
 function fullSelectorIdentity(selector: string): string {
   const route = resolveAlias(selector) ?? resolveDesktop3pAlias(selector) ?? selector;
@@ -118,12 +102,10 @@ function selectorIdentity(selector: string): string {
   return fullSelectorIdentity(stripOneMillionMarker(selector));
 }
 
-/** Whether the config opted into 200k accounting (shared by roster, self and force markers). */
 export function accountsAt200k(config: OcxConfig): boolean {
   return config.claudeCode?.contextAccounting === "200k";
 }
 
-/** Resolve only currently exposed entries; retained roster rows are not exposure proof. */
 export function resolveSubagentForceModel(config: OcxConfig, windows: Record<string, number>, available: SubagentForceExposure): string | null {
   const entry = config.claudeCode?.subagentModelForce;
   if (typeof entry !== "string" || !SAFE_AGENT_MODEL_ID.test(entry)) return null;

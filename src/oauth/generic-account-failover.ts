@@ -85,19 +85,7 @@ export const GENERIC_OAUTH_MAX_ACCOUNTS_PER_REQUEST = 6;
 
 const DEFAULT_COOLDOWN_MS = 60_000;
 
-/**
- * How long a presence answer may be reused before the store is consulted again.
- *
- * `loadAuthStore` has no cache: every call chmods the config dir and the secret, reads the whole
- * file, parses it and normalizes the store (store.ts:136-151). Since presence now decides
- * activation, this predicate runs on paths that have not seen a 429 at all — the streaming and
- * non-streaming runTurn entry points evaluate it once per request — so an uncached check would put
- * a synchronous file read in front of every request for every OAuth provider.
- *
- * Two seconds is short enough that a login in another window is picked up before the operator can
- * switch back and send a prompt, and long enough that a burst of requests shares one read. The
- * cache holds a COUNT, never a credential.
- */
+/** How long a presence answer may be reused before the store is consulted again. */
 const PRESENCE_CACHE_TTL_MS = 2_000;
 
 /**
@@ -167,14 +155,6 @@ export function isGenericFailoverProvider(providerName: string, provider: OcxPro
     && !isBuiltinAnthropicInstanceRow(providerName, provider);
 }
 
-/**
- * Stored accounts that could serve traffic if asked, ignoring cooldowns.
- *
- * Cooldowns are excluded on purpose: they are transient and per-request, while this answers the
- * durable question "did the operator log in more than one account". Treating a cooled account as
- * absent would switch the feature off for the rest of the cooldown, which is exactly when it is
- * needed.
- */
 function eligibleAccountCount(providerName: string, now: number): number {
   const cached = presence.get(presenceKey(providerName));
   if (cached && now >= cached.readAt && now - cached.readAt < PRESENCE_CACHE_TTL_MS) return cached.eligible;
@@ -200,23 +180,6 @@ export function hasFailoverAccountQuorum(providerName: string, now = Date.now())
   return eligibleAccountCount(providerName, now) >= 2;
 }
 
-/**
- * Whether REACTIVE 429 rotation is active for this provider.
- *
- * Presence is the only rule: two or more eligible stored accounts. The
- * `oauthAccountFailover.enabled` booleans no longer suppress it.
- *
- * That is a deliberate narrowing of #2568d. Rotation here runs only after upstream has already
- * refused the request, so the choice the old knob offered was between "retry on the second
- * account you deliberately logged in" and "return a 429 while that account sits idle". The
- * second is a defect, not a preference — and an operator who does not want rotation expresses
- * that by not storing a second account, exactly as they do for `apiKeyPool`.
- *
- * The knob is not gone. It still governs {@link isProactivePreferenceEnabled}, which decides
- * whether a HEALTHY request may be steered to a different account before dispatch — a real
- * behavioural choice that remains refusable — and it still carries `strategy` and
- * `autoSwitchThreshold`.
- */
 export function isGenericOAuthFailoverEnabled(
   config: OcxConfig,
   providerName: string,
@@ -227,14 +190,9 @@ export function isGenericOAuthFailoverEnabled(
   return hasFailoverAccountQuorum(providerName, now);
 }
 
-/**
- * Whether the pre-dispatch account PREFERENCE may run for this provider.
- *
- * Unlike reactive rotation, this moves a request that upstream has not refused, so it stays
- * refusable: an explicit provider value wins over the global default, and a global `false`
- * turns it off only when the provider has no override. A malformed value falls through rather
- * than taking a provider out of service.
- */
+// Unlike reactive rotation, this moves a request that upstream has not refused, so it stays
+// refusable: an explicit provider value wins over the global default, and a global `false` turns it
+// off only when the provider has no override.
 export function isProactivePreferenceEnabled(config: OcxConfig, providerName: string, now: number): boolean {
   const provider = config.providers?.[providerName];
   if (!provider || !isGenericFailoverProvider(providerName, provider)) return false;
@@ -253,27 +211,13 @@ export function eligibleFailoverAccounts(providerName: string, now = Date.now(),
   return eligibleIdsIn(getAccountSet(providerName), providerName, now, family);
 }
 
-/** Whether an account's own model listing includes `model`; undefined when unknown. */
 function accountListsModel(providerName: string, accountId: string, model: string): boolean | undefined {
   if (providerName === "kiro") return kiroAccountSupportsModel(accountId, model);
   if (providerName === "google-antigravity") return antigravityAccountSupportsModel(providerName, accountId, model);
   return undefined;
 }
 
-/**
- * Model evidence only ranks accounts already eligible and below any configured cap.
- *
- * Kiro and Antigravity both gate models per account, but only Antigravity's roster is a gate
- * (#7500). An account whose discovered roster lists the model wins; an account with no fresh
- * roster is unknown and stays usable after it; an account whose fresh roster omits the model is
- * never returned, so a field of only such accounts answers EMPTY rather than falling back to them.
- * Callers treat empty as "no account to move to", and the transport refuses the request through
- * {@link routeAntigravityModel}. Kiro listings remain a preference only.
- *
- * `admittedId` names an account whose own lease the request being judged already holds. That
- * lease is discounted from the account's load, so a cap of N does not make the account that was
- * just admitted look full to the very request holding the slot.
- */
+/** Model evidence only ranks accounts already eligible and below any configured cap. */
 export function preferKiroModelSupport(
   providerName: string, ids: string[], model?: string | null, config?: OcxConfig, admittedId?: string,
 ): string[] {
@@ -381,10 +325,6 @@ export function rotateAntigravityAccountOnModelNotFound(
   return rankAntigravityModelAccounts(config, positive.length ? positive : candidates, model, now)[0] ?? null;
 }
 
-/**
- * Client-facing refusal when failover is on and a sibling may serve the model, but the request
- * still resolved to an omitting account (the sibling could not be resolved or admitted).
- */
 export function antigravityReplacementUnavailableMessage(model?: ClientFacingModelLabel): string {
   return `The selected Google Antigravity account does not list the model "${clientFacingModelText(model)}" in its model discovery, `
     + "and no account that may serve it could be used for this request. Retry the request.";
@@ -421,14 +361,6 @@ function eligibleIdsIn(
     .map(account => account.id);
 }
 
-/**
- * Whether reactive rotation has an alternate account it could select right now.
- *
- * Answers from the same live roster read and the same guards `rotateGenericOAuthAccountOn429`
- * applies: a roster of fewer than two accounts has nowhere to go, even when a cached quorum
- * count or a stale failed id would suggest otherwise. It applies no cooldown and advances no
- * rotation state; like every eligibility read, it may prune an already-expired cooldown entry.
- */
 export function hasEligibleGenericOAuthFailoverTarget(
   providerName: string,
   failedAccountId: string,
@@ -456,7 +388,6 @@ function withoutSpentAccounts(providerName: string, ids: readonly string[], requ
   return ids.filter(id => !isAccountSpentForRotation(providerName, id, requestedModelId, rows.get(id), now));
 }
 
-/** Select a live Antigravity sibling using activation captured before the refused send. */
 export function rotateAntigravityAccountOnAuthRefusal(
   poolActivated: boolean,
   failedAccountId: string,
@@ -512,12 +443,6 @@ function nextAntigravitySibling(
   return ring.find(id => id !== failedAccountId && eligible.has(id)) ?? null;
 }
 
-/**
- * A 502/503/504 that survived the same-account retry ladder says this account's route to Google is
- * failing right now, not that the credential is bad. Cool it for a short, fixed window (pool-wide
- * capacity trouble then clears on its own within seconds) and name a live sibling to replay on.
- * No stored verdict: nothing here outlives the process or the window.
- */
 const ANTIGRAVITY_FAULT_COOLDOWN_MS = 15_000;
 
 export function rotateAntigravityAccountOnUpstreamFault(
@@ -543,13 +468,6 @@ type ActiveGenericStrategy = "round-robin" | "fill-first" | "reset-first" | "lea
 /** Matches the Codex and Anthropic pools; the DTO still reports `null` for "not stored". */
 const DEFAULT_GENERIC_AUTO_SWITCH_THRESHOLD = 80;
 
-/**
- * The strategy this provider's pool actually runs, or null for today's behaviour.
- *
- * Three different inputs answer null and they all mean the same thing to a caller: the flag is
- * explicitly off (`pool.kernel === false`), no strategy is stored, or the stored strategy is
- * `quota` — which is precisely what the quota-ranked path already does.
- */
 function activeGenericStrategy(config: OcxConfig, providerName: string): ActiveGenericStrategy | null {
   if (!isPoolKernelActive(config)) return null;
   const raw = config.providers?.[providerName]?.oauthAccountFailover?.strategy;
@@ -561,29 +479,13 @@ function genericStickyLimit(config: OcxConfig, providerName: string): number {
   return normalizeAccountPoolStickyLimit(config.providers?.[providerName]?.oauthAccountFailover?.stickyLimit);
 }
 
-/**
- * The FULL roster in a stable order, not the eligible subset.
- *
- * Two load-bearing reasons. The store holds accounts in LOGIN order, so two operators who added
- * the same accounts in a different sequence would otherwise rotate differently; sorting makes
- * the ring a property of the accounts rather than of the history. And walking the eligible
- * subset instead of the full roster changes the wrap order whenever an ineligible id sits
- * between two eligible ones — the bug the Codex and Anthropic copies carry a `stableAll`
- * argument to avoid.
- */
+/** The FULL roster in a stable order, not the eligible subset. */
 function stableGenericRoster(providerName: string): string[] {
   const set = getAccountSet(providerName);
   if (!set) return [];
   return set.accounts.map(account => account.id).sort((left, right) => left.localeCompare(right));
 }
 
-/**
- * Has this account spent enough of its allowance for fill-first to move on?
- *
- * An unmeasured account reads as UNDER the threshold, matching the Codex pool: a threshold is a
- * statement about observed usage, and treating "no observation" as "spent" would evacuate every
- * quota-less provider off its active account on the very first request.
- */
 function isOverAutoSwitchThreshold(providerName: string, accountId: string, threshold: number, requestedModelId?: string | null, account?: ProviderAccount): boolean {
   if (threshold <= 0) return false;
   const headroom = accountHeadroomPercent(providerName, accountId, requestedModelId, account);
@@ -591,10 +493,6 @@ function isOverAutoSwitchThreshold(providerName: string, accountId: string, thre
   return 100 - headroom >= threshold;
 }
 
-/**
- * Fill-first: stay on the active account until it crosses its threshold, then take the next
- * eligible account in the stable ring. Null means "keep the active account".
- */
 function pickFillFirstGenericAccount(
   config: OcxConfig,
   providerName: string,
@@ -632,19 +530,7 @@ function pickFillFirstGenericAccount(
   return null;
 }
 
-/**
- * Advance the round-robin cursor once a dispatch has actually been admitted on this account.
- *
- * The early return is the whole safety story for the core path: this is reached on EVERY
- * generic first dispatch, including quota pools and the fallback after a preferred account was
- * dropped, so anything but round-robin must leave the cursor untouched.
- *
- * The live pick belongs here rather than in the proposal, and that is not stylistic.
- * `peekRoundRobinAccount` never creates the pool state and `notePoolRotationSuccess` returns
- * immediately when there is none, so a peek-only path would leave the ring with nothing to
- * advance and round-robin would propose the same account forever. This is the same shape
- * `commitAnthropicSelectionRouting` already commits with.
- */
+/** Advance the round-robin cursor once a dispatch has actually been admitted on this account. */
 export function noteGenericPoolSelection(
   config: OcxConfig,
   providerName: string,
@@ -665,10 +551,6 @@ export function noteGenericPoolSelection(
   notePoolRotationSuccess(poolKey, accountId, limit);
 }
 
-/**
- * The one candidate list round-robin both proposes from and commits against. The ring cursor is
- * positional, so a peek and a pick over different lists would land on different accounts.
- */
 function roundRobinCandidates(
   config: OcxConfig, providerName: string, family: QuotaModelFamily | undefined,
   requestedModelId: string | null | undefined, now: number, admittedId?: string,
@@ -679,13 +561,6 @@ function roundRobinCandidates(
   return live.length ? live : modelReady;
 }
 
-/**
- * Cool the account that actually 429'd and name the next eligible one, or null.
- *
- * Returns the id only; the caller mints the credential so a failed refresh does not leave the
- * cooldown applied to an account we then could not use. `commit: false` still cools the failed
- * account but only peeks the round-robin ring, for callers that will not dispatch the answer.
- */
 export function rotateGenericOAuthAccountOn429(
   config: OcxConfig,
   providerName: string,
@@ -714,7 +589,6 @@ export function rotateGenericOAuthAccountOnRefusal(
   if (kind === "other" || (providerName !== "kiro" && kind !== "rate")) return null;
   if (!isGenericOAuthFailoverEnabled(config, providerName)) return null;
   const set = getAccountSet(providerName);
-  // A single stored account has nowhere to go; rotating to itself would just replay the 429.
   if (!set || set.accounts.length < 2) return null;
 
   // `preserveServerDelay` keeps the delay the server actually stated, bounded by the parser's
@@ -769,8 +643,6 @@ export function rotateGenericOAuthAccountOnRefusal(
     return candidates.sort((a, b) => accountInFlight("kiro", a) - accountInFlight("kiro", b))[0] ?? null;
   }
   if (strategy === "round-robin") {
-    // PICK here, not peek: the failure already happened and this answer is the one being used,
-    // so the ring genuinely advances. A caller that only asks whether a sibling exists peeks.
     return (commit ? pickRoundRobinAccount : peekRoundRobinAccount)(
       genericPoolKey(providerName, family),
       candidates,
@@ -835,18 +707,7 @@ export async function failoverAccountSnapshot(
   return getValidAccessSnapshotForAccount(providerName, accountId);
 }
 
-/**
- * Which account should serve the FIRST attempt of a request.
- *
- * Rotation only ever ran after a 429, so a turn still opened on whichever account happened
- * to be active — including one a previous probe already measured as spent. That costs a
- * full upstream round trip and one of three rotations to rediscover what the cache knew.
- *
- * Returns null whenever the ordinary active-account path should be used unchanged: no
- * quorum, rotation disabled, a single account, or no quota evidence to act on. This is a
- * preference, never a gate — a cooled or unmeasured account is still perfectly usable, so
- * an empty answer means "carry on", not "refuse".
- */
+/** Which account should serve the FIRST attempt of a request. */
 export function preferredInitialAccount(
   config: OcxConfig,
   providerName: string,
@@ -857,8 +718,6 @@ export function preferredInitialAccount(
   // The PROACTIVE predicate, not the reactive one: this steers a request upstream has not
   // refused, so `oauthAccountFailover.enabled: false` must still be able to refuse it.
   if (!isProactivePreferenceEnabled(config, providerName, now)) return null;
-  // Read the same authoritative selection the management writer commits. Caching the
-  // active id separately would delay manual selection and account removal.
   const selected = getAccountSet(providerName);
   if (!selected) return null;
   const active = activeAccountOverride ?? selected.activeAccountId;
@@ -971,17 +830,12 @@ export function preferredInitialAccount(
     requestedModelId, config);
   if (eligible.length === 0) return null;
 
-  // Start the ring at the active account so an unranked outcome reproduces today's choice.
   const start = active ? order.indexOf(active) : -1;
   const ring = start >= 0 ? [...order.slice(start), ...order.slice(0, start)] : order;
   const candidates = ring.filter(id => eligible.includes(id));
   if (candidates.length === 0) return null;
 
   const best = rankAccountsByHeadroom(providerName, candidates, requestedModelId, accountRows)[0] ?? null;
-  // Nothing to do when the ranking agrees with the account we would have used anyway.
-  //
-  // A proposal still needs guarded selection commit after credential resolution: a
-  // removal, reauth verdict, or manual choice can arrive during that await.
   return best && best !== active ? best : null;
 }
 
@@ -1016,14 +870,9 @@ export function clearGenericFailoverHealth(providerName?: string): void {
   clearGenericAccountHealthEntries(providerName);
 }
 
-/**
- * Retire one account's superseded auth evidence after an explicit (re-)login. An
- * auth cooldown recorded against the old grant must not hold out the fresh
- * credential, so it leaves with the login rather than lingering until its
- * deadline. Rate, quota, and suspension evidence is preserved: a re-login says
- * nothing about those verdicts, and dropping them would make a throttled account
- * eligible early. Entries bound to the still-current generation stay as well.
- */
+// Retire one account's superseded auth evidence after an explicit (re-)login. An auth cooldown
+// recorded against the old grant must not hold out the fresh credential, so it leaves with the login
+// rather than lingering until its deadline.
 export function clearGenericFailoverHealthForAccount(providerName: string, accountId: string): void {
   clearSupersededGenericAuthHealth(providerName, accountId);
 }

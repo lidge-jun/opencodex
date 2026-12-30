@@ -1,18 +1,3 @@
-/**
- * #8416: a Windows scheduler restart must not abort on the tracked proxy's own 409.
- *
- * "ocx service restart" on Windows ends the Task Scheduler task, kills the surviving
- * wrappers, then stops the still-running proxy through its own POST /api/stop. The route
- * re-asks installedServiceRespawnRisk -- "is a scheduler task registered that could
- * respawn me?" -- and the task the restart is midway through replacing is still
- * registered, so it answers 409 respawnable_service. Before the re-land that refusal
- * escaped repairService and left the task stopped with the proxy still serving.
- *
- * The test drives the real path rather than a deps seam. The proxy, its management route,
- * admin-token admission, stopTrackedProxyIfRunning, stopProxy and the route's respawn gate
- * are production code. Only the Windows host under them is a fixture, and the child-hosted
- * proxy means a stop the route ACCEPTS can only end the child.
- */
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -33,21 +18,6 @@ const healthy = buildWindowsTaskXml("fixture.cmd", launcher, undefined, sid);
 let home: TempHome | null = null;
 const originalToken = process.env.OPENCODEX_ADMIN_AUTH_TOKEN;
 
-/**
- * These cases model the Windows host on a POSIX process model, and only there. The Windows parts are
- * fixtures (repairService({ platform: "win32" }), and the proxy child pins process.platform to win32 for
- * its own branch selection); the process lifecycle under them is POSIX on purpose: the proxy is
- * launched through /bin/sh so init reaps it (a zombie child would still answer kill(0) while stopProxy
- * blocks the loop in Atomics.wait), and a symlink named "ocx" gives the command line that
- * verifyPidIdentity reads through ps. On a real Windows host none of that applies: there is no
- * /bin/sh (dev run 43496185962, windows 4/14: uv_spawn '/bin/sh' ENOENT), the stop path is the real
- * Windows one (CIM command-line identity, taskkill), and that would be a different test.
- *
- * What Windows itself runs for the same decisions: tests/service/service-scheduler-restart-cleanup.test.ts
- * (repairService on a respawnable_service refusal and the restart receipt, hermetic, every platform)
- * and tests/windows/windows-stop-callers.test.ts (the Windows /api/stop route and the checked service
- * stop); both passed on the Windows shards of that run (27 and 32 cases).
- */
 const posixHostTest = test.skipIf(process.platform === "win32");
 
 afterEach(() => {
@@ -277,7 +247,6 @@ posixHostTest("a survivor this home cannot verify is refused before the wrappers
       reregisterScheduler: async () => { throw new Error("no re-register expected"); },
       settleSchedulerRead: () => {},
     })).rejects.toThrow("could not be verified");
-    // Nothing was signalled, and the proxy still serves under the wrappers that were left running.
     expect(effects).toEqual(["stop-scheduler"]);
     expect(existsSync(home.path("stop-response.json"))).toBe(false);
     expect((await fetch(`http://127.0.0.1:${proxy.port}/healthz`)).status).toBe(200);

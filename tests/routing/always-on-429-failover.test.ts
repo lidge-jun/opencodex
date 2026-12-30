@@ -28,7 +28,7 @@ import {
   isAnthropicAccountPoolEnabled,
   resolveAnthropicAccountForSession,
 } from "../../src/oauth/anthropic-routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { getAccountSet, saveCredential, setActiveAccount } from "../../src/oauth/store";
 import { clearAccountQuotaCache, setCachedProviderAccountQuotaForTests } from "../../src/providers/quota";
 import type { OcxConfig } from "../../src/types";
@@ -94,7 +94,6 @@ describe("Anthropic reactive 429 failover without the pool flag", () => {
     expect(hasAnthropicFailoverQuorum()).toBe(true);
 
     expect(rotateAnthropicAccountOn429(poolAbsent(), ids[0]!, null)).toBe(ids[1]);
-    // The account that actually 429'd is the one cooled -- not whichever is active later.
     expect(getEligibleAnthropicAccounts()).toEqual([ids[1]!]);
   });
 
@@ -155,7 +154,6 @@ describe("Anthropic reactive 429 failover without the pool flag", () => {
     expect(refusal()).toBe(false);
     const weekly = String(4 * 86_400);
     expect(rotateAnthropicAccountOn429(oauth, ids[0]!, weekly)).toBe(ids[1]);
-    // One account still eligible: an upstream 429 here is about THAT account, not the pool.
     expect(refusal()).toBe(false);
     expect(rotateAnthropicAccountOn429(oauth, ids[1]!, weekly)).toBeNull();
     expect(getAnthropicPoolRetryAfterSeconds()).toBeGreaterThan(86_400);

@@ -1,10 +1,3 @@
-/**
- * OCX-6b: `appliedCodexSettingsDigest`, the fingerprint GOAT's hub recomputes byte for byte.
- *
- * The golden values were computed outside this code, with `printf '%s' '<payload>' | shasum -a 256`
- * over the literal payloads below, so a change to the serialization fails here before it reaches a
- * peer that compares digests.
- */
 import { describe, expect, test } from "bun:test";
 import {
   codexSettingsDigest,

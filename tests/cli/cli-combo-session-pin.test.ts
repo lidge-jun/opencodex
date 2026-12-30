@@ -46,7 +46,6 @@ describe("JEV session pin management (#7525)", () => {
     expect((await put({ strategy: "jev", targets, sessionPin: { ttlMs: 1_200_000 } })).status).toBe(200);
     expect(stored().saved).toMatchObject({ sessionPin: { ttlMs: 1_200_000 } });
     expect((await (await api("GET")).json()).combos[0]).toMatchObject({ sessionPin: { ttlMs: 1_200_000 } });
-    // The dashboard does not send the field; its save must not turn the pin off.
     expect((await put({ strategy: "jev", targets }, "renamed", "saved")).status).toBe(200);
     expect(loadConfig().combos?.renamed?.sessionPin).toEqual({ ttlMs: 1_200_000 });
     expect((await put({ strategy: "jev", targets, sessionPin: null }, "renamed")).status).toBe(200);
@@ -84,7 +83,6 @@ describe("JEV session pin management (#7525)", () => {
     expect(await handleComboCommand(["set", "saved", "--session-pin", "20m", "--session-pin-effort", "per-turn", "--json"], deps)).toBe(0);
     expect(config.combos?.saved?.sessionPin).toEqual({ ttlMs: 1_200_000, effort: "per-turn" });
     expect(stored().saved).toMatchObject({ sessionPin: { ttlMs: 1_200_000, effort: "per-turn" } });
-    // A new idle window keeps the effort mode; the mode alone keeps the idle window.
     expect(await handleComboCommand(["set", "saved", "--session-pin", "1h", "--json"], deps)).toBe(0);
     expect(config.combos?.saved?.sessionPin).toEqual({ ttlMs: 3_600_000, effort: "per-turn" });
     expect(await handleComboCommand(["set", "saved", "--session-pin-effort", "pinned", "--json"], deps)).toBe(0);

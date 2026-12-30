@@ -44,12 +44,6 @@ export function isLocalUpstream(destination: string | null | undefined): boolean
   return false;
 }
 
-/**
- * Extract a hostname from a full URL or a schemeless `host:port` / bare host.
- *
- * `new URL` handles the scheme-bearing forms (it keeps IPv6 brackets in `hostname`); the fallback
- * recovers the host from a schemeless string by dropping a port or bracketed IPv6 suffix.
- */
 function hostnameOf(destination: string): string | null {
   const trimmed = destination.trim();
   if (!trimmed) return null;

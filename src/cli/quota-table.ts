@@ -11,6 +11,7 @@ import type {
   UnifiedQuotaSnapshot,
   UnifiedQuotaWindow,
 } from "../providers/quota-unified/unified-projection";
+import { remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
 const WARN_PERCENT = 70;
@@ -48,16 +49,21 @@ function worst(tiers: readonly Tier[]): Tier | undefined {
   return tiers.length ? TIER_ORDER[Math.max(...tiers.map(tier => TIER_ORDER.indexOf(tier)))] : undefined;
 }
 
-/** Whole percent, floored like the dashboard so the number stays on its threshold's side. */
-function usedWhole(usedPercent: number): number {
-  return usedPercent >= EXHAUSTED_PERCENT ? 100 : Math.floor(Math.max(0, usedPercent));
+function windowUsedPercent(window: UnifiedQuotaWindow): number | undefined {
+  if (finite(window.usedPercent)) return window.usedPercent;
+  if (finite(window.remainingPercent)) return Math.max(0, Math.min(100, 100 - window.remainingPercent));
+  return undefined;
+}
+
+function windowLeft(window: UnifiedQuotaWindow): number | null {
+  return remainingPercentFromUsed(windowUsedPercent(window));
 }
 
 function share(window: UnifiedQuotaWindow | undefined): string {
   if (!window) return "-";
-  if (!finite(window.usedPercent)) return window.rejected ? "limit reached" : "unknown";
-  const used = usedWhole(window.usedPercent);
-  return `${100 - used}% / ${used}%${window.rejected ? ", limit reached" : ""}`;
+  const left = windowLeft(window);
+  if (left === null) return window.rejected ? "limit reached" : "unknown";
+  return `${left}% left${window.rejected ? ", limit reached" : ""}`;
 }
 
 function amount(value: number): string {
@@ -75,11 +81,11 @@ function mainWindow(windows: readonly UnifiedQuotaWindow[], kind: UnifiedQuotaWi
 function windowStatus(windows: readonly UnifiedQuotaWindow[], now: number, canServe = false): string {
   const monthly = mainWindow(windows, "monthly");
   const shared = windows.filter(window => !modelOnly(window) && window.notInEffect !== true);
-  const current = shared.filter(window => (finite(window.usedPercent) || window.rejected === true)
+  const current = shared.filter(window => (windowUsedPercent(window) !== undefined || window.rejected === true)
     && !(finite(window.resetAt) && window.resetAt <= now)
     && !(monthly && KIRO_PARTIAL_POOLS.has(window.label)));
   const tier = (window: UnifiedQuotaWindow): Tier => {
-    const own = window.rejected ? "exhausted" : tierOf(window.usedPercent!);
+    const own = window.rejected ? "exhausted" : tierOf(windowUsedPercent(window)!);
     // An included allowance can be spent while purchased credit still serves.
     return own === "exhausted" && window.kind === "credits" && canServe ? "critical" : own;
   };
@@ -128,12 +134,12 @@ function creditsCell(windows: readonly UnifiedQuotaWindow[], provider?: UnifiedP
   if (!usd && provider?.extensions?.openaiPrepaidBalance?.status === "unavailable") return "unknown";
   if (usd?.unlimited === true) return "unlimited";
   if (usd && !(finite(usd.remaining) && finite(usd.used))) return "unknown";
-  if (usd) return `$${usd.remaining.toFixed(2)} / $${usd.used.toFixed(2)}`;
+  if (usd) return `$${usd.remaining.toFixed(2)} left`;
   const workbuddy = provider?.workbuddyCredits;
   if (workbuddy && !(finite(workbuddy.remaining) && finite(workbuddy.used))) return "unknown";
-  if (workbuddy) return `${amount(workbuddy.remaining)} / ${amount(workbuddy.used)} credits`;
+  if (workbuddy) return `${amount(workbuddy.remaining)} credits left`;
   const pair = mainWindow(windows, "monthly")?.creditPair;
-  if (pair) return `${amount(Math.max(0, pair.limit - pair.used))} / ${amount(pair.used)} credits`;
+  if (pair) return `${amount(Math.max(0, pair.limit - pair.used))} credits left`;
   return share(mainWindow(windows, "credits"));
 }
 
@@ -181,7 +187,7 @@ const RESET_DRIFT_MS = 60_000;
  * makes the reading unknown, so it never matches one still ahead, however close the two times are.
  */
 function sameReading(a: UnifiedQuotaWindow, b: UnifiedQuotaWindow, now: number): boolean {
-  const printed = (window: UnifiedQuotaWindow) => finite(window.usedPercent) ? usedWhole(window.usedPercent) : undefined;
+  const printed = (window: UnifiedQuotaWindow) => windowLeft(window) ?? undefined;
   const sameReset = finite(a.resetAt) && finite(b.resetAt)
     ? Math.abs(a.resetAt - b.resetAt) <= RESET_DRIFT_MS && (a.resetAt <= now) === (b.resetAt <= now)
     : a.resetAt === b.resetAt;
@@ -279,7 +285,7 @@ export function quotaLines(snapshot: UnifiedQuotaSnapshot, options: { now: numbe
   }
   const withOther = rows.some(row => row.other !== "");
   const lines = tableLines(
-    ["PROVIDER", "ACCOUNT", "5H LEFT/USED", "WEEKLY LEFT/USED", "CREDITS LEFT/USED", "RESETS IN", "STATUS", "READ",
+    ["PROVIDER", "ACCOUNT", "5H LEFT", "WEEKLY LEFT", "CREDITS LEFT", "RESETS IN", "STATUS", "READ",
       ...(machine ? ["MACHINE"] : []), ...(withOther ? ["OTHER"] : [])],
     rows.map(row => [row.provider, row.account, row.fiveHour, row.weekly, row.credits, row.resets, row.status, row.read,
       ...(machine ? [machine] : []), ...(withOther ? [row.other] : [])]),

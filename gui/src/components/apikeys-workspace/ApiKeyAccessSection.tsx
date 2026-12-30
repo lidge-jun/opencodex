@@ -1,19 +1,8 @@
-/**
- * What one key may reach: every model or a chosen list, every provider or a chosen list, and
- * whether it may spend on paid combo targets. Edited as a draft and saved in one PATCH.
- *
- * The lists name resolved destinations, as the server checks them: a catalog id such as
- * `provider/model`, or a bare model id that matches it on every provider. The picker offers
- * those destinations, never the alias or `--fast` / effort selectors that route to them.
- *
- * The host remounts this section when the saved access changes (`apiKeyAccessSignature`), which
- * is what resets the draft after a save or an edit made elsewhere.
- */
 import { useId, useMemo, useState } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Switch } from "../../ui";
 import { policyDestinations, type ExternalModelRow } from "../../api-access-models";
-import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-keys-utils";
+import type { ApiKeyEntry, ApiKeyPolicyPatch, ApiKeyPolicySaveFailure, ApiKeyPolicySaveResult } from "../../pages/api-key-policy";
 import ApiKeyPolicySaveError from "./ApiKeyPolicySaveError";
 
 interface AccessDraft {

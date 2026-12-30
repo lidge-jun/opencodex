@@ -34,7 +34,6 @@ export function readableNewerConfig(parsed: object, newer: NewerConfigVersion): 
     const view = configDiagnosticsFromRaw(JSON.stringify(document), { warn: () => {} });
     if (view.source === "file" || view.salvaged) return view.config;
     const issues = configSchema.safeParse(mergeConfigDefaults(document)).error?.issues ?? [];
-    // Every pass removes something, so the loop ends.
     if (issues.filter(issue => removeUnreadable(document, issue.path)).length === 0) return null;
   }
 }

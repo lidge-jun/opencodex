@@ -1,15 +1,3 @@
-/**
- * `ocx service claim` — record an ownership claim the embedding shell already got consent for.
- *
- * The desktop cannot write the record itself: the claim has to be committed under the
- * ownership mutation lease, against the subject and managing-CLI compatibility the caller
- * observed, by the module that owns all three. `recordServiceOwner` is that module; this
- * verb is the wire that hands it the approval `ocx resolve --json` produced.
- *
- * Every expectation is mandatory because the claim is only valid against the exact answer
- * the consent prompt was approved from. A subject or compatibility that moved in between
- * is a fresh situation, and fresh approval is the only thing that covers it.
- */
 import {
   recordServiceOwner,
   resolveServiceState,
@@ -32,7 +20,7 @@ const CLAIM_USAGE = [
   "    --expect-revision <n> --expect-compatibility-token <hex> [--json]",
 ].join("\n");
 
-export interface ClaimArgs {
+interface ClaimArgs {
   owner: ServiceOwner;
   installId: string;
   expectedSubject: ServiceOwnershipSubject;
@@ -40,7 +28,7 @@ export interface ClaimArgs {
   json: boolean;
 }
 
-export type ClaimParseResult = { ok: true; args: ClaimArgs } | { ok: false };
+type ClaimParseResult = { ok: true; args: ClaimArgs } | { ok: false };
 
 function readFlag(args: string[], index: number): string {
   return args[index + 1] ?? "";
@@ -105,8 +93,7 @@ export function parseClaimArgs(args: string[]): ClaimParseResult {
   return { ok: true, args: { owner, installId, expectedSubject, compatibilityToken: token, json } };
 }
 
-export interface ServiceClaimDeps {
-  /** recordServiceOwner seam. */
+interface ServiceClaimDeps {
   recordOwner?: typeof recordServiceOwner;
   /** The managing-CLI revalidation the record runs inside its lock. */
   observeManagers?: () => Readonly<Record<ManagingCliRole, ManagingCliObservation>>;
@@ -120,10 +107,6 @@ interface ClaimError extends Error {
   code?: string;
 }
 
-/**
- * Run `ocx service claim`. Returns the exit code; the caller assigns it, so the verb
- * reports before the process decides.
- */
 export async function runServiceClaim(argv: string[], deps: ServiceClaimDeps = {}): Promise<number> {
   const stdout = deps.stdout ?? console;
   const stderr = deps.stderr ?? console;
@@ -137,8 +120,6 @@ export async function runServiceClaim(argv: string[], deps: ServiceClaimDeps = {
   const observeManagers = deps.observeManagers ?? (() => {
     const resolved = resolveState();
     if (resolved.kind === "unknown") {
-      // recordServiceOwner converts a thrown observation into a compatibility-changed
-      // refusal; an unreadable state under the lock is exactly that.
       throw new Error(resolved.reason);
     }
     return observeManagingClis(resolved.kind === "state" ? resolved.state : null);

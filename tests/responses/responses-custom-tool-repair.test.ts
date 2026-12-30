@@ -99,10 +99,6 @@ describe("routed Responses custom-tool compatibility", () => {
     rewrite.dispose?.();
   });
 
-  // A raw patch envelope submitted as the `exec` body is recompiled at the done event, so
-  // the progressive deltas must be held: streaming the envelope bytes and then replacing them
-  // with compiled helper JavaScript is the rewind this path forbids.
-  // See devlog/_plan/260905_apply_patch_envelope_gap.
   test("holds envelope deltas and compiles a raw exec patch body on the native stream", () => {
     const rewrite = createRoutedCustomToolRestoreBlockRewrite(
       new Set(["exec"]),
@@ -229,7 +225,6 @@ describe("routed Responses custom-tool compatibility", () => {
         type: "custom_tool_call", id: "ctc_patch_lifecycle", call_id: item.call_id, name: "exec", input: expected,
       });
       expect(response.output[0]).not.toHaveProperty("arguments");
-      // Execute the client-consumed terminal item once, not each redundant representation.
       const calls: unknown[] = [];
       const output: unknown[] = [];
       const run = new Function("tools", "text", `return (async () => { ${response.output[0]!.input} })();`);
@@ -261,7 +256,6 @@ describe("routed Responses custom-tool compatibility", () => {
         rewrite(frame("response.output_item.added", {
           output_index: 0, item: { ...item, input: "", status: "in_progress" },
         }));
-        // The authoritative item must win even when only a prefix was previewed upstream.
         expect(rewrite(frame("response.custom_tool_call_input.delta", {
           output_index: 0, item_id: item.id, delta: input.slice(0, 12),
         }))).toEqual([]);

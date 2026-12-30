@@ -121,8 +121,6 @@ describe("anthropic parseResponse: content container and blocks", () => {
       createTestTranslatorBudget(),
     );
 
-  // Absence is a legitimate contract and both encodings of it must keep working. Tightening the
-  // container must not delete this, exactly as the google guards left `parts: null` alone.
   test.each(["undefined-omitted", "null", "[]"])("absence encoding %s still completes the turn", async encoding => {
     const events = encoding === "undefined-omitted"
       ? await createAnthropicAdapter(anthropicProvider).parseResponse!(
@@ -156,8 +154,6 @@ describe("anthropic parseResponse: content container and blocks", () => {
     expect(error).toBeDefined();
     expect(error?.message).toContain("content_block_not_object");
     expect(error?.message).toContain("blockIndex=1");
-    // Fail closed BEFORE emitting: half a claimed answer plus a silent stop is worse than a
-    // reported failure, and matches how #1332 handles a malformed nested payload.
     expect(events.some(e => e.type === "done")).toBe(false);
   });
 
@@ -183,9 +179,6 @@ describe("command-code ndjson: non-record frame", () => {
   test.each(["null", "42", '"text"', "true", "[]"])(
     "a mid-stream non-record line (%s) is skipped, not fatal",
     async line => {
-      // Unlike a buffered body, a stream frame has a next frame to recover into. #1240 established
-      // that a non-record frame is padding: terminating on it throws away an answer that has
-      // already fully arrived. `null` used to throw `null is not an object ('event.type')`.
       const events = await collect([...HEALTHY_HEAD, line, ...HEALTHY_TAIL]);
       expect(text(events)).toBe("PONG");
       expect(events.some(e => e.type === "done")).toBe(true);
@@ -267,8 +260,6 @@ describe("openai-chat parseResponse: the claimed assistant message", () => {
   );
 
   test("a non-empty array message does not discard the answer inside it", async () => {
-    // #2232's `content: [{ parts: [...] }]` shape, one adapter over: a complete answer sits in the
-    // payload, `message.content` reads `undefined` off the array, and the turn reported success.
     const events = await parseMessage('[{"role":"assistant","content":"ANSWER"}]');
     expect(errorEvent(events)).toBeDefined();
     expect(text(events)).toBe("");
@@ -334,7 +325,6 @@ describe("a guard that fails closed still releases the response-body reservation
     budget.dispose();
 
     expect(errorEvent(events)).toBeDefined();
-    // Only the returned error event may still be held. The 50KB body must already be released.
     expect(heldBeforeDispose).toBeLessThan(2_000);
   });
 });

@@ -5,7 +5,7 @@ import { isRouteClientId, ROUTE_CLIENT_IDS } from "../../link/route-intent";
 import { seedRouteDeviceClients, reconcileHomeRouteDevices } from "../../routing/home-route-intent";
 import { probe, confirmHost, apply, serialized } from "./link-enrollment";
 import { fail, pairedSession, auth, port, isRecord, exactBody, runnerFor, readStoreFor, writeStoreFor, knownHostsFile, issueKey, revokeKeyIdempotent, compensateNewLink, reconcileLinkListener, type LinkRouteState } from "./link-route-state";
-export type { LinkRouteState, PendingLinkHost, ConfirmedLinkHost, LinkRouteListener } from "./link-route-state";
+export type { LinkRouteState } from "./link-route-state";
 import { requireRemotePlatform } from "../../link/remote-platform";
 import { CHILD_USAGE_EXIT, classifyBoundRefusal, purgeDisconnectRemote } from "../../link/remote-plant";
 import { assertSshAlias, buildExecArgv, remoteOcxArgv } from "../../link/ssh-argv";
@@ -34,12 +34,9 @@ import { acceptSystemRestart, resolveListenPort } from "./system-restart";
 import { cleanupRecorded, journalInUse, journalOpenFailure, journalPathFor, journalUnreadable, NO_REVOKE_JOURNAL, openRevokeConflict, openRevokeJournal, replayOperation, resumedRevokeJournal, retirementOwner, revokeOperationDigest, fenceRetirementOwnerForForce, settleResumedRevoke, underAliasLock, type ForceTakeover, type RevokeJournal } from "./link-operation";
 import { findOperation, isOperationId, readOperationsJournal, revokeSuspendingLink } from "../../link/operations-journal";
 import { isLinkPath } from "./link-path";
-export { isLinkPath } from "./link-path";
-
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 
 const states = new WeakMap<object, LinkRouteState>();
-// One process runs at most one join: a join ends by restarting this process as a client.
 let joinInProgress = false;
 
 /**
@@ -54,7 +51,6 @@ function joinPortMatches(ctx: ManagementContext): boolean {
 
 type LinkJoinDenied = "pairing_required" | "standalone_required" | "join_port_mismatch";
 
-/** Read-only explanation of the join gates, in the same order as `POST /api/link/join`. */
 function joinDenied(ctx: ManagementContext): LinkJoinDenied | null {
   if (!pairedSession(ctx)) return "pairing_required";
   if ((ctx.config.runtimeRole ?? "standalone") !== "standalone") return "standalone_required";
@@ -193,11 +189,6 @@ async function handleJoin(ctx: ManagementContext, state: LinkRouteState): Promis
   }
 }
 
-/**
- * Restart a Home-initiated link's tunnel now: the dashboard's Retry and `ocx link reconnect`.
- * The supervisor stops the current ssh child, if any, forgets its backoff or failed state and
- * spawns a fresh attempt; status then reports it like any other attempt.
- */
 async function reconnect(ctx: ManagementContext, state: LinkRouteState, id: string): Promise<Response> {
   if (!LINK_ID.test(id)) return fail("invalid_link_id", "The link id is invalid.", 400);
   const record = readStoreFor(ctx).links.find(link => link.id === id);
@@ -283,7 +274,6 @@ async function remove(ctx: ManagementContext, state: LinkRouteState, id: string)
   const { childOpsEngineFor } = await import("./link-child-ops-routes");
   const releaseLink = childOpsEngineFor(state).reserve(id);
   if (!releaseLink) return fail("link_operation_in_progress", "A Child operation is running on this link; wait for it to finish, then remove the link.", 409);
-  // The body is judged after the reservation, as it was before revokes were journalled (404, then 409, then 400).
   if (!valid) { releaseLink(); return fail("invalid_body", "force and purge must be booleans and cannot both be true.", 400); }
   // An ephemeral lease (link.ephemeral/1) has no machine this Home reaches, so nothing could be purged: refuse before any change.
   if (purge && target.record.lease) { releaseLink(); return fail("purge_unsupported", "An ephemeral lease link has no machine this Home can clean; revoke it without --purge.", 409); }
@@ -625,10 +615,6 @@ async function removeReserved(
         try { result = await runner.run(disconnectArgv(true), { timeoutMs: 30_000 }); } catch (error) {
           return cleanupFailed(disconnectFailed(sshRunnerErrorHint(error)), true);
         }
-        // An ocx or ocx-child older than --expect-link rejects it as a usage error (exit 2) before acting on the link.
-        // The unbound retry is the old behaviour, so it runs only while no other Home-initiated link of this Home may
-        // reach the same machine (same pinned key, or this alias among its routes; re-read now). The machine enrolled
-        // with another Home, or under a new host key, stays outside what this Home can see.
         if (result.code === CHILD_USAGE_EXIT) {
           if (!unboundStillSafe()) return cleanupFailed(disconnectFailed("expect_link_unsupported"), false);
           linkBound = false;

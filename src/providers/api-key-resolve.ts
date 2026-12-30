@@ -1,21 +1,9 @@
 import { publishCredentialSync } from "../local-credentials/generation";
 /**
- * Read-path for provider key material: env references, keychain references, or the literal
- * value.
- *
- * Leaf module on purpose: reasoning-metadata.ts imports resolveProviderApiKey() here so a
- * learned-refusal identity can hash the same credential the wire sends. key-store.ts needs
- * the ../config barrel for the write path (saveConfigPreservingClaudeCode), and importing it
- * from reasoning-metadata would close the cycle the reasoning-metadata header warns about.
- * resolveEnvValue comes from ../config/proxy-env for the same reason.
- *
+ * Read-path for provider key material: env references, keychain references, or the literal value.
  * `config.json` keeps only a reference (`keychain:<provider>` for the active key,
  * `keychain:<provider>/<pool id>` for pool entries); the secret lives in the OS credential store
- * under one service name. Reads are synchronous on purpose: `routedProviderConfig` and the
- * quota/compaction/catalog callers are all sync, and `@napi-rs/keyring` ships a sync `Entry`.
- *
- * Policy: a reference that cannot be resolved fails closed (no key) and is warned once per
- * account; nothing ever rewrites plaintext into config or its backups.
+ * under one service name.
  */
 import { invalidateDecisionKeyQuotas, observeDecisionKeyCredential } from "../lib/decision-quota-sink";
 import { resolveEnvValue } from "../config/proxy-env";

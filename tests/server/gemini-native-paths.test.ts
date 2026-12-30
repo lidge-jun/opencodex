@@ -5,7 +5,6 @@ describe("Gemini native path classifier: Interactions", () => {
   test("create is POST on /v1beta/interactions and the stable /v1/interactions", () => {
     for (const path of ["/v1beta/interactions", "/v1/interactions"]) {
       expect(parseGeminiNativePath(path)).toEqual({ kind: "interactions", httpMethod: "POST" });
-      // Raised-body admission and the package-tree fence key on these predicates.
       expect(isGeminiGenerationPath(path)).toBe(true);
       expect(isGeminiNativePath(path)).toBe(true);
     }

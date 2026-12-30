@@ -6,7 +6,7 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 // #10449: finished replies that the announcement heuristic reads as a plan.
 const FINISHED_REPLIES = [
   { user: "Can you check the logs?",
-    reply: "I checked the logs and found no errors. Let me know if anything else comes up." },
+    reply: "I checked the logs and found no errors. I'll leave the config as it is." },
   { user: "run the test",
     reply: "The Customer Data test is now running in the background, so you can keep chatting. I'll show you the drawing when it finishes." },
 ];

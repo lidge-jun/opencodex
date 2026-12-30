@@ -9,7 +9,7 @@ import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, inspectResponseLogJson,
   requestLogEntryFromPersistedUsage, type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import { readUsageEntries, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
@@ -178,7 +178,6 @@ describe("response service tier is a closed member", () => {
     expect(JSON.stringify(hydrated)).not.toContain(PROVIDER_KEY);
     expect(hydrated.responseServiceTier).toBeUndefined();
     expect(hydrated.tierOutcome).toEqual({ fastOutcome: "not-requested", confirmation: "unknown" });
-    // The caller's row is not edited in place.
     expect(attempt.tierOutcome.responseServiceTier).toBe(PROVIDER_KEY);
     const known = requestLogEntryFromPersistedUsage({ ...raw, responseServiceTier: "Priority", attempts: [] } as unknown as Parameters<typeof requestLogEntryFromPersistedUsage>[0]);
     expect(known.responseServiceTier).toBe("priority");

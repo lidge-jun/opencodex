@@ -384,7 +384,6 @@ describe("direct embeddings route", () => {
         cancel() { cancelled++; },
       }, { highWaterMark: 0 }));
     });
-    // Fire just the reservation clocks once two sends and two reads are blocked.
     const expire: Array<() => void> = [];
     const original = globalThis.setTimeout;
     const clock = spyOn(globalThis, "setTimeout").mockImplementation(((callback: () => void, ms?: number, ...args: unknown[]) => {

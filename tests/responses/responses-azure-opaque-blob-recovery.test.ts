@@ -19,22 +19,11 @@ import type { OcxConfig, OcxParsedRequest } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-/**
- * #5583: moving a Responses conversation onto Azure OpenAI replays reasoning state the previous
- * provider minted. Azure wraps the Responses passthrough under the adapter name `azure-openai`, so
- * a recovery gate keyed on the name `openai-responses` never ran, and once it ran the stripped
- * reasoning item still carried the previous provider's `rs_*` id, which a stateful destination
- * resolves against its own store and answers "Item with id ... not found".
- *
- * Every end-to-end case runs twice, once on Azure and once on the plain Responses adapter, because
- * the fix is meant to make the two behave identically rather than to special-case Azure.
- */
 
 const originalFetch = globalThis.fetch;
 const originalOpenCodexHome = process.env.OPENCODEX_HOME;
 const FOREIGN_BLOB = "gAAAAB-previous-provider-reasoning-state";
 const FOREIGN_ITEM_ID = "rs_foreign_backend";
-// The body the reporter captured from Azure after the switch.
 const AZURE_BLOB_REJECTION = JSON.stringify({
   error: {
     message: "The encrypted content gAAA... could not be verified. Reason: Encrypted content could not be decrypted or parsed.",
@@ -185,7 +174,6 @@ describe("the recovery gate follows the adapter's declared Responses contract", 
         .toEqual({ adapterId, recovers: speaksResponses });
       if (speaksResponses) admitted.push(adapterId);
     }
-    // The issue's adapter and its alias are covered through contractParent, not by name.
     expect(admitted).toContain("azure-openai");
     expect(admitted).toContain("azure");
     expect(adapterSpeaksResponsesWire("not-a-registered-adapter")).toBe(false);
@@ -236,8 +224,6 @@ describe("the recovery gate follows the adapter's declared Responses contract", 
 
     expect((await attempt(jsonResponse(400, AZURE_BLOB_REJECTION))).kind).toBe("recovered");
     expect(rebuilds).toBe(1);
-    // The same guard object serves every recovery site of one request; a later rejection on it,
-    // including a streamed one, gets no second rebuild.
     expect((await attempt(jsonResponse(400, AZURE_BLOB_REJECTION))).kind).toBe("skipped");
     expect(rebuilds).toBe(1);
   });

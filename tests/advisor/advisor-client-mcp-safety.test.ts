@@ -1068,7 +1068,6 @@ describe("Advisor client MCP safety", () => {
     expect(JSON.parse(readFileSync(join(oldDir, "settings.json"), "utf8")).hooks).toEqual(userHooks);
     expect(existsSync(oldScript)).toBe(true);
   });
-  // A read-only directory blocks writes only for a non-root POSIX user.
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a cleanup item that fails is reported and kept while the other clients' cleanup still runs", () => {
     const home = tempHome("ocx-advisor-cleanup-failure-");
     const configDir = join(home, ".opencodex");
@@ -1144,7 +1143,6 @@ describe("Advisor client MCP safety", () => {
     const upgraded = entry();
     expect(JSON.stringify(upgraded)).toContain("/new/bun");
     expect(unmountAdvisorMcpForClient("workbuddy", at("/new/bun")).ok).toBe(true);
-    // WorkBuddy AI still owns the shared, upgraded entry.
     expect(entry()).toEqual(upgraded);
     expect(unmountAdvisorMcpForClient("workbuddy-ai", at("/new/bun")).ok).toBe(true);
     expect(entry()).toBeUndefined();

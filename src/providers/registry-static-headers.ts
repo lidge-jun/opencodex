@@ -2,17 +2,8 @@ import type { OcxProviderConfig } from "../types";
 import type { ProviderRegistryEntry } from "./registry/types";
 
 /**
- * A row's headers without its registry `staticHeaders`, for a row whose transport no longer
- * matches the registry entry.
- *
- * `providerConfigSeed` writes the registry headers into the saved row, and a
- * `preserveCustomDestination` preset keeps a row whose `baseUrl` was changed afterwards
- * (`ocx provider add <id> --base-url`, a config edit). Without this, headers meant for the
- * preset's host would follow the row to the new one. While the row still targets the registry
- * host (same scheme and hostname; only the path or adapter changed) its headers are kept as
- * they are. Otherwise every header named like a registry static header is dropped, whatever its
- * value, so a copy seeded by an older release with a different value does not follow the row
- * either; headers with other names are kept.
+ * A row's headers without its registry `staticHeaders`, for a row whose transport no longer matches
+ * the registry entry.
  */
 export function withoutRegistryStaticHeaderCopies(
   entry: Readonly<Pick<ProviderRegistryEntry, "staticHeaders" | "baseUrl">> | undefined,

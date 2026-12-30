@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconAlert, IconX } from "../icons";
 
 const exampleModel = "org/model";

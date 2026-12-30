@@ -1,23 +1,9 @@
 import type { AnthropicInstanceId } from "../../../src/providers/anthropic-instance-id";
-/**
- * useAnthropicResetGrants — reads and spends Claude usage-limit reset grants for
- * Anthropic OAuth accounts through `GET /api/anthropic/reset-grants` and
- * `POST /api/anthropic/reset-grants/consume`.
- *
- * Same read discipline as useGrokResetCoupons: one read per account, at most
- * three in flight, a roster epoch plus a per-account token so one row's retry
- * never discards a sibling's read.
- *
- * Spend truth is the settled `code` in a 200 body, never the HTTP status alone.
- * Every answer that leaves the outcome open (transport failure, 502
- * `unknown_outcome`, 500 `journal_write_failed`, 409 `in_flight`) is reported as
- * `unknown` so the dialog keeps the operation id and can only retry that same id.
- */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createBoundedFetch } from "../bounded-fetch";
 import { parseResetSessionPairing, type ResetSessionPairing } from "../reset-session-pairing";
 
-export type AnthropicResetWindow = "five_hour" | "seven_day" | "seven_day_overage_included";
+type AnthropicResetWindow = "five_hour" | "seven_day" | "seven_day_overage_included";
 
 export interface AnthropicResetGrant {
   id: string;
@@ -33,7 +19,7 @@ export interface AnthropicResetGrant {
   percentUsed: Partial<Record<AnthropicResetWindow, number>>;
 }
 
-export interface AnthropicPendingOperation {
+interface AnthropicPendingOperation {
   operationId: string;
   grantId: string;
   retryableUntil: number;
@@ -108,7 +94,7 @@ function parseGrant(value: unknown): AnthropicResetGrant | null {
 }
 
 /** One malformed grant rejects the snapshot: the dialog spends from this list. */
-export function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrantSnapshot | null {
+function parseAnthropicGrantSnapshot(value: unknown): AnthropicResetGrantSnapshot | null {
   if (!isRecord(value) || typeof value.eligible !== "boolean" || !Array.isArray(value.grants)) return null;
   const grants: AnthropicResetGrant[] = [];
   for (const raw of value.grants) {
@@ -162,12 +148,6 @@ function expiryRank(grant: AnthropicResetGrant): number {
   return Number.isNaN(parsed) ? Number.POSITIVE_INFINITY : parsed;
 }
 
-/**
- * The grant a spend uses unless the user picks another: of the grants the server's
- * gate would accept now, the one that expires first (ties and undated grants keep
- * upstream order). Every grant spends one reset and an unused grant is lost at its
- * end date, so spending the soonest-expiring one first wastes the fewest.
- */
 export function spendableGrant(snapshot: AnthropicResetGrantSnapshot): AnthropicResetGrant | undefined {
   let best: AnthropicResetGrant | undefined;
   for (const grant of snapshot.grants) {

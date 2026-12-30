@@ -192,6 +192,17 @@
     ]
   },
   {
+    "path": "providers/credential-refresh.md",
+    "tier": 4,
+    "title": "Credential Refresh Protocol",
+    "scope": "How a refresh token that was used, or may have been, is never sent again: lease, write-ahead record, outcomes, recovery, and the drain before an older version runs.",
+    "documents": [
+      "src/oauth/",
+      "src/codex/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "providers/antigravity-account-import.md",
     "tier": 4,
     "title": "Antigravity Account Import",

@@ -238,7 +238,6 @@ describe("fetchProviderQuotaReports", () => {
       weeklyPercent: 22,
       weeklyResetAt: 2,
     });
-    // Retired additional limits must never become account capacity.
     expect(result.reports[0]?.quota?.customWindows).toBeUndefined();
   });
 
@@ -384,8 +383,6 @@ describe("fetchProviderQuotaReports", () => {
     expect(byProvider.openai?.quota.weeklyPercent).toBe(34);
     expect(byProvider.xai?.quota.monthlyPercent).toBe(25);
     expect(byProvider.anthropic?.quota.weeklyPercent).toBe(72);
-    // Claude's 5-hour window is reported in the canonical fields (like the Codex login rows),
-    // so only the model-specific windows remain as custom entries.
     expect(byProvider.anthropic?.quota.fiveHourPercent).toBe(41.5);
     expect(byProvider.anthropic?.quota.fiveHourResetAt).toBe(Date.parse("2026-07-05T12:00:00Z"));
     expect(byProvider.anthropic?.quota.customWindows).toEqual([
@@ -952,7 +949,6 @@ describe("fetchProviderQuotaReports", () => {
     } } as OcxConfig);
     const report = await fetchProviderQuotaReports(config, true);
     expect(report.reports[0]?.quota.fiveHourPercent).toBe(100);
-    // Account selection and its exhaustion rules still decide whether this route can dispatch.
     expect(pickComboTarget(config, "quota-scope")?.target.provider).toBe("anthropic");
     config.providers.fallback!.disabled = true;
     const now = Date.now();
@@ -1313,8 +1309,6 @@ describe("fetchProviderQuotaReports", () => {
       weeklyPercent: 52,
       weeklyResetAt: 1789600000000,
     });
-    // The TIME_LIMIT row is the MCP call allowance, not a model-token window, so it
-    // must not surface as monthly model quota (issue #1168).
     expect(result.reports[0]?.quota.monthlyPercent).toBeUndefined();
     expect(result.reports[0]?.quota.monthlyResetAt).toBeUndefined();
     expect(seen).toHaveLength(1);
@@ -1541,9 +1535,6 @@ describe("fetchProviderQuotaReports", () => {
 
     const result = await fetchProviderQuotaReports(keyQuotaConfig("zai", "https://api.z.ai/api/coding/paas/v4"), true);
 
-    // Neither token row matches a known window length and the TIME_LIMIT row is the MCP
-    // allowance, so there is no model-quota evidence at all. Reporting no quota is the
-    // honest outcome; previously the MCP row alone produced a monthly model bar.
     expect(result.reports).toEqual([]);
   });
 
@@ -1582,20 +1573,11 @@ describe("fetchProviderQuotaReports", () => {
       weeklyPercent: 20,
       weeklyResetAt: 1787641095989,
     });
-    // The MCP allowance is untouched here (percentage 0) while the five-hour model
-    // window is fully consumed. Reporting the MCP row as monthly model quota is what
-    // issue #1168 removes: headroomOf() takes the MAX across windows, so an exhausted
-    // MCP budget would otherwise be read as exhausted model capacity.
     expect(result.reports[0]?.quota.monthlyPercent).toBeUndefined();
     expect(result.reports[0]?.quota.monthlyResetAt).toBeUndefined();
   });
 
   test("a later MCP-only refresh clears the cached Z.AI model windows", async () => {
-    // Sequential forced refreshes. The first returns real token windows, so a last-good row
-    // exists; the second is a SUCCESSFUL response that authoritatively reports no model
-    // windows. Treating that as a transient failure would preserve the stale token windows
-    // for up to 30 minutes, so the dashboard and quota-aware routing would keep acting on a
-    // report the provider has already superseded.
     let call = 0;
     globalThis.fetch = (async () => {
       call += 1;
@@ -1621,11 +1603,6 @@ describe("fetchProviderQuotaReports", () => {
   });
 
   test("Z.AI quota reports no model window when the payload carries only an MCP TIME_LIMIT row", async () => {
-    // A BigModel V1 Lite plan whose MCP allowance is fully spent but whose model tokens
-    // are untouched. Before issue #1168 this produced monthlyPercent: 100, and because
-    // headroomOf() in src/oauth/account-quota-rank.ts takes the MAX across every window,
-    // the account ranked as having ZERO model headroom — a healthy account demoted, or
-    // skipped, over a spent web-search budget.
     globalThis.fetch = (async () => new Response(JSON.stringify({
       success: true,
       data: {
@@ -1646,9 +1623,6 @@ describe("fetchProviderQuotaReports", () => {
   });
 
   test("Z.AI quota omits absent windows rather than reporting them as zero", async () => {
-    // Real V1 Lite shape from issue #1168: one five-hour token window plus the MCP row.
-    // Weekly and monthly must be ABSENT, not 0 — a synthesized 0 would draw a
-    // full-capacity weekly bar for a plan that never reported one.
     globalThis.fetch = (async () => new Response(JSON.stringify({
       code: 200,
       msg: "操作成功",
@@ -1729,7 +1703,6 @@ describe("fetchProviderQuotaReports", () => {
 
     expect(result.reports).toHaveLength(1);
     expect(result.reports[0]?.source).toBe("moonshot:balance");
-    // Balance-only: no fabricated utilization percentage.
     expect(result.reports[0]?.quota.customWindows?.[0]).toMatchObject({
       label: "Balance ($8.00 USD available, $2.00 voucher)",
       percent: 0,
@@ -1934,7 +1907,6 @@ describe("fetchProviderQuotaReports", () => {
     expect(result.reports).toHaveLength(1);
     expect(result.reports[0]?.source).toBe("neuralwatt:quota");
     expect(result.reports[0]?.quota.fiveHourPercent).toBe(25);
-    // Utilization is CONSUMED credits: (10 − 7) / 10 = 30%, not the 70% remaining.
     expect(result.reports[0]?.quota.customWindows?.[0]).toMatchObject({ label: "Prepaid credits", percent: 30 });
   });
 
@@ -2135,7 +2107,6 @@ describe("fetchProviderQuotaReports", () => {
       },
     } as OcxConfig, true);
 
-    // No probe at all: attributing the pool key's quota to the active slot would lie.
     expect(result.reports).toEqual([]);
     expect(seen).toEqual([]);
   });
@@ -2228,15 +2199,6 @@ describe("fetchProviderQuotaReports", () => {
     expect(JSON.stringify(openai?.aggregation)).not.toMatch(/(?:total|consumed|remaining)Weight|projectedUsedPercent/i);
   });
 
-  // #3155 (PR #3198) changed what "tolerate" means here: an uncalibrated plan is counted at
-  // the baseline seat weight instead of being excluded (rationale on
-  // CODEX_DEFAULT_CAPACITY_WEIGHT in src/providers/codex-capacity.ts). Two distinct inputs
-  // converge on that weight by different routes: an unlisted plan NAME normalizes to a defined
-  // key that fails the weight-map lookup, while a malformed non-string like the
-  // `{ tier: "pro" }` below never reaches the aggregation at all — poolAccountDto strips it via
-  // codexPlanValue, so the aggregate sees an ABSENT plan. This test pins the second route end
-  // to end: baseline weight, `unknownPlanAccounts` flagged, and the malformed value kept out of
-  // the public report shape.
   test("pool reports count a malformed persisted plan at baseline and keep it out of the public shape", async () => {
     saveCodexAccountCredential("added", {
       accessToken: "added-access",
@@ -2276,21 +2238,14 @@ describe("fetchProviderQuotaReports", () => {
       excludedAccounts: 0,
       unknownPlanAccounts: 1,
       incomplete: false,
-      // The per-window flags are what the dashboard renders per bar; #3155 flipped them
-      // together with the top-level flag, so pin both.
       weekly: { includedAccounts: 2, excludedAccounts: 0, incomplete: false },
       currentAccount: { quota: { weeklyPercent: 77 } },
     });
     expect(openai?.aggregation?.currentAccount).not.toHaveProperty("plan");
-    // The malformed value must not escape into the public report shape anywhere, and the
-    // internal weight fields must not either (same guard as the sibling test above).
     expect(JSON.stringify(refreshed)).not.toContain("tier");
     expect(JSON.stringify(openai?.aggregation)).not.toMatch(/(?:total|consumed|remaining)Weight|projectedUsedPercent/i);
     expect(calls).toBe(2);
 
-    // The unforced path returns the cached response BY IDENTITY (no clone, no recompute), so
-    // re-asserting its fields would only re-read the object checked above. Pin the identity
-    // contract itself plus the call count; content is covered once, honestly, up there.
     const cached = await fetchProviderQuotaReports(config);
     expect(cached.reports[0]?.aggregation).toBe(openai?.aggregation);
     expect(calls).toBe(2);
@@ -3059,7 +3014,7 @@ describe("fetchProviderQuotaReports", () => {
         return new Response(JSON.stringify({
           config: {
             monthlyLimit: { val: 10_000 },
-            used: { val: 2_500 },
+            used: { val: 2_900 },
             billingPeriodEnd: "2026-08-31T00:00:00Z",
           },
         }), { status: 200, headers: { "content-type": "application/json" } });
@@ -3071,7 +3026,7 @@ describe("fetchProviderQuotaReports", () => {
       providers: { xai: { adapter: "openai-chat", authMode: "oauth", baseUrl: "https://api.x.ai/v1" } },
     } as OcxConfig, true);
     expect(monthly.reports[0]?.source).toBe("xai:grok-billing");
-    expect(monthly.reports[0]?.quota.monthlyPercent).toBe(25);
+    expect(monthly.reports[0]?.quota.monthlyPercent).toBe(29);
     expect(monthly.reports[0]?.quota.weeklyPercent).toBeUndefined();
     expect(seen.some(row => row.url.endsWith("format=credits"))).toBe(true);
     expect(seen.some(row => row.url === "https://cli-chat-proxy.grok.com/v1/billing")).toBe(true);
@@ -3493,7 +3448,6 @@ describe("fetchProviderQuotaReports", () => {
 
     expect(result.reports).toHaveLength(1);
     expect(result.reports[0]!.source).toBe("google-antigravity:retrieveUserQuotaSummary");
-    // Every bearer-carrying request went to Google's own host, not the configured loopback base.
     expect(seen.map(entry => entry.hostname)).toEqual(["daily-cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"]);
     expect(seen.find(entry => entry.auth)?.url).toBe("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary");
     expect(seen.find(entry => entry.auth)?.auth).toBe("Bearer agy-pinned-access");
@@ -3530,7 +3484,6 @@ describe("fetchProviderQuotaReports", () => {
     } as unknown as OcxConfig, true);
 
     expect(result.reports).toEqual([]);
-    // The redirect short-circuits the summary probe; the redirect target is never fetched.
     expect(posted).toEqual(["https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"]);
   });
 

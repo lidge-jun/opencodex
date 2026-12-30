@@ -5,7 +5,8 @@ import { spawnSync } from "node:child_process";
 import { delimiter, dirname, join } from "node:path";
 import { realpathSync as kernelRealpath } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs, trustedCanonicalPath } from "../../src/update/own-tool-path.mjs";
 
 // A fake filesystem: d = directory, f = file, l = symlink (target), each with its owner and mode.
@@ -148,7 +149,7 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.0.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
-    symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
+    copyRuntimeDependencies(pkg);
     writeFileSync(join(home, "config.json"), JSON.stringify({ port: 1 }));
     const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
     const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
@@ -157,7 +158,7 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     // Where this host's Node directory does not pass the ownership check, the lookup rightly skips
     // it, so the fixture names Node absolutely there and still proves the prefix lookup.
     const shebang = trustedCanonicalPath(dirname(node), { kind: "directory" }) ? "/usr/bin/env node" : node;
-    writeFileSync(join(root, "bin", "npm"), `#!${shebang}\nconst fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':'2.1.0');\nelse if(a[0]==='install'){const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n`);
+    writeFileSync(join(root, "bin", "npm"), `#!${shebang}\n${NPM_STUB_SOURCE}const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nif(stubRegistry(a,'2.1.0')) process.exit(0);\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':'2.1.0');\nelse if(a[0]==='install'){const s=stubPrefix(a),d=p.join(s,'node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version='2.1.0';fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));stubCommitLock(a);}\nelse process.exit(90);\n`);
     chmodSync(join(root, "bin", "npm"), 0o755);
     const env = { HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: join(root, "codex"),
       OCX_TEST_HOME_GUARD: "1", OCX_REAL_HOME: process.env.OCX_REAL_HOME ?? homedir(), OCX_NO_DESKTOP_HANDOFF: "1",
@@ -173,6 +174,10 @@ test.skipIf(process.platform !== "linux")("an npm install plans and applies a pi
     expect(JSON.parse(apply.stdout)).toMatchObject({ schema: "ocx.update.result/1", applied: true, healthy: true, fromVersion: "2.0.0", toVersion: "2.1.0", installer: "npm" });
     expect(JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")).version).toBe("2.1.0");
     const calls = readFileSync(log, "utf8").trim().split("\n").map(line => JSON.parse(line) as string[]);
-    expect(calls.some(args => args[0] === "install" && args.includes("@bitkyc08/opencodex@2.1.0"))).toBe(true);
+    // The view resolves the exact version and the shallow install uses the pinned stage lockfile directly (no npm pack).
+    expect(calls.some(args => args[0] === "view" && args.includes("dist.tarball") && args.includes("@bitkyc08/opencodex@2.1.0"))).toBe(true);
+    expect(calls.some(args => args[0] === "pack")).toBe(false);
+    expect(calls.find(args => args[0] === "install")).toEqual(expect.arrayContaining(["--install-strategy=shallow", "--package-lock", "--ignore-scripts", "--no-strict-allow-scripts"]));
+    expect(calls.find(args => args[0] === "rebuild")).toEqual(expect.arrayContaining(["rebuild", "bun", "--no-ignore-scripts", "--no-strict-allow-scripts"]));
   } finally { rmSync(root, { recursive: true, force: true }); }
 }, 120000);

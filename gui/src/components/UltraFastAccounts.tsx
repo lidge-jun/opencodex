@@ -1,4 +1,4 @@
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import type { CodexAccountPoolController } from "../hooks/useCodexAccountPool";
 
 export default function UltraFastAccounts({ ids, invalid, disabled, controller, onChange }: {

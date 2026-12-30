@@ -14,12 +14,12 @@ Automatic; load degradation drops an invalid model row without losing the provid
 `validCost4` predicate in the pure `src/usage/user-cost-validation.ts` module when migrating
 legacy `openai-multi` overlays. It rejects unknown row
 fields and malformed policies, and preserves valid policies while rewriting model keys to `openai`.
-`tests/adapters/openai/openai-provider-option-migration.test.ts` covers preservation and rejection.
+tests/adapters/openai/openai-provider-option-migration.test.ts covers preservation and rejection.
 
 `src/server/management/model-routes.ts` serves `GET/PUT /api/providers/{provider}/model-costs`.
 GET and successful PUT receipts retain all four rates and the optional validated policy.
 A `cost: null` write removes the entire model override. Writes retain atomic persistence,
-rollback and sibling-model preservation. `tests/server/model-costs-prompt-length-pricing.test.ts`
+rollback and sibling-model preservation. tests/server/model-costs-prompt-length-pricing.test.ts
 covers persistence, receipts, reset, rollback and external edits.
 
 `src/config/live-reconcile.ts` scopes explicit pricing PUT intent to one complete model row.
@@ -68,7 +68,7 @@ schedule for the `openai` and `openai-apikey` routes: GPT-6.2 Astra and Sol at 3
 before 2027-03-01 00:00 Pacific (`GPT62_ULTRAFAST_6X_FROM_MS`) and 6x from then on, GPT-6 Astra
 and GPT-6.1 Sol at 6x. The multiplier scales every token bucket. `src/usage/cost.ts` selects the
 step from `ServiceTierContext.pricedAt`, which `serviceTierContext()` takes from the logged row's
-`timestamp`, so Logs (`costResult` in `src/server/management/shared.ts`) and usage totals
+`timestamp`, so Logs (`costResult` in `src/server/management/request-log-metrics.ts`) and usage totals
 (`computeEntryCost` in `src/usage/summary.ts`) price a row by its own request time; without a
 timestamp the current time applies.
 
@@ -81,7 +81,7 @@ the Ultrafast price. A long-context band stacks only where the catalog rule decl
 otherwise the Standard long-context price is reported with `priorityLowerBound`. Estimates carry
 `serviceTierPricing` with the tier, multiplier and basis. When the Ultrafast rate prices an attempt it
 replaces the Priority premium instead of stacking on it, including a canonical `priority` outcome
-that a `fastWire` mapping serialized as `ultrafast`. `tests/usage/usage-ultrafast-pricing.test.ts`
+that a `fastWire` mapping serialized as `ultrafast`. tests/usage/usage-ultrafast-pricing.test.ts
 pins the schedule boundary, the evidence order, mixed routes, the single premium and both read paths.
 
 ## Dialog and estimates
@@ -92,7 +92,7 @@ context adjustments; Custom replaces the catalog rule on both sides of its singl
 Parsing, draft building, per-field validation and receipt comparison live in the pure
 `gui/src/components/model-price-cost.ts`; the dialog sends no policy for Automatic, validates
 complete policy receipts before refreshing the model list and retains its uncertain-outcome/reload
-flow. `gui/tests/models-price-editor.test.tsx` covers this behavior.
+flow. gui/tests/models-price-editor.test.tsx covers this behavior.
 The comparison Select renders its menu inside the modal dialog so native modal inertness does
 not block pointer or keyboard interaction with its options.
 
@@ -105,7 +105,7 @@ multiplier once, `lower-bound` keeps the custom rates and sets `priorityLowerBou
 `exclusive` prices a confirmed Priority request from the base rates. Confirmation requirements are
 unchanged. `customThresholdApplied` stays separate from the catalog `contextTier` marker and is
 set only when the custom rates priced the request. Each Combo attempt selects its own tuple.
-`tests/usage/usage-prompt-length-pricing.test.ts` pins boundaries, cached prompts, whole-request
+tests/usage/usage-prompt-length-pricing.test.ts pins boundaries, cached prompts, whole-request
 rates, compatibility, Combo and Fast/Priority behavior.
 It also verifies Automatic Haiku overrides at 99,999/100,000/100,001 inclusive prompt tokens,
 including cache reads/writes and the inherited catalog band for both Anthropic OAuth pools.
@@ -148,14 +148,14 @@ after output with no terminal emits the existing `adapter_eof` incomplete outcom
 Locally answered and unsent request-log attempts do not participate in credit completeness.
 A token-priced row whose
 normalized token count exceeds the bound is `invalid_usage`.
-`tests/usage/usage-provider-credit-price.test.ts`, `tests/usage/usage-credit-ledger-regressions.test.ts`,
-`tests/server/management-api-logs-metrics.test.ts`
-and `gui/tests/logs-cost-credit-billing.test.tsx` cover the bounds, the mixed aggregation and the
+tests/usage/usage-provider-credit-price.test.ts, tests/usage/usage-credit-ledger-regressions.test.ts,
+tests/server/management-api-logs-metrics.test.ts
+and gui/tests/logs-cost-credit-billing.test.tsx cover the bounds, the mixed aggregation and the
 rendered detail.
 
 `src/usage/user-cost-overlays.ts` copies the complete policy into its versioned registry:
 policy-only edits invalidate price memoization and usage caches; identical reloads remain stable.
-`tests/server/model-costs-pricing-cache.test.ts` exercises warmed cache invalidation and reset.
+tests/server/model-costs-pricing-cache.test.ts exercises warmed cache invalidation and reset.
 These settings affect estimates, not upstream billing or official catalog price lists.
 
 Only reported or estimated usage is priced by `src/usage/cost.ts`. Partial tokens on an unreported or unsupported attempt do not establish its full cost. `src/usage/summary.ts` marks a multi-attempt request unpriced when any potentially billed attempt lacks measured usage, including a `transport-ambiguous` send. A confirmed upstream refusal before generation without usage remains a known zero. Measured attempts retain their individual estimates.
@@ -173,7 +173,7 @@ tiers run only where the model-level fallback would otherwise return null, and o
 true; `sourceRef` is the feed URL and `verifiedAt` the fetch time. A user price, including explicit
 all-zero rates, is never replaced or scaled. Routing traces can identify an online price source,
 but treat its amount as unknown for cost caps and scoring. Persisted usage rows capture any active
-`modelPriceReferences` outcome at ingestion (`src/usage/price-reference-snapshot.ts`, `PersistedPriceReferenceSnapshot`) so historical totals keep their original estimate and previously unpriced rows are not retroactively repriced (`tests/usage/model-price-references.test.ts`).
+`modelPriceReferences` outcome at ingestion (`src/usage/price-reference-snapshot.ts`, `PersistedPriceReferenceSnapshot`) so historical totals keep their original estimate and previously unpriced rows are not retroactively repriced (tests/usage/model-price-references.test.ts).
 
 ### Provider pricing registrations
 
@@ -260,7 +260,7 @@ and includes both in the change signature, so editing either bumps the version.
 unknown). `costResult` adds `online_price_catalog`, `relay_price_multiplier` and
 `subscription_api_equivalent` to the estimate reasons.
 
-Tests: `tests/usage/price-catalog.test.ts` (matching, parsing, cache),
-`tests/usage/price-catalog-miss.test.ts` (miss, cooldown, merge),
-`tests/usage/price-catalog-resolution.test.ts` (tiers, multiplier, subscription, reasons) and
-`tests/server/price-catalog-management-api.test.ts` (both routes, load, row `price`).
+Tests: tests/usage/price-catalog.test.ts (matching, parsing, cache),
+tests/usage/price-catalog-miss.test.ts (miss, cooldown, merge),
+tests/usage/price-catalog-resolution.test.ts (tiers, multiplier, subscription, reasons) and
+tests/server/price-catalog-management-api.test.ts (both routes, load, row `price`).

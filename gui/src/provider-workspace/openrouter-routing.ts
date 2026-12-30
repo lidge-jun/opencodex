@@ -1,12 +1,3 @@
-/**
- * View model for the OpenRouter routing panel: converts a saved `openRouterRouting` preference to
- * the panel's choices and back, sorts the endpoint list, and formats per-million prices. No React.
- *
- * The panel offers three modes, each an exact preference shape:
- * - `prefer`: `{ order, allowFallbacks: true }`  — try these first, then any provider;
- * - `strict`: `{ order, allowFallbacks: false }` — only these, in this order;
- * - `only`:   `{ only }`                         — only these, OpenRouter picks the order.
- */
 import type { OpenRouterEndpointSummary, OpenRouterProviderRouting } from "../../../src/providers/openrouter-routing-contract";
 
 export type { OpenRouterEndpointSummary, OpenRouterProviderRouting };
@@ -14,7 +5,7 @@ export type { OpenRouterEndpointSummary, OpenRouterProviderRouting };
 export type OpenRouterRoutingMode = "prefer" | "strict" | "only";
 export type OpenRouterEndpointSort = "input" | "cache" | "output";
 
-export interface OpenRouterRoutingDraft {
+interface OpenRouterRoutingDraft {
   /** Endpoint tags in priority order. */
   selected: string[];
   mode: OpenRouterRoutingMode;
@@ -34,11 +25,6 @@ export function draftToRouting(draft: OpenRouterRoutingDraft): OpenRouterProvide
   return { order: tags, allowFallbacks: draft.mode === "prefer" };
 }
 
-/**
- * True when one of the three modes reproduces `preference` (a missing `allowFallbacks` is
- * OpenRouter's default, true). Anything else, such as `order` together with `only` or fallbacks
- * turned off without an order, would change on save, so the panel lists that rule read-only.
- */
 export function isPanelRouting(preference: OpenRouterProviderRouting): boolean {
   const order = preference.order ?? [];
   const only = preference.only ?? [];
@@ -114,17 +100,11 @@ export function cheapestPrices(
 }
 
 /** A row's layout box on the list axis, ignoring transforms. */
-export interface ReorderBox {
+interface ReorderBox {
   top: number;
   bottom: number;
 }
 
-/**
- * Whether a dragged row should trade places with its neighbour in the drag direction: its leading
- * edge (layout box plus the live drag offset) has crossed the neighbour's centre. This is the
- * check `motion`'s Reorder uses, so a row moves the moment it visibly covers half its neighbour and
- * never flips back and forth while the pointer rests on a boundary.
- */
 export function shouldReorder(dragged: ReorderBox, offset: number, direction: 1 | -1, neighbour: ReorderBox): boolean {
   const neighbourCentre = (neighbour.top + neighbour.bottom) / 2;
   return direction === 1

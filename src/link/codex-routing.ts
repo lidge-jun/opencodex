@@ -11,11 +11,11 @@
  */
 import { createHash } from "node:crypto";
 
-export const CODEX_ROUTING_VERSION = 1;
-export const CODEX_ROUTING_PROVIDER = "opencodex";
+const CODEX_ROUTING_VERSION = 1;
+const CODEX_ROUTING_PROVIDER = "opencodex";
 export type CodexRoutingMode = "authless" | "default";
 
-export interface CodexRoutingDocument {
+interface CodexRoutingDocument {
   version: typeof CODEX_ROUTING_VERSION;
   mode: CodexRoutingMode;
   provider: typeof CODEX_ROUTING_PROVIDER;
@@ -45,7 +45,7 @@ export function parseLinkOverrides(value: unknown): LinkOverrides | undefined | 
   return authless === true ? { codexDesktopAuthless: true } : undefined;
 }
 
-export function codexRoutingMode(overrides: LinkOverrides | undefined): CodexRoutingMode {
+function codexRoutingMode(overrides: LinkOverrides | undefined): CodexRoutingMode {
   return overrides?.codexDesktopAuthless === true ? "authless" : "default";
 }
 

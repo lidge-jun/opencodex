@@ -194,7 +194,6 @@ test("same connection replays; a second socket, a reconnect and HTTP all keep th
   expect(sent).toHaveLength(2);
   expect(sent[1]).toContain("SYNTHETIC_PRIVATE_TASK");
   expect(sent[1]).toContain("collaboration-optimize");
-  // The minted key never appears on the wire or upstream.
   expect(sent.join("")).not.toContain(key);
   expect(JSON.stringify(turn2)).not.toContain(key);
 
@@ -312,8 +311,6 @@ test("Devin store:false keeps no local tool replay; client-carried tool history 
 
     const continuation = create("synthetic-unretained-response", model);
     expect(continuation.store).toBe(false);
-    // Supplying a made-up id cannot resurrect the unretained tool call and is
-    // refused before the stub executor can receive an incomplete history.
     const partial = await turn(ws, continuation);
     expect(partial.find(frame => frame.type === "error")?.status).toBe(400);
     expect(sent).toHaveLength(1);

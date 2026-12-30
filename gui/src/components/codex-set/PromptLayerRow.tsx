@@ -1,26 +1,8 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { navigateHash } from "../../hash-routing";
 import type { LayerDescriptorDto, ToggleStateDto } from "../../pages/codex-set-prompt";
 import { LAYER_CONDITION_KEYS, LAYER_LABEL_KEYS } from "./prompt-layer-copy";
 
-/**
- * One row of the prompt-layer list.
- *
- * Row kind comes from `descriptor.class`, which is LAYER_INVENTORY, which is the
- * taxonomy in devlog 001 section 4. That is the whole mapping - there is no
- * heuristic and no second table, so a row can never be classified two ways.
- *
- * A layer with no upstream off-switch renders with NO switch element at all:
- * not a disabled checkbox, not a greyed toggle. A disabled control claims the
- * capability exists and is temporarily unavailable, which is false for these
- * layers - Codex has no way to suppress them anywhere. This is ask item 9 at the
- * rendering layer; the API refuses the same ids independently.
- *
- * The wording distinction matters too. `base` and `runtime-conditional` rows have
- * no off-switch anywhere. `feature-gated` rows ARE disableable - through
- * [features], not from this page. Applying the stronger sentence to both would
- * tell a user a setting does not exist when it does.
- */
 export default function PromptLayerRow({
   descriptor,
   toggle,
@@ -43,22 +25,7 @@ export default function PromptLayerRow({
   busy: boolean;
   writesRefused: boolean;
   onToggle: (id: string, enabled: boolean) => void;
-  /**
-   * Deletes the key line rather than writing the default back as a literal, so
-   * the row follows Codex's built-in default again. Only rendered when the file
-   * carries an explicit value.
-   */
   onReset?: (id: string) => void;
-  /**
-   * The base row's switch. A SEPARATE prop from `onToggle` on purpose: base is not a
-   * boolean key in config.toml, it is a variant selection, and `isToggleId` still
-   * returns false for it. Reusing onToggle would let a future edit route this through
-   * the toggle endpoint, which refuses the id - correctly, but only after the click.
-   *
-   * `on` means Codex's own base prompt; `off` means the selected variant replaces it.
-   * Base cannot be EMPTIED - a model with no base prompt is not a working agent - so
-   * the switch substitutes rather than removes, and the dialog says so.
-   */
   onSelectBase?: (useDefault: boolean) => void;
   /** Which base prompt is live, so the switch can show the truth. */
   baseSelection?: { kind: "default" } | { kind: "variant"; id: string } | { kind: "external"; path: string };

@@ -103,7 +103,6 @@ test("a route edit after a failed revoke is refused, and repeating that revoke f
   expect(h.probes).toEqual([]);
   expect(h.store).toEqual(before);
   expect(readLinkRetirement(LINK, root)!.link).toEqual(h.store.links[0]!);
-  // A read is not an edit.
   expect(await h.read()).toEqual({ status: 200, body: { linkId: LINK, pin: ALIAS, routes: ["alpha-lan", ALIAS] } });
   h.setRevokeFails(false);
   const finished = await h.revoke({ force: true, operationId: OP });

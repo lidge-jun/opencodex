@@ -144,7 +144,6 @@ describe("internal-call capability — server-owned authority", () => {
     expect(() => encodeAdvisorAdmissionScope(oversized)).toThrow("exceeds encoded bound");
   });
   test("a forged literal header value is NOT internal authority", () => {
-    // This is the spoof the fence must reject: any external caller can send it.
     expect(isInternalCallCapability("1")).toBe(false);
     expect(isInternalCallCapability("true")).toBe(false);
     expect(isInternalCallCapability("")).toBe(false);
@@ -230,8 +229,6 @@ describe("internal-call capability — confidentiality", () => {
 
 describe("internal-call capability — ingress contract", () => {
   test("the chat ingress judges the header by capability, never by a literal", () => {
-    // Regression guard for the spoof that shipped: `header === "1"` handed internal authority to
-    // any caller. The ingress must route through the server-owned capability helper.
     const source = readFileSync(repoPath("src", "server", "chat-completions.ts"), "utf8");
     expect(source).toContain("isInternalCallCapability(");
     expect(source).toContain("ADVISOR_INTERNAL_CAPABILITY_HEADER");

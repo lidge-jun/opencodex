@@ -1,12 +1,3 @@
-/**
- * A shadow-call target whose provider is disabled or deleted (#5618).
- *
- * The management API reports the dependent intercept when the provider is disabled or deleted,
- * and the next intercepted helper call fails once with `intercept_target_unavailable` before any
- * upstream send. It is not passed through to the native model and not sent to the default
- * provider. Re-enabling the provider restores interception, a combo target keeps failing over
- * inside its declared members, and a bare target resolved through the default provider stays valid.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -73,7 +64,6 @@ function lifecycleConfig(shadowModel = TARGET): OcxConfig {
   } as OcxConfig;
 }
 
-/** Records every upstream send and answers with a minimal chat completion. */
 function captureUpstream(): Array<{ url: string; body: Record<string, unknown> }> {
   const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
   globalThis.fetch = (async (url: unknown, init?: RequestInit) => {

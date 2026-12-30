@@ -1,8 +1,8 @@
 import { Trans } from "../i18n/provider";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { EmptyState } from "../ui";
 import { formatProviderDisplayName } from "../provider-icons";
-import type { ProviderInfo } from "./dashboard-shared";
+import type { ProviderInfo } from "./dashboard-settings";
 
 export function DashboardProvidersSection({
   t,

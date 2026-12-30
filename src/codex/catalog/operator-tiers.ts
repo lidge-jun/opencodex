@@ -10,7 +10,6 @@ function isUltraFastDescriptor(value: unknown): boolean {
   return value !== null && typeof value === "object" && "id" in value && isUltraFast(value.id);
 }
 
-/** Restore only exact-row operator metadata, after fresh provider capabilities are applied. */
 export function preserveOperatorUltraFastTiers(entry: RawEntry, previous: RawEntry | undefined, enabled: boolean): void {
   // A native template or stale row is not authority for this opt-in. Keep all other fresh
   // tier policy, including Fast, while replacing only Ultra Fast from the exact persisted row.

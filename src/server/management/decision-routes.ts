@@ -2,7 +2,7 @@ import { jsonResponse } from "../auth-cors";
 import { jevDecisionEndpointUrl } from "../../combos/jev-decision-contract";
 import type { ManagementContext } from "./context";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 import { systemOneEndpoint, uniqueDiscoveryCandidates, type DiscoveryModelRow } from "./decision-discovery";
 
 const PROBE_TASK = "Verify the configured decision method with a two-option probe.";
@@ -42,20 +42,7 @@ function decisionServiceIssue(
   return { url, model, ...(issue ? { issue } : {}) };
 }
 
-/**
- * Decision-method management surfaces for JEV combos.
- *
- * - POST /api/combos/decision-test runs one bounded decision with a synthetic two-option probe
- *   through the same backend a combo would use, saved or not. It may spend a decision call.
- * - GET /api/combos/decision-discovery lists configured System One rows and catalog models whose
- *   names look like decision services, with the System One endpoint their provider would serve.
- *   Nothing is probed and nothing is written.
- *
- * The probe selects its method only from the body's `decisionProvider` / `decisionModel`; none
- * means TypeSafe. `comboId` names the combo for the recursion rules and never loads its saved
- * method, because the dashboard probes an unsaved TypeSafe draft by sending `comboId` alone.
- * `ocx combo test --combo` resolves the saved method on the client before calling this.
- */
+/** Decision-method management surfaces for JEV combos. */
 export async function handleDecisionRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config } = ctx;
 

@@ -10,7 +10,7 @@ import { clearAccountQuota, updateAccountQuota } from "../../src/codex/auth-api"
 import { getCodexAccountCredential, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { MAIN_CODEX_ACCOUNT_ID, setMainAccountPlan } from "../../src/codex/main-account";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, resolveCodexAccountForThread } from "../../src/codex/routing";
-import { clearPoolRotationState } from "../../src/codex/pool-rotation";
+import { clearPoolRotationState } from "../../src/oauth/pool-kernel";
 import { pinnedCodexAccountId, setCodexAccountPin } from "../../src/codex/account-priority";
 import { acquireNativeMainProfileDrain, resetLifecycleDrainStateForTests } from "../../src/server/lifecycle";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
@@ -284,7 +284,6 @@ for (const mainState of ["oversized", "directory", "invalid-home", "api-key-malf
       writeFileSync(homePath, "not-a-directory");
       process.env.CODEX_HOME = homePath;
     } else if (mainState === "oversized") {
-      // Valid ChatGPT JSON would succeed with the old unbounded reader.
       writeFileSync(authPath, JSON.stringify({
         tokens: { access_token: "opaque-main", account_id: "main-scope" },
         padding: " ".repeat(MAX_AUTH_BYTES),

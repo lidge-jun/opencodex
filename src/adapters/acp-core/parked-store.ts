@@ -1,10 +1,4 @@
-/**
- * Registry of ACP turns that wait for client tool results.
- *
- * Entries are found by tool call id. Other requests of the same client thread, such as title or
- * summary calls, carry none of the ids and leave the entry alone. The store owns the child until a
- * client request has taken it over, so an abort or a shutdown at any point still releases it.
- */
+/** Registry of ACP turns that wait for client tool results. */
 import { didRunOptionalShutdownHooks } from "../../lib/optional-shutdown-hooks";
 import type { OcxMessage, OcxParsedRequest, OcxToolResultMessage } from "../../types";
 import type { AcpAccountSwitchGuard } from "./account-switch";
@@ -15,7 +9,7 @@ import type { AcpTurnWorkspace } from "./process";
 import type { AcpLiveChildHandle, AcpResumeOwner } from "./session";
 import { canonicalHistoryPrefixHash } from "./session-keys";
 
-export interface AcpSessionIdentity {
+interface AcpSessionIdentity {
   model: string;
   systemKey: string;
   toolsKey: string;
@@ -70,7 +64,7 @@ export type AcpParkedResumption =
   /** The parked turn belongs to another account and stays parked. */
   | { kind: "account_mismatch"; account: string };
 
-export interface AcpParkedStoreOptions {
+interface AcpParkedStoreOptions {
   maxTurns: number;
   /** How long a cancelled turn keeps its idle child. */
   idleTtlMs: number;
@@ -82,6 +76,15 @@ interface ParkedEntry extends AcpParkParams {
   idleTimer?: ReturnType<typeof setTimeout>;
   claimed: boolean;
   onOwnerAbort: () => void;
+}
+
+type ReleaseOutcome = { ok: true } | { ok: false; error: unknown };
+
+interface ParkedStoreState {
+  options: AcpParkedStoreOptions;
+  entries: Set<ParkedEntry>;
+  byCallId: Map<string, ParkedEntry>;
+  releasing: Set<Promise<ReleaseOutcome>>;
 }
 
 /** Results for exactly the parked calls, or why the open prompt cannot take them. */
@@ -112,207 +115,196 @@ function readResults(messages: readonly OcxMessage[], callIds: readonly string[]
   }
 }
 
-export function createAcpParkedStore(options: AcpParkedStoreOptions) {
-  const entries = new Set<ParkedEntry>();
-  const byCallId = new Map<string, ParkedEntry>();
-  const releasing = new Set<Promise<void>>();
+function unindexEntry(st: ParkedStoreState, entry: ParkedEntry): void {
+  for (const id of entry.turn.callIds) st.byCallId.delete(id);
+}
 
-  const unindex = (entry: ParkedEntry): void => {
-    for (const id of entry.turn.callIds) byCallId.delete(id);
-  };
+/** Stop owning the entry, without touching its child. */
+function forgetEntry(st: ParkedStoreState, entry: ParkedEntry): boolean {
+  if (!st.entries.delete(entry)) return false;
+  unindexEntry(st, entry);
+  clearTimeout(entry.idleTimer);
+  entry.owner.signal.removeEventListener("abort", entry.onOwnerAbort);
+  return true;
+}
 
-  /** Stop owning the entry, without touching its child. */
-  const forget = (entry: ParkedEntry): boolean => {
-    if (!entries.delete(entry)) return false;
-    unindex(entry);
-    clearTimeout(entry.idleTimer);
-    entry.owner.signal.removeEventListener("abort", entry.onOwnerAbort);
-    return true;
-  };
+function releaseParkedChild(st: ParkedStoreState, params: AcpParkParams, reason: string): Promise<void> {
+  st.options.onRelease?.(reason);
+  params.turn.dispose();
+  const work: Promise<ReleaseOutcome> = releaseAcpLiveChild(params.live)
+    // An unconfirmed reap keeps the workspace, because the process may still use it.
+    .then(
+      () => params.workspace.remove().catch(() => { /* best-effort workspace removal */ }).then(() => ({ ok: true as const })),
+      error => ({ ok: false as const, error }),
+    )
+    .finally(() => st.releasing.delete(work));
+  st.releasing.add(work);
+  return work.then(() => undefined);
+}
 
-  const releaseChild = (params: AcpParkParams, reason: string): Promise<void> => {
-    options.onRelease?.(reason);
-    params.turn.dispose();
-    const work = releaseAcpLiveChild(params.live)
-      // An unconfirmed reap keeps the workspace, because the process may still use it.
-      .then(() => params.workspace.remove(), () => {})
-      .catch(() => {})
-      .finally(() => releasing.delete(work));
-    releasing.add(work);
-    return work;
-  };
+function releaseParkedEntry(st: ParkedStoreState, entry: ParkedEntry, reason: string): Promise<void> {
+  return forgetEntry(st, entry) ? releaseParkedChild(st, entry, reason) : Promise.resolve();
+}
 
-  const release = (entry: ParkedEntry, reason: string): Promise<void> =>
-    forget(entry) ? releaseChild(entry, reason) : Promise.resolve();
+function findParkedEntry(st: ParkedStoreState, owner: AcpResumeOwner, messages: readonly OcxMessage[]): ParkedEntry | undefined {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.role !== "toolResult") continue;
+    const entry = st.byCallId.get(message.toolCallId);
+    if (entry && entry.owner.key === owner.key && entry.owner.signal === owner.signal) return entry;
+  }
+  return undefined;
+}
 
-  const find = (owner: AcpResumeOwner, messages: readonly OcxMessage[]): ParkedEntry | undefined => {
-    for (let index = messages.length - 1; index >= 0; index--) {
-      const message = messages[index]!;
-      if (message.role !== "toolResult") continue;
-      const entry = byCallId.get(message.toolCallId);
-      if (entry && entry.owner.key === owner.key && entry.owner.signal === owner.signal) return entry;
-    }
-    return undefined;
-  };
+function matchesParkedRequest(entry: ParkedEntry, params: AcpResumeParkedParams): boolean {
+  const { messages } = params.parsed.context;
+  const count = entry.historyMessages.length;
+  if (
+    entry.model !== params.model
+    || entry.systemKey !== params.systemKey
+    || entry.toolsKey !== params.toolsKey
+    || entry.profileKey !== params.profileKey
+    || entry.executableIdentity !== params.executableIdentity
+    || messages.length <= count
+  ) return false;
+  try {
+    return canonicalHistoryPrefixHash(messages.slice(0, count)) === entry.historyHash;
+  } catch {
+    return false;
+  }
+}
 
-  const matches = (entry: ParkedEntry, params: AcpResumeParkedParams): boolean => {
-    const { messages } = params.parsed.context;
-    const count = entry.historyMessages.length;
-    if (
-      entry.model !== params.model
-      || entry.systemKey !== params.systemKey
-      || entry.toolsKey !== params.toolsKey
-      || entry.profileKey !== params.profileKey
-      || entry.executableIdentity !== params.executableIdentity
-      || messages.length <= count
-    ) return false;
-    try {
-      return canonicalHistoryPrefixHash(messages.slice(0, count)) === entry.historyHash;
-    } catch {
+function parkTurnInStore(st: ParkedStoreState, params: AcpParkParams): boolean {
+  let historyHash: string | undefined;
+  try {
+    historyHash = canonicalHistoryPrefixHash(params.historyMessages);
+  } catch {
+    /* Tool arguments nested too deeply to hash. */
+  }
+  if (historyHash === undefined || params.owner.signal.aborted || didRunOptionalShutdownHooks()) {
+    void releaseParkedChild(st, params, "not_parkable");
+    return false;
+  }
+  if (st.entries.size >= st.options.maxTurns) {
+    const idle = Array.from(st.entries).find(entry => !entry.claimed && entry.turn.state() === "clean");
+    if (!idle) {
+      void releaseParkedChild(st, params, "park_cap");
       return false;
     }
-  };
+    void releaseParkedEntry(st, idle, "park_cap");
+  }
 
+  const entry: ParkedEntry = {
+    ...params,
+    historyHash,
+    claimed: false,
+    onOwnerAbort: () => void releaseParkedEntry(st, entry, "owner_aborted"),
+  };
+  st.entries.add(entry);
+  for (const id of entry.turn.callIds) st.byCallId.set(id, entry);
+  entry.owner.signal.addEventListener("abort", entry.onOwnerAbort, { once: true });
+  entry.turn.onLost(() => void releaseParkedEntry(st, entry, "lost"));
+  void entry.turn.settled.then(outcome => {
+    if (outcome === "lost") void releaseParkedEntry(st, entry, "lost");
+    if (outcome !== "clean" || !st.entries.has(entry)) return;
+    entry.idleTimer = setTimeout(() => void releaseParkedEntry(st, entry, "idle_ttl"), st.options.idleTtlMs);
+    entry.idleTimer.unref?.();
+  });
+  return true;
+}
+
+async function resumeParkedTurn(st: ParkedStoreState, params: AcpResumeParkedParams): Promise<AcpParkedResumption | undefined> {
+  const { guard, parsed, signal } = params;
+  const entry = findParkedEntry(st, params.owner, parsed.context.messages);
+  if (!entry) return undefined;
+  const { turn } = entry;
+  guard.pin(turn.account);
+  if (params.account !== turn.account) return { kind: "account_mismatch", account: turn.account };
+
+  // Claimed in the same step, so a repeated request finds nothing.
+  unindexEntry(st, entry);
+  entry.claimed = true;
+  const giveUp = (reason: string): undefined => {
+    void releaseParkedEntry(st, entry, reason);
+    guard.unpin();
+    return undefined;
+  };
+  let messages: OcxMessage[];
+  let read: ReturnType<typeof readResults>;
+  try {
+    if (!matchesParkedRequest(entry, params)) return giveUp("request_drift");
+    messages = parsed.context.messages.slice(entry.historyMessages.length);
+    read = readResults(messages, turn.callIds);
+  } catch (error) {
+    giveUp("unreadable_request");
+    throw error;
+  }
+  if (read.kind === "partial") return giveUp("partial_results");
+  if (signal?.aborted) return giveUp("request_aborted");
+
+  const onRequestAbort = (): void => void releaseParkedEntry(st, entry, "request_aborted");
+  signal?.addEventListener("abort", onRequestAbort, { once: true });
+  let handedOver = false;
+  const decline = (reason: string): Promise<void> => {
+    if (handedOver) return Promise.resolve();
+    signal?.removeEventListener("abort", onRequestAbort);
+    guard.unpin();
+    return releaseParkedEntry(st, entry, reason);
+  };
+  const handOff = (take: () => boolean): boolean => {
+    if (handedOver) return false;
+    try {
+      handedOver = st.entries.has(entry) && take();
+    } finally {
+      if (handedOver) {
+        signal?.removeEventListener("abort", onRequestAbort);
+        forgetEntry(st, entry);
+      } else {
+        void decline("handoff_failed");
+      }
+    }
+    return handedOver;
+  };
+  const session: ResumedSession = {
+    account: turn.account, sessionId: turn.sessionId, live: entry.live, workspace: entry.workspace,
+    release: () => decline("declined"),
+  };
+  if (read.kind === "exact" && turn.state() === "parked") {
+    const { results } = read;
+    return { ...session, kind: "in_place", promptId: turn.promptId, deliver: attach => handOff(() => turn.deliver(results, guard, attach)) };
+  }
+  turn.settle();
+  const outcome = await turn.settled;
+  if (outcome !== "clean" || turn.state() !== "clean" || !st.entries.has(entry)) {
+    void decline("lost");
+    return undefined;
+  }
+  return {
+    ...session,
+    kind: "rehydrate",
+    delta: { ...parsed, context: { ...parsed.context, messages } },
+    claim: attach => handOff(() => { guard.delivered(); return turn.claimIdle(attach); }),
+  };
+}
+
+async function clearParkedStore(st: ParkedStoreState, propagateErrors: boolean): Promise<void> {
+  for (const entry of Array.from(st.entries)) void releaseParkedEntry(st, entry, "cleared");
+  const outcomes = await Promise.all(Array.from(st.releasing));
+  if (propagateErrors) {
+    const failed = outcomes.find(outcome => !outcome.ok);
+    if (failed && !failed.ok) throw failed.error;
+  }
+}
+
+export function createAcpParkedStore(options: AcpParkedStoreOptions) {
+  const st: ParkedStoreState = { options, entries: new Set(), byCallId: new Map(), releasing: new Set() };
   return {
     /** Keep a parked turn. On false the child is already being released. */
-    park(params: AcpParkParams): boolean {
-      let historyHash: string | undefined;
-      try {
-        historyHash = canonicalHistoryPrefixHash(params.historyMessages);
-      } catch {
-        /* Tool arguments nested too deeply to hash. */
-      }
-      if (historyHash === undefined || params.owner.signal.aborted || didRunOptionalShutdownHooks()) {
-        void releaseChild(params, "not_parkable");
-        return false;
-      }
-      if (entries.size >= options.maxTurns) {
-        const idle = Array.from(entries).find(entry => !entry.claimed && entry.turn.state() === "clean");
-        if (!idle) {
-          void releaseChild(params, "park_cap");
-          return false;
-        }
-        void release(idle, "park_cap");
-      }
-
-      const entry: ParkedEntry = {
-        ...params,
-        historyHash,
-        claimed: false,
-        onOwnerAbort: () => void release(entry, "owner_aborted"),
-      };
-      entries.add(entry);
-      for (const id of entry.turn.callIds) byCallId.set(id, entry);
-      entry.owner.signal.addEventListener("abort", entry.onOwnerAbort, { once: true });
-      entry.turn.onLost(() => void release(entry, "lost"));
-      void entry.turn.settled.then(outcome => {
-        if (outcome === "lost") void release(entry, "lost");
-        if (outcome !== "clean" || !entries.has(entry)) return;
-        entry.idleTimer = setTimeout(() => void release(entry, "idle_ttl"), options.idleTtlMs);
-        entry.idleTimer.unref?.();
-      });
-      return true;
-    },
-
-    pinnedAccount(params: { owner: AcpResumeOwner; parsed: OcxParsedRequest }): string | undefined {
-      return find(params.owner, params.parsed.context.messages)?.turn.account;
-    },
-
-    async resume(params: AcpResumeParkedParams): Promise<AcpParkedResumption | undefined> {
-      const { guard, parsed, signal } = params;
-      const entry = find(params.owner, parsed.context.messages);
-      if (!entry) return undefined;
-      const { turn } = entry;
-      guard.pin(turn.account);
-      if (params.account !== turn.account) return { kind: "account_mismatch", account: turn.account };
-
-      // Claimed in the same step, so a repeated request finds nothing.
-      unindex(entry);
-      entry.claimed = true;
-      const giveUp = (reason: string): undefined => {
-        void release(entry, reason);
-        guard.unpin();
-        return undefined;
-      };
-      let messages: OcxMessage[];
-      let read: ReturnType<typeof readResults>;
-      try {
-        if (!matches(entry, params)) return giveUp("request_drift");
-        messages = parsed.context.messages.slice(entry.historyMessages.length);
-        read = readResults(messages, turn.callIds);
-      } catch (error) {
-        giveUp("unreadable_request");
-        throw error;
-      }
-      if (read.kind === "partial") return giveUp("partial_results");
-      if (signal?.aborted) return giveUp("request_aborted");
-
-      const onRequestAbort = (): void => void release(entry, "request_aborted");
-      signal?.addEventListener("abort", onRequestAbort, { once: true });
-      let handedOver = false;
-      /** The child is not passed on. The lock ends too, because no turn waits any more. */
-      const decline = (reason: string): Promise<void> => {
-        if (handedOver) return Promise.resolve();
-        signal?.removeEventListener("abort", onRequestAbort);
-        guard.unpin();
-        return release(entry, reason);
-      };
-      /** Pass the child on. Ownership ends only when the consumer is attached. */
-      const handOff = (take: () => boolean): boolean => {
-        if (handedOver) return false;
-        try {
-          handedOver = entries.has(entry) && take();
-        } finally {
-          if (handedOver) {
-            signal?.removeEventListener("abort", onRequestAbort);
-            forget(entry);
-          } else {
-            void decline("handoff_failed");
-          }
-        }
-        return handedOver;
-      };
-      const session = {
-        account: turn.account,
-        sessionId: turn.sessionId,
-        live: entry.live,
-        workspace: entry.workspace,
-        release: () => decline("declined"),
-      };
-
-      if (read.kind === "exact" && turn.state() === "parked") {
-        const { results } = read;
-        return {
-          ...session,
-          kind: "in_place",
-          promptId: turn.promptId,
-          deliver: attach => handOff(() => turn.deliver(results, guard, attach)),
-        };
-      }
-
-      turn.settle();
-      const outcome = await turn.settled;
-      if (outcome !== "clean" || turn.state() !== "clean" || !entries.has(entry)) {
-        void decline("lost");
-        return undefined;
-      }
-      return {
-        ...session,
-        kind: "rehydrate",
-        delta: { ...parsed, context: { ...parsed.context, messages } },
-        claim: attach => handOff(() => {
-          // The child belongs to the pinned account until it has been taken over.
-          guard.delivered();
-          return turn.claimIdle(attach);
-        }),
-      };
-    },
-
-    size: () => entries.size,
-
-    async clear(): Promise<void> {
-      for (const entry of Array.from(entries)) void release(entry, "cleared");
-      await Promise.allSettled(Array.from(releasing));
-    },
+    park: (params: AcpParkParams): boolean => parkTurnInStore(st, params),
+    pinnedAccount: (params: { owner: AcpResumeOwner; parsed: OcxParsedRequest }): string | undefined =>
+      findParkedEntry(st, params.owner, params.parsed.context.messages)?.turn.account,
+    resume: (params: AcpResumeParkedParams): Promise<AcpParkedResumption | undefined> => resumeParkedTurn(st, params),
+    size: () => st.entries.size,
+    clear: (propagateErrors = false): Promise<void> => clearParkedStore(st, propagateErrors),
   };
 }

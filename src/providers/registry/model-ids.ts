@@ -1,24 +1,6 @@
 import type { ProviderRegistryEntry } from "./types";
 
-/**
- * What a registry field's KEYS mean for selector decoding.
- *
- * An encoded selector is decoded against the native model ids a provider is known to accept.
- * That set used to be a hand-written list of eight registry maps, so an id declared only in an
- * unlisted map could not be decoded, and every new model-keyed field had to be remembered.
- *
- * Every field of ProviderRegistryEntry is classified below, including the ones that carry no
- * model identity at all. That is deliberate: the "satisfies" check makes a new registry field a
- * TYPE error until somebody decides what its keys mean, rather than letting it default to
- * invisible. The two checks are different and both matter - the satisfies clause proves the
- * classification is exhaustive when this compiles, and the parity test proves the fields the
- * shipped registry actually carries are the ones classified here.
- *
- * These are decode hints and nothing more. A hint does not publish a catalog row, grant
- * availability or entitlement, and it does not confer transport authority: the caller still
- * checks registry transport identity before asking for them, and an ambiguous selector is still
- * rejected rather than guessed.
- */
+/** What a registry field's KEYS mean for selector decoding. */
 type RegistryFieldModelIdRole =
   | { readonly kind: "none" }
   | { readonly kind: "record-keys" }
@@ -26,18 +8,10 @@ type RegistryFieldModelIdRole =
 
 const NONE = { kind: "none" } as const;
 const RECORD_KEYS = { kind: "record-keys" } as const;
-/**
- * Key-auth declares its own service-tier support under a nested map.
- *
- * Reading its keys is identity evidence only. It does not activate the key-auth service tier,
- * which stays the business of the service-tier resolver.
- */
+/** Key-auth declares its own service-tier support under a nested map. */
 const KEY_AUTH_SERVICE_TIER = { kind: "nested-record-keys", key: "modelSupportsServiceTier" } as const;
 
-/**
- * Not a configuration surface. Exported so the parity suite can compare this classification
- * against the fields the shipped registry entries actually carry at runtime.
- */
+/** Not a configuration surface. */
 export const REGISTRY_FIELD_MODEL_ID_ROLES = {
   id: NONE,
   label: NONE,
@@ -149,13 +123,7 @@ export const REGISTRY_FIELD_MODEL_ID_ROLES = {
   location: NONE,
 } satisfies Record<keyof ProviderRegistryEntry, RegistryFieldModelIdRole>;
 
-/**
- * The native model ids this registry entry names, in registry-field order, first seen wins.
- *
- * Only KEYS are collected. virtualModels is a map whose keys are the selected identities and
- * whose values name a transport target, so its wireModelId values are deliberately not read:
- * a wire target is not something a client may select by name.
- */
+/** The native model ids this registry entry names, in registry-field order, first seen wins. */
 export function registryModelIdKeys(entry: ProviderRegistryEntry): readonly string[] {
   const ids: string[] = [];
   const seen = new Set<string>();

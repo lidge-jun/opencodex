@@ -52,6 +52,24 @@ describe("Grok config injection", () => {
     expect(readFileSync(configPath, "utf8")).toBe(userContent);
   });
 
+  test("leaves a config that is not UTF-8 alone, byte for byte", () => {
+    const configPath = join(grokHome, "config.toml");
+    injectGrokConfig(10100, [{ id: "first" }], { grokHome });
+    // "한글" as Windows saves it in the Korean code page, next to the block OpenCodex manages.
+    const bytes = Buffer.concat([Buffer.from("# "), Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]), Buffer.from("\n"), readFileSync(configPath)]);
+    writeFileSync(configPath, bytes);
+
+    const refused = { ok: false, changed: false, message: expect.stringContaining("config.toml is not UTF-8 text") };
+    expect(injectGrokConfig(10101, [{ id: "second" }], { grokHome })).toMatchObject(refused);
+    expect(stripGrokConfig({ grokHome })).toMatchObject(refused);
+    // A bind that needs a token would have removed the block, so it says that the block is still there.
+    expect(injectGrokConfig(10101, [{ id: "second" }], { grokHome, hostname: "0.0.0.0" })).toMatchObject({
+      ok: true, changed: false, skippedReason: "non-loopback", message: expect.stringContaining("may remain. Could not strip"),
+    });
+    expect(readFileSync(configPath).equals(bytes)).toBe(true);
+    expect(existsSync(join(grokHome, "config.toml.bak-opencodex"))).toBe(false);
+  });
+
   test("replaces the managed region idempotently", () => {
     const configPath = join(grokHome, "config.toml");
     injectGrokConfig(10100, [{ id: "old-model" }], { grokHome });
@@ -137,7 +155,6 @@ describe("Grok config injection", () => {
     expect(content).toContain("[model.ocx-quoted-2]");
     expect(content).toContain("[model.ocx-spaced-2]");
     expect(content).toContain("[model.ocx-single-2]");
-    // Exactly one bare-form [model.ocx-quoted] must NOT exist (only the user's quoted header).
     expect(content).not.toContain("[model.ocx-quoted]");
     // The whole file must stay valid TOML (no duplicate table definitions).
     expect(() => Bun.TOML.parse(content)).not.toThrow();

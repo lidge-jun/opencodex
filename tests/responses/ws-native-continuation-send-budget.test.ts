@@ -317,10 +317,6 @@ function passthroughExecutorOptions(source: string): Set<string>[] {
   return optionSets;
 }
 
-// A saved-result continuation is a new inference priced on the frame actually leaving:
-// the reconstructed input and the successor's own output ceiling. The opening request's
-// estimate must not stand in -- a small opening followed by a large stored tool result
-// is exactly the case the stale reservation used to admit past the root ceiling.
 test("a continuation is priced on the reconstructed frame, not the opening estimate", async () => {
   const root = "native-successor-estimate";
   prepareInjectionSpendHome(); bindWorkflowBudgetConfig(null);
@@ -384,7 +380,6 @@ test("a recovered native socket still routes continuations through admission", a
   await waitForInjection(() => InjectionSocket.all.length === 2);
   const recovered = InjectionSocket.all[1]!;
   await waitForInjection(() => x.sent.some(frame => frame.type === "response.created"));
-  // Send 1 was refused upstream; the opaque-blob rebuild is send 2 of the root's 2.
   expect(workflowBudgetSnapshot(root)?.sends).toBe(2);
   expect(x.ws.data.nativeControl).toBeDefined();
   advertiseInjection(recovered, "recovered-call");

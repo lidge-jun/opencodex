@@ -42,7 +42,6 @@ describe("Prime Agent client config", () => {
     const prime = buildClientConfig("prime", context()) as PiGeneratedConfig;
     const pi = buildClientConfig("pi", context()) as PiGeneratedConfig;
     expect(pi.providers[OPENCODE_PROVIDER_ID]!.compat).toEqual({ sendSessionAffinityHeaders: true, supportsDeveloperRole: false });
-    // Prime runs Pi's runtime, which sends `developer` unless told otherwise (#8864).
     expect(prime.providers[OPENCODE_PROVIDER_ID]!.compat).toEqual({ supportsDeveloperRole: false });
     const { compat: _primeCompat, ...primeBlock } = prime.providers[OPENCODE_PROVIDER_ID]!;
     const { compat: _piCompat, ...piBlock } = pi.providers[OPENCODE_PROVIDER_ID]!;

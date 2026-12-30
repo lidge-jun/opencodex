@@ -1,117 +1,43 @@
-import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
-import { initialModelSelectionPending } from "../../providers/initial-model-selection";
-import { execFileSync } from "node:child_process";
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { resolveProviderApiKey } from "../../providers/key-store";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import {
-  clearModelCache,
-  clearProviderDiscoveryStatus,
-  captureModelCacheGeneration,
-  DEFAULT_MODEL_CACHE_TTL_MS,
-  getFreshCached,
-  getStaleCached,
-  isModelsFetchCoolingDown,
-  isModelCacheGenerationCurrent,
-  markModelsFetchFailure,
-  markProviderDiscoveryFailed,
-  markProviderDiscoveryOk,
-  shouldLogDiscoveryFailure,
-  setCached,
-  type ProviderModelDiscoveryFailure,
-} from "../model-cache";
-import {
-  buildModelsRequest,
-  getOAuthCredentialApiBaseUrl,
-  getValidAccessTokenSnapshot,
-  observeActiveOAuthAccessToken,
-  resolveModelsAuthToken,
-  type OAuthActiveTokenObservation,
-} from "../../oauth";
+import { effectiveProviderAliasDecision } from "../../providers/default-aliases";
+import { randomBytes } from "node:crypto";
+import { getConfigDir } from "../../config";
+import { buildModelsRequest, getOAuthCredentialApiBaseUrl, type OAuthActiveTokenObservation } from "../../oauth";
 import { getAccountSet } from "../../oauth/store";
 import { mayResolveModelsOAuth } from "../../oauth/model-discovery-auth";
-import { buildVertexProviderModelsRequest, captureVertexDiscoveryCredentialIdentity } from "../../providers/google-vertex-model-discovery";
+import {
+  buildVertexProviderModelsRequest,
+  captureVertexDiscoveryCredentialIdentity,
+} from "../../providers/google-vertex-model-discovery";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
-import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
-import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { copyCapabilityOrigins } from "../../providers/reasoning-capabilities";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { applyRegistryCapabilitySeedFill, captureCatalogModelPolicy, captureUserReasoningLists } from "./model-hints";
-import {
-  captureFastPolicyAuthority,
-  fastPolicyForModel,
-  serviceTierSupportFromPolicy,
-} from "../../providers/service-tier";
+import { captureFastPolicyAuthority } from "../../providers/service-tier";
 import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerCapabilityError, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
-import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
-import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { effectiveModelAliases } from "../../providers/default-aliases";
-import { routedSlug, slugEquals, slugEquivalenceKey, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { recordLiveCursorClaudeModels, recordLiveCursorMaxModeModels } from "../../adapters/cursor/catalog";
-import { fetchQoderModels } from "../../adapters/qoder/live-models";
-import { resolveQoderProfile } from "../../adapters/qoder/profiles";
-import { fetchDevinUsableModels } from "../../adapters/devin/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  quotaInactiveReason,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
+  effectiveGoogleMode,
+  getProviderRegistryEntry,
+  providerCapabilityError,
+  providerMatchesRegistryTransport,
+  registryEntryForProviderDestination,
+} from "../../providers/registry";
 import {
-  ProviderOutboundPolicyError,
-  providerOutboundGet,
-  providerOutboundPost,
-  providerRedirectError,
-} from "../../lib/provider-outbound";
-import { redactSecretString } from "../../lib/redact";
-import {
-  extractProviderModelItems,
-  isRegistryModelDiscoveryUrl,
-  readBoundedDiscoveryJson,
-  resolveProviderModelDiscovery,
-  type ModelDiscoveryResponseFailure,
-  type ProviderModelsApiItem,
-  type ResolvedProviderModelDiscovery,
-} from "../../providers/model-discovery";
-import { extractGoogleAiStudioModelItems } from "../../providers/google-ai-studio-model-discovery";
-import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, shouldExposeRoutedModel } from "./parsing";
-import type { CatalogModel } from "./parsing";
-import { disabledNativeSlugs, hasComboTargets, hasNativeOpenAiCapabilityMetadata, NATIVE_GPT56_MAX_INPUT_TOKENS, nativeContextLimits, nativeOpenAiCapabilityDisplayName, nativeDefaultReasoningEffort, nativeInputModalities, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeOpenAiMaxOutputTokens, nativeOpenAiSlugs, nativeParallelToolCalls, nativeReasoningEfforts } from "./metadata";
-import { deriveComboCatalogModel, normalizedOpenAiApiSignature, openAiApiCollisionWarnings, replaceLastComboCatalogOmissions, warnUncataloguedComboOnce } from "./aggregation";
-import type { ComboCatalogOmission } from "./aggregation";
-import type { CatalogGatherProviderAuthEvidence } from "./filesystem-evidence";
+  isCanonicalOpenAiForwardProvider,
+  OPENAI_API_PROVIDER_ID,
+  OPENAI_CODEX_PROVIDER_ID,
+} from "../../providers/openai-tiers";
+import { resolveProviderModelDiscovery, type ResolvedProviderModelDiscovery } from "../../providers/model-discovery";
 import type {
-  CatalogAdmissionSnapshot,
   CatalogDiscoveryPolicyField,
-  CatalogGatherAuthorityIdentity,
   CatalogProviderDiscoveryPolicySnapshot,
-  CatalogProcessLocalEvidence,
-  CatalogSourceEvidence,
   CatalogTrustedOpenAiApiPolicySnapshot,
 } from "../convergence-types";
-import { modelCapabilities, modelInputModalities } from "./model-hints";
 import { configuredComboTargetModelsByProvider } from "./combo-member";
 import { resolveModelPolicy } from "../../providers/resolved-model-policy";
+import { keyedGatherIdentity } from "./gather-identity";
 
-/** Concurrent gatherRoutedModels callers with the same catalog identity share one live discovery.
- *  Keyed by gatherFlightKey so a different config cannot join or evict the wrong flight. */
+export { createCatalogGatherAuthorityIdentity, keyedGatherBytesIdentity, gatherFlightKey } from "./gather-identity";
+
 export interface CatalogGatherProviderAuthOutcome {
   readonly provider: string;
   readonly state: OAuthActiveTokenObservation["kind"];
@@ -199,93 +125,8 @@ export function withCanonicalOpenAiForwardAuthDefault(
   const candidate = { ...provider, authMode: "forward" as const };
   return isCanonicalOpenAiForwardProvider(candidate) ? candidate : provider;
 }
-const CATALOG_GATHER_AUTHORITY_KEY = randomBytes(32);
+
 const REQUEST_CREDENTIAL_SENTINEL = `ocx-catalog-credential-${randomBytes(16).toString("hex")}`;
-function stableJson(value: unknown): string {
-  return JSON.stringify(value, (_key, nested) => {
-    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
-      return Object.fromEntries(Object.entries(nested as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)));
-    }
-    return nested;
-  });
-}
-
-function framed(value: string): string {
-  return `${Buffer.byteLength(value, "utf8")}:${value}`;
-}
-
-function canonicalAuthorityEncoding(value: unknown): string {
-  if (value === null) return "null";
-  if (value === undefined) return "undefined";
-  if (typeof value === "string") return `string${framed(value)}`;
-  if (typeof value === "boolean") return value ? "boolean1" : "boolean0";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value)) throw new TypeError("Catalog authority cannot encode a non-finite number.");
-    const encoded = Object.is(value, -0) ? "-0" : String(value);
-    return `number${framed(encoded)}`;
-  }
-  if (Array.isArray(value)) {
-    return `array${value.length}:${value.map(item => framed(canonicalAuthorityEncoding(item))).join("")}`;
-  }
-  if (typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    const keys = Object.keys(record).sort((left, right) => left.localeCompare(right));
-    return `object${keys.length}:${keys.map(key => (
-      `${framed(key)}${framed(canonicalAuthorityEncoding(record[key]))}`
-    )).join("")}`;
-  }
-  throw new TypeError(`Catalog authority cannot encode ${typeof value}.`);
-}
-
-function keyedGatherIdentity(domain: string, value: unknown): string {
-  return createHmac("sha256", CATALOG_GATHER_AUTHORITY_KEY)
-    .update(framed(domain))
-    .update(framed(canonicalAuthorityEncoding(value)))
-    .digest("hex");
-}
-
-export function keyedGatherBytesIdentity(domain: string, value: Uint8Array): string {
-  return createHmac("sha256", CATALOG_GATHER_AUTHORITY_KEY)
-    .update(framed(domain))
-    .update(`${value.byteLength}:`)
-    .update(value)
-    .digest("hex");
-}
-
-export function createCatalogGatherAuthorityIdentity(
-  snapshot: CatalogAdmissionSnapshot,
-  sourceEvidence: CatalogSourceEvidence,
-  processLocal: CatalogProcessLocalEvidence,
-  discoveryPolicies: readonly CatalogProviderDiscoveryPolicySnapshot[],
-): CatalogGatherAuthorityIdentity {
-  const sourceEvidenceIdentity = keyedGatherIdentity("catalog-source-evidence-v1", sourceEvidence);
-  const processLocalEvidenceIdentity = keyedGatherIdentity("catalog-process-local-v1", processLocal);
-  const discoveryPolicyIdentity = keyedGatherIdentity("catalog-discovery-policy-v1", discoveryPolicies);
-  return Object.freeze({
-    version: 1 as const,
-    authorityId: keyedGatherIdentity("catalog-authority-v1", {
-      admittedConfig: snapshot.configIdentity,
-      discoveryPolicyIdentity,
-      sourceEvidenceIdentity,
-      processLocalEvidenceIdentity,
-    }),
-    admittedConfig: Object.freeze({
-      ...snapshot.configIdentity,
-      generation: Object.freeze({ ...snapshot.configIdentity.generation }),
-    }),
-    authSnapshotIdentity: keyedGatherIdentity(
-      "catalog-auth-v1",
-      sourceEvidence.conditional["provider-auth-selection"],
-    ),
-    discoveryPolicyIdentity,
-    nativeCatalogSourceIdentity: keyedGatherIdentity(
-      "catalog-native-v1",
-      sourceEvidence.conditional["native-catalog-selection"],
-    ),
-    sourceEvidenceIdentity,
-    processLocalEvidenceIdentity,
-  });
-}
 
 function detachedClone<T>(value: T): T {
   if (Array.isArray(value)) return value.map(item => detachedClone(item)) as T;
@@ -508,8 +349,6 @@ export function captureGatherFlight(
       headers: provider.request.headersWithCredential,
       url: provider.request.url,
     }))),
-    // Every enriched provider row the flight will gather from, in admission order.
-    // Anything that can change a catalog row lives in here by construction.
     providerGraphIdentity: keyedGatherIdentity("catalog-gather-provider-graph-v1",
       providers.map(provider => ({
         name: provider.name,
@@ -555,70 +394,4 @@ export function materializeCapturedHeaders(
     name,
     apiKey ? value.split(REQUEST_CREDENTIAL_SENTINEL).join(apiKey) : value,
   ]));
-}
-
-function providerCatalogFingerprint(name: string, prov: OcxProviderConfig, config: OcxConfig): Record<string, unknown> {
-  return {
-    n: name,
-    effectiveAlias: effectiveProviderAliasDecision(name, prov, config),
-    // Preserve the persisted tri-state. Registry enrichment may turn an omitted value into
-    // `false` while an explicit `true` stays live, so those callers must not share a flight.
-    live: prov.liveModels ?? null,
-    base: prov.baseUrl ?? "",
-    adapter: prov.adapter ?? "",
-    instance: prov.anthropicOAuthInstance ?? null,
-    models: [...(prov.models ?? [])].sort(),
-    retain: [...(prov.retainModels ?? [])].sort(),
-    selected: [...(prov.selectedModels ?? [])].sort(),
-    displayNames: prov.modelDisplayNames ?? null,
-    defaultModel: prov.defaultModel ?? null,
-    ctx: prov.contextWindow ?? null,
-    ctxW: prov.modelContextWindows ?? null,
-    ctxTier: prov.modelContextTiers ?? null,
-    maxIn: prov.modelMaxInputTokens ?? null,
-    maxOut: prov.modelMaxOutputTokens ?? null,
-    autoCompact: prov.modelAutoCompactTokenLimits ?? null,
-    inMod: prov.modelInputModalities ?? null,
-    inModAll: prov.inputModalities ?? null,
-    capabilities: prov.modelCapabilities ?? null,
-    re: prov.modelReasoningEfforts ?? null,
-    suppressMax: prov.modelSuppressSyntheticMax ?? null,
-    defRe: prov.modelDefaultReasoningEfforts ?? null,
-    rsSum: prov.modelSupportsReasoningSummaries ?? null,
-    verbosity: prov.modelSupportsVerbosity ?? null,
-    rsDel: prov.modelReasoningSummaryDelivery ?? null,
-    serviceTier: prov.modelSupportsServiceTier ?? null,
-    noVis: [...(prov.noVisionModels ?? [])].sort(),
-    ptc: prov.parallelToolCalls ?? null,
-    gMode: prov.googleMode ?? null,
-  };
-}
-
-/** Coalesce only gathers with the same model inventory and catalog policies. */
-export function gatherFlightKey(config: OcxConfig): string {
-  const providers = Object.entries(config.providers)
-    .filter(([name, prov]) => prov.disabled !== true && !providerCapabilityError(name, prov))
-    .map(([name, prov]) => providerCatalogFingerprint(name, prov, config))
-    .sort((a, b) => String(a.n).localeCompare(String(b.n)));
-  const assembly = stableJson({
-    providers,
-    visionSidecarEnabled: config.visionSidecar?.enabled !== false,
-    disabledModels: [...(config.disabledModels ?? [])].sort(),
-    combos: config.combos ?? {},
-    ultraFastTier: config.ultraFastTier === true,
-    autoSpeed: config.autoSpeed,
-    defaultModelAliases: config.defaultModelAliases === true,
-    codexAccountNamespaces: config.codexAccountNamespaces ?? {},
-    blockedModelRedirects: config.blockedModelRedirects ?? {},
-    customModels: (config.customModels ?? []).map((cm) => ({
-      p: cm.provider,
-      m: cm.modelId,
-      d: cm.displayName ?? null,
-      cw: cm.contextWindow ?? null,
-      im: cm.inputModalities ?? null,
-    })),
-    caps: config.providerContextCaps ?? null,
-  });
-  const digest = createHash("sha256").update(assembly).digest("hex").slice(0, 16);
-  return `${digest}#${config.modelCacheTtlMs ?? DEFAULT_MODEL_CACHE_TTL_MS}`;
 }

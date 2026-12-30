@@ -10,9 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// T3 Code titles every thread with a Messages request carrying `output_config.format` json_schema.
-// Routed to Kiro it used to be refused locally (HTTP 400, sendCount 0), so no Kiro thread ever got
-// a title. These cases drive that exact request shape through the public endpoints.
 
 const enc = new TextEncoder();
 const originalFetch = globalThis.fetch;
@@ -55,20 +52,17 @@ function structuredFrames(input: Record<string, unknown>, id = "structured-1"): 
   ];
 }
 
-/** A local Kiro runtime stand-in that records each request and answers it with the next scripted attempt. */
 function scriptedKiroUpstream(attempts: Uint8Array[][]) {
   const requests: Array<Record<string, any>> = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    /** Record the request and stream the next attempt's frames, or fail on an unexpected extra attempt. */
     async fetch(req) {
       requests.push(await req.json() as Record<string, any>);
       const frames = attempts.shift();
       if (!frames) return new Response("unexpected extra Kiro attempt", { status: 500 });
       let index = 0;
       return new Response(new ReadableStream<Uint8Array>({
-        /** Enqueue the next frame, or close the stream after the last one. */
         pull(controller) {
           if (index < frames.length) controller.enqueue(frames[index++]);
           else controller.close();
@@ -117,7 +111,6 @@ const titleSchema = {
   additionalProperties: false,
 };
 
-/** The title request T3 Code sends through the Claude Agent SDK, byte-for-byte in shape. */
 function t3TitleRequest(stream: boolean): Record<string, unknown> {
   return {
     model: "kiro-test/claude-opus-5.5",

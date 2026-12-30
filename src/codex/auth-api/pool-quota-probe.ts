@@ -24,7 +24,7 @@ import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 export const POOL_CACHE_TTL = 5 * 60_000;
 export const POOL_QUOTA_REFRESH_CONCURRENCY = 4;
 
-export const MAIN_TERMINAL_AUTH_CODES: ReadonlySet<string> = new Set(CODEX_TERMINAL_AUTH_CODES);
+const MAIN_TERMINAL_AUTH_CODES: ReadonlySet<string> = new Set(CODEX_TERMINAL_AUTH_CODES);
 
 export async function readMainAuthErrorCode(resp: Response): Promise<unknown> {
   // The main account takes the first place that exists.
@@ -100,7 +100,7 @@ export function publishMainCreditsDispatch(sequence: number): void {
   if (sequence > mainCreditsPublishedSequence) mainCreditsPublishedSequence = sequence;
 }
 
-export interface PoolQuotaProbeEvidence {
+interface PoolQuotaProbeEvidence {
   onDispatch?: (sequence: number) => void;
   /** Optional caller authority rechecked after token preparation, including 401 replay. */
   mayDispatch?: (credentialGeneration: number) => boolean;
@@ -108,13 +108,13 @@ export interface PoolQuotaProbeEvidence {
   attempted?: NonNullable<PoolQuotaResult["quotaProbeAttempted"]>;
 }
 
-export function markQuotaProbeAttempted(evidence: PoolQuotaProbeEvidence, credentialGeneration: number): void {
+function markQuotaProbeAttempted(evidence: PoolQuotaProbeEvidence, credentialGeneration: number): void {
   const dispatchSequence = nextQuotaDispatchSequence();
   evidence.attempted = { at: Date.now(), credentialGeneration, dispatchSequence };
   evidence.onDispatch?.(dispatchSequence);
 }
 
-export function withQuotaProbeEvidence(
+function withQuotaProbeEvidence(
   result: PoolQuotaResult,
   evidence: PoolQuotaProbeEvidence,
 ): PoolQuotaResult {
@@ -123,7 +123,7 @@ export function withQuotaProbeEvidence(
     ? { ...result, quotaProbeAttempted: evidence.attempted } : result;
 }
 
-export interface PoolQuotaRefreshFlight {
+interface PoolQuotaRefreshFlight {
   state: {
     dispatchGuarded?: boolean;
     dispatchSequence?: number;
@@ -135,8 +135,8 @@ export interface PoolQuotaRefreshFlight {
   promise: Promise<PoolQuotaResult>;
 }
 
-export const poolQuotaRefreshInFlight = new Map<string, Set<PoolQuotaRefreshFlight>>();
-export const MAX_POOL_QUOTA_FLIGHTS = 16;
+const poolQuotaRefreshInFlight = new Map<string, Set<PoolQuotaRefreshFlight>>();
+const MAX_POOL_QUOTA_FLIGHTS = 16;
 
 export class PoolQuotaProbeBusyError extends ResourceAdmissionError {
   constructor() {
@@ -145,7 +145,7 @@ export class PoolQuotaProbeBusyError extends ResourceAdmissionError {
   }
 }
 
-export function poolQuotaFlightCount(): number {
+function poolQuotaFlightCount(): number {
   let count = 0;
   for (const flights of poolQuotaRefreshInFlight.values()) count += flights.size;
   return count;
@@ -167,17 +167,6 @@ export function seedCodexAuthAdmissionForTests(options: { loginFlows?: number; q
   };
 }
 
-/**
- * One refresh-and-replay for a pool account whose WHAM request came back 401 (#3019).
- *
- * The account list used to convert any 401 straight into `needsReauth`, and a bare 401 is
- * exactly what a stale-but-refreshable bearer produces after a plan change — so a healthy
- * credential was thrown away and the operator was told to log in again.
- *
- * Bounded by the recovery store: one attempt per credential lineage. An unbounded retry
- * against an upstream 401 is a self-inflicted credential-stuffing loop, which is why the
- * claim is taken BEFORE the refresh and settled by the flight rather than by this caller.
- */
 export async function recoverPoolQuotaFrom401(ctx: {
   accountId: string;
   existing: StoredAccountQuota | null;
@@ -372,7 +361,7 @@ export async function recoverPoolQuotaFrom401(ctx: {
 }
 
 /** Backoff after a refresh failure that proved nothing about the credential. */
-export const QUOTA_RECOVERY_BACKOFF_MS = 60_000;
+const QUOTA_RECOVERY_BACKOFF_MS = 60_000;
 
 /** The main account's allowlist and bounded parser, plus the codes that end a pool account's token. */
 async function terminalPoolAuthCode(resp: Response): Promise<string | undefined> {
@@ -384,14 +373,13 @@ async function terminalPoolAuthCode(resp: Response): Promise<string | undefined>
 }
 
 /** A revoked or expired grant is terminal; an unknown or transport failure is not. */
-export function isTerminalRefreshError(error: TokenRefreshError): boolean {
+function isTerminalRefreshError(error: TokenRefreshError): boolean {
   // Read the discriminator, not the message. TokenRefreshError carries `reason`, and
   // matching on human text would let a durable quarantine decision change the next time
   // somebody rewords an error string.
   return error.reason === "revoked" || error.reason === "expired";
 }
 
-/** Parse and store a successful WHAM response. Shared by the first attempt and the replay. */
 export async function commitPoolQuotaResponse(
   resp: Response,
   ctx: {

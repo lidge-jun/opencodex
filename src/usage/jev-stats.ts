@@ -49,10 +49,7 @@ export interface PersistedJevDecisionV1 {
     outputTokens: number;
     totalTokens: number;
   };
-  /**
-   * The turn reused its session pin (#7525). With `session` no decision request was sent; with
-   * `session_effort` one was sent for the pinned target's effort only.
-   */
+  /** The turn reused its session pin. */
   pinned?: true;
   /** `session` or `session_effort` with `pinned`; otherwise why an existing session pin was released. */
   pinReason?: JevSessionPinReason;
@@ -173,11 +170,7 @@ function normalizedDecisionUsage(value: unknown): PersistedJevDecisionV1["usage"
   };
 }
 
-/**
- * Re-validates the privacy-bounded decision record at both write and hydration boundaries.
- * Only closed enums, bounded identifiers and finite counters survive; prompts and credentials
- * have no slot in this shape.
- */
+/** Re-validates the privacy-bounded decision record at both write and hydration boundaries. */
 export function normalizePersistedJevDecision(value: unknown): PersistedJevDecisionV1 | undefined {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.selected)) return undefined;
   const comboId = boundedIdentity(value.comboId, MAX_COMBO_ID_CHARS);

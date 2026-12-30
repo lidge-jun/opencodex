@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import {
   TELEMETRY_POLICY_URL,
   TELEMETRY_STATUS_CHANGED_EVENT,
@@ -18,14 +18,6 @@ import { IconSpinner } from "../icons";
 
 const CONSENT_DIALOG_SELECTOR = "dialog.telemetry-consent-overlay";
 
-/**
- * First-run and post-update telemetry disclosure dialog.
- *
- * Opens only after DesktopStarOnboarding has settled, and only when the proxy reports an
- * undecided install with no environment override. Opening or dismissing the dialog
- * (Escape or backdrop) records nothing so the prompt returns on the next app start while
- * undecided; only Continue records the checkbox decision and notice via PUT /api/telemetry.
- */
 export function TelemetryConsentCard({
   apiBase,
   enabled,

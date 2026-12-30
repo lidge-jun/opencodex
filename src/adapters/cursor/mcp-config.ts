@@ -1,10 +1,6 @@
 import type { OcxProviderConfig } from "../../types";
 
-/**
- * One MCP server opencodex starts/connects and exposes to the Cursor agent as callable tools.
- * Either `command` (stdio: opencodex spawns the server as a child process) or `url`
- * (streamable-http: opencodex connects to a remote MCP server) must be set.
- */
+/** One MCP server opencodex starts/connects and exposes to the Cursor agent as callable tools. */
 export interface CursorMcpServerConfig {
   /** stdio: executable to spawn (e.g. "npx", "node", "uvx"). */
   command?: string;
@@ -28,10 +24,7 @@ export interface ResolvedMcpServer extends CursorMcpServerConfig {
   serverName: string;
 }
 
-/**
- * Resolve the enabled, connectable MCP servers from a provider config. A server is
- * connectable only if it declares either a `command` (stdio) or a `url` (http).
- */
+/** Resolve the enabled, connectable MCP servers from a provider config. */
 export function resolveMcpServers(provider: OcxProviderConfig): ResolvedMcpServer[] {
   const raw = provider.mcpServers;
   if (!raw) return [];

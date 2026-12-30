@@ -324,7 +324,6 @@ describe("routed compaction emergency integration", () => {
     const output = JSON.stringify(json.output);
     expect(output).toContain("ALPHA-729");
     expect(output).toContain("Latest goal: finish the report");
-    // Retained messages belong to v1 output items; embedding them in the summary duplicates the text.
     expect(output).not.toContain("Retained original user messages");
     expect(output.split("ALPHA-729").length - 1).toBe(1);
     expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
@@ -539,7 +538,6 @@ describe("routed compaction emergency integration", () => {
     expect(log.model).toBe("swe-2");
     expect(log.requestedAlias).toBe("source/swe-2");
     expect(log.activeAttempt).toBeUndefined();
-    // The fallback's own failed attempt stays recorded; its wire status was a failed 200 terminal.
     expect(log.attempts?.map(attempt => attempt.status)).toEqual([400, 200]);
   });
 
@@ -777,7 +775,6 @@ describe("routed compaction emergency integration", () => {
       const response = await handleResponses(request(payload), config, { model: "", provider: "" }, { translatorBudget });
       const text = await response.text();
       expect(calls.map(call => call.model)).toEqual(["swe-2"]);
-      // Preserve the adapter's explicit rejection status; EOF has no such status.
       expect(response.status).toBe(outcome === "error" ? 400 : 502);
       expect(isNonReplayableResponse(response)).toBe(true);
       expect(text).toContain(outcome === "error" ? "Source rejected compact fixture" : "Adapter ended before producing a response");
@@ -857,8 +854,6 @@ describe("routed compaction emergency integration", () => {
       await response.text();
       expect(calls.map(call => call.model)).toEqual(["swe-2"]);
       expect(sendBudget.used).toBe(1);
-      // The ingress-owned body observation remains until its caller disposes the shared budget;
-      // the additional recovery snapshot has already released its separate retained charge.
       expect(translatorBudget.snapshot().currentBytes).toBe(jsonUtf8Bytes(body()));
     } finally { translatorBudget.dispose(); }
     expect(translatorBudget.snapshot().currentBytes).toBe(0);
@@ -909,7 +904,6 @@ describe("routed compaction emergency integration", () => {
 
 
 describe("emergency compaction provider allowance matrix", () => {
-  // Independent expected counts: attempts 1/2/3 across shared caps 2/3/4.
   test.each([
     [1, 2, false, 1], [1, 3, false, 1], [1, 4, false, 1],
     [2, 2, false, 1], [2, 3, false, 2], [2, 4, false, 2],
@@ -1060,7 +1054,6 @@ describe("same-route compaction overflow shrink", () => {
   });
 
   test.each(["v2", "v1"] as const)("%s: a shrunk retry that still overflows with emergency configured sends twice to the source and never to the emergency model", async kind => {
-    // The oversized tool result sits inside the only model round, so only trimming can help.
     sourceRetryEvents = [{ ...overflow, message: "Prompt is too long: 40100 tokens > 32768 maximum context length" }];
     const log: RequestLogContext = { model: "", provider: "" };
     const response = kind === "v2"
@@ -1111,8 +1104,6 @@ describe("same-route compaction overflow shrink", () => {
   });
 
   test("a Codex pre-turn model-downshift compaction that overflows the smaller model is retried shrunk", async () => {
-    // Switching an existing long thread to a smaller-window model makes Codex compact on the new
-    // model before the turn. That compaction carries the whole history and can itself overflow.
     const metadata = JSON.stringify({
       request_kind: "compaction", thread_id: "thr_shrink_fixture", turn_id: "turn_shrink_fixture",
       compaction: { trigger: "auto", reason: "model_downshift", implementation: "responses_compaction_v2", phase: "pre_turn", strategy: "memento" },
@@ -1226,8 +1217,6 @@ describe("same-route compaction overflow shrink", () => {
   });
 
   test.each([false, true])("an empty assistant turn is never a shrink, so the emergency model runs (empty assistant=%s)", async withEmpty => {
-    // The parser builds no text from an empty assistant message and Devin omits that turn, so
-    // removing it would send the same upstream history again.
     const payload = { ...body(), input: [
       { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "Keep every constraint. ".repeat(4_000) },
       ...(withEmpty ? [{ type: "message", role: "assistant", content: [] }] : []),
@@ -1266,7 +1255,6 @@ describe("same-route compaction overflow shrink", () => {
     expect(localOnly("compaction-v2")(readable)).toBe(true);
     expect(localOnly("compaction-v2")(native)).toBe(true);
     expect(localOnly("compaction-v1")(readable)).toBe(false);
-    // Without readable reasoning, retention leaves the body unchanged.
     expect(localOnly("compaction-v2", [native])(native)).toBe(false);
   });
 

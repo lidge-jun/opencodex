@@ -30,7 +30,6 @@ async function bounded<T>(operation: Promise<T>, budget: MessageBudget): Promise
   } finally { clearTimeout(timer); budget.signal.removeEventListener("abort", cancel); }
 }
 
-/** Record the wire, including closure, without letting a client RPC wrapper hide rejected frames. */
 function transcript(socket: WebSocket, budget: MessageBudget) {
   const frames: Record<string, unknown>[] = [], closed = deferred();
   let changed = deferred(), cursor = 0, ended = false;
@@ -281,10 +280,8 @@ test.skipIf(process.platform === "win32")("a correlated response whose outcome i
     const receipt = await sendRemoteMessage(pair.bStore, options, { home: pair.b.codexHome }, budget);
     expect(receipt).toMatchObject({ status: "unknown", error: { code: "submission_unknown" } });
     expect(pair.a.calls.filter(call => call.method === "thread/queue/add")).toHaveLength(1);
-    // The cached transport still works; consuming the grant has removed only its visibility.
     expect((await retry.loadedPage()).data).toEqual([]);
     const envelope = messageEnvelope(receipt.messageId, options, options.body, null, state.machine);
-    // Internally reply_route_required; after a written frame the public receipt remains conservative.
     expect(await retry.queueMessage(LOCAL_OTHER, envelope.text, receipt.messageId))
       .toMatchObject({ status: "unknown", error: { code: "submission_unknown" } });
     expect(pair.a.calls.filter(call => call.method === "thread/queue/add")).toHaveLength(1);

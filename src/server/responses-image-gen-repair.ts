@@ -1,5 +1,5 @@
 import { collectResponsesToolGroups } from "../responses/tool-groups";
-import { relaySseWithPayloadRewrite, type SsePayloadRewrite } from "./sse-payload-rewrite";
+import type { SsePayloadRewrite } from "./sse-payload-rewrite";
 import type { TranslatorBudget } from "../lib/translator-budget";
 
 export interface NamespacedTool {
@@ -94,7 +94,6 @@ export function restoreImageGenCalls(
   return changed ? { value: restored, changed: true } : { value, changed: false };
 }
 
-/** Restore image-gen function calls in a non-streaming Responses JSON document. */
 export function restoreImageGenCallsInJson(
   text: string,
   aliases: ReadonlyMap<string, NamespacedTool>,
@@ -116,17 +115,4 @@ export function createImageGenCallRestoreRewrite(
 ): SsePayloadRewrite | undefined {
   if (aliases.size === 0) return undefined;
   return (payload) => restoreImageGenCallsInJson(payload, aliases);
-}
-
-/**
- * Restore upstream-safe image-gen aliases only on the client-facing SSE branch. The inspection and
- * continuation-cache branch must retain raw upstream names so a replay can be sent back unchanged.
- */
-export function relaySseWithImageGenCallRestore(
-  body: ReadableStream<Uint8Array>,
-  aliases: ReadonlyMap<string, NamespacedTool>,
-  translatorBudget: TranslatorBudget,
-): ReadableStream<Uint8Array> {
-  const rewrite = createImageGenCallRestoreRewrite(aliases);
-  return rewrite ? relaySseWithPayloadRewrite(body, rewrite, translatorBudget) : body;
 }

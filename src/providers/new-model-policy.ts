@@ -7,35 +7,22 @@ import {
 } from "./antigravity-effort-families";
 
 export const MODEL_REMOVAL_GRACE_FETCHES = 3;
-export const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
-/**
- * Removed history has its own bound, so accumulated history can never stop a live roster from being
- * tracked. `removed` is kept in removal order and the oldest ids are dropped first.
- */
-export const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
-export const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
+const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
+/** Removed history has its own bound, so accumulated history can never stop a live roster from being tracked. */
+const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
+const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
 
-export type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
+type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
 /**
- * `on` keeps arrivals visible, `off` disables them, and `admit` (#8236) appends them to a
- * provider's custom `selectedModels` so a curated picker gains new releases. `admit` touches
- * only custom selections: a preset owns which flagships arrive, and a provider without a
- * selection already shows every arrival.
+ * `on` keeps arrivals visible, `off` disables them, and `admit` appends them to a provider's custom
+ * `selectedModels` so a curated picker gains new releases.
  */
-export type NewModelPolicy = "on" | "off" | "admit";
+type NewModelPolicy = "on" | "off" | "admit";
 
-/**
- * Which side of the reconciliation is running.
- *
- * `converge` (the default) is the catalog convergence cycle: it advances the removal grace and
- * retires ids missing for {@link MODEL_REMOVAL_GRACE_FETCHES} cycles. `discovery` is the HTTP read
- * side (GET /v1/models), which is polled far more often than convergence runs; it absorbs genuine
- * arrivals and reappearances but never advances removal accounting, so a transiently absent id
- * cannot be retired by repeated polls.
- */
-export type NewModelPolicyMode = "converge" | "discovery";
+/** Which side of the reconciliation is running. */
+type NewModelPolicyMode = "converge" | "discovery";
 
-export interface NewModelPolicyResult {
+interface NewModelPolicyResult {
   newIds: string[];
   nextBaseline: KnownModelBaseline;
   slugsToDisable: string[];
@@ -45,14 +32,7 @@ export interface NewModelPolicyResult {
   overflow: boolean;
 }
 
-/**
- * Whether a transition actually changes persisted state.
- *
- * `updatedAt` moves on every successful fetch, so comparing whole baselines would report a
- * change every time and rewrite config.json on every catalog convergence — a write amplification
- * that also churns the config generation other writers revalidate against. Only the fields that
- * carry meaning are compared.
- */
+/** Whether a transition actually changes persisted state. */
 function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModelBaseline): boolean {
   if (!prior) return true;
   // Settle an oversized older baseline now: left unmarked, it would absorb the next real arrival too.
@@ -67,12 +47,7 @@ function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModel
   return false;
 }
 
-/**
- * Older builds stopped saving a provider once its active and removed ids passed one shared limit.
- * Models that arrived after that have been visible ever since and may be in use, so the first refresh
- * takes the current roster as known: nothing is hidden, announced or added to a selection. The size
- * alone cannot tell, because a baseline saved with separate limits may legitimately be this large.
- */
+/** Older builds stopped saving a provider once its active and removed ids passed one shared limit. */
 function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly string[]): boolean {
   if (prior.separateLimits === true) return false;
   return new Set([...prior.ids, ...discovered]).size + new Set(prior.removed).size > MAX_KNOWN_MODELS_PER_PROVIDER;
@@ -81,11 +56,7 @@ function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly s
 /** The low to xhigh tiers of one effort family share this key; any other id is its own family. */
 const effortFamilyKey = (id: string): string => id.replace(/-(?:low|medium|high|xhigh)$/, "");
 
-/**
- * Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop.
- * The tiers of an effort family are kept or dropped together: if only a disabled tier survived,
- * the whole family would read as disabled when it returns (#10027).
- */
+/** Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop. */
 function boundedHistory(removed: string[], provider: string, disabledModels: readonly string[] = []): string[] {
   let excess = removed.length - MAX_REMOVED_MODELS_PER_PROVIDER;
   if (excess <= 0) return removed;
@@ -118,10 +89,7 @@ export function applyNewModelPolicy(options: {
   hasSelectedModels?: boolean;
   /** A non-empty selection that is not preset-derived; the only kind `admit` widens. */
   customSelection?: boolean;
-  /**
-   * The user's current disables. An unknown id already listed here (its removed history was dropped,
-   * or it was disabled by hand) is absorbed silently: it is neither announced nor admitted.
-   */
+  /** The user's current disables. */
   disabledModels?: readonly string[];
   now: string;
   /** See {@link NewModelPolicyMode}; defaults to `converge`. */
@@ -293,8 +261,8 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     }
     if (result.arrivals.length) {
       const recent = discovery.recentArrivals ??= {};
-      // Recorded so the status can tell a policy disable from the user's own (#8236); rows from
-      // before these fields keep reading as auto-disabled.
+      // Recorded so the status can tell a policy disable from the user's own; rows from before these
+      // fields keep reading as auto-disabled.
       const policyDisabled = new Set(result.slugsToDisable);
       const admitted = new Set(result.idsToAdmit);
       const rows = result.arrivals.map(row => ({

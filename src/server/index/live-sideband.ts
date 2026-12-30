@@ -59,15 +59,7 @@ const LIVE_SIDEBAND_CLOSE_FALLBACK_MS = 1_000;
  */
 export const LIVE_SIDEBAND_UPSTREAM_OPEN_TIMEOUT_MS = 10_000;
 
-/**
- * Outcome of the upstream sideband handshake performed before the client upgrade.
- *
- * `ok: false` carries the HTTP status the client upgrade must fail with. Only an
- * upgrade failure reaches codex-rs as a connect error, and only a connect error
- * ends its sideband reconnect loop (`realtime_conversation/sideband.rs`: the `Err`
- * arm always breaks). A 101 followed by a close is instead read as `TransportLost`
- * and retried forever against the same, permanently dead call id.
- */
+/** Outcome of the upstream sideband handshake performed before the client upgrade. */
 export type LiveSidebandUpstreamOpenResult =
   | {
       ok: true;
@@ -118,14 +110,7 @@ function releaseLiveSidebandAdmission(ws: ServerWebSocket<WsData>): void {
   ws.data.liveTurnAdmissionLease = undefined;
 }
 
-/**
- * Send one live-sideband frame to the upstream socket.
- *
- * Bun's `WebSocket.send` accepts `string | Blob | BufferSource`, but the DOM-lib
- * `Buffer` can be backed by a `SharedArrayBuffer`, which `BufferSource` rejects.
- * `Uint8Array.from` copies into a fresh `ArrayBuffer`-backed view, so a frame
- * arriving from `node:buffer` still round-trips byte-for-byte.
- */
+/** Send one live-sideband frame to the upstream socket. */
 export function sendUpstreamFrame(upstream: WebSocket, frame: string | Buffer, context?: WsData["authContext"]): void {
   if (context?.kind === "pool") {
     // Unparsed it could carry another account's metadata upstream, so it is refused like a failed send.
@@ -327,16 +312,7 @@ export function beginAudioFinalization(ws: ServerWebSocket<WsData>, raw: string 
   }, ws.data.liveFinalizationMs);
 }
 
-/**
- * Dial the upstream sideband and report whether its handshake reached 101.
- *
- * Bun's client WebSocket does not surface the upstream handshake status, so the
- * result is "opened" or "failed" and nothing finer. That is sufficient for the
- * property this exists to guarantee: the client is never told the relay is live
- * when it is not. Frames the upstream sends before the client socket exists are
- * captured and handed back by `drain`, because a session preamble such as
- * `session.created` arrives immediately after the upstream opens.
- */
+/** Dial the upstream sideband and report whether its handshake reached 101. */
 export function openLiveSidebandUpstream(
   url: string,
   headers: Record<string, string>,

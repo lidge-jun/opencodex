@@ -1,4 +1,3 @@
-/** Read-only manager-to-proxy binding for consent-bound desktop stops. */
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { verifyPidIdentity } from "../config/process-state";

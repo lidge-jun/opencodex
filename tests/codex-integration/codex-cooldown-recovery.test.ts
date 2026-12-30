@@ -231,10 +231,6 @@ describe("Codex cooldown recovery worker", () => {
   });
 
   test("recovers a Team account from a duration-classified monthly snapshot", async () => {
-    // WHAM can legitimately return only an explicitly monthly primary window for a Team
-    // plan (30.4-day window, no secondary). parseUsageQuota then writes monthlyPercent only,
-    // so recovery must accept the window the parser actually classified instead of demanding
-    // a weekly reading because the plan name is not "go"/"free".
     const config = makeConfig(["a"]);
     saveCredential("a");
     cool(config, "a");
@@ -417,9 +413,6 @@ describe("Codex cooldown recovery worker", () => {
   });
 
   test("an older Reserve cooldown never starves the shared scope that can recover", async () => {
-    // Reserve is skipped at the claim site: generic WHAM carries no scope and can never prove a
-    // reserve recovery. Claiming it would spend the account's one claim per pass to settle false,
-    // leaving the shared scope — which this evidence CAN clear — cooled behind it.
     const config = makeConfig(["a"]);
     saveCredential("a");
     cool(config, "a", "reserve", START);
@@ -459,9 +452,6 @@ describe("Codex cooldown recovery worker", () => {
     walk(upstreamModels);
     expect(snapshotPlans.size).toBeGreaterThan(9);
 
-    // Pin the rule INDEPENDENTLY first. Deriving the expectation from
-    // codexQuotaWindowForPlan() below would only prove the loop agrees with itself, so state
-    // the contract in literals: Go and Free bill on the 30-day window, everything else weekly.
     expect(codexQuotaWindowForPlan("go")).toBe("monthly");
     expect(codexQuotaWindowForPlan("free")).toBe("monthly");
     expect(codexQuotaWindowForPlan(" GO ")).toBe("monthly");
@@ -473,7 +463,6 @@ describe("Codex cooldown recovery worker", () => {
     for (const malformed of [{ tier: "go" }, 1, true]) {
       expect(codexQuotaWindowForPlan(malformed)).toBe("weekly");
     }
-    // "free_workspace" is not "free": only the exact names take the monthly window.
     expect(codexQuotaWindowForPlan("free_workspace")).toBe("weekly");
 
     for (const plan of snapshotPlans) {
@@ -487,15 +476,10 @@ describe("Codex cooldown recovery worker", () => {
       expect(isCompleteCodexQuotaRecoverySnapshot({ monthlyPercent: 12, monthlyIsPrimaryWindow: true }, plan)).toBe(true);
     }
 
-    // Monthly-billed Go/Free parse to monthlyPercent only; a weekly-only reading is not
-    // evidence for them.
     expect(isCompleteCodexQuotaRecoverySnapshot({ weeklyPercent: 12 }, "go")).toBe(false);
     expect(isCompleteCodexQuotaRecoverySnapshot({ weeklyPercent: 12 }, "free")).toBe(false);
 
-    // Absent plan follows the parser's weekly default.
     expect(isCompleteCodexQuotaRecoverySnapshot({ weeklyPercent: 12 }, undefined)).toBe(true);
-    // Provenance, not just presence: monthlyPercent alone is evidence for a weekly-quota plan
-    // ONLY when it came from an explicitly-monthly primary window.
     expect(isCompleteCodexQuotaRecoverySnapshot({ monthlyPercent: 12 }, "team")).toBe(false);
     expect(isCompleteCodexQuotaRecoverySnapshot({ monthlyPercent: 12, monthlyIsPrimaryWindow: true }, "team")).toBe(true);
     // Go/Free are governed by the monthly window either way, so the flag is not required.
@@ -522,10 +506,8 @@ describe("Codex cooldown recovery worker", () => {
     expect(getAccountQuota("provenance-probe")?.monthlyIsPrimaryWindow).toBe(true);
     updateAccountQuota("provenance-probe", undefined, undefined, 44, 222);
     expect(getAccountQuota("provenance-probe")?.monthlyIsPrimaryWindow).toBeUndefined();
-    // Missing EVIDENCE still fails closed — that is the guard that matters.
     expect(isCompleteCodexQuotaRecoverySnapshot({}, "plus")).toBe(false);
     expect(isCompleteCodexQuotaRecoverySnapshot(null, "plus")).toBe(false);
-    // An exhausted snapshot is not a recovery no matter how complete it is.
     expect(isCompleteCodexQuotaRecoverySnapshot({ weeklyPercent: 100 }, "plus")).toBe(false);
   });
 

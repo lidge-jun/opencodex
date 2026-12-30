@@ -807,7 +807,8 @@ override changes only the host publication; the container listener remains `0.0.
 Each of these variables applies only to the command that carries it, so keep both overrides on
 every later Compose invocation that recreates the hub — or persist them in the Compose
 environment — or the recreated service returns to the default port. To update
-an existing deployment, run `docker compose build` and recreate the hub with `docker compose up -d`;
+an existing deployment, back up both volumes first and follow
+[Upgrade and roll back the container](#upgrade-and-roll-back-the-container);
 do not repeat the one-time token initialization.
 
 Configure providers with the dashboard through an operator-owned management frontend, or with
@@ -865,6 +866,160 @@ both named volumes and a synthetic catalog survive replacement. This check does 
 real provider account, OAuth callback, custom mount migration, or every CPU architecture; perform
 the authenticated routed-response check above for your deployment.
 
+### Upgrade and roll back the container
+
+**Before every upgrade**, stop the hub, keep the current image under a second tag and copy both volumes to
+one file:
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+Continue only after it prints `backup complete`. The command does nothing if `ocx-before-upgrade.tar` already exists,
+so move both files of an earlier upgrade away first. The `.tar` file contains your logins, API keys and the data-plane
+token. Keep it private, and delete it when you no longer need it. The `.sha256` file holds its checksum, which is
+checked before the backup replaces anything. If your system has no `sha256sum`, use `shasum -a 256` in its place
+in both commands.
+
+Then update the source and start the new image:
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait` succeeds only when the healthcheck passes, which means that `/healthz` answered with status `ok`.
+Run the readiness and catalog checks above as well.
+
+On its first start, the new image saves a state snapshot under `backups/` in `ocx-state` before the server
+opens anything. The snapshot has `config.json`, the state manifest and the machine-link records. `config.json`
+can contain provider API keys, and its copy has the same private permissions. `auth.json`,
+`codex-accounts.json` and the token files are never copied. If the snapshot cannot be written and read back, the
+server does not start and your state stays as it was. Restarting the same image adds no snapshot. A container
+command of your own that replaces the default command skips this step.
+
+:::caution[A restart is not a rollback]
+`restart: unless-stopped` starts the same image on the same volumes again. However often the container fails,
+Docker does not go back to an earlier image or an earlier state. The healthcheck only reports the failure. To go
+back, run the rollback command below.
+:::
+
+**Roll back the image and the state** with one command. It uses the new image to restore what the previous image
+cannot read, and then starts the previous image. It stops at the first step that fails, and you can
+run it again from the start:
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+Nothing is restored if the previous image can read everything, or if the new image was never built or started.
+Otherwise only the settings it cannot read come from the snapshot. Your current logins, API keys and usage history
+stay, and every replaced file is kept under `backups/update-…/live/`.
+
+**To go back more than one upgrade**, you need the image from that time. Each backup command moves the tag
+`opencodex:before-upgrade` to the current image, so also give the image a tag of its own before every upgrade, for
+example `docker image tag opencodex:local opencodex:before-2027-01-15`. List the snapshots with the newer image, which
+has the command for it:
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+In the rollback command, add the name of the snapshot after `restore` and use your own tag in place of
+`opencodex:before-upgrade`. An older snapshot is deleted at some point after its image could also read the state of a
+later one. If the one you need is no longer listed, only the volume backup from that upgrade leads back to its image,
+as described at the end of this section.
+
+| State in the volume | Result with the previous image |
+| --- | --- |
+| Written by the newer image in formats the previous image reads | It starts and keeps fields it does not know. |
+| Has a newer format of a file in the snapshot | It must start after the restore. An image that has this check refuses to start before it. An older image does not check, so always use the command above. |
+| Has a newer format of another file, such as a login store | The restore refuses and changes nothing. See what to do then below. |
+
+An image also refuses state that only a later image can read. It then exits before the server starts and leaves
+every file as it is.
+
+**If the restore refuses**, read its message first. If a restore did not finish, do not start any image yet. Finish the
+restore of the snapshot that the message names, and then run the rollback command again:
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+If the message says that an image cannot read the current state, no snapshot covers the newer format. The previous image
+must not start on this state. Keep using the newer image, which can read it:
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+As a last resort, you can replace both volumes with the backup.
+
+:::danger[This brings old logins and old usage records back]
+Everything written since the backup leaves the volumes. A login that was renewed since then can be rejected by its
+provider, and you then have to sign in again. Budgets and reset credits that were used since then count as unused and
+can be spent a second time.
+:::
+
+First save the current volumes, and continue only after it prints `current state saved`:
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+Then replace them. The first two lines compare the backup with its checksum. If they fail, nothing is replaced, and you
+must not use this backup. If a later step fails, run this command again:
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+Three details apply to all these commands:
+
+- With `pull_policy: build`, as in the remote Git example, set `pull_policy: never` first. Otherwise Compose
+  builds the new version again and does not start the tagged image.
+- Tags are local names. `docker image inspect --format '{{.Id}}' opencodex:before-upgrade` prints the exact image,
+  and you can use this ID in place of the tag.
+- The tar commands use the default home paths. If you changed `CODEX_HOME`, back up and restore that path as well.
+
+If the container then reports `Proxy ownership is unverified`, follow
+[Restarts after an unclean exit](#restarts-after-an-unclean-exit).
+
 ### Restarts after an unclean exit
 
 A container runs the proxy as PID 1 on every start. After an unclean exit (an OOM kill, a crash, a
@@ -898,7 +1053,8 @@ ocx config set hub.managementIngress '{"enabled":false}'
 ocx service restart
 ```
 
-For a container rollback, retain both named state volumes and their mappings. An older image
+For a container rollback, use the commands in
+[Upgrade and roll back the container](#upgrade-and-roll-back-the-container), and retain both named state volumes and their mappings. An older image
 can still use `CODEX_HOME=/home/bun/.codex` when that directory remains mounted; do not revert
 to an older Compose file that drops the Codex mount. Do not merge the homes or rerun token bootstrap.
 For a service rollback, stop the branch service and repair the prior release against the same

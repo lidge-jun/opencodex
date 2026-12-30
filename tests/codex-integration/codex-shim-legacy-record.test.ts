@@ -396,7 +396,6 @@ describe("other Windows shim consumers refuse an invalid record", () => {
     expect(installCodexShim()).toMatchObject({ installed: false, refused: true });
     expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("ineligible");
     expect(snapshot()).toEqual(before);
-    // The writer itself refuses a shared or linked wrapper path even without a record.
     expect(() => writeShim(wrapperPath, originalPath)).toThrow("not a private regular file");
     expect(fs.readFileSync(victim, "utf8")).toBe(before[victim]!);
   });

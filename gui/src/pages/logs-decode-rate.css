@@ -1,7 +1,4 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/* Keep timing-basis labels readable inside the fixed-width rate column in every locale. */
 .logs-stack-end.logs-decode-rate { display: flex; white-space: normal; }
 .logs-decode-rate > span:first-child { white-space: nowrap; }
 .logs-decode-rate .text-caption { font-family: var(--font-ui); overflow-wrap: break-word; }

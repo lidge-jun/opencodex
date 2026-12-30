@@ -144,7 +144,7 @@ test("no file doubles quotation marks for PowerShell by hand", () => {
  */
 const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
   "a number": {
-    "src/codex/app-server-processes.ts": ["pid"], "src/codex/prompt-lock-owner.ts": ["pid"], "src/config/process-state.ts": ["pid"],
+    "src/codex/app-server-processes.ts": ["pid"], "src/codex/prompt-lock-owner.ts": ["pid"], "src/config/process-state.ts": ["pid"], "src/update/selector.mjs": ["pid"],
     "src/server/recorded-pid-identity.ts": ["pid"], "src/service/desktop-supervision.mjs": ["pid"], "src/codex/desktop-app/windows.ts": ["current", "root.pid"],
     "src/service/windows-process-evidence.ts": ["ownerCutoffMs"], "src/lib/windows-elevation.ts": ["xml.byteLength", "expectedExisting!.byteLength"],
     "src/link/remote-windows.ts": ["bytes.length", "port", "budget"], "desktop/scripts/installed-gate-platforms.ts": ["pid"],
@@ -181,6 +181,7 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
     "src/claude/shell-tier-fallback.ts": ["CLAUDE_CODE_TIER_FILLS.minClaudeCode", "held.join(\" || \")", "major", "minor", "patch",
       "tiers.map((tier, index) => ` if ${held[index]}; then export ${tier.name}=${quote(tier.older)}; fi`).join(\"\\n\")"],
     "src/link/ssh-argv.ts": ["cmd.launcher", "overwriteEphemeral", "major", "minor", "patch", "cmd.lacksMarker", "ephemeral", "kind", "entry", "clock"],
+    "src/update/selector.mjs": ["PRIVATE_VARIABLES.slice(1).map(name => name.toLowerCase())", "quote(home + \"/update\")", "runtimes.join(\" \")", "quote(nodePath)", "quote(home + \"/update/selector.mjs\")", "start", "quote(home + \"/update/safe-mode.mjs\")", "target", "quote(log)", "existing"],
     "src/update/job.ts": ["detail"], "src/adapters/cursor/tool-guidance.ts": ["shellBridgeLabel", "quotedNames(structuredEditNames)"],
     "src/adapters/m365-copilot/fenced.ts": ["shell.function.name", "longWrite"],
   },

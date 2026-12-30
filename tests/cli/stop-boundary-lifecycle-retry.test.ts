@@ -1,8 +1,3 @@
-/**
- * The restore boundary of `ocx stop` reads connection ownership under the client lifecycle lock (L).
- * L belongs to the OS user and never waits, so any other holder used to fail a stop whose proxy was
- * already down. Only that contention is retried, for a bounded time. Everything else stays unproven.
- */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -92,7 +87,6 @@ describe("restore boundary lifecycle contention", () => {
       withLifecycle: () => { attempts += 1; throw coded("client_lifecycle_busy"); } })).toBe("unproven");
     expect(attempts).toBeGreaterThan(1);
     expect(reads).toBe(0);
-    // The wait uses most of the budget and stops short of it.
     expect(time.elapsed()).toBeGreaterThan(RETRY_BUDGET_MS / 2);
     expect(time.elapsed()).toBeLessThan(RETRY_BUDGET_MS);
   });
@@ -107,7 +101,6 @@ describe("restore boundary lifecycle contention", () => {
         if (time.now() < deadlineAt || starts.length === 1) throw coded("client_lifecycle_busy");
         return work(LEASE);
       } })).toBe("unproven");
-    // A spent deadline still gets the one attempt a stop always made.
     expect(starts[0]).toBe(0);
     expect(starts.slice(1).every(start => start < deadlineAt)).toBe(true);
     expect(starts.length > 1).toBe(deadlineAt > 25);

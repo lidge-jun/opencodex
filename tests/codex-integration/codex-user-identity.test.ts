@@ -332,22 +332,17 @@ test("H is keyed by state database identity and is never N's or K's path", () =>
   const historyA = resolveCodexHistorySerializationDatabasePath(identity, canonicalHome, stateDbA);
   const historyB = resolveCodexHistorySerializationDatabasePath(identity, canonicalHome, stateDbB);
 
-  // Three distinct exclusions, never sharing a database.
   expect(new Set([nativePath, catalogPath, historyA]).size).toBe(3);
 
-  // A second state database under the SAME home is a different H, while N and K
-  // are unchanged — the property that keying H on the home alone would destroy.
   expect(historyB).not.toBe(historyA);
   expect(resolveCodexCoordinatorDatabasePath(identity, canonicalHome)).toBe(nativePath);
   expect(resolveCodexCatalogSerializationDatabasePath(identity, canonicalHome)).toBe(catalogPath);
 
-  // Stable across calls, and living in its own directory rather than N's or K's.
   expect(resolveCodexHistorySerializationDatabasePath(identity, canonicalHome, stateDbA))
     .toBe(historyA);
   expect(parse(historyA).dir).not.toBe(parse(nativePath).dir);
   expect(parse(historyA).dir).not.toBe(parse(catalogPath).dir);
 
-  // A relative state database is refused rather than silently keyed on its text.
   expect(() => resolveCodexHistorySerializationDatabasePath(identity, canonicalHome, "state_5.sqlite"))
     .toThrow();
 });

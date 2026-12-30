@@ -2,15 +2,8 @@ import { useId, type ReactNode } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons";
 import { IconAlert, IconCheck, IconInfo } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
-
-/*
- * v2 building blocks shared by the Startup protection, Remote Link and Remote Workspace pages,
- * after the React Bits Pro Application UI panels: an outer surface that carries the heading,
- * an inset body one step closer to the canvas, hairline rules, quiet neutrals. Colour only
- * ever marks state, and never alone: a badge carries a word, a banner an icon shape.
- */
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 
 export type Tone = "ok" | "warn" | "err" | "neutral";
 
@@ -187,11 +180,11 @@ export function HelpRegion({ id, open, children, className }: { id: string; open
 export function PageHeader({ title, subtitle, actions }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex min-w-0 flex-1 basis-60 flex-col gap-1">
         <h2 className="m-0 text-title font-semibold tracking-[-0.025em] text-fg">{title}</h2>
         {subtitle && <p className="m-0 max-w-[68ch] text-[14px] leading-5 text-fg-muted">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>}
     </header>
   );
 }

@@ -1,18 +1,3 @@
-/**
- * What the pool remembers about a refused refresh grant and about an access token upstream rejects.
- *
- * Two records live here, and both decide whether another `POST /oauth/token` may be sent.
- *
- * - The grant fence. The token endpoint called a refresh token dead, so nobody sends it again.
- * - The same-bearer budget. Upstream answered 401 to an access token, and refreshing returned that
- *   same access token. Two such rounds are enough evidence; a third refresh would change nothing.
- *
- * One rule decides about a used-up token: an account needs a new login when upstream rejected the token
- * on that account and the token's shared count has reached the limit. Every write below applies it.
- *
- * This module changes record objects and holds process state. `account-store.ts` owns the file and its
- * lock, and every write goes through it.
- */
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,9 +18,8 @@ import { liveBearerGraceUntil } from "./token-expiry";
 type RecordStore = Record<string, CodexAccountCredentialRecord>;
 
 /** What `account-store.ts` lends to this module. It imports this one, so it hands these over at load. */
-export interface AccountStorePort {
+interface AccountStorePort {
   load(): RecordStore;
-  /** Run `attempt` on a freshly loaded store under the config lock and save it when it changed. */
   update<R>(attempt: (store: RecordStore) => { value: R; changed: boolean; routable?: boolean }): R;
   isContention(error: unknown): boolean;
   accessTokenGeneration(record: CodexAccountCredentialRecord): number;
@@ -51,10 +35,6 @@ function accountStore(): AccountStorePort {
 // Changes that are not on disk yet
 // ---------------------------------------------------------------------------------------------
 
-/**
- * A change of the records, applied again to every load until a write has saved it. It judges the records it
- * gets, so it does nothing where a newer login or validation came first. Returns whether it changed any.
- */
 type RecordChange = (store: RecordStore, remaining?: ReadonlySet<string>) => boolean;
 interface UnsavedChange {
   home: string;
@@ -63,13 +43,8 @@ interface UnsavedChange {
   /** After partial publication, only the holders we could not read still need the change. */
   remaining?: ReadonlySet<string>;
   rotation?: PendingRotation;
-  /** Runs once the change is saved, or has nothing to change any more. */
   settled?: () => void;
 }
-/**
- * In the order they were found out. The config lock can be busy and the store unwritable, but this process
- * acts on what it knows: all readers see the store as if these were saved, and the next write saves them.
- */
 // `var`, as above: the store can be read before this module has run.
 var unsavedChanges: Map<string, UnsavedChange> | undefined;
 interface AppliedChange { key: string; entry: UnsavedChange; missing: string[]; changed: boolean }
@@ -110,7 +85,7 @@ export function unsavedChangesStored(store: RecordStore): void {
 }
 
 /** Apply a change in this process from now on, without saving it. The next write of any kind does that. */
-export function keepUnsaved(key: string, change: RecordChange, settled?: () => void, targets: readonly string[] = []): UnsavedChange {
+function keepUnsaved(key: string, change: RecordChange, settled?: () => void, targets: readonly string[] = []): UnsavedChange {
   const id = homeKey(key);
   const entry: UnsavedChange = { home: getConfigDir(), targets, change, ...(settled ? { settled } : {}) };
   const unsaved = unsavedChanges ??= new Map();
@@ -178,10 +153,6 @@ function ownsCredential(record: CodexAccountCredentialRecord | undefined): recor
 // Evidence against a login, and what refutes it
 // ---------------------------------------------------------------------------------------------
 
-/**
- * Everything found out about one token up to some moment shares a witness. A success refutes it, and
- * evidence gathered later gets a new one. The evidence alone keeps a witness alive.
- */
 interface Witness { refuted: boolean }
 const witnesses = new Map<string, WeakRef<Witness>>();
 function witnessOf(subject: string): Witness {
@@ -200,11 +171,6 @@ function refute(subject: string): void {
   witnesses.delete(homeKey(subject));
 }
 
-/**
- * What was known about an account when a failure of its credential arrived. The failure can be written much
- * later, when the config lock is free or another refresh has ended. It counts only if nothing since then
- * has proved the login good, in this process or in another one.
- */
 export interface AccountEvidence {
   generation: number;
   /** The last completed validation known then. */
@@ -213,7 +179,6 @@ export interface AccountEvidence {
 }
 type EvidenceSubject = Pick<CodexAccountCredentialRecord, "credential" | "deletedAt" | "generation" | "accessTokenGeneration" | "codexValidation">;
 
-/** Whether the record still holds the token that was handed out at `generation`. */
 const holdsTokenOf = <T extends EvidenceSubject>(record: T | undefined, generation: number): record is T & { credential: NonNullable<EvidenceSubject["credential"]> } =>
   !!record?.credential && record.deletedAt == null
   && accountStore().accessTokenGeneration(record as CodexAccountCredentialRecord) <= generation && generation <= record.generation;
@@ -226,11 +191,9 @@ export function gatherEvidence(id: string, generation: number): AccountEvidence 
     return { generation, validation: record.codexValidation, bearer: witnessOf(bearerFingerprintFor(record.credential.accessToken)) };
   } catch { return undefined; }
 }
-/** Whether evidence that names a reason still applies to the record. A mere 2xx does not refute such a reason. */
 export function evidenceStands(record: EvidenceSubject | undefined, evidence: AccountEvidence): boolean {
   return holdsTokenOf(record, evidence.generation) && record.codexValidation === evidence.validation;
 }
-/** Whether a 401 without a reason still applies: an accepted request refutes it as well. */
 const rejectionStands = (record: EvidenceSubject | undefined, evidence: AccountEvidence): boolean =>
   !evidence.bearer.refuted && evidenceStands(record, evidence);
 export const verdictStandsFor = (id: string, evidence: AccountEvidence): boolean => evidenceStands(accountStore().load()[id], evidence);
@@ -253,11 +216,6 @@ export function gatherRejection(id: string, generation: number): AccountEvidence
   return evidence;
 }
 
-/**
- * The evidence behind an error, for each account the refused credential belongs to. It is gathered when the
- * response arrives, before its body is read, and stays with the error: everybody who handles the error
- * judges the same moment.
- */
 type EvidenceByAccount = ReadonlyMap<string, AccountEvidence>;
 const failureEvidence = new WeakMap<object, EvidenceByAccount>();
 export function withEvidence<E>(error: E, evidence: EvidenceByAccount | undefined): E {
@@ -274,7 +232,7 @@ export function accountEvidence(id: string, generation: number): EvidenceByAccou
 
 /** The evidence of the 401 that answered a request, kept with the request's account context. */
 const requestRejections = new WeakMap<object, AccountEvidence>();
-export function noteRequestRejection(context: object, evidence: AccountEvidence): void { requestRejections.set(context, evidence); }
+function noteRequestRejection(context: object, evidence: AccountEvidence): void { requestRejections.set(context, evidence); }
 /** For a 401 whose body is read before the outcome is recorded. */
 export function noteArrivedRejection(context: { kind: string; accountId?: string | null; generation?: number } | undefined, status: number): void {
   if (status !== 401 || context?.kind !== "pool" || !context.accountId || context.generation === undefined) return;
@@ -370,10 +328,6 @@ export function rememberFailedGrant(fingerprint: string, failure: RefreshGrantFa
 export function failedGrantForgotten(fingerprint: string): void {
   failedGrantFingerprints.delete(homeKey(fingerprint));
 }
-/**
- * Whether a refusal still says something about an account that holds the grant now. A login since then was
- * issued the grant anew, and a completed validation allows another try.
- */
 const refusalStands = (id: string, record: CodexAccountCredentialRecord | undefined, holders: EvidenceByAccount): boolean => {
   const evidence = holders.get(id);
   return evidence !== undefined && record?.generation === evidence.generation && evidenceStands(record, evidence);
@@ -408,10 +362,6 @@ export function liveBearerUntil(id: string, record: CodexAccountCredentialRecord
   return liveBearerGraceUntil(record.credential, failure.failedAtMs);
 }
 
-/**
- * A stored verdict about the token or the login itself. It holds after a restart as well: the account
- * neither sends its token nor refreshes it. A dead grant is the fence's business, which allows for grace.
- */
 export function terminalVerdict(record: CodexAccountCredentialRecord): RefreshGrantFailure | undefined {
   const code = record.lastCodexValidationTerminal === true ? record.lastCodexValidationCode : undefined;
   if (code !== undefined && (code === SAME_BEARER_CODE || code === "workspace_mismatch" || TERMINAL_401_CODES.has(code))) {
@@ -422,13 +372,6 @@ export function terminalVerdict(record: CodexAccountCredentialRecord): RefreshGr
   return state?.rejected && state.count >= SAME_BEARER_LIMIT ? { reason: "revoked", code: SAME_BEARER_CODE, failedAtMs: 0 } : undefined;
 }
 
-/**
- * Write the fence onto every record holding the grant. Returns whether any record changed.
- *
- * If one of them has logged in or was validated since the refusal arrived, nothing is written: the grant may
- * be tried again, and another refusal comes with a stamp of its own. A verdict that names a reason says more
- * about the account than the refused grant does, so it stays.
- */
 export function stampFailedGrant(store: RecordStore, fingerprint: string, { failure, holders }: LocalGrantFence): boolean {
   const owners = Object.entries(store).filter(([, record]) => ownsCredential(record) && recordGrantFingerprint(record) === fingerprint);
   if (owners.some(([id, record]) => !refusalStands(id, record, holders))) return false;
@@ -462,24 +405,6 @@ export function liftGrantFence(store: RecordStore, fingerprint: string): void {
     const { refreshGrantFailedFingerprint: _fence, refreshGrantFailedAt: _at, refreshGrantFailedCode: _code, ...rest } = record;
     store[id] = rest;
   }
-}
-
-/**
- * Keep the new grant of a refresh whose access token names another workspace.
- *
- * The old grant is spent, so the new one must be saved. Its access token must not be: the account's
- * requests carry this workspace's header, and the pair would not match. The account and its aliases in
- * the same workspace keep the grant without a token and are terminal until a new login. The grant itself
- * was not refused: an account of another workspace may hold it too, so it gets no fence.
- *
- * Returns the changed accounts at their new generations; none when the account was replaced meanwhile.
- */
-export function holdMismatchedGrant(
-  store: RecordStore, id: string, generation: number, refreshToken: string,
-): { id: string; generation: number }[] {
-  const owner = store[id];
-  if (!ownsCredential(owner) || owner.generation !== generation) return [];
-  return holdWorkspaceGrant(store, recordGrantFingerprint(owner), owner.credential.chatgptAccountId, refreshToken);
 }
 
 interface PendingRotation {
@@ -539,8 +464,6 @@ export function keepMismatchedGrant(
   const spentGrant = recordGrantFingerprint(owner);
   const workspace = owner.credential.chatgptAccountId;
   if (spentGrant) advancePendingRotations(spentGrant, workspace, { refreshToken });
-  // The config lock can fail before the publication attempt enumerates
-  // holders. Start with the immutable pre-exchange snapshot in either case.
   const targets = new Map<string, number>();
   for (const [key, row] of Object.entries(dispatched)) {
     if (ownsCredential(row) && row.credential.chatgptAccountId === workspace && recordGrantFingerprint(row) === spentGrant) {
@@ -562,6 +485,21 @@ export function keepMismatchedGrant(
   return held;
 }
 
+/** An account after a refresh whose access token names another workspace. */
+export function heldWithoutAccessToken(record: CodexAccountCredentialRecord, refreshToken: string): CodexAccountCredentialRecord {
+  const { sameBearer401State: _state, accessTokenGeneration: _introduced, ...rest } = record;
+  return {
+    ...rest,
+    credential: { ...record.credential!, accessToken: "", refreshToken, expiresAt: 0 },
+    generation: record.generation + 1,
+    refreshGrantFingerprint: refreshGrantFingerprintForToken(refreshToken),
+    lastCodexValidationStatus: "failed",
+    lastCodexValidationError: "refresh_revoked",
+    lastCodexValidationCode: "workspace_mismatch",
+    lastCodexValidationTerminal: true,
+  };
+}
+
 function holdWorkspaceGrant(
   store: RecordStore, spentGrant: string | undefined, workspace: string, refreshToken: string,
   targets?: ReadonlyMap<string, number>, remaining?: ReadonlySet<string>,
@@ -571,17 +509,7 @@ function holdWorkspaceGrant(
     if (remaining && !remaining.has(heldId)) continue;
     if (targets && targets.get(heldId) !== record.generation) continue;
     if (!ownsCredential(record) || recordGrantFingerprint(record) !== spentGrant || record.credential.chatgptAccountId !== workspace) continue;
-    const { sameBearer401State: _state, accessTokenGeneration: _introduced, ...rest } = record;
-    store[heldId] = {
-      ...rest,
-      credential: { ...record.credential, accessToken: "", refreshToken, expiresAt: 0 },
-      generation: record.generation + 1,
-      refreshGrantFingerprint: refreshGrantFingerprintForToken(refreshToken),
-      lastCodexValidationStatus: "failed",
-      lastCodexValidationError: "refresh_revoked",
-      lastCodexValidationCode: "workspace_mismatch",
-      lastCodexValidationTerminal: true,
-    };
+    store[heldId] = heldWithoutAccessToken(record, refreshToken);
     held.push({ id: heldId, generation: record.generation + 1 });
   }
   return held;
@@ -631,7 +559,6 @@ const liveClaims = new Map<string, Promise<unknown>>();
 const countedRounds = (rounds: string[]): Pick<SameBearer401State, "count" | "rounds"> =>
   ({ count: rounds.length, ...(rounds.length > 0 ? { rounds } : {}) });
 
-/** The record's state if it describes the stored token; damaged or outdated state reads as none. */
 function sameBearerState(record: CodexAccountCredentialRecord): SameBearer401State | undefined {
   const state: unknown = record.sameBearer401State;
   if (!ownsCredential(record) || !state || typeof state !== "object") return undefined;
@@ -662,14 +589,7 @@ function bearerHistory(records: readonly CodexAccountCredentialRecord[], bearerF
   };
 }
 
-/**
- * Refusals that still apply after `next` replaces a record's credential.
- *
- * Upstream can rotate only the grant; the rejected token then keeps its history. An account that gets
- * the token of another one, adopted from `owner` or issued for its own grant, shares the count. Whether
- * the token was rejected here, and a verdict about it, stay with an account that keeps its token. The
- * fence stays with a kept grant.
- */
+/** Refusals that still apply after `next` replaces a record's credential. */
 export function carriedRefusals(
   store: RecordStore, record: CodexAccountCredentialRecord, next: { accessToken: string; refreshToken: string }, owner: CodexAccountCredentialRecord = record,
 ): Partial<CodexAccountCredentialRecord> {
@@ -699,7 +619,6 @@ export function currentBearerRound(store: RecordStore, id: string): string | nul
   return (accessToken && bearerHistory(Object.values(store), bearerFingerprintFor(accessToken))?.rounds?.at(-1)) || null;
 }
 
-/** Whether a round of the account's token counts now. An accepted request ends that. */
 export function hasCountedRound(id: string): boolean {
   try { return currentBearerRound(accountStore().load(), id) !== null; } catch { return false; }
 }
@@ -717,7 +636,7 @@ export function onBearerVerdictLifted(listener: (id: string, generation: number)
   liftListeners.add(listener);
 }
 /** Call after the cleared records are saved. */
-export function announceLiftedVerdicts(lifted: readonly LiftedVerdict[]): void {
+function announceLiftedVerdicts(lifted: readonly LiftedVerdict[]): void {
   for (const { id, generation } of lifted) for (const listener of liftListeners) listener(id, generation);
 }
 
@@ -769,7 +688,6 @@ export function noteCodexBearerAccepted(id: string, generation: number): void {
   } catch { return; }
   if (!accepted) return;
   const { bearer, seen } = accepted;
-  // One that is not saved yet has cleared its part in what this process sees. Together they clear both.
   const earlier = savingAcceptances.get(homeKey(bearer));
   if (earlier) {
     seen.holders = [...new Set([...earlier.holders, ...seen.holders])];
@@ -789,15 +707,9 @@ export function noteCodexBearerAccepted(id: string, generation: number): void {
   });
 }
 
-/**
- * Upstream accepted this token: forget its rejections on every account holding it, and the terminal
- * verdict that rested on them. A verdict with another cause stays. A refresh still running for a claim
- * keeps the claim, marked so that its settlement does not count the rejection it started from. Returns
- * whether any record changed, and the accounts whose verdict was lifted.
- *
- * Only the evidence of that moment goes; later rounds and rejections still count.
- */
-export function clearBearerRejections(
+// Upstream accepted this token: forget its rejections on every account holding it, and the terminal
+// verdict that rested on them.
+function clearBearerRejections(
   store: RecordStore, bearerFingerprint: string, seen: BearerAcceptance, remaining?: ReadonlySet<string>,
 ): { changed: boolean; lifted: LiftedVerdict[] } {
   let changed = false;
@@ -902,7 +814,7 @@ function claimAbandoned(claim: ActiveClaim): boolean {
   return !holderPidMayBeAlive(claim.ownerPid) || startsDiffer(claim.processStartTimeMs, processStartTimeMs(claim.ownerPid));
 }
 
-export type SameBearerClaim =
+type SameBearerClaim =
   /** The stored token is no longer the rejected one. */
   | { kind: "superseded" }
   | { kind: "exhausted"; generation: number }
@@ -923,7 +835,6 @@ const quarantined = (record: CodexAccountCredentialRecord): CodexAccountCredenti
   lastCodexValidationTerminal: true,
 });
 
-/** The token a 401 was about, and the generation of the record it was read from. */
 export interface RejectedBearer {
   rejectedAccessToken: string;
   rejectedGeneration: number;
@@ -948,10 +859,6 @@ function withRejection(store: RecordStore, id: string, rejectedGeneration: numbe
   return rounds.length >= SAME_BEARER_LIMIT ? quarantined(noted) : noted;
 }
 
-/**
- * Keep a 401 on record although no recovery follows it, for example after the one replay. Returns whether
- * the account now needs a new login.
- */
 export function noteCodexBearerRejected(id: string, generation: number, evidence = gatherEvidence(id, generation)): boolean {
   try {
     // The main account, linked sources and replaced credentials have nothing to record.
@@ -971,15 +878,8 @@ const evidenceKey = (kind: string, id: string, { generation, validation = "" }: 
 
 /** What a failure says about an account's login, and what has to hold for it to count. */
 export interface ValidationFailure {
-  /**
-   * Write only while the stored record is still at this generation.
-   *
-   * A validation attempt is not atomic with the store: an operator can re-authenticate the
-   * account, or another writer can commit a refresh, while a probe is still in flight. Without
-   * this fence the late failure lands on whatever credential happens to be there and brands a
-   * freshly installed one dead. Declining to write is the safe direction — the failure cannot be
-   * attributed to a credential the caller never observed.
-   */
+  // A validation attempt is not atomic with the store: an operator can re-authenticate the account,
+  // or another writer can commit a refresh, while a probe is still in flight.
   expectedGeneration?: number;
   /** The grant itself is revoked or expired; only a re-login clears it. */
   terminal?: boolean;
@@ -990,7 +890,6 @@ export interface ValidationFailure {
   /** Leave a verdict that names a reason in place. A refused grant says less about the account. */
   keepsVerdict?: boolean;
 }
-/** Returns whether the verdict applies (false when the fence declined it). */
 export function failValidation(store: RecordStore, id: string, reason: string, options: ValidationFailure): boolean {
   const current = store[id];
   if (!current || current.deletedAt != null || !current.credential) return false;
@@ -1022,7 +921,6 @@ function failSoon(id: string, reason: string, evidence: AccountEvidence, options
 export const failedWith = (id: string, generation: number, error: unknown): AccountEvidence | undefined =>
   evidenceOf(error)?.get(id) ?? gatherEvidence(id, generation);
 
-/** Record a failed warmup, its 401 included. A busy config lock delays the record and does not lose it. */
 export function noteCodexWarmupFailure(id: string, generation: number, reason: string, error: unknown): void {
   const evidence = failedWith(id, generation, error);
   if (!evidence) return;
@@ -1045,7 +943,6 @@ export function markCodexBearerTerminal(id: string, generation: number, code: st
   rejectionRecorded(id, evidence);
 }
 
-/** The token endpoint refused the account's grant for good, or the store said so. Save the verdict for every health surface. */
 export function noteCodexRefreshFailure(id: string, generation: number, error: { reason: string; code?: string }): void {
   const evidence = failedWith(id, generation, error);
   // A used-up token has its verdict in the store already, where a later 2xx can lift it.
@@ -1053,10 +950,6 @@ export function noteCodexRefreshFailure(id: string, generation: number, error: {
   failSoon(id, `refresh_${error.reason}`, evidence, { terminal: true, keepsVerdict: true, ...(error.code ? { code: error.code } : {}) }, "a refused Codex refresh");
 }
 
-/**
- * The account's token is used up and has expired, and `error` said so. Store that as its verdict, where a
- * later 2xx can lift it. Returns true when the token's history is gone already: a refresh may help again.
- */
 export function usedUpBearerRecovered(id: string, error: { code?: string; credentialGeneration?: number }): boolean {
   const { code, credentialGeneration: rejectedGeneration } = error;
   if (code !== SAME_BEARER_CODE || rejectedGeneration === undefined) return false;
@@ -1072,13 +965,7 @@ export function usedUpBearerRecovered(id: string, error: { code?: string; creden
   } catch { return false; /* The next request finds the same and tries again. */ }
 }
 
-/**
- * Take the one refresh a rejected token may have at a time. Runs under the config lock, so the lease,
- * the in-process entry and the stored claim appear together.
- *
- * The budget belongs to the token: every account holding it shares one count and one claim.
- */
-export function claimSameBearerRefresh(
+function claimSameBearerRefresh(
   store: RecordStore, id: string, rejected: RejectedBearer, outcome: Promise<unknown>,
 ): { claim: SameBearerClaim; changed: boolean } {
   const { rejectedAccessToken: accessToken, rejectedGeneration } = rejected;
@@ -1127,11 +1014,7 @@ export function claimSameBearerRefresh(
   };
 }
 
-/**
- * Record how a claimed refresh ended. Only records still carrying this claim change, so a settlement
- * that arrives after the claim was replaced does nothing.
- */
-export function settleSameBearerRefresh(
+function settleSameBearerRefresh(
   store: RecordStore, id: string, claimId: string, outcome: ForcedRefreshOutcome, grantDead: boolean, rejection?: AccountEvidence, remaining?: ReadonlySet<string>,
 ): { quarantine: boolean; changed: boolean } {
   let quarantine = false;
@@ -1174,15 +1057,10 @@ export type SameBearerRecovery<T> =
   /** Another process is refreshing this token. */
   | { kind: "busy" };
 
-export interface SameBearerRecoveryStore<T> {
-  /** Run `attempt` on a freshly loaded store under the config lock and save it when it changed. */
+interface SameBearerRecoveryStore<T> {
   update<R>(attempt: (store: RecordStore) => { value: R; changed: boolean }): R;
   isContention(error: unknown): boolean;
   isGrantDead(error: unknown): boolean;
-  /**
-   * Start the forced refresh. `settled` reports its real end, even after every caller has left. `refuted` is
-   * asked again right before the request, which can wait long for the grant's lock.
-   */
   refresh(settled: (outcome: ForcedRefreshOutcome) => void, refuted?: () => boolean): Promise<T>;
 }
 /** The 401 behind a forced refresh was refuted before the refresh was sent, so the grant was not spent. */
@@ -1236,8 +1114,6 @@ export async function recoverSameBearer<T extends { rotated: boolean; generation
   if (claim.kind === "busy") {
     if (!claim.local) return { kind: "busy" };
     const running = claim.local as typeof outcome.promise;
-    // One refresh answers every request of the account that asked for it. A rotated token, and any
-    // other account holding the same one, is looked up again: the store now has its own answer.
     if (outcomeOwner.get(running) !== id) await running.catch(() => {});
     else {
       const recovery = await running;
@@ -1284,7 +1160,7 @@ export async function recoverSameBearer<T extends { rotated: boolean; generation
 }
 
 /** The generation of the credential a failure is about, when the error carries it. */
-export function failedCredentialGeneration(cause: unknown): number | undefined {
+function failedCredentialGeneration(cause: unknown): number | undefined {
   const generation = cause instanceof Error ? (cause as { credentialGeneration?: unknown }).credentialGeneration : undefined;
   return typeof generation === "number" ? generation : undefined;
 }

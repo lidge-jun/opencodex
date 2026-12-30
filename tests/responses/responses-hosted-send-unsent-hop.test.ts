@@ -157,7 +157,6 @@ for (const claimed of [false, true]) for (const sent of [false, true]) test(`sid
   } finally { resume(); sidecar.release(); translatorBudget.dispose(); }
 });
 
-/** Reserve a recovery hop after a consumed initial send with observable refunds. */
 function hopOwner(maxTargetTransitions = 1) {
   let charges = 0, refunds = 0;
   const budget = createRequestExecutionBudget({ baseSendAllowance: 1, maxTotalModelSends: 2,

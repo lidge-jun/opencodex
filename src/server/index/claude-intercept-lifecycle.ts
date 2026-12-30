@@ -36,7 +36,7 @@ export interface ClaudeInterceptLifecycle<T> {
   stop(): Promise<void>;
 }
 
-export function buildInterceptDesiredClients(
+function buildInterceptDesiredClients(
   config: OcxConfig,
   observed?: ClaudeDesktopModeObservation | (() => ClaudeDesktopModeObservation),
 ): () => ClaudeFirstPartyDesired {
@@ -50,19 +50,14 @@ export function buildInterceptDesiredClients(
   };
 }
 
-export interface LoadPickerRoutesDeps {
+interface LoadPickerRoutesDeps {
   loadConfig?: () => OcxConfig;
   fetchAllModels?: (config: OcxConfig) => Promise<CatalogModel[]>;
   resolveEntitlements?: (config: OcxConfig) => Promise<CodexModelEntitlementSnapshot>;
   desktopNativeCandidates?: (config: OcxConfig) => readonly string[];
 }
 
-/**
- * Routes for Desktop's Code-tab picker: the same entitlement-admitted discovery inputs `/v1/models`
- * and 3P discovery use (plus `claudeCode.desktopModelVisibility`), read from persisted config at
- * call time. Dynamic imports keep the catalog and discovery off the synchronous startup path.
- */
-export async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {}): Promise<PickerRouteInput> {
+async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {}): Promise<PickerRouteInput> {
   const [
     { loadConfig },
     { fetchAllModels },

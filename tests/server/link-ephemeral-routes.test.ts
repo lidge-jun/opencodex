@@ -101,7 +101,6 @@ describe("POST /api/link/ephemeral", () => {
       apiKeyId: answer.body!.apiKeyId, createdAt: new Date(NOW).toISOString(), childKind: "ephemeral",
       lease: { instanceId: "vm-a", generation: 1, expiresAt: new Date(NOW + 600_000).toISOString(), keyFingerprint: leaseKeyFingerprint(answer.body!.key) },
     });
-    // The key is stored nowhere on the Home: not a config key, not in links.json.
     expect(keyIds(h.cfg)).toEqual([]);
     expect(JSON.stringify(h.store)).not.toContain(answer.body!.key);
     expect(h.events).not.toContain("issue");
@@ -346,7 +345,6 @@ test("beside a config file from a later build a lease is issued and revoked, and
   expect([refused.status, refused.body!.code]).toEqual([409, "CONFIG_NEWER_VERSION"]);
   expect(h.events).toEqual([]);
   expect(h.store.links.map(row => row.id)).toEqual([link.id]);
-  // Once the config no longer holds the key, removing the link does not need the file.
   h.cfg.apiKeys = [];
   expect((await h.call("/api/link/" + link.id, undefined, "admin-token", "DELETE")).status).toBe(200);
   expect(h.store.links).toEqual([]);

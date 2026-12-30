@@ -85,7 +85,6 @@ test.each([
 ])("%s restores the other table shape and keeps an unrelated user edit", (_name, recorded, onDisk) => {
   const owned = { injectedConfigFields: captureJournalConfigFields(recorded, {}) };
   const current = onDisk.slice(0, onDisk.indexOf("[")) + userTable + onDisk.slice(onDisk.indexOf("["));
-  // `model` is a preference the restore leaves alone; the owned table and root selection go.
   expect(restoreJournalConfigFields(current, cyberOriginal, owned)).toBe(userTable);
 });
 

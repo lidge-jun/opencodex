@@ -229,6 +229,8 @@ history; review the full-scope warning in the lifecycle reference before running
 
 Native Chat also uses `stallTimeoutSec` while waiting for upstream output, with the same local-vs-public default: an unset budget is disabled for a local upstream and 300 s for a public one, and `0` disables it everywhere. Nonempty text, reasoning, refusal, tool updates, and finish frames renew the allowance; keepalive comments, role-only frames, and usage alone do not. Waiting for a slow client to read pauses the allowance. A stall produces `upstream_stall_timeout`: an error frame for streaming clients, or HTTP 502 for non-streaming clients. Cancellation before a terminal result returns a cancellation error instead of a successful partial answer. Buffered Chat results accept both LF and CRLF SSE framing, including multiline data.
 
+When the OpenAI Chat adapter translates a stream to Responses, each upstream SSE comment resets the stall watchdog. This lets a provider send keepalives during long prompt processing. If the stream ends with only comments, the request still fails.
+
 ### Combo selection keepalive
 
 A streaming `POST /v1/responses` request to a combo can wait while the combo chooses a target:
@@ -600,8 +602,18 @@ if the variable is later removed):
 
 When the proxy restarts after a crash, it checks for SSH tunnels and CLI or ACP processes
 left by an earlier server in the same OpenCodex home. It stops a process only after verifying
-its identity. If recovery is uncertain, the proxy suspends new managed launches. Check
-`owned-processes.json` and the running processes before restarting.
+its identity. If it cannot confirm that all of them have exited, it suspends new managed launches.
+Each later launch attempt checks again. Launches resume without a restart once every process recorded in
+`owned-processes.json` is confirmed to have exited. The proxy can confirm this only for processes that
+an earlier server recorded in the same home and PID namespace.
+
+If launches stay suspended, check `owned-processes.json` and the processes it lists:
+
+- If the proxy could not read that file, the cleanup itself failed, or it could not record a new
+  process, fix the cause and restart it.
+- If the file has a record that did not come from an earlier server in this home and PID namespace,
+  waiting does not clear it and a restart may not either. Verify every entry and move the file as
+  described [below](#after-replacing-a-container-or-rolling-back).
 
 If your filesystem cannot lock the home, the proxy still launches managed children and
 tracks them in a separate `owned-processes-<digest>.json` file for each server. It skips

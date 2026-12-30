@@ -1,6 +1,7 @@
 /** @jsxImportSource react */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
@@ -16,8 +17,7 @@ const AUDIO = {
   transcriptionModel: "gpt-4o-transcribe", liveModel: "gpt-live-1-codex",
   transcriptionConfigured: true, dictationConfigured: true, liveConfigured: true,
 };
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "fetch", "WebSocket", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, PropertyDescriptor | undefined>;
+let dom: DomHarness;
 let win: Window;
 let root: Root | undefined;
 let container: HTMLDivElement;
@@ -42,37 +42,39 @@ class Socket {
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  win = new Window({ url: "http://localhost/" });
-  for (const key of ["document", "window", "navigator", "localStorage", "sessionStorage", "HTMLElement"] as const) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: key === "window" ? win : win[key] });
-  }
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", { configurable: true, value: true });
-  Object.defineProperty(globalThis, "WebSocket", { configurable: true, writable: true, value: Socket });
-  win.localStorage.setItem("ocx-lang", "en");
-  audio = AUDIO; sent = []; Socket.latest = undefined; holdKeys = null;
+  dom = installDom({ lang: "en", windowGlobals: ["sessionStorage", "HTMLElement"], saveGlobals: ["fetch", "WebSocket"] });
+  win = dom.window;
+  dom.setGlobal("WebSocket", Socket);
+  audio = AUDIO;
+  sent = [];
+  Socket.latest = undefined;
+  holdKeys = null;
   responder = async () => Response.json({ text: "Synthetic transcript" });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, writable: true, value: async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = String(input);
-    if (url.endsWith("/api/keys")) {
-      if (holdKeys) await holdKeys;
-      return Response.json({ keys: [], baseUrl: BASE, endpoint: `${BASE}/responses`, authMatrix: [{ endpoint: "/v1/models", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" }], ...(audio === undefined ? {} : { audio }) });
-    }
-    if (url.endsWith("/v1/models")) return Response.json({ data: [] });
-    if (url.endsWith("/v1/audio/transcriptions")) { sent.push(init!); return responder(init!); }
-    return new Response(null, { status: 404 });
-  } });
-  resetApiAuthFetchForTests(); clearClientResourceStoresForTests();
+  dom.setFetch((async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/keys")) {
+        if (holdKeys) await holdKeys;
+        return Response.json({ keys: [], baseUrl: BASE, endpoint: `${BASE}/responses`, authMatrix: [{ endpoint: "/v1/models", bearer: "accepted", dedicated: "accepted", xApiKey: "accepted" }], ...(audio === undefined ? {} : { audio }) });
+      }
+      if (url.endsWith("/v1/models")) return Response.json({ data: [] });
+      if (url.endsWith("/v1/audio/transcriptions")) { sent.push(init!); return responder(init!); }
+      return new Response(null, { status: 404 });
+    }) as typeof fetch);
+  resetApiAuthFetchForTests();
+  clearClientResourceStoresForTests();
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
-  root = undefined;
-  clearClientResourceStoresForTests(); resetApiAuthFetchForTests();
-  win.close();
-  for (const key of globals) {
-    if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-    else delete (globalThis as Record<string, unknown>)[key];
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = undefined;
+      clearClientResourceStoresForTests();
+      resetApiAuthFetchForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 

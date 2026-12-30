@@ -553,20 +553,7 @@ function bodylessResponse(method: string, status: number): boolean {
   return method === "HEAD" || isNullBodyStatus(status) || (status >= 100 && status < 200);
 }
 
-/**
- * Undo the content-coding this transport has to undo itself.
- *
- * `fetch` decodes content-codings below the Response constructor. This one assembles the body
- * from a raw socket, so `new Response(body, { headers })` hands the compressed bytes straight
- * to whatever reads them: `response.json()` throws SyntaxError on the gzip magic number and an
- * SSE reader sees noise instead of frames. The request asks for `identity`, so a coded
- * response means an upstream ignored that; gzip and deflate are undone here, and any other
- * coding fails closed rather than surfacing bytes no caller can parse.
- *
- * Buffered decoded bodies have an absolute cap. Event streams instead have an expansion bound,
- * so a long stream can continue without allowing a tiny coded response to inflate unchecked.
- * Identity bodies retain their existing streaming behavior; providers are asked to use that path.
- */
+/** Undo the content-coding this transport has to undo itself. */
 function contentCodingFormat(headers: Headers): "gzip" | "deflate" | undefined {
   const coding = classifyContentCoding(headers);
   if (coding.kind === "identity") return undefined;
@@ -605,7 +592,6 @@ function decodedBody(
   }));
 }
 
-/** Read response heads until the final one, consuming the interim informational answers. */
 async function finalResponseHead(
   reader: SocketReader,
   signal: AbortSignal,
@@ -617,22 +603,11 @@ async function finalResponseHead(
   return head;
 }
 
-/** Read and drain results stay distinct; the waiter adds the shared early-answer outcome. */
 type BodyStep = { kind: "chunk"; value: Uint8Array } | { kind: "end" };
 type DrainStep = { kind: "drained" };
 
-/**
- * Send the request body, settling on caller abort or on an answer that arrives first.
- *
- * A peer is entitled to answer a request it has not finished receiving — a 413 or a 401 lands
- * while a large body is still going out — and a body stream is entitled to stall. Waiting for
- * the upload to finish before looking at the socket made those two facts combine into a fetch
- * that never settles, with the answer already sitting in the receive buffer.
- *
- * `answered` covers the head settling either way: a final response means the peer has stopped
- * reading, and a terminal socket failure means nothing more can be written. Which of the two it
- * was belongs to whoever awaits the head, so this only needs to know that it happened.
- */
+// A peer is entitled to answer a request it has not finished receiving — a 413 or a 401 lands while
+// a large body is still going out — and a body stream is entitled to stall.
 async function uploadRequestBody(
   socket: Socket,
   request: Request,

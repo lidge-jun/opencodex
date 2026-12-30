@@ -1,13 +1,3 @@
-/**
- * Configuration rules for the standalone `Codex (App Server)` (`codex-app-server`) provider.
- *
- * Enforces D8 (SIWC no-account-rotation and no fallback into `openai` Codex OAuth or other
- * providers) structurally in config validation:
- * - A `codex-app-server` row owns its own isolated `CODEX_HOME` sign-in and carries no API key,
- *   key pool, OAuth failover, or `codexAccountMode` setting.
- * - It cannot participate in failover combos, combo decision models, subagent fallbacks, or
- *   unattended helper selectors where automatic rotation or cross-provider failover could occur.
- */
 import {
   localAcpComboIssues,
   localAcpUnattendedTargetIssues,
@@ -15,8 +5,8 @@ import {
   type ConfigLike,
 } from "./agy-acp-references";
 
-export const CODEX_APP_SERVER_PROVIDER_ID = "codex-app-server";
-export const CODEX_APP_SERVER_ADAPTER = "codex-app-server";
+const CODEX_APP_SERVER_PROVIDER_ID = "codex-app-server";
+const CODEX_APP_SERVER_ADAPTER = "codex-app-server";
 export const CODEX_APP_SERVER_SIGN_IN =
   "Codex (App Server) uses isolated named CODEX_HOME profiles managed with `ocx account codex-app-server`. OpenCodex stores no API key for it.";
 

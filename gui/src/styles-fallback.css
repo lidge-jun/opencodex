@@ -1,7 +1,4 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/* OCX-11 fallback controls (gui/src/components/FallbackPanel.tsx). Existing tokens only. */
 .fallback-panel { display: flex; flex-direction: column; gap: var(--space-2); }
 .fallback-panel .card-sub { padding: 2px 0 0; margin: 0; }
 .fallback-panel h3 { margin: 0; }

@@ -1,7 +1,7 @@
 import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota";
 
 /** Which custom windows count for a ranking; provider-wide windows always count. */
-export type QuotaWindowFilter = (window: ProviderQuotaWindow) => boolean;
+type QuotaWindowFilter = (window: ProviderQuotaWindow) => boolean;
 
 function collectResetCandidates(quota: ProviderQuota, includeWindow?: QuotaWindowFilter): number[] {
   const candidates: number[] = [];

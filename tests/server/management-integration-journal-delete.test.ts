@@ -127,7 +127,6 @@ function byId(opId: string): string {
   return "?opId=" + encodeURIComponent(opId);
 }
 
-/** Two hermes operations, returned oldest first. */
 async function twoOperations(): Promise<[JournalRow, JournalRow]> {
   installHermes();
   expect((await put("hermes", true)).status).toBe(200);
@@ -186,7 +185,6 @@ describe("DELETE /api/client-integrations/journal", () => {
       snapshotRemoved: true,
     });
 
-    // Gone from the global route, the per-client filter, and the store.
     expect((await journal()).map(row => row.opId)).not.toContain(older.opId);
     expect((await journal("?client=hermes")).map(row => row.opId)).not.toContain(older.opId);
     expect(store.findOperation(older.opId)).toBeNull();
@@ -200,7 +198,6 @@ describe("DELETE /api/client-integrations/journal", () => {
     expect((await del(byId(older.opId))).status).toBe(200);
 
     const after = readFileSync(logPath, "utf8");
-    // Every prior byte survives in order, including the deleted row own line.
     expect(after.startsWith(before)).toBe(true);
     expect(after).toContain(JSON.stringify(older.opId));
 
@@ -256,7 +253,6 @@ describe("DELETE /api/client-integrations/journal", () => {
       opId: newest.opId,
     });
 
-    // The rule is enforced BEFORE the append: the refusal wrote nothing at all.
     expect(readFileSync(logPath, "utf8")).toBe(before);
     expect(store.findOperation(newest.opId)).not.toBeNull();
     expect((await journal("?client=hermes")).map(row => row.opId)).toContain(newest.opId);
@@ -320,7 +316,6 @@ describe("DELETE /api/client-integrations/journal", () => {
         // The tombstone is committed first, so a failed cleanup can never take
         // the recorded deletion down with it.
         expect(store.findOperation(older.opId)).toBeNull();
-        // The leftover is recorded for a retry while it is still stranded.
         expect(store.readMaintenance().pruneFailures.hermes).toBeDefined();
       }
     } finally {
@@ -352,8 +347,6 @@ describe("DELETE /api/client-integrations/journal", () => {
   });
 
   test("an unsupported method on the journal path still falls through", async () => {
-    // Accepting DELETE must not turn the path into a catch-all: PATCH keeps
-    // travelling the dispatch chain exactly as it did before.
     const url = new URL("http://127.0.0.1:10100/api/client-integrations/journal");
     const response = await handleManagementAPI(
       new Request(url, { method: "PATCH", headers: { Host: url.host } }),

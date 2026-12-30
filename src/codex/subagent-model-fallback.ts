@@ -1,11 +1,4 @@
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
-/**
- * Quota-aware subagent model fallback (issue #374).
- *
- * codex-rs spawns children with the agent-role TOML `model` pinned; when that model's
- * provider quota is exhausted the child fails immediately. This module rewrites thread_spawn
- * requests at the proxy choke point to the next healthy model in a configured fallback chain.
- */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasOwnProvider } from "../config";
@@ -167,12 +160,6 @@ function quotaThreshold(config: OcxConfig, accountId: string): number {
   return threshold > 0 ? threshold : Number.POSITIVE_INFINITY;
 }
 
-/**
- * The account routing would actually use, not just the persisted operator
- * selection: round-robin, fill-first, failover, and priority preemption all
- * move the cursor in memory only, so reading the raw field would check quota
- * against an account this request is not going to touch.
- */
 function activeCodexAccountId(config: OcxConfig): string | null {
   return getEffectiveActiveCodexAccountId(config) ?? null;
 }
@@ -333,18 +320,8 @@ export function isSubagentModelUnavailable(
   // null/main-only check is not enough to detect the temporary-drain case.
   if (!accountUnavailable(resolvedAccountId, candidateAccountUsabilityOptions, true)) return false;
 
-  // During a temporary native-main drain, entitlement discovery excludes main to
-  // preserve the credential fence. If no non-main candidate can serve an unqualified
-  // gated model, retain main only as a read-free sentinel: final auth owns the atomic
-  // claim and returns maintenance instead of letting a routed fallback bypass it.
-  //
-  // The predicate is its OWN set, not the account-gated one. The sentinel protects the atomic
-  // main claim during a drain, which has nothing to do with entitlement; it read the gated set
-  // only because the two happened to hold the same slugs. Ungating the flagships (2026-09-04)
-  // would have flipped this false and let a drain silently rewrite the operator's configured
-  // subagent model instead of reporting maintenance -- a different model answering than was
-  // chosen. The set is explicit rather than every supported native, so gpt-5.5 and friends keep
-  // their existing fall-back-and-answer behaviour.
+  // During a temporary native-main drain, entitlement discovery excludes main to preserve the
+  // credential fence.
   const preserveDrainingMainCandidate = route.codexAccountId === undefined
     && candidateAccountUsabilityOptions?.nativeMainSelectionOnly === true
     && NATIVE_MAIN_DRAIN_SENTINEL_MODELS.has(route.modelId);
@@ -547,14 +524,6 @@ function subagentQuotaPrimeBlockedByHostCircuit(config: OcxConfig): boolean {
   return getUpstreamHostHealth(key)?.cooldownUntil !== undefined;
 }
 
-/**
- * Per-primary-model fallback chains from opencodex config (#1190).
- *
- * Storing `model_fallback` inside `$CODEX_HOME/agents/*.toml` makes Codex >= 0.146
- * reject the whole role file as an unknown field. The config-keyed map is the
- * supported home for that metadata; keys match the requested primary model id,
- * using the same raw/encoded slug tolerance as the TOML role lookup.
- */
 export function resolveConfiguredModelFallbackForPrimary(
   primary: string,
   config: OcxConfig,
@@ -578,14 +547,8 @@ export function resolveConfiguredModelFallbackForPrimary(
   return entries;
 }
 
-/**
- * Best-effort quota refresh before subagent model selection.
- * Concurrent callers share one in-flight promise. The success TTL is updated only
- * after a successful refresh so failures remain retryable. Errors are swallowed so
- * spawn routing can continue. When the canonical ChatGPT origin is circuit-blocked,
- * cached quota is used instead of sending credential-bearing usage probes to the
- * same origin before the request's final host admission check.
- */
+// Best-effort quota refresh before subagent model selection. Concurrent callers share one in-flight
+// promise.
 export function maybePrimeSubagentQuota(
   config: OcxConfig,
   now = Date.now(),
@@ -693,7 +656,6 @@ function fallbackTargetOf(config: OcxConfig, model: string): { provider: string;
   return slash > 0 ? { provider: model.slice(0, slash), model: model.slice(slash + 1) } : { provider: "", model };
 }
 
-/** Resolve the effective fallback chain once for one logical spawn request. */
 export function resolveSubagentFallbackChain(
   parsed: OcxParsedRequest,
   config: OcxConfig,
@@ -711,7 +673,6 @@ export function resolveSubagentFallbackChain(
   return normalizedChain(parsed.modelId, config, configuredFallback, tomlRoleFallback);
 }
 
-/** Whether the effective fallback chain crosses an account-gated native Pool model. */
 export function subagentFallbackNeedsModelEntitlements(
   fallbackChain: readonly string[] | null,
   config: OcxConfig,
@@ -740,7 +701,6 @@ type TomlScanState = {
   arrayDepth: number;
 };
 
-/** Track TOML strings, comments, and array brackets on one line. */
 function scanTomlLine(line: string, state: TomlScanState): void {
   let i = 0;
   while (i < line.length) {
@@ -775,7 +735,6 @@ function scanTomlLine(line: string, state: TomlScanState): void {
   }
 }
 
-/** Parse a TOML string starting at `start`; returns the decoded value and end offset. */
 function parseTomlStringAt(text: string, start: number): { value: string; end: number } | null {
   const quote = text[start]!;
   const delimiter = quote.repeat(3);
@@ -834,7 +793,6 @@ function isValidTomlArrayTail(text: string, from: number): boolean {
   return false;
 }
 
-/** Parse a TOML string-array value; null when the value is not a well-formed array of strings. */
 function parseTomlStringArrayValue(text: string): string[] | null {
   const values: string[] = [];
   let i = 0;
@@ -929,13 +887,6 @@ export function readCodexAgentModelFallback(role: string, codexHome = CODEX_HOME
   return readAgentModelFallback(file) ?? [];
 }
 
-/**
- * True when the role TOML carries a `model_fallback` key, even an empty array.
- * Presence is what matters for the doctor scan: Codex >= 0.146 rejects the
- * field as unknown and skips the whole role regardless of its value. Uses the
- * same TOML-aware parse as the fallback-reading path, so quoted keys count and
- * text inside string literals does not.
- */
 export function hasCodexAgentModelFallbackField(role: string, codexHome = CODEX_HOME): boolean {
   const file = join(codexHome, "agents", `${role}.toml`);
   if (!existsSync(file)) return false;
@@ -978,12 +929,6 @@ export interface TomlModelKeyLocation {
   readonly value: string | null;
 }
 
-/**
- * Locate the first `model` key outside multiline strings and arrays.
- *
- * The one scan behind both the read ({@link parseTomlModelPin}) and the dashboard's write of a
- * role's model, so the line the writer edits is the line the reader reports.
- */
 export function locateTomlModelKey(content: string): TomlModelKeyLocation | null {
   return locateTomlStringKey(content, "model");
 }
@@ -1034,24 +979,7 @@ function locateTomlStringKey(content: string, keyName: string): TomlModelKeyLoca
   return undecodedRootKeyLine === null ? null : { line: undecodedRootKeyLine, inRootTable: true, span: null, value: null };
 }
 
-/**
- * TOML-aware read of the root `model` pin, or null when there is none.
- *
- * Distinct from {@link readCodexAgentModel}, which matches one exact unindented double-quoted
- * line. That is fine for resolving a fallback chain opencodex itself wrote, but it is the wrong
- * question for a diagnostic: the file being judged was written by somebody else, so `model = 'x'`,
- * an indented key, or a trailing comment are all valid TOML that Codex honours and that a
- * stricter matcher would report as unpinned.
- *
- * It shares the scanner used for `model_fallback` for the reason that matters here: an imported
- * role file keeps its instructions in a multiline string, and that string contains the very words
- * this scan looks for. A line matcher would read a key out of prose.
- *
- * The scan reports whether the key sits in the root table, and this read ignores that flag on
- * purpose: a `model` key under a later table header still counts as a pin, because for a warning
- * the conservative direction is to stay quiet. The role listing and the writer in
- * `src/codex/agent-role-models.ts` do gate on it, since they show and edit only the root value.
- */
+/** TOML-aware read of the root `model` pin, or null when there is none. */
 function parseTomlModelPin(content: string): string | null {
   return locateTomlModelKey(content)?.value ?? null;
 }
@@ -1059,33 +987,9 @@ function parseTomlModelPin(content: string): string | null {
 /** Filename prefix opencodex gives the Claude agents it generates. */
 const OPENCODEX_DERIVED_ROLE_PREFIX = "ocx-";
 
-/**
- * Body markers that survive the Codex desktop external-agent import.
- *
- * The import carries the generated Claude agent's instructions across, so both the provenance
- * marker and the routing directive end up inside the role TOML. `ocx-route:` is matched without
- * its `<!--` comment prefix on purpose: the same import text-replaces "Claude Code" with "Codex"
- * inside that body, so anything around the directive should be assumed rewritten.
- */
 const OPENCODEX_DERIVED_ROLE_MARKERS = ["generated-by: opencodex", "ocx-route:"] as const;
 
-/**
- * Roles that look opencodex-derived but pin no model, so Codex runs them on the parent model.
- *
- * opencodex does not create, repair, or remove Codex role TOMLs. Its one write into them is the
- * root `model` value, and only when a user picks a model for that role in the dashboard or with
- * `ocx agent roles set` (`src/codex/agent-role-models.ts`). These arrive when the Codex desktop external-agent
- * import converts `~/.claude/agents/ocx-*.md` into `$CODEX_HOME/agents/ocx-*.toml`, dropping the
- * `model:` frontmatter because a `claude-ocx-native--` id is not a Codex model and keeping only the
- * instructions. The surviving `ocx-route` directive cannot make up the difference: it is honoured
- * only on the Claude `/v1/messages` path and is inert on `/v1/responses`. So the role file names
- * one model while every spawn runs on another, which is invisible until someone diffs
- * `session_meta.agent_role` against `turn_context.model` (#4790).
- *
- * Detection is a heuristic for a warning, deliberately not an ownership claim. Nothing here
- * authorizes writing to, repairing, or removing these files, and the marker-based ownership rules
- * that govern the files opencodex does write are unchanged.
- */
+/** Roles that look opencodex-derived but pin no model, so Codex runs them on the parent model. */
 export function scanOpencodexDerivedCodexAgentRolesWithoutModelPin(
   codexHome = CODEX_HOME,
   onListError?: (cause: unknown) => void,

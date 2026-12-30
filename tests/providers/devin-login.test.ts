@@ -241,7 +241,6 @@ describe("devin tenant selection is provider-scoped", () => {
   });
 
   test("the default still reads the devin slot", () => {
-    // Every existing one-argument caller must keep its behaviour.
     expect(resolveDevinApiServer("https://server.codeium.com")).toBe("https://server.codeium.com");
     expect(resolveDevinApiServer(undefined)).toBe("https://server.codeium.com");
   });

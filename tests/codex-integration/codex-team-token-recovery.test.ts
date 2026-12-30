@@ -18,22 +18,24 @@ import { recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import * as configModule from "../../src/config";
 import { probeProcessLease } from "../../src/local-credentials/observation-lease";
 import { acquireHomeLease, HomeLeaseError } from "../../src/runtime/home-lease";
+import { setCredentialWaitsForTests } from "../../src/oauth/credential-protocol/timing";
 import { recoverPoolBearer401 } from "../../src/server/responses/core-auth";
 import { fakeChatGptJwt, withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { installHarness } from "../helpers/pool-401-fetch";
 import {
-  failure, holdConfigLock, home, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, readStore, record, recover, refused, sameBearer, seed, sendTo,
+  failStoreWrites, failure, holdConfigLock, home, HOUR, MINUTE, moduleUrl, pauseRetries, poolConfig, readStore, record, recover, refused, sameBearer, seed, sendTo,
   spawnOnHome, storePath, tokenEndpoint, useLifecycleHome, waitUntil,
 } from "../helpers/team-token-lifecycle";
 
-/** What a pool account's failure means when its response is slow, its save fails, or another path asks as well. */
 
 useLifecycleHome();
 
+/** Only the account store. Without a place for the recovery record, no refresh token is sent at all. */
 const unwritable = async <T>(work: () => T | Promise<T>): Promise<T> => {
+  setCredentialWaitsForTests({ saveWaitMs: 20 });
   const errors = spyOn(console, "error").mockImplementation(() => {});
-  const write = spyOn(configModule, "atomicWriteFile").mockImplementation(() => { throw Object.assign(new Error("no"), { code: "EACCES" }); });
+  const write = failStoreWrites(new Error("no"), "EACCES");
   try { const result = await work(); await Bun.sleep(20); return result; } finally { write.mockRestore(); errors.mockRestore(); }
 };
 
@@ -43,13 +45,12 @@ const recoverUnsaved = async (error: Error = Object.assign(new Error("no"), { co
   const { atomicWriteFile } = configModule;
   const write = spyOn(configModule, "atomicWriteFile").mockImplementation((...args) => {
     const claimId = record("a").sameBearer401State?.activeClaim?.claimId;
-    if (claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw error;
+    if (args[0] === storePath() && claimId && !String(args[1]).includes(claimId + '",\n        "ownerPid')) throw error;
     return atomicWriteFile(...args);
   });
   try { return await recover(); } finally { write.mockRestore(); errors.mockRestore(); }
 };
 
-/** An error response whose body ends only when the test says so. */
 const stalled401 = (code: string) => {
   let end = () => {};
   const stream = new ReadableStream<Uint8Array>({ start(controller) {
@@ -162,7 +163,7 @@ describe("a change that cannot be saved", () => {
     const alias = record("alias");
     const lock = spyOn(configModule, "withConfigMutationLockSync");
     tokenEndpoint(() => {
-      lock.mockImplementationOnce(() => { throw Object.assign(new Error("fixture lock failure"), { code: "EACCES" }); });
+      lock.mockImplementation(() => { throw Object.assign(new Error("fixture lock failure"), { code: "EACCES" }); });
       return Response.json({
         access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "grant-2", expires_in: 3600,
       });
@@ -251,8 +252,8 @@ describe("a change that cannot be saved", () => {
           access_token: withWorkspaceClaim("new", "workspace-other"), refresh_token: "successor", expires_in: 3600,
         });
       });
-      const refusal = await failure(getValidCodexToken("a"));
-      expect(refusal).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
+      // The answer is known although nothing can be written, and the successor waits in its recovery record.
+      expect(await failure(getValidCodexToken("a"))).toMatchObject({ code: "workspace_mismatch" });
       expect(record("a").generation).toBe(1);
       const opaque = { generation: 7, credential: { future: true } };
       writeFileSync(storePath(), JSON.stringify({ ...readStore(), alias: opaque }));
@@ -392,7 +393,6 @@ describe("a change that cannot be saved", () => {
       return JSON.parse(readFileSync(report, "utf8"));
     };
     expect(await peer()).toMatchObject({ sent: 0, result: { kind: "busy" } });
-    // The next write of the owner saves the round. The peer's own round is then the last one.
     seed("b", { access: "bearer-b", grant: "grant-b" });
     expect(record("a").sameBearer401State).toMatchObject({ count: 1 });
     expect(await peer()).toMatchObject({ sent: 1, result: { kind: "rejected", quarantine: true } });

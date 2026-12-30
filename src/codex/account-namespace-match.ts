@@ -3,7 +3,6 @@ import { isValidCodexAccountId, MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 /** Config-only sentinel for the Codex Desktop account; outside the pool-account id grammar. */
 export const MAIN_CODEX_ACCOUNT_NAMESPACE_TARGET = "@main";
 
-/** Resolve one configured public account namespace to its normalized stored account id. */
 export function codexAccountNamespaceAccountId(
   namespaces: unknown,
   namespace: string,

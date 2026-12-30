@@ -12,25 +12,22 @@
 import { sep } from "node:path";
 
 /** Bounded subprocess options. A hung probe must never wedge `ocx sync`. */
-export interface DesktopAppExecOptions {
+interface DesktopAppExecOptions {
   timeout?: number;
   windowsHide?: boolean;
   env?: NodeJS.ProcessEnv;
 }
 
-/** Returns stdout. Options are part of the seam so the timeout is testable. */
 export type DesktopExec = (
   file: string,
   args: readonly string[],
   options?: DesktopAppExecOptions,
 ) => string;
 
-/** Runtime-owned probes keep serving their listeners while the exact child drains. */
 export type DesktopAsyncExec = (
   file: string, args: readonly string[], options?: DesktopAppExecOptions & { signal?: AbortSignal },
 ) => Promise<string>;
 
-/** One discovered installation of the Codex desktop app. */
 export interface DesktopAppInstall {
   /** Stable platform-specific identity, used in messages and for relaunch. */
   id: string;
@@ -106,7 +103,6 @@ export interface DesktopAppAdapter {
     install: DesktopAppInstall,
     processes: readonly DesktopProcess[],
   ): Record<string, string>;
-  /** Start the app again. THROWS on failure; the ladder reports `relaunch_failed`. */
   relaunch(
     exec: DesktopExec,
     install: DesktopAppInstall,

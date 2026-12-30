@@ -6,7 +6,7 @@ import { machineDesktopRuntimePath, type DurableBunRuntime } from "./bun-runtime
 
 export type RuntimePreflightReason = "spawn" | "timeout" | "create" | "remove" | "protocol";
 export const RUNTIME_PREFLIGHT_TIMEOUT_MS = 5_000;
-export const RUNTIME_PREFLIGHT_GUIDANCE = "The selected Bun runtime could not create and remove a directory in the OpenCodex config directory. "
+const RUNTIME_PREFLIGHT_GUIDANCE = "The selected Bun runtime could not create and remove a directory in the OpenCodex config directory. "
   + "Windows application policy may deny writes from this executable location. "
   + "Set OPENCODEX_BUN_PATH to a trusted Bun executable allowed by your policy before launching ocx, "
   + "or reinstall opencodex with npm install -g --allow-scripts=bun @bitkyc08/opencodex, then retry. No alternate runtime was selected.";
@@ -146,11 +146,6 @@ export function assertSelectedRuntimeWritable(
   else probeChild(runtime, path, nonce, deps.spawnSync ?? spawnSync, foreignDesktop ? { ...process.env, BUN_BE_BUN: "1" } : undefined);
 }
 
-/**
- * Admit a service selection. A Desktop runtime the preflight refuses is replaced by the package
- * runtime frozen beside it, which is admitted in turn; nothing else is discovered. Every other
- * refusal propagates unchanged.
- */
 export function admitServiceRuntime(
   runtime: DurableBunRuntime,
   configDir: string,

@@ -1,19 +1,3 @@
-/**
- * Model routing for Codex's own memory pipeline.
- *
- * Codex writes memories in two background phases, and both ask the provider for a bare native
- * model: Phase 1 ("extract") summarizes one finished thread per call and asks for
- * `gpt-5.6-luna` at effort `low`; Phase 2 ("consolidation") is one agent run that merges those
- * summaries into the files under `$CODEX_HOME/memories` and asks for a Terra model at effort
- * `medium` (`gpt-5.6-terra` on current clients, with `gpt-6.1-terra` available as clients move).
- * Without a configured target each keeps its existing route; Phase 1 additionally looks like the app's
- * title/commit helper traffic, because the app uses the same model id for those.
- *
- * A phase is therefore recognized from Codex's own turn metadata, never inferred from the model
- * id, the timing, or the token counts. Phase 1 sends `request_kind: "memory"`; both phases carry
- * `thread_source: "memory_consolidation"`, and Phase 2 additionally arrives with
- * `x-openai-subagent: memory_consolidation` (codex-rs `core/src/responses_metadata.rs`).
- */
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import { isDeclaredReasoningEffort } from "../../reasoning-effort";
 
@@ -36,27 +20,15 @@ function record(value: unknown): Record<string, unknown> | undefined {
     : undefined;
 }
 
-/** One metadata copy's verdict. `"none"` is a well-formed copy that is not a memory turn. */
 type CopyVerdict = MemoryModelPhase | "none";
 
 function verdictOf(parsed: Record<string, unknown>): CopyVerdict {
-  // Phase 1's detached request names the memory kind explicitly. Phase 2 is an ordinary turn
-  // inside the `memory_consolidation` thread, so its thread source is the only signal there.
   if (parsed[REQUEST_KIND_KEY] === MEMORY_REQUEST_KIND) return "extract";
   if (parsed[THREAD_SOURCE_KEY] === MEMORY_THREAD_SOURCE) return "consolidation";
   return "none";
 }
 
-/**
- * Recognize a memory-pipeline turn, or null.
- *
- * Every copy of the turn metadata the request carries must agree — the same rule
- * `applyCompactionRoutingOverride` applies to compaction turns: a request that contradicts itself
- * is not a memory turn, so neither copy can widen what the setting covers. On HTTP the sub-agent
- * header is accepted on its own because Codex may deliver only that copy; on websocket it is not,
- * because the bridge re-attaches the handshake's header to every frame, so there it marks the
- * connection rather than the turn and the per-frame metadata decides alone.
- */
+/** Recognize a memory-pipeline turn, or null. */
 export function detectMemoryModelPhase(
   body: unknown,
   headers: Headers,
@@ -91,15 +63,10 @@ export function detectMemoryModelPhase(
   // A validated non-memory turn is an explicit decision. The connection-level sub-agent
   // header is only a compatibility signal when turn metadata is wholly absent.
   if (verdict === "none") return null;
-  // The websocket bridge rebuilds internal requests from a header allowlist and re-attaches the
-  // handshake's sub-agent header to every frame. Trusting it here would sweep the connection's
-  // later ordinary turns into the consolidation phase, so websocket frames rely on the per-frame
-  // turn metadata above and nothing else.
   if (options.transport === "websocket") return null;
   return headers.get(SUBAGENT_HEADER) === MEMORY_THREAD_SOURCE ? "consolidation" : null;
 }
 
-/** The configured destination for one phase, or undefined while the phase keeps Codex's choice. */
 export function configuredMemoryModel(
   config: Pick<OcxConfig, "memoryModels"> | undefined,
   phase: MemoryModelPhase,
@@ -112,14 +79,7 @@ export function configuredMemoryModel(
   return { model, ...(effort ? { reasoningEffort: effort } : {}) };
 }
 
-/**
- * Force the configured effort onto a memory turn.
- *
- * Codex hard-codes the phase effort (`low` for Phase 1, `medium` for Phase 2) and has no config
- * key for it, so this is the only place the operator's choice can land. Both wire shapes are
- * written: `parsed.options.reasoning` feeds the routed adapters, `_rawBody.reasoning.effort` feeds
- * the ChatGPT passthrough serializer — the same dual-shape contract `applyPinnedEffort` uses.
- */
+/** Force the configured effort onto a memory turn. */
 export function applyMemoryModelEffort(
   parsed: OcxParsedRequest,
   config: Pick<OcxConfig, "memoryModels"> | undefined,

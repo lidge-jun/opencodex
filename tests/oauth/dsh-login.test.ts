@@ -373,8 +373,6 @@ describe("DSH Account Login Flow", () => {
   });
 });
 
-// A CDN in front of the profile endpoint can answer with an empty success status instead of a
-// profile (#9372). That is not a rejected grant, so it must not tell the user to sign in again.
 describe("DSH profile endpoint answers without a profile", () => {
   const originalFetch = globalThis.fetch;
   const emptyEdgeResponse = (status: number) => new Response(status === 204 ? null : "", {
@@ -511,7 +509,6 @@ describe("DSH Account Refresh Contract (explicit import only)", () => {
       "DeepSeek Harness account session expired or revoked. Please sign in to DeepSeek Harness Desktop and re-import.",
     );
 
-    // Verify the credentials file was NOT modified
     const content = readFileSync(credPath, "utf8");
     expect(content).toContain("newly_logged_in_token");
   });

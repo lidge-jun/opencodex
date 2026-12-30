@@ -55,27 +55,12 @@ export interface CodexWriteEvidence {
 export interface CodexWriteCoordination {
   readonly candidate: CodexWriteCandidate;
   readonly evidence: CodexWriteEvidence;
-  /**
-   * Recorded context, deliberately OUTSIDE `comparisonId`.
-   *
-   * The lock compares one id and nothing else, so a field that is copied rather
-   * than re-observed detects no drift by being in it — it would only match
-   * itself. Ownership is not re-observed under the lock (that would mean running
-   * a service-manager subprocess while N and C are held), so it travels as
-   * something the operation SAW, not as something the comparison PROVES.
-   */
+  /** Recorded context, deliberately OUTSIDE `comparisonId`. */
   readonly observedOwnership: "owned" | "foreign" | "unknown";
   readonly comparisonId: string;
 }
 
-/**
- * Collapse a generation to one token.
- *
- * Absent and present-zero are the same authority — no cooperating write has
- * committed — and they cannot be observed the same way: before the lock only
- * absence is visible, and inside it only the committed zero is. Without this
- * they never match and every first write refuses.
- */
+/** Collapse a generation to one token. */
 function generationToken(generation: CodexWriteEvidence["generation"]): string {
   const { present, value } = generation;
   if (!Number.isSafeInteger(value) || value < 0) {
@@ -84,7 +69,7 @@ function generationToken(generation: CodexWriteEvidence["generation"]): string {
   return present && value > 0 ? `gen:${value}` : "gen:0";
 }
 
-export function hashCodexWriteCoordination(
+function hashCodexWriteCoordination(
   candidate: CodexWriteCandidate,
   evidence: CodexWriteEvidence,
 ): string {

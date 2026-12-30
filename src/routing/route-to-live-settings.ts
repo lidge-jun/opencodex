@@ -2,7 +2,7 @@ import { readConfigDiagnostics, withConfigMutationLockSync } from "../config";
 import type { OcxConfig } from "../types";
 
 /** Reflect controller-owned fields from current durable state, preserving concurrent settings. */
-export function mirrorRouteNativeSettings(live: OcxConfig, current: OcxConfig): void {
+function mirrorRouteNativeSettings(live: OcxConfig, current: OcxConfig): void {
   for (const client of ["codex", "grok", "claude-desktop"] as const) {
     const value = current.clientIntegrations?.[client];
     if (value !== undefined) (live.clientIntegrations ??= {})[client] = value;

@@ -1,11 +1,3 @@
-/**
- * Host and endpoint resolution for GitHub Copilot.
- *
- * Public github.com accounts keep the original endpoints. GitHub Enterprise Cloud
- * data-residency tenants use a single-label `<tenant>.ghe.com` host: sign-in stays on
- * that host, account and token APIs move to `api.<host>`, and inference is restricted
- * to the tenant's `copilot-api.<host>` (or `copilot-proxy.<host>`) origin.
- */
 export const GITHUB_COPILOT_DEFAULT_HOST = "github.com";
 export const GITHUB_COPILOT_DEFAULT_API_BASE = "https://api.githubcopilot.com";
 
@@ -25,7 +17,6 @@ export interface GithubCopilotEndpoints {
   readonly defaultApiBase: string;
 }
 
-/** Normalize a configured host, accepting only github.com or a bare `<tenant>.ghe.com` hostname. */
 export function normalizeGithubCopilotHost(raw: unknown): string | undefined {
   if (typeof raw !== "string") return undefined;
   const host = raw.trim().toLowerCase();
@@ -41,7 +32,6 @@ export function githubCopilotHostConfigError(value: unknown): string | null {
     : "githubCopilotHost must be github.com or a single-subdomain <tenant>.ghe.com hostname";
 }
 
-/** Resolve the endpoints for a validated Copilot host; invalid hosts throw. */
 export function githubCopilotEndpoints(hostInput: unknown = GITHUB_COPILOT_DEFAULT_HOST): GithubCopilotEndpoints {
   const host = normalizeGithubCopilotHost(hostInput ?? GITHUB_COPILOT_DEFAULT_HOST);
   if (!host) throw new Error("Invalid GitHub Copilot host configuration");
@@ -144,7 +134,6 @@ export function validateCopilotApiBaseUrl(
   ) {
     return undefined;
   }
-  // Normalize to origin only (no path/query from the network).
   return `https://${host}`;
 }
 
@@ -168,7 +157,6 @@ export function resolveCopilotApiBaseUrl(raw: string | undefined | null, hostInp
   throw new Error("GitHub Copilot returned an inference endpoint outside the configured enterprise host");
 }
 
-/** Resolve the stored credential's origin against its own recorded host. */
 export function resolveCopilotCredentialApiBaseUrl(credential: {
   githubCopilotHost?: string;
   apiBaseUrl?: string;

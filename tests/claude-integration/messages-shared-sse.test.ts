@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { tapAnthropicSseForLog, type PassthroughBodyGuard, type PassthroughFinalizeMeta } from "../../src/server/messages-shared";
+import { tapAnthropicSseForLog, type PassthroughBodyGuard } from "../../src/server/messages-sse-relay";
 import type { RequestLogContext } from "../../src/server/request-log";
 
 const encoder = new TextEncoder();
@@ -61,7 +61,7 @@ function tap(bytes: Uint8Array, chunkSize: number, ending: "close" | "error" | "
     cancel() { cancelled = true; },
   });
   const log: RequestLogContext = { model: "fixture", provider: "fixture" };
-  const calls: Array<{ status: number; meta: PassthroughFinalizeMeta }> = [];
+  const calls: Array<{ status: number; meta: Parameters<Parameters<typeof tapAnthropicSseForLog>[2]>[1] }> = [];
   const stream = tapAnthropicSseForLog(source, log, (status, meta) => calls.push({ status, meta }), guard);
   return { stream, log, calls, cancelled: () => cancelled };
 }
@@ -81,7 +81,6 @@ test("fragmented large Anthropic frames have a linear normalization budget", asy
     expect(new Uint8Array(await new Response(result.stream).arrayBuffer())).toEqual(bytes);
     expect(result.log.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
     expect(result.calls).toEqual([{ status: 200, meta: { closeReason: "terminal" } }]);
-    // Count actual normalization input rather than asserting a machine-dependent time limit.
     expect(normalizedChars).toBeLessThanOrEqual(bytes.length * 2);
   } finally {
     replace.mockRestore();

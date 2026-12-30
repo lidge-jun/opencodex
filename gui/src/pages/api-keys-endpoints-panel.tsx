@@ -1,12 +1,5 @@
-/**
- * Endpoint + auth surface for the API tab.
- *
- * Split out of api-keys-panels.tsx when the auth matrix landed: the endpoint list
- * and the per-endpoint header rules are one subject, and the model catalog is a
- * different one that happened to share a file.
- */
-import { useI18n, type TKey } from "../i18n/shared";
-import type { ApiAuthDisposition, ApiAuthMatrixRow, ApiEndpointInfo, ApiSurfacesInfo } from "./api-keys-utils";
+import { useI18n, type TKey } from "../i18n/translation-context";
+import type { ApiAuthDisposition, ApiAuthMatrixRow, ApiEndpointInfo, ApiSurfacesInfo } from "./api-key-policy";
 import { EndpointUrl } from "./api-keys-copy";
 import { ApiSurfaceCards } from "./api-surface-cards";
 

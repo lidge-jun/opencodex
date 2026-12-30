@@ -7,12 +7,12 @@ import { isServerAuthOnlyCertificate } from "../../claude/intercept/local-ca";
 
 export type DesktopCertificateTrust = "trusted" | "not-trusted" | "unknown";
 export type TrustOperation = "inspect" | "trust" | "remove";
-export type CertificateTrustRunner = (operation: TrustOperation, certificateDer: string, fingerprint: string) => Promise<DesktopCertificateTrust>;
+type CertificateTrustRunner = (operation: TrustOperation, certificateDer: string, fingerprint: string) => Promise<DesktopCertificateTrust>;
 
 /** Public status is an interactive read; a store that cannot answer within it reports `unknown`. */
 export const TRUST_INSPECT_DEADLINE_MS = 10_000;
 /** A mutation may wait on the user's certificate prompt. */
-export const TRUST_CHANGE_DEADLINE_MS = 120_000;
+const TRUST_CHANGE_DEADLINE_MS = 120_000;
 
 /** The slice of `child_process.execFile` the runner uses, so a deadline breach can be driven without a real store. */
 export type TrustCommandExec = (
@@ -22,7 +22,7 @@ export type TrustCommandExec = (
   callback: (error: Error | null, stdout: string) => void,
 ) => { stdin?: { on(event: "error", listener: () => void): unknown; end(chunk: string): unknown } | null };
 
-export type PowerShellTrustRunnerOptions = {
+type PowerShellTrustRunnerOptions = {
   inspectDeadlineMs?: number;
   platform?: NodeJS.Platform;
   exec?: TrustCommandExec;

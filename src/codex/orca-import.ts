@@ -8,11 +8,11 @@ import { advanceCodexCredentialMutationEpoch } from "./credential-mutation-epoch
 import { readNativeMainAuthBytes } from "./native-main-auth-file";
 import { assertPlainLocalPath, ORCA_ACCOUNT_DIRECTORY, parseOrcaAuth, readBoundedLocalFile, readOrcaAuthSource, sameLocalPath } from "./orca-auth-source";
 
-export class OrcaImportError extends Error {
+class OrcaImportError extends Error {
   constructor(message: string) { super(message); this.name = "OrcaImportError"; }
 }
 
-export interface OrcaImportResult {
+interface OrcaImportResult {
   mode: "preview" | "apply";
   discovered: number;
   eligible: number;
@@ -22,7 +22,7 @@ export interface OrcaImportResult {
   invalidReasons: Partial<Record<OrcaImportInvalidReason, number>>;
 }
 
-export type OrcaImportInvalidReason = "unsupported_entry" | "home_mismatch" | "source_invalid";
+type OrcaImportInvalidReason = "unsupported_entry" | "home_mismatch" | "source_invalid";
 
 class OrcaImportEntryError extends Error {
   constructor(readonly reason: OrcaImportInvalidReason) { super(reason); }

@@ -5,17 +5,17 @@ export const PROFILE_AVATARS = [
   "slate", "red", "orange", "amber", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "pink",
 ] as const;
 export type ProfileAvatar = (typeof PROFILE_AVATARS)[number];
-export const PROFILE_HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/;
-export const PROFILE_LEADERBOARD_URL = "https://opencodex.me/dashboard/";
+const PROFILE_HANDLE_RE = /^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/;
+const PROFILE_LEADERBOARD_URL = "https://opencodex.me/dashboard/";
 export const PROFILE_GUIDE_URL = "https://opencodex.me/guides/telemetry/#public-profile-and-rank-opt-in";
-export const PROFILE_TIMEOUT_MS = 15_000;
+const PROFILE_TIMEOUT_MS = 15_000;
 
 /** Mirrors the server's handle rule so the form can disable Connect before asking. */
 export function isValidProfileHandle(handle: string): boolean {
   return PROFILE_HANDLE_RE.test(handle) && !handle.includes("--") && !/^[0-9-]+$/.test(handle);
 }
 
-export interface ProfilePublicState {
+interface ProfilePublicState {
   handle: string;
   displayName: string;
   avatar: ProfileAvatar;
@@ -33,7 +33,7 @@ export interface ProfileStatus {
   nextDay: string | null;
 }
 
-export interface ProfilePeriodRank { rank: number | null; of: number; tokens: number; requests: number }
+interface ProfilePeriodRank { rank: number | null; of: number; tokens: number; requests: number }
 export interface ProfileRank {
   periods: Record<"day" | "week" | "month", ProfilePeriodRank>;
   families: Array<{ family: string; requests: number; tokens: number }>;

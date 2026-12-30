@@ -70,6 +70,10 @@ const within = (time: number, window: TimeWindow | null | undefined, slackMs = 0
 /** Every id of both engines has a digit, so a text such as undefined or null is not one. */
 const GENERATED_ID = /^(?=.*\d)[\w-]{6,128}$/;
 
+/** A version 4 UUID as crypto.randomUUID() writes it. */
+const RANDOM_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isRandomUuid = (value: unknown): value is string => typeof value === "string" && RANDOM_UUID.test(value);
+
 /** Bun reuses a Date header for up to a second, and the header has whole seconds. */
 const DATE_SLACK_MS = 2_000;
 
@@ -77,6 +81,7 @@ const CHECKS = {
   engine_port: (value, facts) => replacePort(value, facts.enginePort, facts.ruleId),
   upstream_port: (value, facts) => replacePort(value, facts.upstreamPort, facts.ruleId),
   generated_id: (value, facts) => (typeof value === "string" && GENERATED_ID.test(value) ? { value: token(facts.alias(value)) } : null),
+  random_uuid: (value, facts) => (isRandomUuid(value) ? { value: token(facts.alias(value)) } : null),
   clock_ms: (value, facts) => accept(isCount(value) && within(value, facts.window), facts),
   snapshot_window: (value, facts) => accept(isCount(value) && within(value, facts.window) && facts.usage?.isWindowOrdered === true, facts),
   duration: (value, { window, lengthMs, ...facts }) => accept(isCount(value) && window !== null && window !== undefined && value <= (lengthMs ?? window.toMs - window.fromMs), facts),

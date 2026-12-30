@@ -1,4 +1,4 @@
-import { domainHash, jcsStringify, subjectIdForSubject } from "../digest";
+import { domainHash, jcsStringify } from "../digest";
 import type { RouteSubjectV1, TaskSubjectV1 } from "../events/types";
 import { freezeRouteSubject } from "../subject/route-subject";
 import {
@@ -17,12 +17,12 @@ const VERIFIER_DOMAIN = "ocx-lab:fabric-verifier-manifest:v1";
 const FIXTURE_DOMAIN = "ocx-lab:fabric-task-fixture:v1";
 
 /** Domain hash of the frozen fabric sandbox profile object. */
-export function sandboxProfileDigest(profile: unknown = SANDBOX_PROFILE_V1): string {
+function sandboxProfileDigest(profile: unknown = SANDBOX_PROFILE_V1): string {
   return domainHash(SANDBOX_DOMAIN, jcsStringify(profile));
 }
 
 /** Canonical exact-tree-diff verifier manifest object for CL-07. */
-export function verifierManifestObject(): Record<string, unknown> {
+function verifierManifestObject(): Record<string, unknown> {
   return {
     schemaVersion: 1,
     verifierId: FABRIC_VERIFIER_ID,
@@ -47,7 +47,7 @@ export function verifierManifestDigest(manifest: unknown = verifierManifestObjec
 }
 
 /** Canonical synthetic-patch task fixture object for CL-07. */
-export function taskFixtureObject(): Record<string, unknown> {
+function taskFixtureObject(): Record<string, unknown> {
   return {
     schemaVersion: 1,
     taskClassId: FABRIC_TASK_CLASS_ID,
@@ -68,7 +68,7 @@ export function taskFixtureObject(): Record<string, unknown> {
 }
 
 /** Domain hash of the fabric task fixture object. */
-export function taskFixtureDigest(fixture: unknown = taskFixtureObject()): string {
+function taskFixtureDigest(fixture: unknown = taskFixtureObject()): string {
   return domainHash(FIXTURE_DOMAIN, jcsStringify(fixture));
 }
 
@@ -98,9 +98,4 @@ export function buildTaskSubjectV1(input: {
     ...subject,
     routeSubject: freezeRouteSubject(subject.routeSubject),
   });
-}
-
-/** Stable subject id for a fabric TaskSubjectV1. */
-export function taskSubjectId(subject: TaskSubjectV1): string {
-  return subjectIdForSubject(subject);
 }

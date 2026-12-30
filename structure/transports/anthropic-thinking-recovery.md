@@ -39,8 +39,8 @@ The shared cache keeps [xAI veto evidence](../providers/xai-grok.md#reasoning-ci
 binds a memo only for the current serving scope; a serving-identity change retains its independent
 blanket strip. No prefix hashes or local prefix validator participate in replay admission.
 
-`tests/responses/responses-anthropic-thinking-signature-recovery.test.ts` exercises the actual
-Anthropic adapter with synthetic HTTP/SSE; `tests/responses/responses-anthropic-thinking-recovery.test.ts`
+tests/responses/responses-anthropic-thinking-signature-recovery.test.ts exercises the actual
+Anthropic adapter with synthetic HTTP/SSE; tests/responses/responses-anthropic-thinking-recovery.test.ts
 pins heartbeat/side-effect fences, exact classification, iterator cleanup and memo boundaries.
 
 ## Hosted search iterations
@@ -72,7 +72,7 @@ applies the [fixed replay-refusal contract](../data-planes/replay-refusals.md#cl
 when the bounded probe or delivery body identifies a recognized code. A probe's verdict survives
 a failed delivery-body read. A failed repair is terminal, including a replacement 429, and ends the
 credential/rate-limit ladder. The actual-adapter hosted-search contract lives in
-`tests/responses/responses-web-search-thinking-signature-recovery.test.ts`.
+tests/responses/responses-web-search-thinking-signature-recovery.test.ts.
 
 ## Replayed hosted searches across requests
 
@@ -119,7 +119,7 @@ including `allowed_tools` restrictions and Opus 5.5 named-tool compatibility nar
 changing bound tools/system or widening permissions during the retry. Other adapters keep their
 existing empty-answer policy. Hosted search disabled by the incoming choice remains disabled.
 
-`tests/adapters/anthropic/anthropic-replay.test.ts` pins opt-in ownership, cancellation, malformed
+tests/adapters/anthropic/anthropic-replay.test.ts pins opt-in ownership, cancellation, malformed
 indices, bounded admission, forged/expired snapshot rejection and idempotent budget release.
 Nonconforming or repeated tool IDs fail before search execution, including IDs already present
 in the request-local history, rather than waiting for the next serializer to reject normalization.
@@ -136,7 +136,7 @@ As in search, enforced spend without authoritative earlier-send receipts withhol
 Send-budget refusals in later iterations retain the same non-retryable 429 identity as initial
 admission refusals, including after a completed media call.
 
-`tests/responses/responses-anthropic-thinking-signature-recovery.test.ts` covers media repair,
+tests/responses/responses-anthropic-thinking-signature-recovery.test.ts covers media repair,
 completed tool retention, progress fences, and empty-completion recovery. Legal oldest-thinking
 removal, changed system prompts on Sonnet 4.5 tool continuations, and rotating image URLs remain
-upstream decisions, covered by `tests/responses/responses-anthropic-legal-history.test.ts`.
+upstream decisions, covered by tests/responses/responses-anthropic-legal-history.test.ts.

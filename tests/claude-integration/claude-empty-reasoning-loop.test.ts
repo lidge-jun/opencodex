@@ -11,8 +11,6 @@ import { blocksOf, reasoningItems, sendTurn, sseEvents, upstreamTurn, type Step 
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// Issue #9962: a turn that streams only empty signed thinking blocks is stopped after a fixed run.
-// The literal is deliberate: a change to the limit must be a visible decision.
 const LIMIT = 256;
 const CODE = "empty_reasoning_loop_detected";
 const GO = [{ role: "user", content: "go" }];
@@ -92,7 +90,6 @@ describe("a runaway stream of empty signed thinking blocks", () => {
 
     expect(blocks.filter(block => block.type === "thinking").length).toBe(LIMIT);
     expect(blocks[0]).toEqual({ type: "text", text: "Looking into it." });
-    // Every opened block is closed, then exactly one terminal error follows and no success.
     expect(events.filter(event => event.type === "content_block_stop").length).toBe(blocks.length);
     expect(events.filter(event => event.type === "error").length).toBe(1);
     expect(events.some(event => event.type === "message_stop")).toBe(false);

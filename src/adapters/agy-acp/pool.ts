@@ -1,12 +1,5 @@
-/**
- * Account choice for Antigravity ACP turns: the CLI's default login plus every signed-in named
- * profile, chosen by the shared selector (src/providers/account-pool/selector.ts).
- *
- * This module holds the process-local state the selector needs: the account in use, the round-robin
- * position and quota cooldowns, each per model group because Gemini and third-party models have
- * separate quotas. Quota readings come from the cache only. A missing or old one is read in the
- * background, so choosing an account never delays a turn.
- */
+// Account choice for Antigravity ACP turns: the CLI's default login plus every signed-in named profile,
+// chosen by the shared selector (src/providers/account-pool/selector.ts).
 import { getConfigDir } from "../../config/paths";
 import {
   DEFAULT_ACCOUNT_POOL_STRATEGY, DEFAULT_QUOTA_COOLDOWN_MS, poolAccountFromQuota, quotaCooldownUntil, selectPoolAccount, SIGN_IN_VERDICT_TTL_MS,
@@ -18,7 +11,7 @@ import type { OcxProviderConfig } from "../../types";
 import { agyAccountAuthority, profileNames, profileRoot, selectedName, selectionRevision } from "./profiles";
 import { agyQuotaFamily, peekAgyAccountQuota, readAgyAccountQuota, type AgyQuotaFamily, type AgyUsageDeps } from "./usage";
 
-export type AgyPoolProvider = Pick<OcxProviderConfig, "proxy" | "noProxy" | "quotaPolling" | "accountPoolStrategy">;
+type AgyPoolProvider = Pick<OcxProviderConfig, "proxy" | "noProxy" | "quotaPolling" | "accountPoolStrategy">;
 export interface AgyPoolContext { provider: AgyPoolProvider; configDir?: string; profiles?: string; usage?: AgyUsageDeps }
 
 interface PoolState {
@@ -39,7 +32,7 @@ const cooldownKey = (authority: string | undefined, family: AgyQuotaFamily): str
 export const poolProvider = <T extends AgyPoolProvider>(provider: T): T =>
   featureDisabled("acp-pool") ? { ...provider, accountPoolStrategy: "pinned" } : provider;
 
-export const agyPoolStrategy = (provider: AgyPoolProvider): AccountPoolStrategy => provider.accountPoolStrategy ?? DEFAULT_ACCOUNT_POOL_STRATEGY;
+const agyPoolStrategy = (provider: AgyPoolProvider): AccountPoolStrategy => provider.accountPoolStrategy ?? DEFAULT_ACCOUNT_POOL_STRATEGY;
 
 const resolve = (context: AgyPoolContext) => ({ config: context.configDir ?? getConfigDir(), root: context.profiles ?? profileRoot() });
 
@@ -65,10 +58,8 @@ function stateFor(config: string, root: string): PoolState {
   return fresh;
 }
 
-/**
- * End of a running cooldown. A newer reading that shows quota left cuts a long wait short, but not below
- * the default one, because the CLI can refuse a model while the account's windows still have quota.
- */
+// End of a running cooldown. A newer reading that shows quota left cuts a long wait short, but not below
+// the default one, because the CLI can refuse a model while the account's windows still have quota.
 function cooldownOf(authority: string | undefined, family: AgyQuotaFamily, quota: UnifiedAccountQuota | undefined, now: number): number | undefined {
   const key = cooldownKey(authority, family);
   const entry = cooldowns.get(key);
@@ -102,7 +93,7 @@ function readInBackground(context: AgyPoolContext, account: string, refresh: boo
   void readAgyAccountQuota(quotaRequest(context, account), refresh).catch(() => { /* the next turn asks again */ });
 }
 
-export interface AgyAccountRequest {
+interface AgyAccountRequest {
   model: string;
   tried?: readonly string[];
   conversation?: () => string | undefined;
@@ -195,7 +186,7 @@ export function noteAgyAccountServed(context: AgyPoolContext, account: string, m
   cooldowns.delete(cooldownKey(authority, agyQuotaFamily(model)));
 }
 
-export interface AgyPoolStatus {
+interface AgyPoolStatus {
   strategy: AccountPoolStrategy;
   /** Accounts the next turn starts on, one per model group. Absent when each turn chooses. */
   current?: string[];

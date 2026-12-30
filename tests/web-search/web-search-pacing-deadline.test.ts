@@ -9,7 +9,7 @@ import {
   waitForProviderRequestSlot,
 } from "../../src/providers/request-pacing";
 import { parseRequest } from "../../src/responses/parser";
-import { providerFetch, type ProviderFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch, type ProviderFetch } from "../../src/server/responses/provider-fetch";
 import type { OcxProviderConfig } from "../../src/types";
 import { runWithWebSearch, type WebSearchLoopDeps } from "../../src/web-search/loop";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";

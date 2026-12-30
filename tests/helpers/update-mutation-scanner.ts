@@ -1,16 +1,18 @@
 // Best-effort regression lint over known syntax patterns, not a security boundary
 // or completeness proof. Runtime mutation guards enforce update authority.
 import * as ts from "typescript/unstable/ast";
+import { createHash } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { repoPath } from "./repo-root";
 import { updatePrimitiveAllowlist } from "./update-primitive-allowlist";
 import { capabilityPolicy } from "./update-capability-policy";
+import { standaloneUpdateCoreModules, standaloneUpdateCoreReview } from "./update-capability-policy";
 import { updateProcessAllowlist } from "./update-process-allowlist";
 
 const files = ["bin/ocx.mjs", "src/update/index.ts", "src/update/job.ts", "src/update/job-update-tray.ts",
   "src/update/job-supervised-restart.ts", "src/update/job-pinned-start.ts", "src/update/job-windows-restart.ts",
-  "src/update/state-snapshot.mjs", "src/update/state-restore.mjs"];
+  "src/update/state-snapshot.mjs", "src/update/state-restore.mjs", "src/update/state-file-operations.mjs", "src/update/state-config-validation.mjs", "src/update/state-restore-contracts.mjs", "src/update/state-restore-merge.mjs", "src/update/state-restore-validation.mjs", "src/update/activation-journal.mjs", "src/update/lkg.mjs"];
 const compact = (node: ts.Node) => node.getText().replace(/\s+/g, " ");
 
 function isMutationEntryRefusal(node: ts.CallExpression): boolean {
@@ -35,10 +37,15 @@ export function updateModuleFiles(root = repoPath("src/update"), prefix = "src/u
     : /\.(?:ts|mts|mjs|js)$/.test(entry.name) && !/\.d\.(?:ts|mts)$/.test(entry.name) ? [prefix + "/" + entry.name] : []).sort();
 }
 
+export function standaloneCoreReviewMatches(file: string, sourceText: string): boolean {
+  const expected = standaloneUpdateCoreReview.get(file);
+  return expected === undefined || createHash("sha256").update(sourceText).digest("hex") === expected;
+}
+
 // These exemptions support the known-pattern lint; they do not establish that
 // all possible JavaScript capability acquisition or effect sites are covered.
 const boundaryModules = new Set(["src/update/mutation-guard.mjs", "src/update/guarded-runtime-ops.ts", "src/update/guarded-tray-ops.ts"]);
-const stateLeaves = new Set(["src/update/state-snapshot.mjs", "src/update/state-restore.mjs"]);
+const stateLeaves = new Set(["src/update/state-snapshot.mjs", "src/update/state-restore.mjs", "src/update/state-file-operations.mjs"]);
 const statePrimitiveNames = new Set(["chmodSync", "closeSync", "existsSync", "fsyncSync", "lstatSync", "mkdirSync", "openSync",
   "readFileSync", "readdirSync", "renameSync", "rmSync", "rmdirSync", "statSync", "unlinkSync", "writeFileSync", "spawnSync"]);
 /** Outside its import, a state primitive may only be the callee of a call, which stateCallAllowed then judges: an alias would escape that review. */
@@ -50,85 +57,74 @@ function stateCallAllowed(node: ts.CallExpression, file: string): boolean {
   if (!stateLeaves.has(file) || !ts.isIdentifier(node.expression)) return false;
   const name = node.expression.text, context = contextOf(node);
   const allowedContexts = {
-    "src/update/state-snapshot.mjs": {
-      chmodSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
-      closeSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      existsSync: new Set(["createStateSnapshot"]),
-      fsyncSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      lstatSync: new Set(["ensureRegular", "safeJoin", "applyWindowsPrivateAcl", "createStateSnapshot"]),
-      mkdirSync: new Set(["createStateSnapshot"]),
-      openSync: new Set(["syncDirectory", "writeExclusiveDurable", "writeReplaceDurable"]),
-      readFileSync: new Set(["readReaderEvidence", "readExisting", "nextSequence", "pruneSnapshots", "recordInMarker", "readSnapshotManifest"]),
-      readdirSync: new Set(["expandPattern", "nextSequence", "pruneSnapshots"]),
-      renameSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
-      rmSync: new Set(["pruneSnapshots", "createStateSnapshot"]),
-      rmdirSync: new Set(["pruneSnapshots"]),
+    "src/update/state-file-operations.mjs": {
+      chmodSync: new Set(["writeStateFile"]),
+      closeSync: new Set(["syncDirectory", "writeStateFile"]),
+      fsyncSync: new Set(["syncDirectory", "writeStateFile"]),
+      lstatSync: new Set(["applyWindowsPrivateAcl"]),
+      mkdirSync: new Set(["writeStateFile"]),
+      openSync: new Set(["syncDirectory", "writeStateFile"]),
+      renameSync: new Set(["writeStateFile"]),
       statSync: new Set(["applyWindowsPrivateAcl"]),
-      writeFileSync: new Set(["writeExclusiveDurable", "writeReplaceDurable"]),
+      writeFileSync: new Set(["writeStateFile"]),
       spawnSync: new Set(["applyWindowsPrivateAcl"]),
     },
+    "src/update/state-snapshot.mjs": {
+      existsSync: new Set(["createStateSnapshot", "settleRecordedSnapshot"]),
+      lstatSync: new Set(["ensureRegular", "safeJoin", "createStateSnapshot"]),
+      mkdirSync: new Set(["createStateSnapshot"]),
+      readFileSync: new Set(["readReaderEvidence", "readExisting", "nextSequence", "readSnapshotManifest"]),
+      readdirSync: new Set(["expandPattern", "nextSequence", "pruneSnapshots"]),
+      rmSync: new Set(["discardSnapshot", "createStateSnapshot"]),
+      rmdirSync: new Set(["pruneSnapshots"]),
+    },
     "src/update/state-restore.mjs": {
-      chmodSync: new Set(["writeAtomic"]),
-      closeSync: new Set(["syncDirectory", "writeAtomic"]),
       existsSync: new Set(["preserveLive"]),
-      fsyncSync: new Set(["syncDirectory", "writeAtomic"]),
-      lstatSync: new Set(["safeJoin", "applyWindowsPrivateAcl", "readRegular"]),
-      mkdirSync: new Set(["writeAtomic"]),
-      openSync: new Set(["syncDirectory", "writeAtomic"]),
+      lstatSync: new Set(["safeJoin", "readRegular", "interruptedSnapshot"]),
+      readdirSync: new Set(["interruptedSnapshot"]),
       readFileSync: new Set(["readRegular", "sourceEntry", "readCurrentManifest"]),
-      renameSync: new Set(["writeAtomic"]),
-      statSync: new Set(["applyWindowsPrivateAcl"]),
       unlinkSync: new Set(["restoreState"]),
-      writeFileSync: new Set(["writeAtomic"]),
-      spawnSync: new Set(["applyWindowsPrivateAcl"]),
     },
   }[file];
   if (!allowedContexts?.[name]?.has(context)) return false;
   const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
   const allowedLines = {
+    "src/update/state-file-operations.mjs": {
+      chmodSync: [96], closeSync: [17, 99], fsyncSync: [15, 98], lstatSync: [43], mkdirSync: [89], openSync: [15, 93],
+      renameSync: [100], statSync: [80], writeFileSync: [97], spawnSync: [59, 66, 73],
+    },
     "src/update/state-snapshot.mjs": {
-      chmodSync: [95, 107], closeSync: [76, 98, 108], existsSync: [319], fsyncSync: [72, 96, 107],
-      lstatSync: [41, 54, 58, 188, 316], mkdirSync: [320, 356], openSync: [71, 91, 106],
-      readFileSync: [172, 173, 248, 257, 283, 285, 418, 436, 437, 438], readdirSync: [157, 256, 276],
-      renameSync: [100, 109], rmSync: [297, 325, 404], rmdirSync: [292], statSync: [216],
-      writeFileSync: [94, 107], spawnSync: [195, 202, 209],
+      lstatSync: [41, 54, 58, 287], mkdirSync: [291, 319],
+      readFileSync: [130, 131, 164, 173, 403, 404, 405], readdirSync: [115, 172, 211],
+      rmSync: [191, 193, 194, 296, 368], rmdirSync: [221], existsSync: [290, 494],
     },
     "src/update/state-restore.mjs": {
-      chmodSync: [164], closeSync: [102, 167], existsSync: [531], fsyncSync: [100, 166],
-      lstatSync: [80, 84, 121, 178], mkdirSync: [158], openSync: [100, 161], readFileSync: [184],
-      renameSync: [168], statSync: [149], unlinkSync: [1096], writeFileSync: [165],
-      spawnSync: [128, 135, 142],
+      lstatSync: [33, 37, 56, 403], readdirSync: [404, 419], readFileSync: [62],
+      existsSync: [102], unlinkSync: [353],
     },
   }[file]?.[name] ?? [];
   if (!allowedLines.includes(line)) return false;
   const exactCalls: Set<string> | undefined = {
-    "src/update/state-snapshot.mjs": {
+    "src/update/state-file-operations.mjs": {
       chmodSync: new Set(["chmodSync(temp, mode & 0o7777)"]),
-      mkdirSync: new Set(["mkdirSync(attemptDir, { recursive: true, mode: 0o700 })", "mkdirSync(dirname(target), { recursive: true, mode: 0o700 })"]),
       openSync: new Set(["openSync(path, \"r\")", "openSync(temp, \"wx\", mode)"]),
-      rmSync: new Set(["rmSync(old.dir, { recursive: true, force: true })", "rmSync(attemptDir, { recursive: true, force: true })",
-        "rmSync(join(attemptDir, \"files\"), { recursive: true, force: true })"]),
-      rmdirSync: new Set(["rmdirSync(dir)"]),
+      mkdirSync: new Set(["mkdirSync(dirname(path), { recursive: true, mode: 0o700 })"]),
       renameSync: new Set(["renameSync(temp, path)"]),
+      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
       spawnSync: new Set([
         "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
+        "spawnSync(executable(\"icacls.exe\"), [targetPath, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
       ]),
-      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
+    },
+    "src/update/state-snapshot.mjs": {
+      mkdirSync: new Set(["mkdirSync(attemptDir, { recursive: true, mode: 0o700 })", "mkdirSync(dirname(target), { recursive: true, mode: 0o700 })"]),
+      rmSync: new Set(["rmSync(join(dir, SNAPSHOT_RECEIPT_FILENAME), { force: true })", "rmSync(join(dir, name), { recursive: true, force: true })", "rmSync(dir, { recursive: true, force: true })",
+        "rmSync(attemptDir, { recursive: true, force: true })", "rmSync(join(attemptDir, \"files\"), { recursive: true, force: true })"]),
+      rmdirSync: new Set(["rmdirSync(dir)"]),
     },
     "src/update/state-restore.mjs": {
-      chmodSync: new Set(["chmodSync(temp, mode & 0o7777)"]),
-      mkdirSync: new Set(["mkdirSync(dirname(path), { recursive: true, mode: 0o700 })"]),
-      openSync: new Set(["openSync(path, \"r\")", "openSync(temp, \"wx\", mode)"]),
-      renameSync: new Set(["renameSync(temp, path)"]),
       unlinkSync: new Set(["unlinkSync(targetPath)"]),
-      writeFileSync: new Set(["writeFileSync(fd, bytes)"]),
-      spawnSync: new Set([
-        "spawnSync(executable(name), args, { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/findsid\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-        "spawnSync(executable(\"icacls.exe\"), [path, \"/remove:g\", `*${sid}`], { encoding: \"utf8\", timeout: remaining, windowsHide: true, stdio: [\"ignore\", \"pipe\", \"pipe\"] })",
-      ]),
     },
   }[file]?.[name];
   if (exactCalls && !exactCalls.has(compact(node))) return false;
@@ -157,7 +153,11 @@ const occurrenceLimits = new Map([
   // The attempt directory after a refused ACL, and the copies inside an attempt that was not completed.
   ["src/update/state-snapshot.mjs:createStateSnapshot:rmSync", 2],
 ]);
-export function rawMutationViolations(source: ts.SourceFile, file: string): string[] {
+export function rawMutationViolations(source: ts.SourceFile | { text: string }, file: string): string[] {
+  if (standaloneUpdateCoreModules.has(file)) {
+    return standaloneCoreReviewMatches(file, source.text) ? [] : [`standalone core review digest mismatch for ${file}`];
+  }
+  if (!("forEachChild" in source)) throw new TypeError("full source AST required for non-standalone mutation scanning");
   const failures: string[] = [];
   const policy = capabilityPolicy(source, file);
   const seen = new Map<string, number>();

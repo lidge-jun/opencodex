@@ -43,12 +43,6 @@ export function localControlSocketPath(port: number, configDir?: string): string
   return join(localControlSocketDir(configDir), `control-${port}.sock`);
 }
 
-/**
- * How much of the instance token the socket name keeps. The name only has to differ from the
- * instance it replaces, and the lease already serializes instances, so 32 bits is plenty;
- * keeping it short keeps the private path no longer than the public one (`.c65535.abcdef12` is
- * 16 bytes, `control-65535.sock` is 18), so a home that fits the public path fits this one too.
- */
 const PRIVATE_SOCKET_TOKEN_CHARS = 8;
 const PRIVATE_SOCKET_NAME = /^\.c([1-9]\d{0,4})\.[0-9a-f]{8}$/;
 
@@ -71,10 +65,6 @@ export function localControlPrivateSocketPath(port: number, token: string, confi
   return join(localControlSocketDir(configDir), `.c${port}.${token.slice(0, PRIVATE_SOCKET_TOKEN_CHARS)}`);
 }
 
-/**
- * The ownership record for one port's public socket. A runtime holds it for as long as it serves
- * the socket, so a second runtime can tell a live incumbent from a crashed predecessor.
- */
 export function localControlLeasePath(port: number, configDir?: string): string {
   return join(localControlSocketDir(configDir), `.c${port}.lease`);
 }
@@ -149,7 +139,6 @@ export function windowsPlainDirectory(dir: string): boolean {
   }
 }
 
-/** The config home's ancestors, nearest first, up to the volume root. */
 function ancestorsOf(path: string): string[] {
   const ancestors: string[] = [];
   for (let current = dirname(path); ; current = dirname(current)) {

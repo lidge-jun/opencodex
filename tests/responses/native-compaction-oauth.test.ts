@@ -82,7 +82,6 @@ describe("OAuth compact preserves the authenticated routed path", () => {
   });
 
   function configFor(endpoint: boolean | undefined): OcxConfig {
-    // Use the registered Responses ID: the "kimi" alias reconciles to Chat.
     return { ...getDefaultConfig(), defaultProvider: providerName, providers: {
       [providerName]: { adapter: "openai-responses", authMode: "oauth", proxy: "direct",
         baseUrl: "https://api.kimi.com/coding/v1", supportsNativeCompactionTrigger: true,

@@ -22,6 +22,7 @@ import { writeServiceApiTokenFile } from "./guards";
 import { TASK, preferredWindowsLauncherExtension, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath, serviceStatePath, writeServiceInstallState, serviceSourceDir, cliEntry } from "./state";
 import { decodeSchtasksOutput, querySchtasks, schtasks, type WindowsSchedulerTaskProbe, schtasksErrorDetail, probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt } from "./windows-scheduler";
 import { buildWindowsLauncherJscript, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
+import { publishServiceSelector, serviceSelector } from "./startup-selector";
 import { buildWindowsServiceScript, buildWindowsSchtasksCreateArgs, buildWindowsSchtasksCreateArgsForXml, buildWindowsLauncherVbs, resolvedWindowsTaskSid, buildWindowsTaskXmlDocument, windowsTaskRegistrationOwnedByAttempt, windowsTaskRegistrationHealthy, cachedWindowsTaskUserIds, windowsTaskLaunchMode, windowsTaskPreservedLaunchMode, windowsTaskHeadlessRewriteKeepsTriggers, WINDOWS_TASK_INTERACTIVE_MODE, type WindowsTaskLaunchMode } from "./windows-taskxml";
 
 /** The `--port <n>` baked into the Task Scheduler wrapper. Windows scheduler backend. */
@@ -122,7 +123,9 @@ export function writeWindowsSchedulerAssets(
   if (!existsSync(getConfigDir())) mkdirSync(getConfigDir(), { recursive: true });
   writeServiceApiTokenFile();
   const script = windowsServiceScriptPath();
-  writeServiceAssetWithRetry(script, buildWindowsServiceScript(cliEntry(runtime)), "utf8");
+  const entry = cliEntry(runtime);
+  publishServiceSelector(serviceSelector(entry));
+  writeServiceAssetWithRetry(script, buildWindowsServiceScript(entry), "utf8");
   // UTF-16LE + BOM: a BOM-less UTF-8 VBS mis-decodes non-ASCII (e.g. Korean) profile
   // paths on some WSH/codepage combinations — same contract as the task XML below.
   const launcher = preferredWindowsLauncherPath(extension);
@@ -135,11 +138,6 @@ export function writeWindowsSchedulerAssets(
   );
 }
 
-/**
- * The on-disk scheduler assets as they are now, so a failed rewrite can put back what the
- * registered task already runs. The returned restore rewrites only assets whose bytes changed
- * (one that failed to write is still intact) and removes one that did not exist before.
- */
 export function snapshotWindowsSchedulerAssets(): () => void {
   const assets = [
     { path: windowsServiceScriptPath(), encoding: "utf8" as const },
@@ -212,14 +210,14 @@ function cleanupWindowsSchedulerStage(
 }
 
 /** A staged payload set for one elevated registration, plus the way to remove it. */
-export interface StagedElevatedSchedulerRegistration {
+interface StagedElevatedSchedulerRegistration {
   readonly xml: StagedWindowsTaskXml;
   readonly expectedExisting?: StagedWindowsTaskXml;
   /** Remove every staged artifact. Idempotent, so a second call after success is a no-op. */
   cleanup(): void;
 }
 
-export interface ElevatedSchedulerStagingDeps {
+interface ElevatedSchedulerStagingDeps {
   createStageDir?: () => string;
   hardenDir?: (path: string) => void;
   writePayload?: (path: string, bytes: Buffer) => void;
@@ -676,7 +674,6 @@ export interface WindowsServiceInstallDeps extends RuntimePreflightDeps {
   stopScheduler?: () => void;
   /** Rewrites the on-disk assets; the task XML among them is rendered in the given launch mode. */
   writeSchedulerAssets?: (runtime: DurableBunRuntime, extension: WindowsLauncherExtension, mode: WindowsTaskLaunchMode) => void;
-  /** Reads the registration an install over an existing task replaces; empty when absent. */
   readSchedulerXml?: () => string;
   /** Proves fixed-name task presence when that registration reads empty or unreadable. */
   probeScheduler?: () => WindowsSchedulerTaskProbe;
@@ -697,36 +694,22 @@ export function installWindows(selected?: DurableBunRuntime, deps: WindowsServic
   commitWindowsInstall(runtime, deps);
 }
 
-/**
- * What an install over the fixed-name task keeps, decided before anything is stopped.
- *
- * `install` replaces whatever is registered under the fixed task name. A recognized headless
- * (S4U, at-startup) OpenCodex task of this account stays headless: replacing it with the
- * interactive shape leaves a host nobody signs into with a task that cannot launch (0x41303).
- * Absent, interactive and foreign registrations get the interactive shape, as before.
- *
- * Refused, with nothing stopped or changed:
- * - a registration that exists (or whose presence is unknown) but whose definition could not be
- *   read: its launch mode cannot be preserved, and overwriting it blind could turn a boot-started
- *   service into one that needs a sign-in. Only proven absence takes the fresh shape;
- * - a headless registration with start triggers besides its single boot trigger: the rewrite
- *   renders only the canonical trigger set and would silently drop the operator's other starts.
- */
-export interface WindowsSchedulerReinstallPlan {
+/** What an install over the fixed-name task keeps, decided before anything is stopped. */
+interface WindowsSchedulerReinstallPlan {
   mode: WindowsTaskLaunchMode;
   /** The definition read before the stop; empty only when the task is proven absent. */
   registeredXml: string;
 }
 
-export interface WindowsSchedulerReinstallPlanDeps {
+interface WindowsSchedulerReinstallPlanDeps {
   readSchedulerXml?: () => string;
   probeScheduler?: () => WindowsSchedulerTaskProbe;
 }
 
-export const WINDOWS_SCHEDULER_UNREADABLE_REINSTALL = "The registered opencodex-proxy task exists, but its definition could not be read from this terminal, so its launch mode (interactive, or headless at startup) cannot be preserved. "
+const WINDOWS_SCHEDULER_UNREADABLE_REINSTALL = "The registered opencodex-proxy task exists, but its definition could not be read from this terminal, so its launch mode (interactive, or headless at startup) cannot be preserved. "
   + "Nothing was stopped or changed. Run 'ocx service install' from an elevated terminal, where the definition is readable.";
 
-export const WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL = "The registered opencodex-proxy task runs headless (S4U at startup) and has start triggers besides its boot trigger; re-registering it would drop them. "
+const WINDOWS_SCHEDULER_EXTRA_TRIGGERS_REINSTALL = "The registered opencodex-proxy task runs headless (S4U at startup) and has start triggers besides its boot trigger; re-registering it would drop them. "
   + "It was preserved for manual review, and nothing was stopped or changed.";
 
 export function planWindowsSchedulerReinstall(deps: WindowsSchedulerReinstallPlanDeps = {}): WindowsSchedulerReinstallPlan {
@@ -804,14 +787,8 @@ export function commitWindowsInstall(runtime: DurableBunRuntime, deps: WindowsSe
   else writeServiceInstallState("scheduler", undefined, {}, runtime);
 }
 
-/**
- * A headless reinstall failed after the stop: whatever failed (the asset write or /create), the
- * predecessor was stopped and may be running torn assets. Put back the assets it runs and start it
- * again, but only while the live registration is still the one read before the stop: checked
- * before the restore, so a /create that did replace it or another writer's registration is never
- * touched, and again before /run. Every message follows that verified state; nothing claims the
- * registration survived before the check has shown it. Always throws: the install did not happen.
- */
+// A headless reinstall failed after the stop: whatever failed (the asset write or /create), the
+// predecessor was stopped and may be running torn assets.
 function recoverHeadlessWindowsReinstall(
   error: unknown,
   registeredXml: string,
@@ -1071,14 +1048,7 @@ export function isWindowsSchedulerEndBenign(error: unknown): boolean {
     || detail.includes("0x41330");
 }
 
-/**
- * End the scheduler task. "Already stopped" is success; other `/end` failures are
- * swallowed so callers can still run tracked-proxy + live-proxy cleanup.
- *
- * Do not key a restart-window wait on `/end` failure: the #764 case is an `/end`
- * that *succeeds* while the wrapper survives and respawns. That verification lives
- * on the stop-verification path (poll across the restart window), not here.
- */
+/** End the scheduler task. */
 export function stopWindows(beforeMutation?: () => void): void {
   let refused = false;
   const gate = beforeMutation && (() => { try { beforeMutation(); } catch (error) { refused = true; throw error; } });

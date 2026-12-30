@@ -2,25 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch, type ApiTargetCapture } from "../api";
 import { useRenderTargetCapture } from "../use-render-target-capture";
 
-/**
- * Main-card device reauth (#3898 L3): drives the dedicated native-main
- * namespace /api/codex-auth/main/reauth-device. Deliberately NOT the pool
- * AddCodexAccountModal/openReauth path — /api/codex-auth/login rejects
- * __main__ and would write the wrong credential store.
- *
- * DTO hygiene: the hook only ever reads flowId, status, verificationUrl,
- * deviceCode, and the closed failure-code set; token fields are never
- * accepted even if a payload carried them. The verification URL is
- * allowlisted to the known device page. Polling owns its flowId: late
- * responses from a replaced flow are ignored, and nothing persists to
- * browser storage.
- */
-
 const DEVICE_VERIFICATION_URL = "https://auth.openai.com/codex/device";
 const POLL_INTERVAL_MS = 2_000;
 const POLL_TICK_TIMEOUT_MS = 10_000;
 
-export type MainDeviceReauthFailureCode =
+type MainDeviceReauthFailureCode =
   | "identity_mismatch"
   | "credential_changed"
   | "native_main_unavailable"

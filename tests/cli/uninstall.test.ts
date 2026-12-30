@@ -216,7 +216,6 @@ describe("full uninstall command", () => {
     expect(uninstallBody).toContain('runStep("service stopped"');
     expect(uninstallBody).toContain('runStep("proxy stopped"');
     expect(uninstallBody).toContain('runStep("service removed"');
-    // #7771 round 7: the stop itself lives in `uninstall-stop`, which the step calls.
     expect(uninstallBody).toContain("await stopUninstallProxy({");
     // The removal runs through the gate that keeps a Part A failure from deleting the
     // registration; the gate's rule is exercised in the removal test below.
@@ -229,12 +228,6 @@ describe("full uninstall command", () => {
   test("Windows uninstall leaves the port wait to Part B instead of stopProxy's legacy 15 s", async () => {
     const cli = await readText("src/cli/index.ts");
     const uninstallBody = cli.slice(cli.indexOf("async function handleUninstall()"), cli.indexOf("type HealthCheck"));
-    // #7771: after a stopped Part A on Windows the respawn-window step IS Part B, which
-    // owns the port wait; running stopProxy's 15 s waitForStoppedPort on top of it spends
-    // the stop budget twice. Both tracked and orphan stops pass the port-wait predicate
-    // itself (not `windowsPartBDue`, which additionally gates the legacy re-poll): the
-    // uninstall step must keep asking the question it means, so a later change to the
-    // snapshotless rule cannot silently bring the 15 s wait back.
     expect(uninstallBody).toContain("portWaitOwned: windowsPartBOwnsPortWait,");
     const stopHelper = await readText("src/cli/uninstall-stop.ts");
     // The helper asks the port-wait question itself rather than re-deciding it.
@@ -275,11 +268,8 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
       expect(sharedTeardownAuthorized(base, platform)).toBe(true);
       expect(sharedTeardownAuthorized({ ...base, serviceStop: "absent" }, platform)).toBe(true);
       expect(sharedTeardownAuthorized({ ...base, serviceRemoval: "absent" }, platform)).toBe(true);
-      // Removing the registration does not prove an already-running wrapper died; killing it
-      // is best-effort (#764), so the restart window has to be polled first.
       expect(sharedTeardownAuthorized({ ...base, serviceStop: "stopped-respawnable" }, platform)).toBe(false);
       expect(sharedTeardownAuthorized({ ...base, serviceStop: "stopped-respawnable", respawnWindowVerified: true }, platform)).toBe(true);
-      // A manager that refused to stop, or one we could not read, may still be running.
       expect(sharedTeardownAuthorized({ ...base, serviceStop: "failed" }, platform)).toBe(false);
       expect(sharedTeardownAuthorized({ ...base, serviceStop: "state-unknown" }, platform)).toBe(false);
       // The step itself threw: we know nothing.
@@ -287,7 +277,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
       // A proxy that could not be PROVEN down — a live orphan with no pid, or an endpoint
       // that would not answer — blocks it. A findLiveProxy miss is not proof.
       expect(sharedTeardownAuthorized({ ...base, proxyProvenDown: false }, platform)).toBe(false);
-      // A removal that failed used to look like absence on darwin and linux.
       expect(sharedTeardownAuthorized({ ...base, serviceRemoval: "failed" }, platform)).toBe(false);
       expect(sharedTeardownAuthorized({ ...base, serviceRemoval: null }, platform)).toBe(false);
     }
@@ -339,7 +328,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
     // authorization rule refuses the shared teardown.
     const orphanBranch = fn.slice(fn.indexOf("const live = await io.findLiveProxy();"), fn.indexOf("const live = await io.findLiveProxy();") + 600);
     expect(orphanBranch).toContain("throw new Error(");
-    // A findLiveProxy miss is not proof either: it goes through the tri-state probe first.
     expect(orphanBranch).toContain("could not be confirmed down either");
   });
 
@@ -369,7 +357,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
     }
     const fn = await uninstallFn();
     const step = fn.slice(fn.indexOf('runStep("service removed"'), fn.indexOf('runStep("service removed"') + 800);
-    // The command body calls the gate; the rule itself is exercised above.
     expect(step).toContain("uninstallServiceRemoval(observed, uninstallServiceDetailed)");
     // A refused gate throws before the removal runs, and the step records the failure.
     const { uninstallServiceRemoval } = await import("../../src/cli/uninstall-plan");
@@ -383,11 +370,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
 
   test("the detailed outcome is consumed, not the boolean collapse", async () => {
     const fn = await uninstallFn();
-    // stopServiceIfInstalled returns false for "not installed", "refused to stop" and
-    // "state could not be read" alike, so this step reported "not installed" for a manager
-    // that might still be running (#3008).
-    // #7771: through the stop wiring, which is stopServiceIfInstalledDetailed off Windows and
-    // Part A of the checked stop on Windows; both return the detailed outcome.
     expect(fn).toContain("const outcome = await stopServiceForUninstall();");
     expect(fn).not.toContain("stopServiceIfInstalled()");
     expect(fn).toContain('if (outcome === "absent") return false;');
@@ -399,7 +381,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
 
   test("shared teardown runs only when nothing that could still serve is unaccounted for", async () => {
     const fn = await uninstallFn();
-    // The rule itself is exercised by calling it above; this pins the wiring.
     expect(fn).toContain("if (sharedTeardownAuthorized(observed)) {");
     // Every step that could leave something serving records what it observed, and the
     // fields start pessimistic so a step that throws cannot look like a success.
@@ -409,7 +390,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
     expect(fn).toContain("respawnWindowVerified: false,");
     expect(fn).toContain("observed.serviceStop = outcome;");
     expect(fn).toContain("observed.serviceRemoval = outcome;");
-    // A legacy respawnable stop and, on Windows, every stopped one (Part B, #7771).
     expect(fn).toContain("if (respawnWindowRequired(observed)) {");
     expect(fn).toContain("await verifyUninstallStopWindow();");
     expect(fn).toContain("observed.respawnWindowVerified = true;");
@@ -447,9 +427,7 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
     ]);
     const closedRuntimeLiveConfig = (e: { port: number }) => (e.port === 10999 ? "dead" as const : "live" as const);
     expect(everyEndpointProvenDown(endpoints, closedRuntimeLiveConfig)).toBe(false);
-    // A silent listener is not absence either.
     expect(everyEndpointProvenDown(endpoints, e => (e.port === 10999 ? "dead" : "unknown"))).toBe(false);
-    // Both definitively dead is the only proof.
     expect(everyEndpointProvenDown(endpoints, () => "dead")).toBe(true);
 
     // Identical candidates collapse to one; a missing runtime record leaves the config one.
@@ -457,7 +435,6 @@ describe("uninstall gates shared teardown on a proven service stop", () => {
     expect(endpointsToProve(null, { port: 10100 })).toEqual([{ hostname: "127.0.0.1", port: 10100 }]);
     // No configured port still yields the default, so the set is never empty in practice.
     expect(endpointsToProve(null, {})).toEqual([{ hostname: "127.0.0.1", port: 10100 }]);
-    // An empty set is not proof of anything.
     expect(everyEndpointProvenDown([], () => "dead")).toBe(false);
     expect(await everyEndpointProvenDownAsync(endpoints, async () => "dead")).toBe(true);
     expect(await everyEndpointProvenDownAsync([], async () => "dead")).toBe(false);
@@ -1343,10 +1320,6 @@ describe("uninstall proxy stop defers the shared teardown through a receipt (#77
   });
 
   test("the receipt names the endpoint the stop actually contacts (tracked pid)", async () => {
-    // #7771 round 8: the receipt used to be claimed from `readRuntimePort()` with no
-    // expectation, so a stale record could name an endpoint the stop never contacted, and
-    // `stopProxy` re-read the record on its own. The receipt and the POST now carry the one
-    // endpoint resolved for the target.
     const claimed: unknown[] = [];
     const seen: unknown[] = [];
     await stopUninstallProxy(io({

@@ -1,27 +1,23 @@
 import { isQualifiedToolChoiceName, namespacedToolName, toolChoiceAliases, type OcxRequestOptions, type OcxTool } from "../../types";
 
 export const OCX_RESPONSES_TOOL_PROVIDER = "opencodex-responses";
-export const CODEX_EXEC_COMMAND_TOOL = "exec_command";
+const CODEX_EXEC_COMMAND_TOOL = "exec_command";
 export const CODEX_SHELL_COMMAND_TOOL = "shell_command";
 /** Codex Desktop unified-exec client tool. Companion of `wait`; not an `exec_command` schema alias. */
 export const CODEX_UNIFIED_EXEC_TOOL = "exec";
-export const CODEX_WAIT_TOOL = "wait";
+const CODEX_WAIT_TOOL = "wait";
 export const CODEX_APPLY_PATCH_TOOL = "apply_patch";
 export const CODEX_TOOL_SEARCH_TOOL = "tool_search";
 export const CURSOR_EDIT_FILE_TOOL = "edit_file";
 export const CURSOR_MULTI_EDIT_TOOL = "multi_edit";
-export const CURSOR_STRUCTURED_EDIT_TOOLS = [CURSOR_EDIT_FILE_TOOL, CURSOR_MULTI_EDIT_TOOL] as const;
-export const CURSOR_EXEC_COMMAND_TOOL = CODEX_EXEC_COMMAND_TOOL;
+const CURSOR_STRUCTURED_EDIT_TOOLS = [CURSOR_EDIT_FILE_TOOL, CURSOR_MULTI_EDIT_TOOL] as const;
 export const CODEX_SHELL_BRIDGE_TOOL_NAMES = [CODEX_EXEC_COMMAND_TOOL, CODEX_SHELL_COMMAND_TOOL] as const;
 
 export function isCodexShellBridgeToolName(name: string): boolean {
   return (CODEX_SHELL_BRIDGE_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-/**
- * Direct key lookup, then shell_command/exec_command sibling aliases when the key is a bridge name.
- * Used for catalog admission, schema normalize maps, and Responses name maps (#399).
- */
+/** Direct key lookup, then shell_command/exec_command sibling aliases when the key is a bridge name. */
 export function resolveShellBridgeAliasKey<T>(
   key: string,
   lookup: (name: string) => T | undefined,
@@ -51,13 +47,7 @@ function catalogHasBareCodexShellBridge(
   return catalog.some(isBareCodexShellBridgeTool);
 }
 
-/**
- * Catalog-aware tool_choice matching for Cursor.
- * When a bare Codex shell bridge is in the catalog, raw `shell_command` / `exec_command`
- * choices select only that bridge (never a namespaced remote with the same raw name).
- * When no bare bridge exists, raw bridge names may select a namespaced tool by raw name.
- * Explicit wire names (`mcp__remote__exec_command`) always match the namespaced tool.
- */
+/** Catalog-aware tool_choice matching for Cursor. */
 function cursorToolChoiceMatches(
   tool: Pick<OcxTool, "namespace" | "name">,
   choiceName: string,
@@ -112,17 +102,7 @@ export function isCursorCodeModeExecTool(
     && tool.freeform === true;
 }
 
-/**
- * Codex code mode advertises ONE freeform `exec` tool and no bare shell bridge. Shell, file
- * edits, and MCP calls are reachable only as nested `tools.<name>(...)` helpers described inside
- * that tool's own description, so a flat catalog scan cannot see them.
- *
- * This matters because the shell-bridge guidance below is written for a flat catalog. Emitting
- * "call \`exec_command\`" into a code-mode turn names a top-level tool that does not exist: the
- * model calls it, gets nothing back, and burns turns rediscovering the real contract from error
- * messages (empty output until \`text()\` is called, \`require is not defined\` because the isolate
- * is not Node, \`apply_patch\` rejected because it too is only a nested helper here).
- */
+/** Codex code mode advertises ONE freeform `exec` tool and no bare shell bridge. */
 export function cursorRequestUsesCodeMode(
   tools: readonly Pick<OcxTool, "namespace" | "name" | "freeform">[] | undefined,
   toolChoice?: OcxRequestOptions["toolChoice"],
@@ -178,7 +158,7 @@ const CURSOR_PROXY_OWNED_BARE_TOOL_NAMES = new Set([
   CODEX_TOOL_SEARCH_TOOL,
 ]);
 
-export const CLAUDE_CLIENT_BARE_TOOL_NAMES = new Set([
+const CLAUDE_CLIENT_BARE_TOOL_NAMES = new Set([
   "Bash",
   "Read",
   "Write",
@@ -205,7 +185,7 @@ export function isClaudeClientBareToolName(name: string): boolean {
 }
 
 /** Avoid collisions with Cursor's private bare-tool namespace. */
-export function isCursorBareClientToolWireAliased(
+function isCursorBareClientToolWireAliased(
   tool: Pick<OcxTool, "namespace" | "name">,
   catalog?: readonly Pick<OcxTool, "namespace" | "name">[],
 ): boolean {
@@ -232,37 +212,13 @@ export function clientSemanticToolNameFromCursorWire(name: string): string {
     : name;
 }
 
-/**
- * Cursor's harness shows MCP tools to the model as `mcp_<providerIdentifier>_<toolName>`; models
- * sometimes call that display name verbatim instead of the advertised short name (live 20:41/21:00
- * sessions: `mcp_opencodex-responses_exec_command` / `mcp_opencodex-responses_shell_command`).
- * Fold the display prefix back to the advertised wire name, and treat `shell_command` /
- * `exec_command` as the same Codex shell bridge, so alias thrash does not become "tool not found".
- */
+// Cursor's harness shows MCP tools to the model as `mcp_<providerIdentifier>_<toolName>`; models
+// sometimes call that display name verbatim instead of the advertised short name (live 20:41/21:00
+// sessions: `mcp_opencodex-responses_exec_command` / `mcp_opencodex-responses_shell_command`).
 const CURSOR_MCP_DISPLAY_PREFIX = `mcp_${OCX_RESPONSES_TOOL_PROVIDER}_`;
 
 export function normalizeCursorWireName(name: string): string {
   return name.startsWith(CURSOR_MCP_DISPLAY_PREFIX) ? name.slice(CURSOR_MCP_DISPLAY_PREFIX.length) : name;
-}
-
-/**
- * #2305: some models emit a TEXTUAL pseudo tool call ("[TOOL_CALL]name[ARGS]{...}")
- * instead of a real frame, using Cursor's display alias as the name. Text-mode clients
- * (Pi) parse that text and then cannot dispatch the undeclared display name. Rewrite the
- * display alias to the advertised wire name ONLY inside the marker pair — prose that
- * merely mentions the alias stays untouched, and the scope guard is the exact
- * `mcp_${OCX_RESPONSES_TOOL_PROVIDER}_` prefix, never generic `mcp_`.
- * Known limit (recorded in devlog 230): a marker split across two streaming deltas is
- * not rewritten; tail-buffering is deferred until a live trace shows split markers.
- */
-const CURSOR_TEXT_TOOL_MARKER = new RegExp(
-  String.raw`\[TOOL_CALL\](${CURSOR_MCP_DISPLAY_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^\[\]]+)\[ARGS\]`,
-  "g",
-);
-
-export function normalizeCursorTextToolMarkers(text: string): string {
-  if (!text.includes(CURSOR_MCP_DISPLAY_PREFIX)) return text;
-  return text.replace(CURSOR_TEXT_TOOL_MARKER, (_match, name: string) => `[TOOL_CALL]${normalizeCursorWireName(name)}[ARGS]`);
 }
 
 export function responsesToolNameFromCursorWire(name: string, cursorToolNameMap?: ReadonlyMap<string, string>): string {

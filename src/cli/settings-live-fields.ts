@@ -103,7 +103,7 @@ function mergedBlock(key: string, edit: BlockEdit, current: Block, missing: (mer
   return checked(WHOLE_FIELDS[key]!, merged, missing(merged)) as Block;
 }
 
-export interface LiveSettingsPlan {
+interface LiveSettingsPlan {
   /** Whether `body` needs the running proxy's current settings. */
   needsCurrent: boolean;
   body(current: Block): Block;

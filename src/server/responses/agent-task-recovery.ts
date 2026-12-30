@@ -72,7 +72,6 @@ interface RecoverySend {
 interface AgentTaskRecoveryContext {
   parentThreadId?: string | null;
   abortSignal?: AbortSignal;
-  /** The request's own recovery, kept across policy candidates. Read only when a task needs it. */
   requestRecovery?: () => RequestTaskRecovery | undefined;
   /** Only the caller that starts a flight observes its sends. */
   onSend?: (send: RecoverySend) => void;
@@ -375,7 +374,6 @@ export function releaseRequestTaskRecovery(handle: RequestTaskRecovery): void {
 }
 
 interface AdmittedRecovery {
-  /** Set when the request's own recovery admitted the task. */
   requestRecovery?: RequestTaskRecovery;
   envelope: AgentEnvelope;
   admission: RecoveryAdmission;
@@ -396,11 +394,6 @@ function admittedRecovery(
   if (!envelope) return { admitted: false, reason: "unsupported_envelope" };
   const admission = recoveryAdmission(req, config);
   if (!admission) return { admitted: false, reason: "admission_denied" };
-  // A JSON-encoded fixed-order tuple, not a delimiter-joined string: a field that carries the
-  // delimiter shifts every boundary after it, so two envelopes could hash to one entry and one
-  // recovery would replay for the other. A FINAL_ANSWER that omits its Task name line carries no
-  // addressing in the header, which leaves the structured recipient as the only field separating
-  // two such envelopes and makes the boundary the whole difference.
   const cacheKey = createHash("sha256")
     .update(JSON.stringify([
       admission.cacheScope,
@@ -415,10 +408,6 @@ function admittedRecovery(
   return { admitted: true, recovery: { envelope, admission, cacheKey } };
 }
 
-/**
- * Admission through the request's own recovery first, then through the caller's headers. The headers
- * alone still admit a task that history expansion added, which only the first candidate can carry.
- */
 function admittedCandidateRecovery(
   req: Request,
   input: unknown,
@@ -692,7 +681,6 @@ export async function recoverEncryptedAgentTask(
   return (await recoverEncryptedAgentTaskWithResult(req, input, options, config, context)).recovered;
 }
 
-/** Returns only bounded, caller-local diagnostics; no native error or payload content. */
 export async function recoverEncryptedAgentTaskWithResult(
   req: Request,
   input: unknown,
@@ -712,7 +700,6 @@ export async function recoverEncryptedAgentTaskWithResult(
     abortSignal,
   );
   const state = handle && REQUEST_RECOVERIES.get(handle);
-  // Checked before the request's one recovery is started, not only while waiting for it.
   if (context.abortSignal?.aborted) return { recovered: false, reason: "caller_cancelled" };
   if (state) state.recovery ??= { task: cacheKey, flight: startRequestRecovery(resolve) };
   if (state?.recovery && state.recovery.task !== cacheKey) return { recovered: false, reason: "recovery_unavailable" };

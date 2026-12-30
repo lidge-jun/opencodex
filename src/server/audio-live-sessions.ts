@@ -1,14 +1,4 @@
 import { providerCapabilityRefusal } from "./provider-capability-refusal";
-/**
- * Public GPT-Live session creation (`POST /v1/live/sessions`) for external audio keys.
- *
- * OpenAI's GPT-Live API creates a WebRTC session with JSON `{ session, transport }` and answers
- * `201 { session: { id }, transport: { type, sdp } }` (developers.openai.com/api/reference/resources/live).
- * Only an OpenAI API-key provider serves it: no documented ChatGPT subscription endpoint exists, so a
- * ChatGPT account is never substituted. SIP transport places phone calls with trunk credentials and is
- * refused. The returned session id is replaced by an alias bound to the creating key, so only that key
- * can attach (`WS /v1/live/sessions/{id}/attach`).
- */
 import { createHash } from "node:crypto";
 import { formatErrorResponse } from "../bridge";
 import { cancelBodyOnAbort, clearableDeadline } from "../lib/abort";
@@ -24,11 +14,11 @@ import { LIVE_CLIENT_PROTOCOL_HEADERS, LIVE_RESPONSE_MAX_BYTES, readBodyCapped }
 import type { LiveCallBindings } from "./live-call-bindings";
 import type { RequestLogContext } from "./request-log";
 
-export const LIVE_SESSION_REQUEST_MAX_BYTES = 1024 * 1024;
+const LIVE_SESSION_REQUEST_MAX_BYTES = 1024 * 1024;
 const LIVE_SESSION_TIMEOUT_MS = 120_000;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 /** Client headers the public GPT-Live API documents, relayed only when the client sent them. */
-export const LIVE_SESSION_CLIENT_HEADERS = [...LIVE_CLIENT_PROTOCOL_HEADERS, "openai-safety-identifier"] as const;
+const LIVE_SESSION_CLIENT_HEADERS = [...LIVE_CLIENT_PROTOCOL_HEADERS, "openai-safety-identifier"] as const;
 
 type JsonObject = Record<string, unknown>;
 

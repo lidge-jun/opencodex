@@ -17,11 +17,11 @@ import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
  * config entries share an id there IS no per-key total, and an optional marker
  * next to `requests7d: 7` invites a consumer to render the 7 anyway.
  */
-export type ApiKeyUsage =
+type ApiKeyUsage =
   | { ambiguous: true }
   | { ambiguous?: false; requests7d: number; totalRequests: number; lastUsedAt?: string };
 
-export interface ApiKeyUsageSnapshot {
+interface ApiKeyUsageSnapshot {
   rollup: Map<string, ApiKeyUsage>;
   historyTruncated?: true;
   /** Positive evidence of skipped oversized rows; absence is not a completeness guarantee. */
@@ -37,7 +37,7 @@ export interface ApiKeyUsageSnapshot {
   attributionSince?: string;
 }
 
-export interface ApiKeyUsageAccumulator {
+interface ApiKeyUsageAccumulator {
   add(entry: PersistedUsageEntry): void;
   snapshot(): ApiKeyUsageSnapshot;
   readonly oldestRecent: number | null;
@@ -45,15 +45,6 @@ export interface ApiKeyUsageAccumulator {
 
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * A timestamp we can actually do date arithmetic with.
- *
- * `usage.jsonl` is hand-editable and JSON permits numbers outside the Date
- * range: `1e309` survives normalization and then throws `RangeError` from
- * `toISOString()`. Since the caller catches to protect key management, one bad
- * row would have zeroed the rollup for EVERY key — active keys reported as
- * unused is exactly the wrong answer to hand someone deciding what to delete.
- */
 function usableTimestamp(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   return Number.isNaN(new Date(value).getTime()) ? null : value;
@@ -110,8 +101,6 @@ export function createApiKeyUsageAccumulator(
       if (entry.admissionKind !== "configured" || !entry.apiKeyId || !seen.has(entry.apiKeyId)) return;
 
       const bucket = totals.get(entry.apiKeyId) ?? { requests7d: 0, totalRequests: 0 };
-      // The request happened even if its clock reading is unusable, so it still
-      // counts toward the total; only the time-based fields are skipped.
       bucket.totalRequests += 1;
       if (timestamp !== null) {
         if (timestamp >= cutoff) {
@@ -140,13 +129,6 @@ export function createApiKeyUsageAccumulator(
   };
 }
 
-/**
- * Rollup cache keyed by the exact usage-log revision, mirroring the /api/usage
- * summary cache. Without it, every key-list read reparses an append-only log
- * that only ever grows — and the GUI fetches this route on mount and after every
- * create/rename/delete. The compact rollup is a handful of counters per key, so
- * caching it costs nothing; a new row changes the revision and invalidates it.
- */
 let rollupCache: {
   revisionKey: string;
   expiresAt: number;
@@ -156,52 +138,15 @@ let rollupCache: {
 } | null = null;
 const rollupFlights = new Map<string, Promise<ApiKeyUsageSnapshot>>();
 
-/**
- * The rollup is a function of the log AND of the clock: a request ages out of
- * the seven-day window with no write to bump the file revision, so a purely
- * revision-keyed entry would report a stale `requests7d` indefinitely.
- *
- * A minute is the whole rule. Deriving the exact next-transition instant would
- * mean tracking the OLDEST counted request per key, which the compact rollup
- * deliberately does not keep — and a count that can be at most 60s stale is
- * already far tighter than the window it describes.
- */
+// The rollup is a function of the log AND of the clock: a request ages out of the seven-day window
+// with no write to bump the file revision, so a purely revision-keyed entry would report a stale
+// `requests7d` indefinitely.
 const ROLLUP_CACHE_TTL_MS = 60_000;
 
 /** Test seam: the cache is module state and would otherwise leak between cases. */
 export function clearApiKeyUsageCacheForTests(): void {
   rollupCache = null;
   rollupFlights.clear();
-}
-
-/**
- * Reads the durable usage snapshot the way /api/usage does, then rolls it up.
- *
- * Never throws: an unreadable snapshot yields empty rollups and no
- * `attributionSince`. Key management working matters more than usage numbers
- * being present, and the GUI already treats an absent field as "no data".
- */
-export function cacheApiKeyUsageFromSnapshot(
-  entries: PersistedUsageEntry[],
-  configuredIds: string[],
-  identityKey: string,
-  lastSeenSize: number,
-  truncated: boolean,
-  maxReadBytes: number | undefined,
-  now: number = Date.now(),
-): ApiKeyUsageSnapshot {
-  const idsKey = JSON.stringify([configuredIds, maxReadBytes]);
-  const rolled = {
-    ...rollupApiKeyUsage(entries, configuredIds, now),
-    ...(truncated ? { historyTruncated: true as const } : {}),
-  };
-  rollupCache = {
-    revisionKey: `${identityKey}|${idsKey}`,
-    expiresAt: now + ROLLUP_CACHE_TTL_MS,
-    lastSeenSize,
-    snapshot: rolled,
-  };
-  return rolled;
 }
 
 /** Seed the API-key cache from the accumulator already fed by `/api/usage`. */

@@ -15,7 +15,7 @@ export class RequestContainerCapacityError extends Error {
   }
 }
 
-export interface RequestContainerMetrics { charged: number; peak: number; refused: number }
+interface RequestContainerMetrics { charged: number; peak: number; refused: number }
 
 export function createRequestContainerBudget(capacity: number = MAX_ACTIVE_REQUEST_CONTAINERS) {
   const state: RequestContainerMetrics = { charged: 0, peak: 0, refused: 0 };

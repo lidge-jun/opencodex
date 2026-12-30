@@ -1,13 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import CodexCliUpdate from "../src/pages/codex-cli-update";
 
-const names = ["document", "window", "navigator", "localStorage", "HTMLElement", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let saved: Record<string, PropertyDescriptor | undefined>;
-let win: Window;
+let dom: DomHarness;
 let root: Root | undefined;
 let requests: Array<{ url: string; method: string; body: unknown }>;
 
@@ -25,23 +23,12 @@ const job = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
-  saved = Object.fromEntries(names.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]));
-  win = new Window({ url: "http://127.0.0.1:10100/#codex-set/cli" });
-  win.localStorage.setItem("ocx-lang", "en");
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
-  for (const name of names.filter(value => value !== "fetch")) {
-    Object.defineProperty(globalThis, name, { configurable: true, value: name === "IS_REACT_ACT_ENVIRONMENT" ? true : Reflect.get(win, name) });
-  }
+  dom = installDom({ url: "http://127.0.0.1:10100/#codex-set/cli", navigatorLanguage: "en-US", lang: "en", windowGlobals: ["HTMLElement"], saveGlobals: ["fetch"] });
   requests = [];
 });
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  win.close();
-  for (const name of names) {
-    if (saved[name]) Object.defineProperty(globalThis, name, saved[name]!);
-    else Reflect.deleteProperty(globalThis, name);
-  }
 });
 
 type Route = (url: string, init?: RequestInit) => Response | Promise<Response>;

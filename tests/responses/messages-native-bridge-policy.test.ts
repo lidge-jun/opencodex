@@ -1,9 +1,3 @@
-/**
- * Operator policy only the bridge applies keeps a Messages request off the managed native lane
- * (`bridge-only-policy`): a pinned route effort, a blocked-skill bundle the translator would
- * elide, and a web-search tool the sidecar could serve. The planner reports the config-only part
- * of the same rule.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

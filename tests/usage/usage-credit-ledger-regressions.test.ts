@@ -1,7 +1,7 @@
 import { test, expect } from 'bun:test';
 import { addRequestLog, clearRequestLogsForTests } from '../../src/server/request-log';
 import { readUsageEntries } from '../../src/usage/log';
-import { requestLogDto } from '../../src/server/management/shared';
+import { requestLogDto } from '../../src/server/management/request-log-dto';
 import { refreshUserCostOverlays } from '../../src/usage/user-cost-overlays';
 const config = { port: 0, defaultProvider: 'xai', providers: { xai: { adapter: 'openai', baseUrl: 'https://api.x.ai', authMode: 'apiKey', creditPriceUsd: 0.04 } } } as any;
 const tierOutcome = { canonical: 'priority', wireKind: 'service-tier', wireValue: 'priority', fastOutcome: 'applied', confirmation: 'confirmed', responseServiceTier: 'priority' } as const;

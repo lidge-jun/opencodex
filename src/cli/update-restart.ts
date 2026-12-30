@@ -23,7 +23,7 @@ import { computeVersionSkew } from "./version-skew";
 import { createSupervisionLatch, inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import { classifyUpdateRestartSystemdSupervision, linuxSystemdBooted, probeUpdateRestartSupervision, resolveUpdateRestartSupervisor, runBoundedUpdateRestartSupervisor, UPDATE_RESTART_SYSTEMD_ARGS, type UpdateRestartSupervisionDeps } from "./update-restart-supervision";
 
-export interface UpdateRestartChild { pid?: number; exitCode: number | null; signalCode: string | null }
+interface UpdateRestartChild { pid?: number; exitCode: number | null; signalCode: string | null }
 export interface UpdateRestartIo {
   inspectSupervision?: typeof inspectDesktopSupervision;
   now(): number;
@@ -42,10 +42,10 @@ export interface UpdateRestartIo {
 }
 const ELIGIBILITY_REASONS = ["windows", "unsupported_platform", "foreground", "service", "shared_or_client",
   "package_tree_fenced", "unverifiable_ancestry", "target_changed", "configuration_changed", "desktop", "blank_runtime_hostname"] as const;
-export type UpdateRestartEligibilityReason = (typeof ELIGIBILITY_REASONS)[number];
+type UpdateRestartEligibilityReason = (typeof ELIGIBILITY_REASONS)[number];
 
 /** Carries only a closed reason code across the eligibility/transport boundary. */
-export class UpdateRestartEligibilityError extends Error {
+class UpdateRestartEligibilityError extends Error {
   constructor(readonly reason: UpdateRestartEligibilityReason) { super("Update restart eligibility refused"); }
 }
 export type UpdateRestartResult = { ok: true; live: LiveProxy }
@@ -160,7 +160,7 @@ export async function runUpdateRestart(candidate: UpdateRestartCandidate, deadli
 }
 
 /** Sanitized, actionable text for each terminal update-restart code; it claims only what that phase proved. */
-export function describeUpdateRestartFailure(code: string, reason?: UpdateRestartEligibilityReason): string {
+function describeUpdateRestartFailure(code: string, reason?: UpdateRestartEligibilityReason): string {
   if (reason && (code === "update_restart_eligibility_failed" || code === "update_restart_stop_failed")) {
     const action = (() => {
       switch (reason) {
@@ -271,7 +271,7 @@ export function standalone(target: UpdateRestartCandidate["target"], deadlineAt:
 
 /** Production composition keeps stop/start side effects out of cli/index.ts. */
 /** Verify the new runtime record, its own proof, and an exact reread after attestation. */
-export async function observeUpdateRestartReplacement(candidate: UpdateRestartCandidate, deadline: number, childPid: number,
+async function observeUpdateRestartReplacement(candidate: UpdateRestartCandidate, deadline: number, childPid: number,
   deps: { findLive: typeof findLiveProxy; readRuntime: typeof readRuntimePort; attest: typeof observeAttestedUpdateReplacement } =
     { findLive: findLiveProxy, readRuntime: readRuntimePort, attest: observeAttestedUpdateReplacement }): Promise<LiveProxy | null> {
   const live = await deps.findLive({ deadlineAt: deadline, attempts: 1 });

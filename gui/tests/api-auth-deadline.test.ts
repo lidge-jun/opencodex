@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import {
   configureApiTargets,
   installApiAuthFetch,
@@ -13,21 +14,14 @@ import {
 } from "../src/api";
 import { standaloneApiTargets, targetsFromMachineStatus, type MachineStatusV1 } from "../src/api-targets";
 
-const globals = ["document", "window", "navigator", "sessionStorage", "fetch"] as const;
-let previousGlobals: Record<(typeof globals)[number], unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let promptCalls: number;
 
 beforeEach(() => {
-  previousGlobals = Object.fromEntries(globals.map((key) => [key, Reflect.get(globalThis, key)])) as typeof previousGlobals;
-  testWindow = new Window({ url: "http://localhost/" });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: testWindow.document },
-    window: { configurable: true, value: testWindow },
-    navigator: { configurable: true, value: testWindow.navigator },
-    sessionStorage: { configurable: true, value: testWindow.sessionStorage },
-    fetch: { configurable: true, value: testWindow.fetch.bind(testWindow) },
-  });
+  dom = installDom({ omit: ["localStorage"], windowGlobals: ["sessionStorage"], reactActEnvironment: false, saveGlobals: ["fetch"] });
+  testWindow = dom.window;
+  dom.setFetch((testWindow.fetch.bind(testWindow)) as typeof fetch);
   promptCalls = 0;
   resetApiAuthFetchForTests(async () => {
     promptCalls += 1;
@@ -39,10 +33,7 @@ afterEach(() => {
   resetApiAuthFetchForTests();
   setRebootstrapTimeoutForTests(10_000);
   setResolutionWatchdogForTests(15_000);
-  testWindow.close();
-  for (const key of globals) {
-    Object.defineProperty(globalThis, key, { configurable: true, value: previousGlobals[key] });
-  }
+  dom.restore();
 });
 
 async function installMockAuthFetch(handler: typeof fetch): Promise<void> {

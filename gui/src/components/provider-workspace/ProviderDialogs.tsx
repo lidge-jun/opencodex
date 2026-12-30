@@ -1,18 +1,7 @@
-/**
- * ProviderDialogs — confirmation and warning dialogs for the workspace
- * Settings tab (WP091): remove provider, unsaved-leave, JSON save-before-leave.
- */
 import { useEffect, useRef, type RefObject } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { isTopmostOverlayLayer } from "../overlay-layers";
 
-/**
- * Escape cancels a confirmation (#8849). These are plain alertdialogs, not native <dialog>s, so
- * nothing else maps the key. Only the topmost layer acts: a confirmation left open beneath the
- * Add Provider modal or a native dialog ignores the key (and does not prevent it), and a page that
- * stacks one over Add Provider tells that modal to leave Escape alone, so one keystroke closes
- * exactly one layer.
- */
 function useEscapeToCancel(layer: RefObject<HTMLElement | null>, onCancel: () => void, enabled = true): void {
   useEffect(() => {
     if (!enabled) return;
@@ -74,7 +63,7 @@ export function UnsavedLeaveDialog({
         <p>{t("pws.unsavedLeaveBody")}</p>
         <div className="dialog-actions">
           <button type="button" className="btn btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>
-          <button type="button" className="btn btn-ghost" onClick={onDiscard}>{t("pws.discardSettings")}</button>
+          <button type="button" className="btn btn-danger" onClick={onDiscard}>{t("pws.discardSettings")}</button>
           <button type="button" className="btn btn-primary" onClick={onSave} disabled={saving}>
             {saving ? t("pws.saving") : t("pws.saveSettings")}
           </button>

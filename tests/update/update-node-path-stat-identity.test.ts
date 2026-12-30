@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { repoPath } from "../helpers/repo-root";
-import { pathStatMatchesDescriptor } from "../../src/update/sync-update-mutex";
+import { pathStatMatchesDescriptor } from "../../src/update/sync-update-mutex.mjs";
 
 // On Windows, Node builds that bundle libuv 1.49 or 1.50 report dev 0 from lstat/stat but the volume
 // serial from fstat. The npm launcher (bin/ocx.mjs) runs these readers under Node, so this preload

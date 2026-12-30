@@ -78,7 +78,6 @@ describe("image count cap and prompt-cache prefix (#7307)", () => {
       expect(liveImages(after)).toBeLessThanOrEqual(MAX_IMAGES_PER_REQUEST);
       expect(liveImages(after)).toBeGreaterThan(MAX_IMAGES_PER_REQUEST - STABLE_IMAGE_EVICTION_BLOCK);
     }
-    // 101 drops the first block, 121 the second; no other append rewrites history.
     expect(changedAt).toEqual([101, 101 + STABLE_IMAGE_EVICTION_BLOCK, 101 + 2 * STABLE_IMAGE_EVICTION_BLOCK]);
   });
 

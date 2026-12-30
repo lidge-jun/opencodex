@@ -1,13 +1,3 @@
-/**
- * Audit (2026-09-14): a remote image reference disappeared from a Kiro turn with
- * neither bytes nor any marker — both the payload and the evidence that an attachment
- * existed were gone.
- *
- * Kiro's wire carries base64 bytes only, so a remote reference genuinely cannot be
- * inlined, and this proxy does not fetch one on a request path. The fix is to stop
- * losing it silently: a bounded, URL-free marker is attached instead. The URL is never
- * echoed, because a remote image URL can carry a signed token.
- */
 import { describe, expect, test } from "bun:test";
 import { countKiroUninlinableImages, extractKiroImages, kiroImageOmissionMarker, kiroUninlinableImageMarker } from "../../../src/adapters/kiro-images";
 import { buildKiroPayload } from "../../../src/adapters/kiro/payload";
