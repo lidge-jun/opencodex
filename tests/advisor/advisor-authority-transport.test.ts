@@ -86,6 +86,7 @@ describe("Advisor MCP stdio", () => {
       await progress("close-progress");
       const { status, diagnostics, frames } = await close(closedStream);
       expect(diagnostics).not.toContain("Unexpected");
+      expect(diagnostics).not.toContain("Shutdown timed out");
       expect(diagnostics).toContain("Fixture abort: cancel me");
       expect(diagnostics).toContain("Fixture abort: close me");
       expect(diagnostics).toContain("Fixture host returned");
