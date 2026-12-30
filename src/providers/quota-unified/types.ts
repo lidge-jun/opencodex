@@ -70,6 +70,9 @@ export interface UnifiedAccountQuota {
   stale: boolean;
 }
 
+/** Kiro pools the monthly window already includes, so they set no status beside it. */
+export const KIRO_PARTIAL_POOLS: ReadonlySet<string> = new Set(["Bonus credits", "Free trial"]);
+
 const QUOTA_EXHAUSTED_USED_PERCENT = 99.5;
 const MAX_BELOW_EXHAUSTED_USED_PERCENT = 99.49999999999999;
 

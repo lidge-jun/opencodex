@@ -11,7 +11,7 @@ import type {
   UnifiedQuotaSnapshot,
   UnifiedQuotaWindow,
 } from "../providers/quota-unified/unified-projection";
-import { remainingPercentFromUsed } from "../providers/quota-unified/types";
+import { KIRO_PARTIAL_POOLS, remainingPercentFromUsed } from "../providers/quota-unified/types";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
 const WARN_PERCENT = 70;
@@ -22,7 +22,6 @@ type Tier = "ok" | "warn" | "critical" | "exhausted";
 const TIER_ORDER: readonly Tier[] = ["ok", "warn", "critical", "exhausted"];
 const FAMILY_NAMES: Readonly<Record<string, string>> = { gemini: "Gemini", claude_gpt: "Claude/GPT", other: "Other" };
 /** Kiro reports these pools again on their own; its monthly window already contains them. */
-const KIRO_PARTIAL_POOLS = new Set(["Bonus credits", "Free trial"]);
 const HEADER_WINDOW_MS = { minute: 60_000, day: 86_400_000, month: 31 * 86_400_000 } as const;
 
 interface QuotaRow {

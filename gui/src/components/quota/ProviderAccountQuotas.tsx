@@ -1,21 +1,33 @@
+import { parseQuotaFailureCode } from "../../../../src/providers/quota-types";
 import { useT } from "../../i18n/translation-context";
 import { useUnifiedQuotaCopy } from "../../i18n/unified-quota-copy";
 import { providerAccountsHash } from "../../protocol-deep-links";
+import { isSubscriptionCliProvider } from "../../provider-workspace/subscription-cli";
 import { classifyQuotaTier, peakWindowUsedPercent, type UnifiedProviderQuotaView } from "../../quota/unified-model";
 import { QuotaBarRow } from "./QuotaBarRow";
 import { QuotaRefreshControl } from "./QuotaRefreshControl";
 import { QuotaStatusPill, type QuotaStatusPillVariant } from "./QuotaStatusPill";
 import "./unified-quota.css";
 
-function accountStatus(account: UnifiedProviderQuotaView["accounts"][number]): QuotaStatusPillVariant {
+type AccountQuota = UnifiedProviderQuotaView["accounts"][number];
+
+function accountStatus(account: AccountQuota): QuotaStatusPillVariant {
   if (account.needsReauth) return "reauth";
   if (account.paused) return "paused";
+  if (account.quotaUnavailable) return "unknown";
   return classifyQuotaTier(peakWindowUsedPercent(account.windows));
+}
+
+function ReadFailure({ account }: { account: AccountQuota }) {
+  const t = useT();
+  const code = parseQuotaFailureCode(account.quotaFailure);
+  return <p className="uq-empty">{t(code ? `pws.quotaFailure.${code}` : "pws.accountQuotaUnavailable")}</p>;
 }
 
 export function ProviderAccountQuotas({ provider }: { provider: UnifiedProviderQuotaView }) {
   const t = useT();
   const { copy } = useUnifiedQuotaCopy();
+  const managed = provider.adapter === "agy-acp" || !isSubscriptionCliProvider(provider);
   const listed = provider.accounts.length > 1 || provider.windows.length === 0 ? provider.accounts : [];
   return (
     <>
@@ -31,14 +43,15 @@ export function ProviderAccountQuotas({ provider }: { provider: UnifiedProviderQ
                 </div>
                 <QuotaRefreshControl updatedAt={account.updatedAt} showCadence={false} />
               </div>
+              {account.quotaUnavailable && <ReadFailure account={account} />}
               {account.windows.length > 0
                 ? <div className="uq-rows">{account.windows.map(window => <QuotaBarRow key={window.id} window={window} />)}</div>
-                : <p className="uq-empty">{copy("noQuotaData")}</p>}
+                : !account.quotaUnavailable && <p className="uq-empty">{copy("noQuotaData")}</p>}
             </li>
           ))}
         </ul>
       )}
-      <a className="uq-manage" href={"#" + providerAccountsHash(provider.provider)}>{t("quotaSummary.openAccounts")}</a>
+      {managed && <a className="uq-manage" href={"#" + providerAccountsHash(provider.provider)}>{t("quotaSummary.openAccounts")}</a>}
     </>
   );
 }

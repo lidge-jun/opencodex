@@ -105,7 +105,7 @@ Logs 可組合被攔截請求、供應商、完整模型名稱、狀態、時間
 
 ### 連結到某個部分
 
-佈局只有一種，無需切換。Dashboard 的各個部分都有自己的地址：`#dashboard` 開啟 Overview，`#dashboard/providers` 與 `#dashboard/models` 開啟另外兩個。重新整理、收藏和後退都會保留目前所在的部分。**Logs** 同理，使用 `#logs` 與 `#logs/debug`。舊的 `#providers/workspace` 書籤現在會跳轉到 `#providers`。
+佈局只有一種，無需切換。Dashboard 的各個部分都有自己的地址：`#dashboard` 開啟 Overview，`#dashboard/providers` 與 `#dashboard/models` 開啟另外兩個。重新整理、收藏和後退都會保留目前所在的部分。**Providers** 的地址包含目前檢視的供應商和分頁，例如 `#providers?provider=anthropic&tab=accounts`。分頁有 `overview`, `models`, `usage`, `accounts`, `settings`。**Logs** 同理，使用 `#logs` 與 `#logs/debug`。舊的 `#providers/workspace` 書籤現在會跳轉到 `#providers`。
 
 **Logs** 和 **Usage** 中的費用是根據已報告 token 計算的 API 標價折算值，不是帳單，也不能證明
 實際發生了扣費；實際可能計入訂閱用量或消耗服務商額度。

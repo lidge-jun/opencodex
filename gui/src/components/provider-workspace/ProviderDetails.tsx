@@ -279,7 +279,7 @@ export default function ProviderDetails({
     if (linkFocus && linkFocusToken) switchTab(linkFocus.tab);
     setAccountModeFocusToken(linkFocus?.field === "account-mode" ? linkFocusToken : 0);
   }
-  useEffect(() => { recordProviderTab(item.name, tab); }, [item.name, tab]);
+  useEffect(() => { recordProviderTab(item.name, tab, authSurface !== null); }, [authSurface, item.name, tab]);
   const clearAccountModeFocus = useCallback(() => setAccountModeFocusToken(0), []);
   const clearAddAccountFocus = useCallback(() => setAddAccountFocusToken(0), []);
 
@@ -509,7 +509,7 @@ export default function ProviderDetails({
       {pendingLeave && (
         <UnsavedLeaveDialog
           saving={leaveSaving}
-          onCancel={() => { if (!leaveSaving) { setPendingLeave(null); recordProviderTab(item.name, tab); } }}
+          onCancel={() => { if (!leaveSaving) { setPendingLeave(null); recordProviderTab(item.name, tab, authSurface !== null); } }}
           onDiscard={() => {
             if (leaveSaving) return;
             const pending = pendingLeave;

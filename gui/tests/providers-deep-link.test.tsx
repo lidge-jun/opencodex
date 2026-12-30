@@ -94,7 +94,7 @@ test("Back/Forward to another provider link re-applies it", async () => {
 test("the tab on screen is named in the address and a reload reopens it", async () => {
   const view = await mount(["alpha", "beta"]);
   await view.choose("alpha");
-  await act(async () => { recordProviderTab("alpha", "models"); });
+  await act(async () => { recordProviderTab("alpha", "models", true); });
   expect(testWindow.location.hash).toBe("#providers?provider=alpha&tab=models");
   await view.unmount();
   const reloaded = await mount(["alpha", "beta"]);
@@ -104,11 +104,31 @@ test("the tab on screen is named in the address and a reload reopens it", async 
 
 test("recording the tab a link already opened keeps that link", async () => {
   testWindow.location.hash = "providers?provider=openai&focus=account-mode";
-  recordProviderTab("openai", "settings");
+  recordProviderTab("openai", "settings", true);
   expect(testWindow.location.hash).toBe("#providers?provider=openai&focus=account-mode");
   testWindow.location.hash = "models";
-  recordProviderTab("openai", "accounts");
+  recordProviderTab("openai", "accounts", true);
   expect(testWindow.location.hash).toBe("#models");
+});
+
+test("a link to a missing Accounts tab is corrected without a new history entry", () => {
+  testWindow.location.hash = "providers?provider=alpha&tab=accounts";
+  const entries = testWindow.history.length;
+  recordProviderTab("alpha", "overview", false);
+  expect(testWindow.location.hash).toBe("#providers?provider=alpha&tab=overview");
+  expect(testWindow.history.length).toBe(entries);
+  recordProviderTab("alpha", "models", false);
+  expect(testWindow.history.length).toBe(entries + 1);
+});
+
+test("leaving a provider spends its link, so choosing it again does not reopen that tab", async () => {
+  testWindow.location.hash = "providers?provider=alpha&tab=usage";
+  const view = await mount(["alpha", "beta"]);
+  expect(view.last()).toMatchObject({ provider: "alpha", tab: "usage" });
+  await view.choose(null);
+  await view.choose("alpha");
+  expect(view.last()).toMatchObject({ selected: "alpha", token: 0, provider: null });
+  await view.unmount();
 });
 
 test("the overview and its address follow each other", async () => {
@@ -171,7 +191,7 @@ test("moving to another provider drops the focus field with the rest of the link
   const view = await mount(["alpha", "openai"]);
   await hash("providers?provider=openai&focus=account-mode");
   await view.choose("alpha");
-  await act(async () => { recordProviderTab("alpha", "settings"); });
+  await act(async () => { recordProviderTab("alpha", "settings", true); });
   expect(testWindow.location.hash).toBe("#providers?provider=alpha&tab=settings");
   await view.unmount();
 });

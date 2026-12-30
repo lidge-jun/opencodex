@@ -126,7 +126,9 @@ Le compteur compare les résultats au total chargé ; la réinitialisation resta
 Il n'existe qu'une seule mise en page, donc aucun commutateur de disposition n'est à configurer. Les sections
 du tableau de bord possèdent plutôt leur propre adresse : `#dashboard` ouvre **Vue d'ensemble**, tandis que
 `#dashboard/providers` et `#dashboard/models` ouvrent les deux autres sections. Le rechargement, les favoris
-et le bouton **Précédent** conservent la section affichée. **Journaux** fonctionne de la même manière avec
+et le bouton **Précédent** conservent la section affichée. L'adresse de **Fournisseurs** indique le fournisseur et l'onglet ouverts, par exemple
+`#providers?provider=anthropic&tab=accounts`. Les onglets sont `overview`, `models`, `usage`, `accounts`, `settings`.
+**Journaux** fonctionne de la même manière avec
 `#logs` et `#logs/debug`. Un ancien favori `#providers/workspace` ouvre désormais `#providers`.
 
 Les coûts affichés dans **Journaux** et **Utilisation** sont des équivalents au tarif catalogue de l'API,

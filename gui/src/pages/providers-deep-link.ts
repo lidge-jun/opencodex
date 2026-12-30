@@ -25,9 +25,15 @@ export function useProviderSettingsDeepLink(
     seq: 0,
   }));
   const [applied, setApplied] = useState<{
-    seq: number; provider: string; tab: ProviderDeepLinkTab; field: ProviderDeepLinkFocus | null;
+    seq: number; provider: string | null; tab: ProviderDeepLinkTab; field: ProviderDeepLinkFocus | null;
   } | null>(null);
   const previousSelectedRef = useRef<string | null>(selected);
+  const [shown, setShown] = useState(selected);
+  if (shown !== selected) {
+    setShown(selected);
+    // A link is spent once its provider is left, so choosing that provider again starts fresh.
+    if (applied && applied.provider === shown) setApplied({ ...applied, provider: null });
+  }
 
   useEffect(() => {
     const sync = () => {
@@ -67,7 +73,7 @@ export function useProviderSettingsDeepLink(
     if (previous !== null && selected === null && readProviderSettingsTarget()) pushHash(PROVIDERS_HASH);
   }, [selected]);
 
-  return applied && applied.tab !== "accounts"
+  return applied?.provider && applied.tab !== "accounts"
     ? { token: applied.seq + 1, provider: applied.provider, tab: applied.tab, field: applied.field }
     : { token: 0, provider: null, tab: "settings", field: null };
 }

@@ -127,6 +127,8 @@ Tek bir düzen vardır, bu nedenle yapılandırılacak bir düzen anahtarı yokt
 Bunun yerine kontrol paneli bölümleri adreslenebilirdir: `#dashboard` Genel
 Bakış'ı açar, `#dashboard/providers` ve `#dashboard/models` diğer ikisini açar.
 Yeniden Yükle, yer imi ve Geri işlemlerinin tümü bulunduğunuz bölümü korur.
+**Sağlayıcılar** adresi, açık olan sağlayıcıyı ve sekmeyi gösterir; örneğin
+`#providers?provider=anthropic&tab=accounts`. Sekmeler: `overview`, `models`, `usage`, `accounts`, `settings`.
 **Günlükler** `#logs` ve `#logs/debug` ile aynı şekilde çalışır. Daha eski bir
 `#providers/workspace` yer imi artık `#providers` üzerine iner.
 

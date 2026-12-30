@@ -1,6 +1,7 @@
 import type { QuotaWindowReading } from "../codex-quota-scoring";
 import type { Locale } from "../i18n/translation-context";
 import { OPENAI_PREPAID_PROVIDER_ID, parseOpenAiPrepaidBalance, type OpenAiPrepaidBalance } from "../../../src/providers/quota-unified/openai-prepaid-balance";
+import { KIRO_PARTIAL_POOLS } from "../../../src/providers/quota-unified/types";
 import { formatRemainingTime } from "../intl-formatters";
 import { accountQuotaFromReport, capacityAggregationFromReport, type ProviderQuotaReportView } from "../provider-workspace/report";
 
@@ -253,8 +254,10 @@ export function isModelQuotaWindow(window: Pick<UnifiedQuotaWindowView, "scope" 
 /** Highest utilization percent across provider-wide windows (excludes model-diagnostic rows). */
 export function peakWindowUsedPercent(windows: readonly UnifiedQuotaWindowView[]): number | undefined {
   let peak: number | undefined;
-  for (const window of windows) {
-    if (isModelQuotaWindow(window) || window.notInEffect || !isFiniteNumber(window.usedPercent)) continue;
+  const shared = windows.filter(window => !isModelQuotaWindow(window) && !window.notInEffect);
+  const monthly = shared.some(window => window.kind === "monthly");
+  for (const window of shared) {
+    if (!isFiniteNumber(window.usedPercent) || (monthly && KIRO_PARTIAL_POOLS.has(window.label))) continue;
     if (peak === undefined || window.usedPercent > peak) peak = window.usedPercent;
   }
   return peak;

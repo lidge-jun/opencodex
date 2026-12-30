@@ -1,5 +1,5 @@
 import { isProtocol, type Protocol, type UpstreamWire } from "../../src/protocols/contract";
-import { navigateHash, normalizeHashPath, pushHash, splitHashQuery } from "./hash-routing";
+import { navigateHash, normalizeHashPath, pushHash, replaceHash, splitHashQuery } from "./hash-routing";
 import { canonicalHashPath } from "./app-routing";
 
 const COMPATIBILITY_HASH = "models/compatibility";
@@ -99,11 +99,16 @@ export function isProvidersHash(hash: string = window.location.hash): boolean {
   return readQuery(hash, PROVIDERS_HASH) !== null;
 }
 
-/** Name the provider tab on screen in the address, so reload, bookmarks and Back return to it. */
-export function recordProviderTab(provider: string, tab: ProviderDeepLinkTab): void {
+/**
+ * Name the provider tab on screen in the address, so reload, bookmarks and Back return to it.
+ * A link to an Accounts tab the provider lacks is corrected in place, which keeps Back working.
+ */
+export function recordProviderTab(provider: string, tab: ProviderDeepLinkTab, hasAccounts: boolean): void {
   if (!isProvidersHash()) return;
-  if (readProviderSettingsTarget() === provider && readProviderDeepLinkTab() === tab) return;
-  pushHash(providerTabHash(provider, tab));
+  const linked = readProviderSettingsTarget() === provider ? readProviderDeepLinkTab() : null;
+  if (linked === tab) return;
+  const write = linked === "accounts" && !hasAccounts ? replaceHash : pushHash;
+  write(providerTabHash(provider, tab));
 }
 
 export function openCompatibilityPair(pair: Partial<ProtocolPairFilter>): void {
