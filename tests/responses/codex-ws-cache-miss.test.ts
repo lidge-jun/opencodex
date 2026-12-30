@@ -1,3 +1,4 @@
+import { heapStats } from 'bun:jsc';
 import { createTurnReplayState, runInTurnReplayScope } from '../../src/lib/turn-replay-gate';
 import { TurnReplaySealedError } from '../../src/server/responses/send-admission';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
@@ -57,15 +58,42 @@ afterEach(() => {
   for (const key of proxyKeys) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; }
 });
 const fallback = (async () => { throw new Error('unexpected HTTP fallback'); }) as typeof fetch;
-function run(input = follow, caller = 'principal:alice', extra: Record<string, unknown> = {},
-  dispatch?: (body?: BodyInit | null) => void, signal?: AbortSignal, http = fallback, guard?: () => void, pace?: () => Promise<void>) {
-  return codexWsUpstreamFetch(url, { method: 'POST', signal,
+const init = (input: unknown[], extra: Record<string, unknown> = {}) => ({ method: 'POST',
     headers: { authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture', 'thread-id': 'thread' },
     body: JSON.stringify({ model: 'fixture-model', stream: true, store: false,
-      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input, ...extra }) },
+      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input, ...extra }) });
+function run(input = follow, caller = 'principal:alice', extra: Record<string, unknown> = {},
+  dispatch?: (body?: BodyInit | null) => void, signal?: AbortSignal, http = fallback, guard?: () => void, pace?: () => Promise<void>) {
+  return codexWsUpstreamFetch(url, { ...init(input, extra), signal },
   http, '1.4.4', undefined, guard, undefined, pace, dispatch, undefined, undefined, undefined, caller);
 }
 async function seed(input = initial) { expect(await (await run(input)).text()).toContain('response.completed'); }
+
+test('a committed image delta releases its full recovery payload before completion', async () => {
+  const size = 10 * 1024 ** 2;
+  const next = message('user', 'follow');
+  const fetcher = providerFetch({ adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' },
+    '1.5.0', { codexWsCaller: 'principal:alice' });
+  const request = (...tail: unknown[]) => fetcher(url, init([
+    { role: 'user', content: [{ type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(size) }] }, ...tail,
+  ]));
+  expect(await (await request()).text()).toContain('response.completed');
+  const socket = Socket.all[0]!;
+  socket.frames.length = socket.texts.length = 0;
+  const live = async () => { await Bun.sleep(0); Bun.gc(true); return heapStats().extraMemorySize; };
+  await live();
+  const before = await live();
+  respond = s => s.emit({ type: 'response.created', response: { id: 'delta' } });
+  const response = await request(answer, next);
+  expect(socket.frames[0].input).toEqual([next]);
+  await live();
+  expect(await live() - before).toBeLessThan(size / 2);
+  socket.emit({ type: 'response.completed', response: { id: 'delta', status: 'completed', output: [answer] } });
+  expect(await response.text()).toContain('response.completed');
+  respond = s => s.complete();
+  expect(await (await request(answer, next, answer, message('user', 'again'))).text()).toContain('response.completed');
+  expect(socket.frames[1].previous_response_id).toBe('delta');
+});
 
 test('a proxy delta cache miss resends the exact full create once and seeds its completed history', async () => {
   await seed(); let dispatches = 0; let guards = 0;
@@ -94,10 +122,6 @@ test('the physical-send callback reports the delta and then the full recovery fr
 
 test('providerFetch books a delta once and hands the recovery frame to its own observer (`#8453`)', async () => {
   const provider = { adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' };
-  const init = (input: unknown[]) => ({ method: 'POST',
-    headers: { authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture', 'thread-id': 'thread' },
-    body: JSON.stringify({ model: 'fixture-model', stream: true, store: false,
-      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input }) });
   const initialBodies: (BodyInit | null | undefined)[] = [];
   const recoveryBodies: (BodyInit | null | undefined)[] = [];
   const wireSends: unknown[] = [];
@@ -196,10 +220,7 @@ test('a denied recovery permit preserves the upstream persisted-context refusal'
   let checks = 0;
   const fetcher = providerFetch({ adapter: 'openai-responses', baseUrl: 'https://chatgpt.com/backend-api/codex' } as never,
     '1.4.4', { codexWsCaller: 'principal:alice', captureCodexWsRecovery: () => async () => { checks++; return false; } });
-  const response = await fetcher(url, { method: 'POST',
-    headers: { authorization: 'Bearer fixture', 'chatgpt-account-id': 'fixture', 'thread-id': 'thread' },
-    body: JSON.stringify({ model: 'fixture-model', stream: true, store: false,
-      client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input: follow }) });
+  const response = await fetcher(url, init(follow));
   expect(response.status).toBe(400);
   expect((await response.json()).error).toMatchObject(unsupported.error);
   expect(checks).toBe(1);
