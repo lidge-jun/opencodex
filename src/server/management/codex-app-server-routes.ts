@@ -30,7 +30,7 @@ import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBodyOr } from "./body";
 import type { ManagementContext } from "./context";
 
-export interface CodexAppServerRouteDeps {
+interface CodexAppServerRouteDeps {
   configDir?: string;
   profilesRoot?: string;
   resolveBinary?: () => string | undefined;
@@ -109,7 +109,7 @@ function parseSelectionTrigger(value: unknown): CodexAppServerSelectionTrigger |
   return "error_failover";
 }
 
-export async function handleCodexAppServerAccounts(
+async function handleCodexAppServerAccounts(
   ctx: ManagementContext,
   deps: CodexAppServerRouteDeps = {},
 ): Promise<Response> {
@@ -251,7 +251,7 @@ export async function handleCodexAppServerAccounts(
   return jsonResponse({ error: "invalid_request" }, 400);
 }
 
-export async function handleCodexAppServerQuota(
+async function handleCodexAppServerQuota(
   ctx: ManagementContext,
   deps: CodexAppServerRouteDeps = {},
 ): Promise<Response> {

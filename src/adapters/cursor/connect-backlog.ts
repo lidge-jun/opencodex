@@ -13,7 +13,7 @@ import type { CursorStreamHost } from "./transport";
 
 const BACKLOG_COMPACT_MIN_SAVINGS = 64 * 1024;
 
-export interface ConnectFrameBacklogOptions {
+interface ConnectFrameBacklogOptions {
   host: CursorStreamHost;
   frameAbort: AbortController;
   getContentEncoding: () => string | undefined;

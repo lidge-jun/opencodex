@@ -22,7 +22,7 @@ export type LabBehaviorSource =
   | "adapter_default"
   | "lab_forced";
 
-export interface LabBehaviorValue {
+interface LabBehaviorValue {
   source: LabBehaviorSource;
   value: unknown;
 }
@@ -115,9 +115,6 @@ export interface LabTransportResponse {
   body: string;
 }
 
-export type TransportRequest = LabTransportRequest;
-export type TransportResponse = LabTransportResponse;
-
 export interface LabTransport {
   request(req: LabTransportRequest): Promise<LabTransportResponse>;
 }
@@ -131,7 +128,7 @@ export interface LabCredentialLeaseV1 {
   consume(): void;
 }
 
-export interface LabPinnedAddress {
+interface LabPinnedAddress {
   address: string;
   family: 4 | 6;
 }
@@ -146,7 +143,7 @@ export type LabPinnedSender = (
   limits: LiveRunConfig,
 ) => Promise<LabTransportResponse>;
 
-export interface LabRouteExecutorInput {
+interface LabRouteExecutorInput {
   routeContext: LabRouteContext;
   destination: LabDestinationV1;
   routeSubject: RouteSubjectV1;
@@ -176,7 +173,7 @@ export const REQUIRED_LAB_SANDBOX_BOUNDARIES = [
   "child_process_limit",
   "artifact_budget",
 ] as const;
-export type LabSandboxBoundary = typeof REQUIRED_LAB_SANDBOX_BOUNDARIES[number];
+type LabSandboxBoundary = typeof REQUIRED_LAB_SANDBOX_BOUNDARIES[number];
 
 /** Opaque host-issued capability; runtime trust is established outside Lab. */
 export interface TrustedLabRouteExecutor {

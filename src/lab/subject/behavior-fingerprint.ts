@@ -48,7 +48,7 @@ function canonicalArray(key: string, value: unknown[]): unknown[] {
   throw new Error(`harness_failure: unclassified_behavior_input array for ${key}`);
 }
 
-export function normalizeBehaviorValues(values: LabBehaviorValues): LabBehaviorValues {
+function normalizeBehaviorValues(values: LabBehaviorValues): LabBehaviorValues {
   if (!values || typeof values !== "object" || Array.isArray(values)) {
     throw new Error("harness_failure: behavior resolver output is required");
   }

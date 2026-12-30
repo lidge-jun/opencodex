@@ -10,7 +10,7 @@ export const CHILD_CONFIG_TOO_LARGE_MESSAGE = "The Child configuration is too la
 export const CHILD_CONFIG_TOO_LARGE_HINT =
   `ocx config show --json on the Child exceeded ${CHILD_PREFLIGHT_MAX_OUTPUT_BYTES} bytes; trim the Child's saved configuration and retry`;
 
-export function childConfigFailureHint(result: { code: number; stderr: string }): string {
+function childConfigFailureHint(result: { code: number; stderr: string }): string {
   if (result.code !== 0) return sshFailureHint(result.stderr) ?? `ocx config show --json exited ${result.code} on the Child`;
   return "ocx config show --json on the Child did not print a configuration with a valid port";
 }
@@ -75,7 +75,7 @@ export function childHealthRefusalHint(health: unknown, port: number): string {
 export const CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES = 16 * 1024;
 
 /** The validation reason a full `ocx` Child gives for its own saved configuration, or undefined. */
-export function childConfigValidationHint(result: { code: number; stdout: string }): string | undefined {
+function childConfigValidationHint(result: { code: number; stdout: string }): string | undefined {
   if (result.code === 0) return undefined;
   let parsed: unknown;
   try { parsed = JSON.parse(result.stdout); } catch { return undefined; }

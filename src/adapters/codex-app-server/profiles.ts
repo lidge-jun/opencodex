@@ -32,9 +32,9 @@ export interface CodexAppServerProfile {
   readonly authKind: CodexAppServerProfileAuthKind;
 }
 
-export type CodexAppServerProfileMetadata = ProfileMetadataEntry;
+type CodexAppServerProfileMetadata = ProfileMetadataEntry;
 
-export interface ProfileStoreOptions {
+interface ProfileStoreOptions {
   configDir?: string;
   profilesRoot?: string;
   defaultCodexHome?: string;
@@ -202,7 +202,7 @@ export async function ensureCodexAppServerProfile(
   return { name, codexHome, authKind: readProfileAuthKind(codexHome) };
 }
 
-export interface CodexAppServerProfileIdentity {
+interface CodexAppServerProfileIdentity {
   readonly codexHome: string;
   readonly dev: bigint;
   readonly ino: bigint;

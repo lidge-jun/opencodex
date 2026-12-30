@@ -5,7 +5,7 @@ import { isRouteClientId, ROUTE_CLIENT_IDS } from "../../link/route-intent";
 import { seedRouteDeviceClients, reconcileHomeRouteDevices } from "../../routing/home-route-intent";
 import { probe, confirmHost, apply, serialized } from "./link-enrollment";
 import { fail, pairedSession, auth, port, isRecord, exactBody, runnerFor, readStoreFor, writeStoreFor, knownHostsFile, issueKey, revokeKeyIdempotent, compensateNewLink, reconcileLinkListener, type LinkRouteState } from "./link-route-state";
-export type { LinkRouteState, PendingLinkHost, ConfirmedLinkHost, LinkRouteListener } from "./link-route-state";
+export type { LinkRouteState } from "./link-route-state";
 import { requireRemotePlatform } from "../../link/remote-platform";
 import { CHILD_USAGE_EXIT, classifyBoundRefusal, purgeDisconnectRemote } from "../../link/remote-plant";
 import { assertSshAlias, buildExecArgv, remoteOcxArgv } from "../../link/ssh-argv";
@@ -34,8 +34,6 @@ import { acceptSystemRestart, resolveListenPort } from "./system-restart";
 import { cleanupRecorded, journalInUse, journalOpenFailure, journalPathFor, journalUnreadable, NO_REVOKE_JOURNAL, openRevokeConflict, openRevokeJournal, replayOperation, resumedRevokeJournal, retirementOwner, revokeOperationDigest, fenceRetirementOwnerForForce, settleResumedRevoke, underAliasLock, type ForceTakeover, type RevokeJournal } from "./link-operation";
 import { findOperation, isOperationId, readOperationsJournal, revokeSuspendingLink } from "../../link/operations-journal";
 import { isLinkPath } from "./link-path";
-export { isLinkPath } from "./link-path";
-
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 
 const states = new WeakMap<object, LinkRouteState>();

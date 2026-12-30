@@ -182,24 +182,13 @@ function minimalRelaunchEnv(): Record<string, string> {
   return env;
 }
 
-let killProcess: (pid: number, signal: NodeJS.Signals) => void = (pid, signal) => {
-  process.kill(pid, signal);
-};
-
-/** Test-only seam, so a kill can be observed without ending a developer's own Codex. */
-export function setLinuxKillForTests(
-  next: ((pid: number, signal: NodeJS.Signals) => void) | null,
-): void {
-  killProcess = next ?? ((pid, signal) => { process.kill(pid, signal); });
-}
-
 type LinuxSpawn = (
   command: string,
   args: readonly string[],
   options: { detached: boolean; stdio: "ignore"; env: NodeJS.ProcessEnv },
 ) => { pid?: number | undefined; unref(): void };
 
-const defaultSpawn: LinuxSpawn = (command, args, options) => {
+const spawnProcess: LinuxSpawn = (command, args, options) => {
   const child = spawn(command, [...args], {
     detached: options.detached,
     stdio: options.stdio,
@@ -211,13 +200,6 @@ const defaultSpawn: LinuxSpawn = (command, args, options) => {
   child.on("error", () => {});
   return child;
 };
-
-let spawnProcess: LinuxSpawn = defaultSpawn;
-
-/** Test-only seam, so relaunch can be observed without starting ChatGPT. */
-export function setLinuxSpawnForTests(next: LinuxSpawn | null): void {
-  spawnProcess = next ?? defaultSpawn;
-}
 
 export const linuxDesktopAppAdapter: DesktopAppAdapter = {
   discover(_exec): DesktopAppInstall | null {
@@ -315,11 +297,11 @@ export const linuxDesktopAppAdapter: DesktopAppAdapter = {
     // nor SigIgn, so the Linux shell has the default SIGTERM disposition.
     // SIGTERM here is termination, not a graceful shutdown request. The app
     // registers no DBus quit method and has no systemd unit.
-    killProcess(root.pid, "SIGTERM");
+    process.kill(root.pid, "SIGTERM");
   },
 
   forceStop(_exec, root): void {
-    killProcess(root.pid, "SIGKILL");
+    process.kill(root.pid, "SIGKILL");
   },
 
   captureRelaunchContext(_exec, _install, processes): Record<string, string> {
@@ -385,4 +367,3 @@ export const linuxDefaultExec: DesktopExec = (file, args, options) => execFileSy
   stdio: ["ignore", "pipe", "ignore"],
   timeout: options?.timeout ?? 10_000,
 });
-

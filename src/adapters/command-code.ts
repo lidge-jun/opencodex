@@ -217,7 +217,7 @@ const MAX_GIT_STATUS_LENGTH = 2048;
 /** Keep collected workspace/git metadata fresh for this long (ms) so repeated requests reuse it. */
 const WORKSPACE_METADATA_TTL_MS = 30_000;
 /** Hard cap on cached workspace metadata entries to prevent unbounded growth across distinct cwds. */
-export const MAX_WORKSPACE_METADATA_ENTRIES = 128;
+const MAX_WORKSPACE_METADATA_ENTRIES = 128;
 
 /** Derive a bounded project slug from the working directory for the `x-project-slug` header. */
 function projectSlug(cwd: string): string {
@@ -253,10 +253,10 @@ interface GitWorkspaceInfo {
   recentCommits: string[];
 }
 
-export const workspaceMetadataCache = new Map<string, { collectedAt: number; value: GitWorkspaceInfo }>();
+const workspaceMetadataCache = new Map<string, { collectedAt: number; value: GitWorkspaceInfo }>();
 
 /** Evict expired entries first, then the oldest live entry if at capacity. */
-export function pruneWorkspaceMetadataCache(now: number): void {
+function pruneWorkspaceMetadataCache(now: number): void {
   // Pass 1: remove expired entries.
   for (const [key, entry] of workspaceMetadataCache) {
     if (now - entry.collectedAt >= WORKSPACE_METADATA_TTL_MS) {

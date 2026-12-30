@@ -2,9 +2,9 @@ import type { CatalogModel } from "../../codex/catalog";
 import { createModelCapabilityInference, type InferredModelCapabilities } from "../../providers/model-capability-inference";
 import type { OcxConfig } from "../../types";
 
-export type CapabilitySource = "manual" | "probed" | "reported" | "inferred" | "unknown";
+type CapabilitySource = "manual" | "probed" | "reported" | "inferred" | "unknown";
 
-export interface ModelCapabilitySources {
+interface ModelCapabilitySources {
   contextWindow: CapabilitySource;
   inputModalities: CapabilitySource;
   reasoningEfforts: CapabilitySource;

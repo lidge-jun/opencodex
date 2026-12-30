@@ -39,7 +39,7 @@ export interface CodingAgentProviderProfile {
 export type WhichFn = (candidate: string) => string | undefined;
 
 /** Test seams for {@link whichFromPath}; production reads the live process environment. */
-export interface PathLookupDeps {
+interface PathLookupDeps {
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
   exists?: (path: string) => boolean;

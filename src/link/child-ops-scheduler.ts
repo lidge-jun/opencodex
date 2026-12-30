@@ -13,10 +13,10 @@ export const CATALOG_POLL_MS = 300_000;
 export const BACKOFF_MIN_MS = 300_000;
 export const BACKOFF_MAX_MS = 21_600_000;
 /** States that grow the backoff for catalog fan-out; busy is retried at the next poll without growth. */
-export const BACKOFF_STATES: ReadonlySet<string> = new Set(["failed", "offline", "uncertain", "refused", "unsupported"]);
+const BACKOFF_STATES: ReadonlySet<string> = new Set(["failed", "offline", "uncertain", "refused", "unsupported"]);
 export const CATALOG_BACKOFF_KEY = "catalog";
 
-export interface LinkBackoff {
+interface LinkBackoff {
   /** key: CATALOG_BACKOFF_KEY for fan-out; the target version for automatic updates (070). */
   blocked(linkId: string, key: string, now: number, peerVersion: string | null): boolean;
   record(linkId: string, key: string, outcome: { state: string; reason: string | null }, now: number, peerVersion: string | null): void;
@@ -69,7 +69,7 @@ export function createLinkBackoff(options: { growOn?: ReadonlySet<string>; count
   };
 }
 
-export interface ChildOpsSchedulerDeps {
+interface ChildOpsSchedulerDeps {
   engine: ChildOpsEngine;
   env: () => ChildOpsEnv;
   readPolicy: () => ChildPolicyRead;

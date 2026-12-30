@@ -1,6 +1,6 @@
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
+type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD";
 
-export type ExemptionReason =
+type ExemptionReason =
   /** Invalidates dashboard state; the CLI reads the underlying resource directly. */
   | "gui-invalidation"
   /** Requires a dashboard browser session. Includes the user-consent star boundary. */
@@ -33,7 +33,7 @@ export type ExemptionReason =
    */
   | "deferred-verb";
 
-export interface RouteExemption {
+interface RouteExemption {
   readonly reason: ExemptionReason;
   /** Free text; required, because an exemption nobody justified is how a gate erodes. */
   readonly why: string;
@@ -43,7 +43,7 @@ export interface RouteExemption {
 }
 
 /** How a route is registered, for routes an equality scan cannot see. */
-export type NonLiteralMechanism =
+type NonLiteralMechanism =
   | "negated-guard"
   | "path-constant"
   | "prefix-decode"

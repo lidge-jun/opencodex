@@ -15,10 +15,6 @@ export function communityBundleFileName(publisherKeyId: string, bundleId: string
   return `bundle-${publisherKeyId}-${bundleId}.json`;
 }
 
-export function communityRevocationFileName(revocationId: string): string {
-  return `revocation-${revocationId}.json`;
-}
-
 export function parseCommunityBundleFileName(name: string): CommunityBundleFileIdentity | null {
   const match = COMMUNITY_BUNDLE_FILE_RE.exec(name);
   return match ? { publisherKeyId: match[1]!, bundleId: match[2]! } : null;

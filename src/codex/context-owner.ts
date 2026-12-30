@@ -3,7 +3,7 @@ import type { CodexAuthContext } from "./auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { nativeUserIdClaims } from "./reserve-availability";
 
-export type ContextSessionOwner = Readonly<
+type ContextSessionOwner = Readonly<
   | { kind: "stored"; accountId: string; physicalIdentity: string; userIdentity?: string;
       callerCredentialIdentity: string; ambiguous: boolean }
   | { kind: "caller"; physicalIdentity?: string; userIdentity?: string;

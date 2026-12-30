@@ -38,7 +38,7 @@ export function createM365Conversation(): M365Conversation {
   return { sessionId: crypto.randomUUID(), conversationId: crypto.randomUUID(), turns: 0 };
 }
 
-export function m365WebSocketUrl(token: string, model: string, conversation: M365Conversation, requestId: string): string {
+function m365WebSocketUrl(token: string, model: string, conversation: M365Conversation, requestId: string): string {
   const claims = m365CopilotClaims(token);
   const parameters = new URLSearchParams({ chatsessionid: requestId, clientrequestid: requestId, "X-SessionId": conversation.sessionId,
     ConversationId: conversation.conversationId, access_token: token, source: '"officeweb"', product: "Office", agentHost: "Bizchat.FullScreen",
@@ -71,7 +71,7 @@ export interface M365TurnOptions {
   route?: Pick<OcxProviderConfig, "proxy" | "noProxy" | "headers"> & { fetch?: unknown; providerFetch?: typeof globalThis.fetch };
 }
 
-export interface M365SocketDialOptions { headers: Record<string, string>; proxy?: string }
+interface M365SocketDialOptions { headers: Record<string, string>; proxy?: string }
 
 /** Admission runs before image preparation, and is rechecked by the physical socket transport. */
 export function m365RequestSocketRoute(route: NonNullable<M365TurnOptions["route"]>): NonNullable<M365TurnOptions["route"]> {

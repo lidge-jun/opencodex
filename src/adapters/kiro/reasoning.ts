@@ -5,7 +5,7 @@ export type KiroReasoningMode = "native" | "emulated";
 
 // Kiro takes a native effort field for these models, and each model family names it differently: the
 // GPT-5.6 family's `reasoning.effort` versus the Claude-specific `output_config.effort`.
-export const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_config"> = {
+const KIRO_NATIVE_EFFORT_FIELDS: Record<string, "reasoning" | "output_config"> = {
   "gpt-5.6-sol": "reasoning",
   "gpt-5.6-terra": "reasoning",
   "gpt-5.6-luna": "reasoning",
@@ -85,7 +85,7 @@ export function kiroReasoningMode(modelId: string, effort?: string): KiroReasoni
   return kiroNativeEffortField(modelId, effort) ? "native" : "emulated";
 }
 
-export function kiroThinkingBudget(parsed: OcxParsedRequest): number | undefined {
+function kiroThinkingBudget(parsed: OcxParsedRequest): number | undefined {
   const effort = parsed.options.reasoning;
   if (!effort || effort === "none") return undefined;
   const maxTokens = parsed.options.maxOutputTokens || 4096;
@@ -124,14 +124,14 @@ export function injectKiroThinkingTags(content: string, parsed: OcxParsedRequest
  * and the wire validates the SHAPE of each rather than its content: `signature` takes the emitted
  * string verbatim, while `redactedContent` is a base64 member.
  */
-export const KIRO_REASONING_SIGNATURE_TAG = "signature:";
+const KIRO_REASONING_SIGNATURE_TAG = "signature:";
 
 export function tagKiroReasoningBlob(field: "signature" | "redactedContent", data: string): string {
   return field === "signature" ? KIRO_REASONING_SIGNATURE_TAG + data : data;
 }
 
 /** The wire field a stored blob arrived on, and its untagged value. */
-export function splitKiroReasoningBlob(value: string): { field: "signature" | "redactedContent"; data: string } {
+function splitKiroReasoningBlob(value: string): { field: "signature" | "redactedContent"; data: string } {
   return value.startsWith(KIRO_REASONING_SIGNATURE_TAG)
     ? { field: "signature", data: value.slice(KIRO_REASONING_SIGNATURE_TAG.length) }
     : { field: "redactedContent", data: value };

@@ -13,7 +13,7 @@ import { resolveDesktop3pAlias } from "./desktop-3p";
 
 type Rec = Record<string, unknown>;
 
-export const PERSISTENT_SELECTOR_SUFFIX = "--persistent";
+const PERSISTENT_SELECTOR_SUFFIX = "--persistent";
 
 export function persistentSelectorId(baseId: string): string {
   return `${baseId}${PERSISTENT_SELECTOR_SUFFIX}`;
@@ -47,7 +47,7 @@ function destinationSupportsPersistent(destination: { provider: OcxProviderConfi
   return configuredPersistentReasoning(provider, modelId);
 }
 
-export function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
+function routeSupportsPersistent(route: string, config: OcxConfig): boolean {
   const destination = previewDestination(route, config);
   return destination !== undefined && destinationSupportsPersistent(destination);
 }

@@ -17,7 +17,7 @@ function isEmptyAssistantMessage(item: unknown): boolean {
 }
 
 /** Exactly Kimi Code's native Responses endpoint; lookalike hosts and other Kimi paths do not match. */
-export function isKimiCodingResponsesUrl(responseUrl: string): boolean {
+function isKimiCodingResponsesUrl(responseUrl: string): boolean {
   let url: URL;
   try { url = new URL(responseUrl); } catch { return false; }
   return url.hostname === "api.kimi.com" && /^\/coding\/v1\/responses\/?$/.test(url.pathname);

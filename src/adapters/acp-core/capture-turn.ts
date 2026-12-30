@@ -8,16 +8,16 @@ import { buildSessionCancelFrame, MAX_ACP_LINE_BYTES, type JsonRpcId } from "./f
 import type { AcpChildProcess } from "./process";
 import { writeJsonRpcFrame } from "./turn-io";
 
-export interface CapturedToolItem {
+interface CapturedToolItem {
   id: string;
   events: AdapterEvent[];
 }
 
-export type DeferredPromptOutcome =
+type DeferredPromptOutcome =
   | { kind: "done"; stopReason?: "max_tokens"; usage?: OcxUsage }
   | { kind: "cancelled" };
 
-export interface ToolBatcherOptions<TCaptured extends CapturedToolItem> {
+interface ToolBatcherOptions<TCaptured extends CapturedToolItem> {
   capture: (raw: unknown, sibling?: boolean) => TCaptured | undefined;
   initialRejectedIds?: Iterable<string>;
   canCapture: () => boolean;
@@ -145,7 +145,7 @@ export function createAcpToolBatcher<TCaptured extends CapturedToolItem>(
   };
 }
 
-export interface CancelSettlementOptions {
+interface CancelSettlementOptions {
   child: AcpChildProcess;
   sessionId: string;
   promptId: JsonRpcId | undefined;
@@ -157,7 +157,7 @@ export interface CancelSettlementOptions {
   onFrame: (frame: Record<string, unknown>) => void;
 }
 
-export interface CancelSettlementResult {
+interface CancelSettlementResult {
   replied: boolean;
   reply?: Record<string, unknown>;
   tail: string;

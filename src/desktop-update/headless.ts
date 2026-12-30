@@ -11,7 +11,7 @@
  * production wiring is in `./cli.ts`.
  */
 import { DESKTOP_ACQUIRE_LIMITS } from "./trust";
-import { DesktopAcquireError, type AcquireTimers } from "./acquire";
+import { DesktopAcquireError } from "./acquire";
 import { resolveDesktopCandidate, type DesktopChannel } from "./channel";
 import { compareToInstalled, DesktopUpdateRefusal, parseSha256Sidecar, SHA256_SIDECAR_MAX_BYTES, verifyDesktopPayload, verifySha256 } from "./release";
 import { settleRuntime, type RuntimeCapture, type RuntimeOutcome, type RuntimeReplaceDeps, type SettleInput } from "./runtime";
@@ -20,9 +20,7 @@ import { msiApplier, type MsiApplierDeps } from "./msi-apply";
 import type { Capability, InstallerView, PayloadApplier, PendingRecovery, RecoveryResult } from "./apply";
 import { computeVersionSkew } from "../cli/version-skew";
 
-export { INSTALLER_TIMEOUT_MS, type StagingArea } from "./msi-apply";
-
-export const HEADLESS_RESULT_SCHEMA = "ocx.desktop.headless-update/1";
+const HEADLESS_RESULT_SCHEMA = "ocx.desktop.headless-update/1";
 
 /**
  * 0 done; 1 nothing installed; 2 installed but the old runtime still serves (or a reboot is
@@ -30,7 +28,7 @@ export const HEADLESS_RESULT_SCHEMA = "ocx.desktop.headless-update/1";
  */
 export const HEADLESS_EXIT = Object.freeze({ ok: 0, unchanged: 1, runtimeStale: 2, uncertain: 3, usage: 64, elevationRequired: 77 });
 
-export type HeadlessOutcome =
+type HeadlessOutcome =
   | "up-to-date"
   | "available"
   | "updated"
@@ -51,7 +49,7 @@ export type HeadlessOutcome =
   | "unsupported-installation"
   | "usage";
 
-export type HeadlessPlatform = "windows" | "macos" | "linux";
+type HeadlessPlatform = "windows" | "macos" | "linux";
 
 export interface HeadlessResult {
   schema: typeof HEADLESS_RESULT_SCHEMA;
@@ -93,7 +91,7 @@ export interface HeadlessDeps extends Partial<MsiApplierDeps> {
  * Room for a connected client's 90-second restart budget, or a 75-second drain or service
  * restart, followed by the owner's respawn and the replacement's startup.
  */
-export const RUNTIME_DEADLINE_MS = 240_000;
+const RUNTIME_DEADLINE_MS = 240_000;
 
 function platformOf(install: WindowsDesktopInstall | HeadlessInstall): HeadlessPlatform {
   return "platform" in install ? install.platform : "windows";
@@ -373,5 +371,3 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
       message: `Update failed before installation: ${error instanceof Error ? error.message : String(error)}. Nothing was installed.` });
   }
 }
-
-export type { AcquireTimers };

@@ -15,7 +15,7 @@ export function toolLoadingModelMatches(value: unknown, model: string): boolean 
 }
 
 /** Client discovery evidence in the original Messages body (shared by the Responses and Chat projections). */
-export interface ClientToolDiscovery {
+interface ClientToolDiscovery {
   /** Tools the client declared with `defer_loading: true`. */
   deferred: Set<string>;
   used: Set<string>;

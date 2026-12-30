@@ -133,7 +133,7 @@ export { catalogEtag };
  */
 export const MAX_REMOTE_CATALOG_BYTES = 256 * 1024 * 1024;
 
-export interface SerializedCatalog {
+interface SerializedCatalog {
   body: string | null;
   /** Strong ETag over `body`, present only when `body` is. */
   etag?: string;

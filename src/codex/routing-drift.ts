@@ -23,7 +23,7 @@ import {
   rootTomlString,
 } from "./injected-marker";
 
-export type CodexRoutingDriftKey =
+type CodexRoutingDriftKey =
   | "openai_base_url"
   | typeof REALTIME_WS_BASE_URL_KEY
   | "model_providers.opencodex.base_url";
@@ -47,7 +47,7 @@ export interface JournaledCodexRouting {
   readonly realtimeWsBaseUrl: string | null;
 }
 
-export interface CodexRoutingDriftInput {
+interface CodexRoutingDriftInput {
   /** Ports this process serves: the bound port and the loopback listener port. */
   readonly ownPorts: Iterable<number>;
   /**

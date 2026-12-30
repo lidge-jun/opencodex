@@ -8,8 +8,6 @@ import {
   parseAcpConfigOptions,
   type AcpConfigOption,
   type AcpSelectValue,
-  type AcpSelectorLookup,
-  type AcpValueMatch,
 } from "../acp-core/config-options";
 
 export {
@@ -22,8 +20,6 @@ export {
 export type {
   AcpConfigOption,
   AcpSelectValue,
-  AcpSelectorLookup as SelectorLookup,
-  AcpValueMatch as ValueMatch,
 };
 
 const GEMINI_MODEL = /^gemini[-\s.]/i;
@@ -102,8 +98,8 @@ export function projectThoughtLevels(levels: AgyThoughtLevels, allowed?: readonl
   return { reasoningEfforts, defaultReasoningEffort, supportsThinkingToggle: false, supportsReasoningEffort: reasoningEfforts.length > 0 };
 }
 
-export type ModelPhase = "initial" | "pending" | "selected";
-export type ModelProof =
+type ModelPhase = "initial" | "pending" | "selected";
+type ModelProof =
   | { ok: true; selector: AcpConfigOption; target?: AcpSelectValue }
   | { ok: false; reason: "no_selector" | "ambiguous_selector" | "unknown_current" | "not_gemini" | "requested_not_offered" | "requested_ambiguous" | "not_requested" };
 

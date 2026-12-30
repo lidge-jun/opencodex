@@ -17,10 +17,10 @@ import { atomicWriteFileNoFollow } from "../config/atomic-write";
 import { getConfigDir } from "../config/paths";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 
-export const TELEMETRY_ID_FILE = "telemetry-id.json";
+const TELEMETRY_ID_FILE = "telemetry-id.json";
 export const TELEMETRY_PREVIEW_HASH_PLACEHOLDER = "0".repeat(64);
 
-export interface TelemetryInstallIdentity {
+interface TelemetryInstallIdentity {
   installId: string;
   createdAt: string;
   firstReportSent?: boolean;

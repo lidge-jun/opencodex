@@ -81,7 +81,7 @@ export function encodeClientMessage(
 }
 
 /** Decide how to handle an `execServerMessage.mcpArgs` frame for a client (Responses-provider) tool. */
-export interface McpArgsPlan {
+interface McpArgsPlan {
   handledByResponsesBridge: boolean;
   events: CursorServerMessage[];
   cancelCursorRun: boolean;
@@ -227,7 +227,7 @@ export function clientToolFinalizeGraceMsForRequest(
 }
 
 /** Build best-effort partial usage for a turn that failed before a clean `done`. */
-export function partialUsageFromEventState(state: CursorProtobufEventState): OcxUsage | undefined {
+function partialUsageFromEventState(state: CursorProtobufEventState): OcxUsage | undefined {
   const out = state.usage.outputTokens;
   const hasCurrentCheckpoint = Number.isFinite(state.contextTokens) && (state.contextTokens ?? 0) > 0;
   const hasCurrentOutput = Number.isFinite(out) && out > 0;

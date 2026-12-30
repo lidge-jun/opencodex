@@ -72,7 +72,7 @@ import type {
 import { clientWriteRefusal } from "../features/kill-switches";
 import { candidateCatalogSources, gatherNotices, prepareCandidateCatalog } from "./catalog/candidate-catalog";
 
-export interface CatalogWriteReceipt {
+interface CatalogWriteReceipt {
   readonly keyedBackup: "written" | "preserved" | "not-requested";
   readonly legacyBackup: "written" | "preserved" | "not-requested";
   /** `unchanged`: the bytes on disk already matched, so nothing was rewritten. */
@@ -80,7 +80,7 @@ export interface CatalogWriteReceipt {
   readonly cache: "written" | "unchanged" | "not-written";
 }
 
-export type CodexCatalogCommitResult =
+type CodexCatalogCommitResult =
   | { readonly kind: "committed"; readonly changed: boolean; readonly writes: CatalogWriteReceipt }
   | { readonly kind: "stale"; readonly reason: "generation" | "home-selection" | "source-observation" | "process-local" | "target-identity" | "candidate-consumed" | "account-entitlement" }
   /**
@@ -95,7 +95,7 @@ export type CodexCatalogCommitResult =
 declare const catalogCandidateBrand: unique symbol;
 export interface CodexCatalogCandidate { readonly [catalogCandidateBrand]: true }
 
-export type CodexCatalogGatherResult =
+type CodexCatalogGatherResult =
   | { readonly kind: "candidate"; readonly candidate: CodexCatalogCandidate }
   | { readonly kind: "disposition"; readonly disposition: CatalogDisposition };
 

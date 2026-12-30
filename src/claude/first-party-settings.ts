@@ -16,7 +16,6 @@ import { invalidateClaudeCodeServedCatalog } from "./intercept/cli-catalog";
 import { claudeInterceptEnabled } from "./intercept/runtime";
 import { isClaudeInterceptProxyUrl, removeClaudeInterceptSettings, type ClaudeInterceptSettingsState } from "./intercept/settings";
 
-export type ClaudeFirstPartyClient = "desktop" | "cli";
 export interface ClaudeFirstPartyDesired { desktop: boolean; cli: boolean }
 
 export function cliFirstPartyDesired(config: Pick<OcxConfig, "claudeCode">): boolean {
@@ -38,7 +37,7 @@ export function firstPartyDesired(
   return { desktop: desktopFirstPartyDesired(config, observed), cli: cliFirstPartyDesired(config) };
 }
 
-export type ClaudeFirstPartyReconcileResult =
+type ClaudeFirstPartyReconcileResult =
   | { ok: true; action: "applied" | "removed" | "unchanged"; changed: boolean; path: string }
   | Extract<DesktopFirstPartyApplyResult, { ok: false }>;
 
@@ -75,8 +74,8 @@ function reconcileSettingsEnv(
   return { ok: true, action: written.changed ? "applied" : "unchanged", changed: written.changed, path: written.path };
 }
 
-export type FirstPartyProxyStatus = "none" | "live" | "stopped" | "disabled" | "broken" | "foreign" | "local" | "unknown";
-export interface FirstPartyProxyStatusInput {
+type FirstPartyProxyStatus = "none" | "live" | "stopped" | "disabled" | "broken" | "foreign" | "local" | "unknown";
+interface FirstPartyProxyStatusInput {
   settings: ClaudeInterceptSettingsState;
   boundProxyPort: number | null;
   eligible: boolean;

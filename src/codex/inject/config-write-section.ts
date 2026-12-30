@@ -89,7 +89,7 @@ export function cleanExternalProviderJournal(beforeClientWrite?: () => void, hel
   return locked.value;
 }
 /** Where OpenCodex publishes config.toml, or removes the profile; the test seam below names the site. */
-export type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile" | "setting" | "provider";
+type CodexConfigPublishSite = "inject" | "journal" | "remove" | "retain" | "compensate" | "profile" | "setting" | "provider";
 let beforeCodexConfigPublishForTests: ((site: CodexConfigPublishSite) => void) | undefined;
 /** Test seam: runs after a writer decided its bytes and immediately before it publishes config.toml or removes the profile. */
 export function setBeforeCodexConfigPublishForTests(hook: typeof beforeCodexConfigPublishForTests): void {

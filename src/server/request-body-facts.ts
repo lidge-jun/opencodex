@@ -4,7 +4,7 @@ export { requestBodyField } from "../usage/request-body";
 
 export interface RequestBodyEntryField { requestBody?: RequestBodyFacts }
 
-export interface RequestBodyFactsHolder {
+interface RequestBodyFactsHolder {
   facts?: RequestBodyFacts;
   /** Request bytes this turn handled that `facts` does not cover: restored history, or a body its own reader took. */
   extraBytes?: number;

@@ -23,24 +23,6 @@ function errorCode(value: unknown): string {
   return code === undefined || code === null ? "" : String(code);
 }
 
-/** True when Cursor intentionally cancelled the HTTP/2 stream after a client-tool suspend. */
-/**
- * A Cursor stream that ended cleanly at the HTTP/2 layer while a client tool call was still open — no
- * `turnEnded`, no error trailer, just EOF.
- */
-export class CursorStreamTruncatedError extends Error {
-  constructor(
-    public readonly openCallIds: readonly string[],
-    public readonly framesReceived: number,
-  ) {
-    super(
-      `Cursor stream ended without terminating the turn; ${openCallIds.length} tool call(s) left incomplete `
-      + `(${openCallIds.join(", ")}) after ${framesReceived} frame(s). Arguments may be truncated; the call was not committed.`,
-    );
-    this.name = "CursorStreamTruncatedError";
-  }
-}
-
 export const CURSOR_INCOMPLETE_TOOL_CALL_MESSAGE_PREFIX =
   "Cursor stream ended with incomplete tool call(s):";
 
@@ -157,7 +139,7 @@ export function isCursorOverflowRemintCandidate(err: unknown, sizeContext?: Curs
   return classifyCursorError(message, sizeContext) === "Cursor context limit exceeded";
 }
 
-export function isCursorZeroTokenResourceExhausted(lowerMessage: string): boolean {
+function isCursorZeroTokenResourceExhausted(lowerMessage: string): boolean {
   if (!lowerMessage.includes("resource_exhausted") && !lowerMessage.includes("resource exhausted")) return false;
   // Any explicit quota/rate cue wins: this is a real 429.
   if (QUOTA_RATE_CUES.some(cue => lowerMessage.includes(cue))) return false;
@@ -190,7 +172,7 @@ const REQUEST_TOO_LARGE_PATTERNS: (string | RegExp)[] = [
 ];
 
 /** True when a resource_exhausted detail names a request-size overflow rather than quota. */
-export function isCursorRequestTooLargeDetail(lowerMessage: string): boolean {
+function isCursorRequestTooLargeDetail(lowerMessage: string): boolean {
   if (QUOTA_RATE_CUES.some(cue => lowerMessage.includes(cue))) return false;
   return REQUEST_TOO_LARGE_PATTERNS.some(pattern =>
     typeof pattern === "string" ? lowerMessage.includes(pattern) : pattern.test(lowerMessage),

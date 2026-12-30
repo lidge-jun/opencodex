@@ -42,7 +42,7 @@ const MAX_MIDSTREAM_LINE_INDENT = 128;
 /** Mid-stream observer: post-marker window watched for call-id corruption. */
 const MIDSTREAM_CORRUPTION_WINDOW = 512;
 /** Mid-stream observer: cumulative scan cap (UTF-16 code units, checked between feeds). */
-export const MAX_MIDSTREAM_SCAN_LENGTH = 512 * 1024;
+const MAX_MIDSTREAM_SCAN_LENGTH = 512 * 1024;
 /** Mid-stream observer: findings retained per turn. */
 const MAX_MIDSTREAM_FINDINGS = 8;
 const MAX_ROUTING_COMMENTARY_BYTES = 512;
@@ -69,12 +69,12 @@ export class CursorRoutingCommentaryError extends Error {
   }
 }
 
-export type EchoSnifferDecision =
+type EchoSnifferDecision =
   | { kind: "hold" }
   | { kind: "flush" }
   | { kind: "echo"; marker: string };
 
-export interface MidstreamEchoFinding {
+interface MidstreamEchoFinding {
   marker: string;
   /** UTF-16 offset of the marker's line start within the turn's full text. */
   offset: number;
@@ -243,7 +243,7 @@ export class CursorEnvelopeEchoSniffer {
   }
 }
 
-export type RoutingCommentaryDecision =
+type RoutingCommentaryDecision =
   | { kind: "hold" }
   | { kind: "flush" }
   | { kind: "hallucination" };

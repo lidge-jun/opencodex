@@ -25,7 +25,7 @@ const FALLBACK_AUTH_COOLDOWN_MS = 30_000;
 /** How long a measured full window excludes a profile before admission may measure it again. */
 export const MEASURED_COOLDOWN_MS = 60_000;
 
-export interface ClaudeProfileRuntimeHealth {
+interface ClaudeProfileRuntimeHealth {
   cooldownUntil?: number;
   authUnavailableUntil?: number;
   modelCooldowns?: Record<string, number>;
@@ -47,7 +47,7 @@ const runtimeState: PoolRuntimeState = {
   health: new Map(),
 };
 
-export type ClaudeFailoverErrorKind = "quota" | "auth";
+type ClaudeFailoverErrorKind = "quota" | "auth";
 
 export function claudeModelFamily(modelId: string | undefined): string | undefined {
   if (!modelId) return undefined;
@@ -357,7 +357,7 @@ export function noteClaudeProfileTurnSucceeded(profileName: string, now = Date.n
   });
 }
 
-export interface SelectClaudeCandidatesOptions extends ClaudeCliProfileStoreOptions {
+interface SelectClaudeCandidatesOptions extends ClaudeCliProfileStoreOptions {
   modelId?: string;
   now?: number;
   profileStatePath?: string;
@@ -375,7 +375,7 @@ export interface SelectClaudeCandidatesOptions extends ClaudeCliProfileStoreOpti
   advanceCursor?: boolean;
 }
 
-export interface ClaudeCandidateSelection {
+interface ClaudeCandidateSelection {
   strategy: ClaudeCliPoolStrategy;
   /** Every configured profile, eligible or not. */
   profileCount: number;

@@ -8,7 +8,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function isClinePassDeepSeekV4Model(modelId: string): boolean {
+function isClinePassDeepSeekV4Model(modelId: string): boolean {
   return CLINE_PASS_DEEPSEEK_V4_MODELS.has(modelId);
 }
 
@@ -16,7 +16,7 @@ export function isClinePassDeepSeekV4Model(modelId: string): boolean {
  * DeepSeek V4 can copy historical pre-tool narration back into the next turn and eventually
  * degenerate into text-only "I'll call the tool" loops.
  */
-export function stripClinePassDeepSeekV4ToolReplayNarration(
+function stripClinePassDeepSeekV4ToolReplayNarration(
   body: string,
   modelId: string,
 ): string {

@@ -38,7 +38,7 @@ function snapshotFingerprint(current: ReturnType<typeof readSettings>, models: C
 }
 
 /** Test seams for edits at publication boundaries; never configured through the API. */
-export interface ModelDefaultWriteHooks {
+interface ModelDefaultWriteHooks {
   beforeCapture?: () => void;
   beforePublish?: () => void;
 }

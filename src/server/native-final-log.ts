@@ -8,7 +8,7 @@ import {
 } from "./request-log";
 
 /** How long a known outer outcome waits for a missing inner settlement before cutting off. */
-export const NATIVE_FINAL_LOG_FALLBACK_MS = 100;
+const NATIVE_FINAL_LOG_FALLBACK_MS = 100;
 export const NATIVE_FINAL_LOG_CUTOFF_CODE = "observation_barrier_timeout";
 
 export interface NativeFinalOutcome {

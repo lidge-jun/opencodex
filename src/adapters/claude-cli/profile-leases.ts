@@ -3,7 +3,7 @@ import type { ChildProcess } from "node:child_process";
 import { isClaudeProfileCurrent, type ClaudeProfileInstance } from "./profile-identity";
 
 /** How long a removal waits for running turns, probes and CLI processes before it gives up. */
-export const PROFILE_RETIRE_TIMEOUT_MS = 10_000;
+const PROFILE_RETIRE_TIMEOUT_MS = 10_000;
 
 export class ClaudeProfileInUseError extends Error {
   constructor(name: string) {

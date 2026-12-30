@@ -54,7 +54,7 @@ const TERMINAL_RETENTION_MS = 300_000;
 let activeFlow: ActiveFlow | null = null;
 const terminalFlows = new Map<string, { status: MainDeviceReauthStatus; expiresAt: number }>();
 
-export interface MainDeviceReauthDeps {
+interface MainDeviceReauthDeps {
   login?: (ctrl: OAuthController) => Promise<NativeDeviceLogin>;
   beginCommit?: () => {
     commit: (tokens: NativeMainReauthTokens, options?: { signal?: AbortSignal }) => Promise<{ chatgptAccountId: string }>;
