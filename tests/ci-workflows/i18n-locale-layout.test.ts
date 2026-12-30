@@ -362,7 +362,10 @@ describe("i18n layout check", () => {
     const wrapper = `${I18N}/extra-copy.ts`;
     const direct = `${I18N}/direct-copy.ts`;
     const child = `${I18N}/child-copy.ts`;
+    writeFixtureFile(root, `${I18N}/helper.ts`,
+      'export const helper = locale => ({ opaque: locale === "ko" ? "이름" : locale + " {name}" });');
     writeFixtureFile(root, child, [
+      'export const earlierCopy = locale => ({ opaque: locale, subtitle: locale });',
       'export function childCopy(locale: string) {',
       '  const value = locale === "ko" ? "이름" : locale + " {name}";',
       '  return { "child.key": value, title: locale, subtitle: value };',
@@ -381,16 +384,20 @@ describe("i18n layout check", () => {
     writeFixtureFile(root, wrapper, [
       'import { partCopy } from "./nested/part-copy";',
       'import { directCopy } from "./direct-copy";',
+      'import { earlierCopy } from "./child-copy";',
+      'import { helper } from "./helper";',
+      'const mixed = locale => ({ ...earlierCopy(locale), ...helper(locale) });',
       'export const extraCopy = locale => {',
       '  const title = locale === "ko" ? "이름" : locale + " {name}", subtitle = locale;',
-      '  return { "table.key": locale, ...directCopy(locale), subtitle, ...partCopy(locale), title,',
+      '  return { ...earlierCopy(locale), ...mixed(locale), "table.key": locale, ...directCopy(locale),',
+      '    subtitle, ...partCopy(locale), title, ...(locale === "ko" ? {} : {}),',
       '    "table.override": title };',
       '};',
     ].join("\n"));
     const report = await runCheckI18n({ rootDir: root, domains, fixLayout: true });
     const mismatches = report.catalogErrors.filter(error => error.kind === "placeholder-mismatch" && error.locale === "ko");
     expect(Object.fromEntries(mismatches.map(error => [error.key, error.file]))).toEqual({
-      "child.key": child, "table.key": direct, "table.override": wrapper, title: wrapper, subtitle: child,
+      "child.key": child, "table.key": direct, "table.override": wrapper, title: wrapper, subtitle: child, opaque: wrapper,
     });
   });
 
@@ -485,7 +492,8 @@ describe("i18n layout check", () => {
     const depth = 12;
     writeFixtureFile(root, wrapper, [
       'import { childCopy } from "./child-copy";',
-      'const part0 = childCopy();',
+      'const base = (again = false) => again ? base() : childCopy();',
+      'const part0 = base();',
       ...Array.from({ length: depth }, (_, i) => "const part" + (i + 1) + " = { ...part" + i + ", ...part" + i + " };"),
       'const copyTable = (prefix, rows) => () => ({ [prefix + ".key"]: rows.key });',
       `const lhs = copyTable("left", part${depth}), rhs = copyTable("right", part${depth});`,
@@ -504,6 +512,7 @@ describe("i18n layout check", () => {
     expect(Object.fromEntries(sources(join(root, wrapper), "extraCopy"))).toEqual({
       "left.key": child, "right.key": child,
     });
+    expect(sources(join(root, wrapper), "extraCopy").get("left.key")).toBe(child);
     expect(visits).toBeGreaterThan(0);
     expect(visits).toBeLessThanOrEqual(depth + 2);
   });
