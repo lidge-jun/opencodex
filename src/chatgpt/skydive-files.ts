@@ -99,34 +99,37 @@ export async function readAllowedImage(
   if (!isAbsolute(file) || /\p{Cc}/u.test(file)) return "path_not_absolute";
   if (!localAbsolute(file)) return "outside_allowed_folders";
   const target = resolve(file);
+  let selected: { root: AllowedRoot; rel: string } | undefined;
   for (const root of roots) {
     for (const base of [root.given, root.real]) {
       const rel = relative(base, target);
       if (!rel || isAbsolute(rel) || rel === ".." || rel.startsWith(".." + sep)) continue;
-      const parts = rel.split(sep);
-      if (parts.length > 64 || parts.some(p => !p || p === "." || p === "..")) return "image_unusable";
-      try {
-        beforeOpen?.();
-        if (root.platform === "posix") return await readPosix(root, parts);
-        const { readWindowsFileBeneath } = await import("../codex/windows-installation-files");
-        const result = await readWindowsFileBeneath(
-          { path: root.real, identity: root.identity }, join(root.real, ...parts), MAX_IMAGE,
-        );
-        if (result.kind === "refused") {
-          switch (result.reason) {
-            case "not-found": return "image_not_found";
-            case "reparse-point":
-            case "not-regular-file": return "links_not_allowed";
-            case "identity-changed": return "outside_allowed_folders";
-            case "size-limit": return "image_too_large";
-            default: return "image_unusable";
-          }
-        }
-        const { bytes, identity } = result.files[0]!;
-        const ms = (BigInt(identity.lastWriteTime) - 116444736000000000n) / 10000n;
-        return { bytes, modified: new Date(Number(ms)).toISOString() };
-      } catch { return "image_unusable"; }
+      if (!selected || rel.length < selected.rel.length) selected = { root, rel };
     }
   }
-  return "outside_allowed_folders";
+  if (!selected) return "outside_allowed_folders";
+  const { root, rel } = selected;
+  const parts = rel.split(sep);
+  if (parts.length > 64 || parts.some(p => !p || p === "." || p === "..")) return "image_unusable";
+  try {
+    beforeOpen?.();
+    if (root.platform === "posix") return await readPosix(root, parts);
+    const { readWindowsFileBeneath } = await import("../codex/windows-installation-files");
+    const result = await readWindowsFileBeneath(
+      { path: root.real, identity: root.identity }, join(root.real, ...parts), MAX_IMAGE,
+    );
+    if (result.kind === "refused") {
+      switch (result.reason) {
+        case "not-found": return "image_not_found";
+        case "reparse-point":
+        case "not-regular-file": return "links_not_allowed";
+        case "identity-changed": return "outside_allowed_folders";
+        case "size-limit": return "image_too_large";
+        default: return "image_unusable";
+      }
+    }
+    const { bytes, identity } = result.files[0]!;
+    const ms = (BigInt(identity.lastWriteTime) - 116444736000000000n) / 10000n;
+    return { bytes, modified: new Date(Number(ms)).toISOString() };
+  } catch { return "image_unusable"; }
 }

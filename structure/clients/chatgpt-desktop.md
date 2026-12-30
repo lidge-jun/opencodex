@@ -204,7 +204,8 @@ its client. The host runs outside the agent's command sandbox and holds these li
 - The agent supplies an absolute image path and a question. The model is always the saved
   Skydive selection. There is no screen capture, pointer, model or worker argument.
 - `src/chatgpt/skydive-files.ts` checks lexical containment before file access and verifies
-  the registered directory identity on open. From that directory it opens each component
+  the registered directory identity on open. The most specific matching root wins regardless of
+  registration order. A refusal never falls back to an ancestor. It opens each component
   relative to a held handle with `openat` on POSIX or the Windows file walker in
   `src/codex/windows-installation-files.ts`. Links, junctions, multiple hard links and files
   over 20 MiB are refused. The MCP host pipes a bounded JSON question line and image bytes to

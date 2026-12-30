@@ -83,6 +83,12 @@ describe("Skydive answers for agents", () => {
     // The operator may still name the folder itself through a link.
     symlinkSync(shots, join(home, "alias"), process.platform === "win32" ? "junction" : "dir");
     expect(typeof await readAllowedImage((await allowRoots([join(home, "alias")]))!, join(home, "alias", "a.png"))).toBe("object");
+    const alias = join(home, "alias");
+    for (const order of [[home, alias], [alias, home]]) {
+      const entry = await readAllowedImage((await allowRoots(order))!, join(alias, "a.png"));
+      if (typeof entry === "string") throw new Error(entry);
+      expect(Buffer.from(entry.bytes).toString()).toBe("inside");
+    }
   });
 
   test("a folder replaced by a link after root selection is never followed", async () => {
@@ -106,10 +112,11 @@ describe("Skydive answers for agents", () => {
     const alias = join(home, "alias");
     symlinkSync(shots, alias, process.platform === "win32" ? "junction" : "dir");
     const fromAlias = (await allowRoots([alias]))!;
+    const nested = (await allowRoots([home, shots]))!;
     renameSync(shots, join(home, "moved"));
     mkdirSync(shots);
     writeFileSync(join(shots, "a.png"), "replacement");
-    for (const [list, name] of [[roots, shots], [fromAlias, alias]] as const) {
+    for (const [list, name] of [[roots, shots], [fromAlias, alias], [nested, shots]] as const) {
       expect(await readAllowedImage(list, join(name, "a.png"))).toBe("outside_allowed_folders");
     }
   });
