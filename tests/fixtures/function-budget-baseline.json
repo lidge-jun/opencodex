@@ -271,8 +271,6 @@
   "src/cli/dispatch.ts::commandRunners/restore": {"lines":134,"branches":46},
   "src/cli/doctor-command.ts::runDoctor": {"lines":449,"branches":159},
   "src/cli/ensure-desired-integrations.ts::ensureClaudeDesktopMatchesDesired": {"lines":66,"branches":42},
-  "src/cli/index.ts::handleStart": {"lines":316,"branches":54},
-  "src/cli/index.ts::handleStopUnlocked": {"lines":363,"branches":161},
   "src/cli/init.ts::runInit": {"lines":174,"branches":57},
   "src/cli/integration-plan-dto.ts::decodeIntegrationPlan": {"lines":56,"branches":54},
   "src/cli/integration-preview.ts::parseIntegrationIntent": {"lines":50,"branches":51},
