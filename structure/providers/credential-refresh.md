@@ -235,8 +235,9 @@ token without a login. The journal names the revision of each pause, so one that
 
 Not covered: an old `auth.json` that a user restores by hand while an older version runs, a second OpenCodex home
 that shares one `CODEX_HOME` (they exclude each other but do not see each other's records), and an older command
-line that runs right after a refresh was killed, before anything recovered or drained. Two older cases remain for an
-`auth.json` account while an older version runs beside this one. Two older processes can find one abandoned lock, one
+line that runs right after a refresh was killed, before anything recovered or drained. Codex can also
+sign in or out between the comparison of its `auth.json` and the replacement; that change is then lost. Two older
+cases remain for an `auth.json` account while an older version runs beside this one. Two older processes can find one abandoned lock, one
 removes it, and the other is suspended right before it does the same and goes on during a later request of this
 version. And if the computer or the process of this version is suspended (for example system sleep, SIGSTOP or a
 debugger pause), or its system clock is set forward, by two minutes or more during a refresh request while an older
