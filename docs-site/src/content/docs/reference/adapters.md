@@ -1071,6 +1071,11 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   a catalog that carries neither — an orchestrator client exposing only its own Responses tools,
   for example — is redirected to the request's actual wire names, so the model is pointed at a
   tool that exists rather than at an alias it cannot see.
+- A unified diff sent to `apply_patch` is converted to a Codex patch. A diff of several files without
+  `diff --git` lines is still split correctly when the line counts of a hunk are off by one, and the
+  date that `diff -u` writes after a file name is ignored. In such a diff, a `--- a/name` line and a
+  `+++ b/name` line with the same name right before `@@` always start a new file. If a file really
+  contains these two lines, the diff needs `diff --git` lines; exact hunk counts then decide.
 - A recognized Cursor data-policy gate is reported with its title, the action it requires, and the
   Cursor Dashboard review URL instead of a bare `failed_precondition: Error`. Recognition is limited
   to the known structured detail: unknown or malformed details keep the generic Connect error, no

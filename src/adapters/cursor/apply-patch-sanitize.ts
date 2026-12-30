@@ -88,7 +88,7 @@ function opensGitFileHeader(lines: readonly string[], index: number, sawGitHeade
   return (next !== undefined && next.line.startsWith("@@")) || (sawGitHeader && !inHunk);
 }
 
-function opensPairedGitFile(lines: readonly string[], index: number, left: HunkCounts): boolean {
+function opensPairedGitFile(lines: readonly string[], index: number, left: HunkCounts, hasDiffGit: boolean): boolean {
   const line = lines[index]!;
   if (!line.startsWith("---") || !GIT_FILE_HEADER.test(line)) return false;
   const plus = nextContentLine(lines, index + 1);
@@ -97,7 +97,7 @@ function opensPairedGitFile(lines: readonly string[], index: number, left: HunkC
   if (!hunk?.startsWith("@@")) return false;
   if (left.old > 1 || left.new > 1) return true;
   // With diff --git lines, only those start a file.
-  if (lines.some(other => other.startsWith("diff --git "))) return false;
+  if (hasDiffGit) return false;
   // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
   const next = parseHunkCounts(hunk), from = parseGitSidePath(line, "a");
   return left.old === 0 || left.new === 0 || (next !== null && (next.oldAt <= left.oldAt || next.newAt <= left.newAt))
@@ -110,6 +110,7 @@ interface HunkScanState {
   inHunk: boolean;
   sawGitHeader: boolean;
   counts: HunkCounts | null;
+  readonly hasDiffGit: boolean;
 }
 
 function resetScan(state: HunkScanState, mode: PatchOpMode, sawGitHeader = false): void {
@@ -136,7 +137,7 @@ function consumeCountedHunkLine(lines: readonly string[], index: number, state: 
   const counts = state.counts;
   if (!counts || (counts.old === 0 && counts.new === 0)) return undefined;
   const line = lines[index]!;
-  if (state.mode === "git" && opensPairedGitFile(lines, index, counts)) {
+  if (state.mode === "git" && opensPairedGitFile(lines, index, counts, state.hasDiffGit)) {
     resetScan(state, "git", true);
     return false;
   }
@@ -159,7 +160,8 @@ function isGitHeaderLine(lines: readonly string[], index: number, state: HunkSca
 
 /** Marks hunk edits. Respects Codex file ops and unified hunk counts so file lines starting with --- or +++ stay intact. */
 function markHunkEdits(lines: readonly string[]): boolean[] {
-  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null };
+  const hasDiffGit = lines.some(line => line.startsWith("diff --git "));
+  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null, hasDiffGit };
   return lines.map((line, index) => {
     if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) { resetScan(state, "none"); return false; }
     if (isCodexFileOpLine(line)) {
