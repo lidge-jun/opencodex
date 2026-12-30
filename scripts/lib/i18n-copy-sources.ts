@@ -46,11 +46,10 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
     const checker = compiler.createProgram([unit], { noResolve: true, noLib: true, noEmit: true, types: [] }, host).getTypeChecker();
     const symbol = checker.getSymbolAtLocation(source);
     const exported = new Map(symbol ? checker.getExportsOfModule(symbol).map(s => [s.getName(), s]) : []);
-    const written = new Set<TsNode>();
-    visitWrites(ts, source, target => {
+    const written = writtenDeclarations(ts, source, target => {
       const binding = ts.isShorthandPropertyAssignment(target)
         ? checker.getShorthandAssignmentValueSymbol(target) : checker.getSymbolAtLocation(target);
-      for (const decl of binding?.declarations ?? []) written.add(decl);
+      return binding?.declarations ?? [];
     });
 
     function imported(item: TsNode): Shape {
@@ -189,12 +188,21 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
 }
 
 // Use declaration identity so a write to a shadowing identifier leaves the outer binding intact.
-function visitWrites(ts: TsModule, source: TsNode, mark: (target: TsNode) => void) {
+function writtenDeclarations(ts: TsModule, source: TsNode, declarations: (target: TsNode) => readonly TsNode[]) {
   const K = ts.SyntaxKind;
+  const written = new Set<TsNode>();
+  const assigned = new Map<TsNode, TsNode[]>();
+  const mutations = new Set<TsNode>();
   function target(node: TsNode): void {
-    if (ts.isIdentifier(node) || ts.isShorthandPropertyAssignment(node)) return mark(node);
+    if (ts.isIdentifier(node) || ts.isShorthandPropertyAssignment(node)) {
+      for (const decl of declarations(node)) written.add(decl);
+      return;
+    }
     if (ts.isPropertyAssignment(node)) return target(node.initializer);
     switch (node.kind) {
+      case K.PropertyAccessExpression: case K.ElementAccessExpression:
+        mutations.add((node as TsNode & { expression: TsNode }).expression);
+        break;
       case K.ObjectLiteralExpression: case K.ArrayLiteralExpression:
       case K.VariableDeclarationList: case K.ArrayBindingPattern: case K.ObjectBindingPattern:
         ts.forEachChild(node, target);
@@ -212,8 +220,24 @@ function visitWrites(ts: TsModule, source: TsNode, mark: (target: TsNode) => voi
   }
   function visit(node: TsNode): void {
     if (node.kind === K.BinaryExpression) {
-      const { left, operatorToken } = node as TsNode & { left: TsNode; operatorToken: TsNode };
+      const { left, right, operatorToken } = node as TsNode & { left: TsNode; right: TsNode; operatorToken: TsNode };
       if (operatorToken.kind >= K.FirstAssignment! && operatorToken.kind <= K.LastAssignment!) target(left);
+      if (operatorToken.kind === K.EqualsToken && ts.isIdentifier(left)) {
+        for (const decl of declarations(left)) {
+          const values = assigned.get(decl) ?? [];
+          values.push(right);
+          assigned.set(decl, values);
+        }
+      }
+    } else if (node.kind === K.DeleteExpression) {
+      target((node as TsNode & { expression: TsNode }).expression);
+    } else if (ts.isCallExpression(node) && node.arguments[0]) {
+      const fn = node.expression;
+      if (ts.isPropertyAccessExpression(fn) && ts.isIdentifier(fn.expression)
+        && ((fn.expression.text === "Object" && ["assign", "defineProperty", "defineProperties"].includes(fn.name.text))
+          || (fn.expression.text === "Reflect" && ["set", "defineProperty", "deleteProperty"].includes(fn.name.text)))) {
+        mutations.add(node.arguments[0]);
+      }
     } else if (node.kind === K.ForInStatement || node.kind === K.ForOfStatement) {
       target((node as TsNode & { initializer: TsNode }).initializer);
     } else if (node.kind === K.PrefixUnaryExpression || node.kind === K.PostfixUnaryExpression) {
@@ -223,6 +247,24 @@ function visitWrites(ts: TsModule, source: TsNode, mark: (target: TsNode) => voi
     ts.forEachChild(node, visit);
   }
   visit(source);
+  // Follow aliases after collecting all writes. Set iteration visits each expression once,
+  // even if an assignment closes a cycle. Object literals create independent copies.
+  for (const expr of mutations) {
+    if (ts.isIdentifier(expr)) {
+      for (const decl of declarations(expr)) {
+        written.add(decl);
+        if (ts.isVariableDeclaration(decl) && decl.initializer) mutations.add(decl.initializer);
+        for (const value of assigned.get(decl) ?? []) mutations.add(value);
+      }
+    } else if (ts.isConditionalExpression(expr)) {
+      mutations.add(expr.whenTrue);
+      mutations.add(expr.whenFalse);
+    } else if (ts.isParenthesizedExpression(expr) || expr.kind === K.AsExpression || expr.kind === K.TypeAssertionExpression
+      || expr.kind === K.SatisfiesExpression || expr.kind === K.NonNullExpression) {
+      mutations.add((expr as TsNode & { expression: TsNode }).expression);
+    }
+  }
+  return written;
 }
 
 // Collect only returns of this function. A statement can have several ways out,
