@@ -132,9 +132,13 @@ effort text and omitted efforts, and the consistency of the SSE wire and its clo
   `codex.rate_limits` with valid quota windows, and `codex.response.metadata` whose headers pass
   validation. Those headers are the `x-reasoning-included`, credit and safety-buffering flags with the
   string `"true"` or `"false"`, the active limit, the credit balance, quota windows and a repeat of the
-  HTTP model header. After the terminal, only SSE comments and the `[DONE]` marker may follow. Output,
-  tool data or an identity change inside a notice is never neutral, and display counts as visible only
-  for an explicit `show`. In a notice decision or category flag, a string such as `"false"` is never the
-  neutral value, an empty classifier pair is unused, and per-input results refer to other items. Before
-  the closing frames, a decision that names no item counts against any reply, and active, non-record or
-  string-valued category flags on the inherited item do too.
+  HTTP model header. The decoder treats SSE comments and any other block without a data line, such as
+  `event: ping` or `id:` alone, as comments, so they may appear anywhere among the held frames. After
+  the terminal, only those blocks and the `[DONE]` marker may follow. A block whose `data:` line is
+  empty is an event with an empty payload. Like any typed event after the terminal, such as
+  `response.heartbeat`, it leaves the original bytes unchanged. Output, tool data or an identity change
+  inside a notice is never neutral, and display counts as visible only for an explicit `show`. In a
+  notice decision or category flag, a string such as `"false"` is never the neutral value, an empty
+  classifier pair is unused, and per-input results refer to other items. Before the closing frames, a
+  decision that names no item counts against any reply, and active, non-record or string-valued category
+  flags on the inherited item do too.
