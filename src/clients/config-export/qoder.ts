@@ -8,8 +8,7 @@ import { authoritativeContextWindow, normalizeExportModels } from "./model-metad
 
 /**
  * Qoder's configuration directory: `QODER_CONFIG_DIR` when set, otherwise `~/.qoder`
- * (https://docs.qoder.com/cli/settings-reference). Export and detection both resolve it here.
- * A relative override is refused because opencodex and Qoder would anchor it to different cwds.
+ * (https://docs.qoder.com/cli/settings-reference).
  */
 export function qoderHomeDir(env: OpencodeLaunchEnv = process.env, home: string = homedir()): string {
   const override = env.QODER_CONFIG_DIR?.trim();
@@ -74,14 +73,7 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Does an unowned legacy `modelConfigs.customModels` row name a model this
- * contribution's provider catalog exports? Qoder rejects the whole provider
- * when one key appears in both catalogs, so keeping such a row while adding
- * `providers.opencodex` recreates the failure the provider-only export fixes,
- * and deleting it would discard configuration we never wrote. `owned` holds
- * the rows an ownership record still names; refresh removes those itself.
- */
+/** Does an unowned legacy `modelConfigs.customModels` row name a model this contribution's provider catalog exports? */
 export function qoderLegacyCatalogCollision(
   doc: unknown,
   contribution: ManagedContribution,

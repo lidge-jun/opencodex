@@ -3,14 +3,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, ut
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import {
-  attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
-  deleteCapturedSession, getCapturedSessionDetail,
-  clearCapturedSessions, listCapturedSessions,
-  getSessionInspectorMemoryUsageForTests, getSessionInspectorSettingsState, resetSessionInspectorForTests,
-  setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
-  type CapturedTurn,
-} from "../../src/session-inspector";
+import { attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn, deleteCapturedSession, getCapturedSessionDetail, clearCapturedSessions, listCapturedSessions, getSessionInspectorMemoryUsageForTests, getSessionInspectorSettingsState, resetSessionInspectorForTests, setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings } from "../../src/session-inspector/store";
+import type { CapturedTurn } from "../../src/session-inspector/types";
 import * as removal from "../../src/session-inspector/snapshot-removal";
 import * as analyzer from "../../src/session-inspector/analyzer";
 import { handleSessionInspectorRoutes } from "../../src/server/management/session-inspector-routes";
@@ -523,7 +517,6 @@ test("a legacy split sheds duplicate raw input before dropping a child at the tu
   append("after-restart");
   expect(readFileSync(file("earlier"))).toEqual(data);
   const reduced = readFileSync(file(child.id));
-  // Deleting only this child would report success but recreate its turn on restart.
   expect(deleteCapturedSession(child.id)).toBe(false);
   expect(readFileSync(file(child.id))).toEqual(reduced);
   expect(readFileSync(file("earlier"))).toEqual(data);
@@ -1178,7 +1171,6 @@ for (const persistToDisk of [false, true]) {
     expect(saved("B").session.turns.some(t => t.id === "moving")).toBe(!persistToDisk);
     expect(deleteCapturedSession("B")).toBe(true);
     expect(existsSync(file("B"))).toBe(false);
-    // An explicit durable trim already expired the destination's receipt.
     expect(existsSync(file("A"))).toBe(persistToDisk);
     if (!persistToDisk) {
       resetSessionInspectorForTests();

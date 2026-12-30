@@ -1,7 +1,24 @@
-//! Shared zero-dependency RFC 8259 lexical cursor used by non-allocating
-//! streaming JSON scanners (`json_terminal_scan` and `json_veto_scan`).
+//! Shared RFC 8259 lexer for streaming scanners and the bounded JSON parser.
 
-use crate::json_lite::parse_hex4_at;
+/// Parse four strictly ASCII hexadecimal digits from `bytes[pos..pos+4]`.
+fn parse_hex4_at(bytes: &[u8], pos: &mut usize) -> Option<u16> {
+    let slice = bytes.get(*pos..*pos + 4)?;
+    if !slice.iter().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut val: u16 = 0;
+    for &b in slice {
+        let digit = match b {
+            b'0'..=b'9' => u16::from(b - b'0'),
+            b'a'..=b'f' => u16::from(b - b'a' + 10),
+            b'A'..=b'F' => u16::from(b - b'A' + 10),
+            _ => return None,
+        };
+        val = (val << 4) | digit;
+    }
+    *pos += 4;
+    Some(val)
+}
 
 pub(crate) struct JsonCursor<'a> {
     src: &'a str,
@@ -164,6 +181,7 @@ impl<'a> JsonCursor<'a> {
         }
         self.pos += 1;
         let mut out = String::new();
+        // ASCII delimiters cannot occur inside a multibyte UTF-8 sequence.
         let mut run_start = self.pos;
         while let Some(&b) = self.bytes.get(self.pos) {
             match b {
@@ -223,6 +241,12 @@ impl<'a> JsonCursor<'a> {
             }
         }
         None
+    }
+
+    pub(crate) fn parse_number(&mut self) -> Option<f64> {
+        let start = self.pos;
+        self.skip_number()?;
+        self.src[start..self.pos].parse().ok()
     }
 
     pub(crate) fn skip_number(&mut self) -> Option<()> {

@@ -18,12 +18,6 @@ import {
 import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
 import { BOUNDED_WS_RUNTIME, streamingInit } from "../helpers/ws-upstream-fixtures";
 
-/**
- * #6969: the Codex WebSocket used to commit a 200 at `response.created`, so an upstream that then
- * refused the turn with a structured 5xx and no output reached no retry layer at all. With the
- * opt-in hold, such a refusal settles as a replayable gateway status and can be restored to the
- * original stream; every other outcome must stay exactly what it was.
- */
 
 const CODEX_URL = "https://chatgpt.com/backend-api/codex/responses";
 const HOLD_MS = 10_000;
@@ -107,7 +101,6 @@ function exchange(
 const CREATED = { type: "response.created", response: { id: "resp_1", status: "in_progress", output: [] } };
 const IN_PROGRESS = { type: "response.in_progress", response: { id: "resp_1", status: "in_progress", output: [] } };
 const HEARTBEAT = { type: "response.heartbeat" };
-/** The field shape upstream sends ahead of a capacity refusal: a per-response metadata notice with no snapshot. */
 const METADATA_NOTICE = {
   type: "response.metadata",
   sequence_number: 2,
@@ -119,7 +112,6 @@ const OVERLOADED = {
   status: 503,
   error: { type: "server_error", code: "server_is_overloaded", message: "Our servers are currently overloaded. Please try again later." },
 };
-/** The same refusal without a numeric wrapper: the code inside the error object is the only identity. */
 const OVERLOADED_BARE = {
   type: "error",
   error: { code: "server_is_overloaded", message: "Our servers are currently overloaded. Please try again later." },
@@ -165,14 +157,12 @@ describe("an authoritative refusal before any output becomes a replayable gatewa
     expect(restored.status).toBe(200);
     expect(restored.headers.get("content-type")).toContain("text/event-stream");
     expect(isCodexWsUpstreamResponse(restored)).toBe(true);
-    // The same record object: the attempt that adopted it keeps one stage.
     expect(readCodexWsStage(restored)).toBe(stage);
     const body = await restored.text();
     const order = ["event: response.created", "event: response.in_progress", "event: error"].map(marker => body.indexOf(marker));
     expect(order.every(index => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(body).toContain("server_is_overloaded");
-    // Single use.
     expect(restoreCodexWsPreOutputRefusal(projection)).toBe(projection);
   });
 
@@ -351,12 +341,10 @@ describe("everything else keeps today's settle", () => {
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: "resp_1", sequence_number: 3 })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, stream_id: "stream-1" })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, response_id: 7 })).toBe(false);
-    // The one kind upstream names by `type` is held like any other output-free notice.
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: { type: "safety_buffering" } })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: { type: "safety_buffering", provider_owned: true } })).toBe(true);
     expect(isCodexWsMetadataNotice({ ...METADATA_NOTICE, metadata: "moderation" })).toBe(false);
     expect(isCodexWsMetadataNotice({ type: "response.output_item.added", response_id: "resp_1", metadata: {} })).toBe(false);
-    // The general lifecycle contract is unchanged: the notice is not a lifecycle frame.
     expect(isEmptyCodexWsLifecycleEvent(METADATA_NOTICE)).toBe(false);
   });
 
@@ -385,7 +373,6 @@ describe("everything else keeps today's settle", () => {
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, replayUnsafe: true })).toBe(false);
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, replayUnsafe: false })).toBe(true);
     for (const malformed of ["true", 1, null]) {
-      // An uncertain mark cannot prove the frame had no side effect.
       expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, replayUnsafe: malformed })).toBe(false);
     }
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, sequence_number: "2" })).toBe(false);
@@ -394,7 +381,6 @@ describe("everything else keeps today's settle", () => {
     }
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, stream_id: "stream-1" })).toBe(true);
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, stream_id: 7 })).toBe(false);
-    // An unknown field may describe output or an effect this version does not know; fail closed.
     expect(isEmptyCodexWsLifecycleEvent({ ...HEARTBEAT, delta: "visible" })).toBe(false);
   });
 
@@ -445,7 +431,6 @@ describe("everything else keeps today's settle", () => {
     ["an unrecognized code without a wrapper status", { type: "error", error: { code: "mystery", message: "x" } }],
   ])("after the preamble, %s is relayed in the body", async (_name, frame) => {
     const body = await committed(await exchange(opened(CREATED, frame)));
-    // The name claims this frame reaches the client: prove that frame, not only a 200.
     expect(body).toContain(`event: ${frame.type}`);
     expect(body).toContain(frame.error.message);
   });

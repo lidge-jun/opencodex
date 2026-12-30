@@ -1,10 +1,3 @@
-/**
- * Account-risk notice for Claude Desktop first-party mode.
- *
- * First-party mode sends the Claude subscription's Claude Code traffic through the local
- * interception proxy. Every surface that offers, applies or reports first-party shows this text
- * (CLI, management status, native toggle, dashboard, docs), so it has one owner and cannot drift.
- */
 export const FIRST_PARTY_ACCOUNT_RISK = {
   code: "first_party_account_suspension_risk",
   message: "First-party mode sends Claude subscription traffic through a local interception proxy. "

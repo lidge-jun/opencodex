@@ -223,7 +223,6 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(2);
   });
 
-  /** A due five-hour start: refused at minute 2, then successful at minute 8 without quota headers. */
   async function headerlessStart() {
     const { cfg, now, publish, deps } = idleFixture({ fiveHour: true });
     const row = cfg.codexQuotaAutoRefresh!["pool-a"]!;
@@ -260,7 +259,6 @@ describe("Codex quota window auto refresh", () => {
       await sweep(8, true);
       for (const minute of [10, 12]) await sweep(minute, false);
       expect(starts).toEqual([8]);
-      // Two later readings that still slide show that the window did not start.
       for (const minute of [14, 16]) await sweep(minute, true);
       expect(starts).toEqual([8, 16]);
     } finally { warn.mockRestore(); setSystemTime(); }
@@ -331,7 +329,6 @@ describe("Codex quota window auto refresh", () => {
     expect(quota.shortWindowAbsent).toBe(true);
     const due = (sample: StoredAccountQuota) => dueCodexQuotaAutoRefreshWindows(cfg, "pool-a", sample, now);
     expect(due(quota)).toEqual({ weekly: now - 1_000 });
-    // Copying a display flag does not copy evidence of the account that reported it.
     expect(due({ ...quota })?.fiveHour).toBe(now - 2_000);
     const record = readCodexAccountRecord("pool-a")!;
     expect(saveCodexAccountCredentialIfGeneration("pool-a", record.generation, {

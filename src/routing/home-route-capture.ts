@@ -1,15 +1,5 @@
-/**
- * Children inherit the Home's native switches as they stood when route intent began, never as they
- * are now: ocx restore, Messages off, Claude Desktop apply and the Claude toggle are Home-only.
- *
- * One idempotent capture freezes the four native defaults into route-intent.json. It runs before
- * a Home default write and at Child enrollment, and, only once the Home has a link, when its link
- * listener binds (a failure there is retried, see link-listener.ts) and before any Home-only
- * decision changes a switch. On a Home with no link Home-only decisions leave route-intent.json
- * alone, so a Child enrolled later inherits the switches as they stand at enrollment unless a Home
- * default write already saved them. Reads never capture. Once a default is saved it is never
- * captured again; only a Home default write changes it.
- */
+// Children inherit the Home's native switches as they stood when route intent began, never as they are
+// now: ocx restore, Messages off, Claude Desktop apply and the Claude toggle are Home-only.
 import { readConfigDiagnostics } from "../config";
 import { withConfigMutationLockSync } from "../config/mutation-lock";
 import { setIntegrationEnabled, type CodexDesiredStateResult, type DurableIntentClientId } from "../codex/desired-state";
@@ -19,15 +9,11 @@ import { HOME_NATIVE_ROUTE_CLIENTS, homeNativeRouteDefaults, type HomeNativeRout
 import type { OcxConfig } from "../types";
 import { readRouteIntentState, routeIntentStatePath, updateRouteIntentState, type RouteIntentState } from "./route-intent-state";
 
-function captured(state: RouteIntentState): boolean {
+export function nativeRouteDefaultsCaptured(state: RouteIntentState): boolean {
   return HOME_NATIVE_ROUTE_CLIENTS.every(client => state.defaults[client] !== undefined);
 }
 
-/**
- * Whether a linked Child inherits these defaults. An ephemeral `ocx-child` never reads route intent,
- * so a Home whose only links are ephemeral has nothing to protect. Unreadable trust metadata counts
- * as linked: a Child may still depend on these defaults.
- */
+/** Whether a linked Child inherits these defaults. */
 export function homeHasLinks(): boolean {
   try { return readLinkStore(linkStorePath()).links.some(link => link.childKind !== "ephemeral"); } catch { return true; }
 }
@@ -58,14 +44,11 @@ export function fillHomeNativeRouteDefaults(state: RouteIntentState, defaults: R
   return filled;
 }
 
-/**
- * Saves the missing native defaults from the durable switches (`fallback` only when the config
- * file is unreadable). A Child never captures. Returns whether anything was saved.
- */
+/** Saves the missing native defaults from the durable switches (`fallback` only when the config file is unreadable). */
 export function captureHomeRouteDefaults(fallback?: OcxConfig, options: CaptureHomeRouteDefaultsOptions = {}): boolean {
   if (fallback?.runtimeRole === "client") return false;
   if (options.whenLinked && !homeHasLinks()) return false;
-  if (captured(readRouteIntentState())) return false;
+  if (nativeRouteDefaultsCaptured(readRouteIntentState())) return false;
   return withConfigMutationLockSync(() => {
     const defaults = durableHomeNativeRouteDefaults(fallback);
     if (!defaults) return false;
@@ -75,11 +58,8 @@ export function captureHomeRouteDefaults(fallback?: OcxConfig, options: CaptureH
   });
 }
 
-/**
- * A Home-only switch write refused because the Children's defaults could not be saved first.
- * Writing the switch anyway would change what Children inherit once the file is repaired.
- */
-export interface HomeRouteCaptureRefusal {
+/** A Home-only switch write refused because the Children's defaults could not be saved first. */
+interface HomeRouteCaptureRefusal {
   readonly ok: false;
   readonly reason: "unavailable";
   readonly retryable: boolean;

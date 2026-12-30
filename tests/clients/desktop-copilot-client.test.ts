@@ -1,19 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   buildGithubCopilotAppClientConfig, COPILOT_APP_PROVIDER_ID as PROVIDER, githubCopilotAppConfigPath,
 } from "../../src/clients/config-export/github-copilot-app";
 import { handleExportCommand } from "../../src/cli/export-command";
+import { cleanupOwnedIntegrationsBeforeUninstall } from "../../src/cli/uninstall-integrations";
 import { refreshOwnedCatalogIntegrations } from "../../src/integrations/catalog-refresh";
 import { previewIntegration } from "../../src/integrations/mutation-plan";
 import { cleanupRouteIntent, materializeRouteIntent } from "../../src/integrations/route-intent";
 import { readIntegrationState } from "../../src/integrations/state";
 import { createIntegrationStateStore } from "../../src/integrations/store";
 import {
-  applyIntegration, disableIntegration, overwriteIntegration, restoreIntegration, type IntegrationWriteInput,
+  applyIntegration, disableIntegration, disableIntegrationCoordinated, overwriteIntegration, restoreIntegration, type IntegrationWriteInput,
 } from "../../src/integrations/writer";
 import { projectHomeRouteIntent } from "../../src/link/route-intent";
 import type { OcxConfig } from "../../src/types";
@@ -159,6 +160,24 @@ test("uses WAL transactions for preview, enable, owned refresh, disable and undo
   expect(owned()).toEqual(firstRows);
 });
 
+test.each(["rows", "database"] as const)("an uninstall after the person deleted our %s gives up the ownership and writes nothing", async gone => {
+  const { path, input, store } = fixture();
+  expect(applyIntegration(input)).toMatchObject({ ok: true, changed: true });
+  if (gone === "database") rmSync(path);
+  else {
+    const app = openFixtureDb(path);
+    app.query("DELETE FROM provider_models WHERE provider_id = ?").run(PROVIDER);
+    app.query("DELETE FROM model_providers WHERE id = ?").run(PROVIDER);
+  }
+  expect(readIntegrationState(input).state).toBe("absent");
+  expect(await cleanupOwnedIntegrationsBeforeUninstall({
+    createStore: () => store, loadConfig: () => config, loadModels: async () => [...models], env: {}, home: input.home,
+    disable: disableIntegrationCoordinated,
+  })).toEqual({ attempted: 1, changed: 1 });
+  expect({ records: store.readRecordsStrict(), exists: existsSync(path) }).toEqual({ records: {}, exists: gone === "rows" });
+  if (gone === "rows") expect(openFixtureDb(path).query("SELECT id FROM model_providers").all()).toEqual([{ id: "other" }]);
+});
+
 // Undo of an enable leaves no managed rows, which is also the enable's own snapshot. Restoring that
 // operation again is an empty-to-empty transition: it must succeed without touching any row.
 test("restoring an enable onto a database that already has no managed rows changes nothing", () => {
@@ -184,7 +203,6 @@ test("preserves active-session models across refresh and prunes them after archi
   const enabled = applyIntegration(input);
   if (!enabled.ok) throw new Error(enabled.message);
   app.query("INSERT INTO sessions (id, provider_id, model) VALUES (?, ?, ?)").run("active", PROVIDER, `${PROVIDER}/mock/a`);
-  // Provider disable and restore that drops the active model are still refused.
   expect(previewIntegration(input, { operation: "disable" }).canApply).toBe(false);
   expect(disableIntegration(input)).toMatchObject({ ok: false, reason: "copilot_linked_sessions" });
   const opId = enabled.opId!;

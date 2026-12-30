@@ -1,9 +1,3 @@
-/**
- * Web-search and vision sidecar settings routes.
- *
- * The rest of the settings surface stays in config-routes.ts, which calls this
- * before shadow-call settings.
- */
 import { catalogRefreshIsPending } from "../../codex/catalog-refresh-status";
 import {
   applyCodexConfigInjection,
@@ -227,20 +221,11 @@ export async function handleSidecarSettingsRoutes(ctx: ManagementContext): Promi
           : normalizeVisionReasoningForModel(model, sourceReasoning);
       }
 
-      // Read BEFORE the mutation below: the Codex-side key follows the switch, and a flip is the
-      // only case that owes a config.toml rewrite.
       const webSearchEnabledBefore = config.webSearchSidecar?.enabled !== false;
       const visionEnabledBefore = config.visionSidecar?.enabled !== false;
       let webSearchCandidate: OcxConfig["webSearchSidecar"];
       if (body.webSearch) {
         const pairTouched = body.webSearch.model !== undefined || body.webSearch.backend !== undefined || body.webSearch.anthropicInstance !== undefined;
-        // Validate against the backend the caller SUBMITTED, across the whole
-        // union — not just openai/anthropic (#2457). The union check above has
-        // already refused unknown literals, so a surviving string is a member;
-        // Array.includes does not narrow, hence the cast. Falling back to the
-        // stored backend for xai/gemini/exa both rejected legal pairs and
-        // accepted illegal ones: a submitted gemini was checked against a stored
-        // openai. null means "unset the backend", and unset resolves to openai.
         const submittedBackend = body.webSearch.backend;
         const effectiveBackend = typeof submittedBackend === "string"
           && WEB_SEARCH_BACKENDS_UNION.includes(submittedBackend as never)

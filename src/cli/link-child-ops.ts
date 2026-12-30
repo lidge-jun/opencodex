@@ -12,12 +12,12 @@ export interface LinkCheckDeps extends LinkCliDeps {
   now?: () => number;
 }
 
-export const LINK_CHECK_POLL_MS = 2_000;
+const LINK_CHECK_POLL_MS = 2_000;
 export const OLD_HOME_MESSAGE = "This Home does not support Child operations; update the Home.";
 export const NO_ELIGIBLE_LINKS_MESSAGE = "This Home has no links.";
 export const RUNTIME_ROLE_CLIENT_MESSAGE = "This machine is a Child; run Child operations on its Home.";
-export const LINK_NOT_HOME_INITIATED_MESSAGE = "This link was started from the Child, so the Home cannot run operations on it.";
-export const LINK_OPERATION_IN_PROGRESS_MESSAGE = "Another operation is running on this link; wait for it to finish, then try again.";
+const LINK_NOT_HOME_INITIATED_MESSAGE = "This link was started from the Child, so the Home cannot run operations on it.";
+const LINK_OPERATION_IN_PROGRESS_MESSAGE = "Another operation is running on this link; wait for it to finish, then try again.";
 export const LOOPBACK_REQUIRED_MESSAGE = "Child operations from the CLI need a Home bound to loopback; on this Home they are not available, and the dashboard has no controls for them.";
 const CONFLICT_MESSAGES: Readonly<Record<string, string>> = {
   no_eligible_links: NO_ELIGIBLE_LINKS_MESSAGE,
@@ -36,9 +36,9 @@ export const CHILD_ITEM_WAIT_MS: Readonly<Record<ChildOp, number>> = {
                                     // + post-update sync with retry 2 × 360 s + 30 s
 };
 /** Never poll longer than this from submission, queued or not; the Home keeps a finished job one hour. */
-export const CHILD_JOB_WAIT_CAP_MS = 10_800_000;
+const CHILD_JOB_WAIT_CAP_MS = 10_800_000;
 
-export type LinkChildVerb = "update" | "sync" | "restart-codex";
+type LinkChildVerb = "update" | "sync" | "restart-codex";
 export const LINK_CHILD_OPS_USAGE = [
   "  ocx link update (--link-id <id> | --all) --yes [--no-wait] [--json]",
   "  ocx link sync (--link-id <id> | --all) [--no-wait] [--json]",
@@ -258,7 +258,7 @@ export async function runLinkChildOp(verb: LinkChildVerb, args: string[], deps: 
 }
 
 /** Exactly {policy: {four knobs}, warning}; anything else is an invalid response (strict, like the policy file). */
-export function validatePolicyRead(value: unknown): ChildPolicyRead {
+function validatePolicyRead(value: unknown): ChildPolicyRead {
   const fail = (): never => { throw new Error("invalid link API response: child policy"); };
   if (!isRecord(value) || Object.keys(value).length !== 2 || !isRecord(value.policy)) return fail();
   const { policy, warning } = value;
@@ -324,4 +324,3 @@ export async function runLinkActivity(args: string[], deps: LinkCliDeps, request
     ? `Nothing held ${linkId}.`
     : `Cleared ${holds} activity hold${holds === 1 ? "" : "s"}${unknown ? ` and the unknown state (${unknown})` : ""} on ${linkId}; automatic and activity-gated restarts of this Child may run again.`]);
 }
-

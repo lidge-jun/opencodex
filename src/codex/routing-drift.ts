@@ -115,7 +115,6 @@ export function detectCodexRoutingDrift(content: string, input: CodexRoutingDrif
     if (url) candidates.push({ key: "model_providers.opencodex.base_url", url, marked: true, owned: () => true });
   }
   if (candidates.length === 0) return { kind: "not-owned" };
-  // An external provider owns routing even when an old opencodex line is still in the file.
   if (externalCodexModelProvider(normalized) !== null) return { kind: "not-owned" };
 
   const targets: CodexRoutingDriftTarget[] = [];

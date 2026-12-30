@@ -274,3 +274,63 @@ fn failures_are_classified_without_echoing_output() {
         );
     }
 }
+
+#[test]
+fn antigravity_conversion_edges_keep_ratio_and_past_reset_semantics() {
+    for (remaining, expected) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
+        let output = edited(|value| {
+            value["command"]["data"]["groups"][0]["buckets"][0]["remaining_fraction"] =
+                json!(remaining);
+        });
+        let bucket =
+            &parse_usage_output(&output, QuotaSource::AgyPrintUsage).unwrap()[0].buckets[0];
+        assert_eq!(bucket.remaining_fraction, expected);
+    }
+    let tiny = edited(|value| {
+        value["command"]["data"]["groups"][0]["buckets"][0]["remaining_fraction"] = json!(1e-20);
+    });
+    assert_eq!(
+        parse_usage_output(&tiny, QuotaSource::AgyPrintUsage).unwrap()[0].buckets[0]
+            .remaining_fraction,
+        1e-20
+    );
+    for invalid in [Value::Null, json!("50")] {
+        let output = edited(|value| {
+            value["command"]["data"]["groups"] = json!([{
+                "name": "Gemini Models",
+                "buckets": [{
+                    "id": "gemini-5h",
+                    "window": "5h",
+                    "remaining_fraction": invalid.clone()
+                }]
+            }]);
+        });
+        assert_eq!(
+            parse_usage_output(&output, QuotaSource::AgyPrintUsage),
+            Err(UsageParseError::NoBuckets)
+        );
+    }
+    for with_count in [true, false] {
+        let output = edited(|value| {
+            let bucket = if with_count {
+                json!({ "id": "gemini-5h", "window": "5h", "remaining": 1 })
+            } else {
+                json!({ "id": "gemini-5h", "window": "5h" })
+            };
+            value["command"]["data"]["groups"] = json!([{
+                "name": "Gemini Models",
+                "buckets": [bucket]
+            }]);
+        });
+        assert_eq!(
+            parse_usage_output(&output, QuotaSource::AgyPrintUsage),
+            Err(UsageParseError::NoBuckets)
+        );
+    }
+    let output = edited(|value| {
+        value["command"]["data"]["groups"][0]["buckets"][0]["reset_time"] =
+            json!("2000-01-01T00:00:00Z");
+    });
+    let bucket = &parse_usage_output(&output, QuotaSource::AgyPrintUsage).unwrap()[0].buckets[0];
+    assert_eq!(bucket.remaining_at(2_000_000_000_000), 1.0);
+}

@@ -46,7 +46,7 @@ function seedPoolAccount(config: OcxConfig, id: string, chatgptAccountId = `acct
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId,
   });
 }
@@ -69,7 +69,6 @@ async function post(url: string, body: unknown, config: OcxConfig): Promise<Resp
   return (await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session"))!;
 }
 
-/** Records every upstream consume body so dispatches and their target are countable. */
 function stubUpstream(consume: (call: number) => Response): Record<string, unknown>[] {
   const bodies: Record<string, unknown>[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

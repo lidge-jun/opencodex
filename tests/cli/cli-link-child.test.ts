@@ -1,8 +1,3 @@
-/**
- * #6957: management commands on a Remote Link Child either read the Home over the link or are
- * refused with one message that names the Home and the link. Nothing is sent for a refusal, and
- * no refusal points at a relay transport a link Child never has.
- */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

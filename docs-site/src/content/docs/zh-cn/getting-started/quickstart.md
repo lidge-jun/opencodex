@@ -68,7 +68,7 @@ ocx gui       # open the dashboard on the live port
 
 ### Codex
 
-如果你在第 1 步中接受了 Codex 提示，Codex 现在会透明地通过 opencodex 通信。如果你拒绝了该提示，或因为已有配置而跳过了设置，请在运行 Codex 之前打开仪表盘 **Connect** 页面上的 Codex 开关；[Codex 集成](/zh-cn/guides/codex-integration/)说明了它会修改什么以及如何恢复。
+如果你在第 1 步中接受了 Codex 提示，Codex 现在会透明地通过 opencodex 通信。如果你拒绝了该提示，或因为已有配置而跳过了设置，请在运行 Codex 之前打开仪表盘 **路由** 页面上的 Codex 开关；[Codex 集成](/zh-cn/guides/codex-integration/)说明了它会修改什么以及如何恢复。
 
 ```bash
 codex "Refactor this function for readability"
@@ -109,7 +109,7 @@ ocx claude desktop
 
 ### 其他工具
 
-有托管集成的工具（OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等）可在仪表盘的 **Connect** 页面连接，或使用：
+有托管集成的工具（OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等）可在仪表盘的 **路由** 页面连接，或使用：
 
 ```bash
 ocx integration client enable --client <id>

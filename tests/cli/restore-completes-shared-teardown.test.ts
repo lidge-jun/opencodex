@@ -83,9 +83,6 @@ test("restore strips the Grok fence even when Codex is already off and native", 
   const configPath = writeManagedGrokFence();
   expect(readFileSync(configPath, "utf8")).toContain(BEGIN);
 
-  // Codex is untouched in this home, so the desired-state write is "unchanged" and the
-  // residue classifier reports clean — the exact no-op path that used to return 0 before
-  // stripGrokConfig() ever ran.
   const code = await dispatchCommand({ kind: "run", command: "restore", args: ["restore"] }, depsFor(["restore"]));
 
   const after = readFileSync(configPath, "utf8");
@@ -107,7 +104,6 @@ test("the JSON envelope on that path reports the Grok cleanup too", async () => 
     console.log = originalLog;
   }
   const envelope = JSON.parse(lines.at(-1)!);
-  // A machine caller must not read "already OFF and native" as "nothing was left to do".
   expect(envelope.success).toBe(true);
   expect(String(envelope.message)).toContain("already OFF and native");
   expect(String(envelope.message)).toMatch(/Grok|managed block/i);
@@ -115,8 +111,6 @@ test("the JSON envelope on that path reports the Grok cleanup too", async () => 
 
 test("the ordinary forward-restore path strips the fence before emitting JSON", async () => {
   await seedOnConfig();
-  // NOT the already-clean branch: Codex is ON here, so restore runs its real machinery
-  // and used to return the JSON envelope before stripGrokConfig() was ever called.
   const configPath = writeManagedGrokFence();
   const lines: string[] = [];
   const originalLog = console.log;

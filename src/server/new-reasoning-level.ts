@@ -10,22 +10,14 @@ interface Target { providerName: string; provider: OcxProviderConfig; modelId: s
 /** What is known about a reasoning level that this version of OpenCodex has no name for (#10031). */
 export type NewLevelVerdict = "listed" | "not-listed" | "unknown";
 
-/**
- * Codex passes a level it learned from one model on to the next model, so a level must be checked
- * against the model that receives it.
- *
- * What the user configured for the model wins, also against the provider's own list. "not-listed"
- * needs a list that can be trusted to be current: the provider's live one, in the provider's own
- * words, or the configured one of a provider that has no live list. Before discovery has run, the
- * built-in list may simply be older than the model, so nothing is concluded from it.
- */
+// Codex passes a level it learned from one model on to the next model, so a level must be checked
+// against the model that receives it.
 export function newReasoningLevelVerdict(target: Target, config: OcxConfig, level: string): NewLevelVerdict {
   const { providerName, provider, modelId } = target;
   const own = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
   // ChatGPT's own models are passed through as the client sent them.
   if (provider.authMode === "forward") return "unknown";
   const custom = config.customModels?.find(model => model.provider === providerName && model.modelId === modelId);
-  // An empty list is a list too: it says that the model has no levels.
   const lists = [
     custom?.reasoningEfforts,
     modelRecordValue(own?.modelReasoningEfforts, modelId) ?? own?.reasoningEfforts,
@@ -43,11 +35,6 @@ export function newReasoningLevelVerdict(target: Target, config: OcxConfig, leve
     ? "not-listed" : "unknown";
 }
 
-/**
- * Settle a new level before the request is built. A listed one is made known to the adapters for this
- * request. One the model does not list is left out, so the provider's own default applies. Without
- * evidence, and for ChatGPT passthrough, nothing changes. Returns the level that was left out.
- */
 export function settleNewReasoningLevel(
   route: Target,
   config: OcxConfig,

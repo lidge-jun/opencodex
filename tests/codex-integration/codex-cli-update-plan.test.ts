@@ -110,7 +110,6 @@ describe("Codex CLI update dry-run plan", () => {
     expect(plan.targetIntegrity).toBe("sha512-AAAA");
     expect(plan.installedVersion).toBe("1.0.0");
     expect(plan.session).toEqual({ state: "none", matches: 0 });
-    // The dist-tag is resolved once and bound; the install can never widen back to it.
     expect(plan.command).toEqual([
       "npm", "install", "-g",
       "--registry=" + CODEX_CLI_REGISTRY,
@@ -198,8 +197,6 @@ describe("Codex CLI update dry-run plan", () => {
   });
 
   test("an advisory runtime version is not evidence of what is installed", async () => {
-    // A candidate binary reporting its own version cannot be compared with a registry
-    // version or read back after an install; only the package manifest can.
     const plan = await createCodexCliUpdatePlan(planDeps({
       inspect: async () => report({ versionEvidence: { kind: "advisory-runtime" } }),
     }));
@@ -256,11 +253,8 @@ describe("Codex CLI update dry-run plan", () => {
       resolveTarget: () => target,
       inspect: (d) => { requested = d; return inspectCodexCliInstall({ ...d, ...virtualInspectionDeps(baselineFs) }); },
     });
-    // The plan is the one caller that pays the bounded content read.
     expect(requested?.observeInstallContent).toBe(true);
     for (const [path, replacement] of [
-      // Same-length byte changes only: the installed version stays "1.2.3" so
-      // every mutation leaves the plan applicable and only the bound bytes differ.
       [VIRTUAL_MANIFEST, VIRTUAL_MANIFEST_TEXT.replace("synthetic", "synthetiC")],
       [VIRTUAL_ENTRYPOINT, "#!/usr/bin/env node\n// synthetic fixture altered!!!\n"],
       [VIRTUAL_BACKING_BINARY, "synthetic-native-backing-v2\n"],
@@ -276,7 +270,6 @@ describe("Codex CLI update dry-run plan", () => {
       expect(plan.applicable).toBe(true);
       expect(plan.planId).not.toBe(baseline.planId);
     }
-    // A missing backing must never produce the same plan: it refuses outright.
     const broken = virtualManagedNpmGlobal();
     broken.remove(VIRTUAL_BACKING_MANIFEST);
     broken.remove(VIRTUAL_BACKING_BINARY);
@@ -299,7 +292,6 @@ describe("Codex CLI update dry-run plan", () => {
     }));
     expect(plan.refusal).toBe("blocked_active_session");
     expect(plan.session).toEqual({ state: "active", matches: 1 });
-    // Only the count crosses the boundary. Command lines carry paths and arguments.
     expect(JSON.stringify(plan)).not.toContain("secret");
     expect(JSON.stringify(plan)).not.toContain("4242");
   });
@@ -329,7 +321,6 @@ describe("Codex CLI update plan identity", () => {
       // Two install roots sharing the redacted "<path>/codex" display location
       // must still produce different plans.
       { inspect: async () => report({ installDigest: "b".repeat(64) }) },
-      // Same install root and version, different observed content.
       { inspect: async () => report({ installContentDigest: "d".repeat(64) }) },
     ];
     for (const variant of variants) {
@@ -593,7 +584,6 @@ describe("registry configuration isolation", () => {
     },
   );
 
-  /** Which registry field this invocation queried, read off the argv line. */
   function queriedField(call: CapturedCall): string {
     const line = argvLine(call);
     if (line.includes("dist.tarball")) return "dist.tarball";
@@ -942,7 +932,6 @@ describe("registry configuration isolation", () => {
     };
     const previous = Object.fromEntries(Object.keys(sentinels).map(key => [key, process.env[key]]));
     const makeTemp = fs.mkdtempSync;
-    // Both the owned npm root and its external sentinels stay inside this fixture.
     const ownedTemp = spyOn(fs, "mkdtempSync").mockImplementation(prefix => {
       expect(String(prefix)).toBe(join(tmpdir(), "ocx-codex-cli-meta-"));
       return makeTemp(join(fixture, "owned-"));
@@ -966,8 +955,6 @@ describe("registry configuration isolation", () => {
             expect(result.status).toBe(0);
             expect(result.stdout.trim()).toBe("ocx-runtime:node");
           };
-          // Positive control: this actual Node supports both output channels. It
-          // writes to separate fixture paths, so missing Node/output cannot pass.
           const controlCoverage = join(fixture, "control-coverage");
           const controlWarnings = join(fixture, "control-warnings.log");
           runNode({ ...childEnv, NODE_V8_COVERAGE: controlCoverage, NODE_REDIRECT_WARNINGS: controlWarnings });
@@ -1054,7 +1041,6 @@ describe("registry configuration isolation", () => {
           expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
           observedCache = env.NODE_COMPILE_CACHE;
         }
-        // Only registry evidence is synthetic; npm startup above is real.
         return (capturingSpawn(RESOLVE_OUTPUTS).spawn as typeof spawnSync)(bin, args, options);
       }) as never;
       expect((await resolveArtifact("latest", spawn)).kind).toBe("resolved");
@@ -1109,9 +1095,6 @@ describe("registry configuration isolation", () => {
   });
 
   test("a real npm call under the isolated argv leaves the operator HOME untouched", async () => {
-    // Runs real npm exactly once: the first captured query executes for real with a
-    // disposable HOME while the rest stay stubbed. npm_config_offline makes the
-    // registry leg fail fast without network; the residue assertions hold either way.
     const fakeHome = createCodexCliTestRoot("ocx-update-test-home-");
     try {
       const calls: CapturedCall[] = [];
@@ -1141,8 +1124,6 @@ describe("registry configuration isolation", () => {
         expect(result.error).toBeUndefined();
         expect(result.status === 0 || result.status === 1).toBe(true);
         expect(result.stderr).not.toContain("double-loading config");
-        // The owned root is still live here, so residue inside it is observable
-        // before the resolver's finally removes it.
         for (const name of readdirSync(cwd)) ownedDuringRun.push(name);
         return (capturingSpawn(RESOLVE_OUTPUTS).spawn as typeof spawnSync)(bin, args, options);
       }) as never;

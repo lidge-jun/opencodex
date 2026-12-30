@@ -6,49 +6,32 @@ import {
   classifyQuotaTier,
   formatCompactCountdown,
   formatCountdownHms,
-  formatQuotaSharePercent,
+  remainingPercentFromUsed,
   formatResetClockTime,
   isModelQuotaWindow,
   normalizeResetEpochMs,
-  unifiedBarWidthPercent,
-  type UnifiedQuotaDisplayMode,
   type UnifiedQuotaWindowView,
 } from "../../quota/unified-model";
 import { useQuotaClock } from "../../quota/use-quota-clock";
 import "./unified-quota.css";
 
-export interface QuotaBarRowProps {
+interface QuotaBarRowProps {
   window: UnifiedQuotaWindowView;
   /** Current clock epoch ms (from shared `useQuotaClock`). */
   now?: number;
-  /** Whether to show used or remaining percentage. */
-  displayMode?: UnifiedQuotaDisplayMode;
-  /** Optional custom warn threshold (defaults to unified 70% / 90% 3-tier cutoffs). */
-  warnThreshold?: number;
-  /** Optional custom critical threshold (defaults to 90%). */
-  criticalThreshold?: number;
   /** Render live HH:MM:SS countdown instead of compact countdown (e.g. Muse MSP). */
   preciseCountdown?: boolean;
   /** Layout variant: `"card"` (default stacked card row) or `"table"` (compact account table cell). */
   variant?: "card" | "table";
-  /** Optional localized label overrides for table cells (e.g. from caller's `t()`). */
-  usedLabelOverride?: string;
   resetLabelOverride?: string;
   className?: string;
 }
 
-/**
- * Single normalized quota progress bar row shared across cards, tables, and provider details.
- */
 export function QuotaBarRow({
   window: win,
   now: overrideNow,
-  displayMode = "used",
-  warnThreshold,
-  criticalThreshold,
   preciseCountdown = false,
   variant = "card",
-  usedLabelOverride,
   resetLabelOverride,
   className,
 }: QuotaBarRowProps) {
@@ -77,13 +60,25 @@ export function QuotaBarRow({
     }
   }
 
-  if (variant === "table" && win.usedPercent !== undefined) {
-    const tier = classifyQuotaTier(win.usedPercent, { warnThreshold, criticalThreshold });
-    const share = formatQuotaSharePercent(win.usedPercent, { mode: displayMode }) ?? 0;
-    const barTone = tier === "warn" || tier === "critical" || tier === "exhausted" ? "bar-warn" : "bar-green";
-    const scale = share / 100;
-    const shareText = usedLabelOverride
-      ?? copy(displayMode === "remaining" ? "remainingPercent" : "usedPercent", { pct: share });
+  const share = remainingPercentFromUsed(win.usedPercent);
+  if (win.unknownBudget || share === null) {
+    return (
+      <div className={`uq-row${className ? ` ${className}` : ""}`} data-quota-tier="unknown">
+        <div className="uq-row-head">
+          <span className="uq-row-label-wrap">
+            <span className="uq-row-label">{title}</span>
+          </span>
+          {resetLabel && <span className="uq-row-reset">{resetLabel}</span>}
+        </div>
+        <span className="uq-row-value uq-row-value--unknown">{copy("unknownBudget")}</span>
+      </div>
+    );
+  }
+
+  const tier = classifyQuotaTier(win.usedPercent);
+  const shareText = t("quota.remainingPercent", { pct: share });
+  const scale = share / 100;
+  if (variant === "table") {
     return (
       <div
         className={`aqt-bar${className ? ` ${className}` : ""}`}
@@ -100,35 +95,13 @@ export function QuotaBarRow({
           aria-valuenow={share}
           aria-valuetext={shareText}
         >
-          <div className={`bar-fill ${barTone}`} style={{ "--bar-scale": scale } as CSSProperties} />
+          <div className={`bar-fill uq-fill--${tier}`} style={{ "--bar-scale": scale } as CSSProperties} />
         </div>
-        <span className="aqt-bar-value">{shareText}</span>
+        <span className={`aqt-bar-value uq-row-value--${tier}`}>{shareText}</span>
         <span className="aqt-bar-reset">{resetLabel}</span>
       </div>
     );
   }
-
-  if (win.unknownBudget || win.usedPercent === undefined) {
-    return (
-      <div className={`uq-row${className ? ` ${className}` : ""}`} data-quota-tier="unknown">
-        <div className="uq-row-head">
-          <span className="uq-row-label-wrap">
-            <span className="uq-row-label">{title}</span>
-          </span>
-          {resetLabel && <span className="uq-row-reset">{resetLabel}</span>}
-        </div>
-        <span className="uq-row-value uq-row-value--unknown">{copy("unknownBudget")}</span>
-      </div>
-    );
-  }
-
-  const tier = classifyQuotaTier(win.usedPercent, { warnThreshold, criticalThreshold });
-  const share = formatQuotaSharePercent(win.usedPercent, { mode: displayMode }) ?? 0;
-  const widthPct = unifiedBarWidthPercent(win.usedPercent, displayMode);
-  const shareText = usedLabelOverride
-    ?? (tier === "exhausted" && displayMode === "remaining"
-      ? copy("statusExhausted")
-      : copy(displayMode === "remaining" ? "remainingPercent" : "usedPercent", { pct: share }));
 
   const localeTag = bcp47ForLocale(locale);
   const creditSummary = win.creditPair
@@ -164,7 +137,7 @@ export function QuotaBarRow({
         >
           <div
             className={`uq-fill uq-fill--${tier}`}
-            style={{ "--uq-bar-scale": String(widthPct / 100) } as CSSProperties}
+            style={{ "--uq-bar-scale": String(scale) } as CSSProperties}
           />
         </div>
         <span className={`uq-row-value uq-row-value--${tier}`}>

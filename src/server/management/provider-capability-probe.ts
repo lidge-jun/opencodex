@@ -1,13 +1,5 @@
-/**
- * `POST /api/providers/probe-capabilities`: cheaply test what one model on one configured provider
- * accepts, by reusing the single-request completion diagnostic with a body variant (an image part,
- * or a reasoning effort). Probes run sequentially and never retry. Results carry codes and HTTP
- * statuses only, never upstream bodies. With `apply: true`, conclusive results are written back as
- * per-model declarations and labeled in `modelCapabilityProbes`.
- *
- * "Accepted" means the upstream did not refuse the request, not that it honored the field: a
- * gateway that silently ignores `reasoning_effort` reads as accepting every effort.
- */
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { PROVIDER_REGISTRY } from "../../providers/registry";
 import { assessUrlDestination } from "../../lib/destination-policy";
@@ -107,7 +99,6 @@ function parseBody(body: unknown, config: OcxConfig) {
     if (efforts.length > CAPABILITY_PROBE_MAX_EFFORTS) return null;
   }
   const apply = raw.apply === true;
-  // Applied results become per-model config keys, which have a stricter shape than a request model.
   if (apply && (!isValidModelDiscoveryModelId(model) || ["__proto__", "prototype", "constructor"].includes(model))) return null;
   const name = raw.name;
   return { name, model, checks, efforts, apply, confirmMetered: raw.confirmMetered === true, known: Object.hasOwn(config.providers, name) && !!config.providers[name] };
@@ -206,6 +197,7 @@ export async function handleProviderCapabilityProbeRoute(
   if (metered && !parsed.confirmMetered) {
     return jsonResponse({ applicable: true, sent: false, requiresConfirmation: true, metered: true, plannedRequests });
   }
+  if (apply) assertPersistedConfigNotNewer();
   if (inFlight.has(name)) return jsonResponse({ error: "capability probe already running for this provider" }, 409);
   inFlight.add(name);
   try {
@@ -265,6 +257,7 @@ export async function handleProviderCapabilityProbeRoute(
         delete result.applied;
         return notApplied();
       }
+      if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         delete result.applied;
         return jsonResponse({ ...result, error: "capability probe results could not be saved" }, 500);

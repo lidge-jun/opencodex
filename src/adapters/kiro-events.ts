@@ -67,11 +67,7 @@ function optionalBoolean(eventType: string, obj: Record<string, unknown>, key: s
   return value;
 }
 
-/**
- * `stopDetails.refusal` is advisory copy for the user. Read it leniently: an unexpected shape drops
- * the details rather than turning the refusal itself into a protocol error. Upstream-controlled
- * text, so each field is bounded.
- */
+/** `stopDetails.refusal` is advisory copy for the user. */
 function refusalDetails(obj: Record<string, unknown>): KiroRefusalDetails | undefined {
   const stopDetails = obj.stopDetails;
   if (!stopDetails || typeof stopDetails !== "object" || Array.isArray(stopDetails)) return undefined;
@@ -98,15 +94,7 @@ function tokenCount(eventType: string, obj: Record<string, unknown>, key: string
   return value;
 }
 
-/**
- * A cache counter Kiro did not report, kept as unknown rather than zero (#4546).
- *
- * `OcxUsage` omits cache fields it has no reading for, and `cacheHitRate` is null when
- * unobserved -- the convention everywhere except here. Coercing an absent counter to 0 makes
- * "the provider said nothing" indistinguishable from "nothing was cached", which is the
- * difference between a routing change that preserved the prompt cache and one that destroyed
- * it. A malformed value is still a malformed event; only absence is unknown.
- */
+/** A cache counter Kiro did not report, kept as unknown rather than zero. */
 function optionalTokenCount(
   eventType: string,
   obj: Record<string, unknown>,
@@ -150,11 +138,7 @@ export function parseKiroEvent(eventType: string, payload: Uint8Array): ParsedKi
     return null;
   }
   const parsed = parseObject(eventType, payload);
-  // A metadataEvent's `stopReason` is Kiro's own terminal verdict and must reach the parser
-  // intact. The generic truncation sniffer matches substrings ("max_tokens", "length",
-  // "context_length") across several keys, so it would swallow MAX_TOKENS before the switch
-  // below ever runs. Gate on position rather than on the value: a value allowlist would keep
-  // eating future reasons such as LENGTH_LIMIT, which matches the pattern today.
+  // A metadataEvent's `stopReason` is Kiro's own terminal verdict and must reach the parser intact.
   const nativeStopReason = eventType === "metadataEvent"
     ? optionalString(eventType, parsed, "stopReason")
     : undefined;
@@ -175,12 +159,11 @@ export function parseKiroEvent(eventType: string, payload: Uint8Array): ParsedKi
           : {}),
       };
     case "reasoningContentEvent":
-      // `text` is plaintext reasoning; the GPT-5.6 family (sol/terra/luna) instead returns an
-      // encrypted blob, and the field it arrives on has to be replayed unchanged (see
-      // kiro/reasoning.ts): `signature` carries the `.KTR~~…` value verbatim and is what every
-      // capture of those models sent, while `redactedContent` — the base64 shape a capture has
-      // never shown — stays accepted for any model that sends it. Keyed off the wire field, not the
-      // model id. Any of the three may be absent on a bare event.
+      // `text` is plaintext reasoning; the GPT-5.6 family (sol/terra/luna) instead returns an encrypted
+      // blob, and the field it arrives on has to be replayed unchanged (see kiro/reasoning.ts):
+      // `signature` carries the `.KTR~~…` value verbatim and is what every capture of those models sent,
+      // while `redactedContent` — the base64 shape a capture has never shown — stays accepted for any
+      // model that sends it.
       {
         const text = optionalString(eventType, parsed, "text");
         const signature = optionalString(eventType, parsed, "signature");

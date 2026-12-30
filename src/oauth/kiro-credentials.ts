@@ -649,7 +649,6 @@ function isKiroRecoveryOwnerAlive(ownerPid: number, ownerProcessInstance?: strin
   }
 }
 
-/** Restore a previously captured CLI database after every kiro-cli child process has exited. */
 export function restoreKiroCliSession(snapshot: KiroCliSessionSnapshot): void {
   const nonce = `${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2)}`;
   const staged = `${snapshot.path}.ocx-restore.${nonce}.tmp`;
@@ -686,7 +685,6 @@ export function restoreKiroCliSession(snapshot: KiroCliSessionSnapshot): void {
   }
 }
 
-/** Restore a transaction abandoned by a crashed process before starting another forced login. */
 export function restoreStaleKiroCliSessionRecovery(): boolean {
   for (const { path } of nativeKiroCliSessionEntries()) {
     const recoveryPath = `${path}${KIRO_CLI_RECOVERY_SUFFIX}`;

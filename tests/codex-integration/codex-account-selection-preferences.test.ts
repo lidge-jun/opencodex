@@ -99,7 +99,7 @@ function saveTestCredential(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -183,7 +183,6 @@ describe("model entitlement ordering (#4768)", () => {
     });
     updateAccountQuota("a", undefined, undefined, 100); // Free's governing monthly window.
     updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 6); // 94% remaining.
-    // An automatic cursor is not a manual pin, including when persisted active is main.
     rememberActiveCodexAccount(config, "a");
     expect(config.activeCodexAccountPinned).toBeUndefined();
     expect(cachedDeniedCodexAccountIdsForModel(modelId, now)).toBeUndefined();
@@ -195,7 +194,6 @@ describe("model entitlement ordering (#4768)", () => {
     else expect(deniedModelAccountIds).toBeUndefined();
     const selectionOptions = { isMainAccountTokenLive: () => true, deniedModelAccountIds };
 
-    // Preview must neither advance the automatic cursor nor manufacture a user selection.
     expect(previewCodexAccountForRequest("initial-astra", config, now, "shared", selectionOptions, modelId))
       .toBe(expectedAccountId);
     expect(getEffectiveActiveCodexAccountId(config)).toBe("a");
@@ -207,7 +205,6 @@ describe("model entitlement ordering (#4768)", () => {
     expect(config.activeCodexAccountPinned).toBeUndefined();
   });
 
-  /** `a` is ordered above `b`; the persisted operator selection is the lower tier. */
   function orderedConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     return makeConfig({
       activeCodexAccountId: "b",
@@ -269,10 +266,6 @@ describe("model entitlement ordering (#4768)", () => {
       .toContain((resolution as { accountId: string }).accountId);
   });
 
-  /**
-   * Evidence about an account this pool does not hold must not perturb the pick. Same
-   * configuration and the same expectation as the tier case above, which selects `a`.
-   */
   test("a denial naming an account outside the pool changes nothing", () => {
     const config = orderedConfig();
     updateAccountQuota("a", 10);
@@ -287,13 +280,6 @@ describe("model entitlement ordering (#4768)", () => {
     )).toMatchObject({ status: "selected", accountId: "a" });
   });
 
-  /**
-   * Roster evidence orders the pool's own discretion; it does not overrule an operator. Dropping
-   * a pinned account would do more than demote it -- `selectPriorityTier` reads the pin to lower
-   * the tier ceiling, so a pin filtered out beforehand stops acting as a ceiling and silently
-   * re-enables the tiers the operator excluded. An operator who pins an account upstream will
-   * refuse still gets the alternate-account retry; the pool does not decide they were wrong.
-   */
   test("a denial never drops the operator's pinned account", () => {
     const config = orderedConfig({ activeCodexAccountPinned: "b" });
     updateAccountQuota("a", 10);
@@ -335,17 +321,10 @@ describe("model entitlement ordering (#4768)", () => {
       { deniedModelAccountIds: new Set(["a"]) },
     )).toMatchObject({ status: "selected", accountId: "b" });
 
-    // One request's correction for one model. The operator's persisted selection is untouched,
-    // and the very next request without that evidence is back on the cursor.
     expect(config.activeCodexAccountId).toBe("b");
     expect(resolveCodexAccountForThread(null, config)).toBe("a");
   });
 
-  /**
-   * The companion negative, and the gap that let the case above ship broken: every other case
-   * here supplies evidence, so none of them pinned what happens with NONE. Unknown must change
-   * nothing, and "nothing" has to include the shared-cursor path, not just the eligible list.
-   */
   test("no denial evidence leaves the shared-cursor path exactly as it was", () => {
     const config = orderedConfig();
     updateAccountQuota("a", 10);
@@ -353,7 +332,6 @@ describe("model entitlement ordering (#4768)", () => {
 
     expect(resolveCodexAccountForThread(null, config)).toBe("a");
 
-    // Absent evidence, and evidence about an account the cursor does not name, are both inert.
     expect(resolveCodexAccountForThreadDetailed(null, config, Date.now(), "shared"))
       .toMatchObject({ status: "selected", accountId: "a" });
     expect(resolveCodexAccountForThreadDetailed(
@@ -835,7 +813,7 @@ describe("automatic pool all-account refusal acceptance", () => {
       }
       if (recovery === "credential") saveCodexAccountCredential("a", {
         accessToken: "access-a-replaced", refreshToken: "refresh-a-replaced",
-        expiresAt: Date.now() + 300_000, chatgptAccountId: "acct-a-replaced",
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "acct-a-replaced",
       });
       if (recovery === "success") clearCodexModelDenialEvidence("a", model, readCodexAccountRecord("a")!.generation);
       recovered = ["grant", "credential", "success"].includes(recovery);
@@ -879,7 +857,6 @@ describe("uploaded-file account retention (#4778)", () => {
     updateAccountQuota("b", 5);
     const later = now + 1_000;
 
-    // Control: without the evidence this is the ordinary over-threshold move (#584).
     expect(resolveCodexAccountForThreadDetailed("plain-thread", config, later))
       .toMatchObject({ status: "selected", accountId: "b" });
     expect(resolveCodexAccountForThreadDetailed(
@@ -891,12 +868,6 @@ describe("uploaded-file account retention (#4778)", () => {
     )).toMatchObject({ status: "selected", accountId: "a" });
   });
 
-  /**
-   * The negative case. Retention covers the VOLUNTARY move only: it must never wedge a
-   * conversation on an account that cannot serve it, because the issuing account can always
-   * become exhausted and the #4710 refusal is the correct answer in that corner rather than a
-   * pin that keeps sending at a dead account.
-   */
   test("uploaded-file retention still yields to genuine exhaustion", () => {
     const config = makeConfig({ pool: { cacheAffinity: false } });
     const now = 1_800_000_000_000;

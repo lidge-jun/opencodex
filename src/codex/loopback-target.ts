@@ -49,7 +49,6 @@ export function isCodexReserveHelperUnsupported(
   return terminalHelper && modelId === NATIVE_RESERVE_MODEL && isCodexReserveRequestEligible(config, admission);
 }
 
-/** Runtime authority comes from the receiving listener, not the catalog's injection target. */
 export function isCodexReserveRequestEligible(
   config: ReserveCapabilityConfig & Pick<OcxConfig, "runtimeRole">,
   admission: Pick<DataPlaneAdmission, "source"> | undefined,
@@ -80,10 +79,7 @@ export function isLoopbackHostname(hostname: string | undefined): boolean {
 export function isWildcardHostname(hostname: string | undefined): boolean {
   const normalized = (hostname ?? "").trim().toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
   if (normalized === "*" || normalized === "0") return true;
-  // Every spelling of the IPv4 unspecified address ("0.0.0.0", "00.0.0.000", …).
   if (/^(0+\.){3}0+$/.test(normalized)) return true;
-  // Every spelling of the IPv6 unspecified address ("::", "::0", "0::", "0:0:0:0:0:0:0:0", …):
-  // nothing but zero groups and colons. A dual-stack `::` bind answers on 127.0.0.1 as well.
   return normalized.includes(":") && /^[0:]+$/.test(normalized);
 }
 

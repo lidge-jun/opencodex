@@ -48,14 +48,6 @@ export class WindsurfRegistrationError extends Error {
 
 const TRACE_ID_RE = /\(trace ID: ([0-9a-f]+)\)/i;
 
-/**
- * Connect error codes that are safe to repeat to the user.
- *
- * The message body is not: a Connect error can echo the request, and the
- * request here is the Firebase ID token. That message reaches CLI output and
- * /api/logs, and redactSecretString does not recognise a bare JWT, so the code
- * is the only part of an error body that leaves this function.
- */
 const SAFE_CONNECT_CODES = new Set([
   'canceled', 'unknown', 'invalid_argument', 'deadline_exceeded', 'not_found', 'already_exists',
   'permission_denied', 'resource_exhausted', 'failed_precondition', 'aborted', 'out_of_range',
@@ -66,13 +58,6 @@ function safeConnectCode(value: unknown): string | undefined {
   return typeof value === 'string' && SAFE_CONNECT_CODES.has(value) ? value : undefined;
 }
 
-/**
- * Exchange the Firebase ID token for a Windsurf API key.
- *
- * `firebaseIdToken` is the `access_token` (or `firebase_id_token`) value the
- * Windsurf sign-in page returns in the OAuth callback URL — we treat it as
- * opaque.
- */
 export async function registerUser(
   firebaseIdToken: string,
   region: WindsurfRegion,
@@ -150,8 +135,6 @@ export async function registerUser(
     parsed = JSON.parse(text) as RegisterUserResponseJson;
   } catch {
     throw new WindsurfRegistrationError(
-      // The body is not echoed: a 200 that fails to parse can still contain the
-      // key or the token that produced it.
       `RegisterUser returned 200 with a body that is not JSON (${text.length} bytes)`,
       response.status,
       'internal',

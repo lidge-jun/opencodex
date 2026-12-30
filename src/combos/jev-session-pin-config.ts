@@ -38,6 +38,8 @@ export type JevSessionPinRelease = Exclude<JevSessionPinReason, "session" | "ses
 /** Reasons persisted with `pinned: true`: the turn kept its session target. */
 export const JEV_SESSION_PINNED_REASONS: readonly JevSessionPinReason[] = ["session", "session_effort"];
 
+export const JEV_SESSION_PIN_KEYS = ["ttlMs", "effort"] as const satisfies readonly (keyof JevSessionPinConfig)[];
+
 /**
  * The canonical pin setting, or undefined for anything other than `{ ttlMs }` in range with an
  * optional `effort` of `pinned` or `per-turn`.
@@ -45,7 +47,7 @@ export const JEV_SESSION_PINNED_REASONS: readonly JevSessionPinReason[] = ["sess
 export function normalizeJevSessionPin(value: unknown): JevSessionPinConfig | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const keys = Object.keys(value);
-  if (!keys.includes("ttlMs") || keys.some(key => key !== "ttlMs" && key !== "effort")) return undefined;
+  if (!keys.includes("ttlMs") || keys.some(key => !(JEV_SESSION_PIN_KEYS as readonly string[]).includes(key))) return undefined;
   const { ttlMs, effort } = value as { ttlMs?: unknown; effort?: unknown };
   if (effort !== undefined && effort !== "pinned" && effort !== "per-turn") return undefined;
   if (typeof ttlMs !== "number" || !Number.isSafeInteger(ttlMs)

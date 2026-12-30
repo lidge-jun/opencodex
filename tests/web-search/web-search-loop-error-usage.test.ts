@@ -11,8 +11,6 @@ import { markResponseNonReplayable } from "../../src/lib/upstream-retry";
 const originalFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = originalFetch; });
 
-// A pass that ends in an adapter error was billed; the request log must meter it, and the turn
-// must still fail with the same error.
 test("an errored iteration's usage reaches the request log beside the search pass", async () => {
   spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ results: [] }));
   const passes: AdapterEvent[][] = [
@@ -49,8 +47,6 @@ test("an errored iteration's usage reaches the request log beside the search pas
   expect(reported).toEqual([expect.objectContaining({ inputTokens: 2400, outputTokens: 80 })]);
 });
 
-// #7316: once the turn is streaming, a later iteration's provider overflow must still end as the
-// main path's terminal context_length_exceeded rather than a generic upstream failure.
 for (const [label, second] of [
   ["an HTTP 413", { response: () => new Response("Request body exceeds the 8 MiB limit", { status: 413 }), events: [], message: PROVIDER_INPUT_TOO_LARGE_MESSAGE }],
   ["an adapter-classified overflow", {
@@ -147,7 +143,6 @@ test.each(["Request body exceeds the 8 MiB limit", "This model's maximum context
   expect(text).not.toContain("context_length_exceeded");
 });
 
-// The bridge's wording heuristics must not rename a provider's own rate verdict an overflow.
 test("a later iteration's rate_limit_exceeded 400 keeps its rate verdict", async () => {
   const run = wordedFailureRun(() => Response.json({ error: { message: "too many tokens", code: "rate_limit_exceeded" } }, { status: 400 }));
   const text = await run.text;

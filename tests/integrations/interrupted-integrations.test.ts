@@ -198,18 +198,20 @@ describe("recovery at start", () => {
       .toEqual({ settings: before, catalog: false, marker: false });
   });
 
-  test("a Cline marker of an earlier CLINE_DIR is reported until that directory is configured again", async () => {
+  test("a Cline marker of an earlier CLINE_DIR is settled in that directory, and stops an uninstall while it is away", async () => {
     const env = { CLINE_DIR: join(root, "earlier-cline") };
     const settings = await interruptCline(env);
-    const mixed = readFileSync(settings, "utf8");
     const marker = clinePendingPath(store, settings);
-    expect(await recover()).toMatchObject([{ client: "cline", reason: expect.stringContaining(settings) }]);
+    const away = join(root, "away");
+    renameSync(dirname(settings), away);
+    expect(await recover()).toMatchObject([{ client: "cline", away: true, reason: expect.stringContaining(dirname(settings)) }]);
     await expect(cleanupOwnedIntegrationsBeforeUninstall({
       createStore: () => store, loadConfig: () => CRASH_CONFIG, loadModels: async () => [CRASH_MODEL], env: {}, home,
       disable: async () => { throw new Error("nothing is owned"); },
     })).rejects.toThrow(marker);
-    expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker) }).toEqual({ settings: mixed, marker: true });
-    expect(await recoverInterruptedIntegrations({ config: () => CRASH_CONFIG, env, home, store })).toEqual([]);
+    expect({ directory: existsSync(dirname(settings)), marker: existsSync(marker) }).toEqual({ directory: false, marker: true });
+    renameSync(away, dirname(settings));
+    expect(await recover()).toEqual([]);
     expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(marker) }).toEqual({ settings: CLINE_BEFORE, marker: false });
   });
 
@@ -258,10 +260,10 @@ describe("recovery at start", () => {
     const mixed = readFileSync(settings, "utf8");
     const io = store.io();
     let probes = 0;
-    // Away for the look at what to lock and for the last look before the transaction, and back from then on.
-    const statKind: typeof io.statKind = path => path === dirname(settings) && probes++ < 2 ? "missing" : io.statKind(path);
+    // Away for the look at what to lock, the look before settling and the last one before the transaction, and back from then on.
+    const statKind: typeof io.statKind = path => path === dirname(settings) && probes++ < 3 ? "missing" : io.statKind(path);
     expect(await recoverIntegrationCoordinated({ ...input("cline"), io: { ...io, statKind } })).toBeNull();
-    expect(probes).toBeGreaterThanOrEqual(2);
+    expect(probes).toBeGreaterThanOrEqual(3);
     expect({ settings: readFileSync(settings, "utf8"), marker: existsSync(clinePendingPath(store, settings)) }).toEqual({ settings: mixed, marker: true });
     expect(await recover()).toEqual([]);
     expect(readFileSync(settings, "utf8")).toBe(CLINE_BEFORE);
@@ -293,7 +295,6 @@ test("a ZCode change interrupted in a data root the settings name only later is 
     },
   } });
   expect(applied).toMatchObject({ ok: true, changed: false, state: "current" });
-  // The provider store beside the second file is locked as well, as for every ZCode change.
   expect(locks).toEqual([first, second, join(dirname(second), "provider_config.json")].map(path => `${path}.lock`));
   expect({ text: readFileSync(second, "utf8"), first: readFileSync(first, "utf8"), owned: store.readRecordsStrict().zcode?.opId, pending: pendingIn(store.root) })
     .toEqual({ text, first: '{"user_note":"first"}\n', owned: entry.opId, pending: [] });
@@ -519,4 +520,23 @@ describe("uninstall after a crash", () => {
     })).rejects.toThrow(`${dirname(path)} is missing`);
     expect(pendingIn(store.root)).toHaveLength(1);
   });
+
+  test("a pending change of a client this version does not know stops the uninstall and is reported at a start", async () => {
+    await interruptApply("opencode");
+    expect(await recover()).toEqual([]);
+    // What a newer version leaves when it dies before it recorded any ownership.
+    for (const directory of [store.root, hermesProfileStore(store, "work").root]) {
+      mkdirSync(directory, { recursive: true });
+      const file = join(directory, "pending-future-cli-0123456789abcdef.json");
+      const content = JSON.stringify({ version: 1, before: "MINE=1", nextText: "MINE=1 and ours" });
+      writeFileSync(file, content);
+      await expect(uninstall()).rejects.toThrow("integration cleanup refused for future-cli");
+      await expect(uninstall()).rejects.toThrow(file);
+      expect(await recover()).toMatchObject([{ client: "future-cli", reason: expect.stringContaining("newer opencodex version") }]);
+      // Nothing was disconnected before the refusal, and the only record of that change is still there.
+      expect({ owned: Object.keys(store.readRecordsStrict()), content: readFileSync(file, "utf8") }).toEqual({ owned: ["opencode"], content });
+      rmSync(file);
+    }
+    expect(await uninstall()).toEqual({ attempted: 1, changed: 1 });
+  }, SPAWN_BUDGET_MS);
 });

@@ -1,6 +1,5 @@
 import { carryPacedStream, isPacedStream, PACED_READ_AHEAD_BYTES } from "../lib/paced-stream";
 
-/** Read-ahead allowance, not a lifetime limit on SSE inspection or delivery. */
 export const MAX_INSPECTION_READ_AHEAD_BYTES = 32 * 1024 * 1024;
 
 /**
@@ -44,15 +43,7 @@ export interface InspectionTeeOptions {
   maxReadAheadBytes?: number;
 }
 
-/**
- * Keep native tee cancellation semantics while pacing the inspection branch.
- *
- * Inspection may lead raw client consumption by the allowance plus one source
- * chunk (and native tee prefetch). It never stops merely because the whole turn
- * crossed that size: terminal, usage and continuation observers retain ownership.
- * Count raw client bytes BEFORE rewrites, which may shrink, drop or expand them.
- * Push sources still need their own producer-side bound; this is not an RSS cap.
- */
+/** Keep native tee cancellation semantics while pacing the inspection branch. */
 export function teeWithBoundedInspection(
   source: ReadableStream<Uint8Array>,
   options: InspectionTeeOptions = {},

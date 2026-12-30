@@ -1,3 +1,5 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { codexAccountCircuitState, type PoolCircuitState } from "../../providers/account-pool/circuit-state";
 import { cachedCodexUltraFastModelsByAccount } from "../model-entitlements";
 import { getMainAccountExternalUsageWarning, type MainAccountExternalUsageWarning } from "../main-account-external-usage";
@@ -15,6 +17,7 @@ import { codexAccountUsesRemainingQuota } from "../account-use-remaining";
 import { getCodexAccountPriority } from "../account-priority";
 import { getCodexAccountAutoSwitchThresholdOverride } from "../account-auto-switch";
 import { clearThreadAccountMapForAccount, isCodexAccountPlanExcluded, reconcileCodexActiveAfterExclusion } from "../routing";
+import { persistRoutingSelection } from "../routing/active-account";
 import { codexPlanValue, isThirtyDayOnlyCodexPlan } from "../plan";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
 import { getValidMainAccountToken, isMainAccountRefreshGrantRejected, MAIN_CODEX_ACCOUNT_ID } from "../main-account";
@@ -63,23 +66,9 @@ export function quotaForPlan<T extends Omit<StoredAccountQuota, "updatedAt"> | S
   } as T;
 }
 
-/**
- * The main account is the only account whose DTO quota comes from the raw WHAM parse
- * result instead of the merged store: `poolAccountDto` serializes what
- * `commitPoolQuotaResponse` read back out of `getAccountQuota()`, while the main DTO
- * spreads `mainInfo.quota` directly. `/wham/usage` carries `rate_limit_reset_credits`
- * only intermittently, and the store exists to bridge that gap
- * (`setAccountQuotaFromParsed` carries an existing `resetCredits` forward when the new
- * snapshot omits it), so the main card lost its ticket badge on every response that
- * happened to omit the summary while pool cards kept theirs.
- *
- * Only `resetCredits` is carried, deliberately, and only from an identity-tagged
- * in-process observation rather than the alias-keyed store. The window fields have
- * *clearing* semantics — a monthly-only snapshot must drop a stale weekly value (#382) —
- * so reinstating the whole stored object would resurrect a window the parse meant to
- * clear whenever the store write was refused by generation gating. A freshly parsed value
- * always wins, including `0`: zero is defined, so it never takes the fill branch.
- */
+// The main account is the only account whose DTO quota comes from the raw WHAM parse result instead
+// of the merged store: `poolAccountDto` serializes what `commitPoolQuotaResponse` read back out of
+// `getAccountQuota()`, while the main DTO spreads `mainInfo.quota` directly.
 export function mainQuotaWithCarriedResetCredits(
   parsed: Omit<StoredAccountQuota, "updatedAt">,
 ): StoredAccountQuota {
@@ -129,10 +118,6 @@ export function poolAccountDto(
   priority: number,
   maskEmails: boolean,
   upstreamAccountKey?: string,
-  /**
-   * This account's credential record from the caller's one store snapshot. A roster listing
-   * passes it so the row costs no store read; a lone caller omits it and the row reads once.
-   */
   storeRecord?: CodexAccountCredentialRecord | null,
 ): CodexAuthAccountDto {
   const plan = codexPlanValue(account.plan);
@@ -204,7 +189,6 @@ export function poolAccountDto(
 
 export interface CodexAuthAccountDto {
   id: string;
-  /** Registered slot identity; equal to id, including __main__ for native Codex. */
   slotId: string;
   slotKind: "native-main" | "pool";
   /** Opaque local join key, present only with account and user claims. */
@@ -216,7 +200,6 @@ export interface CodexAuthAccountDto {
   isMain: boolean;
   paused: boolean;
   pauseDetails?: import("../../types/account-auto-pause").AccountPauseDetails;
-  /** Selection order; higher is used earlier. Always present, 0 when unset. */
   priority: number;
   /** Null inherits the global usage-switch threshold; 0 disables it for this account. */
   autoSwitchThresholdOverride: number | null;
@@ -230,10 +213,6 @@ export interface CodexAuthAccountDto {
   /** Cached observed evidence for display, not a dispatch promise. */
   ultraFast?: { allowed: boolean; models?: string[] };
   needsReauth?: boolean;
-  /**
-   * Which of the independent causes behind `needsReauth` fired. Present only when the account
-   * needs the operator; `/api/oauth/accounts` already carries the same field name.
-   */
   reauthReason?: CodexAccountReauthReason;
   /** Plan policy is automatic-only; duplicate-main exclusions also apply to explicit routes. */
   selectionExcludedReason?: "plan_excluded" | "duplicate_main";
@@ -414,8 +393,6 @@ export async function listCodexAuthAccountsSnapshot(
   });
   reconcileFreshPoolAccountPlans(runtimeConfig, planUpdates);
 
-  // One store snapshot for every row's history identity and credential generation, read after
-  // the probes settle so a refresh during them is already visible.
   const storeRecords = cached?.records ?? loadCodexAccountRecordSnapshot();
   const withQuota = refreshedPool.flatMap(({ accountId, quotaResult }) => {
     const currentAccount = configuredPoolAccount(runtimeConfig, accountId);
@@ -541,7 +518,6 @@ export async function listCodexAuthAccountsSnapshot(
   }
 }
 
-/** One opted-in account's metadata; reuse the bounded WHAM 401 recovery and generation fence. */
 export async function refreshCodexQuotaForActivation(config: OcxConfig, accountId: string): Promise<void> {
   if (accountId === MAIN_CODEX_ACCOUNT_ID) {
     const lease = tryAcquireNativeMainProfileClaim();
@@ -566,7 +542,9 @@ export async function refreshCodexQuotaForActivation(config: OcxConfig, accountI
   if (!account) return;
   const writerGeneration = captureConfigGeneration();
   const result = await fetchPoolAccountQuota(accountId, true, account.plan);
-  if (result.needsReauth && result.credentialGeneration !== undefined) {
+  // The probe has marked the account already. Repeat it only while the store says the same: another
+  // request may have proved the token good since.
+  if (result.needsReauth && result.credentialGeneration !== undefined && readCodexAccountRecord(accountId)?.lastCodexValidationTerminal === true) {
     markAccountNeedsReauth(accountId, writerGeneration, result.credentialGeneration);
   }
 }
@@ -585,8 +563,24 @@ export interface PauseExhaustedResult {
   failedAccountCount: number;
 }
 
-export function selectFallbackAfterPause(config: OcxConfig, pausedActiveId: string): void {
-  reconcileCodexActiveAfterExclusion(config, pausedActiveId);
+export function commitAccountPause(config: OcxConfig, accountIds: readonly string[], save: () => void): void {
+  let failure: { error: unknown } | undefined;
+  try {
+    save();
+  } catch (error) {
+    if (isConfigWriteRefusal(error)) throw error;
+    failure = { error };
+  }
+  for (const id of accountIds) clearThreadAccountMapForAccount(id);
+  const selection = () => JSON.stringify([config.activeCodexAccountId, config.activeCodexAccountPinned]);
+  const saved = selection();
+  try {
+    for (const id of accountIds) reconcileCodexActiveAfterExclusion(config, id);
+    if (!failure && selection() !== saved) persistRoutingSelection(config);
+  } catch (error) {
+    failure ??= { error };
+  }
+  if (failure) throw failure.error;
 }
 
 export async function pauseExhaustedCodexAccounts(
@@ -653,11 +647,9 @@ export async function pauseExhaustedCodexAccounts(
         }
       }
 
-      for (const id of exhaustedIds) {
-        setCodexAccountPaused(config, id, true);
-        clearThreadAccountMapForAccount(id);
-      }
-      for (const id of exhaustedIds) selectFallbackAfterPause(config, id);
+      // Before the pause, which ends a retained main login at once.
+      if (exhaustedIds.length > 0) assertPersistedConfigNotNewer();
+      for (const id of exhaustedIds) setCodexAccountPaused(config, id, true);
       const result = {
         pausedAccountIds: exhaustedIds,
         checkedAccountCount,
@@ -665,7 +657,7 @@ export async function pauseExhaustedCodexAccounts(
       };
       // Persist while both the in-process admission and cross-process shared
       // claim still own the physical-main identity used for the decision.
-      if (result.pausedAccountIds.length > 0) persistPausedAccounts();
+      if (result.pausedAccountIds.length > 0) commitAccountPause(config, result.pausedAccountIds, persistPausedAccounts);
       return result;
     };
 

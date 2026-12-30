@@ -1,23 +1,3 @@
-/**
- * `application/vnd.amazon.eventstream` decoder.
- *
- * Framing logic ported from jawcode `packages/ai/src/providers/aws-eventstream.ts`.
- * Foundational dependency for AWS-eventstream providers: kiro (CodeWhisperer
- * GenerateAssistantResponse) and amazon-bedrock (Converse). Checksums use Bun's
- * native CRC32; framing uses Buffer / DataView / TextDecoder.
- *
- * Wire format (all integers big-endian):
- *
- *   [total length     u32]
- *   [headers length   u32]
- *   [prelude CRC32    u32]   <- CRC over the first 8 bytes
- *   [headers          headers_length]
- *   [payload          total_length - headers_length - 16]
- *   [message CRC32    u32]   <- CRC over the entire message minus the trailing 4 bytes
- *
- * Headers: a sequence of `[name_len u8][name utf8][value_type u8][value …]`.
- */
-
 const PRELUDE_LEN = 8;
 const PRELUDE_CRC_LEN = 4;
 const MESSAGE_CRC_LEN = 4;
@@ -26,7 +6,7 @@ const MIN_MESSAGE_LEN = HEADER_BLOCK_OFFSET + MESSAGE_CRC_LEN;
 const MAX_MESSAGE_LEN = 16 * 1024 * 1024;
 const MAX_HEADERS_LEN = 128 * 1024;
 
-export interface EventStreamMessage {
+interface EventStreamMessage {
 	/** Header casing is preserved verbatim (e.g. `:event-type`, `:message-type`). */
 	headers: Record<string, string>;
 	payload: Uint8Array;
@@ -37,10 +17,6 @@ export function crc32(bytes: Uint8Array, seed = 0): number {
 	return Bun.hash.crc32(bytes, seed >>> 0);
 }
 
-/**
- * Decode a single, fully buffered eventstream message. Throws if the framing is
- * malformed or either CRC mismatches.
- */
 export function decodeMessage(frame: Uint8Array): EventStreamMessage {
 	if (frame.length < MIN_MESSAGE_LEN) throw new Error("eventstream: frame too short");
 	const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
@@ -175,10 +151,6 @@ function validatePrelude(bytes: Uint8Array, total: number): void {
 	if (headersLen > total - MIN_MESSAGE_LEN) throw new Error("eventstream: headers length exceeds frame payload");
 }
 
-/**
- * Async generator that consumes a `ReadableStream<Uint8Array>` (a fetch response
- * body) and yields fully-framed messages, handling arbitrary chunk boundaries.
- */
 export async function* decodeEventStream(source: ReadableStream<Uint8Array>): AsyncGenerator<EventStreamMessage> {
 	const reader = source.getReader();
 	const empty = new Uint8Array(0);
@@ -269,7 +241,6 @@ export async function* decodeEventStream(source: ReadableStream<Uint8Array>): As
 	}
 }
 
-/** Build a single eventstream frame (string headers only) — used by tests and fixtures. */
 export function encodeMessage(headers: Record<string, string>, payload: Uint8Array): Uint8Array {
 	const enc = new TextEncoder();
 	const headerParts: Uint8Array[] = [];

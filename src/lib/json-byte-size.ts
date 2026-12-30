@@ -1,6 +1,5 @@
 import { TRANSLATOR_MAX_TURN_BYTES, TranslatorBudgetExceededError } from "./translator-budget";
 
-/** Count one JSON string formed from parts without joining, serializing or encoding it. */
 export function jsonStringPartsUtf8Bytes(parts: readonly string[], limit = TRANSLATOR_MAX_TURN_BYTES): number {
   let bytes = 0;
   let highSurrogate = false;
@@ -40,10 +39,6 @@ export function jsonUtf8Bytes(
   return measureJson(value, limit, shape, true);
 }
 
-/**
- * The same size without the contents of string values, for a copy that shares those strings. Their
- * quotes, object keys, numbers and punctuation all count.
- */
 export function jsonUtf8BytesWithoutStringValues(value: unknown, limit = TRANSLATOR_MAX_TURN_BYTES): number {
   return measureJson(value, limit, undefined, false);
 }

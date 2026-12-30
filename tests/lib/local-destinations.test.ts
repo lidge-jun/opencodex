@@ -1,23 +1,3 @@
-/**
- * The two destination contracts a process on the hub's own machine has (#4236).
- *
- * The defect this closes: eight local integrations hardcoded `http://127.0.0.1:<public port>`,
- * an address that does not exist on a hub whose listener binds a tailnet IP. The fix is NOT one
- * base URL substituted everywhere (maintainer review on #4236) — management discovery and
- * inference are different surfaces with different admission rules, so they get one resolver
- * each and these tests hold them apart.
- *
- * The FIRST round of that fix got inference half-right and these tests pinned the bug as
- * intended: `localInferenceOrigin` returned `127.0.0.1:<public port>` whenever the loopback
- * listener was off, with no bind-address fallback, so the exact topology the issue is about —
- * listener off, `hostname` a tailnet address — still handed all eight sites a dead socket. Both
- * resolvers now have the same three-branch shape, and the inference one additionally reports
- * whether its destination demands a data-plane credential, because "reachable" and "will be
- * admitted" are different questions and a string cannot answer the second.
- *
- * The six configurations below are the review's (a)–(f). Every one of them is a shape a real
- * `config.json` can hold, and each lands in a different branch.
- */
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,7 +43,6 @@ const CONFIGURATIONS: Array<{
     loopbackPorts: [PUBLIC_PORT],
   },
   {
-    // (b) companion hub (PR2): the listener's effective port IS the public port.
     label: "companion hub",
     config: hub({ unauthenticatedLoopbackListener: { enabled: true } }),
     origin: "http://127.0.0.1:10100",
@@ -129,8 +108,6 @@ describe("localInferenceDestination", () => {
   });
 
   test("no listener, a disabled listener, and no config at all keep the public port on loopback", () => {
-    // The "nothing changes on a plain loopback or standalone install" guarantee: every call
-    // site that used to spell `http://127.0.0.1:${port}` gets that exact string back.
     for (const config of [
       undefined,
       {},
@@ -248,9 +225,6 @@ describe("localAdmissionToken", () => {
   });
 
   test("the admin token is never a candidate", () => {
-    // The reviewer constraint on #4236: no exported client configuration may carry management
-    // authority. The ladder reads the DATA-plane variable, so an admin token in the environment
-    // contributes nothing even when it is the only credential present.
     expect(localAdmissionToken({ apiKeys: [] }, {
       OPENCODEX_ADMIN_AUTH_TOKEN: `ocx_admin_${"t".repeat(43)}`,
       OCX_API_TOKEN_FILE: "/nonexistent/ocx-token",

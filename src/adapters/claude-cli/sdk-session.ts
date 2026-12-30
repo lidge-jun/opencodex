@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -31,6 +32,8 @@ import {
 } from "../coding-agent/protocol";
 import {
   codeBuddyMcpInvocation,
+  EXIT_DRAIN_MS,
+  killOrphanedGroup,
   redactSecrets,
   type CodingAgentDeps,
   type CodingAgentFailure,
@@ -130,11 +133,10 @@ interface PendingControl {
 
 /**
  * Long-lived Claude Code CLI process speaking stream-json with bidirectional control requests.
- *
  * Maintains one continuous stdout NDJSON decoder across turns, answers CLI-originated
  * `control_request` frames (`can_use_tool`, `hook_callback`, `mcp_message`, etc.) fail-closed,
- * correlates outbound control requests (`initialize`, `interrupt`) by `request_id`, and reaps
- * the full process group cleanly on release.
+ * correlates outbound control requests (`initialize`, `interrupt`) by `request_id`, and reaps the
+ * full process group cleanly on release.
  */
 export class LiveClaudeProcess implements LiveClaudeHandle {
   private readonly child: ChildProcess;
@@ -153,6 +155,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
   private leaderExited = false;
   private killed = false;
   private killTimer?: ReturnType<typeof setTimeout>;
+  private exitTimer?: ReturnType<typeof setTimeout>;
   private stdoutEnded = false;
   private processError?: Error;
   private stderrTail = "";
@@ -200,8 +203,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
     this.untrackChild = options.trackProcess ? trackClaudeChild(this.child) : () => {};
 
     this.child.once("exit", () => {
-      const shouldSweepGroup = this.killed && this.signalProcessGroup && this.detached
-        && !this.leaderExited && typeof this.child.pid === "number" && this.child.pid > 0;
+      const shouldSweepGroup = this.signalProcessGroup && this.detached && !this.leaderExited;
       const pid = this.child.pid;
       this.leaderExited = true;
       if (this.killTimer !== undefined) {
@@ -209,10 +211,19 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
         this.killTimer = undefined;
       }
       if (shouldSweepGroup && pid !== undefined) {
-        // Synchronous same-turn sweep while the zombie was just collected; never delayed.
-        try { process.kill(-pid, "SIGKILL"); } catch { /* group already gone */ }
+        // Also for a CLI that ended by itself. A helper left in the group would outlive it, and one that holds
+        // stdout would keep the stream and the turn open. Synchronous with the exit event, never delayed.
+        killOrphanedGroup(pid);
       }
       this.untrackChild();
+      // A helper outside of the group can hold stdout for as long as it lives.
+      if (!this.closed) {
+        this.exitTimer = this.setTimeoutFn(() => {
+          this.onStdoutEnd();
+          try { this.child.stdout?.destroy(); } catch { /* already closed */ }
+          try { this.child.stderr?.destroy(); } catch { /* already closed */ }
+        }, EXIT_DRAIN_MS);
+      }
     });
 
     this.processLifecycle = new Promise<void>(resolve => {
@@ -220,6 +231,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
         if (this.closed) return;
         this.closed = true;
         this.leaderExited = true;
+        if (this.exitTimer !== undefined) this.clearTimeoutFn(this.exitTimer);
         if (this.killTimer !== undefined) {
           this.clearTimeoutFn(this.killTimer);
           this.killTimer = undefined;
@@ -307,6 +319,7 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
     const stdin = this.child.stdin;
     return !this.closed
       && !this.killed
+      && !this.leaderExited
       && !this.stdoutEnded
       && this.child.exitCode === null
       && Boolean(stdin && !stdin.destroyed && !stdin.writableEnded);
@@ -438,6 +451,8 @@ export class LiveClaudeProcess implements LiveClaudeHandle {
   private killTree(): ReturnType<typeof setTimeout> | undefined {
     if (this.killed || this.child.killed) return undefined;
     this.killed = true;
+    // The pid of a CLI that has exited may belong to somebody else by now.
+    if (this.leaderExited) return undefined;
     if (this.platform === "win32" && this.signalProcessGroup && this.child.pid !== undefined) {
       try {
         this.killWindowsTreeFn(this.child.pid);
@@ -885,7 +900,7 @@ export function refuseLossyClaudeReplay(input: PersistentClaudeTurnInput, busy =
  */
 export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput): Promise<void> {
   const { provider, parsed, incoming, emit, owner, toolBridge, stagedSystemPrompt, deps } = input;
-  const spawnFn = deps.spawn ?? nodeSpawn;
+  const spawnFn = deps.spawn ?? spawnOwnedCli;
   const timeoutMs = deps.timeoutMs ?? provider.turnTimeoutMs ?? DEFAULT_TIMEOUT_MS;
   const killGraceMs = deps.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const reapTimeoutMs = deps.reapTimeoutMs ?? (killGraceMs * 2 + 250);

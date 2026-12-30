@@ -198,7 +198,6 @@ describe("Kimi multiauth via saveCredential", () => {
   });
 
   test("first identified login migrates the legacy identity-less row instead of duplicating it", async () => {
-    // Pre-fix state: one identity-less Kimi row (stored before user_id extraction shipped).
     await saveCredential("kimi", {
       access: "legacy-access",
       refresh: "legacy-refresh",

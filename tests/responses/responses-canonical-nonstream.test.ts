@@ -299,7 +299,7 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       const accountId = "buffered-quota-fixture";
       saveCodexAccountCredential(accountId, {
         accessToken: "fixture-pool-access", refreshToken: "fixture-pool-refresh",
-        expiresAt: Date.now() + 300_000, chatgptAccountId: "fixture-pool-account",
+        expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: "fixture-pool-account",
       });
       request.model = "combo/buffered-quota";
       requestConfig = {
@@ -626,7 +626,6 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       baseUrl: "https://provider.example/v1", retryOnReset: {} } } : {}) },
     ...(combo ? { combos: { metadata: { strategy: "failover", targets: [{ provider: "fixture", model: "gpt-5.6-sol" }] } } } : {}) });
   const metadataBody = (stream: boolean, combo: boolean) => ({ ...requestBody(stream, false), ...(combo ? { model: "combo/metadata" } : {}) });
-  /** A created prelude, then a pre-output EOF or connection reset once `gate` opens. */
   const preludeThenEnd = (ending: "eof" | "reset", headers: Record<string, string>, waiting?: () => void, gate?: Promise<void>,
     cancel?: () => unknown) => {
     let sent = false;
@@ -712,7 +711,6 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       let text = "";
       let response: Response;
       if (stream && !combo) {
-        // The direct client already holds the original head and an immediate keepalive.
         response = await pending;
         const reader = response.body!.getReader();
         const first = await reader.read();
@@ -730,8 +728,6 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       }
       expect(sends).toBe(2);
       if (ending === "reset") {
-        // A read error behind a committed head is dev's reset lane: the fresh attempt's body is
-        // published under the head the client already holds, metadata differences included.
         expect(replacement.cancelled).toBe(false);
         expect(text).toContain("resp_replacement");
         expect(text).not.toContain("resp_original");
@@ -827,7 +823,6 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
     const stallConfig: OcxConfig = { ...config, stallTimeoutSec: STALL_MS / 1_000, providers: { openai: { ...provider, retryOnReset: {} } } };
     const created = sseEvent("response.created", { response: { id: "resp_original", status: "in_progress", output: [] } });
     const heartbeat = sseEvent("response.heartbeat", {});
-    /** An upstream body that yields only what the test sends, at the fake time it sends it. */
     const scripted = () => {
       const queue: (string | Error)[] = [];
       let wake: (() => void) | undefined;
@@ -873,7 +868,6 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
       expect(text).toContain("stalled before completing");
       expect(elapsed).toBeGreaterThan(STALL_MS - 100);
       expect(elapsed).toBeLessThanOrEqual(STALL_MS);
-      // A stall is not a reset: nothing is sent again, and the silent body is released.
       expect(sends).toBe(1);
       expect(original.cancels()).toBeGreaterThanOrEqual(1);
     }));
@@ -944,12 +938,10 @@ describe("canonical ChatGPT transport for non-streaming Responses callers (#6162
         return original.response;
       }) as typeof fetch;
       const { response, elapsed, text } = await settle(call(requestBody(false, false), {}, stallConfig), () => sentAt);
-      // The replacement arrived at the reset and never spoke: one budget from its own head.
       expect(response.status).toBe(502);
       expect(text).toContain("stalled before completing");
       expect(elapsed).toBeGreaterThan(resetAt + STALL_MS - 100);
       expect(elapsed).toBeLessThanOrEqual(resetAt + STALL_MS);
-      // One replacement for the reset; its stall is final and its body is released.
       expect(sends).toBe(2);
       expect(replacement.cancels()).toBeGreaterThanOrEqual(1);
     }));

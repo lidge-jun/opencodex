@@ -97,7 +97,6 @@ test("a scoped key cannot relay images through a provider it may not reach", asy
   expect(response.status).toBe(403);
   const error = await denial(response);
   expect(error.type).toBe(MODEL_NOT_ALLOWED_FOR_KEY);
-  // The caller learns which of its own requests was refused, nothing about the destination.
   expect(error.model).toBe("gpt-image-1");
   expect(upstreamCalls).toEqual([]);
 });
@@ -182,8 +181,6 @@ test("Antigravity image generation is refused on its own resolved model", async 
     undefined,
     SCOPED,
   );
-  // The caller asked for an allowed selector; the branch resolves a different
-  // model on a different provider, which is the substitution the scope exists to catch.
   expect(response.status).toBe(403);
   expect(upstreamCalls).toEqual([]);
 });

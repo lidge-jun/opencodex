@@ -13,12 +13,6 @@ export { TERMINAL_SHORT_WINDOW_FRESHNESS_MS } from "../quota-types";
 
 export const CODEX_DEFAULT_QUOTA_COOLDOWN_MS = 60_000;
 export const CODEX_MAX_QUOTA_COOLDOWN_MS = 24 * 60 * 60_000;
-/**
- * A weekly/monthly quota `resetAt` announces when the window refreshes; it is not
- * a "come back after this" directive like Retry-After. Plan quota routinely frees
- * up long before the advertised reset, so cap reset-derived cooldowns far below
- * the Retry-After ceiling (#433).
- */
 export const CODEX_MAX_RESET_DERIVED_COOLDOWN_MS = 15 * 60_000;
 /**
  * Ceiling on quota-refusal avoidance. Generous enough to cover a full five-hour burst window,
@@ -69,22 +63,11 @@ export type CodexUpstreamOutcomeMeta = {
    * account-wide.
    */
   fixedAccount?: boolean;
-  /**
-   * Probe lease held by this request, when it was admitted through an active
-   * quota cooldown. Only the outcome carrying the current lease may clear the
-   * cooldown (#433).
-  */
   probeLeaseId?: string;
   /** Scope of `probeLeaseId` when it was granted against a model-scoped cooldown. */
   probeQuotaScope?: CodexQuotaScope;
-  /**
-   * The half-open TRANSIENT-HOLD probe this request was granted, when it was the one request
-   * admitted to test a held account (#4701). A different lease to `probeLeaseId` above, in a
-   * different domain: that one governs a quota cooldown, this one governs a 5xx hold. The two
-   * are mutually exclusive by construction -- `isTransientOnlyAffinityBlock` refuses to
-   * recognise a transient hold on an account that carries quota health -- so a request never
-   * holds both and never pays two recovery permits for one send.
-   */
+  // The half-open TRANSIENT-HOLD probe this request was granted, when it was the one request
+  // admitted to test a held account.
   transientProbe?: TransientProbeGrant;
   /**
    * Already-chosen alternate for same-request 429 retry. When set, promotion
@@ -107,6 +90,10 @@ export type CodexUpstreamOutcomeMeta = {
   mainFailureWindowDispatch?: MainQuotaDispatch | null;
   /** Pool sample provenance retained by a terminal callback even if its context is reused. */
   failureWindowCredentialGeneration?: number;
+  /** What was known when the account's 401 arrived. A success since then refutes it. */
+  rejection?: import("../refresh-grant-state").AccountEvidence;
+  /** The same for a 401 that names a reason. Only a completed validation refutes that. */
+  refusal?: import("../refresh-grant-state").AccountEvidence;
 };
 
 export function computeCodexUsageScore(quota: {
@@ -123,17 +110,7 @@ export function computeCodexUsageScore(quota: {
     ? [quota.monthlyPercent]
     : [quota.weeklyPercent, quota.monthlyPercent];
   const knownLong = longWindows.filter(finite);
-  // The short burst window only REFINES a known long-window position; it cannot stand in for
-  // one. A snapshot carrying just `shortPercent: 0` would otherwise score a flat 0 and make an
-  // account whose weekly/monthly usage is entirely unverified look like the emptiest in the
-  // pool, so `pickLowestUsageAmong` would send every request to it. Unknown has to stay
-  // unknown until a governing window is actually observed.
-  //
-  // A FULL burst window is the exception (#3029). It is not an optimistic guess about an
-  // unobserved window — it is a direct observation that the account cannot serve a request
-  // right now, whatever its monthly position turns out to be. Unknown-means-selectable is
-  // correct for uncertainty and wrong for a measured refusal: the account stays selected,
-  // `applyQuotaAutoSwitch` never fires, and the pool wedges on an exhausted credential.
+  // The short burst window only REFINES a known long-window position; it cannot stand in for one.
   if (knownLong.length === 0) {
     return isTerminalShortWindow(quota, now)
       ? (allowCredits && hasSpendableCodexCredits(quota, now)) ? CODEX_EXHAUSTED_USAGE_PERCENT - 1 : CODEX_EXHAUSTED_USAGE_PERCENT

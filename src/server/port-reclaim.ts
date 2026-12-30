@@ -21,7 +21,6 @@ export type ListenPidScan =
   | { ok: true; pids: number[] }
   | { ok: false; error?: string };
 
-/** One listening socket with its bound local address (host part only). */
 export interface ListenEntry {
   pid: number;
   address: string;
@@ -70,17 +69,10 @@ export type ReclaimListenPortOptions = WaitForPortOptions & {
   killFn?: (pid: number, mayMutate?: () => boolean) => void;
   dropTcpFn?: (port: number, mayMutate?: () => boolean) => number | { dropped: number; skippedIpv6: number };
   isAvailableFn?: (port: number, hostname?: string) => Promise<boolean>;
-  /**
-   * Synchronous authority gate re-checked after each availability await and
-   * immediately before every destructive action (killFn / dropTcpFn). Returning
-   * false denies the mutation and ends the reclaim: the port is reported
-   * not-freed without touching processes or TCP rows. A throwing gate denies too.
-   */
   mayMutateFn?: () => boolean;
   sleepMs?: (ms: number) => Promise<void>;
 };
 
-/** Split `host:port`/`[v6]:port` on a numeric port boundary; returns the host part. */
 function listenHost(token: string): string {
   const bracketed = /^(\[[0-9a-fA-F:.]+\]):/.exec(token);
   if (bracketed) return bracketed[1].slice(1, -1).toLowerCase();
@@ -89,14 +81,12 @@ function listenHost(token: string): string {
   return (withPort ? withPort[1] : token).toLowerCase();
 }
 
-/** Normalize a listen-address host: strips brackets and the IPv4-mapped prefix. */
 export function normalizeListenAddress(token: string): string {
   let host = listenHost(token);
   if (host.startsWith("::ffff:")) host = host.slice(7);
   return host;
 }
 
-/** Normalize a bare bind address (no port): drops brackets, keeps bare IPv6 whole. */
 function bareListenAddress(address: string): string {
   let host = address.replace(/^\[|\]$/g, "").toLowerCase();
   if (host.startsWith("::ffff:")) host = host.slice(7);
@@ -105,11 +95,6 @@ function bareListenAddress(address: string): string {
 
 const WILDCARD_LISTEN_HOSTS = new Set(["", "*", "0.0.0.0", "::"]);
 
-/**
- * Whether a socket bound to `listenerAddress` also serves connections to `bound` —
- * exact match, or a wildcard listener, or a wildcard `bound` (the caller listens on
- * every address). IPv4-mapped IPv6 forms of the same address are equalized first.
- */
 export function listenAddressServes(listenerAddress: string, bound: string): boolean {
   const listener = normalizeListenAddress(listenerAddress);
   const want = bareListenAddress(bound);
@@ -153,7 +138,6 @@ export function parseListenEntriesFromNetstat(output: string, port: number): Lis
   return [...entries.values()];
 }
 
-/** Parse netstat LISTEN owners, deduplicating PIDs after preserving their addresses. */
 export function parseListenPidsFromNetstat(output: string, port: number): number[] {
   return [...new Set(parseListenEntriesFromNetstat(output, port).map(entry => entry.pid))];
 }
@@ -218,7 +202,6 @@ export function parseListenEntriesFromSs(output: string, port: number): ListenEn
     const line = rawLine.trim();
     if (!/^LISTEN\b/i.test(line)) continue;
     const parts = line.split(/\s+/);
-    // LISTEN <recv-q> <send-q> <local-addr:port> <peer-addr:port> users:(...)
     const localIdx = parts.findIndex(part => part.endsWith(portSuffix) || part.endsWith(`]:${port}`));
     if (localIdx < 0) continue;
     const usersIdx = line.indexOf("users:(");
@@ -233,11 +216,6 @@ export function parseListenEntriesFromSs(output: string, port: number): ListenEn
   return [...entries.values()];
 }
 
-/**
- * Parse `lsof -nP -iTCP:<port> -sTCP:LISTEN` output (without -t), keeping each
- * distinct PID/address pair. The NAME column is the last address token, optionally
- * followed by `(LISTEN)`; skip the header and nonnumeric PIDs. Exported for tests.
- */
 export function parseListenEntriesFromLsof(output: string, port: number): ListenEntry[] {
   const entries = new Map<string, ListenEntry>();
   const portSuffix = `:${port}`;
@@ -337,10 +315,6 @@ export function scanListenEntries(port: number): ListenEntryScan {
   }
 }
 
-/**
- * Scan for PIDs currently LISTENing on `port`.
- * Distinguishes probe failure (`ok: false`) from a successful empty result.
- */
 export function scanListenPids(port: number): ListenPidScan {
   const scan = scanListenEntries(port);
   if (!scan.ok) return { ok: false, error: scan.error };
@@ -363,7 +337,6 @@ export function scanListenPidsForAddress(port: number, address = "127.0.0.1"): L
   return { ok: true, pids: [...pids] };
 }
 
-/** Bind a stamp-less runtime to a unique listener at its recorded address and port. */
 export async function ownsLegacyStopBind(port: number, pid: number, address: string): Promise<boolean> {
   const want = bareListenAddress(address);
   const wildcard = want === "0.0.0.0" || want === "::";
@@ -635,16 +608,9 @@ export async function ownsIpv4LoopbackListener(
   return (await inspectIpv4LoopbackListener(port, expectedPid, io)).kind === "match";
 }
 
-/**
- * Wait until `port` can bind.
- * Never kills a process unless `killOcxHolders === true` and either
- * `onlyKillPids` is a non-empty allowlist or `killAllOcxOnPort` is set — then
- * revalidates immediately before each kill.
- * Never overrides a rejected ocx verifier result. Never drops TCP rows while a
- * rejected live or protected ocx listener owns the port, or when the scan failed.
- * A denied `mayMutateFn` ends the wait: no kill or TCP-row drop may run under
- * an authority that no longer holds.
- */
+// Wait until `port` can bind. Never kills a process unless `killOcxHolders === true` and either
+// `onlyKillPids` is a non-empty allowlist or `killAllOcxOnPort` is set — then revalidates
+// immediately before each kill.
 export async function reclaimListenPort(
   port: number,
   hostname = "127.0.0.1",

@@ -1,31 +1,7 @@
-/**
- * Shared types for the Codex safe-interruption write substrate.
- *
- * This module is the SINGLE owner of every surface WP9-WP13 share. Two prior
- * attempts failed audit because four phase documents each invented their share
- * of the record schema, the /api/sync contract, and the convergence entry
- * point; the contract is centralized here so a consumer can only import.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md
- * Audit trail: 006, 007, 008, 009, 010 audit syntheses in the same unit.
- *
- * TYPES ONLY. WP8b deliberately rewires nothing: WP9 supplies the first
- * `ConvergeCodex` implementation. Every phase must typecheck and preserve
- * behavior at its own commit, which a runtime placeholder here would break.
- */
 import type { OcxConfig } from "../types";
 import type { ProviderModelDiscoveryFilter, ProviderModelDiscoveryPredicate } from "../providers/registry";
 
-/**
- * The non-CAS JSON record for the Codex integration.
- *
- * ONE owner. WP12 writes provenance here through `updateIntegrationRecord` —
- * never its own read/merge/write. Cross-process transition state is deliberately
- * absent; it belongs to the CODEX_HOME-keyed SQLite row below.
- *
- * Provenance is OPTIONAL at v1. A record written before WP12 is valid, and
- * unknown extension sections from a newer writer remain valid and preserved.
- */
+/** The non-CAS JSON record for the Codex integration. */
 export interface CodexIntegrationRecord {
   version: 1;
   provenance?: CodexProvenanceLedger;
@@ -35,10 +11,6 @@ export interface CodexIntegrationRecord {
 
 export interface CodexHistoryState {
   status: "adoption-pending" | "converged" | "pending" | "running" | "blocked" | "unknown" | "not-evaluated";
-  /**
-   * Why it is not converged, when it is not. These are terminal observations
-   * for one attempt, not reasons to collapse the durable retry schedule.
-   */
   reason?:
     | "db-busy"
     | "permission"
@@ -162,57 +134,27 @@ export type CatalogDisposition =
       reason: "not-requested" | "catalog-unavailable" | "busy" | "stale" | "refused";
       retryable: boolean }
   | { status: "failed";
-      /**
-       * `disk` used to absorb every unclassified failure, so a malformed request and a
-       * genuine ENOSPC were indistinguishable and both reported non-retryable (#1784).
-       */
       reason: "provider-auth" | "provider-network" | "disk" | "request-invalid" | "admission" | "internal";
       phase: "gather" | "commit"; retryable: boolean; partialWrite: boolean;
       /** Allowlisted cause summary. Closed vocabularies only -- never message text. */
       cause?: CatalogFailureCause };
 
-/**
- * Why a catalog operation failed, in terms safe to return from the management plane.
- *
- * Both fields are closed sets on purpose. An `Error.constructor.name` is dependency- or
- * input-influenced (any thrown custom class names itself) and an `Error.message` routinely
- * carries paths, home directories and account identifiers, none of which may cross this
- * boundary.
- */
 export type CatalogFailureCause = {
   kind: "invalid-request" | "lock-busy" | "io" | "unknown";
   /** Recognized errno/code token, when the underlying error carried one. */
   code?: "ENOSPC" | "EACCES" | "EPERM" | "EROFS" | "ENOENT" | "SQLITE_BUSY";
 };
 
-/**
- * The ONLY way Codex-owned bytes are written. Startup, ensure, /api/sync, the
- * CLI verbs and all 16 management mutation callbacks funnel here.
- *
- * The funnel is the point: admission, generation checks and the lock live in one
- * place, so a new caller cannot forget them. Round 1's 16 callers each held
- * their own path to a commit.
- */
+/** The ONLY way Codex-owned bytes are written. */
 export type ConvergeCodex = (
   request: ConvergeRequest,
 ) => Promise<ConvergeOutcome>;
 
 export interface ConvergeRequest {
-  /**
-   * The caller says WHEN, never WHICH WAY.
-   *
-   * Round 2 N1: an `apply | remove` request let `/api/sync` skip while desired
-   * state was OFF instead of removing residue, which violates C11 and
-   * contradicts the rule that callers cannot supply desired state. The
-   * direction is derived from admitted persisted intent, full stop.
-   *
-   * `observe` writes nothing and is the status read.
-   */
+  /** The caller says WHEN, never WHICH WAY. */
   action: "converge" | "observe";
-  /**
-   * WP9 management mutations use `catalog`; explicit/lifecycle convergence uses
-   * `full`. Scope limits work, but still never lets the caller choose direction.
-   */
+  // WP9 management mutations use `catalog`; explicit/lifecycle convergence uses `full`. Scope limits
+  // work, but still never lets the caller choose direction.
   scope: "catalog" | "full";
   /** Why, for the record and for log attribution. */
   reason: "startup" | "ensure" | "api-sync" | "cli" | "management-mutation";
@@ -252,11 +194,6 @@ export interface ProjectCatalogOnlyOutcomeInput {
   catalogRefresh: CatalogDisposition;
 }
 
-/**
- * Note what is NOT here: `desired-off`. Desired OFF is not a skip — it is a
- * `converged` with `direction: "removed"`. That is round 2 N1: the old shape let
- * a sync while OFF return "skipped" and leave routed residue on disk.
- */
 export type UnresolvedSurface =
   | "config"
   | "native"
@@ -294,7 +231,6 @@ export type WithExpectedConfigGenerationSync = <T>(
 ) => ExpectedConfigGenerationSyncResult<T>;
 
 export interface CommitExpectation {
-  /** Read at admission. */
   readonly nativeBefore: number;
   /** What OUR commit will produce. Always nativeBefore + 1. */
   readonly nativeAfter: number;
@@ -356,14 +292,6 @@ export interface CodexCoordinatorTransaction {
 export interface CodexCoordinatorTransactionController {
   readonly capability: CodexCoordinatorTransaction;
   expectation(): CommitExpectation;
-  /**
-   * The pair the row holds right now, read on the ALREADY-OPEN transaction.
-   *
-   * A holder needs `currentTxId` to build the conditional update, and
-   * `CommitExpectation` carries only the generation pair plus the new txId.
-   * Opening a second connection to read it would contend with this
-   * transaction's own `BEGIN IMMEDIATE`.
-   */
   version(): CodexTransitionVersion;
   assertPublished(expectation: CommitExpectation): void;
   assertStablePath(): void;
@@ -509,11 +437,9 @@ export interface CatalogSourceEvidence {
   /** Required before any CODEX_HOME-derived target or source path is accepted. */
   readonly homeSelection: CatalogHomeSelectionObservation;
   readonly required: CatalogRequiredSourceObservations;
-  /** Every role is a required key; an empty list means the role was not consulted. */
   readonly conditional: CatalogConditionalSourceObservations;
 }
 
-/** The shared WP8b/WP9 snapshot; it authorizes catalog work only. */
 export interface CatalogAdmissionSnapshot {
   config: Readonly<OcxConfig>;
   generation: ConfigGeneration;
@@ -532,11 +458,6 @@ export interface AdmissionSnapshot {
   config: Readonly<OcxConfig>;
   configDigest: string;
   intent: "on" | "off";
-  /**
-   * `present:false` means the coordinator database did not exist when this was
-   * captured. It is not a baseline: it authorizes a write only when the read
-   * taken inside the config transaction returns exactly 0.
-   */
   generation: Readonly<{ present: boolean; value: number }>;
   ownership: "owned" | "foreign" | "unknown";
   externalProvider: string | null;
@@ -560,14 +481,7 @@ export interface AdmissionSnapshot {
   authoritySnapshotId: string;
 }
 
-/**
- * Effective-user identity for the lock namespace.
- *
- * NOT a home path. Bun 1.3.14 returns an environment-controlled home from both
- * os.homedir() AND os.userInfo().homedir, so any home-derived namespace can be
- * split by a service and a CLI that see different HOME values — which defeats
- * exclusion entirely, silently.
- */
+/** Effective-user identity for the lock namespace. */
 export type UserIdentity =
   | { platform: "posix"; uid: number }
   | { platform: "win32"; sid: string };
@@ -600,19 +514,7 @@ export type ResolveCodexCatalogSerializationDatabasePath = (
   canonicalCodexHome: string,
 ) => string;
 
-/**
- * H's FINAL database path. Never N's and never K's.
- *
- * History exclusion is keyed by the CANONICAL STATE DB as well as the canonical
- * home, because one `CODEX_HOME` can name a different `state_5.sqlite` through a
- * relative or retargeted path, and two operations against different history
- * databases are not the same exclusion. N and K key on the home alone: they guard
- * routing and catalog bytes, which the home fully determines.
- *
- * `H -> N` is the real order — the Worker reads the coordinator and writes its
- * terminal row while holding H — so H must be its own database or that read would
- * self-contend. Consumers append nothing to the returned path.
- */
+/** H's FINAL database path. Never N's and never K's. */
 export type ResolveCodexHistorySerializationDatabasePath = (
   identity: UserIdentity,
   canonicalCodexHome: string,

@@ -16,6 +16,9 @@ import { readUsageEntries } from "../../src/usage/log";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { fixturePath } from "../helpers/repo-root";
+import { useAgyDefaultHome } from "../helpers/agy-default-home";
+
+useAgyDefaultHome();
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -66,7 +69,6 @@ function config(): OcxConfig {
   } as OcxConfig;
 }
 
-/** The operator opt-out: local, user-directed turns only. */
 function restrictedConfig(): OcxConfig {
   const base = config();
   base.providers["antigravity-acp"]!.restrictToLocalInteractive = true;

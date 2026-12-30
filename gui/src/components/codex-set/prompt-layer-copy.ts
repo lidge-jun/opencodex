@@ -1,14 +1,6 @@
 import type { TKey } from "../../i18n/en";
 import type { LayerClass } from "../../pages/codex-set-prompt";
 
-/**
- * Every layer id in LAYER_INVENTORY, as a finite union.
- *
- * This is what makes the maps below exhaustive. `Record<string, TKey>` does NOT:
- * `string` has no required members, so deleting an entry typechecks cleanly and
- * the non-null assertion at the call site hides the missing lookup until a user
- * sees a blank row. A union has required members, so a gap is a build failure.
- */
 export type LayerId =
   | "base-instructions"
   | "model-switch"
@@ -27,13 +19,6 @@ export type LayerId =
   | "multi-agent-mode"
   | "git-attribution";
 
-/**
- * Layer id -> i18n key, written out rather than built by string concatenation.
- *
- * A template like `("codexSet.layer." + id) as never` typechecks whether or not
- * the key exists, so a missing translation reaches the user as a raw key instead
- * of failing the build.
- */
 export const LAYER_LABEL_KEYS: Record<LayerId, TKey> = {
   "base-instructions": "codexSet.layer.base-instructions",
   "model-switch": "codexSet.layer.model-switch",
@@ -72,12 +57,6 @@ export const LAYER_ABOUT_KEYS: Record<LayerId, TKey> = {
   "git-attribution": "codexSet.about.git-attribution",
 };
 
-/**
- * Only runtime-conditional rows state a condition, so this map is deliberately
- * PARTIAL - a Partial<Record<LayerId, TKey>> rather than a total one, because
- * requiring an entry for every layer would mean inventing conditions that do not
- * exist.
- */
 export const LAYER_CONDITION_KEYS: Partial<Record<LayerId, TKey>> = {
   "model-switch": "codexSet.condition.model-switch",
   realtime: "codexSet.condition.realtime",

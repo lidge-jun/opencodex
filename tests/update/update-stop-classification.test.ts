@@ -290,7 +290,7 @@ describe("Windows dashboard pre-update stop reporting", () => {
     // a slow host's update after the proxy had stopped and before recovery ran. The repair has no
     // timeout of its own in the launcher, so it is counted at the worker's own repair cap.
     expect(read("src/update/npm-install.mjs")).toContain("const JOIN_MS = 10000;");
-    expect(read("bin/ocx.mjs")).toContain("const UPDATED_STATUS_PROBE_MS = 60_000;");
+    expect(read("src/update/launcher-service-flow.mjs")).toContain("export const UPDATED_STATUS_PROBE_MS = 60_000;");
     expect(UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(
       WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_NPM_INSTALL_TIMEOUT_MS + 10_000 + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + 60_000,
     );
@@ -512,6 +512,9 @@ describe("stop failure classification (#3008)", () => {
     const realSpawn = childProcess.spawnSync;
     let events: Array<{ event: string; host?: string; port?: number; exclusive?: boolean }> = [];
     const run = spyOn(childProcess, "spawnSync").mockImplementation(((file: string, args: readonly string[], options: childProcess.SpawnSyncOptionsWithStringEncoding) => {
+      // Keep the production Bun options and replace only the script following -e.
+      const scriptIndex = args.indexOf("-e") + 1;
+      expect(scriptIndex).toBeGreaterThan(0);
       const bootstrap = [
         "const net = require('node:net'), http = require('node:http');",
         "const { EventEmitter } = require('node:events');",
@@ -537,12 +540,12 @@ describe("stop failure classification (#3008)", () => {
         "      queueMicrotask(() => { emit({ event: 'timeout' }); request.emit('timeout'); });",
         "      return request;",
         "    };",
-        `    eval(${JSON.stringify(args[1])});`,
+        `    eval(${JSON.stringify(args[scriptIndex])});`,
         "  };",
         held ? "  start();" : "  reservation.close(start);",
         "});",
       ].join("\n");
-      const result = realSpawn(file, [args[0]!, bootstrap, ...args.slice(2)], options);
+      const result = realSpawn(file, [...args.slice(0, scriptIndex), bootstrap, ...args.slice(scriptIndex + 1)], options);
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(0);
       events = String(result.stderr).trim().split("\n").map(line => JSON.parse(line));

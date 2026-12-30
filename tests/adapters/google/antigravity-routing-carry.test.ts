@@ -1,3 +1,5 @@
+import { OAuthTokenEndpointError } from "../../../src/oauth/credential-protocol/exchange";
+import { refreshAccessToken } from "../../helpers/refresh-stored-account";
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -124,9 +126,9 @@ test("a terminal refresh failure on the active account stops later sibling beare
   try {
     await atSibling;
     // The real terminal-refresh path marks needsReauth without touching the model cache.
-    const revoked = { refresh: async () => { throw new Error("invalid_grant"); } } as unknown as OAuthProviderDef;
+    const revoked = { refresh: async () => { throw new OAuthTokenEndpointError(400, "invalid_grant", "refused"); } } as unknown as OAuthProviderDef;
     const active = getAccountCredentialWithStatus(provider, "a")!.credential;
-    await expect(oauth.refreshGenericAccountWithLock(provider, "a", revoked, active)).rejects.toBeInstanceOf(oauth.OAuthLoginRequiredError);
+    await expect(refreshAccessToken(provider, "a", revoked, active)).rejects.toBeInstanceOf(oauth.OAuthLoginRequiredError);
     expect(getAccountCredentialWithStatus(provider, "a")!.needsReauth).toBe(true);
     releaseSibling();
     const rows = await pending;

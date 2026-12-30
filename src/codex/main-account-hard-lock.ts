@@ -32,7 +32,6 @@ export interface MainAccountHardLockStatus {
   resetAt?: number;
   thresholds: { short: number; long: number };
   window?: "short" | "long";
-  /** Each governing window's own judgement; empty when the lock is off or nothing was observed. */
   windows: MainAccountHardLockWindowStatus[];
   /** A window's own known reset has passed, so a fresh usage read is wanted. */
   recheck?: true;
@@ -46,15 +45,9 @@ export interface MainAccountHardLockFallback {
   reasoningEffort?: string;
 }
 
-/**
- * The configured fallback, or `undefined` when nothing qualifies. The dashboard row keeps
- * the configured model while its switch is off, so `enabled: false` pauses the reroute
- * without forgetting the destination. A malformed hand edit — blank or padded model,
- * undeclared effort — disables the reroute entirely rather than degrading into a
- * half-applied one: the request path must never guess which part of a broken setting to
- * keep. This is the same disable-don't-widen reading the compaction override takes, and
- * the load/write boundaries report the malformation separately.
- */
+// A malformed hand edit — blank or padded model, undeclared effort — disables the reroute entirely
+// rather than degrading into a half-applied one: the request path must never guess which part of a
+// broken setting to keep.
 export function resolveMainAccountHardLockFallback(config: PolicyConfig | undefined): MainAccountHardLockFallback | undefined {
   const raw = config?.codexMainAccountHardLockFallback;
   if (!raw || raw.enabled === false) return undefined;
@@ -69,15 +62,9 @@ export function resolveMainAccountHardLockThresholds(config: PolicyConfig | unde
   return resolveMainAccountHardLockThresholdValues(config?.codexMainAccountHardLockThresholds);
 }
 
-/**
- * Whether the main-account hard lock applies to this config (#5694).
- *
- * Absent key or `true` means on; only the persisted `false` opt-out turns it off. The
- * `undefined` branch is the trap this resolver cannot close on its own: no config object is
- * "the caller supplied no policy", not "the operator opted out", so a call site holding an
- * optional config must test for one before asking. Sites that hold a config always (a loaded
- * config, a resolved policy) call this directly.
- */
+// The `undefined` branch is the trap this resolver cannot close on its own: no config object is "the
+// caller supplied no policy", not "the operator opted out", so a call site holding an optional
+// config must test for one before asking.
 export function isMainAccountHardLockEnabled(config: PolicyConfig | undefined): boolean {
   return config?.codexMainAccountHardLock !== false;
 }
@@ -155,9 +142,6 @@ export function getMainAccountHardLockStatus(
   const recheck = windows.some(window => window.state === "reset-passed") ? { recheck: true as const } : {};
   const blocking = windows.filter(window => window.state === "blocked");
   if (blocking.length > 0) {
-    // The lock holds until every blocking window reads lower, is released by its own reset, or is
-    // authoritatively absent, so the earliest possible unlock is the latest blocking reset. One
-    // blocking window without a future reset makes it unknowable.
     const resets = blocking.map(window => window.resetAt);
     const resetAt = resets.every(reset => reset !== undefined && reset > now) ? Math.max(...(resets as number[])) : undefined;
     return { enabled: true, state: "blocked", thresholds, window: blocking[0]!.kind,
@@ -201,10 +185,6 @@ export function registerMainHardLockRecheckHandler(handler: RecheckHandler): () 
   return () => { if (recheckHandler === handler) recheckHandler = undefined; };
 }
 
-/**
- * Ask the recovery worker for a fresh read when a window's own reset has passed, at most once per
- * base interval for each passed reset. The recovery decides whether it may read now.
- */
 export function signalMainHardLockRecheck(status: MainAccountHardLockStatus, now = Date.now()): void {
   if (!status.recheck || !recheckHandler) return;
   const identity = getObservedMainQuotaIdentityKey() ?? "";

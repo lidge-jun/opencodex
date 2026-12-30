@@ -1,3 +1,4 @@
+import { CredentialNotDurableError, CredentialNotSentError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { OAuthCallbackFlow } from "./callback-server";
 import { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken, decodeJwtPayload, extractAccountId, extractEmail } from "./chatgpt-shared";
 import type { OAuthController, OAuthCredentials } from "./types";
@@ -5,18 +6,13 @@ import { generatePKCE } from "./pkce";
 import { classifyChatgptRefreshFailure } from "../codex/chatgpt-refresh-failure";
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 
-/**
- * Per-fetch deadline for ChatGPT auth endpoint calls. The deviceauth grant got the
- * same bound in #3898 after one stuck TCP connection held the login slot for the
- * whole grant; a hung refresh would pin the refresh intent lock indefinitely.
- */
 export const CHATGPT_FETCH_TIMEOUT_MS = 30_000;
 
 /** Non-HTTP failures retain no caller reason, upstream error, or cause. */
 export class ChatGptTokenRequestError extends Error {
   readonly terminal = false;
 
-  constructor(kind: "abort" | "timeout" | "transport") {
+  constructor(kind: "abort" | "timeout" | "transport", readonly requestNotSent = false) {
     super(kind === "abort" ? "ChatGPT token request cancelled"
       : kind === "timeout" ? "ChatGPT token request timed out" : "ChatGPT token request failed");
     this.name = kind === "abort" ? "AbortError" : kind === "timeout" ? "TimeoutError" : "ChatGptTokenRequestError";
@@ -26,11 +22,10 @@ export class ChatGptTokenRequestError extends Error {
 const CHATGPT_ERROR_BODY_MAX_BYTES = 16 * 1024;
 const CHATGPT_SUCCESS_BODY_MAX_BYTES = 64 * 1024;
 
-/** One deadline covers headers and body; every settled call detaches its caller. */
 async function chatGptTokenRequest(
   body: URLSearchParams | Record<string, string>,
   label: "ChatGPT refresh" | "ChatGPT token exchange",
-  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string },
+  options: { signal?: AbortSignal; timeoutMs?: number; refreshFallback?: string; onRotated?: ReportRotatedToken },
 ): Promise<OAuthCredentials> {
   const controller = new AbortController();
   const onAbort = () => controller.abort(new ChatGptTokenRequestError("abort"));
@@ -42,7 +37,7 @@ async function chatGptTokenRequest(
   try {
     controller.signal.throwIfAborted();
     const isForm = body instanceof URLSearchParams;
-    const response = await fetch(TOKEN_URL, {
+    const response = await sendTokenRequest(TOKEN_URL, {
       method: "POST",
       headers: {
         "Content-Type": isForm ? "application/x-www-form-urlencoded" : "application/json",
@@ -62,11 +57,14 @@ async function chatGptTokenRequest(
       throw endpointError;
     }
     if (result.oversized) throw new ChatGptTokenRequestError("transport");
-    return credsFromToken(JSON.parse(text) as Record<string, unknown>, options.refreshFallback);
+    const answer = JSON.parse(text) as Record<string, unknown>;
+    if (options.refreshFallback) await reportRotatedToken(answer?.refresh_token, options.refreshFallback, options.onRotated);
+    return credsFromToken(answer, options.refreshFallback);
   } catch (error) {
     if (controller.signal.aborted) throw controller.signal.reason;
     if (endpointError && error === endpointError) throw endpointError;
-    throw new ChatGptTokenRequestError("transport");
+    if (error instanceof CredentialNotDurableError) throw error;
+    throw new ChatGptTokenRequestError("transport", error instanceof CredentialNotSentError);
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener("abort", onAbort);
@@ -107,10 +105,6 @@ function chatGptTokenError(status: number, body: string, label: string): ChatGpt
   );
 }
 
-/**
- * The client and token decoding live in a leaf shared with the device grant.
- * Re-exported so existing import sites keep their public helper surface.
- */
 export { CHATGPT_CLIENT_ID, CHATGPT_TOKEN_URL, credsFromToken, decodeJwtPayload, extractAccountId, extractEmail };
 const CLIENT_ID = CHATGPT_CLIENT_ID;
 const AUTH_URL = "https://auth.openai.com/oauth/authorize";
@@ -177,12 +171,16 @@ export function inspectChatGptDomainClaim(token: string): ChatGptDomainClaim {
   return accountId ? { kind: "valid", accountId } : { kind: "invalid" };
 }
 
+export function explicitChatGptAccountId(token: string | undefined): string | undefined {
+  const claim = token ? inspectChatGptDomainClaim(token) : undefined;
+  return claim?.kind === "valid" ? claim.accountId : undefined;
+}
+
 /**
- * Identity-agreement view of one token for security-sensitive bindings. `accountId` follows the
- * existing extractAccountId precedence (top-level, then namespaced, then organizations[0]).
- * `conflict` is true only when the two chatgpt_account_id encodings are both present and
- * disagree — organizations entries are workspace memberships, not identity, so they never
- * participate. Never logs token material.
+ * Identity-agreement view of one token for security-sensitive bindings. `accountId` is an explicit
+ * chatgpt_account_id, top-level before namespaced. `conflict` is true only when the two encodings
+ * are both present and disagree. organizations entries are workspace memberships, not identity, so
+ * they never participate. Never logs token material.
  */
 export function extractAccountIdClaims(token?: string): { accountId: string | undefined; conflict: boolean } {
   if (!token) return { accountId: undefined, conflict: false };
@@ -191,10 +189,8 @@ export function extractAccountIdClaims(token?: string): { accountId: string | un
   const top = payload.chatgpt_account_id;
   const ns = payload[CHATGPT_AUTH_NAMESPACE];
   const nested = ns && typeof ns === "object" ? (ns as Record<string, unknown>).chatgpt_account_id : undefined;
-  const orgs = payload.organizations;
-  const org = Array.isArray(orgs) ? usableAccountId(orgs[0]?.id) : undefined;
   return {
-    accountId: usableAccountId(top) ?? usableAccountId(nested) ?? org,
+    accountId: usableAccountId(top) ?? usableAccountId(nested),
     conflict: typeof top === "string" && typeof nested === "string" && top.trim() !== nested.trim(),
   };
 }
@@ -247,11 +243,6 @@ export class ChatGPTOAuthFlow extends OAuthCallbackFlow {
   }
 }
 
-/**
- * How the user proves identity. `browser` runs the localhost:1455 callback flow;
- * `device` runs the deviceauth grant, which needs no local browser or listener
- * and is the only workable path on a headless or remote hub (#3366).
- */
 export type ChatGPTLoginFlow = "browser" | "device";
 
 export async function loginChatGPT(
@@ -270,7 +261,7 @@ export async function loginChatGPT(
 
 export async function refreshChatGPTToken(
   refreshToken: string,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; onRotated?: ReportRotatedToken } = {},
 ): Promise<OAuthCredentials> {
   return chatGptTokenRequest({
     client_id: CLIENT_ID,

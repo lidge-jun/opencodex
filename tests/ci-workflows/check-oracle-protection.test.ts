@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { classifyChanges } from "../../scripts/ci/check-oracle-protection";
@@ -12,14 +12,15 @@ const harness = "native/ocx-e2e/";
 const vector = harness + "vectors/R01.json";
 const verifier = harness + "verifier/comparator.ts";
 const engine = "native/ocx-host/src/lib.rs";
-const directories = ["vectors/", "verifier/", "cases/", "coverage/"];
+const movingTarget = "scripts/ci/check-parity-moving-target.ts";
+const directories = ["vectors/", "verifier/", "compare/", "cases/", "coverage/", "ledger/", "mutate/", "schema/"];
 const files = ["rules.json", "ledger.json", "frozen-areas.json"];
 const diff = (...fields: string[]) => classifyChanges(fields.join("\0") + "\0");
 
 describe("parity oracle protection", () => {
   test("existing oracles and the checker may change independently of either engine", () => {
     const paths = [...directories.map(dir => dir + "nested/file"), ...files].map(path => harness + path);
-    for (const path of [...paths, checker]) {
+    for (const path of [...paths, checker, movingTarget, harness + "ledger/r01.json"]) {
       for (const status of ["M", "D", "T"]) {
         expect(diff(status, path).kind, path).toBe("oracle");
         for (const source of ["src/router.ts", engine, "native/new-crate/src/sub/module.rs"]) {
@@ -31,13 +32,22 @@ describe("parity oracle protection", () => {
     }
   });
 
+  test("schema expiry checks cannot be edited alongside either engine", () => {
+    const schema = harness + "schema/ledger.ts";
+    for (const path of ["src/router.ts", engine]) {
+      expect(diff("M", schema, "M", path)).toEqual({
+        kind: "mixed", implementationPaths: [path], oraclePaths: [schema],
+      });
+    }
+  });
+
   test("only the listed paths count, with complete directory and filename boundaries", () => {
     expect(classifyChanges("").kind).toBe("unrelated");
     for (const path of ["docs/src/x", "src-old/a", "native/a/b/src/x", "native/a/src-old/x", harness + "src/x"]) {
       expect(diff("M", path, "M", verifier).kind, path).toBe("oracle");
     }
     for (const path of ["README.md", checker + ".bak", ...[
-      "verifier-old/x", "cases.txt", "coverage.json", "vectors.md", "rules.json.bak", "sub/ledger.json", "upstream/server.ts",
+      "verifier-old/x", "compare-old/x", "mutate-old/x", "known-differences.json", "cases.txt", "coverage.json", "vectors.md", "rules.json.bak", "sub/ledger.json", "upstream/server.ts",
     ].map(name => harness + name)]) {
       expect(diff("M", path).kind, path).toBe("unrelated");
       expect(diff("D", engine, "M", path).kind, path).toBe("implementation");
@@ -45,6 +55,9 @@ describe("parity oracle protection", () => {
   });
 
   test("a rename removes its source, a copy only adds its destination", () => {
+    for (const path of [movingTarget, harness + "ledger/entry.json", harness + "schema/ledger.ts"]) {
+      expect(diff("R100", path, "moved", "M", engine).kind).toBe("mixed");
+    }
     expect(diff("R097", vector, "docs/x", "M", engine).kind).toBe("mixed");
     expect(diff("R100", engine, "docs/x", "M", vector).kind).toBe("mixed");
     expect(diff("R100", "docs/x", engine, "M", verifier).kind).toBe("mixed");
@@ -63,7 +76,7 @@ describe("parity oracle protection", () => {
 
   test("CODEOWNERS names the oracles and both checks explicitly", () => {
     const owners = readFileSync(repoPath(".github", "CODEOWNERS"), "utf8").split(/\r?\n/);
-    for (const path of [...[...directories, ...files].map(name => harness + name), checker, "scripts/ci/check-parity-moving-target.ts"]) {
+    for (const path of [...[...directories, ...files].map(name => harness + name), checker, movingTarget]) {
       expect(owners).toContain("/" + path + " @lidge-jun @Ingwannu");
     }
   });
@@ -153,6 +166,95 @@ describe("oracle check on the proposed merge", () => {
     expect(result.code).toBe(1);
     for (const path of [vector, verifier, engine]) expect(result.err).toContain(path);
     expect(cli("--base", "HEAD^1", "--head", "HEAD^1").out).toContain("unrelated");
+  });
+
+  describe("known-differences.json", () => {
+    const list = harness + "known-differences.json";
+    const line = (place: string, rust = "b") => "R01 down.events|" + place + "|0|0|value ts=a rust=" + rust;
+    const group = (id: string, differences: string[], fields = {}) => ({ id, reason: "Rust differs.", owner: "@owner", expires: "2027-02-15", differences, ...fields });
+    const base = { v: 1, groups: [group("one", [line("/a"), line("/b")]), group("two", [line("/c")])] };
+    const text = (value: unknown) => JSON.stringify(value, null, 2) + "\n";
+    const [one, two] = base.groups;
+    const after = (change: () => void) => {
+      write(list, text(base));
+      merge(change);
+      return cli("--base", "HEAD^1");
+    };
+
+    test.each<[string, unknown]>([
+      ["one line", { ...base, groups: [group("one", [line("/b")]), two] }],
+      ["the last line of a group and the group", { ...base, groups: [one] }],
+      ["every line", { ...base, groups: [] }],
+    ])("an engine change may remove %s", (_name, head) => {
+      const result = after(() => { write(engine, "fixed"); write(list, text(head)); });
+      expect(result.code, result.err).toBe(0);
+    });
+
+    test.each<[string, string]>([
+      ["an added line", text({ ...base, groups: [group("one", [line("/a"), line("/b"), line("/d")]), two] })],
+      ["another hash", text({ ...base, groups: [group("one", [line("/a", "x"), line("/b")]), two] })],
+      ["another place", text({ ...base, groups: [group("one", [line("/a"), line("/z")]), two] })],
+      ["a line in another group", text({ ...base, groups: [group("one", [line("/a")]), group("two", [line("/b"), line("/c")])] })],
+      ["a repeated line", text({ ...base, groups: [group("one", [line("/a"), line("/a")]), two] })],
+      ["a new group", text({ ...base, groups: [one, two, group("three", [line("/d")])] })],
+      ["another expiry", text({ ...base, groups: [group("one", [line("/a")], { expires: "2027-03-20" }), two] })],
+      ["another owner", text({ ...base, groups: [one, group("two", [line("/c")], { owner: "@other" })] })],
+      ["another reason", text({ ...base, groups: [one, group("two", [line("/c")], { reason: "x" })] })],
+      ["another id", text({ ...base, groups: [one, group("other", [line("/c")])] })],
+      ["another version", text({ ...base, v: 2 })],
+      ["an empty group", text({ ...base, groups: [one, group("two", [])] })],
+      ["a repeated key that hides another reason", text({ ...base, groups: [group("one", [line("/a")]), two] }).replace('"reason"', '"reason": "Accepted.",\n      "reason"')],
+      ["another format", JSON.stringify({ ...base, groups: [one] })],
+      ["malformed JSON", text(base).slice(0, -4)],
+      ["another shape", "null"],
+    ])("an engine change with %s fails", (_name, head) => {
+      const result = after(() => { write(engine, "fixed"); write(list, head); });
+      expect(result.code).toBe(1);
+      expect(result.err).toContain("may only remove lines from " + list);
+    });
+
+    test("an engine change may not remove, move or first add the file", () => {
+      expect(after(() => { write(engine, "fixed"); rmSync(join(repo, list)); }).code).toBe(1);
+      git("reset", "-q", "--hard", "HEAD^1");
+      write(engine, "again");
+      renameSync(join(repo, list), join(repo, "moved.json"));
+      commit("move");
+      expect(cli("--base", "HEAD^1").code).toBe(1);
+      write("src/router.ts", "x");
+      write(list, text(base));
+      commit("add");
+      expect(cli("--base", "HEAD^1").code).toBe(1);
+    });
+
+    test("without an engine change the list may change freely, also with other oracles", () => {
+      const result = after(() => { write(verifier, "updated"); write(list, text({ ...base, groups: [group("three", [line("/d")])] })); });
+      expect(result.code, result.err).toBe(0);
+    });
+
+    test("the committed list has the format that the check expects", () => {
+      const committed = readFileSync(repoPath(list), "utf8");
+      expect(committed).toBe(text(JSON.parse(committed)));
+    });
+
+    test("an engine change that leaves the list alone passes", () => {
+      expect(after(() => write(engine, "fixed")).code).toBe(0);
+    });
+  });
+
+  test("runs whenever it is started as a program, and not when it is imported", () => {
+    commit("base");
+    // The workflow starts a copy with another extension. A link stands for a temporary folder that is one.
+    const copy = join(root, "check.mts");
+    writeFileSync(copy, readFileSync(repoPath(checker), "utf8"));
+    expect(run(process.execPath, copy).code).toBe(2);
+    if (process.platform !== "win32") {
+      symlinkSync(copy, join(root, "link.mts"));
+      expect(run(process.execPath, join(root, "link.mts")).code).toBe(2);
+    }
+    writeFileSync(join(root, "import.mts"), 'await import("./check.mts");\nconsole.log("imported");\n');
+    expect(run(process.execPath, join(root, "import.mts"))).toEqual({ code: 0, out: "imported\n", err: "" });
+    // Node 24.2 reports false in import.meta.main for a TypeScript file that it runs.
+    expect(readFileSync(copy, "utf8")).not.toContain("import.meta.main)");
   });
 
   test("refuses invalid revisions, option injection and missing arguments", () => {

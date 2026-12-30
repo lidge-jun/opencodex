@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { getDefaultConfig, loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, getConfigPath, getDefaultConfig, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { captureAccountAutoPauseAttempt, wasAccountAutoPaused } from "../../src/oauth/account-auto-pause";
 import { AccountRefusalStreaks, classifyPermanentAccountRefusal, isConclusiveAccountBan, permanentAccountRefusal, permanentAccountRefusalEvidence, pauseEvidenceMessage, type PermanentAccountRefusalEvidence } from "../../src/oauth/account-auto-pause-policy";
 import { effectiveAccountAutoPause } from "../../src/config/account-auto-pause-revisions";
@@ -213,6 +213,31 @@ test("Codex pool uses persistent pause ids, generation fence and resume metadata
   expect(config.codexAccountPauseState?.fixture?.details).toBeUndefined();
 });
 
+test("an automatic pause leaves the details another build wrote for a different account alone", async () => {
+  const seeded = configFor("openai", "forward");
+  seeded.codexAccounts = [{ id: "fixture", email: "", isMain: false }, { id: "other", email: "", isMain: false }];
+  seeded.pausedCodexAccountIds = ["other"];
+  seeded.codexAccountPauseState = { other: { revision: "r1", details: { reason: "subscription_expired", pausedAt: 5 } } };
+  saveConfig(seeded);
+  const config = loadConfig();
+  armClaudeCodeBaseline(config);
+  const generation = saveCodexAccountCredential("fixture", { accessToken: "synthetic-access", refreshToken: "synthetic-refresh", expiresAt: Date.now() + 3_600_000, chatgptAccountId: "synthetic" });
+  const disk = () => JSON.parse(readFileSync(getConfigPath(), "utf8"));
+  const outside = disk();
+  outside.codexAccountPauseState.other.details.futureField = 1;
+  writeFileSync(getConfigPath(), JSON.stringify(outside));
+  const codex = { kind: "pool" as const, accountId: "fixture", generation, writerGeneration: 0, accessToken: "synthetic-access", chatgptAccountId: "synthetic" };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await captureAccountAutoPauseAttempt("openai", config.providers.openai!, { config, codex }, new Headers({ authorization: "Bearer synthetic-access", "chatgpt-account-id": "synthetic" }))!(refusal());
+  }
+  expect(disk().pausedCodexAccountIds.sort()).toEqual(["fixture", "other"]);
+  config.connectTimeoutMs = 1234;
+  saveConfigPreservingClaudeCode(config);
+  expect(disk().connectTimeoutMs).toBe(1234);
+  expect(disk().codexAccountPauseState.other).toEqual(outside.codexAccountPauseState.other);
+  expect(disk().codexAccountPauseState.fixture.details.reason).toBe("oauth_organization_disabled");
+});
+
 test("single scalar key materializes a resumable paused pool row", async () => {
   const config = configFor("fixture", "key");
   config.providers.fixture!.apiKey = "synthetic-single";
@@ -290,8 +315,6 @@ test("Google structured account refusals classify without accepting model permis
   expect(classifyPermanentAccountRefusal(403, { error: { code: 403, status: "PERMISSION_DENIED", message: "This model is not available in this project" } })).toBeUndefined();
 });
 
-// #7803: the Cloud Code Assist account-ban messages Google's backend returned in
-// google-gemini/gemini-cli #19501 (with its line wrap), #20813/#27388 and #27199.
 const ccaTosDisabled = "This service has been disabled in this account for violation of Terms of Service.";
 // Google's published feedback address, assembled so the privacy scan does not read it as personal data.
 const ccaFeedbackAddress = ["gemini-code-assist-user-feedback", "google.com"].join("@");
@@ -406,7 +429,6 @@ test("manual idempotent resume on an enabled key fences in-flight account auto-p
   expect(config.providers.fixture!.apiKey).toBe("synthetic-B");
 });
 
-// #8752: a Cloud Code Assist provider with no policy still pauses on Google's own permanent verdict.
 const ccaRow = { adapter: "google", googleMode: "cloud-code-assist", authMode: "oauth", baseUrl: "https://daily-cloudcode-pa.googleapis.com" };
 const relayBaseUrl = "https://cloudcode-relay.example.test";
 const ccaProvider = (config: OcxConfig, name: string, accountAutoPause?: OcxConfig["providers"][string]["accountAutoPause"], baseUrl = ccaRow.baseUrl) => {

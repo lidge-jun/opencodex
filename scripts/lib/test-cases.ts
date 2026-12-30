@@ -120,18 +120,29 @@ function visible<T extends { start: number }>(code: string, declarations: readon
   return inScope.filter(({ start }) => start <= at).at(-1) ?? inScope[0];
 }
 
+const DEFAULT_CALLER_NAMES = oneOf(RUNNER.keys());
+const DEFAULT_CALLER_MENTIONS = new RegExp(`(?<![\\w$.])(?:${DEFAULT_CALLER_NAMES})(?![\\w$])`);
+const DEFAULT_DECLARATIONS_RE = new RegExp(`(?<![\\w$.])(${DEFAULT_CALLER_NAMES})(?![\\w$])`, "g");
+const DEFAULT_ALIAS_DIRECT_RE = new RegExp(`(?:^|\\?\\s*)(${DEFAULT_CALLER_NAMES})((?:\\s*\\.\\s*(?:skip|todo|serial|concurrent|failing|only))*)\\s*(?::\\s*(${DEFAULT_CALLER_NAMES})((?:\\s*\\.\\s*(?:skip|todo|serial|concurrent|failing|only))*))?$`);
+const DEFAULT_ALIAS_CALLED_RE = new RegExp(`^(${DEFAULT_CALLER_NAMES})\\s*(?:\\.\\s*(skipIf|if|runIf|todoIf)\\s*)?(?=\\()`);
+
+const isDefaultRunner = (callers: Callers): boolean =>
+  callers.size === RUNNER.size && callers.get("test") === RUNNER.get("test")
+  && callers.get("it") === RUNNER.get("it") && callers.get("describe") === RUNNER.get("describe");
+
 /** The caller an initializer such as `isWindows ? test.skip : test` or `test.skipIf(x)` stands for. */
 function aliasOf(code: string, span: Span, callers: Callers): Caller | null {
-  const names = oneOf(callers.keys());
+  const defaultOnly = isDefaultRunner(callers);
   const text = code.slice(span.start, span.end).trim();
+  const names = defaultOnly ? DEFAULT_CALLER_NAMES : oneOf(callers.keys());
   const plain = String.raw`(${names})((?:\s*\.\s*(?:skip|todo|serial|concurrent|failing|only))*)`;
-  const direct = new RegExp(`(?:^|\\?\\s*)${plain}\\s*(?::\\s*${plain})?$`).exec(text);
+  const direct = (defaultOnly ? DEFAULT_ALIAS_DIRECT_RE : new RegExp(`(?:^|\\?\\s*)${plain}\\s*(?::\\s*${plain})?$`)).exec(text);
   if (direct) {
     const off = (name: string, members: string): boolean => callers.get(name)!.never || /\b(?:skip|todo)\b/.test(members);
     const never = off(direct[1]!, direct[2]!) && (direct[3] === undefined || off(direct[3], direct[4]!));
     return { ...callers.get(direct[1]!)!, never };
   }
-  const called = new RegExp(`^(${names})\\s*(?:\\.\\s*(skipIf|if|runIf|todoIf)\\s*)?(?=\\()`).exec(text);
+  const called = (defaultOnly ? DEFAULT_ALIAS_CALLED_RE : new RegExp(`^(${names})\\s*(?:\\.\\s*(skipIf|if|runIf|todoIf)\\s*)?(?=\\()`)).exec(text);
   if (!called || closingBracket(text, called[0].length) !== text.length - 1) return null;
   const caller = callers.get(called[1]!)!;
   // `test.skipIf(x)` is a tester, and so is the result of a factory. `test("title", run)` is a case.
@@ -141,7 +152,7 @@ function aliasOf(code: string, span: Span, callers: Callers): Caller | null {
 
 function aliases(code: string, callers: Callers): [string, Caller][] {
   const found: [string, Caller][] = [];
-  const mentions = new RegExp(`(?<![\\w$.])(?:${oneOf(callers.keys())})(?![\\w$])`);
+  const mentions = isDefaultRunner(callers) ? DEFAULT_CALLER_MENTIONS : new RegExp(`(?<![\\w$.])(?:${oneOf(callers.keys())})(?![\\w$])`);
   for (const match of code.matchAll(/\b(?:const|let)\s+([\w$]+)\s*(?::[^=;\n]+)?=(?![=>])\s*/g)) {
     const start = match.index + match[0].length;
     if (!mentions.test(code.slice(start, start + 400))) continue;
@@ -153,7 +164,9 @@ function aliases(code: string, callers: Callers): [string, Caller][] {
 
 /** Every call that declares a case or a group, such as `test.each(rows)("title", run)`. */
 function declarations(code: string, callers: Callers): Call[] {
-  const pattern = new RegExp(`(?<![\\w$.])(${oneOf(callers.keys())})(?![\\w$])`, "g");
+  const pattern = isDefaultRunner(callers)
+    ? new RegExp(DEFAULT_DECLARATIONS_RE.source, "g")
+    : new RegExp(`(?<![\\w$.])(${oneOf(callers.keys())})(?![\\w$])`, "g");
   const calls: Call[] = [];
   for (const match of code.matchAll(pattern)) {
     if (/\bfunction\s*$/.test(code.slice(Math.max(0, match.index - 20), match.index))) continue;

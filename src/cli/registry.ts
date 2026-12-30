@@ -95,6 +95,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Restore native Codex config without stopping the proxy; `restore back` re-points codex at the running proxy.",
     details: [
       "--remove-codex-provider-table  Also remove [model_providers.opencodex] when a paginated home made restore keep it. Conversations tagged opencodex stop opening.",
+      "--set-aside-interrupted  Back up and clear the evidence of an interrupted Codex change that OpenCodex cannot finish. config.toml stays as it is.",
     ],
   },
   {
@@ -104,6 +105,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     summary: "Restore native Codex config without stopping the proxy; `eject back` re-points codex at the running proxy.",
     details: [
       "--remove-codex-provider-table  Also remove [model_providers.opencodex] when a paginated home made restore keep it. Conversations tagged opencodex stop opening.",
+      "--set-aside-interrupted  Back up and clear the evidence of an interrupted Codex change that OpenCodex cannot finish. config.toml stays as it is.",
     ],
   },
   {
@@ -348,13 +350,14 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "update",
-    usage: "ocx update [--tag latest|preview] | --plan --json [--tag latest|preview | --version <version> [--allow-downgrade]] | --yes --json [--tag latest|preview | --version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>] | --desktop [--check] [--json] [--version <version>]",
+    usage: "ocx update [--tag latest|preview] | --plan --json [--tag latest|preview | --version <version> [--allow-downgrade]] | --yes --json [--tag latest|preview | --version <version> [--allow-downgrade]] [--expect-plan <token>] [--not-after <unix-ms>] | --desktop [--check] [--json] [--tag <latest|preview>] [--version <version>]",
     summary: "Update opencodex. Preview installs stay on the preview tag unless overridden.",
     details: [
       "--plan --json previews an orchestrated update; --yes --json applies it. --expect-plan binds apply to the returned planToken; --not-after sets a Unix millisecond mutation deadline. --allow-downgrade permits an exact --version older than the installed one, down to 2.97.0.",
       "Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 failed with previous version verified; 12 unverified or still running; 64 invalid usage.",
       "--desktop updates an OpenCodex Desktop installation without its window: it verifies the published package with the app's updater key and its SHA-256, installs it (Windows MSI silently, the macOS app bundle by an atomic swap, the Linux Debian package through dpkg as root or with sudo -n) and replaces the runtime that still serves the old version where that is supported (Linux reports the command instead). Run it with that installation's own ocx. --check only reports; --json prints one ocx.desktop.headless-update/1 document on every exit; exit 77 means the account lacks the rights to install.",
       "Desktop exit codes: 0 done or up to date; 1 nothing installed; 2 installed but the old runtime still serves (or a reboot is pending); 3 installer outcome uncertain; 64 invalid usage or not a Desktop installation.",
+      "With --desktop, only stable releases are considered unless --tag preview adds signed previews for that run. The app's own Get preview updates setting is separate.",
       "With --desktop, --version pins the target. If that version is already installed, the updater checks its runtime even when a newer release exists. Otherwise the published release must match. Use --desktop --check without --version to look for updates.",
     ],
   },
@@ -403,7 +406,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   },
   {
     name: "account",
-    usage: "ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...",
+    usage: "ocx account <list|history|low-quota-events|quota|diagnostics|failover|current|use|clear|refresh|auto-switch|alias|preserve-signed-in|priority|pause|resume|pause-exhausted|reset-affinity|routes|pool|credits|use-remaining|quota-activation|login|reauth|code|cancel|remove|clear-cooldown|probe|add-key|import|import-orca|agy|codex-app-server|grok-acp|grok-legacy-oauth|claude-cli|vibe-acp|reset-credits|grok-reset-coupons|anthropic-reset-grants|main> ...",
     summary: "List and switch provider accounts and API-key pools (GUI parity).",
     details: [
       "list [provider]     Codex account pool, OAuth accounts and API keys (identifiers shown masked as the API returns them).",
@@ -413,6 +416,8 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "failover openai [0-20]  Read or set the transient-failure threshold of the running proxy.",
       "auto-switch <provider> <status|on|off|threshold N>  Read or set the pool threshold.",
       "agy [status|list]   Antigravity CLI accounts: quota, strategy, accounts in use and cooldowns.",
+      "codex-app-server|grok-acp|claude-cli|vibe-acp [list]  Accounts of the CLI-backed providers on the proxy host: add, use, label, remove, quota and pool settings.",
+      "grok-legacy-oauth [status]  Device sign-in, accounts and billing credits of xAI Grok (Legacy OAuth).",
       "current <provider>  Show the active account or key.",
       "use <provider> <id> Switch the active credential; 'main' selects the Codex App login.",
       "refresh <provider>  Force-refresh Codex or provider quota reports.",
@@ -614,7 +619,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
   {
     name: "export",
     usage: `ocx export --client <${EXPORT_CLIENT_IDS.join("|")}> [--model-names <alias|routed>] [--json] [--out <path>] [--force]`,
-    summary: "Print a client config (OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Command Code, Prime Agent, Aside, Raycast, omo, Cline, Kilo, Factory Droid, Qoder, Qoder CN, WorkBuddy, WorkBuddy AI, Gentle Shell, T3 Code, GitHub Copilot Desktop App, GitHub Copilot CLI) wired to the running proxy.",
+    summary: "Print a client config (OpenCode, Pi, OMP, Hermes, OpenClaw, Kimi Code, gjc, DeepSeek Harness, MiniMax Code, ZCode, Command Code, Prime Agent, Aside, Raycast, omo, Cline, Kilo, Factory Droid, Qoder, Qoder CN, WorkBuddy, WorkBuddy AI, Gentle Shell, T3 Code, GitHub Copilot Desktop App, GitHub Copilot CLI, Gemini CLI) wired to the running proxy.",
     details: [
       "--json prints the generated document as JSON on stdout; use --out for the client's native format.",
       "--out <path> writes the native config there and refuses to replace an existing file without --force.",
@@ -624,6 +629,7 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
       "T3 Code exports providerInstances.opencodex for settings.json, a Claude provider instance routed through the proxy; use integration client enable --client t3code for a journaled write.",
       "GitHub Copilot Desktop App exports reference JSON only; use integration client enable --client github-copilot-app for the journaled SQLite write.",
       "GitHub Copilot CLI exports an opencodex provider and its models for the CLI's providers.json; use integration client enable --client github-copilot for a journaled write.",
+      "Gemini CLI exports the two lines for its .env; it also needs the API-key sign-in mode in settings.json. Use integration client enable --client gemini-cli for a journaled write of both.",
       "The config never contains a real key; it carries a documented env reference or a non-secret loopback placeholder.",
       "The destination path is printed for merging by hand — ocx never writes your real client config.",
       "Hermes and Command Code accept --model-names alias|routed; explicit naming uses a passive cached roster and can refuse while cold or stale. Omission keeps the existing routed export flow without changing managed policy.",
@@ -633,6 +639,20 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     name: "grok",
     usage: "ocx grok <status|exclude|include|set|clear|apply> ...",
     summary: "Manage and apply the Grok Build model fence.",
+  },
+  {
+    name: "client",
+    usage: "ocx client [list|status|on|off|doctor|recover|profiles|history|restore|preview|sync] [<client>] ...",
+    summary: "List, switch and check every client OpenCodex can connect.",
+    details: [
+      "One command for the clients on the dashboard's Connect page: Codex, Claude Code, Claude Desktop, Grok, Antigravity, agy, Cursor (read-only) and every client with a managed file.",
+      "on adds only OpenCodex's own settings and off removes only those. A conflict is refused until --overwrite-conflict is given.",
+      "doctor lists what needs attention with the command for it. doctor --retry settles interrupted changes; recover settles one.",
+      "--profile selects an Aside account ID or a Hermes profile name; profiles lists them.",
+      "--json prints what the management API sent. list and doctor have their own versioned shape.",
+      "Exit codes: 0 done or nothing to fix, 1 needs attention or failed, 2 usage, 4 not found, 5 refused.",
+      "ocx integration client also accepts on, off, doctor, recover and profiles. Its older subcommands keep their own operands and output.",
+    ],
   },
   {
     name: "integration",

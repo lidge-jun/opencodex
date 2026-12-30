@@ -1,7 +1,4 @@
-/* Imported by its component, so it sits in the `legacy` cascade layer itself:
-   unlayered CSS would outrank design/bridge.css and every Tailwind utility. */
 @layer legacy {
-/* A workspace balance has no denominator, so don't draw a quota bar for it. */
 .quota-row--codex-credits {
   display: flex;
   align-items: baseline;
@@ -22,9 +19,6 @@
   color: var(--muted);
 }
 
-/* Credit spending (#6334): one global switch beside the credits display. The mixed knob matches
-   the quota auto-refresh control on the same page; per-account switches live in each card's
-   "more" disclosure. */
 .codex-credit-spend {
   display: inline-flex;
   align-items: center;

@@ -63,14 +63,15 @@ then the highest of those (`desktop/src-tauri/src/tray.rs` and `MenuBarTitle.swi
 `ProxyModels.swift`'s `.max()` semantics), so the menu bar highlights the highest-pressure visible
 provider.
 
-OpenAI (Codex login) shows what is left on the macOS surfaces: the quota title reads "10% left", and
+Every provider shows what is left on the macOS surfaces: the quota title reads "10% left", and
 native panel and widget bars start full and shrink. Wire percentages stay consumed; the host adds
-`quotaDisplay: "remaining"` to the panel's provider row (`native_tray_accounts.rs`) and to widget
-rows (`widget.rs`), and an absent or unknown value means consumed. Window choice and severity use the
-consumed share. `app/Sources/MenuBarCore/QuotaDisplay.swift`, `NativeTrayFormat.percentLeft` and
-`formatting::quota_left` round alike: floor the consumed share, and 99.5% or more leaves 0%. The
-panel is compiled without MenuBarCore, hence its own copy. The `{quotaPercent}` template placeholder
-stays the consumed share, because a template supplies its own words around it.
+`quotaDisplay: "remaining"` to every panel provider row (`native_tray_accounts.rs`) and widget row
+(`widget.rs`), while an absent or unknown value in older host snapshots keeps the consumed fallback.
+Window choice and severity use the consumed share. `app/Sources/MenuBarCore/QuotaDisplay.swift`,
+`NativeTrayFormat.percentLeft` and `formatting::quota_left` round alike: floor the consumed share,
+and 99.5% or more leaves 0%. The panel is compiled without MenuBarCore, hence its own copy. The
+`{quotaPercent}` template placeholder stays the consumed share, because a template supplies its own
+words around it.
 
 A quota window is listed only when it reports a finite percentage (zero included) or a valid reset
 time. The native panel projection (`desktop/src-tauri/src/native_tray_accounts.rs`), the widget

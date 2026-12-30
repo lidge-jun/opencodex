@@ -1,14 +1,16 @@
 import { WINDOWS_WRAPPER_PROTOCOL_ENV, WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE } from "./windows-wrapper-exit";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { TASK, windowsServiceScriptPath, preferredWindowsLauncherPath, windowsLauncherPaths, windowsTaskXmlPath } from "./state";
 import { windowsWscript } from "./windows-wscript";
-import { join } from "node:path";
+import { join, win32 } from "node:path";
 import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime";
 import { REAL_BUN_MIN_BYTES } from "../lib/bun-binary-validator.mjs";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { windowsEnvIndirectBatchPathList, windowsEnvIndirectBatchValue } from "../lib/win-paths";
 import { cachedCurrentWindowsIdentity, resolveCurrentWindowsPrincipal, WINDOWS_PRINCIPAL_LOOKUP_TIMEOUT_MS } from "../lib/windows-user-principal";
 import { resolveServiceListenPort, resolvedProxyEnv } from "./definition";
+import { windowsSelectorLines } from "../update/selector.mjs";
+import { serviceSelector, type ServiceSelector } from "./startup-selector";
 import { cliEntry, filterTransientServicePath, serviceLogPath, currentCodexSqliteHomeAbsolute, currentWindowsServiceCodexHome, currentOpenCodexHome } from "./state";
 
 /**
@@ -35,7 +37,7 @@ type WindowsBatchValueKind = "raw" | "path" | "pathList";
 export const DESKTOP_RUNTIME_WAITS = 24;
 
 /** Consecutive Desktop-runtime exits within the minute they started before the package runtime takes over. */
-export const DESKTOP_RUNTIME_QUICK_EXITS = 5;
+const DESKTOP_RUNTIME_QUICK_EXITS = 5;
 
 function windowsBatchSet(name: string, value: string | undefined, kind: WindowsBatchValueKind = "raw"): string | null {
   if (!value) return null;
@@ -71,6 +73,91 @@ function taskXmlRunLevelAcceptable(principal: string): boolean {
   return value === "leastprivilege" || value === "highestavailable";
 }
 
+// #1942/#1849: a power loss between the two renames of an update leaves no package folder. This wrapper lives outside
+// the package tree, so it can put the previous version back when the launcher itself is gone.
+const packageRestoreLines = [
+  ":restore_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
+  // Every updater swaps whole folders, so an interrupted swap leaves none. A folder that is there, even an
+  // incomplete one, belongs to somebody else, such as an npm install that is still running.
+  'if exist "%OCX_PKG_DIR%" goto no_backup',
+  // While a state restore of any update is unfinished, or its record cannot be read, some files are from before the
+  // update and some from after it, and no version may be put back over them. This is unfinishedRestore in
+  // src/update/npm-state-snapshot.mjs: only an attempt without both files, or with one of these three states, is safe.
+  // A fence is one line that starts with these fields, names one state and ends with a value. Any other text counts as
+  // unfinished. This is no JSON parser: the updater replaces the file as a whole, and a program that could parse it would be
+  // one more thing that has to work here. "find" writes the line end of Windows, without which findstr knows no end of a line.
+  'set "OCX_RESTORE_OPEN="',
+  // A folder that may not be listed looks like an empty one to "for" and "if exist".
+  'if exist "%OPENCODEX_HOME%\\backups" (dir /a "%OPENCODEX_HOME%\\backups" >nul 2>&1 || set "OCX_RESTORE_OPEN=1")',
+  'for /d %%S in ("%OPENCODEX_HOME%\\backups\\update-*") do for /f "tokens=1* delims=-" %%T in ("%%~nxS") do (',
+  '  dir /a "%%S" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '  if exist "%%S\\update-snapshot-fence.json" (',
+  "    findstr /r " + ["creating", "incomplete", "complete"].map(state => '/c:"^{.schema.:1,.attemptId.:.%%U.,.state.:.' + state + '.[,}]"').join(" ")
+    + ' "%%S\\update-snapshot-fence.json" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '    findstr /r /c:".state.:.in-progress." /c:".state.:.failed." "%%S\\update-snapshot-fence.json" >nul 2>&1 && set "OCX_RESTORE_OPEN=1"',
+  '    "%SystemRoot%\\System32\\find.exe" /v "" <"%%S\\update-snapshot-fence.json" | findstr /r /c:"[^:,{]}$" >nul 2>&1 || set "OCX_RESTORE_OPEN=1"',
+  '  ) else if exist "%%S\\update-snapshot-manifest.json" set "OCX_RESTORE_OPEN=1"',
+  ")",
+  "if defined OCX_RESTORE_OPEN goto restore_open",
+  'if exist "%OCX_PKG_DIR%\\..\\.ocx-restore" goto restore_kept',
+  // Without that file a journal says that no swap was interrupted. Older backups are from before it.
+  'if exist "%OPENCODEX_HOME%\\update\\journal.json" goto no_backup',
+  'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
+  '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
+  '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
+  '    if exist "%OCX_PKG_DIR%\\package.json" (',
+  "      goto backup_restored",
+  "    )",
+  "  )",
+  ")",
+  "goto no_backup",
+  // The updater names the one folder to put back before it moves anything (markRestorable in src/update/lkg.mjs).
+  // The name is only compared, and nothing from the kept version runs, because this process holds the service token.
+  ":restore_kept",
+  // The updater may still be alive between its renames, which takes it an instant.
+  "ping -n 6 127.0.0.1 >nul",
+  'if exist "%OCX_PKG_DIR%" goto no_backup',
+  'for /f "delims=" %%B in (\'dir /b /ad "%OCX_PKG_DIR%\\..\\.ocx-lkg-*" 2^>nul\') do (',
+  '  findstr /l /x /c:"%%B" "%OCX_PKG_DIR%\\..\\.ocx-restore" >nul 2>&1 && ren "%OCX_PKG_DIR%\\..\\%%B" "opencodex" >nul 2>&1 && goto kept_restored',
+  ")",
+  ":no_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
+  "goto :eof",
+  ":restore_open",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] nothing was put back, because restoring the settings from before an update is not finished',
+  "goto :eof",
+  // Unlike "move", "ren" fails when a package folder came back in the meantime. Bun starts next, without the launcher
+  // that would remove the file.
+  ":kept_restored",
+  'del /f /q "%OCX_PKG_DIR%\\..\\.ocx-restore" >nul 2>&1',
+  ":backup_restored",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
+  "goto :eof",
+];
+
+// A Desktop runtime has no package folder, so OCX_PKG_DIR is unset and this restores nothing. The lines stay exactly
+// as v2.100.38 wrote them: src/service-manager-probe.ts recognizes an installed wrapper of a release by this text, and
+// an unrecognized one makes the ownership of the service unknown.
+const standaloneRestoreLines = [
+  ":restore_backup",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
+  'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
+  '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
+  '    if exist "%OCX_PKG_DIR%" rmdir /s /q "%OCX_PKG_DIR%" 2>nul',
+  '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
+  '    if exist "%OCX_PKG_DIR%\\package.json" (',
+  "      goto backup_restored",
+  "    )",
+  "  )",
+  ")",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
+  "goto :eof",
+  ":backup_restored",
+  '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
+  "goto :eof",
+];
+
 /**
  * Batch wrapper the scheduled task runs: restarts the proxy on exit, restores a transactional-update
  * backup when the install is gone, and waits while bundled Bun is still npm's placeholder.
@@ -84,7 +171,7 @@ export function buildWindowsServiceScript(
   entry = cliEntry(),
   port = resolveServiceListenPort(),
   proxyEnv: { name: string; value: string }[] = resolvedProxyEnv(),
-  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number } = {},
+  options: { desktopRuntimeWaits?: number; desktopRuntimeQuickExits?: number; selector?: ServiceSelector | null } = {},
 ): string {
   // Provenance rides along with the entry: a second durableBunRuntime() call here could
   // resolve differently from the binary the caller actually baked.
@@ -94,6 +181,12 @@ export function buildWindowsServiceScript(
   const waits = options.desktopRuntimeWaits ?? DESKTOP_RUNTIME_WAITS;
   const quickExits = options.desktopRuntimeQuickExits ?? DESKTOP_RUNTIME_QUICK_EXITS;
   const path = filterTransientServicePath(process.env.PATH ?? "", ";", "win32");
+  // The forms with a Desktop runtime have none. Their text stays that of v2.100.38 (src/service-manager-probe.ts).
+  const selector = options.selector === undefined ? serviceSelector({ bun, cli }) : options.selector;
+  const selectorLines = cli && selector ? windowsSelectorLines({
+    ...selector, port, logVariable: "OCX_SERVICE_LOG",
+    escape: value => windowsEnvIndirectBatchValue(value, windowsBatchValue),
+  }) : null;
   const lines = [
     "@echo off",
     "setlocal EnableExtensions DisableDelayedExpansion",
@@ -133,6 +226,8 @@ export function buildWindowsServiceScript(
     '>>"%OCX_SERVICE_LOG%" echo opencodex_home="%OPENCODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo codex_home="%CODEX_HOME%"',
     '>>"%OCX_SERVICE_LOG%" echo token_file="%OCX_API_TOKEN_FILE%"',
+    // Ahead of the checks below, because the package folder may be missing.
+    ...(selectorLines?.before ?? []),
     // The package backup restore needs OCX_PKG_DIR, which a Desktop-runtime wrapper never has.
     fallback ? null : 'if not exist "%OCX_BUN%" (',
     fallback ? null : "  call :restore_backup",
@@ -157,7 +252,6 @@ export function buildWindowsServiceScript(
     cli ? ")" : null,
     cli ? 'if not exist "%OCX_CLI%" goto cli_missing' : null,
     cli ? `"%OCX_BUN%" "%OCX_CLI%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1` : `"%OCX_BUN%" start --port ${port} >>"%OCX_SERVICE_LOG%" 2>&1`,
-    // Stop commands kill the wrapper; a zero child exit alone is not a stop request.
     `if "%ERRORLEVEL%"=="${WINDOWS_WRAPPER_STAY_OUT_EXIT_CODE}" goto stopped`,
     '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] child exited with code %ERRORLEVEL%; restarting in 5s',
     // A Desktop runtime that keeps exiting within the minute it started is treated as broken.
@@ -218,26 +312,8 @@ export function buildWindowsServiceScript(
     cli ? '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] installation is incomplete: CLI entry is missing; reinstall opencodex, then run ocx service repair' : null,
     cli ? "exit /b 3" : null,
     "",
-    // #1942/#1849: a power loss mid-swap leaves the live package dir missing/broken and
-    // a sibling .ocx-backup-* holding the previous version. This wrapper lives OUTSIDE
-    // the package tree, so it can restore when the launcher itself is gone — the exact
-    // window the in-launcher boot probe cannot reach.
-    ":restore_backup",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] install incomplete - looking for a transactional-update backup to restore',
-    'for /f "delims=" %%B in (\'dir /b /ad /o-n "%OCX_PKG_DIR%\\..\\.ocx-backup-*" 2^>nul\') do (',
-    '  if exist "%OCX_PKG_DIR%\\..\\%%B\\opencodex\\package.json" (',
-    '    if exist "%OCX_PKG_DIR%" rmdir /s /q "%OCX_PKG_DIR%" 2>nul',
-    '    move "%OCX_PKG_DIR%\\..\\%%B\\opencodex" "%OCX_PKG_DIR%" >nul 2>&1',
-    '    if exist "%OCX_PKG_DIR%\\package.json" (',
-    "      goto backup_restored",
-    "    )",
-    "  )",
-    ")",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] no restorable backup found',
-    "goto :eof",
-    ":backup_restored",
-    '>>"%OCX_SERVICE_LOG%" echo [%DATE% %TIME%] restored previous install from transactional-update backup',
-    "goto :eof",
+    ...(cli ? packageRestoreLines : standaloneRestoreLines),
+    ...(selectorLines?.routines ?? []),
   ].filter((line): line is string => Boolean(line));
   return `${lines.join("\r\n")}\r\n`;
 }
@@ -247,7 +323,6 @@ export function buildWindowsSchtasksCreateArgs(script = windowsServiceScriptPath
   return ["/create", "/tn", TASK, "/xml", xml, "/f"];
 }
 
-/** Build the fixed scheduler-create command from an explicit staged XML document. */
 export function buildWindowsSchtasksCreateArgsForXml(xml: string, replace = true): string[] {
   return ["/create", "/tn", TASK, "/xml", xml, ...(replace ? ["/f"] : [])];
 }
@@ -315,7 +390,7 @@ export type WindowsTaskLaunchMode =
   | { readonly kind: "interactive" }
   | WindowsTaskHeadlessLaunchMode;
 
-export interface WindowsTaskHeadlessLaunchMode {
+interface WindowsTaskHeadlessLaunchMode {
   readonly kind: "headless";
   /** The BootTrigger `<Delay>` (an XML duration such as `PT30S`), or null for none. */
   readonly bootDelay: string | null;
@@ -736,7 +811,6 @@ function windowsTaskCommonHealthy(
     && windowsTaskActionMatches(xml, launcher, wscript, allowLossyPaths);
 }
 
-/** Validate the stable OpenCodex action, principal, settings, and logon trigger. */
 function windowsTaskRegistrationBaseHealthy(
   xml: string,
   wscript = windowsWscript(),
@@ -904,7 +978,6 @@ export function windowsTaskPreservedLaunchMode(
     : WINDOWS_TASK_INTERACTIVE_MODE;
 }
 
-/** Validate the security/lifecycle-critical fields of the registered scheduler task. */
 export function windowsTaskRegistrationHealthy(
   xml: string,
   wscript = windowsWscript(),
@@ -944,7 +1017,6 @@ function windowsTaskHasNoSessionRecoveryTriggers(triggers: string): boolean {
     && !taskXmlHasPrefixedTag(triggers, "SessionStateChangeTrigger");
 }
 
-/** Stop accepts every recognized shape, including a disabled task, with exact ownership. */
 export function windowsTaskRegistrationMatchesForStop(xml: string, launcher: string, userIds: readonly string[]): boolean {
   if (windowsTaskHeadlessLaunchMode(xml) !== null) {
     return windowsTaskHeadlessRegistrationHealthy(xml, windowsWscript(), launcher, userIds, { allowLossyPaths: false, allowDisabled: true });
@@ -955,6 +1027,305 @@ export function windowsTaskRegistrationMatchesForStop(xml: string, launcher: str
   const legacy = windowsTaskHasNoSessionRecoveryTriggers(triggers);
   return windowsTaskLogonScopeMatches(triggers, userIds, legacy)
     && (legacy || windowsTaskHasSessionRecoveryTriggers(triggers, userIds));
+}
+
+type WindowsTaskXmlOwnership = "ours" | "foreign" | "lossy-other" | "unknown";
+
+const WINDOWS_LAUNCHER_BASENAMES = new Set(["opencodex-service-launcher.vbs", "opencodex-service-launcher.js"]);
+const WINDOWS_SHORT_NAME_SEGMENT = /^[^\\]{1,6}~\d+(?:\.[^\\]{1,3})?$/i;
+const UNSUPPORTED_XML_ENTITY = /&(?!amp;|lt;|gt;|quot;|apos;)/;
+const WINDOWS_USER_SID = /^S-1-(?:5-21|12-1)(?:-\d{1,10}){4}$/i;
+const WINDOWS_SID_PREFIX = /^S-\d+-/i;
+const WINDOWS_NON_USER_ACCOUNT_PATTERNS: readonly RegExp[] = [
+  /^nt service\\/i,
+  /^builtin\\/i,
+  /^window manager\\/i,
+  /^font driver host\\/i,
+  /^iis apppool\\/i,
+  /(?:^|\\)(?:nt[- ]?autorit[^\\]*|autorit[eéàa][^\\]*nt|autoridad nt|autoridade nt|zarz[aą]dzanie nt|nt instans)\\/i,
+  /(?:^|\\)(?:system|syst[eè]me|sistema|система|localsystem|local ?service|network ?service|lokaler dienst|netzwerkdienst|service local|service r[eé]seau|servicio local|servicio de red|servi[cç]o local|servi[cç]o de rede|servizio locale|servizio di rete|trustedinstaller|administrators|everyone|anonymous logon|authenticated users)$/i,
+];
+
+function normalizeWindowsTaskPath(value: string): string {
+  const trimmed = value.trim();
+  const stripped = trimmed.startsWith("\\\\?\\") ? trimmed.slice(4) : trimmed;
+  return win32.normalize(stripped.replace(/\//g, "\\")).replace(/[\\]+$/, "").toLowerCase();
+}
+
+function windowsTaskPathHasUnsafeSegments(value: string): boolean {
+  const trimmed = value.trim();
+  const stripped = trimmed.startsWith("\\\\?\\") ? trimmed.slice(4) : trimmed;
+  const parts = stripped.replace(/\//g, "\\").split("\\");
+  const start = /^[a-z]:$/i.test(parts[0] ?? "") || parts[0] === "" ? 1 : 0;
+  for (let i = start; i < parts.length; i += 1) {
+    const segment = parts[i]!;
+    if (!segment || segment === "." || segment === ".." || /[.\s]$/.test(segment) || segment.includes(":")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function windowsTaskPathIsAbsoluteLocal(value: string, allowPosixRoot: boolean): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const stripped = trimmed.startsWith("\\\\?\\") ? trimmed.slice(4) : trimmed;
+  // Reject UNC paths (\\server\share or \\?\UNC\...) and drive-relative paths (C:foo).
+  if (/^\\\\/.test(stripped) || /^unc\\/i.test(stripped)) return false;
+  if (/^[a-z]:[\\/]/i.test(stripped)) return true;
+  return allowPosixRoot && trimmed.startsWith("/") && !trimmed.startsWith("//");
+}
+
+function windowsTaskPathInsideDir(candidate: string, dir: string): boolean {
+  const root = normalizeWindowsTaskPath(dir);
+  const path = normalizeWindowsTaskPath(candidate);
+  const rel = win32.relative(root, path);
+  return rel === "" || (rel !== ".." && !rel.startsWith("..\\") && !win32.isAbsolute(rel));
+}
+
+/**
+ * True when an unverified foreign directory could be a Windows 8.3 short-name alias of this home's
+ * directory (for example `C:\Users\ADMINI~1\.opencodex` vs `C:\Users\Administrator\.opencodex`).
+ * Only matches equal-depth paths on the same drive where every differing segment carries an 8.3
+ * `~N` suffix, so distinct sibling homes under `%TEMP%` (e.g. `RUNNER~1\...\home-a` vs `home-b`)
+ * remain distinguishable without probing untrusted paths on disk.
+ */
+function windowsDirMayBeShortNameAlias(candidateDir: string, homeDir: string): boolean {
+  const a = normalizeWindowsTaskPath(candidateDir).split("\\");
+  const b = normalizeWindowsTaskPath(homeDir).split("\\");
+  if (a.length !== b.length || a[0] !== b[0]) return false;
+  let sawShortName = false;
+  for (let i = 1; i < a.length; i += 1) {
+    if (a[i] === b[i]) continue;
+    if (!WINDOWS_SHORT_NAME_SEGMENT.test(a[i]!) && !WINDOWS_SHORT_NAME_SEGMENT.test(b[i]!)) return false;
+    sawShortName = true;
+  }
+  return sawShortName;
+}
+
+function taskXmlSingleDecodedValue(xml: string, tag: string): string | null {
+  if (taskXmlHasPrefixedTag(xml, tag) || taskXmlElementCount(xml, tag) !== 1) return null;
+  const value = new RegExp(`<${tag}(?:\\s[^>]*?)?>([^<]*)<\\/${tag}>`, "i").exec(xml)?.[1];
+  if (value === undefined || UNSUPPORTED_XML_ENTITY.test(value)) return null;
+  return taskXmlDecodeEntities(value).trim();
+}
+
+function taskXmlExecChildrenAcceptable(execBody: string): boolean {
+  if (taskXmlHasPrefixedTag(execBody, "WorkingDirectory") || taskXmlElementCount(execBody, "WorkingDirectory") > 1) {
+    return false;
+  }
+  const withoutEmptyWorkDir = execBody.replace(/<WorkingDirectory(?:\s[^>]*?)?(?:\/>|>\s*<\/WorkingDirectory>)/i, "");
+  if (taskXmlElementCount(withoutEmptyWorkDir, "WorkingDirectory") > 0) return false;
+  return taskXmlOnlyChildren(withoutEmptyWorkDir, ["Command", "Arguments"]);
+}
+
+function windowsTaskUserIdAcceptableForOwnership(userId: string): boolean {
+  const trimmed = userId.trim();
+  if (!trimmed) return false;
+  if (WINDOWS_SID_PREFIX.test(trimmed)) {
+    return WINDOWS_USER_SID.test(trimmed)
+      && trimmed.split("-").slice(-4).every(part => Number(part) <= 0xffff_ffff);
+  }
+  if (WINDOWS_TASK_SERVICE_ACCOUNTS.includes(trimmed.toLowerCase())) return false;
+  return !WINDOWS_NON_USER_ACCOUNT_PATTERNS.some(pattern => pattern.test(trimmed));
+}
+
+function windowsTaskXmlInteractiveOrHeadlessShape(
+  xml: string,
+  extractedLauncher: string,
+  wscript: string,
+  allowLossyPaths: boolean,
+): boolean {
+  const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
+  if (windowsTaskHeadlessLaunchMode(xml) !== null) {
+    const principal = taskXmlSection(taskXmlSection(scrubbed, "Principals"), "Principal");
+    const userId = taskXmlSingleDecodedValue(principal, "UserId");
+    return userId !== null
+      && taskXmlElementCount(principal, "GroupId") === 0
+      && !taskXmlHasPrefixedTag(principal, "GroupId")
+      && windowsTaskUserIdAcceptableForOwnership(userId)
+      && windowsTaskCommonHealthy(xml, wscript, extractedLauncher, { allowLossyPaths, allowDisabled: true });
+  }
+  if (taskXmlHasPrefixedTag(scrubbed, "Principals") || taskXmlElementCount(scrubbed, "Principals") !== 1
+    || taskXmlHasPrefixedTag(scrubbed, "Principal") || taskXmlElementCount(scrubbed, "Principal") !== 1) return false;
+  const principals = taskXmlSection(scrubbed, "Principals");
+  const principal = taskXmlSection(principals, "Principal");
+  if (!taskXmlOnlyChildren(principal, WINDOWS_TASK_HEADLESS_PRINCIPAL_CHILDREN)) return false;
+  if (taskXmlElementCount(principal, "GroupId") > 0 || taskXmlHasPrefixedTag(principal, "GroupId")) return false;
+  if (taskXmlHasPrefixedTag(principal, "UserId")) return false;
+  const principalUserIdCount = taskXmlElementCount(principal, "UserId");
+  if (principalUserIdCount > 1) return false;
+  if (principalUserIdCount === 1) {
+    const userId = taskXmlSingleDecodedValue(principal, "UserId");
+    if (userId === null || !windowsTaskUserIdAcceptableForOwnership(userId)) return false;
+  }
+  if (!taskXmlDecodedValueEquals(principal, "LogonType", "InteractiveToken") || !taskXmlRunLevelAcceptable(principal)) return false;
+  if (taskXmlHasPrefixedTag(scrubbed, "Triggers") || taskXmlElementCount(scrubbed, "Triggers") !== 1) return false;
+  const triggers = taskXmlSection(scrubbed, "Triggers");
+  if (taskXmlHasPrefixedTag(triggers, "LogonTrigger") || taskXmlElementCount(triggers, "LogonTrigger") !== 1) return false;
+  if (taskXmlHasPrefixedTag(triggers, "SessionStateChangeTrigger")
+    || taskXmlHasPrefixedTag(triggers, "UserId")
+    || taskXmlHasPrefixedTag(triggers, "GroupId")
+    || taskXmlElementCount(triggers, "GroupId") > 0) return false;
+  const logon = taskXmlSection(triggers, "LogonTrigger");
+  if (!taskXmlOptionalValueEquals(logon, "Enabled", "true")) return false;
+  const logonUserIds = taskXmlElementCount(logon, "UserId");
+  if (logonUserIds > 1) return false;
+  let logonUser: string | null = null;
+  if (logonUserIds === 1) {
+    logonUser = taskXmlSingleDecodedValue(logon, "UserId");
+    if (logonUser === null || !windowsTaskUserIdAcceptableForOwnership(logonUser)) return false;
+  }
+  const legacy = windowsTaskHasNoSessionRecoveryTriggers(triggers);
+  if (!legacy) {
+    if (logonUser === null) return false;
+    const sessionTriggers = triggers.match(/<SessionStateChangeTrigger(?:\s[^>]*)?>[\s\S]*?<\/SessionStateChangeTrigger>/gi) ?? [];
+    if (sessionTriggers.length !== taskXmlElementCount(triggers, "SessionStateChangeTrigger")) return false;
+    const expectedScope = logonUser.toLowerCase();
+    for (const element of sessionTriggers) {
+      const scope = taskXmlSingleDecodedValue(element, "UserId");
+      const stateChange = taskXmlSingleDecodedValue(element, "StateChange");
+      if (scope === null || scope.toLowerCase() !== expectedScope
+        || !taskXmlOptionalValueEquals(element, "Enabled", "true")
+        || stateChange === null
+        || !WINDOWS_SESSION_RECOVERY_STATE_CHANGES.some(valid => valid.toLowerCase() === stateChange.toLowerCase())) {
+        return false;
+      }
+    }
+    const hasAllRecovery = WINDOWS_SESSION_RECOVERY_STATE_CHANGES.every(stateChange =>
+      sessionTriggers.some(element =>
+        taskXmlSingleDecodedValue(element, "StateChange")?.toLowerCase() === stateChange.toLowerCase()));
+    if (!hasAllRecovery) return false;
+  }
+  return windowsTaskCommonHealthy(xml, wscript, extractedLauncher, { allowLossyPaths, allowDisabled: true });
+}
+
+/**
+ * Classify a registered root `\opencodex-proxy` task XML for Part A's registration probe.
+ *
+ * Fail-closed by construction:
+ * - `"ours"`: valid OpenCodex task XML whose launcher matches this home's canonical launcher
+ *   paths (lexical, realpath/junction/subst, or `#3064` lossy match when `allowLossyPaths` is true).
+ * - `"foreign"`: positively verified valid OpenCodex task XML whose launcher is an unambiguous,
+ *   canonical absolute local launcher path (`opencodex-service-launcher.vbs` or `.js`) belonging
+ *   to another home (no traversal, no trailing-dot/space/ADS segments, no numeric XML entities,
+ *   no console code-page ambiguity, no local realpath/junction/subst or 8.3 short-name alias
+ *   ambiguity with this home). Part A maps this to `absent` so it never stops another home's task.
+ * - `"lossy-other"`: valid OpenCodex task XML from console `schtasks /query /xml` that did not
+ *   match this home while either the reported path or this home carries non-ASCII or substitution
+ *   characters (`#3064`, OEMCP/1252 mojibake, `WideCharToMultiByte` best-fit mapping), so the
+ *   caller must consult lossless COM UTF-8 XML within its remaining budget before deciding.
+ * - `"unknown"`: empty, truncated, malformed, tampered, non-OpenCodex, or ambiguous registration.
+ */
+export function classifyWindowsTaskXmlOwnership(
+  xml: string,
+  launchers: readonly string[] = windowsLauncherPaths(),
+  wscript = windowsWscript(),
+  options: { allowLossyPaths?: boolean } = {},
+): WindowsTaskXmlOwnership {
+  if (!xml.trim()) return "unknown";
+  const allowLossyPaths = options.allowLossyPaths ?? false;
+  const scrubbed = taskXmlWithoutCommentsAndCdata(xml);
+  if (taskXmlElementCount(scrubbed, "Data") > 0 || taskXmlHasPrefixedTag(scrubbed, "Data")) return "unknown";
+  if (taskXmlHasPrefixedTag(scrubbed, "Task") || taskXmlElementCount(scrubbed, "Task") !== 1
+    || !/<\/Task>\s*$/i.test(scrubbed.trim())) return "unknown";
+  if (taskXmlHasPrefixedTag(scrubbed, "Actions") || taskXmlHasPrefixedTag(scrubbed, "Exec")
+    || taskXmlElementCount(scrubbed, "Actions") !== 1 || taskXmlElementCount(scrubbed, "Exec") !== 1) return "unknown";
+  const actions = taskXmlSection(scrubbed, "Actions");
+  const exec = /<Exec(?:\s[^>]*)?>([\s\S]*?)<\/Exec>/i.exec(actions);
+  if (!exec || actions.replace(exec[0], "").trim() !== "") return "unknown";
+  const execBody = exec[1]!;
+  if (!taskXmlExecChildrenAcceptable(execBody)) return "unknown";
+  const command = taskXmlSingleDecodedValue(execBody, "Command");
+  const args = taskXmlSingleDecodedValue(execBody, "Arguments");
+  if (command === null || args === null) return "unknown";
+  const commandMatches = allowLossyPaths
+    ? taskXmlLossyValueEquals(command, wscript)
+    : command.toLowerCase() === wscript.trim().toLowerCase();
+  if (!commandMatches) return "unknown";
+  const launcherMatch = /^\/b \/nologo "([^"\r\n]+)"$/i.exec(args);
+  if (!launcherMatch) return "unknown";
+  const extractedLauncher = launcherMatch[1]!;
+  if (extractedLauncher !== extractedLauncher.trim()
+    || /[\\/]$/.test(extractedLauncher)
+    || /[*<>|"\x00-\x1f]/.test(extractedLauncher)
+    || windowsTaskPathHasUnsafeSegments(extractedLauncher)) return "unknown";
+  if (!windowsTaskXmlInteractiveOrHeadlessShape(xml, extractedLauncher, wscript, allowLossyPaths)) return "unknown";
+
+  const candidateLaunchers = new Set<string>();
+  const homeDirs = new Set<string>();
+  for (const launcher of launchers) {
+    if (!launcher.trim()) continue;
+    candidateLaunchers.add(launcher);
+    const dir = win32.dirname(launcher);
+    homeDirs.add(dir);
+    try {
+      const realDir = realpathSync.native(dir);
+      if (realDir && realDir !== dir) {
+        homeDirs.add(realDir);
+        candidateLaunchers.add(join(realDir, win32.basename(launcher)));
+      }
+    } catch { /* temp/uncreated or cross-platform synthetic test path */ }
+  }
+  if (candidateLaunchers.size === 0) return "unknown";
+
+  const normalizedExtracted = normalizeWindowsTaskPath(extractedLauncher);
+  for (const candidate of candidateLaunchers) {
+    const normalizedCandidate = normalizeWindowsTaskPath(candidate);
+    if (normalizedExtracted === normalizedCandidate) return "ours";
+    if (allowLossyPaths && taskXmlLossyValueEquals(normalizedExtracted, normalizedCandidate)) return "ours";
+  }
+  for (const dir of homeDirs) {
+    if (windowsTaskPathInsideDir(extractedLauncher, dir)) return "unknown";
+  }
+
+  // Never prove foreign ownership from console schtasks output when either path involves non-ASCII
+  // or substitution characters: OEMCP/1252 mojibake (e.g. `José` -> `Jos‚`), CP949-as-1252, and
+  // WideCharToMultiByte best-fit mapping (e.g. `Jānis` -> `Janis`) can differ without `?`/U+FFFD.
+  if (allowLossyPaths) {
+    const hasConsoleLossRisk = /[?\uFFFD]/.test(extractedLauncher)
+      || /[^\x00-\x7F]/.test(extractedLauncher)
+      || [...candidateLaunchers].some(path => /[^\x00-\x7F]/.test(path));
+    if (hasConsoleLossRisk) return "lossy-other";
+  } else if (/[?\uFFFD]/.test(extractedLauncher)) {
+    return "unknown";
+  }
+
+  const allowPosixRoot = process.platform !== "win32" && [...candidateLaunchers].some(path => path.startsWith("/"));
+  if (!windowsTaskPathIsAbsoluteLocal(extractedLauncher, allowPosixRoot)) return "unknown";
+  if (!WINDOWS_LAUNCHER_BASENAMES.has(win32.basename(normalizedExtracted))) return "unknown";
+
+  // Check reverse junction / symlink / subst aliasing on local paths (never UNC, already rejected above).
+  const extractedDir = win32.dirname(extractedLauncher);
+  const dirsToCheck = new Set<string>([extractedDir]);
+  for (const target of [extractedLauncher, extractedDir]) {
+    try {
+      const real = realpathSync.native(target);
+      if (!real) continue;
+      if (!windowsTaskPathIsAbsoluteLocal(real, allowPosixRoot)) return "unknown";
+      const normalizedReal = normalizeWindowsTaskPath(real);
+      for (const candidate of candidateLaunchers) {
+        if (normalizedReal === normalizeWindowsTaskPath(candidate)) return "ours";
+      }
+      for (const dir of homeDirs) {
+        if (target === extractedDir && normalizedReal === normalizeWindowsTaskPath(dir)) return "ours";
+        if (windowsTaskPathInsideDir(real, dir)) return "unknown";
+      }
+      dirsToCheck.add(target === extractedDir ? real : win32.dirname(real));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (!code || (code !== "ENOENT" && code !== "ENOTDIR" && code !== "EACCES" && code !== "EPERM")) {
+        return "unknown";
+      }
+    }
+  }
+
+  for (const candidateDir of dirsToCheck) {
+    for (const dir of homeDirs) {
+      if (windowsDirMayBeShortNameAlias(candidateDir, dir)) return "unknown";
+    }
+  }
+  return "foreign";
 }
 
 export interface WindowsSchedulerXmlState {
@@ -987,7 +1358,6 @@ export function readWindowsSchedulerXmlState(
 }
 
 // ── macOS (launchd) ──
-/** Read a file as UTF-8, or null when it is absent/unreadable. */
 export function readTextOrNull(path: string): string | null {
   try {
     return readFileSync(path, "utf8");

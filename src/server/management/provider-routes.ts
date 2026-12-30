@@ -1,3 +1,5 @@
+import { rebaseAdoptedKeys } from "../../config/live-reconcile";
+import { throwNewerVersionRefusal } from "../../config/persisted-mutation";
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
 import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
@@ -234,7 +236,6 @@ type ProviderEditorCandidateResult =
 
 type ProviderEditorMutationValue = ProviderEditorCandidateResult;
 
-/** Build and validate a complete candidate without mutating the caller's snapshot. */
 function providerEditorCandidate(
   persisted: OcxConfig,
   baseline: ProviderEditorConfigDTO,
@@ -357,9 +358,9 @@ function adoptProviderEditorCandidate(live: OcxConfig, persisted: OcxConfig): vo
   else live.disabledModels = [...persisted.disabledModels];
   if (persisted.modelDiscovery === undefined) delete live.modelDiscovery;
   else live.modelDiscovery = structuredClone(persisted.modelDiscovery);
+  rebaseAdoptedKeys(live, ["defaultProvider", "providers", "customModels", "providerContextCaps", "providerContextCapValues", "disabledModels", "modelDiscovery"]);
 }
 
-/** Validate the canonical OpenAI soft-budget overlay against a fresh registry seed. */
 function canonicalOpenAiBudgetPatchError(
   provider: OcxProviderConfig,
   rawBody: Record<string, unknown>,
@@ -625,6 +626,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
         },
       };
     });
+    throwNewerVersionRefusal(outcome);
     if (outcome.status === "unavailable") {
       const code = outcome.reason === "conflict" ? "provider_config_conflict" : "provider_config_unavailable";
       return jsonResponse({ error: "provider config changed before it could be saved", code }, 409);
@@ -805,9 +807,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     if (!submittedAnnotateEmptyToolOutputs && existing?.annotateEmptyToolOutputs !== undefined) {
       prov.annotateEmptyToolOutputs = existing.annotateEmptyToolOutputs;
     }
-    // The provider add/edit form may omit this transport option. Preserve the stored value
-    // during a full overwrite; PATCH remains the explicit mutation path, and `!== undefined`
-    // keeps an operator's explicit false from being treated as absent.
     if (!submittedUpstreamWebsocket && existing?.upstreamWebsocket !== undefined) {
       prov.upstreamWebsocket = existing.upstreamWebsocket;
     }
@@ -821,10 +820,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     // provider to a new destination; the upstream compatibility settings do not.
     carryProviderCompatFields(prov, config.providers[name], overwriteSample);
     if (existing?.modelContextWindows) {
-      // When the client did send a map, its keys win and the user's other keys survive. When
-      // it did not, the stored value is the user's map alone: merging the registry seed in
-      // would persist seed keys into user config as a side effect of an unrelated save, and
-      // router.ts already fills registry values beneath user entries at resolve time.
       prov.modelContextWindows = submittedModelContextWindows
         ? { ...existing.modelContextWindows, ...(prov.modelContextWindows ?? {}) }
         : { ...existing.modelContextWindows };
@@ -1339,9 +1334,6 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
           (pageUrl, signal) => providerOutboundGet(name, prov, pageUrl, { headers, signal }, outboundDependencies(pageUrl)))
         : { ok: true as const, value: bounded.value };
       if (!listing.ok) return jsonResponse({ ok: false, latencyMs, error: `upstream Vertex model listing is incomplete: ${listing.diagnostic}` });
-      // OpenAI-style lists (and Together top-level arrays) use the same validation/dedupe/filter
-      // as catalog discovery. Google AI Studio parses the native `models[]` envelope and filters to
-      // `generateContent`, while other providers fall back to generic envelope rows if they return `models[]`.
       const record = listing.value !== null && typeof listing.value === "object" && !Array.isArray(listing.value)
         ? listing.value as Record<string, unknown>
         : undefined;

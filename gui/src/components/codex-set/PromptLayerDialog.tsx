@@ -4,17 +4,6 @@ import { navigateHash } from "../../hash-routing";
 import type { LayerDescriptorDto, PromptProbeDto, ToggleStateDto } from "../../pages/codex-set-prompt";
 import { CLASS_LABEL_KEYS, LAYER_ABOUT_KEYS, LAYER_CONDITION_KEYS, LAYER_LABEL_KEYS } from "./prompt-layer-copy";
 
-/**
- * Read-only detail for a built-in layer (ask item 8).
- *
- * There is no rendered prompt text here, and that is deliberate. Codex exposes
- * no API for a layer's assembled body, and reconstructing one would mean
- * reimplementing world_state.rs against a moving target. The dialog explains the
- * layer, names its key, and shows this file's value - the honest scope. Saying so
- * plainly beats an empty panel the reader has to interpret.
- *
- * No textarea, no Save. Escape closes and returns focus to the trigger.
- */
 export default function PromptLayerDialog({
   descriptor,
   toggle,
@@ -184,10 +173,6 @@ export default function PromptLayerDialog({
             <pre className="api-code codex-set-layer-dialog__text">{text.text}</pre>
           </>
         ) : (
-          // Each absent case has a different cause, and saying which one is the
-          // difference between a limit and a bug. When the probe itself failed,
-          // the failure kind names the cause: a missing binary, an old Codex, or
-          // unparseable output are different fixes, and "unavailable" hid all three.
           <>
             <p className="muted small codex-set-layer-dialog__no-text">
               {text?.reason === "empty-source"

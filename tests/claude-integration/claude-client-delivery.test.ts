@@ -60,7 +60,6 @@ afterEach(() => {
 const chunk = (delta: Record<string, unknown>, finish: string | null = null) =>
   `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", model: "g", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
 
-/** One Chat SSE body in a single network chunk: a heartbeat, reasoning, two text deltas and the end. */
 const SINGLE_CHUNK_SSE = ": keep-alive\n\n"
   + chunk({ role: "assistant", reasoning_content: "thinking" })
   + chunk({ content: "Hel" })
@@ -122,7 +121,6 @@ describe("Claude Messages client delivery (#9692)", () => {
     expect(delivery.firstTextMs).toBeGreaterThanOrEqual(0);
     expect(delivery.lastTextMs).toBeGreaterThanOrEqual(delivery.firstTextMs!);
     expect(JSON.stringify(delivery)).not.toContain("Hel");
-    // The same counters reach usage.jsonl, so they survive a restart.
     expect(readRecentUsageEntries(20).find(entry => entry.requestId === row.requestId)?.clientDelivery).toEqual(delivery);
   });
 
@@ -225,7 +223,6 @@ describe("Claude Messages client delivery (#9692)", () => {
     };
     expect(listClientDeliveryLiveSnapshots({ requestId })[0]?.clientDelivery)
       .toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
-    // The bridge prelude has already relayed frames with zero semantic bytes: an observed zero.
     expect(listClientDeliveryLiveSnapshots({ requestId })[0]?.upstreamGeneration?.semanticBytes).toBe(0);
     const url = new URL(`http://localhost/api/logs?requestId=${encodeURIComponent(requestId)}`);
     const managementResponse = await handleManagementAPI(new ManagementRequest(url), url, cfg);

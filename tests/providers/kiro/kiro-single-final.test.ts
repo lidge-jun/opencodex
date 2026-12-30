@@ -213,7 +213,6 @@ describe("Kiro single final answer (#6270)", () => {
       };
       expect(wire.profileArn).toBe(profileArn);
       expect(wire.conversationState.conversationId).toBe(conversationId);
-      // `_anthropicInbound` suppresses the Codex-oriented tool-catalog nudge on both sends.
       expect(req.body).not.toContain("Tool contract: use the current tool catalog as ground truth.");
     }
 

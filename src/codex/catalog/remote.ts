@@ -209,15 +209,7 @@ function mapSerializationFailure<T>(outcome: CatalogSerializationOutcome<T>): ne
   throw new RemoteCatalogError(code, `Remote catalog installation unavailable (${outcome.reason})`);
 }
 
-/**
- * Put the catalog file back the way this pull found it.
- *
- * `replaceActiveCodexCatalog` is an atomic FILE write; the serialization permit rolls back the
- * SQLite transaction and nothing on disk. Without this, a cache rebuild that fails after the
- * catalog was replaced leaves a new catalog paired with a stale `models_cache.json` — the exact
- * split the last-known-good guarantee exists to prevent — while the caller is told the pull
- * failed and wrote nothing.
- */
+/** Put the catalog file back the way this pull found it. */
 function restorePreviousCatalog(
   permit: CatalogWritePermit,
   codexHome: string,

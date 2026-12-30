@@ -1,4 +1,3 @@
-/** OpenAI API prepaid balance (#10201): honest availability, organization identity, no provider bleed. */
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { openAiPrepaidBalanceLine } from "../../src/cli/openai-prepaid-balance-line";
 import { handleProviderRuntimeCommand } from "../../src/cli/provider-runtime";
@@ -300,7 +299,7 @@ describe("management API and CLI", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatch(/\(provider\) .*unknown/);
     seed(target, [creditsReport(API, 12.34)]);
-    expect(await row()).toContain("$12.34 / $20.00");
+    expect(await row()).toContain("$12.34 left");
   });
 
   test("the unavailable CLI line says UNKNOWN and never prints an amount", () => {

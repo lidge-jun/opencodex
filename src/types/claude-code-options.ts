@@ -1,8 +1,4 @@
-/**
- * Value types for `claudeCode.*` settings that `OcxClaudeCodeConfig` in ./config references.
- * They live here to keep ./config under its file-size cap; ./config re-exports both, so every
- * reader still imports them from `types` or `types/config`.
- */
+/** Value types for `claudeCode.*` settings that `OcxClaudeCodeConfig` in ./config references. */
 
 /** Reasoning effort for Claude Code Auto Mode classifier turns; `"none"` disables thinking. */
 export type OcxClaudeClassifierEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";

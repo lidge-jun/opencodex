@@ -129,7 +129,6 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     await h.redeemer.tick();
     list = [];
     h.setNow(T0 + 20 * MIN);
-    // With the credit gone the plan is empty: nothing to protect, and nothing consumed.
     expect(await h.redeemer.tick()).toEqual({ kind: "nothing-to-protect" });
     expect(h.consumed).toHaveLength(0);
   });
@@ -292,7 +291,6 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     expect(resumed.consumed).toEqual([]);
     expect(JSON.parse(readFileSync(ambiguousJournal, "utf8")).entries).toHaveLength(1);
 
-    // Once the upstream id returns, the original named reservation replays with its original request id.
     resumedRows = [named];
     expect(await resumed.redeemer.tick()).toEqual({ kind: "dispatched", code: "already_redeemed", redeemRequestId: originalRequestId });
     expect(resumed.consumed).toEqual([{ id: originalRequestId, creditId: "credit-a" }]);
@@ -337,7 +335,6 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
     h.setNow(T0 + 20 * MIN);
     expect(await h.redeemer.tick()).toEqual({ kind: "nothing-to-protect" });
     expect(h.consumed).toEqual([]);
-    // Undated and expiring sooner than a dated credit: still blocks that credit's plan.
     const h2 = harness({ credits: () => [{ granted_at: "x", expires_at: new Date(T0 + 25 * MIN).toISOString() }, credit(30, "2026-09-02T00:00:00Z")], journalFile: join(dir, "undated2.json") });
     h2.setNow(T0 + 20 * MIN);
     expect(await h2.redeemer.tick()).toEqual({ kind: "skipped", reason: "order-not-guaranteed" });
@@ -452,7 +449,6 @@ describe("reset-credit auto-redeemer runtime (#822)", () => {
       const outcome = await h.redeemer.tick();
       expect(outcome).toEqual({ kind: "error", message: expect.stringMatching(/database (?:is|table is) locked/i) });
       expect(h.consumed).toHaveLength(0);
-      // An acquisition failure cannot publish this row: the callback ran before COMMIT failed.
       const entries = JSON.parse(readFileSync(journalFile, "utf8")).entries;
       expect(entries).toHaveLength(1);
       expect(entries[0].state).toBe("dispatched");

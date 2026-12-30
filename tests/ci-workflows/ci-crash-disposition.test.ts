@@ -626,6 +626,29 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     for (const [name, margin] of limits) expect(`${name}:${margin >= 180}`).toBe(`${name}:true`);
   });
 
+  test("the macOS and Windows shards have their approved limits and unchanged batches", () => {
+    const workflow = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8")) as {
+      jobs: Record<string, { "timeout-minutes": number; steps?: { run?: string; env?: Record<string, string> }[] }>;
+    };
+    const approved = [
+      { name: "platform-macos", minutes: 45, seconds: "2460", scope: "all", size: "12", batchSeconds: "300" },
+      { name: "platform-windows", minutes: 60, seconds: "3240", scope: "windows", size: "6", batchSeconds: "480" },
+    ];
+    for (const { name, minutes, seconds, scope, size, batchSeconds } of approved) {
+      const job = workflow.jobs[name];
+      const steps = (job?.steps ?? []).filter(step => step.run?.includes("run-bun-test-batches.sh"));
+      expect(steps, name).toHaveLength(1);
+      expect(job?.["timeout-minutes"], name).toBe(minutes);
+      expect(steps[0]?.env, name).toMatchObject({
+        BUN_TEST_SHARD_LIMIT_SECONDS: seconds,
+        BUN_TEST_FILE_SCOPE: scope,
+        BUN_TEST_BATCH_SIZE: size,
+        BUN_TEST_BATCH_TIMEOUT_SECONDS: batchSeconds,
+      });
+      expect(minutes * 60 - Number(steps[0]?.env?.BUN_TEST_SHARD_LIMIT_SECONDS), name).toBeGreaterThanOrEqual(180);
+    }
+  });
+
   test("a shard without time for a repeat stays red and says so", () => {
     const run = runBatches("flaky", "general", { firstSeconds: "1", shardLimitSeconds: "2" });
     expect(`status:${run.status}`, run.output).toBe("status:1");

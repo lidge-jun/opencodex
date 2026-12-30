@@ -115,7 +115,6 @@ describe("JEV session pin (#7525)", () => {
     };
     expect((await turn(config, { child: lateFailure })).status).toBe(200);
     expect(decisions).toHaveLength(1);
-    // The callback gate is committed once the Combo returned the response; the stream fails later.
     committedOptions?.onNativePassthroughTerminal?.("failed");
     await turn(config);
     expect(decisions).toHaveLength(2);
@@ -245,7 +244,6 @@ describe("JEV session pin per-turn effort", () => {
 
   test("an unusable effort answer or a failed decision call retains the pin and records the failed gate", async () => {
     const payloads: Array<Record<string, unknown>> = [];
-    // Turn 2 answers a target that was not offered; turn 3 finds the service down.
     const config = perTurnConfig(["sol/gpt-5.6-sol:high", "luna/gpt-5.6-luna:low"], payloads);
     const bodies: Record<string, unknown>[] = [];
     const child: Child = (body, complete) => { bodies.push(body); return served(body, complete); };
@@ -381,7 +379,6 @@ describe("JEV session pin per-turn effort", () => {
     expect((await late).status).toBe(200);
     expect(lateLog.jevDecision?.gate).toBe("invalid");
 
-    // Exhausted answers make this turn reuse the effort retained in the live pin.
     expect((await turn(config, { child: record })).status).toBe(200);
     expect(dispatchedEfforts).toEqual(["high", "low", "low"]);
   });

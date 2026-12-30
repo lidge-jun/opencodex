@@ -11,6 +11,7 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
   const t = useT(), key = `desktop-compatibility-startup:${apiBase}`;
   const resource = useClientResource(key, signal => readCompatibilityStartupSettings(apiBase, signal), { enabled: active, deadlineMs: 15000, staleAfterMs: 0 });
   const [busy, setBusy] = useState(false), [uncertain, setUncertain] = useState(false), [error, setError] = useState<string | null>(null);
+  const [notSent, setNotSent] = useState(false);
   const [confirmRouted, setConfirmRouted] = useState(false), [acknowledged, setAcknowledged] = useState(false);
   // The routed preference was saved but the running service did not confirm the matching mode.
   const [runtimeRetry, setRuntimeRetry] = useState<boolean | null>(null);
@@ -29,19 +30,15 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       invalidate(); setBusy(false); setConfirmRouted(false); setAcknowledged(false);
       // A pending routed activation is consent too: drop it so it needs a fresh acknowledgment.
       if (retryRef.current === true) { retryRef.current = null; setRuntimeRetry(null); setError(null); }
-      if (interrupted) { setUncertain(true); setError("connection_unconfirmed"); }
+      if (interrupted) { setUncertain(true); setNotSent(false); setError("connection_unconfirmed"); }
     };
     window.addEventListener(SESSION_CHANGED_EVENT, expire);
     return () => { window.removeEventListener(SESSION_CHANGED_EVENT, expire); owned.alive = false; invalidate(); }; }, []);
-  /**
-   * `routed` saves the routed preference too and moves a running service into (or out of) that policy now.
-   * `runtimeOnly` retries just that runtime step after a saved preference; the settings POST is never replayed.
-   */
   async function run(toggle: boolean, routed?: boolean, runtimeOnly = false) {
     const owner = ownership.current;
     if (!owner.alive || owner.pending || (toggle && !runtimeOnly && (owner.refreshRequired || !resource.data || !authorized))
       || (runtimeOnly && !authorized)) return;
-    owner.pending = true; const generation = ++owner.generation; setBusy(true); setError(null);
+    owner.pending = true; const generation = ++owner.generation; setBusy(true); setError(null); setNotSent(false);
     setConfirmRouted(false); setAcknowledged(false);
     const op = createBoundedFetch(routed === undefined ? 15000 : 140000); owner.operation = op;
     const current = () => owner.alive && owner.generation === generation && owner.operation === op;
@@ -69,7 +66,10 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       }
       owner.refreshRequired = false; setClientResourceData(key, actual); setUncertain(false);
     } catch (cause) {
-      if (current()) {
+      if (current() && !saved && cause instanceof CompatibilityApiError && cause.unsent) {
+        // Refused before the settings POST left: the saved preference is still the one shown.
+        setNotSent(true); setError(cause.code);
+      } else if (current()) {
         if (saved && routed !== undefined) setRuntimeRetry(routed);
         owner.refreshRequired = true; setUncertain(true); setError(cause instanceof CompatibilityApiError ? cause.code : "connection_unconfirmed");
         if (cause instanceof CompatibilityApiError && cause.code === "desktop_authorization_required") setClientResourceData(`desktop-authorization:${apiBase}`, { supported: true, authorized: false });
@@ -96,13 +96,13 @@ export default function DesktopCompatibilityStartupSetting({ apiBase, active, au
       <legend>{t("desktopCompat.routedUnlock")}</legend>
       <InlineBanner tone="warn">{t("desktopCompat.routedRisk")}</InlineBanner>
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
-      <div className="row" style={{ gap: "var(--space-2)" }}>
+      <div className="row" style={{ gap: "var(--space-2)", width: "100%", justifyContent: "flex-end", flexWrap: "wrap" }}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
         <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || busy || !authorized}
           onClick={() => void run(true, true, routedOn && runtimeRetry === true)}>{t("desktopCompat.confirm")}</button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setConfirmRouted(false); setAcknowledged(false); }}>{t("common.cancel")}</button>
       </div>
     </fieldset>}
-    {(error || readError) && <InlineBanner tone="err" role="alert">{t("desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}
+    {(error || readError) && <InlineBanner tone="err" role="alert">{t(notSent ? "runtimeCompat.blocked" : "desktopCompat.error")} <code>{error ?? readError}</code></InlineBanner>}
     {(uncertain || readError) && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(false)}>{t("desktopCompat.refresh")}</button>}
     {runtimeRetry !== null && !uncertain && error === "runtime_mode_pending" && <button type="button" className="btn btn-ghost btn-sm" disabled={busy || !authorized}
       onClick={() => { if (runtimeRetry) { setConfirmRouted(true); setAcknowledged(false); } else void run(true, false, true); }}>{t(runtimeRetry ? "desktopCompat.routed" : "desktopCompat.observe")}</button>}

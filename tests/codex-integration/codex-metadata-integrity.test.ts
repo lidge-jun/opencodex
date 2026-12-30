@@ -292,7 +292,6 @@ describe("Codex metadata integrity", () => {
     // DEL expands 6x: 20,000 of them fit the 32 KiB canonical bound but exceed the escaped cap.
     const del = JSON.stringify({ installation_id: "caller-installation", pad: "\u007f".repeat(20_000) });
     expect(() => rewriteTurnMetadataInstallationId(del, account)).toThrow(CodexInstallationIdUnavailableError);
-    // Non-JSON values pass through unchanged, so they keep the raw 32 KiB bound.
     expect(() => rewriteTurnMetadataInstallationId("x".repeat(32 * 1024 + 1), account)).toThrow(CodexInstallationIdUnavailableError);
   });
   for (const value of ["漢字", "a\u007fb"]) test(`equal installation IDs escape ${JSON.stringify(value)}`, () => {
@@ -623,7 +622,6 @@ describe("Lite follows the serialized wire model", () => {
   });
 
   test("a retired-id body keeps its tool groups and the configured Lite header", async () => {
-    // Spark's tool filtering is gone: no group is dropped or rewritten, and the static header wins.
     const { prepareCodexWsRequest } = await import("../../src/server/responses/codex-ws-request");
     const tools = [{ type: "namespace", name: "functions", tools: [{ type: "function", name: "lookup", parameters: { type: "object" } }] }];
     const adapter = createResponsesPassthroughAdapter({ adapter: "openai-responses", authMode: "forward",

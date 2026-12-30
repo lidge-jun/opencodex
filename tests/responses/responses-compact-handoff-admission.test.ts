@@ -59,7 +59,7 @@ describe("compact handoff route admission namespacing", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-a-access-token",
       refreshToken: "pool-a-refresh-token",
-      expiresAt: Date.now() + 300_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "pool_acc",
     });
     updateAccountQuota("pool-a", 10);
@@ -68,7 +68,6 @@ describe("compact handoff route admission namespacing", () => {
     try {
       return await run(poolConfig());
     } finally {
-      // Released before this helper restores and removes its home so no live database is unlinked.
       releaseSpendHome();
       globalThis.fetch = originalFetch;
       clearCodexUpstreamHealth();

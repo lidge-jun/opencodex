@@ -1,27 +1,11 @@
-/**
- * #5095, recovery half. The emit-side fix stops new `default.`-prefixed call names from being
- * created; a conversation that already contains one is still permanently unusable, because the
- * upstream refuses EVERY later request that replays the item:
- *
- *   Invalid 'input[877].name': string does not match pattern '^[a-zA-Z0-9_-]+$'.
- *
- * That is what killed a side chat opened from an 11h43m parent task, on a plain OpenAI model, from
- * history a routed provider had damaged. These pin what may and may not be rewritten on the way
- * out. The line is fail-closed in both directions: a dotted spelling the caller's own catalog
- * declares is a real tool identity and is never stripped, an ambiguous suffix is left alone, and
- * only a suffix naming exactly one declared tool or one of the bounded code-mode helper spellings
- * resolves. There is deliberately no "strip everything before the first dot" rule.
- */
 import { describe, expect, test } from "bun:test";
 import { repairLegacyDottedToolCallNames } from "../../src/responses/legacy-dotted-tool-name-repair";
 
 const DAMAGED_VIEW_IMAGE = { type: "function_call", call_id: "call_a", name: "default.view_image", arguments: "{}" };
 const DAMAGED_APPLY_PATCH = { type: "function_call", call_id: "call_b", name: "default.apply_patch", arguments: "{}" };
 
-/** Codex code mode: one freeform `exec`; the helpers are nested and never declared. */
 const CODE_MODE_TOOLS = [{ type: "custom", name: "exec", description: "code mode" }];
 
-/** The classic Codex catalog, where both damaged names are declared top-level tools. */
 const CLASSIC_TOOLS = [
   { type: "function", name: "view_image", parameters: { type: "object" } },
   { type: "custom", name: "apply_patch" },

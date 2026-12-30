@@ -48,6 +48,7 @@ opencodex — единый локальный шлюз для ваших ИИ-и
 | T3 Code | — | JSON | Да | Anthropic Messages | test-covered ([тест](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/t3code-client.test.ts)) | — | Только локальный слушатель. Запись согласуется через файл блокировки рядом с конфигурацией. Перед применением выполняется проверка, специфичная для клиента, и возможен отказ. |
 | GitHub Copilot Desktop App | — | JSON | Да | Responses | test-covered ([тест](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/desktop-copilot-client.test.ts)) | — | Только локальный слушатель. Запись согласуется через файл блокировки рядом с конфигурацией. Перед применением выполняется проверка, специфичная для клиента, и возможен отказ. [руководство](/ru/guides/github-copilot-app/) |
 | GitHub Copilot CLI | — | JSON | Да | Совместим с OpenAI (эндпоинт выбирает клиент) | test-covered ([тест](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/copilot-cli-client.test.ts)) | — | Только локальный слушатель. Запись согласуется через файл блокировки рядом с конфигурацией. Перед применением выполняется проверка, специфичная для клиента, и возможен отказ. |
+| Gemini CLI | — | DOTENV | Да | Gemini-compatible (GenAI) | test-covered ([тест](https://github.com/lidge-jun/opencodex/blob/dev/tests/clients/gemini-cli-client.test.ts)) | — | Только локальный слушатель. Запись согласуется через файл блокировки рядом с конфигурацией. |
 
 ## Клиенты шлюза
 

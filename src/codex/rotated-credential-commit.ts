@@ -1,16 +1,5 @@
-/**
- * Store a refreshed credential whose predecessor upstream has already retired.
- *
- * A pool refresh spends a single-use refresh token before it can write the successor. The config
- * mutation lock answers "busy" at once by design, so giving up on the first answer left the store
- * holding the spent token and dropped the only live one.
- *
- * Nothing here takes an abort signal. Once a commit starts, stopping early can only lose the
- * credential, so callers bound their own wait and the commit runs until it settles.
- */
-
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../lib/optional-shutdown-hooks";
-import { CODEX_REFRESH_COMMIT_WAIT_MS, CODEX_REFRESH_FLIGHT_CEILING_MS } from "./quota-recovery-timing";
+import { CREDENTIAL_SAVE_WAIT_MS } from "../oauth/credential-protocol/timing";
 
 const RETRY_MIN_MS = 25;
 const RETRY_MAX_MS = 250;
@@ -21,8 +10,6 @@ export interface CredentialCommitTiming {
   /** `background` timers must not keep a finished process alive. */
   sleep(ms: number, background: boolean): Promise<void>;
   random(): number;
-  /** How long one caller waits for a refresh, its token request and its commit included. */
-  callerWaitMs: number;
 }
 
 const systemTiming: CredentialCommitTiming = {
@@ -32,16 +19,11 @@ const systemTiming: CredentialCommitTiming = {
     if (background) timer.unref?.();
   }),
   random: Math.random,
-  callerWaitMs: CODEX_REFRESH_FLIGHT_CEILING_MS + CODEX_REFRESH_COMMIT_WAIT_MS,
 };
 let timing = systemTiming;
 
 export function setCredentialCommitTimingForTests(override: Partial<CredentialCommitTiming> | null): void {
   timing = override ? { ...systemTiming, ...override } : systemTiming;
-}
-
-export function credentialRefreshCallerWaitMs(): number {
-  return timing.callerWaitMs;
 }
 
 /** Ends the current retry pause of every waiting commit. */
@@ -55,20 +37,13 @@ function pauseUntilRetry(ms: number, background: boolean): Promise<void> {
   });
 }
 
-/**
- * Run a synchronous store commit, retrying for as long as the lock is busy.
- *
- * `attempt` must reload the store and recheck its generation under the lock every time. That is
- * what lets a retry follow another account's refresh, or a new login, without overwriting either.
- *
- * `onOverdue` runs once when the wait budget is spent; the retries continue at a slower pace.
- */
+/** `attempt` must reload the store and recheck its generation under the lock every time. */
 export async function commitWhenUnlocked<T>(
   attempt: () => T,
   isContention: (error: unknown) => boolean,
   onOverdue: () => void,
 ): Promise<T> {
-  const deadline = timing.now() + CODEX_REFRESH_COMMIT_WAIT_MS;
+  const deadline = timing.now() + CREDENTIAL_SAVE_WAIT_MS;
   let ceiling = RETRY_MIN_MS;
   let overdue = false;
   for (;;) {
@@ -80,7 +55,7 @@ export async function commitWhenUnlocked<T>(
     if (!overdue && timing.now() >= deadline) {
       overdue = true;
       onOverdue();
-      console.warn("[codex-auth] the config lock is still busy; a refreshed Codex credential is waiting to be saved");
+      console.warn("[codex-auth] the config lock is still busy; a Codex credential update is waiting to be saved");
     }
     // Shutdown leaves about two seconds, so an overdue commit returns to the short interval for them.
     const slow = overdue && !didRunOptionalShutdownHooks();
@@ -99,12 +74,6 @@ async function settleRefreshes(): Promise<void> {
   while (unsettledRefreshes.size > 0) await Promise.allSettled([...unsettledRefreshes]);
 }
 
-/**
- * Let shutdown wait for a refresh, within the deadline the hook registry already enforces.
- *
- * Tracked from the start of the refresh: its response can arrive after shutdown has taken its
- * snapshot of the registered hooks, which is too late to register one.
- */
 export function settleBeforeShutdown(refresh: Promise<unknown>): void {
   registerAsyncOptionalShutdownHook("codex-credential-refreshes", settleRefreshes);
   unsettledRefreshes.add(refresh);

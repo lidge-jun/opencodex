@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { act, type ReactElement } from "react";
 import RemoteLink from "../src/pages/RemoteLink";
@@ -13,26 +14,16 @@ import {
 const HOME = "http://fixture";
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  Object.defineProperties(globalThis, {
-    window: { configurable: true, value: win }, document: { configurable: true, value: win.document }, navigator: { configurable: true, value: win.navigator }, localStorage: { configurable: true, value: win.localStorage }, IS_REACT_ACT_ENVIRONMENT: { configurable: true, value: true },
-  });
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 
 afterEach(async () => {
-  try {
-    if (root) await act(async () => { root?.unmount(); });
-  } finally {
-    root = null;
-    try { await win.happyDOM.close(); } finally {
-      for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-    }
-  }
+  await dom.teardown(root);
+  root = null;
 });
 
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }); }
@@ -136,7 +127,7 @@ function openDialog(host: HTMLElement): HTMLDialogElement {
 test("status is requested with children=1", async () => {
   const calls = installFetch(() => response(status([row("lnk_0000000000000011", "box-one", childBlock())])));
   await mount();
-  expect(calls[0]?.path).toBe("/api/link/status?children=1");
+  expect(calls[0]?.path).toBe("/api/link/status?children=1&routes=1");
 });
 
 test("an older Home renders today's row with no child controls", async () => {

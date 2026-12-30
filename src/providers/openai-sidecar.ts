@@ -13,6 +13,7 @@ import {
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
 import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex/account-store";
+import { noteCodexBearerAccepted, noteCodexBearerRejected, requestRejection } from "../codex/refresh-grant-state";
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
 import { settleSearchQuotaProbe } from "../codex/routing/probe-lease";
@@ -46,12 +47,7 @@ export interface ResolvedOpenAiForwardSidecar extends OpenAiForwardSidecarCandid
   releaseProbeLease?: () => void;
 }
 
-/**
- * Server-resolved exact account selection for a ChatGPT sidecar call.
- * `accountId` must come from a validated account-qualified route; request headers
- * are never trusted as account ids. `modelId` is the sidecar's actual upstream
- * model so cooldown admission and outcome recording use the correct quota scope.
- */
+/** Server-resolved exact account selection for a ChatGPT sidecar call. */
 export interface ExactOpenAiSidecarAccount {
   accountId: string;
   modelId: string;
@@ -112,10 +108,9 @@ function explicitSidecarAuth(incomingHeaders: Headers): ExplicitOpenAiCallerAuth
   if (claim.kind !== "valid") return null;
   const derivedAccountId = claim.accountId;
   const requestedAccountId = incomingHeaders.get("chatgpt-account-id")?.trim();
-  // JWT payloads are decoded locally but not signature-verified. Requiring the caller's
-  // explicit account header, and checking it against the token claim, makes forwarding an
-  // intentional ChatGPT-auth operation instead of silently reclassifying any JWT-shaped
-  // provider credential as a Codex bearer.
+  // JWT payloads are decoded locally but not signature-verified. Requiring the caller's explicit account
+  // header, and checking it against the token claim, makes forwarding an intentional ChatGPT-auth
+  // operation instead of silently reclassifying any JWT-shaped provider credential as a Codex bearer.
   if (!requestedAccountId || requestedAccountId !== derivedAccountId) return null;
   return { authorization: incomingHeaders.get("authorization")!, chatgptAccountId: requestedAccountId };
 }
@@ -143,15 +138,11 @@ function directSidecarHeaders(
 }
 
 /**
- * The caller's own ChatGPT credential for a call the caller created itself.
- *
- * A V3 `existingCall` sideband join attaches to a WebRTC call that ChatGPT voice or Codex Desktop
- * created with the caller's login, so only that login can join it; a Pool-selected account is a
- * different ChatGPT account and the upstream refuses the handshake. This hands the join the same
- * caller-owned headers Codex Direct mode forwards: an explicit bearer whose token claim matches
+ * The caller's own ChatGPT credential for a call the caller created itself. This hands the join the
+ * same caller-owned headers Codex Direct mode forwards: an explicit bearer whose token claim matches
  * its `chatgpt-account-id`, never the proxy admission secret, materialized through the same main
- * policy (hard lock, credits), whose refusals surface as `CodexAccountCooldownError`.
- * Returns undefined when the caller presents no such credential.
+ * policy (hard lock, credits), whose refusals surface as `CodexAccountCooldownError`. Returns
+ * undefined when the caller presents no such credential.
  */
 export function resolveCallerOwnedOpenAiSidecar(
   candidates: readonly OpenAiForwardSidecarCandidate[],
@@ -177,6 +168,7 @@ function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
   config: OcxConfig, outcome: CodexUpstreamOutcome, search: boolean, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
+  if (context.kind === "pool") meta = { ...meta, rejection: requestRejection(context) };
   if (!search) {
     recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
     return;
@@ -186,6 +178,9 @@ function recordSidecarOutcome(
     : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
   if (!currentCredential) {
     const success = typeof outcome === "number" && outcome >= 200 && outcome < 300;
+    // The credential may differ only in its grant. The token that was sent has proved itself in any case.
+    if (success && context.kind === "pool") noteCodexBearerAccepted(context.accountId, context.generation);
+    if (outcome === 401 && context.kind === "pool") noteCodexBearerRejected(context.accountId, context.generation, meta?.rejection);
     const sameLogin = context.kind === "pool"
       ? context.poolQuotaWriter && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)
       : context.mainQuotaDispatch && isMainSearchQuotaLoginLive(context.mainQuotaDispatch);
@@ -340,7 +335,7 @@ export async function resolveFirstUsableOpenAiSidecar(
               probeLeaseId: authContext.probeLeaseId,
               writerGeneration: authContext.writerGeneration,
               ...windowMeta,
-              // Same fence as the exact-account recorder above (#2892 gap 4).
+              // Same fence as the exact-account recorder above.
               ...(authContext.kind === "pool" ? { credentialGeneration: authContext.generation } : {}),
             },
           ),

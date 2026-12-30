@@ -12,6 +12,7 @@ import {
 import { refreshConfigDerivedRegistries } from "./config/derived-registries";
 import {
   clearPendingConfigDeletions,
+  pendingConfigDeletionKeys,
   recordFileBackedConfig,
   projectConfigRebaseProvenance,
 } from "./config/rebase-provenance";
@@ -121,6 +122,8 @@ export {
 } from "./config/schema/leaf-validators";
 export { hardenExistingSecret, retryOn429PolicyConfigError, retryOnResetPolicyConfigError } from "./config/load-degrade";
 export { backupInvalidConfig } from "./config/salvage";
+export { ConfigNewerVersionError } from "./config/newer-version";
+export { oneTimeConfigMigrationsAllowed } from "./config/migration-gate";
 export type { ConfigDiagnostics, ConfigAdmissionSnapshot } from "./config/diagnostics";
 export {
   subagentDefaultSyncEffective,
@@ -161,6 +164,9 @@ import {
 import { persistConfigUnlocked, readRawConfigJson } from "./config/persist-unlocked";
 import { withConfigMutationLockSync, bumpGenerationForCooperatingConfigWrite } from "./config/mutation-lock";
 import { getDefaultConfig } from "./config/proxy-env";
+import { assertConfigSavable, ConfigNewerVersionError, newerConfigVersion } from "./config/newer-version";
+import { newerConfigView } from "./config/newer-config-view";
+import { ignoreUnknownConfigFields } from "./config/unknown-config-fields";
 import { configSchema } from "./config/schema/config-schema";
 import { adoptPersistedTelemetry } from "./config/live-reconcile";
 import { carryPersistedTelemetry } from "./config/telemetry-carry";
@@ -217,6 +223,7 @@ import {
  * default routing (after backup), but keep the last-good cost-overlay registry
  * until a valid config or a genuinely missing file is observed. A partially-
  * invalid config is merged with defaults so providers and pool accounts survive.
+ * A file a later build wrote throws ConfigNewerVersionError and is left alone.
  */
 function loadConfigUnobserved(): OcxConfig {
   const dir = getConfigDir();
@@ -230,6 +237,9 @@ function loadConfigUnobserved(): OcxConfig {
   try {
     const bytes = readFileSync(configPath);
     const parsed = JSON.parse(bytes.toString("utf-8").replace(/^\uFEFF/, ""));
+    const newer = newerConfigVersion(parsed);
+    if (newer) return newerConfigView(parsed, newer, configPath);
+    ignoreUnknownConfigFields(parsed);
     projectRemovedOpenCodeFreeSnapshot(parsed, { path: configPath, bytes });
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeAliasesForLoad(parsed);
@@ -342,6 +352,8 @@ function loadConfigUnobserved(): OcxConfig {
     warnAndBackupInvalidConfig(configPath, result.error);
     return getDefaultConfig();
   } catch (error) {
+    // A file from a later build is healthy. Defaults in its place would be saved over it.
+    if (error instanceof ConfigNewerVersionError) throw error;
     warnAndBackupInvalidConfig(configPath, error);
     return getDefaultConfig();
   }
@@ -398,9 +410,10 @@ export function initializePersistedConfigIfMissing(
 }
 
 /** Persist `config` to config.json under the config-mutation lock. */
-export function saveConfig(config: OcxConfig): void {
+export function saveConfig(config: OcxConfig, { replaceEngine = false } = {}): void {
   const pinError = configReasoningPinsConfigError(config);
   if (pinError) throw new Error(pinError);
+  assertConfigSavable(config);
   // Keep the real-home assertion ahead of even lock-directory preparation.
   assertNotRealHomeUnderTest(getConfigDir());
   withConfigMutationLockSync(() => {
@@ -411,7 +424,7 @@ export function saveConfig(config: OcxConfig): void {
     );
     // Telemetry consent is owned by the file, as in the live save (see carryPersistedTelemetry).
     const telemetry = carryPersistedTelemetry(withProvenance, onDisk);
-    if (persistConfigUnlocked(withProvenance)) bumpGenerationForCooperatingConfigWrite();
+    if (persistConfigUnlocked(withProvenance, { replaceEngine, deleted: pendingConfigDeletionKeys(config) })) bumpGenerationForCooperatingConfigWrite();
     adoptPersistedConfigMigrations(config, withProvenance);
     if (telemetry.carried) adoptPersistedTelemetry(config, telemetry.value);
     if (withProvenance.configRebaseProvenance === undefined) delete config.configRebaseProvenance;

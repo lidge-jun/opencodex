@@ -1,8 +1,9 @@
 // Holds INV-WRITER-01 from structure/overview.md; keep the id here if this file is split or renamed.
 /** One writer per OPENCODEX_HOME (U-20a): contention, recovery, epochs and CLI writes, with real processes. */
 import { Database } from "bun:sqlite";
+import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { observeConfigGenerationAtPath } from "../../src/codex/generation";
@@ -12,15 +13,16 @@ import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config
 import { CONFIG_UNINSTALL_MANIFEST, removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { selfHolderIdentity, startIdentityOf } from "../../src/lib/process-holder.mjs";
 import { saveCredential } from "../../src/oauth/store";
+import { listCredentialRecords } from "../../src/oauth/credential-protocol/wal";
 import { writeStateManifest } from "../../src/state/manifest";
-import { CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
-import { commitWhenUnlocked } from "../../src/codex/rotated-credential-commit";
+import { CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError, getCodexAccountCredential, getValidCodexToken, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { openResetCreditOperation } from "../../src/codex/reset-credit-operation-ledger";
 import { mintSpendLedgerStorage, SpendLedgerOwnerError, spendLedgerOwnerSnapshot } from "../../src/lib/spend-ledger-owner";
 import { createOwnedFileSpendJournal, resetSharedSpendLedgerForTest, setSpendJournalFaultForTests, sharedSpendLedger } from "../../src/lib/spend-reservation-ledger";
 import { acquireHomeLease, assertWriterEpoch, HomeLeaseError, homeLeaseSnapshot, holdWriterEpoch, isWriterSuperseded, setCliHomeLeaseForTests } from "../../src/runtime/home-lease";
 import { claimNextEpoch, fenceSignature, readFence } from "../../src/runtime/writer-epoch";
 import { acquireSpendLedgerServerLifecycle } from "../../src/server/index/spend-ledger-lifecycle";
+import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { helperPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -289,13 +291,12 @@ describe("recovery", () => {
     try {
       const lease = acquireHomeLease({ role: "server" });
       releases.push(() => lease.release());
-      expect(readFence(home)).toBeNull();
+      expect(readFence(home)).toBe("unavailable");
       expect(lease.writerEpoch).toBe(4);
     } finally {
       exec.mockRestore();
       warn.mockRestore();
     }
-    // The fence can be read again, and this server still owns the home.
     expect(assertWriterEpoch()).toBe(4);
   }, SPAWN_BUDGET_MS);
 
@@ -488,13 +489,112 @@ describe("writer epoch", () => {
     expect(lease.writerEpoch).toBe(1);
     lease.release();
     expect(readFence(fresh)).toBe(1);
-    // Codex writes accept a ready generation and refuse a database that has none.
     expect(observeConfigGenerationAtPath(join(fresh, "config-mutation.sqlite"))).toEqual({ kind: "ready", generation: { value: 0 } });
     rmSync(join(fresh, "home-lease.sqlite"));
     const next = acquireHomeLease({ role: "server" });
     releases.push(() => next.release());
     expect(next.writerEpoch).toBe(2);
   });
+
+  test("a rotated token retry refuses a nonbusy fence open failure and can save after repair", async () => {
+    const credential = (refreshToken: string) => ({ accessToken: "access", refreshToken, expiresAt: Date.now() + 3_600_000, chatgptAccountId: "account" });
+    saveCodexAccountCredential("pool-1", credential("first"));
+    const { generation } = readCodexAccountRecord("pool-1")!;
+    serverLease();
+    const store = join(home, "codex-accounts.json");
+    const original = readFileSync(store);
+    const path = join(home, "config-mutation.sqlite");
+    const rotated = credential("second");
+    const save = () => saveCodexAccountCredentialIfGeneration("pool-1", generation, rotated);
+    let attempts = 0;
+    const commit = () => commitWhenUnlocked(() => {
+      if (++attempts === 1) throw new CodexCredentialRefreshLockTimeoutError();
+      if (attempts > 3) throw new Error("unavailable fence was retried as contention");
+      return save();
+    }, error => error instanceof CodexCredentialRefreshLockTimeoutError, () => {});
+    renameSync(path, path + ".saved");
+    mkdirSync(path); // SQLite must open an existing directory as a file.
+    try {
+      const error = await commit().then(() => null, error => error);
+      expect(error).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
+      expect(attempts).toBe(2);
+      expect(readFileSync(store)).toEqual(original);
+    } finally {
+      rmSync(path, { recursive: true });
+      renameSync(path + ".saved", path);
+    }
+    await commit();
+    expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("second");
+  });
+
+  test("spend replacement refuses a nonbusy fence open failure immediately before rename", () => {
+    serverLease();
+    const journal = createOwnedFileSpendJournal(mintSpendLedgerStorage("spend-ledger.jsonl"));
+    journal.append("original");
+    const fence = join(home, "config-mutation.sqlite");
+    setSpendJournalFaultForTests(step => {
+      if (step !== "rename") return;
+      rmSync(fence);
+      mkdirSync(fence);
+    });
+    try {
+      expect(refusal(() => journal.rewrite!(["replacement"]))).toMatchObject({ cause: { code: "HOME_LEASE_UNAVAILABLE" } });
+      expect(readFileSync(join(home, "spend-ledger.jsonl"), "utf8")).toBe("original\n");
+    } finally { setSpendJournalFaultForTests(null); }
+  });
+
+  test("NOTADB still permits auth saves and spend replacement under the lease", async () => {
+    writeFileSync(join(home, "config-mutation.sqlite"), "not a database, only some text");
+    serverLease();
+    await saveCredential("xai", { access: "legacy-access", refresh: "first", expires: 1 });
+    expect(readFileSync(join(home, "auth.json"), "utf8")).toContain("legacy-access");
+    const journal = createOwnedFileSpendJournal(mintSpendLedgerStorage("spend-ledger.jsonl"));
+    journal.append("original");
+    journal.rewrite!(["replacement"]);
+    expect(readFileSync(join(home, "spend-ledger.jsonl"), "utf8")).toBe("replacement\n");
+  });
+
+  test("auth rename refuses a fence read error after the initial authority check", async () => {
+    serverLease();
+    let reads = 0;
+    const execute = Database.prototype.exec;
+    const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+      if (sql.endsWith("; BEGIN") && ++reads === 2) throw Object.assign(new Error("read failed"), { code: "SQLITE_IOERR_READ" });
+      return execute.call(this, sql, ...rest);
+    });
+    try {
+      await expect(saveCredential("xai", { access: "first", refresh: "first", expires: 1 })).rejects.toMatchObject({ code: "HOME_LEASE_UNAVAILABLE" });
+      expect(reads).toBe(2);
+      expect(existsSync(join(home, "auth.json"))).toBe(false);
+    } finally { exec.mockRestore(); }
+  });
+
+  for (const source of ["fence", "row", "NOTADB", "unsupported"]) {
+    test(`lease claim refuses a successor above the maximum epoch from ${source}`, () => {
+      serverLease().release();
+      const max = 2 ** 48 - 1;
+      if (source === "fence") raiseFence(max);
+      else {
+        const db = new Database(join(home, "home-lease.sqlite"));
+        try { db.query("UPDATE home_lease SET writer_epoch = ?").run(max); } finally { db.close(); }
+      }
+      if (source === "NOTADB") writeFileSync(join(home, "config-mutation.sqlite"), "not a database, only some text");
+      const execute = Database.prototype.exec;
+      const exec = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, sql: string, ...rest: never[]) {
+        if (source === "unsupported" && sql.includes("BEGIN EXCLUSIVE")) throw Object.assign(new Error("lock unsupported"), { code: "SQLITE_IOERR_LOCK" });
+        return execute.call(this, sql, ...rest);
+      });
+      try {
+        expect(refusal(() => {
+          const lease = acquireHomeLease({ role: "server" });
+          releases.push(() => lease.release());
+        }).code).toBe("HOME_LEASE_UNAVAILABLE");
+      } finally { exec.mockRestore(); }
+      expect(existsSync(descriptorPath())).toBe(false);
+      expect(leaseRow().writer_epoch).toBe(source === "fence" ? 1 : max);
+      expect(readFence(home)).toBe(source === "NOTADB" ? null : source === "fence" ? max : 1);
+    });
+  }
 
   test("a takeover during spend journal compaction keeps the new owner's journal", () => {
     serverLease();
@@ -543,21 +643,20 @@ describe("writer epoch", () => {
     expect(refusal(() => holdWriterEpoch()).code).toBe("HOME_LEASE_STALE_EPOCH");
   });
 
-  test("a rotated Codex token waiting to be saved ends when the home was taken over", async () => {
-    const credential = (refreshToken: string) => ({ accessToken: "access", refreshToken, expiresAt: Date.now() + 3_600_000, chatgptAccountId: "account" });
-    saveCodexAccountCredential("pool-1", credential("first"));
-    const { generation } = readCodexAccountRecord("pool-1")!;
+  test("a rotated Codex token stays in its record when the home was taken over", async () => {
+    saveCodexAccountCredential("pool-1", { accessToken: "access", refreshToken: "first", expiresAt: 1, chatgptAccountId: "account" });
+    bindStoredCodexPoolRoutingForTests();
     serverLease();
-    raiseFence(2);
-    // The production retry: contention is retried without end, so anything permanent must not look like it.
-    const failure = await commitWhenUnlocked(
-      () => saveCodexAccountCredentialIfGeneration("pool-1", generation, credential("second")),
-      error => error instanceof CodexCredentialRefreshLockTimeoutError,
-      () => {},
-    ).then(() => null, (error: Error) => error);
-    expect(failure).toBeInstanceOf(ConfigMutationLockError);
-    expect(isWriterSuperseded(failure)).toBe(true);
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      raiseFence(2);
+      return Response.json({ access_token: "new-access", refresh_token: "second", expires_in: 3600 });
+    }) as unknown as typeof fetch;
+    // Contention is retried without end, so a permanent refusal must not look like it.
+    try { await expect(getValidCodexToken("pool-1")).rejects.toBeInstanceOf(CodexCredentialGenerationConflictError); }
+    finally { globalThis.fetch = originalFetch; }
     expect(getCodexAccountCredential("pool-1")?.refreshToken).toBe("first");
+    expect(listCredentialRecords()).toMatchObject([{ kind: "record", record: { state: "rotated", next: { refresh: "second" } } }]);
   });
 
   test("a takeover while codex-accounts.json is being written stops it before the file is replaced", () => {

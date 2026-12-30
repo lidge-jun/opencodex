@@ -3,6 +3,7 @@ import { supportsDesktopPicker } from "../desktop-picker-platform";
 import type { OcxConfig } from "../../types";
 import { getConfigDir, withConfigDirHardeningSettled } from "../../config/paths";
 import { claudeConfigDir } from "../auth-detect";
+import { claudeSettingsFree } from "./settings-change";
 import type { DesktopPickerController } from "../desktop-picker";
 import type { ClaudeFirstPartyDesired } from "../first-party-settings";
 import {
@@ -104,10 +105,6 @@ export function getClaudePickerController(): DesktopPickerController | null {
   return activeController;
 }
 
-/**
- * Persist `claudeCode.intercept.picker` through the field-scoped writer and adopt the committed
- * subtree into the live config, so a later whole-config save neither reverts nor re-applies it.
- */
 export async function createPickerPreferenceWriter(live: OcxConfig): Promise<(value: boolean) => boolean> {
   const { adoptPersistedClaudeCode, mutatePersistedConfig } = await import("../../config");
   return value => {
@@ -136,10 +133,6 @@ export interface StartClaudeInterceptOptions<T> {
   config: OcxConfig;
   /** Bound public port; the derived proxy port is offset from it. */
   publicPort: number;
-  /**
-   * Port the operator asked for. `0` (ephemeral) gives the derived proxy port no stable value
-   * to write into `settings.json`, so intercept stays off unless `intercept.port` is explicit.
-   */
   requestedPort?: number;
   dispatch: (req: Request, server: Server<T>) => Promise<Response>;
   /** Live first-party intent; absent preserves router behavior. */
@@ -176,7 +169,6 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
   if (!claudeInterceptConfigured(options.config)) return null;
   const explicitPort = typeof options.config.claudeCode?.intercept?.port === "number";
   if (options.requestedPort === 0 && !explicitPort) return null;
-  // Resolve both ports before preparing secrets or starting either listener.
   const proxyPort = claudeInterceptProxyPort(options.config, options.publicPort);
   const pickerPort = claudePickerProxyPort(options.config, options.publicPort);
   if (proxyPort === null || pickerPort === null) return null;
@@ -252,6 +244,7 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
   // or a probed port another process can steal. Only stale, owned env blocks are rewritten.
   try {
     // Fresh admission after the bind await: a nested CLAUDE_CONFIG_DIR shares the config-root flight.
+    await claudeSettingsFree(claudeConfigDir());
     await withConfigDirHardeningSettled(claudeConfigDir(), () =>
       migrateClaudeInterceptSettings(buildClaudeInterceptEnv(proxy.port, claudeInterceptCaCertPath(configDir), authToken)));
   } catch (error) {
@@ -362,8 +355,6 @@ export async function startClaudeIntercept<T>(options: StartClaudeInterceptOptio
             pickerReason = null;
             pickerFailurePort = undefined;
           } catch (error) {
-            // Picker mode is optional: a busy port leaves the intercept pair running without it.
-            // The selected profile row survives; a dormant enable can retry after the port is free.
             pickerReason = error && typeof error === "object" && "code" in error && error.code === "EADDRINUSE" ? "port_in_use" : "failed";
             if (pickerReason === "port_in_use") pickerFailurePort = pickerPort;
             console.warn(`⚠ Claude Desktop picker proxy could not start: ${error instanceof Error ? error.message : String(error)}`);

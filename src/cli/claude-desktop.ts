@@ -325,7 +325,7 @@ async function saveDesktopMode(mode: ClaudeDesktopMode, deps: ApplyProfileDeps, 
   }
 }
 
-export type DesktopApplyTarget =
+type DesktopApplyTarget =
   | { kind: "first-party" }
   | { kind: "gateway"; mode: Desktop3pConfigMode };
 
@@ -335,7 +335,7 @@ export type DesktopApplyTarget =
  * mode or observed first-party settings). A connected client still uses gateway, because the
  * intercept proxy lives on the hub.
  */
-export function defaultDesktopApplyMode(
+function defaultDesktopApplyMode(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole">,
   connection: ClientConnectionState = readClientConnectionState(),
   observed: ClaudeDesktopModeObservation = observeClaudeDesktopMode(config),
@@ -524,7 +524,7 @@ export async function applyDesktop(
   const warning = [result.warning, modeSaved ? "" : "desktop mode marker was not saved"].filter(Boolean).join(" ");
   // The gateway mode is committed before retiring first-party settings.
   const removed = await removeDesktopFirstPartySettled(loadConfig);
-  if (!removed.ok) return { ok: false, path: removed.path, reason: "first_party_settings_unreadable",
+  if (!removed.ok) return { ok: false, path: removed.path, reason: removed.reason === "busy" ? "first_party_settings_busy" : "first_party_settings_unreadable",
     warning: ["gateway applied; first-party cleanup remains incomplete", warning].filter(Boolean).join(" ") };
   if (removed.retainedFor === "cli") {
     return { ...result, warning: [warning, "Shared first-party settings remain for Claude Code CLI."].filter(Boolean).join(" ") };

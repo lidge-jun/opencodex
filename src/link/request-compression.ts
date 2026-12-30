@@ -4,8 +4,8 @@
  * A Home that decodes zstd request bodies on the link's data routes advertises
  * `LINK_REQUEST_ZSTD_FEATURE` in its peer features (`GET /readyz`) and, on every relay-auth answer,
  * in `LINK_HOME_FEATURES_HEADER`. A Child compresses a body only for a Home whose last verified
- * answer named the feature, and confirms it again on the connection that carries the body; an older
- * Home never names it and gets identity bodies exactly as before. Each body is compressed on its
+ * answer hinted at the feature, and sends compressed bytes only with a signed capability on
+ * the connection that carries the body. Older Homes get identity bodies. Each body is compressed on its
  * own: no dictionary, no context shared across requests or links, and the link key travels in a
  * header, outside the compressed bytes. The SSH tunnel itself is never compressed.
  */
@@ -13,7 +13,7 @@ import { parseFeatureList } from "./peer-report";
 
 export const LINK_REQUEST_ZSTD_VERSION = "1";
 export const LINK_REQUEST_ZSTD_FEATURE = `link-request-zstd/${LINK_REQUEST_ZSTD_VERSION}`;
-/** The Home's served peer features, on its relay-auth answer. Not covered by the proof, and needs not be: see above. */
+/** Unsigned preparation hint only. The per-connection signed list selects the wire body. */
 export const LINK_HOME_FEATURES_HEADER = "x-opencodex-link-home-features";
 /** Bodies at or below this size are sent as they are. */
 export const LINK_REQUEST_COMPRESSION_MIN_BYTES = 1024;

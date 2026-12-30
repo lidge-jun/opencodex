@@ -30,14 +30,9 @@ export async function isOpenAiFlexCapacityResponse(response: Response, signal: A
   } catch { return false; }
 }
 
-/**
- * Key-pool failover for a native passthrough 429 before any output. This wire returns before the
- * adapter loop's key-429 arm, so without it a pooled key's 429 reached the client while the same
- * refusal rotates on the adapter and chat-native wires. Distributed (round-robin) selection already
- * cools the key on the send and deliberately answers without a replay. A synthesized replay refusal
- * is not a provider rate limit and must not cool a key. A spent send budget is checked before any
- * key is cooled, so it keeps the real 429 body. Returns undefined when nothing rotated.
- */
+// Key-pool failover for a native passthrough 429 before any output. This wire returns before the
+// adapter loop's key-429 arm, so without it a pooled key's 429 reached the client while the same
+// refusal rotates on the adapter and chat-native wires.
 export async function rotatePassthroughKeyOn429<T>(options: {
   config: OcxConfig;
   route: Pick<RouteResult, "provider" | "providerName">;

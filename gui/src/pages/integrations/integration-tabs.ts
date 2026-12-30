@@ -1,14 +1,3 @@
-/**
- * The Integrations tab strip and the set of tabs backed by a file client.
- *
- * A separate module rather than exports on Integrations.tsx, because a file that
- * exports both a component and constants breaks React fast refresh
- * (react/only-export-components). These need to be importable: they are the only
- * client lists in the GUI that neither tests/gui/integrations-invariants.test.ts
- * compares nor the compiler forces, so a client added everywhere else still gets
- * no tab and nothing fails. gui/tests/integrations-tab-coverage.test.ts stands in
- * that gap and reads them from here.
- */
 import type { TKey } from "../../i18n/shared";
 import type { FileIntegrationClientId } from "./FileIntegrationPage";
 
@@ -24,7 +13,7 @@ export type IntegrationTab =
   | "antigravity"
   | FileIntegrationClientId;
 
-export interface TabDefinition {
+interface TabDefinition {
   id: IntegrationTab;
   hash: string;
   labelKey: TKey;
@@ -68,6 +57,7 @@ export const TABS: readonly TabDefinition[] = [
   { id: "t3code", hash: "integrations/t3code", labelKey: "integrations.tab.t3code" },
   { id: "github-copilot-app", hash: "integrations/github-copilot-app", labelKey: "integrations.tab.githubCopilotApp" },
   { id: "github-copilot", hash: "integrations/github-copilot", labelKey: "integrations.tab.githubCopilot" },
+  { id: "gemini-cli", hash: "integrations/gemini-cli", labelKey: "integrations.tab.geminiCli" },
 ] as const;
 
 export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
@@ -97,4 +87,5 @@ export const FILE_CLIENTS = new Set<FileIntegrationClientId>([
   "t3code",
   "github-copilot-app",
   "github-copilot",
+  "gemini-cli",
 ]);

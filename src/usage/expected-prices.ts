@@ -2,28 +2,13 @@ import { CURSOR_CAPABILITIES } from "../adapters/cursor/catalog";
 import { normalizeCursorClaudeId } from "../adapters/cursor/claude-id";
 import { isAnthropicInstanceId } from "../providers/anthropic-instance-id";
 
-/**
- * Provider key the compiled price catalogs are written under. Both Anthropic OAuth instances run
- * the same models at the same published prices, so Pool 2 reads Pool 1's rows. Callers apply this
- * only to the built-in catalogs; operator-supplied overlays and tiers stay keyed exactly.
- */
+/** Provider key the compiled price catalogs are written under. */
 export function pricingFamilyProvider(provider: string): string {
   return isAnthropicInstanceId(provider) ? "anthropic" : provider;
 }
 import type { PromptLengthPricing } from "../types/provider";
 
-/**
- * Expected-price overlay for models whose jawcode cost rows are missing or all-zero
- * (subscription/OAuth surfaces). Sourced from official pricing pages only
- * (devlog/_plan/260720_toks_speed_price_columns/003 — Luna research, main-verified).
- *
- * Status semantics:
- * - "verified": official page opened directly; the 4-tuple is the published API price.
- * - "verified-derived": mapped from a verified base-model price (for example an
- *   effort-suffix variant); propagates `estimated=true` downstream.
- * - "unverified": research lead only. NEVER registered here and never returned by
- *   the resolver — unverified prices live in the 003 §5 backlog until promoted.
- */
+/** Expected-price overlay for models whose jawcode cost rows are missing or all-zero (subscription/OAuth surfaces). */
 
 export interface Cost4 {
   input: number;
@@ -32,13 +17,7 @@ export interface Cost4 {
   cacheWrite: number;
 }
 
-/**
- * Upper bound for a user-configured USD-per-1M-token rate. Real prices are far
- * below this (the most expensive published models cost a few hundred USD/M);
- * the bound keeps `rate * tokens / 1e6` finite for any token count a usage log
- * can plausibly hold, so an overlay cannot overflow the estimate to Infinity
- * and serialize cost fields as null.
- */
+/** Upper bound for a user-configured USD-per-1M-token rate. */
 export const MAX_COST4_RATE = 1_000_000;
 
 export type ExpectedPriceStatus = "verified" | "verified-derived" | "unverified";
@@ -58,30 +37,18 @@ const GEMINI_31_PRO: Cost4 = { input: 2, output: 12, cacheRead: 0.2, cacheWrite:
 const GPT56_SOL: Cost4 = { input: 4, output: 20, cacheRead: 0.4, cacheWrite: 5 };
 const GPT6_ASTRA: Cost4 = { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 };
 const ASTRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6-astra";
-/**
- * GPT-6 Sol and Luna API list prices (released 2026-09-22; the changelog publishes input, cached
- * input and output). Cache write follows the 1.25x-input convention every OpenAI row here uses.
- */
+/** GPT-6 Sol and Luna API list prices (released 2026-09-22; the changelog publishes input, cached input and output). */
 const GPT6_SOL: Cost4 = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 };
 const GPT6_LUNA: Cost4 = { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
 const GPT6_API_PRICING = "https://developers.openai.com/api/docs/changelog (2026-09-22: GPT-6 Sol $2 / $0.20 cached / $10; GPT-6 Luna $0.10 / $0.01 cached / $0.50)";
-/**
- * GPT-6.1 Sol API list prices (released 2026-09-29). Same input, output and cache write as GPT-6
- * Sol; only cached input halves, to $0.10. Prompts over 272K take the OPENAI_LONG_CONTEXT tier.
- */
+/** GPT-6.1 Sol API list prices (released 2026-09-29). */
 const GPT61_SOL: Cost4 = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
 const GPT61_SOL_API_PRICING = "https://developers.openai.com/api/docs/pricing (2026-09-30: GPT-6.1 Sol $2 / $0.10 cached / $2.50 cache write / $10; >272K $4 / $0.20 / $5 / $15)";
 /** GPT-6.1 Terra (2026-10-26): 30-minute cache writes; >272K reprices the whole request. */
 const GPT61_TERRA: Cost4 = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
 const GPT61_TERRA_API_PRICING = "https://developers.openai.com/api/docs/models/gpt-6.1-terra (2026-10-27: GPT-6.1 Terra $1 / $0.05 cached / $1.25 cache write / $5; >272K $2 / $0.10 / $2.50 / $7.50)";
-/**
- * Daybreak aliases. `daybreak-*-latest` never appears in the pricing table itself — only its
- * current snapshot does — so these tuples are the snapshot's published rates and carry
- * `verified-derived`. That status also keeps the `estimated` marker on, which matters more
- * here than for a normal row: OpenAI can repoint an alias at a differently-priced model.
- * Red = gpt-5.6-cyber (12.50 / 1.25 / 15.625 / 75, cache write = 1.25x uncached input).
- * Blue = gpt-5.6-sol. Verified 2026-08-11 against the pricing page's Cyber models table.
- */
+// Daybreak aliases. `daybreak-*-latest` never appears in the pricing table itself — only its current
+// snapshot does — so these tuples are the snapshot's published rates and carry `verified-derived`.
 const DAYBREAK_RED: Cost4 = { input: 12.5, output: 75, cacheRead: 1.25, cacheWrite: 15.625 };
 const GPT56_TERRA: Cost4 = { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 2.5 };
 const GPT56_LUNA: Cost4 = { input: 0.2, output: 1.2, cacheRead: 0.02, cacheWrite: 0.25 };
@@ -95,9 +62,6 @@ const GEMINI_37_FLASH: Cost4 = { input: 0.75, output: 3.75, cacheRead: 0.075, ca
 // aliasing them would silently drag 3.8 along if 3.7's row is ever re-verified differently.
 const GEMINI_38_FLASH: Cost4 = { input: 0.75, output: 3.75, cacheRead: 0.075, cacheWrite: 0 };
 // Gemini 4 Argon and Carbon list rate: $4 in / $20 out (thinking included) / $0.20 cached per 1M.
-// Google's $2 / $10 / $0.10 introductory rate through 2026-11-30 is a time-boxed promo and, like
-// DEVIN_SWE2_NOTE, is not baked in. No free tier. Implicit caching only, so no cache-write price.
-// Two constants on purpose: equal today, but one model's re-verification must not drag the other.
 const GEMINI_4_ARGON: Cost4 = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 };
 const GEMINI_4_CARBON: Cost4 = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 };
 // Standard paid Gemini API rates. Antigravity uses the same token rates as an
@@ -120,21 +84,7 @@ const KIMI_K27_CODE: Cost4 = { input: 0.95, output: 4, cacheRead: 0.19, cacheWri
 const KIMI_K27_CODE_HIGHSPEED: Cost4 = { input: 1.9, output: 8, cacheRead: 0.38, cacheWrite: 1.9 };
 const KIMI_K26: Cost4 = { input: 0.95, output: 4, cacheRead: 0.16, cacheWrite: 0.95 };
 const KIMI_K25: Cost4 = { input: 0.6, output: 3, cacheRead: 0.1, cacheWrite: 0.6 };
-/*
- * Z.AI GLM list prices (USD / 1M tokens), verified 2026-09-13 against
- * https://docs.z.ai/guides/overview/pricing. Neither z.ai nor bigmodel.cn
- * publishes a cache-write rate — both list cache storage as limited-time free,
- * an open-beta promotion the vendor may change or end — so cacheWrite is 0 as a
- * 2026-09-13 snapshot, not a guaranteed rate; re-check the pricing page before
- * relying on it long-term. glm-4.5-flash and glm-4.7-flash are officially
- * "Free" and deliberately get no rows: a zero-cost overlay is inert in the
- * resolver, which requires a nonzero tuple. glm-5-turbo / glm-5v-turbo are
- * published only in CNY on bigmodel.cn and stay unregistered — the same hold
- * the xiaomi CNY rows took in devlog/_fin/260720_toks_speed_price_columns/003.
- * glm-4.5 (0.6/2.2/0.11), glm-4.5-air (0.2/1.1/0.03) and glm-4.5v (0.6/1.8/0.11)
- * are verified on the same page but no registered provider exposes them, so
- * they have no constants here.
- */
+/** Z.AI GLM list prices (USD / 1M tokens), verified 2026-09-13 against https://docs.z.ai/guides/overview/pricing. */
 const GLM_46: Cost4 = { input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0 };
 const GLM_46V: Cost4 = { input: 0.3, output: 0.9, cacheRead: 0.05, cacheWrite: 0 };
 const GLM_47: Cost4 = { input: 0.6, output: 2.2, cacheRead: 0.11, cacheWrite: 0 };
@@ -254,11 +204,7 @@ const GEMINI_38_PRICING = "https://ai.google.dev/gemini-api/docs/pricing (2026-0
 const MINIMAX_PRICING = "https://platform.minimax.io/docs/guides/pricing-paygo";
 const OPENAI_GPT56_PRICING = "https://developers.openai.com/api/docs/pricing";
 const META_MODEL_PRICING = "https://dev.meta.ai/docs/pricing-rate-limits";
-/*
- * Shared by both Meta providers. Overlays resolve by EXACT provider id, so `meta-muse`
- * cannot inherit `meta-model`'s rows — and an unpriced provider whose whole warning is
- * "treat every call as billable" would report no cost at all.
- */
+/** Shared by both Meta providers. */
 const META_MUSE_SPARK_13: Cost4 = { input: 1.25, output: 4.25, cacheRead: 0.15, cacheWrite: 0 };
 const META_MUSE_SPARK_13_CONTRIBUTOR: Cost4 = { input: 0.1, output: 0.2, cacheRead: 0.002, cacheWrite: 0 };
 // Muse Wonder (muse-wonder-1.0): Standard mode only, no long-context premium (verified 2026-10-13).
@@ -266,20 +212,10 @@ const META_MUSE_WONDER_10: Cost4 = { input: 4, output: 20, cacheRead: 0.2, cache
 const META_SPARK_SOURCE = `Meta Model API published price ${META_MODEL_PRICING}`;
 const META_SPARK_CONTRIBUTOR_SOURCE = `Meta Model API published Contributor-tier price ${META_MODEL_PRICING}; data-sharing discount tier`;
 const DEEPSEEK_PRICING = "https://api-docs.deepseek.com/quick_start/pricing-details-usd; V4 Flash alias transition scheduled 2026-07-24 — re-verify after";
-/*
- * DeepSeek V4.1-Flash list prices (USD / 1M tokens), verified 2026-09-17 against
- * https://api-docs.deepseek.com/quick_start/pricing. The page prices a peak window
- * (09:30-24:00 Beijing) and an off-peak window; the tuple below is the peak-window
- * list rate and the off-peak discount (0.15 / 0.60, cache-hit 0.003) is deliberately
- * not baked in — the same rule as the Devin time-boxed promos. cacheWrite=0 follows
- * the existing deepseek-chat / deepseek-reasoner rows: DeepSeek publishes no
- * cache-write charge.
- */
+// DeepSeek V4.1-Flash list prices (USD / 1M tokens), verified 2026-09-17 against
+// https://api-docs.deepseek.com/quick_start/pricing.
 const DEEPSEEK_V41_FLASH: Cost4 = { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 };
-// K2.7 Code / K2.6 were re-read on the official table 2026-10-24 (unchanged). The K2 series
-// closes to new users 2026-10-31 and retires by end of December 2026. kimi-k2.5 was
-// discontinued 2026-08-31 and left the table, so its row keeps the 2026-07-20 snapshot for
-// pricing historical usage. None of these price retargeted aliases.
+// K2.7 Code / K2.6 were re-read on the official table 2026-10-24 (unchanged).
 const KIMI_PRICING = "https://platform.kimi.ai/docs/pricing/chat (official K2 series table; cacheWrite derived from cache-miss input)";
 const KIMI_K25_PRICING = "https://platform.kimi.ai/docs/pricing (historical official table, 2026-07-20; kimi-k2.5 discontinued 2026-08-31 per https://platform.kimi.ai/docs/models; cacheWrite derived from cache-miss input)";
 // K3 publishes a separate cache-write price: $3/1M for the default 5-minute TTL.
@@ -289,10 +225,9 @@ const KIMI_K3_PRICING = "https://platform.kimi.ai/docs/pricing/chat (API referen
 // K3.1 Pro shares the K3 table and caveats; the highspeed variant consumes about twice the
 // Code Plan quota of the regular one, which these list-price estimates do not reproduce.
 const KIMI_K31_PRICING = KIMI_K3_PRICING;
-// Z.AI publishes one USD table for the international surface; the Coding Plan
-// subscription and the domestic bigmodel.cn endpoints bill differently
-// (subscription quota / CNY tiers), so every GLM row below is verified-derived:
-// the numbers are the verified z.ai list prices shown as estimates.
+// Z.AI publishes one USD table for the international surface; the Coding Plan subscription and the
+// domestic bigmodel.cn endpoints bill differently (subscription quota / CNY tiers), so every GLM row
+// below is verified-derived: the numbers are the verified z.ai list prices shown as estimates.
 const ZAI_PRICING = "https://docs.z.ai/guides/overview/pricing (official USD table, 2026-09-13; cacheWrite=0 — cache storage is limited-time free on both z.ai and bigmodel.cn)";
 // Morph Ultra is subscription-billed ($200/month, no token meter), so these are the vendor's
 // published per-token list prices shown as estimates, never the amount Ultra actually charges.
@@ -316,56 +251,24 @@ const MORPH_KIMI_K31: Cost4 = { input: 2.5, output: 14, cacheRead: 0.29, cacheWr
 const MORPH_DSV41_FLASH: Cost4 = { input: 0.12, output: 0.8, cacheRead: 0.008, cacheWrite: 0 };
 const ZAI_CODING_PLAN_NOTE = "z.ai list price shown as estimate; GLM Coding Plan is subscription-billed";
 const BIGMODEL_NOTE = "z.ai international list price shown as estimate; domestic bigmodel.cn billing is CNY tiered (docs.bigmodel.cn/cn/guide/start/pricing)";
-// 260804: Qwen3.8-Max shipped as a stable model and Qwen published a per-token rate, which
-// is the exit condition the previous Routeway reseller overlay named. Two caveats are
-// deliberately in the source string rather than dropped: the figure comes from Qwen's own
-// release announcement, NOT from an Alibaba Model Studio billing table (which still lists
-// qwen3.7-max and qwen3-max but has no qwen3.8-max row), and no cache rate is published
-// anywhere. Cache stays 0 rather than inheriting the reseller's 0.15 — a reseller number
-// under a vendor-price label would be a wrong value wearing a verified badge.
+// 260804: Qwen3.8-Max shipped as a stable model and Qwen published a per-token rate, which is the exit
+// condition the previous Routeway reseller overlay named.
 const QWEN38_MAX_PRICING = "https://qwen.ai/blog?id=qwen3.8 (Qwen release announcement; no Model Studio billing row yet; cache rates unpublished -> 0)";
-// Qwen-published qwen3.8-flash rate ($0.16 in / $0.47 out per 1M tokens) via the
-// Qwen3.8 release announcement, corroborated by API-vendor price tables. No cache
-// rate is published anywhere, so cache stays 0 rather than borrowing a reseller's
-// number — the same hold QWEN38_MAX takes. The announcement marks API availability
-// as coming soon, but the id is already served (and logged) on OpenCode Go, so the
-// estimate applies to real usage rows now.
+// Qwen-published qwen3.8-flash rate ($0.16 in / $0.47 out per 1M tokens) via the Qwen3.8 release
+// announcement, corroborated by API-vendor price tables.
 const QWEN38_FLASH: Cost4 = { input: 0.16, output: 0.47, cacheRead: 0, cacheWrite: 0 };
 const QWEN38_FLASH_PRICING = "https://qwen.ai/blog?id=qwen3.8-2026 (Qwen release announcement; API marked coming soon at announcement; cache rates unpublished -> 0; input/output corroborated by https://docs.b.ai/guides/models/qwen/qwen3.8-flash)";
 
-/*
- * Cognition/Devin list prices (USD / 1M tokens), verified 2026-09-13 against the
- * official "AI Models" page — its embedded modelCostData table publishes
- * input / cache-read / cache-write / output per model uid. Self-serve extra
- * usage and enterprise ACU conversion both bill at these list rates, so the
- * tuples are the vendor's own published numbers; every row still stays
- * verified-derived because the surface itself is subscription/ACU, not a
- * per-token API.
- * Time-boxed promos are NOT baked in: SWE-2 shows $0 self-serve through
- * 2026-10-08 and 75%-off enterprise through 2026-12-31, and the doc states the
- * list rate is what applies afterward, so the list rate is the durable catalog
- * value. swe-1-7 keeps its list rate for the same reason even though the
- * self-serve column currently shows 0. gemini-3-8-flash is absent from the
- * table entirely, so its row derives from Google's published rate instead.
- */
+// Cognition/Devin list prices (USD / 1M tokens), verified 2026-09-13 against the official "AI Models"
+// page — its embedded modelCostData table publishes input / cache-read / cache-write / output per model
+// uid.
 const DEVIN_SWE_2: Cost4 = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 0 };
-/*
- * SWE-2.1 (2026-11-24): every effort lane shares one list rate, and Ultrafast
- * (`-lightning`) shares another. Self-serve is free on Desktop/CLI through
- * 2026-12-08 and discounted to 0.5 / 2.5 / 0.05 through 2027-01-30; enterprise
- * ACU gets the same discount window. Both are time-boxed, so the list rate is
- * the durable value, as with SWE-2. Ultrafast is outside the offer.
- */
+/** SWE-2.1 (2026-11-24): every effort lane shares one list rate, and Ultrafast (`-lightning`) shares another. */
 const DEVIN_SWE_21: Cost4 = { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 0 };
 const DEVIN_SWE_21_ULTRAFAST: Cost4 = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 0 };
 const DEVIN_SWE21_SOURCE = "list rate; free self-serve on Desktop/CLI through 2026-12-08 and 0.5/2.5/0.05 through 2027-01-30 are time-boxed promos, not baked in; https://docs.devin.ai/desktop/models (SWE-2.1 rows, read 2026-11-25), https://cognition.com/blog/swe-2-1";
 const DEVIN_SWE21_ULTRAFAST_SOURCE = "SWE-2.1 Ultrafast, every effort lane, excluded from the SWE-2.1 offer; https://docs.devin.ai/desktop/models (read 2026-11-25)";
-/**
- * Every SWE-2.1 id a caller can name: the family, one row per lane, and the
- * Ultrafast bare row plus one per lane. A family pick with `fast` is logged under
- * the family id, so it still prices as standard; that holds for every Devin fast
- * variant and is not specific to SWE-2.1.
- */
+/** Every SWE-2.1 id a caller can name: the family, one row per lane, and the Ultrafast bare row plus one per lane. */
 function devinSwe21Rows(provider: string): ExpectedPriceOverlay[] {
   const lanes = ["low", "medium", "high", "xhigh", "max"];
   const row = (modelId: string, cost4: Cost4, source: string): ExpectedPriceOverlay =>
@@ -416,11 +319,8 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   { provider: "openai", modelId: "gpt-6.1-terra", cost4: GPT61_TERRA, source: `API-reference comparison estimate: ${GPT61_TERRA_API_PRICING}`, verifiedAt: "2026-10-27", status: "verified-derived" },
   { provider: "openai", modelId: "gpt-6-sol", cost4: GPT6_SOL, source: `API-reference comparison estimate: ${GPT6_API_PRICING}`, verifiedAt: "2026-09-23", status: "verified-derived" },
   { provider: "openai", modelId: "gpt-6-luna", cost4: GPT6_LUNA, source: `API-reference comparison estimate: ${GPT6_API_PRICING}`, verifiedAt: "2026-09-23", status: "verified-derived" },
-  // claude-fable-5-1 now HAS a generated jawcode row, so the two Anthropic surfaces resolve
-  // from it and these overlays are the fallback rather than the primary source. They stay:
-  // the overlay lookup is keyed by the configured provider id, so an account-pool log label
-  // like anthropic-pb51d9b still needs them, and only the jawcode bundle collapses
-  // anthropic-apikey onto anthropic.
+  // claude-fable-5-1 now HAS a generated jawcode row, so the two Anthropic surfaces resolve from it and
+  // these overlays are the fallback rather than the primary source.
   { provider: "anthropic", modelId: "claude-fable-5-1", cost4: CLAUDE_FABLE_51, source: `anthropic official Claude Fable 5.1 ${ANTHROPIC_PRICING}; cache hit = 0.025x base input`, verifiedAt: "2026-09-02", status: "verified" },
   { provider: "anthropic-apikey", modelId: "claude-fable-5-1", cost4: CLAUDE_FABLE_51, source: `anthropic official Claude Fable 5.1 ${ANTHROPIC_PRICING}; cache hit = 0.025x base input`, verifiedAt: "2026-09-02", status: "verified" },
   // Cursor canonicalizes every Fable 5.1 spelling onto this sole overlay row.
@@ -434,10 +334,8 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // onto claude-fable-5-2: Kilo's latest alias now serves 5.2, and Vercel lists the 2x fast tuple.
   { provider: "kilo", modelId: "~anthropic/claude-fable-latest", cost4: CLAUDE_FABLE_52, source: "https://api.kilo.ai/api/openrouter/models (alias listed at the Fable 5.2 rate, 2026-11-10)", verifiedAt: "2026-11-10", status: "verified" },
   { provider: "vercel-ai-gateway", modelId: "anthropic/claude-fable-5.2-fast", cost4: { input: 16, output: 80, cacheRead: 0.4, cacheWrite: 20 }, source: "https://ai-gateway.vercel.sh/v1/models (Fable 5.2 fast row, 2x list)", verifiedAt: "2026-11-10", status: "verified" },
-  // claude-opus-5 is exposed by three providers but absent from the jawcode bundle, so
-  // cost resolution returned null and the Logs `~$` column rendered an em dash. The
-  // model-level vendor fallback only searches jawcode metadata, never overlays, so one
-  // anthropic row would not cover cursor/kiro — each exposing provider needs its own.
+  // claude-opus-5 is exposed by three providers but absent from the jawcode bundle, so cost resolution
+  // returned null and the Logs `~$` column rendered an em dash.
   { provider: "anthropic", modelId: "claude-opus-5", cost4: CLAUDE_OPUS_5, source: CLAUDE_OPUS_5_SOURCE, verifiedAt: "2026-09-23", status: "verified" },
   { provider: "cursor", modelId: "claude-opus-5", cost4: CLAUDE_OPUS_5, source: `${CLAUDE_OPUS_5_SOURCE}; vendor list price applied to the Cursor surface`, verifiedAt: "2026-09-23", status: "verified-derived" },
   { provider: "cursor", modelId: "claude-opus-4-8", cost4: CURSOR_OPUS_48, source: "https://cursor.com/docs/models/claude-opus-4-8", verifiedAt: "2026-09-24", status: "verified" },
@@ -494,12 +392,9 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // DeepSeek current-generation IDs (verified; cache-hit price mapped to cacheRead).
   { provider: "deepseek", modelId: "deepseek-chat", cost4: { input: 0.27, output: 1.1, cacheRead: 0.07, cacheWrite: 0 }, source: DEEPSEEK_PRICING, verifiedAt: "2026-07-20", status: "verified" },
   { provider: "deepseek", modelId: "deepseek-reasoner", cost4: { input: 0.55, output: 2.19, cacheRead: 0.14, cacheWrite: 0 }, source: DEEPSEEK_PRICING, verifiedAt: "2026-07-20", status: "verified" },
-  // Google Antigravity effort-suffix variants — derived from the verified base-model
-  // price (Google does not publish per-suffix prices; Agent inference bills at the
-  // base model's standard rate per the official Billing FAQ).
-  // 3.7 Flash rides CCA, whose billing equivalence to the Developer API list price is
-  // not published, so this is `verified-derived` rather than `verified`: the number is
-  // proven, the claim that Antigravity charges it is inferred.
+  // Google Antigravity effort-suffix variants — derived from the verified base-model price (Google does
+  // not publish per-suffix prices; Agent inference bills at the base model's standard rate per the
+  // official Billing FAQ).
   ...GEMINI_4_API_RATES.flatMap(row => [
     row.modelId, ...["low", "medium", "high", "xhigh"].map(effort => `${row.modelId}-${effort}`),
   ].map(modelId => ({
@@ -521,20 +416,11 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // ids, and dropping the row would silently zero the cost of requests already made.
   { provider: "google-antigravity", modelId: "gemini-3.6-flash", cost4: GEMINI_36_FLASH, source: `collapsed base ID ${GEMINI_PRICING}`, verifiedAt: "2026-07-22", status: "verified" },
   { provider: "google-antigravity", modelId: "gemini-3.1-pro", cost4: GEMINI_31_PRO, source: `collapsed base ID ${GEMINI_PRICING}`, verifiedAt: "2026-07-22", status: "verified" },
-  // OpenAI GPT-5.6 `-pro` virtual selections. The virtual resolver keeps the SELECTED id in
-  // the usage log and records the wire model separately, and cost resolution deliberately
-  // does not fall back through resolvedModel — so without these rows every `-pro` request
-  // resolved to null and rendered no cost estimate at all (#908 audit, runtime-verified).
-  // Pro reasoning bills at the base model's published API rate; the suffix is an effort knob.
+  // OpenAI GPT-5.6 `-pro` virtual selections.
   { provider: "openai-apikey", modelId: "gpt-5.6-sol-pro", cost4: GPT56_SOL, source: `collapsed base ID ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-03", status: "verified-derived" },
   { provider: "openai-apikey", modelId: "gpt-5.6-terra-pro", cost4: GPT56_TERRA, source: `collapsed base ID ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-03", status: "verified-derived" },
   { provider: "openai-apikey", modelId: "gpt-5.6-luna-pro", cost4: GPT56_LUNA, source: `collapsed base ID ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-03", status: "verified-derived" },
-  // Meta Model API direct provider. `meta-model` has no jawcode metadata alias, so an
-  // unpriced row falls through the whole resolution chain and the Logs cost column
-  // renders nothing — these exact overlays are the only source. Both are Meta's own
-  // published list prices for Meta's own endpoint (hence "verified", not derived), and
-  // they match the figures Command Code republishes for the same two models.
-  // cacheWrite=0: Meta publishes a cached-input price but no cache-write charge.
+  // Meta Model API direct provider.
   { provider: "meta-model", modelId: "muse-spark-1.3", cost4: META_MUSE_SPARK_13, source: META_SPARK_SOURCE, verifiedAt: "2026-09-03", status: "verified" },
   { provider: "meta-model", modelId: "muse-spark-1.3-contributor", cost4: META_MUSE_SPARK_13_CONTRIBUTOR, source: META_SPARK_CONTRIBUTOR_SOURCE, verifiedAt: "2026-09-03", status: "verified" },
   { provider: "meta-model", modelId: "muse-wonder-1.0", cost4: META_MUSE_WONDER_10, source: META_SPARK_SOURCE, verifiedAt: "2026-10-13", status: "verified" },
@@ -544,12 +430,7 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   { provider: "meta-muse", modelId: "muse-spark-1.3", cost4: META_MUSE_SPARK_13, source: META_SPARK_SOURCE, verifiedAt: "2026-09-03", status: "verified-derived" },
   { provider: "meta-muse", modelId: "muse-spark-1.3-contributor", cost4: META_MUSE_SPARK_13_CONTRIBUTOR, source: META_SPARK_CONTRIBUTOR_SOURCE, verifiedAt: "2026-09-03", status: "verified-derived" },
   { provider: "meta-muse", modelId: "muse-wonder-1.0", cost4: META_MUSE_WONDER_10, source: META_SPARK_SOURCE, verifiedAt: "2026-10-13", status: "verified-derived" },
-  // Daybreak aliases: priced as their current snapshots (red -> gpt-5.6-cyber,
-  // blue -> gpt-5.6-sol). The alias ids carry no rows of their own upstream, hence
-  // verified-derived. Blue deliberately reuses GPT56_SOL rather than duplicating the tuple.
-  // The `gpt-` selector is native to ChatGPT/Codex accounts. The bare aliases below belong to
-  // the separately billed API-key catalog; keep those namespaces disjoint so pricing metadata
-  // cannot make an unroutable provider/model pair look supported.
+  // Daybreak aliases: priced as their current snapshots (red -> gpt-5.6-cyber, blue -> gpt-5.6-sol).
   { provider: "openai", modelId: "gpt-daybreak-blue-latest", cost4: GPT56_SOL, source: `alias of gpt-5.6-sol ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-11", status: "verified-derived" },
   { provider: "openai-apikey", modelId: "daybreak-red-latest", cost4: DAYBREAK_RED, source: `alias of gpt-5.6-cyber ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-11", status: "verified-derived" },
   { provider: "openai-apikey", modelId: "daybreak-blue-latest", cost4: GPT56_SOL, source: `alias of gpt-5.6-sol ${OPENAI_GPT56_PRICING}`, verifiedAt: "2026-08-11", status: "verified-derived" },
@@ -589,10 +470,9 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   { provider: "google-antigravity", modelId: "claude-opus-5-5-medium", cost4: CLAUDE_OPUS_55, source: `derived: Anthropic Claude Opus 5.5 reference price; ${ANTHROPIC_PRICING}`, verifiedAt: "2026-10-03", status: "verified-derived" },
   { provider: "google-antigravity", modelId: "claude-opus-5-5-high", cost4: CLAUDE_OPUS_55, source: `derived: Anthropic Claude Opus 5.5 reference price; ${ANTHROPIC_PRICING}`, verifiedAt: "2026-10-03", status: "verified-derived" },
   { provider: "google-antigravity", modelId: "gpt-oss-120b-medium", cost4: { input: 0.03, output: 0.15, cacheRead: 0, cacheWrite: 0 }, source: "derived: gpt-oss-120b open-weights — OpenRouter advertised lowest https://openrouter.ai/openai/gpt-oss-120b/providers", verifiedAt: "2026-07-20", status: "verified-derived" },
-  // Kimi / Moonshot — official tables re-read 2026-10-24 (platform.kimi.ai/docs/pricing/chat).
-  // kimi / kimi-responses = Kimi Code OAuth surface, kimi-code = its API-key form, moonshot =
-  // the separately billed platform API (api.moonshot.ai, or .cn). Coding-surface rows are
-  // expected list prices, not Code Plan billing or quota.
+  // Kimi / Moonshot — official tables re-read 2026-10-24 (platform.kimi.ai/docs/pricing/chat). kimi /
+  // kimi-responses = Kimi Code OAuth surface, kimi-code = its API-key form, moonshot = the separately
+  // billed platform API (api.moonshot.ai, or .cn).
   { provider: "kimi", modelId: "k3", cost4: KIMI_K3, source: KIMI_K3_PRICING, verifiedAt: "2026-10-24", status: "verified-derived" },
   { provider: "kimi", modelId: "k3[1m]", cost4: KIMI_K3, source: `derived: local alias sent as k3; ${KIMI_K3_PRICING}`, verifiedAt: "2026-10-24", status: "verified-derived" },
   { provider: "kimi", modelId: "k3-256k", cost4: KIMI_K3, source: `derived: K3 with a fixed 256K ceiling; ${KIMI_K3_PRICING}`, verifiedAt: "2026-10-24", status: "verified-derived" },
@@ -630,11 +510,9 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // for what that source does and does not cover.
   { provider: "alibaba-token-plan", modelId: "qwen3.8-max", cost4: QWEN38_MAX, source: QWEN38_MAX_PRICING, verifiedAt: "2026-08-04", status: "verified" },
   { provider: "alibaba-token-plan-intl", modelId: "qwen3.8-max", cost4: QWEN38_MAX, source: QWEN38_MAX_PRICING, verifiedAt: "2026-08-04", status: "verified" },
-  // OpenCode Go — five served ids with no jawcode bundle row and no vendor-level
-  // fallback (the fallback only searches jawcode metadata, never overlays), so the
-  // Usage estimated-cost column and the per-model breakdown rendered an em dash for
-  // every request through them. Each row reuses the vendor's own published list
-  // price as an estimate: Go itself is subscription-billed, hence verified-derived.
+  // OpenCode Go — five served ids with no jawcode bundle row and no vendor-level fallback (the fallback
+  // only searches jawcode metadata, never overlays), so the Usage estimated-cost column and the per-model
+  // breakdown rendered an em dash for every request through them.
   { provider: "opencode-go", modelId: "qwen3.8-max", cost4: QWEN38_MAX, source: `vendor list price applied to the OpenCode Go surface; ${QWEN38_MAX_PRICING}`, verifiedAt: "2026-09-17", status: "verified-derived" },
   { provider: "opencode-go", modelId: "qwen3.8-flash", cost4: QWEN38_FLASH, source: `vendor list price applied to the OpenCode Go surface; ${QWEN38_FLASH_PRICING}`, verifiedAt: "2026-09-17", status: "verified-derived" },
   { provider: "opencode-go", modelId: "deepseek-v4.1-flash", cost4: DEEPSEEK_V41_FLASH, source: `peak-window list rate applied to the OpenCode Go surface (off-peak 0.15/0.60 + cache-hit 0.003 not baked in); ${DEEPSEEK_PRICING}`, verifiedAt: "2026-09-17", status: "verified-derived" },
@@ -658,14 +536,9 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   })),
   // Cursor Auto router — Cursor's published fixed token price (verified).
   { provider: "cursor", modelId: "auto", cost4: { input: 1.25, output: 6, cacheRead: 0.25, cacheWrite: 1.25 }, source: "https://docs.cursor.com/account/pricing + https://cursor.com/blog/aug-2025-pricing", verifiedAt: "2026-07-20", status: "verified" },
-  // Z.AI GLM family — the zai bundle's rows are all-zero upstream, and the four
-  // provider surfaces below resolve overlays by exact provider id, so each one
-  // needs its own rows (same pattern as kimi/moonshot/kimi-code). All rows are
-  // verified-derived: the tuples are the verified z.ai USD list prices, while
-  // the Coding Plan rows are subscription products and zhipu-bigmodel is the
-  // domestic CNY-tiered PAYG — see ZAI_CODING_PLAN_NOTE / BIGMODEL_NOTE.
-  // zai (api.z.ai Coding Plan) exposes: glm-5.3, glm-5.3[1m], glm-5.3-flash,
-  // glm-5.2, glm-5.2[1m], glm-5.1, glm-5, glm-4.6.
+  // Z.AI GLM family — the zai bundle's rows are all-zero upstream, and the four provider surfaces below
+  // resolve overlays by exact provider id, so each one needs its own rows (same pattern as
+  // kimi/moonshot/kimi-code).
   { provider: "zai", modelId: "glm-5.3", cost4: GLM_53, source: `${ZAI_CODING_PLAN_NOTE}; ${ZAI_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
   { provider: "zai", modelId: "glm-5.3[1m]", cost4: GLM_53, source: `derived: glm-5.3 1M-context compat notation; ${ZAI_CODING_PLAN_NOTE}; ${ZAI_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
   { provider: "zai", modelId: "glm-5.3-flash", cost4: GLM_53_FLASH, source: `${ZAI_CODING_PLAN_NOTE}; ${ZAI_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
@@ -697,13 +570,11 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   // turbo id is CNY-only upstream and stays unregistered (see the GLM_* note).
   { provider: "zhipu-bigmodel-responses", modelId: "glm-5.3", cost4: GLM_53, source: `${ZAI_CODING_PLAN_NOTE}; ${ZAI_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
   { provider: "zhipu-bigmodel-responses", modelId: "glm-5.3-flash", cost4: GLM_53_FLASH, source: `${ZAI_CODING_PLAN_NOTE}; ${ZAI_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
-  // Cognition/Devin — the two OAuth surfaces resolve by exact provider id, so
-  // each carries the roster its liveModels discovery can surface. swe-2 and
-  // swe-1-6 are listed on both even though each static seed names only one
-  // side: the live catalog is authoritative and drifts between them.
-  // gpt-5-6-sol uses the enterprise list column — the same table's self-serve
-  // column shows a discounted 1.2/6, and the doc calls the list rate the
-  // billing rate for overage. glm-5-2 likewise takes the nonzero list column.
+  // Cognition/Devin — the two OAuth surfaces resolve by exact provider id, so each carries the roster its
+  // liveModels discovery can surface. swe-2 and swe-1-6 are listed on both even though each static seed
+  // names only one side: the live catalog is authoritative and drifts between them. gpt-5-6-sol uses the
+  // enterprise list column — the same table's self-serve column shows a discounted 1.2/6, and the doc
+  // calls the list rate the billing rate for overage. glm-5-2 likewise takes the nonzero list column.
   { provider: "devin-cli", modelId: "swe-2", cost4: DEVIN_SWE_2, source: `${DEVIN_SWE2_NOTE}; ${DEVIN_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
   ...devinSwe21Rows("devin-cli"),
   { provider: "devin-cli", modelId: "swe-1-7", cost4: DEVIN_SWE_17, source: `list rate; self-serve column currently shows 0 (unannounced promo); ${DEVIN_PRICING}`, verifiedAt: "2026-09-13", status: "verified-derived" },
@@ -750,11 +621,7 @@ export const EXPECTED_PRICE_OVERLAYS: readonly ExpectedPriceOverlay[] = [
   { provider: "devin", modelId: "grok-4-5", cost4: DEVIN_GROK, source: DEVIN_PRICING, verifiedAt: "2026-09-13", status: "verified-derived" },
 ];
 
-/**
- * Exact official corrections for stale nonzero catalog rows. These are intentionally separate
- * from fallback overlays: they win over the bundled row only for the declared provider/model and
- * therefore cannot reprice routed resellers that reuse the same model slug.
- */
+/** Exact official corrections for stale nonzero catalog rows. */
 export const VERIFIED_PRICE_OVERRIDES: readonly ExpectedPriceOverlay[] = [
   ...["openai", "openai-apikey"].map((provider): ExpectedPriceOverlay => ({
     provider, modelId: "gpt-5.6-sol", cost4: GPT56_SOL,
@@ -787,11 +654,7 @@ export function findVerifiedPriceOverride(
   return overrides.find(row => row.provider === provider && row.modelId === modelId);
 }
 
-/**
- * Exact-key overlay lookup. Returns verified first, then verified-derived.
- * NEVER returns "unverified" rows — fail-closed is enforced in code, not just docs.
- * No fuzzy / case-fold / wire-model fallback.
- */
+/** Exact-key overlay lookup. NEVER returns "unverified" rows — fail-closed is enforced in code, not just docs. */
 export function findExpectedPriceOverlay(
   provider: string,
   modelId: string,
@@ -814,9 +677,9 @@ export const PRIORITY_MULTIPLIERS: Readonly<Record<string, number>> = {
   "gpt-5.6-sol": 2,
   "gpt-daybreak-blue-latest": 2,
   "daybreak-blue-latest": 2,
-  // Post-price-cut Fast tables (https://openai.com/api-fast-mode/, 2026-08-05):
-  // Terra 4/24/0.40/5 and Luna 0.40/2.40/0.04/0.50 are both 2× the corrected
-  // standard tuples; the stale bases made these look like 1.6/0.4 (#907).
+  // Post-price-cut Fast tables (https://openai.com/api-fast-mode/, 2026-08-05): Terra 4/24/0.40/5 and
+  // Luna 0.40/2.40/0.04/0.50 are both 2× the corrected standard tuples; the stale bases made these look
+  // like 1.6/0.4.
   "gpt-5.6-terra": 2,
   "gpt-5.6-luna": 2,
   // GPT-6.1 Terra model page (2026-10-27): Fast mode costs 2× standard.
@@ -835,7 +698,6 @@ export interface PriorityPricingRule {
   provider: string;
   modelId: string;
   multiplier: number;
-  /** Apply the premium only after the upstream response confirms this tier. */
   requiresResponseConfirmation?: true;
   source: string;
   verifiedAt: string;
@@ -844,10 +706,7 @@ export interface PriorityPricingRule {
 const XAI_PRIORITY_PRICING = "https://docs.x.ai/developers/advanced-api-usage/priority-processing";
 const ANTHROPIC_FAST_PRICING = "https://platform.claude.com/docs/en/about-claude/pricing";
 
-/**
- * Exact provider/model priority premiums. Routed resellers never inherit a vendor rule merely
- * because they reuse its model slug. Multipliers apply uniformly after cache discounts.
- */
+/** Exact provider/model priority premiums. */
 export const PRIORITY_PRICING_RULES: readonly PriorityPricingRule[] = [
   ...GPT62_63_PRICING.flatMap(({ modelId, verifiedAt }) => ["openai", "openai-apikey"].map((provider): PriorityPricingRule => ({
     provider, modelId, multiplier: 2,
@@ -908,10 +767,8 @@ export const PRIORITY_PRICING_RULES: readonly PriorityPricingRule[] = [
 ];
 
 /**
- * Ultrafast (#9138): a published multiple of the Standard rate, uniform across fresh input, cached
- * input, cache writes and output. GPT-6.2 Astra and Sol cost 3x through 2027-02-28 and 6x from
- * 2027-03-01, both in Pacific time; GPT-6 Astra and GPT-6.1 Sol are 6x. Login and API-key routes
- * share the API-equivalent value, as for Standard and Fast.
+ * Ultrafast: a published multiple of the Standard rate, uniform across fresh input, cached input,
+ * cache writes and output.
  */
 export interface UltrafastPricingRule {
   provider: string;
@@ -955,22 +812,7 @@ export function findPriorityPricingRule(
   return rules.find(rule => rule.provider === provider && rule.modelId === modelId);
 }
 
-/**
- * Long-context pricing tiers (#908). Several vendors reprice the ENTIRE request
- * once the prompt crosses a published input-token threshold, so a flat Cost4
- * cannot express it.
- *
- * The threshold is measured on RAW `usage.inputTokens` (total prompt size,
- * including cache reads/writes) — never on normalized billable input, which has
- * already had cache tokens subtracted. A 280k prompt with a 200k cache read has
- * 80k billable input and still crosses OpenAI's 272k boundary; deciding after
- * normalization would under-bill exactly the cache-heavy long requests.
- *
- * Rules are exact provider+model matches. No case folding: the jawcode bundle
- * carries BOTH `minimax-m3` and `MiniMax-M3` at different rates, so folding
- * would select the wrong base row. No model-level fallback: routed resellers
- * (Cursor, OpenRouter) share model slugs but price independently.
- */
+/** Long-context pricing tiers. */
 export interface ContextTier {
   provider: string;
   modelId: string;
@@ -986,11 +828,8 @@ export interface ContextTier {
   verifiedAt: string;
 }
 
-/**
- * OpenAI GPT-5.6: "Prompts with >272K input tokens are priced at 2x input and
- * 1.5x output for the full request." Cached input and cache writes also double,
- * per the published short/long columns.
- */
+// OpenAI GPT-5.6: "Prompts with >272K input tokens are priced at 2x input and 1.5x output for the full
+// request." Cached input and cache writes also double, per the published short/long columns.
 const OPENAI_LONG_CONTEXT: Cost4 = { input: 2, output: 1.5, cacheRead: 2, cacheWrite: 2 };
 /** xAI and MiniMax double every rate uniformly past their thresholds. */
 const UNIFORM_DOUBLE: Cost4 = { input: 2, output: 2, cacheRead: 2, cacheWrite: 2 };
@@ -1099,9 +938,8 @@ export const CONTEXT_TIERS: readonly ContextTier[] = [
     verifiedAt: "2026-08-18",
   },
   {
-    // xAI documents the same whole-request >=200k band for grok-4.7;
-    // priority stacking remains a lower bound. See
-    // devlog/_fin/260923_grok47_parity/010_probe-evidence.md.
+    // xAI documents the same whole-request >=200k band for grok-4.7; priority stacking remains a lower
+    // bound. Seemd.
     provider: "xai",
     modelId: "grok-4.7",
     thresholdInputTokens: 200_000,

@@ -622,7 +622,6 @@ describe("Mistral display-only authority", () => {
     if (!result.ok) throw new Error(result.error);
     expect(QuotaPoolSchema.parse(result.pool)).toEqual(result.pool);
     expect(result.pool.providers.find(row => row.provider === "mistral")?.pooled).toEqual({ windows: [] });
-    // Other providers keep their own pool evidence untouched, including DeepSeek's balance row.
     expect(result.pool.providers.find(row => row.provider === "deepseek")?.pooled.windows.map(row => row.id)).toEqual(["custom:API balance ($10.00)"]);
     expect(result.pool.providers.find(row => row.provider === "openrouter")?.pooled.windows.length).toBeGreaterThan(0);
   });

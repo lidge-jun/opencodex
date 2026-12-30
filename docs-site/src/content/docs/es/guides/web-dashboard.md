@@ -89,17 +89,9 @@ Ningún comando de la CLI imprime el token. `ocx doctor` solo informa si hay una
 
 El dashboard en `localhost` obtiene su propia sesión y no debería pedir un token. Si no puede iniciar una sesión, la causa es la dirección utilizada: el proxy no reconoció la solicitud como loopback. Abre la dirección exacta que muestra el proxy al iniciar, normalmente `http://127.0.0.1:<port>`, y usa ese host y puerto en lugar de una IP de la red local o un alias.
 
-<a id="classic-dashboard"></a>
+## Panel
 
-## Dashboard clásico
-
-El panel actual abre **Inicio**. La barra lateral agrupa las páginas en **Uso diario** y **Ajustes avanzados**. **Enrutamiento** abre las integraciones de clientes y tiene una pestaña de configuración. El panel anterior sigue en `/classic/`, por ejemplo `http://127.0.0.1:10100/classic/`.
-
-- Cambia mediante el reloj **Panel clásico** al pie de la barra lateral; allí **Panel nuevo** permite volver.
-- El navegador recuerda la elección; abrir `/` y Desktop la respetan. El desplegable de bandeja siempre usa el nuevo.
-- El clásico modifica las mismas opciones del proxy, pero las páginas y opciones posteriores al rediseño solo existen en el nuevo.
-
-Las filas descritas en [Distribución del dashboard](#dashboard-layout) corresponden al clásico.
+El panel abre en **Inicio**. Sus marcadores de `/classic` reciben una redirección HTTP 302 a `/`.
 
 ### Barra lateral contraíble
 
@@ -108,13 +100,13 @@ En pantallas de más de `760px`, contraer la barra lateral (con el botón de la 
 - **Marca y botón superiores**: en Windows, Linux y el navegador, la marca queda centrada en la franja superior de `56px` y el botón para expandir pasa al pie de la barra. La aplicación de escritorio de macOS mantiene los botones de ventana y el botón de contraer en la franja superior.
 - **Navegación y búsqueda**: la barra centra el botón de búsqueda del menú (`Cmd+K` / `Ctrl+K`; se cierra con `Escape`, con el botón de cerrar o al hacer clic fuera) sobre los iconos centrados de **Uso diario**, con descripciones emergentes y una barra izquierda que marca la página activa.
 - **Menú de ajustes avanzados**: el botón **Ajustes avanzados** contraído abre un menú flotante con **Detalles del proxy**, **Asesor** y **Toda la configuración**, que se recorre con las flechas, se abandona con `Tab` y se cierra con `Escape`.
-- **Ventanas del pie**: los botones compactos **Proxy** y **Preferencias y enlaces** (`...`) abren ventanas flotantes con el estado y los controles del proxy (incluidas las etiquetas de detención y recarga), el selector de idioma, el cambio al dashboard clásico, el selector de tema, la fila de GitHub y versión, y el indicador de actualización. Las pantallas estrechas (`760px` o menos) conservan el panel lateral deslizante para móviles.
+- **Ventanas del pie**: los botones compactos **Proxy** y **Preferencias y enlaces** (`...`) abren ventanas flotantes con el estado y los controles del proxy (incluidas las etiquetas de detención y recarga), el selector de idioma, el selector de tema, la fila de GitHub y versión, y el indicador de actualización. Las pantallas estrechas (`760px` o menos) conservan el panel lateral deslizante para móviles.
 
 <a id="dashboard-layout"></a>
 
 ## Diseño de panel
 
-La barra lateral tiene ocho entradas: **Dashboard**, **Conectar**, **Codex**, **Proveedores**, **Modelos**, **Subagentes**, **Uso y registros** y **Enlace remoto**. **Conectar** muestra las pestañas **Codex**, **Claude**, **Claude Desktop**, **Grok Build** y las demás integraciones. Claude muestra directamente los ajustes de Claude Code, sin subpestañas; Claude Desktop tiene una pestaña independiente en `#claude/desktop`. Conectar no usa un selector de secciones. **Subagentes** agrupa Subagentes y Asesor (`#advisor`); **Uso y registros** agrupa Uso, Registros y depuración, y Almacenamiento; **Enlace remoto** agrupa Enlace remoto (`#remote`) y Espacio de trabajo remoto (`#remote-workspace`, si está disponible). Estos grupos usan un selector de secciones. **Codex** sustituye el nombre anterior **Codex Set**. Se conservan `#codex-set`, `#claude`, `#claude/code` y `#claude/desktop`; el marcador antiguo `#claude/settings` abre Code y `#claude/account` redirige a `#providers?provider=anthropic&tab=accounts`. Inicio (`#startup`) no aparece en la barra lateral.
+La barra lateral tiene ocho entradas diarias, en orden: **Inicio**, **Enrutamiento**, **Proveedores**, **Modelos**, **Cuentas y límites**, **Subagentes**, **Uso y registros** y **Enlace remoto**. La categoría **Ajustes avanzados** contiene **Detalles del proxy**, **Asesor** y **Toda la configuración**. **Inicio** incluye **Arranque** (`#startup`). **Enrutamiento** muestra las integraciones de clientes, la lista de configuración y Claude como pestaña. **Uso y registros** agrupa Uso, Registros, Sesiones y Almacenamiento. **Enlace remoto** agrupa Enlace remoto (`#remote`) y Espacio de trabajo remoto (`#remote-workspace`, si está disponible). Se conservan `#codex-set`, `#claude`, `#claude/code` y `#claude/desktop`; el marcador antiguo `#claude/settings` abre Code y `#claude/account` redirige a `#providers?provider=anthropic&tab=accounts`.
 
 La medición del tiempo hasta la primera salida de Responses incluye texto, razonamiento, argumentos de funciones transmitidos y entradas de herramientas personalizadas. Por tanto, un turno que solo llama a herramientas puede tener esa medición aunque no genere prosa. Los deltas vacíos y los avisos de inicio de herramienta no activan el temporizador. Se mide la primera salida observada por el proxy, no el comienzo del razonamiento oculto ni la velocidad exacta de generación del modelo.
 
@@ -124,10 +116,10 @@ La vista general usa tarjetas de estado y filas de ajustes de ancho completo. En
 
 ### Barra de resumen de cuotas
 
-La parte superior de cada página, salvo Inicio, muestra en una línea el uso de cuota de los proveedores, por ejemplo `OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. Lee los mismos informes de `GET /api/provider-quotas` que la página Proveedores, cada 60 segundos mientras la pestaña está visible, y nunca fuerza una actualización al proveedor.
+En la parte superior de cada página, salvo Inicio, una línea muestra la cuota que le queda a cada proveedor, por ejemplo `OpenAI 31% restante` y `Claude 54% restante`. Lee los mismos informes de `GET /api/provider-quotas` que la página Proveedores, cada 60 segundos mientras la pestaña está visible, y nunca fuerza una actualización al proveedor.
 
 - Cada indicador muestra una ventana preferida entre las informadas: primero la semanal, luego la mensual, la de cinco horas y, por último, una ventana con nombre propio del proveedor o sus créditos prepagados.
-- El indicador se vuelve ámbar al 70 % de uso y rojo al 90 %.
+- El indicador cambia a ámbar cuando queda un 30 % de la cuota y a rojo cuando queda un 10 %.
 - Pasa el puntero o enfoca el indicador con el teclado para ver todas las ventanas informadas, la hora de lectura y, cuando se indique, la hora de reinicio. El detalle sigue abierto al mover el puntero hacia él, incluso al cruzar la separación visual. En una pantalla táctil, el primer toque abre el detalle.
 - Haz clic, o toca por segunda vez, para abrir la pestaña Cuentas de ese proveedor. El enlace **Abrir gestión de cuentas** del detalle abre la misma pestaña; se puede alcanzar con Tab y activar con Enter. Escape cierra el detalle y devuelve el foco al indicador si estaba dentro.
 - La barra permanece en una línea. Si no caben los indicadores, desplázala horizontalmente o usa los botones « y » de los extremos.
@@ -321,7 +313,7 @@ Para mostrar el valor completo de una clave guardada, se necesita una sesión de
 
 Después del emparejamiento, vuelve a pulsar la clave para solicitar su valor; emparejar por sí solo no revela ninguna clave. Los valores visibles y los avisos de copia se borran al quitar o sustituir la sesión compartida, iniciar un emparejamiento, salir de esta página, ocultar la pestaña o ventana de Desktop, o cambiar de servidor. Esto también afecta a los valores recién creados o de reemplazo: copia el valor de una sola visualización antes de salir. Si una creación o rotación termina después de cambiar de sesión o vista, su valor permanece oculto. Al regresar al servidor original, se vuelve a validar la lista de claves. Las rotaciones pendientes siguen disponibles para confirmarlas o cancelarlas expresamente.
 
-La administración desde el dashboard está separada del tráfico de modelos directo entre cliente y hub. **Conectar → Claves API** muestra las rotaciones pendientes, revela el secreto de reemplazo una sola vez y requiere confirmación o cancelación explícita. Cerrar sesión en el navegador invalida únicamente la sesión remota actual. Con conexión se consulta el uso guardado en el hub filtrado por el `apiKeyId` del cliente; sin conexión se muestra el uso local, sin duplicarlo.
+La administración desde el dashboard está separada del tráfico de modelos directo entre cliente y hub. **Enrutamiento → Claves API** muestra las rotaciones pendientes, revela el secreto de reemplazo una sola vez y requiere confirmación o cancelación explícita. Cerrar sesión en el navegador invalida únicamente la sesión remota actual. Con conexión se consulta el uso guardado en el hub filtrado por el `apiKeyId` del cliente; sin conexión se muestra el uso local, sin duplicarlo.
 
 La guía v2 **incorporada** presenta preferencias orientativas, sin garantizar cambios de modelo al crear subagentes. Un `injectionPrompt` personalizado la sustituye por completo y debe incluir `{{model}}` y `{{effort}}`, y opcionalmente `{{roster}}`, para mostrar esos valores.
 
@@ -339,7 +331,9 @@ En **Uso y registros → Registros**, cambiar el filtro **Etapa del clasificador
 
 ## Autenticación de Codex y grupos de cuentas
 
-La página **Codex Auth** administra la ruta nativa de ChatGPT/Codex:
+La página **Codex Auth** administra la ruta nativa de ChatGPT/Codex.
+
+Las barras de cinco horas y de la semana muestran la cuota restante de cada cuenta. Tras el reinicio, la barra está llena e indica `100% restante`. Se acorta con el uso hasta quedar vacía en `0% restante`. La hora de reinicio aparece por separado. Las pestañas **Descripción general** y **Uso** del proveedor y la barra de resumen de cuotas también muestran el porcentaje restante.
 
 El modo Pool selecciona en las cuentas Codex principales y agregadas; Direct utiliza solo el inicio de sesión de la persona que llama/principal. Las solicitudes en vuelo mantienen sus credenciales capturadas y una reautenticación 401/403 o un tiempo de reutilización 429 puede borrar la afinidad y rotar a otra cuenta Pool elegible. Esto es separado de `openai-apikey`
 y otros proveedores.
@@ -360,7 +354,7 @@ El grupo de cuentas es una función técnica de administración de cuentas, enru
 - **Apuntar a una cuenta específica de Codex desde el selector de modelos** Es una opción explícita. Cuando está habilitado, Las filas del selector GPT ordinarias se reemplazan por una entrada por selector de cuenta pública. La elección de uno bloquea esa conversación a la cuenta asignada: no rota, retrocede o cambiar la cuenta Pool activa. El inicio de sesión de la aplicación Codex incorporado tiene su propio selector; mapas generados normalmente utilizan `main`con un sufijo de colisión segura como `main-2` cuando sea necesario. Cuentas añadidas reciba etiquetas estables y seguras para la privacidad, y se conservan las etiquetas selectoras personalizadas existentes. Las conversaciones existentes y las selecciones de modelo guardadas continúan el enrutamiento. Desactivar la configuración Oculta las entradas generadas del selector sin eliminar cuentas, selectores ni rutas exactas. Llanura GPT Los ID de modelo continúan usando el comportamiento configurado Pool o Direct.
 - Los cambios de agregar, quitar y seleccionar cuentas se guardan antes de actualizar el catálogo de modelos. Si esa actualización limitada no puede terminar, el panel de control muestra un aviso ámbar de éxito con recuperación; ejecutar `ocx sync` para reintentar. El cambio de cuenta o configuración en sí permanece guardado.
 
-La descripción general de los proveedores resume por separado el uso del modo Pool como una capacidad ponderada solo para pantalla estimación, junto con la cuota bruta de la cuenta efectiva y la próxima recuperación de capacidad. Véase
+En modo Pool, la vista general de proveedores muestra una estimación ponderada de la capacidad restante del grupo, la cuota que le queda a la cuenta activa y la próxima recuperación de capacidad. La estimación es solo informativa. Véase
 [Capacidad del grupo](/es/guides/providers/#providers-overview-pool-capacity) por el campos visibles, significado de cobertura incompleta y límite de enrutamiento.
 
 ## Cuentas y límites · Múltiples cuentas
@@ -441,13 +435,13 @@ Los días del mapa de calor de uso tienen un punto de entrada de pestaña. Usa A
 
 ### Claude
 
-**Claude** es una pestaña dentro **Conectar**, cuya tira de pestañas coloca Codex, Claude, Claude Desktop y Grok Build en ese orden. Claude no tiene subpestañas: muestra la configuración de Claude Code directamente. La página comienza con **Claude Code CLI de primera mano**, seguido de **Empezar**, **General**
+**Claude** es una pestaña dentro **Enrutamiento**, cuya tira de pestañas coloca Codex, Claude, Claude Desktop y Grok Build en ese orden. Claude no tiene subpestañas: muestra la configuración de Claude Code directamente. La página comienza con **Claude Code CLI de primera mano**, seguido de **Empezar**, **General**
 (compatibilidad, instrucciones del agente y controles de contexto), **Modelo de ayudante de fondo**,
 **Interceptación modelo**, **Modelos disponibles**, y finalmente **Conexión Claude**. Una pegajosa barra de Guardar muestra **Sin cambios** o **Cambios no guardados**, con **Reversión** para descartar ediciones y **Guardar** Comprometer A ellos. Ambos interruptores se aplican inmediatamente; **Guardar** Nunca los cambia. Cuando se detiene la interceptación, la página muestra por qué y ofrece **Iniciar interceptación**, que lo inicia en su lugar sin reiniciar OpenCodex. Las subpestañas de Código, Configuración y Cuenta anteriores han desaparecido; todo lo que mostraba la vista Configuración de solo lectura, excepto el número de puerto de intercepción, está en esta página.
 
-**Claude Desktop** tiene su propia pestaña en Conectar, `#claude/desktop`. Incluye el selector de modo, una lista por modelo que determina qué muestra Claude Desktop (consulta [Elegir los modelos que muestra Claude Desktop](/es/guides/claude-code/#choose-which-models-claude-desktop-lists)) y las familias de modelos en **Avanzado**. Una fila indica si Desktop ejecuta el perfil; una insignia aparte muestra si los cambios del dashboard están guardados, junto a **Guardar** y **Guardar y aplicar**.
+**Claude Desktop** tiene su propia pestaña en Enrutamiento, `#claude/desktop`. Incluye el selector de modo, una lista por modelo que determina qué muestra Claude Desktop (consulta [Elegir los modelos que muestra Claude Desktop](/es/guides/claude-code/#choose-which-models-claude-desktop-lists)) y las familias de modelos en **Avanzado**. Una fila indica si Desktop ejecuta el perfil; una insignia aparte muestra si los cambios del dashboard están guardados, junto a **Guardar** y **Guardar y aplicar**.
 
-En la vista general de Conectar, selecciona **Actualización necesaria** en una tarjeta de Claude Desktop habilitada para volver a aplicar sus ajustes. Si los ajustes se aplican pero OpenCodex no puede guardar el estado de la integración, la tarjeta avisa de que el estado mostrado puede estar desactualizado.
+En la vista general de Enrutamiento, selecciona **Actualización necesaria** en una tarjeta de Claude Desktop habilitada para volver a aplicar sus ajustes. Si los ajustes se aplican pero OpenCodex no puede guardar el estado de la integración, la tarjeta avisa de que el estado mostrado puede estar desactualizado.
 
 Las cuentas Claude/Anthropic se administran solo en **Proveedores > Anthropic > Cuentas**: inicio de sesión y la opción del navegador, la lista de cuentas con interruptor, pausa, eliminar y volver a autenticar, el campo de código de pegado, la configuración del grupo de cuentas y la cuota. Claude ya no tiene una subpestaña Cuenta. Controles a nivel de proveedor, como el proveedor predeterminado, la eliminación y la opción habilitada permanecer en proveedores.
 
@@ -483,7 +477,7 @@ Termina un inicio de sesión o borrado OAuth antes de empezar el otro. Si no pue
 
 Los borradores de Ajustes y JSON se conservan en memoria por servidor: cambiarlo aparca el borrador; guardar escribe donde comenzó. Si cambió la configuración guardada, elige conservar tu borrador o cargarla. JSON combina solo tus cambios y señala conflictos; Ajustes solo escribe campos modificados. Un relay antiguo comprueba destino antes de enviar sin garantía atómica y avisa; actualiza el proxy. Cerrar o recargar pierde los borradores.
 
-- Créditos prepagados con 90% usado prevalecen en el titular si la ventana habitual no es crítica; si también lo es, se conserva esa ventana.
+- Cuando queda un 10 % o menos de los créditos prepagados, el resumen muestra el saldo de créditos, salvo que la ventana habitual también esté en nivel crítico. En ese caso, la ventana habitual tiene prioridad.
 
 ## Elegir los proveedores de inferencia de OpenRouter
 

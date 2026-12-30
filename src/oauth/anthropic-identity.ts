@@ -49,10 +49,6 @@ export function normalizeAnthropicOrganizationScope(value: unknown, access: stri
   return proof.v === 1 && bound && proof.bearerSha256 === bound.bearerSha256 ? bound : undefined;
 }
 
-/**
- * The organization a credential's grant is scoped to, when its own bearer proved it. One Claude
- * account can belong to several organizations, and each OAuth grant serves exactly one of them.
- */
 export function anthropicOrganization(credential: OAuthCredentials): string | undefined {
   return normalizeAnthropicOrganizationScope(credential.anthropicOrganizationScope, credential.access)?.organizationUuid
     ?? normalizeAnthropicIdentity(credential.anthropicIdentity, credential.access)?.organizationUuid;
@@ -104,14 +100,8 @@ export const resolveAnthropicAccountIdentity: AnthropicIdentityResolver = async 
   }
 };
 
-/**
- * A changed access bearer cannot inherit the previous bearer's proof. `sameGrant` marks a
- * provider refresh of this row's own refresh token: the grant's organization cannot change
- * there, so a freshly proven same account keeps the stored organization when the refresh
- * response and its profile read did not repeat it, and an unproven one keeps it as the new
- * bearer's organization scope. The organization is a scope, not identity:
- * a refresh that reports another one keeps the fresh answer instead of discarding a rotated grant.
- */
+// The organization is a scope, not identity: a refresh that reports another one keeps the fresh
+// answer instead of discarding a rotated grant.
 export function mergeAnthropicIdentity(
   fresh: OAuthCredentials, previous: OAuthCredentials, opts: { sameGrant?: boolean } = {},
 ): Pick<OAuthCredentials, "anthropicIdentity" | "anthropicOrganizationScope"> {
@@ -134,6 +124,12 @@ export function mergeAnthropicIdentity(
     anthropicOrganizationScope: scope ?? (!after && !sameBearer && previousOrganization
       ? bindAnthropicOrganizationScope(fresh.access, previousOrganization) : undefined),
   };
+}
+
+/** The stored account is proven, and the answer names no account or another one. mergeAnthropicIdentity decides later. */
+export function awaitsAnthropicProof(stored: OAuthCredentials, answeredAccount: string | undefined): boolean {
+  const proven = normalizeAnthropicIdentity(stored.anthropicIdentity, stored.access);
+  return proven !== undefined && proven.accountUuid !== answeredAccount;
 }
 
 /** Explicit imports enrich only a proven slot; labels and paths never establish ownership. */

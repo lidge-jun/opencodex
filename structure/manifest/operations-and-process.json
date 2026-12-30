@@ -68,6 +68,19 @@
     ]
   },
   {
+    "path": "ops/desktop-update-channels.md",
+    "tier": 6,
+    "title": "Desktop update channels",
+    "scope": "Stable and opt-in preview desktop updates: release lookup, checks before an offer, channel changes in the app and the release feed check.",
+    "documents": [
+      ".github/",
+      "desktop/",
+      "scripts/",
+      "src/desktop-update/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/service-logging.md",
     "tier": 6,
     "title": "Managed Service Logging",
@@ -108,6 +121,35 @@
     ]
   },
   {
+    "path": "ops/container-state.md",
+    "tier": 6,
+    "title": "Container State",
+    "scope": "State check, snapshot and restore around an image change of the source-built container.",
+    "documents": [
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/update-startup-selector.md",
+    "tier": 6,
+    "title": "Update Startup Selector",
+    "scope": "What runs before the launch line of launchd, systemd and the Windows wrapper to finish an interrupted npm update.",
+    "documents": [
+      "src/service/",
+      "src/update/"
+    ]
+  },
+  {
+    "path": "ops/npm-update-order.md",
+    "tier": 6,
+    "title": "Order Of An npm Update",
+    "scope": "Downloading and checking the new npm version while the proxy serves, the checks around the stop, and the handoff to the swap.",
+    "documents": [
+      "bin/",
+      "src/update/"
+    ]
+  },
+  {
     "path": "ops/plugins.md",
     "tier": 6,
     "title": "Local Plugins",
@@ -131,6 +173,16 @@
       "src/codex/",
       "src/lib/",
       "src/service.ts"
+    ]
+  },
+  {
+    "path": "ops/release-promotion.md",
+    "tier": 6,
+    "title": "Release promotion",
+    "scope": "Release holds on dev and the preview evidence of commit and lockfiles that a stable release has to match.",
+    "documents": [
+      ".github/",
+      "scripts/"
     ]
   },
   {

@@ -168,3 +168,17 @@ lint("update inventory descends into nested module directories", () => {
     expect(updateModuleFiles(root)).toEqual(["src/update/entry.ts", "src/update/nested/deeper/control.js", "src/update/nested/helper.mjs"]);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+for (const [name, target, body] of [
+  ["an alias", "src/update/state-snapshot.mjs", 'import { openSync } from "node:fs"; const acquire = openSync; acquire("/x", "w");'],
+  ["an argument", "src/update/state-restore.mjs", 'import { chmodSync } from "node:fs"; ["/x"].forEach(path => apply(chmodSync, path));'],
+  ["a property", "src/update/state-restore.mjs", 'import { renameSync } from "node:fs"; const io = { renameSync }; io.renameSync("/x", "/y");'],
+  ["a bound copy", "src/update/state-snapshot.mjs", 'import { rmSync } from "node:fs"; rmSync.call(null, "/x");'],
+] as const) lint("state primitives stay visible to the review: " + name, () => {
+  expect(scan(body, "scanner", target).filter(failure => failure.startsWith("state primitive used outside a call"))).not.toEqual([]);
+});
+lint("a direct call of a state primitive is judged by its own review", () => {
+  const failures = scan('import { openSync } from "node:fs"; openSync("/x", "w");', "scanner", "src/update/state-snapshot.mjs");
+  expect(failures.filter(failure => failure.startsWith("state primitive used outside a call"))).toEqual([]);
+  expect(failures).toContain('unreviewed state primitive call: openSync("/x", "w")');
+});

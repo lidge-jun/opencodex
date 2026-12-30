@@ -18,10 +18,8 @@ import { repoPath } from "../helpers/repo-root";
  */
 const SRC = repoPath("src");
 
-/** Modules whose exports mutate Codex history. */
 const HISTORY_WRITER = "codex/internal/history-writer.ts";
 
-/** The only production module allowed to import them. */
 const PERMITTED_ROOTS = new Set(["codex/history-worker.ts"]);
 
 /**
@@ -60,12 +58,6 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/**
- * Every import specifier in a file: static, `export ... from`, and dynamic.
- *
- * Dynamic imports matter most — they are how a caller reaches a module without
- * appearing in the import block, and the old regex guard was blind to them.
- */
 function importSpecifiers(source: string): string[] {
   const specifiers: string[] = [];
   const patterns = [
@@ -122,10 +114,6 @@ test("no production module outside the inventory calls a history mutator inline"
   expect(offenders).toEqual([]);
 });
 
-/**
- * The inventory is only meaningful if it is currently satisfied by real modules.
- * A guard whose permitted root does not exist would pass forever by vacuity.
- */
 test("the permitted root exists and does import the writer", () => {
   const worker = readFileSync(join(SRC, "codex", "history-worker.ts"), "utf8");
   const resolved = importSpecifiers(worker)

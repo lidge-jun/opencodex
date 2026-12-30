@@ -35,10 +35,6 @@ export function setCodexAccountCreditsAfterLimit(config: OcxConfig, accountId: s
   writeCreditAccountIds(config, ids);
 }
 
-/**
- * The dashboard's global switch. On allows every account the caller passes, which is every
- * current account; off clears the list, so a later account still starts with spending off.
- */
 export function setAllCodexAccountsCreditsAfterLimit(config: OcxConfig, accountIds: readonly string[], enabled: boolean): void {
   writeCreditAccountIds(config, new Set(enabled ? accountIds : []));
 }
@@ -52,16 +48,7 @@ export function forgetCodexAccountCreditUse(config: OcxConfig, accountId: string
   setCodexAccountCreditsAfterLimit(config, accountId, false);
 }
 
-/**
- * A usage window that is full right now.
- *
- * Stricter than the selection score about time, on purpose. The score keeps a 100% reading until
- * a new observation replaces it, which is safe there because an account at 100% still receives
- * traffic and that traffic brings the next observation. An account held by this switch receives
- * none, so the reading itself has to say when it ends: a long window counts only while its reset
- * is still ahead, and one without a reset is not trusted. The burst window uses the rule routing
- * and the dashboard already share.
- */
+/** A usage window that is full right now. */
 export function isCodexUsageLimitReached(quota: StoredAccountQuota | null, plan: unknown, now: number): boolean {
   return codexUsageLimitResetAt(quota, plan, now) !== undefined;
 }
@@ -94,7 +81,6 @@ export function codexUsageLimitResetAt(quota: StoredAccountQuota | null, plan: u
   return full.length > 0 ? Math.max(...full) : undefined;
 }
 
-/** Whether automatic selection must skip this account so that it keeps its credits. */
 export function isCodexAccountHeldForCredits(
   config: Pick<OcxConfig, "creditCodexAccountIds">,
   accountId: string,

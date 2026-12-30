@@ -85,7 +85,6 @@ describe("Mistral reasoning effort ladders (#8254)", () => {
     expect(wireEffort(provider, "zai-glm-5-4", "ultra")).toBe("max");
     expect(wireEffort(provider, "deepseek-v4-1-flash-1017", "ultra")).toBe("max");
     expect(wireEffort(provider, "mistral-large-4", "ultra")).toBe("high");
-    // No declared ladder: ultra is still never a Chat wire value.
     expect(wireEffort(provider, "codestral-latest", "ultra")).toBe("max");
   });
 
@@ -113,7 +112,6 @@ describe("Mistral reasoning effort ladders (#8254)", () => {
     // A `max` → `ultra` alias heals `ultra` into the ladder, so the caller's `ultra` is kept.
     const aliasedUltra = { ...gateway({ max: "ultra" }), reasoningEfforts: ["low", "high", "max"] };
     expect(wireEffort(aliasedUltra, "any", "ultra")).toBe("ultra");
-    // Caller values the proxy did not rewrite keep their spelling.
     expect(wireEffort(gateway({ max: "high" }), "any", "max")).toBe("max");
   });
 });

@@ -168,6 +168,9 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   discovered host/profile skills (`method: "skills/list"`) and refuses the turn fail-closed if either
   read fails. Active clients and PIDs stay tracked until process-tree reap finishes so concurrent
   `runOptionalShutdownHooks` awaits full teardown, and spawns during/after shutdown are refused.
+- On Windows `codex` is usually the `codex.cmd` of npm, started as described under
+  [Windows batch launchers](../home-lease.md#windows-batch-launchers). `close()` kills the process tree before it ends
+  the input there. Codex exits at the end of its input, and `taskkill` can only confirm the tree of a live leader.
 - `src/adapters/codex-app-server/adapter.ts` exposes the `runTurn`-only `codex-app-server`
   `ProviderAdapter`, reserves physical sends against `IncomingMeta.sendBudget`, propagates
   `beforePhysicalSend` exceptions directly, maps `TurnError` failures to fixed non-retryable proxy
@@ -191,7 +194,10 @@ or shutdown interrupts the turn, reaps its process tree and removes its workspac
   `GET /api/codex-app-server/accounts`, `POST /api/codex-app-server/accounts` (add/use/label/remove
   with D8 SIWC no-rotation `403` enforcement), and `GET /api/codex-app-server/quota` (0-turn
   `account/read` + `account/rateLimits/read` probe that persists observed email/plan metadata and
-  projects email through `projectEmail`).
+  projects email through `projectEmail`). `add` also answers `created` with the `CODEX_HOME=... codex login`
+  command of the new profile, because only the server knows its directory.
+- `ocx account codex-app-server` (`src/cli/account-acp-profiles.ts`) drives all three routes. It offers no
+  rotation or failover action: `use` takes one name and always sends `selectionMode: "manual"`.
 
 Tests: `tests/adapters/codex-app-server-profiles.test.ts`,
 `tests/adapters/codex-app-server-usage.test.ts`,

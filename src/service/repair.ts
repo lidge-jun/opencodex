@@ -37,11 +37,6 @@ function withContext(error: unknown, context: string): unknown {
 const RESTART_PART_A_CHANGED = "The Windows service stop had already ended this home's scheduler task or wrappers, so nothing may restart this proxy if it exits. "
   + "Stop it with 'ocx stop', then run 'ocx service restart' again.";
 
-/**
- * Release the deferred-teardown receipts a scheduler restart kept, each once a replacement serves
- * the endpoint it names. Returns the receipts kept: client routing still names those endpoints,
- * and `ocx stop` finishes an abandoned receipt by restoring native client routing.
- */
 async function releaseRestartReceipts(
   held: readonly HeldRestartReceipt[],
   confirm?: (receipt: HeldRestartReceipt, stoppedPids: readonly number[]) => Promise<boolean>,
@@ -93,10 +88,6 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
    * that still answers but cannot be verified (stopTrackedProxyForServiceRestart); failures propagate.
    */
   stopTrackedProxy?: () => Promise<unknown>;
-  /**
-   * After the scheduler start, whether a replacement other than the stopped pids serves; only then
-   * does the restart release the deferred-teardown receipts its stops kept (schedulerReplacementServing).
-   */
   confirmSchedulerReplacement?: (receipt: HeldRestartReceipt, stoppedPids: readonly number[]) => Promise<boolean>;
   /** Refuses a restart that must not stop this home's live proxy (assertSchedulerRestartTargetAllowed). */
   assertSchedulerRestartTarget?: () => Promise<void>;
@@ -108,7 +99,6 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
   repairSystemd?: () => void;
   /** Restarts a launchd job the install path deliberately left alone. `restart` only. */
   restartLaunchd?: () => void;
-  /** Resolves the recorded runtime owner across every state path. */
   readOwnership?: () => ServiceOwnershipResolution;
   /**
    * Which CLI verb is being served. `repair` must leave a healthy service alone — that no-op
@@ -117,7 +107,6 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
    * (`systemctl --user restart`) already restart unconditionally, so neither reads this.
    */
   verb?: ServiceRepairVerb;
-  /** Reads live registered task XML; may be called again after failure, empty when unreadable. */
   readSchedulerXml?: () => string;
   /** Bounded wait before retrying an unreadable live registration snapshot. */
   settleSchedulerRead?: (delayMs: number) => void | Promise<void>;
@@ -130,10 +119,6 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
   reregisterScheduler?: (attemptNonce: string, expectedExistingXml: string, extension: WindowsLauncherExtension, mode: WindowsTaskLaunchMode) => Promise<void>;
   /** Publishes the captured registration only when the fixed task name remains absent. */
   restoreSchedulerIfAbsent?: (registeredXml: string) => Promise<void>;
-  /**
-   * Deletes the fixed-name task only while it is still this repair attempt's replacement, and
-   * reports what remains (null once it is proven absent); see rollbackWindowsSchedulerTaskOwnedByAttempt.
-   */
   rollbackSchedulerAttempt?: (attemptNonce: string) => Promise<string | null>;
   /** Resolves the account the registered triggers must match; null when it cannot be resolved. */
   resolveExpectedUserId?: (registeredXml: string) => ExpectedWindowsTaskUserId | null;
@@ -147,16 +132,7 @@ export interface RepairServiceDeps extends RuntimePreflightDeps {
   launcherPathDiagnostic?: () => string | null;
 }
 
-/**
- * Why a repair stops when something other than this CLI owns the runtime.
- *
- * The npm service registration is KEPT — the maintainer's decision is that a user's install
- * is never deleted — so the recorded owner is the only thing standing between a takeover the
- * user consented to and the next `ocx service repair`, which would re-enable and restart the
- * npm launcher without mentioning it. Repair runs incidentally: a tray helper, `ocx update`,
- * a doctor suggestion. `install` is the deliberate act, so `install` is the verb that takes
- * ownership back.
- */
+/** Why a repair stops when something other than this CLI owns the runtime. */
 export function foreignServiceOwnerRefusal(ownership: ServiceOwnership, action = "repair"): string {
   return `Background service ${action} stopped: the desktop app owns the runtime `
     + `(install ${ownership.installId}, consent generation ${ownership.consentGeneration}).\n`
@@ -288,11 +264,6 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
     const current = (deps.readOwnership ?? resolveServiceOwnership)();
     if (!Bun.deepEquals(current, ownership, true)) throw new Error("Service ownership changed during restart.");
   };
-  // Ends the task instance only. The wrappers it leaves running still supervise the proxy, so they
-  // are cleaned up after that proxy accepted its stop (below): removing them first left a survivor
-  // whose stop was refused or unverifiable with nothing to restart it (#8416). The one exception is
-  // each stop's own Part A (#9270), which like `ocx service stop` ends the bound wrappers just before
-  // its request; a stop that fails after that says the wrappers were already ended.
   let schedulerStopped = false;
   // Deferred-teardown receipts the scheduler restart's stops kept: client routing still names the
   // stopped endpoints, so they are released only once a replacement serves (end of the scheduler path).
@@ -535,11 +506,8 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
     // stays free of `schtasks /create` and its UAC prompt.
     let startExpectedXml = registeredXml;
     if (!registrationHealthy || identityUpgradeNeeded || priorityUpgradeNeeded) {
-      // The task was stopped above, so a failed replacement must not exit here: `/create /f`
-      // can be rejected, elevation can be cancelled, and staging or verification can fail.
-      // Any of those would leave a previously runnable proxy stopped and the user worse off
-      // than before the repair. Restart the definition still registered and surface the
-      // original failure instead.
+      // The task was stopped above, so a failed replacement must not exit here: `/create /f` can be
+      // rejected, elevation can be cancelled, and staging or verification can fail.
       const attemptNonce = randomUUID();
       try {
         await (deps.reregisterScheduler ?? reregisterWindowsSchedulerTask)(attemptNonce, registeredXml, launcherExtension, launchMode);

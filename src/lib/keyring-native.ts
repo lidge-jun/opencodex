@@ -8,7 +8,7 @@ export interface KeyringBinding {
   AsyncEntry: new (service: string, account: string) => unknown;
 }
 
-export interface KeyringNativeAsset {
+interface KeyringNativeAsset {
   packageName: string;
   filename: string;
 }
@@ -120,7 +120,6 @@ export function loadKeyringBinding({
   return load("@napi-rs/keyring") as KeyringBinding;
 }
 
-/** Load-only package probe: verifies constructors without reading or writing an OS credential. */
 export function inspectKeyringBinding(
   load: () => KeyringBinding = loadKeyringBinding,
 ): { schema: "ocx-keyring-load/1"; available: true } {

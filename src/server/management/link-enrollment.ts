@@ -1,3 +1,5 @@
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { seedRouteDeviceClients } from "../../routing/home-route-intent";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,12 +31,6 @@ export const CHILD_ROLLED_BACK_HINT = "Home undid this add and disconnected the 
 const MIN_REMOTE_OCX = [2, 66, 0] as const;
 const REMOTE_OCX_VERSION = /^opencodex (\d{1,9})\.(\d{1,9})\.(\d{1,9})(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?(?=\s|$)/;
 
-/**
- * What a refused apply that may have left the Child connected answers: the closed words a client maps to its own guidance
- * (residualKind: plant, only the managed binary's purge removes it, or enrollment; residualInstall for the latter, when the
- * apply knew it), the attempt's link id and the Child's platform when known, and a recovery line bound to that id
- * (src/link/residual-recovery.ts), which journalled replies share.
- */
 export function liveResidual(kind: "plant" | "ephemeral" | "full", platform: "posix" | "windows" | undefined, linkId: string): { residualKind: "plant" | "enrollment"; residualInstall?: "ephemeral" | "full"; linkId: string; recovery: string; remotePlatform?: "posix" | "windows" } {
   return {
     residualKind: kind === "plant" ? "plant" : "enrollment",
@@ -278,6 +274,8 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
     const replay = await replayOperation(ctx, state, operation, "enroll");
     if (replay) return replay;
   }
+  // Before anything runs on the Child: the link key is saved in config.json.
+  assertPersistedConfigNotNewer();
   const open = openEnrollmentConflict(ctx, alias, operation?.id);
   if (open) return open;
   return serialized(state, alias, async () => {
@@ -474,7 +472,9 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
         // The config may be saved before issuing throws (a reconcile that fails afterwards), leaving the reserved key
         // durable while memory says it is absent: never settle that as clean.
         // failed() still rolls back a binary this apply planted; the key's own outcome stays unknown.
-        try { issued = issueKey(ctx, "link:" + alias, journal.reservedKeyId); } catch {
+        try { issued = issueKey(ctx, "link:" + alias, journal.reservedKeyId); } catch (error) {
+          // Refused before anything was saved, so the key does not exist.
+          if (isConfigWriteRefusal(error)) throw error;
           return await failed(fail("key_issue_uncertain", "Issuing the link key failed after it may have been saved; whether the reserved key exists is unknown.", 500));
         }
       }
@@ -561,6 +561,8 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
       if (phase === "child_preflight" && error instanceof SshRunnerError && error.code === "output_limit") {
         return await failed(fail("child_preflight_output_limit", CHILD_CONFIG_TOO_LARGE_MESSAGE, 502, CHILD_CONFIG_TOO_LARGE_HINT));
       }
+      // The journal keeps only a lowercase code, and the CLI and the dashboard show only the hint.
+      if (isConfigWriteRefusal(error)) return await failed(fail(error.code.toLowerCase(), error.message, 409, boundHint(error.message)));
       return await failed(fail(phase + (error instanceof SshRunnerError && error.code === "timeout" ? "_timeout" : "_failed"), "Remote Link failed during " + phase.replaceAll("_", " ") + ".", 502, sshRunnerErrorHint(error)));
     } finally { input?.fill(0); rmSync(dir, { recursive: true, force: true }); }
     })());

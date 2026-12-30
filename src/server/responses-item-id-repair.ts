@@ -127,15 +127,6 @@ function rewriteItemIdField(
   const eventType = typeof event.type === "string" ? ITEM_ID_EVENT_TYPES[event.type] : undefined;
   if (!eventType) return { event, changed: false };
   const currentId = typeof event.item_id === "string" ? event.item_id : undefined;
-  // content_part.* events are shared between message and reasoning items (DeepSeek's
-  // streamed reasoning wraps its text in content parts), so the static event-type map
-  // can point at the wrong id table. The rewrite is therefore exact-only when the
-  // event carries an item_id: it fires when (output_index, item_id) names an id the
-  // item stream already repaired, and otherwise leaves the event alone — an unknown
-  // id belongs to an item this repair never touched (function_call, already-canonical
-  // ids), and guessing by index could borrow a sibling item's identity. The index
-  // table serves only events with NO item_id, where repairMissingTerminalIds
-  // explicitly opts into the positional guess (the pre-existing contract).
   if (currentId !== undefined) {
     const mapped = state.rawIds.get(JSON.stringify([outputIndex, currentId]));
     if (!mapped || currentId === mapped) return { event, changed: false };
@@ -207,24 +198,8 @@ function repairEventPayload(
   return rewritten;
 }
 
-/**
- * [Decision Log]
- * - 목적과 의도: 일부 openai-responses 호환 게이트웨이가 재사용/누락하는 message·reasoning item id를
- *   downstream SSE에서만 선택적으로 보정해 Codex Desktop 카드 상관관계를 안정화한다.
- * - 기존 구현 및 제약 조건: 기본 passthrough는 바이트 단위 그대로 relay되고, local replay 상태는 raw
- *   upstream 응답을 기억한다. function_call id / call_id는 upstream 의미가 있으므로 절대 바꾸면 안 된다.
- * - 검토한 주요 대안: 모든 passthrough SSE를 항상 재작성하기, raw inspect 분기까지 함께 재작성하기,
- *   function_call 포함 전체 item id를 정규화하기.
- * - 선택한 방식: provider-local opt-in 설정이 있을 때만 client-facing SSE 분기에 한정해 exact
- *   message/reasoning placeholder id와 missing terminal id를 item type + output_index 기준으로 보정하고,
- *   event-level item_id는 명시적인 message/reasoning lifecycle allowlist에서만 바꾼다.
- * - 다른 대안 대신 이 방식을 선택한 이유: disabled-by-default byte-for-byte passthrough를 유지하면서,
- *   previous_response_id replay는 raw upstream snapshot을 계속 사용해 synthetic id가 upstream으로
- *   역류하지 않게 막을 수 있다.
- * - 장점, 단점 및 영향: 기본 경로는 변하지 않는다. malformed stream이 output_index를 다른 item
- *   type에 재사용해도 function_call id/call_id는 보존된다. opt-in 게이트웨이는 sequential streams에서도
- *   고유한 canonical id를 얻지만, 보정이 필요한 경우에만 JS stream 재작성 비용을 지불한다.
- */
+// [Decision Log] - 목적과 의도: 일부 openai-responses 호환 게이트웨이가 재사용/누락하는 message·reasoning item id를
+// downstream SSE에서만 선택적으로 보정해 Codex Desktop 카드 상관관계를 안정화한다.
 /** Stateful payload rewrite for composition with other client-facing SSE transforms. */
 export function createResponsesItemIdPayloadRewrite(
   config: ResponsesItemIdRepairConfig,
@@ -249,18 +224,7 @@ export function hasResponsesItemIdRepair(config: ResponsesItemIdRepairConfig | u
     || (config?.reasoning?.length ?? 0) > 0;
 }
 
-/**
- * Client-facing id normalization for a WHOLE bounded-JSON Responses object.
- *
- * The bounded-JSON policy (#875) answers a streaming client by synthesizing SSE
- * from a completed JSON body, and reframes the same body into events for WS
- * turns. Neither path goes through the SSE relay, so neither picks up the SSE
- * item-id rewrite — a provider that needs id repair would get it on a streaming
- * response and silently lose it the moment the reliability policy switched the
- * upstream to bounded JSON. This applies the same rewrite to the object so all
- * three paths agree. Raw recorded state is untouched: recording happens before
- * any normalization.
- */
+/** Client-facing id normalization for a WHOLE bounded-JSON Responses object. */
 export function repairResponsesJsonItemIds(
   response: Record<string, unknown>,
   config: ResponsesItemIdRepairConfig,

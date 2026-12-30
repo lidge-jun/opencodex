@@ -479,3 +479,60 @@ projection.
 Union admission shares the hosted Advisor eligibility check with child preparation. The detached admission snapshot includes the destination’s `forwardAdvisorTool` policy; a change made after the request starts applies to the next request.
 
 `src/server/responses/compact-fast-tier.ts` applies Fast intent and destination tier mapping for compact requests, leaving Combo child policy to the dispatcher.
+
+## Combo write outcomes
+
+When a combo write is published but its bookkeeping fails, PUT and DELETE recover the authoritative persisted
+row and answer HTTP 200 with `published: true`, `warning: "config_bookkeeping_failed"`, a sanitized
+`bookkeepingError` code and the `catalogRefresh` disposition that the catalog convergence returned,
+which is `committed`, `failed` or `skipped`. If the requested combo cannot be confirmed from the persisted file, they answer HTTP 409 with `published: true` and `code: "config_save_state_unknown"`.
+A refused write answers 409 with its reason and is undone, for DELETE too.
+
+The dashboard adopts the returned combo immediately and reloads live state after published or ambiguous
+outcomes, so a quota-signal switch cannot display off while the live JEV policy is on.
+The Combos page stores a marker (`gui/src/combo-write-marker.ts`) before it sends a write and sends nothing
+without one. A known outcome removes it. Otherwise it blocks further writes, also after a reload or in a new
+tab, until a verified reload (`POST /api/combos/verify`). That reload supersedes the loads it overlapped, and it
+reads again if a load that started later is already shown. A save is judged by the read that followed it.
+`gui/src/combo-load-order.ts` keeps this order per window. A closed page publishes no rows, and a write that has settled
+drops the cached ones, so the next page reads them again. A read that the page starts itself ends after 30 seconds. It adopts the persisted combos and drops
+a combo that only the live config still has, because every write changes both in one synchronous turn.
+The reload takes over the file as a whole. If a combo could then not be routed, or would go to another provider,
+account or model than the file says, it changes nothing in the live config. It still answers, so earlier writes are settled and
+the user can repair or delete the combo. `notAdopted` then lists the combos that differ between the file and the proxy or
+that no request can use here, and the page does not confirm a write of them. A revision conflict takes over the rows
+concerned if they, and the combos they decide for, go to the same provider, account and model here as in the file. A row of a
+provider that is not loaded yet counts as such, because only then can it be edited, and its requests fail until then.
+A decision model of such a provider does not, because its requests would go to the default provider.
+Otherwise the conflict takes over the whole file under the condition above. If neither is possible, an edit of that
+combo keeps conflicting until the next successful config save or a restart. A saved suggestion follows the same rule and
+answers `config_save_state_unknown` if neither is possible. `src/server/management/combo-takeover.ts` holds the rule.
+The dialog for a new combo covers the banner of the page, so it offers the same verified reload and keeps its draft.
+A 409 counts as a refusal only when its body is readable. Any other one is an unclear outcome. A window holds a Web Lock
+while it writes, where the browser offers one, because the marker of one tab can reach another tab late.
+
+Several writes of one page share the marker, which stays open until the last of them has settled. The page gives
+a write up after 45 seconds and treats it as unresolved unless a read confirms it. A verified reload leaves the
+open marker of another page, or of an earlier load of the same page, until it is 60 seconds old.
+
+The reload is a POST because it changes the live config and the fence, so a dashboard session needs its CSRF token for
+it. `GET /api/combos` changes neither. The dashboard does not send the POST to an older server
+([version mismatch](../dashboard-version-mismatch.md)). If the list of that server has no `writeFence`, the list
+settles the write instead. Such a server cannot refuse a late request, so the order below does not hold there.
+`src/server/management/combo-write-fence.ts` orders the writes against that reload. `GET /api/combos` reports a
+`writeFence`, and the page sends it as `?fence=` with each combo, suggestion and exclusion write. The verified reload
+of a blocked page adds `?fence=replace`, which replaces the fence before the file is read. A write with another
+fence is refused at its commit with 409 and `code: "combo_write_expired"`, so a late DELETE or exclusion cannot undo a
+newer choice. A write without a fence, such as one from the CLI, is not checked. A combo save or
+DELETE with `ifRevision` is also refused if the combo changed. A DELETE names the revision that was shown when its
+confirmation opened. When a request ends without a clear answer, the page confirms its outcome with the same
+reload that replaces the fence, so the request cannot take effect afterwards.
+
+A pool login goes on after a published config write whose bookkeeping failed, so that the account in the file has
+its credential. Recovery of a login, combo or settings write measures later saves against the state that was written, not
+against a later read of the file, so an account or list entry that another process added in between survives.
+The commit of the config lock counts as bookkeeping too: `commitProviderPatch` reports a failure there as a published write.
+
+Coverage: `tests/routing/{combo-authoritative-read,combo-write-fence,jev-quota-activation,combo-vision-enrollment}.test.ts`,
+`tests/server/{management-published-write,combo-verify-admission}.test.ts` and
+`gui/tests/combo-save-{reconcile,durability}.test.tsx`.

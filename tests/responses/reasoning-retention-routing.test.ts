@@ -116,7 +116,6 @@ describe("retained reasoning public wire contracts", () => {
       const req = new Request(url, init);
       calls.push(req.url);
       if (req.url.endsWith("/responses/compact")) return new Response("Not Found", { status: 404 });
-      // A canonical 404 fallback still speaks native v2 and must see the original reasoning.
       expect(await req.text()).toContain("original reasoning");
       const response = sseResponse([{ type: "response.completed", response: {
         id: "resp_opaque", status: "completed", output: [item],

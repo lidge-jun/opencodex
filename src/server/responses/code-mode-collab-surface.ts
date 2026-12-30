@@ -1,26 +1,3 @@
-/**
- * V1 collaboration evidence nested inside Codex's code-mode `exec` tool (#6844).
- *
- * In code-mode-only turns codex-rs does not put the collaboration tools on the wire. When they are
- * ENABLED it renders each one into the custom `exec` description instead
- * (code-mode-protocol/src/description.rs, build_exec_tool_description): a top-level heading line,
- * the tool's own description, then an "exec tool declaration:" ts fence holding
- * "declare const tools: { <name>(args: ...): Promise<...>; };". A namespaced tool is flattened to
- * <namespace>__<name> (tools/src/code_mode.rs, code_mode_name_for_tool_name), and V1 always
- * registers under the fixed namespace multi_agent_v1, so a rendered V1 surface reads
- * multi_agent_v1__spawn_agent.
- *
- * That rendering is the only proof of V1 inside exec itself. When the model supports tool search,
- * codex-rs registers V1 as DEFERRED and leaves it out of the description entirely, and every
- * OpenCodex catalog row advertises tool search. Such a turn carries no V1 evidence here; a bare
- * exec, the ALL_TOOLS mention, and the saved OpenCodex mode prove nothing about the conversation
- * (codex-rs pins the version per session). The deferred case has its own, separate evidence source
- * in deferred-collab-surface.ts, which uses this file's genuine-exec check as a host guard.
- *
- * A tool description is copied into exec verbatim, so one that reproduces a complete top-level V1
- * section is indistinguishable from the host's own rendering. This parser cannot authenticate the
- * host; it only refuses everything short of that exact shape.
- */
 import { CODE_MODE_EXEC_TOOL_NAME, declaresCodeModeExec, type OcxTool } from "../../types";
 
 export type CodeModeV1Evidence = "v1" | "ambiguous" | null;
@@ -88,12 +65,6 @@ const MAX_DECLARATION_LENGTH = 64 * 1024;
 
 const isSpace = (ch: string | undefined): boolean => ch === undefined || /\s/.test(ch);
 
-/**
- * The declared tool name when body is a complete declaration as render_code_mode_sample emits it,
- * single- or multi-line, else undefined. Fixed boundaries plus one forward scan that balances the
- * parameter list's brackets and the return type's generics: no backtracking, so a fence body full
- * of candidate separators stays linear work.
- */
 function completeDeclarationName(body: readonly string[]): string | undefined {
   const text = body.join("\n");
   if (text.length > MAX_DECLARATION_LENGTH) return undefined;
@@ -195,15 +166,8 @@ function renderedHeading(match: RegExpExecArray): RenderedTool | undefined {
   return raw !== name && normalizeCodeModeIdentifier(raw) === name ? { name, raw } : undefined;
 }
 
-/**
- * Nested tools whose top-level heading is followed by the complete declaration codex-rs renders for
- * the same name. A section ends at its own declaration, not at the next heading, because tool and
- * namespace descriptions (V1 spawn's guidance, a configured usage hint) carry their own Markdown,
- * including example headings and example declarations. Pending headings form a stack: a
- * declaration is owned by the outermost pending heading with its name, which is removed together
- * with anything opened after it; a declaration nobody owns is an example and leaves the stack
- * alone. Lines inside a quoted fence can neither open a section nor declare a tool.
- */
+// Nested tools whose top-level heading is followed by the complete declaration codex-rs renders for
+// the same name.
 function renderedNestedTools(description: string): RenderedTool[] {
   if (description.length > MAX_DESCRIPTION_LENGTH) return [];
   const lines = description.split("\n");
@@ -277,7 +241,6 @@ function isForeignCollabName(name: string): boolean {
   return V2_COMPANIONS.some(companion => name === companion || name.endsWith("__" + companion));
 }
 
-/** Every name a heading or declaration line mentions, quoted or not. */
 function mentionedToolNames(description: string): string[] {
   const names: string[] = [];
   for (const line of description.split("\n")) {
@@ -291,14 +254,7 @@ function mentionedToolNames(description: string): string[] {
   return names;
 }
 
-/**
- * Reads every genuine code-mode exec once. The two collaboration halves are deliberately
- * asymmetric. V1 evidence needs a rendered section (a heading followed by its complete
- * declaration). The contradiction check reads every heading and declaration line, inside fences or
- * not and whoever "owns" it, so text copied into the listing can only push a turn toward null; it
- * cannot hide another surface. The contradiction is reported even without rendered V1, because
- * deferred V1 evidence must also yield to a rendered foreign surface.
- */
+/** Reads every genuine code-mode exec once. The two collaboration halves are deliberately asymmetric. */
 export function analyzeCodeModeExec(tools: readonly OcxTool[] | undefined): CodeModeExecAnalysis {
   const analysis: CodeModeExecAnalysis = { genuineExec: false, renderedV1: false, foreignCollabClaim: false };
   if (!tools || tools.length === 0) return analysis;
@@ -313,10 +269,6 @@ export function analyzeCodeModeExec(tools: readonly OcxTool[] | undefined): Code
   return analysis;
 }
 
-/**
- * "v1" when a genuine code-mode exec renders the V1 spawn tool and nothing that claims another
- * collaboration surface; "ambiguous" when it renders both; null when it proves nothing.
- */
 export function codeModeV1Evidence(tools: readonly OcxTool[] | undefined): CodeModeV1Evidence {
   const analysis = analyzeCodeModeExec(tools);
   if (!analysis.renderedV1) return null;

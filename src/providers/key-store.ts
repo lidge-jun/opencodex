@@ -1,3 +1,4 @@
+import { isConfigWriteRefusal } from "../config/write-refusal";
 import { resolveEnvValue, saveConfigPreservingClaudeCode } from "../config";
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import type { ProviderRegistryEntry } from "./registry";
@@ -13,12 +14,10 @@ import {
   providerKeychainEntry,
 } from "./api-key-resolve";
 
-// The read-path (reference predicates, the OS entry factory, resolveProviderApiKey, the probe
-// and the kind classification) lives in ./api-key-resolve -- a leaf module that
-// reasoning-metadata can also import without pulling the ../config barrel into its
-// cycle-sensitive graph. Re-exported here so existing key-store consumers keep working.
+// The read-path (reference predicates, the OS entry factory, resolveProviderApiKey, the probe and the
+// kind classification) lives in ./api-key-resolve -- a leaf module that reasoning-metadata can also
+// import without pulling the ../config barrel into its cycle-sensitive graph.
 export {
-  KEYCHAIN_REFERENCE_PREFIX,
   PROVIDER_KEYCHAIN_SERVICE,
   isKeychainReference,
   probeProviderKeychain,
@@ -26,19 +25,9 @@ export {
   resolveProviderApiKey,
   setProviderKeychainEntryFactoryForTests,
 } from "./api-key-resolve";
-export type {
-  ProviderKeychainEntry,
-  ProviderKeychainEntryFactory,
-  ProviderKeyStoreKind,
-} from "./api-key-resolve";
+export type { ProviderKeychainEntry } from "./api-key-resolve";
 
-/**
- * Shared with routing: a key-mode override is operator intent, not a credential probe.
- * The configured authMode alone decides the lane; a key that cannot be resolved right now
- * (paused last key, missing env var, disabled pool) fails closed at the transport and must
- * never implicitly reclassify the provider to the registry's OAuth lane, where a stored
- * OAuth account would be billed instead of the operator's key.
- */
+/** Shared with routing: a key-mode override is operator intent, not a credential probe. */
 export function providerUsesKeyAuthOverride(
   entry: Pick<ProviderRegistryEntry, "authKind" | "allowKeyAuthOverride">,
   provider: Pick<OcxProviderConfig, "authMode">,
@@ -48,22 +37,17 @@ export function providerUsesKeyAuthOverride(
 }
 
 /**
- * Opt-in OS keychain storage for provider API keys (#1221).
- *
- * `config.json` keeps only a reference (`keychain:<provider>` for the active key,
- * `keychain:<provider>/<pool id>` for pool entries); the secret lives in the OS credential store
- * under one service name. Reads are synchronous on purpose: `routedProviderConfig` and the
- * quota/compaction/catalog callers are all sync, and `@napi-rs/keyring` ships a sync `Entry`.
- *
- * Policy: a reference that cannot be resolved fails closed (no key) and is warned once per
- * account; nothing ever rewrites plaintext into config or its backups. Opting in verifies the
- * keychain by writing and reading back before the config is touched, so an unavailable store
- * (headless service, locked session) refuses rather than half-migrating.
+ * Opt-in OS keychain storage for provider API keys. `config.json` keeps only a reference
+ * (`keychain:<provider>` for the active key, `keychain:<provider>/<pool id>` for pool entries); the
+ * secret lives in the OS credential store under one service name. Opting in verifies the keychain by
+ * writing and reading back before the config is touched, so an unavailable store (headless service,
+ * locked session) refuses rather than half-migrating.
  */
 
-function writeVerified(account: string, secret: string): void {
+function writeVerified(account: string, secret: string, onWritten?: () => void): void {
   const entry = providerKeychainEntry(account);
   entry.setPassword(secret);
+  onWritten?.();
   if (entry.getPassword() !== secret) throw new Error(`keychain read-back mismatch for ${account}`);
 }
 
@@ -81,8 +65,33 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   const probe = probeProviderKeychain();
   if (!probe.available) return { ok: false, error: `OS keychain unavailable: ${probe.reason}`, status: 503 };
 
-  const written: string[] = [];
+  const writes: { account: string; secret: string; previous: string | null; done: boolean }[] = [];
+  const store = (account: string, secret: string): void => {
+    const write = { account, secret, previous: providerKeychainEntry(account).getPassword(), done: false };
+    writes.push(write);
+    writeVerified(account, secret, () => { write.done = true; });
+  };
+  /** Another OpenCodex home can use the same entry. */
+  const undoKeychain = (): void => {
+    let left = 0;
+    const settled = new Set<string>();
+    for (const { account, secret, previous, done } of writes.toReversed()) {
+      if (settled.has(account)) continue;
+      try {
+        const entry = providerKeychainEntry(account), current = entry.getPassword();
+        if (!done && current === previous) continue;
+        if (current !== secret) settled.add(account);
+        else if (previous === null) entry.deletePassword();
+        else entry.setPassword(previous);
+      } catch {
+        settled.add(account);
+        left += 1;
+      }
+    }
+    if (left > 0) console.warn(`⚠️  ${left} new key(s) of a provider could not be removed from the OS keychain. config.json still holds them too.`);
+  };
   const planned: Array<() => void> = [];
+  const [activeBefore, poolBefore] = [provider.apiKey, (provider.apiKeyPool ?? []).map(entry => entry.key)];
   const pool = provider.apiKeyPool ?? [];
   try {
     for (const entry of pool) {
@@ -90,8 +99,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
       const secret = resolveEnvValue(entry.key);
       if (!secret) continue; // unresolved env reference stays as-is
       const account = `${name}/${entry.id}`;
-      writeVerified(account, secret);
-      written.push(account);
+      store(account, secret);
       planned.push(() => { entry.key = `${KEYCHAIN_REFERENCE_PREFIX}${account}`; });
     }
     if (provider.apiKey && !provider.apiKey.startsWith(GCP_CREDENTIAL_MARKER_PREFIX) && !isKeychainReference(provider.apiKey)) {
@@ -102,29 +110,33 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
           // Mirror the pool reference so failover keeps comparing equal strings.
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}/${active.id}`; });
         } else {
-          writeVerified(name, secret);
-          written.push(name);
+          store(name, secret);
           planned.push(() => { provider.apiKey = `${KEYCHAIN_REFERENCE_PREFIX}${name}`; });
         }
       }
     }
   } catch (error) {
-    for (const account of written) {
-      try { providerKeychainEntry(account).deletePassword(); } catch { /* best effort */ }
-    }
+    undoKeychain();
     return { ok: false, error: `OS keychain write failed: ${error instanceof Error ? error.message : "unknown"}`, status: 503 };
   }
   for (const apply of planned) apply();
   invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
-  saveConfigPreservingClaudeCode(config);
-  return { ok: true, moved: written.length };
+  try {
+    saveConfigPreservingClaudeCode(config);
+  } catch (error) {
+    // Refused before anything was written: config.json still holds the keys, so no copy may stay behind.
+    if (isConfigWriteRefusal(error)) {
+      provider.apiKey = activeBefore;
+      pool.forEach((entry, index) => { entry.key = poolBefore[index]!; });
+      undoKeychain();
+      invalidateResolvedProviderKeyCache({ preservePassiveKeychainProofs: true });
+    }
+    throw error;
+  }
+  return { ok: true, moved: writes.length };
 }
 
-/**
- * Reverse of `storeProviderKeyInKeychain`: read every reference back, persist plaintext, then delete
- * the items. The config loses its references before any OS entry is removed, so a failed save
- * deletes nothing and a deletion never races a reference that is still on disk.
- */
+/** Reverse of `storeProviderKeyInKeychain`: read every reference back, persist plaintext, then delete the items. */
 export function restoreProviderKeyFromKeychain(config: OcxConfig, name: string): { ok: true; restored: number } | { ok: false; error: string; status: number } {
   const provider = config.providers[name];
   if (!provider) return { ok: false, error: "unknown provider", status: 404 };

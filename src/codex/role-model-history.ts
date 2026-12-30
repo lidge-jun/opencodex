@@ -1,23 +1,3 @@
-/**
- * Every role model write the omo tab and `ocx agent roles set` make, so a role can be put back.
- * The integration journal cannot hold these: it snapshots one client config per operation, and a
- * role write spans `$CODEX_HOME/agents/<role>.toml` and LazyCodex's omo.jsonc mirror. So the
- * values are recorded rather than bytes, and a restore is an ordinary write of the earlier values.
- * Writes made in one action (auto-assign's Apply all) share a batch and are restored together.
- * The server hands out batch ids and a write joins a batch only while the history still holds it whole,
- * so an id compaction dropped can never start over and pass for the beginning of a batch. Every row
- * carries its number in its batch, which keeps the cap durable and lets a read tell a whole batch
- * from a cut one, which is never listed or restored.
- * The file sits under the opencodex config directory, which outlives a switch of Codex home, so every
- * row names the canonical Codex home it was written in and only that home's rows are listed or restored.
- * The file is bounded three ways: a batch holds at most ROLE_HISTORY_LIMIT rows, an append that takes
- * the file past ROLE_HISTORY_MAX_BYTES rewrites it to its newest whole batches, and a read looks at
- * no more than that many bytes and ROLE_HISTORY_MAX_ROWS rows from the end.
- * Restoring to a point (`role-history-points.ts`) undoes a batch and every later one, so it needs every
- * later row. A deleted batch therefore gets a tombstone, like the integration journal's: it is no longer
- * listed, restored or joined, but its rows stay for older points. A row older than a lost one (a torn
- * line, or a batch a compaction dropped) is marked `incomplete`, so such a point is refused, never guessed.
- */
 import { appendFileSync, closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile } from "../config/atomic-write";
@@ -106,7 +86,6 @@ export function recordRoleModelChange(codexHome: string, change: RecordedRoleMod
   recordRoleModelChanges(codexHome, [change], dir);
 }
 
-/** One append for all of them, so a restore's rows are recorded together or not at all. */
 export function recordRoleModelChanges(codexHome: string, changes: readonly RecordedRoleModelChange[], dir: string = integrationsDir()): void {
   // Capture the complete source before this append can move its first row outside either tail limit.
   const tail = readRoleHistoryTail(dir);
@@ -137,7 +116,6 @@ export function appendRoleHistory(
     if (statSync(historyPath(dir)).size <= ROLE_HISTORY_MAX_BYTES && tail.lines + lines.length <= ROLE_HISTORY_MAX_ROWS) return;
     compact(dir, rows);
   } catch (cause) {
-    // Reads stay bounded without the trim; the next append retries it.
     throw new RoleHistoryTrimError("recorded the change but could not trim the history file", { cause });
   }
 }

@@ -525,7 +525,7 @@ describe("codex-app-server live wiring", () => {
       expect(exitCode, await stderr).toBe(0);
       expect(answered).toBe(steps.length);
       const selectedSection = output.slice(output.indexOf("📡 Codex (App Server)"));
-      expect(selectedSection).toContain("/api/codex-app-server/accounts");
+      expect(selectedSection).toContain("ocx account codex-app-server add <name>");
       expect(selectedSection).not.toContain("API key (paste");
       const configPath = join(home, "config.json");
       expect(existsSync(configPath)).toBe(true);

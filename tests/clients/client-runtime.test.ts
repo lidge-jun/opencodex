@@ -123,7 +123,6 @@ describe("standalone recycle", () => {
       });
       await Bun.sleep(0);
       await Bun.sleep(0);
-      // Still waiting: exiting here used to leave a replacement that died unseen.
       expect(calls).toEqual(["spawn:10456:ready"]);
       finishReplacement();
       await done;
@@ -193,7 +192,6 @@ describe("standalone recycle", () => {
     });
   });
 
-  // Final review: an authorized detached replacement carries no supervisor marker at all.
   test("a detached replacement's environment carries no supervisor marker", async () => {
     await withServiceMarker("1", async () => {
       const markers = ["OCX_SERVICE", "OCX_SERVICE_MANAGED", "OCX_DESKTOP_SUPERVISED", "OCX_WINDOWS_WRAPPER_PROTOCOL"];

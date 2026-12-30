@@ -20,13 +20,13 @@ const LINK_ID = /^lnk_[0-9a-f]{16}$/;
 // The class words an unproven route can carry (RouteOutcomeClass); anything else is not echoed.
 const ROUTE_CAUSES = new Set(["transient", "readiness", "grant_unobserved", "forward", "auth", "hostkey"]);
 
-export interface LinkRoutesDocument { linkId: string; pin: string; routes: string[]; exclusive?: true }
+interface LinkRoutesDocument { linkId: string; pin: string; routes: string[]; exclusive?: true }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function validateRoutesDocument(value: unknown, linkId: string): LinkRoutesDocument {
+function validateRoutesDocument(value: unknown, linkId: string): LinkRoutesDocument {
   const fail = (): never => { throw new Error("invalid link API response: routes"); };
   if (!isRecord(value)) return fail();
   const keys = Object.keys(value).sort().join(",");
@@ -87,4 +87,3 @@ export async function runLinkRoutes(args: string[], deps: LinkCliDeps, request: 
   const document = validateRoutesDocument(response, linkId);
   printData(document, json, document.routes.map((name, index) => index + "  " + name + (name === document.pin ? (document.exclusive ? "  (pin, exclusive)" : "  (pin)") : "")));
 }
-

@@ -193,7 +193,7 @@ fn raw_requests_are_read_as_in_typescript() {
 
 #[test]
 fn shared_golden_parity_vectors_match_rust_dispatch() {
-    let raw = include_str!("fixtures/golden_parity_vectors.json");
+    let raw = include_str!("../../ocx-e2e/vectors/wasm/golden_parity_vectors.json");
     let vectors: Vec<Value> = serde_json::from_str(raw).unwrap();
     assert!(vectors.len() >= 20);
     for vec in vectors {

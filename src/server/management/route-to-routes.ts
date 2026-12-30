@@ -16,6 +16,8 @@ import { projectHomeRouteIntent } from "../../link/route-intent";
 import { refreshRouteNativeSettings, withDurableRouteNativeSettings } from "../../routing/route-to-live-settings";
 import { withLinkApply, LinkApplyBusyError } from "../../client/link-home";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 
 export interface RouteToRouteDeps {
   applyHome?: (ctx: ManagementContext, overwriteConflict: boolean, overwriteClient?: RouteClientId) => Promise<RouteClientOutcome[]>;
@@ -56,7 +58,6 @@ async function view(ctx: ManagementContext, selected?: string): Promise<RouteToS
     if (home.clients.some(row => row.intent === "unresolved")) warnings.push(HOME_ASIDE_UNRESOLVED_MESSAGE);
     rows.push(home);
   }
-  // Read once: a Child without its own Aside entry inherits the same unresolved default.
   let inherited: ReturnType<typeof readHomeRouteIntentStateAsideTolerant> | undefined;
   for (const link of links) {
     if (selection !== "all" && selection !== link.id) continue;
@@ -149,7 +150,11 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
       const selected = body.device === "all" ? "all" : resolveDevice(body.device as string | undefined ?? "home", links);
       const only = links.find(link => link.id === selected);
       if (ephemeral(only)) return unsupported(only!);
-      if (selected === "all" || selected === "home") await applyHome(ctx, body.overwriteConflict === true, deps);
+      if (selected === "all" || selected === "home") {
+        // The Home's own files follow its switches in config.json.
+        assertPersistedConfigNotNewer();
+        await applyHome(ctx, body.overwriteConflict === true, deps);
+      }
       const syncs: RouteToSyncRow[] = [];
       for (const link of links) {
         if (selected !== "all" && selected !== link.id) continue;
@@ -172,12 +177,13 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
     const homeAsideDecision = selected === "home" && write.client === "aside" && write.action !== "inherit";
     if (homeNative) nativeBefore = { client: homeNative, enabled: switchBefore! };
     const commit = () => withConfigMutationLockSync(() => {
+      // The Home applies its own decision through config.json. One for a Child is only route policy.
+      if (selected === undefined || selected === "home") assertPersistedConfigNotNewer();
       // A Home native decision on a Home with no link is only its switch: like every Home-only
       // switch writer there, it leaves route-intent.json alone. Until defaults are saved a Home
       // inherit takes the builtin.
       const routeIntentUntouched = homeNative !== undefined && !homeHasLinks();
       if (!routeIntentUntouched) {
-        reconcileHomeRouteDevices(devices(ctx).map(link => link.id));
         // A Home-only decision captures the Children's native defaults only once the Home has a link.
         // An explicit Home Aside decision must not guess a Child default from unresolved ownership.
         const asideDecided = homeAsideDecision || (write.client === "aside" && readRouteIntentState().devices.home?.aside !== undefined);
@@ -192,6 +198,8 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
             captureHomeRouteDefaults(undefined, { whenLinked: true });
           }
         }
+        // After the defaults, whose refusal must leave the file as it was.
+        reconcileHomeRouteDevices(devices(ctx).map(link => link.id));
       }
       if (homeNative) { if (!routeIntentUntouched) recordHomeNativeDecision(homeNative); }
       else if (write.action === "inherit") clearRouteClientIntent(write.client, selected!);
@@ -202,8 +210,6 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
       if (selected === undefined) for (const link of devices(ctx)) { if (!ephemeral(link)) homeRouteIntentWatch.notify(link.id); }
       else if (selected !== "home") homeRouteIntentWatch.notify(selected);
     });
-    // A default is also the Home's desired state. A device write waits for that Child's tick.
-    // A Home inherit for a native client sets its switch to the default Children inherit.
     let decided: RouteClientOutcome | undefined;
     if (selected === undefined || selected === "home") {
       decided = (await applyHome(ctx, write.overwriteConflict, deps, write.client, commit, write.client,
@@ -232,12 +238,12 @@ export async function handleRouteToRoutes(ctx: ManagementContext, deps: RouteToR
           : `The Home did not apply ${write.client} (${decided.outcome})${detail}`,
         code: "route_apply_unresolved", desiredCommitted: saved }, 409);
       }
-      // A default or a non-native devices.home override is route policy saved before the apply.
       return reply({ ...status, error: `${desiredCommitted ? "Route policy was saved, but the" : "The"} Home did not apply ${write.client} (${decided.outcome})${detail}`,
         code: "route_apply_unresolved", desiredCommitted }, 409);
     }
     return reply(status);
   } catch (error) {
+    if (!desiredCommitted && isConfigWriteRefusal(error)) throw error;
     if (error instanceof LinkApplyBusyError) return reply({ error: desiredCommitted
       ? "Route policy was committed, but local apply is busy; retry sync"
       : "Another Home apply is running; no route policy was written", code: "route_apply_busy", desiredCommitted }, 409);

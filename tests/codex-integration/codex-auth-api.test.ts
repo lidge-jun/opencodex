@@ -98,6 +98,7 @@ import {
 import { BOUNDED_BODY_MAX_BYTES } from "../../src/lib/bounded-body";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
+import { withWorkspaceClaim } from "../helpers/fake-chatgpt-jwt";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 let TEST_DIR = "";
@@ -159,16 +160,14 @@ async function completeMockCodexOAuth(options: {
   };
 }> {
   const oauth = await import("../../src/oauth");
-  const oauthStore = await import("../../src/oauth/store");
   const openUrlMod = await import("../../src/lib/open-url");
   const credential = {
-    access: options.accessToken ?? `access-${options.requestBody.id}`,
+    access: withWorkspaceClaim(options.accessToken ?? `access-${options.requestBody.id}`, options.oauthAccountId),
     refresh: `refresh-${options.requestBody.id}`,
     expires: Date.now() + 5 * 60_000,
     email: options.email,
     accountId: options.oauthAccountId,
   };
-  await oauthStore.saveCredential("chatgpt", credential);
   const startSpy = spyOn(oauth, "startLoginFlow").mockImplementation(async (_provider, _opts, lifecycle) => {
     lifecycle?.onCredentialPersisted?.(credential);
     return { url: "https://example.test/oauth" };
@@ -274,7 +273,7 @@ function seedPoolAccount(
   saveCodexAccountCredential(account.id, {
     accessToken: account.accessToken ?? `access-${account.id}`,
     refreshToken: account.refreshToken ?? `refresh-${account.id}`,
-    expiresAt: account.expiresAt ?? Date.now() + 5 * 60_000,
+    expiresAt: account.expiresAt ?? Date.now() + 60 * 60_000,
     chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
   });
 }
@@ -998,7 +997,6 @@ describe("codex-auth API", () => {
   test("busy usage observation preserves confirmed reset success without a retry directive", async () => {
     const config = makeConfig();
     seedPoolAccount(config, { id: "quota-reset-busy", email: "busy@example.test" });
-    // Adapted from #3995 (e172453052bf7bbc4a0ae5aa24592982c0c64b15).
     recordCodexUpstreamOutcome(config, "quota-reset-busy", 429, {
       now: Date.now(), resetAt: Date.now() + 3_600_000, modelId: "gpt-5.6-sol", fixedAccount: true,
     });
@@ -1290,8 +1288,6 @@ describe("codex-auth API", () => {
     globalThis.fetch = (async () => {
       usageCalls += 1;
       if (usageCalls === 1) {
-        // Identity changes on disk mid-probe. The retry's purge legitimately drops the
-        // *previous* identity's runtime state — that is not what this test is about.
         writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
           tokens: { access_token: "live-main", account_id: "acct-after" },
         }));
@@ -1361,7 +1357,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-mask", {
       accessToken: "access-mask",
       refreshToken: "refresh-mask",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-mask",
     });
     updateAccountQuota("pool-mask", 10);
@@ -1386,7 +1382,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-reveal", {
       accessToken: "access-reveal",
       refreshToken: "refresh-reveal",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-reveal",
     });
     updateAccountQuota("pool-reveal", 10);
@@ -1414,7 +1410,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential("pool-still-masked", {
         accessToken: "access-still-masked",
         refreshToken: "refresh-still-masked",
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "acct-still-masked",
       });
       updateAccountQuota("pool-still-masked", 10);
@@ -1437,7 +1433,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-invalid-plan", {
       accessToken: "access-invalid-plan",
       refreshToken: "refresh-invalid-plan",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-invalid-plan",
     });
     updateAccountQuota("pool-invalid-plan", 91, 111, 33, 333);
@@ -1465,7 +1461,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential(id, {
         accessToken: `access-${id}`,
         refreshToken: `refresh-${id}`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `acct-${id}`,
       });
       updateAccountQuota(id, 91, 111, 33, 333);
@@ -1490,7 +1486,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-go-primary", {
       accessToken: "access-go-primary",
       refreshToken: "refresh-go-primary",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-go-primary",
     });
     const originalFetch = globalThis.fetch;
@@ -1533,7 +1529,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-safe", {
       accessToken: "access-safe",
       refreshToken: "refresh-safe",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-credential-secret",
     });
     updateAccountQuota("pool-safe", 10);
@@ -1940,9 +1936,6 @@ describe("codex-auth API", () => {
       id: "pool-plan-unchanged",
       email: "pool-plan-unchanged@example.com",
       plan: "plus",
-      // Provenance already stamped: steady state. The FIRST WHAM observation after the
-      // provenance feature landed performs one migration write; that case is covered by
-      // the WHAM-wins gate tests. Steady-state refreshes must stay write-free.
       planSource: "wham",
       planCredentialGeneration: 1,
     });
@@ -2052,7 +2045,6 @@ describe("codex-auth API", () => {
     const data = await resp!.json() as { accounts: Array<{ id: string; plan?: string }> };
 
     expect(resp!.status).toBe(200);
-    // Missing config fails closed on disk, but the response still surfaces the WHAM plan.
     expect(data.accounts.find(account => account.id === "pool-plan-config-deleted")?.plan).toBe("pro");
     expect(config.codexAccounts?.find(account => account.id === "pool-plan-config-deleted")?.plan).toBe("plus");
     expect(existsSync(join(TEST_DIR, "config.json"))).toBe(false);
@@ -2301,7 +2293,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential(accountId, {
         accessToken: "replacement-access",
         refreshToken: "replacement-refresh",
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: "replacement-account",
       });
       replacementGeneration = readCodexAccountRecord(accountId)?.generation;
@@ -2393,7 +2385,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-plan-reused", {
       accessToken: "new-plan-access",
       refreshToken: "new-plan-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "new-plan-account",
     });
     releaseFetch();
@@ -2454,7 +2446,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-plan-generation-flight", {
       accessToken: "new-flight-access",
       refreshToken: "new-flight-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "new-flight-account",
     });
     saveConfig(structuredClone(config));
@@ -2583,7 +2575,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-plan-stale-auth", {
       accessToken: "new-auth-access",
       refreshToken: "new-auth-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "new-auth-account",
     });
     releaseFetch();
@@ -2652,7 +2644,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("orphan", {
       accessToken: "orphan-access",
       refreshToken: "orphan-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-orphan",
     });
     const originalFetch = globalThis.fetch;
@@ -2947,7 +2939,6 @@ describe("codex-auth API", () => {
       const resp = await handleCodexAuthAPI(req, new URL(req.url), config, undefined, "gui-session");
       expect(resp!.status).toBe(200);
       expect(await resp!.json()).toEqual({ code: "reset" });
-      // Cache may still preserve the prior credit count for other callers.
       expect(getAccountQuota("pool-nocount")?.resetCredits).toBe(7);
     } finally {
       globalThis.fetch = originalFetch;
@@ -2986,9 +2977,6 @@ describe("codex-auth API", () => {
   });
 
   test("the main account DTO keeps its resetCredits when a later WHAM usage omits the summary", async () => {
-    // /wham/usage carries rate_limit_reset_credits only intermittently. Pool DTOs survive
-    // that because they re-read the merged store; the main DTO used to serialize the raw
-    // parse result, so the ticket badge disappeared on every response that omitted it.
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "main-dto-credits", account_id: "acct-main-dto-credits" },
     }));
@@ -3064,8 +3052,6 @@ describe("codex-auth API", () => {
   });
 
   test("a freshly parsed main resetCredits of zero overrides the stored value", async () => {
-    // Zero is a real reading, not an absence: the DTO fill must never resurrect a stale
-    // non-zero ticket count over it.
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "main-dto-zero", account_id: "acct-main-dto-zero" },
     }));
@@ -3165,7 +3151,6 @@ describe("codex-auth API", () => {
     }
   });
 
-  // Adapted from luvs01's #3995, e172453052bf7bbc4a0ae5aa24592982c0c64b15.
   test.each(["reset", "already_redeemed"])("cold main %s returns fresh WHAM credits without a prior lookup", async code => {
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
       tokens: { access_token: "cold-main-reset-token", account_id: "cold-main-reset-account" },
@@ -3239,10 +3224,6 @@ describe("codex-auth API", () => {
     }
   });
 
-  // #3375 axis D: an optional caller-owned `operationId` gives one logical manual
-  // redemption a stable identity, so a retried request cannot spend a second
-  // irreversible credit. Absent the field, the legacy random-id path must be byte
-  // identical -- that is what keeps the existing consume tests above meaningful.
   describe("reset-credit consume operation identity", () => {
     const OP_ID = "11111111-1111-4111-8111-111111111111";
     const OTHER_OP_ID = "22222222-2222-4222-9222-222222222222";
@@ -3255,7 +3236,6 @@ describe("codex-auth API", () => {
       });
     }
 
-    /** Records every upstream consume dispatch so double-spend is directly countable. */
     function stubUpstream(consume: (redeemRequestId: string, call: number) => Response): {
       redeemRequestIds: string[];
       calls: () => number;
@@ -3299,10 +3279,8 @@ describe("codex-auth API", () => {
           config, undefined, "gui-session",
         );
         expect(second!.status).toBe(200);
-        // Replayed from the durable ledger: no fresh available_count, so no remaining.
         expect(await second!.json()).toEqual({ code: "reset", replayed: true });
 
-        // The whole point of this unit. A second dispatch is a second lost credit.
         expect(upstream.calls()).toBe(1);
         expect(upstream.redeemRequestIds[0]).toBe(OP_ID);
       } finally {
@@ -3708,13 +3686,13 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-active", {
       accessToken: "access-active",
       refreshToken: "refresh-active",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-active",
     });
     saveCodexAccountCredential("pool-next", {
       accessToken: "access-next",
       refreshToken: "refresh-next",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-next",
     });
     updateAccountQuota("pool-active", 5);
@@ -3750,7 +3728,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential(id, {
         accessToken: `access-${id}`,
         refreshToken: `refresh-${id}`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `acct-${id}`,
       });
     }
@@ -3788,7 +3766,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential(id, {
         accessToken: `access-${id}`,
         refreshToken: `refresh-${id}`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: `acct-${id}`,
       });
     }
@@ -3901,12 +3879,6 @@ describe("codex-auth API", () => {
     ["an object", {}],
     ["above the range", 101],
     ["below the range", -101],
-    // An omitted key, which JSON cannot distinguish from an explicit undefined. Only `null`
-    // means reset; a body with no priority at all is a malformed request, not a reset.
-    // Deliberately no NaN case: JSON.stringify turns NaN into null, which this route
-    // legitimately reads as a reset, so asserting a 400 would assert something unreachable.
-    // NaN is covered where it can occur, against parseAccountPriority in
-    // tests/codex-integration/codex-pool-rotation.test.ts.
     ["a missing value", undefined],
   ] as const)("rejects %s as a selection order", async (_label, priority) => {
     const config = makeConfig();
@@ -3940,8 +3912,6 @@ describe("codex-auth API", () => {
     const resp = await putPriority(config, "{not json");
 
     expect(resp.status).toBe(400);
-    // A distinct message from the not-an-object case: the parse fails before the shape
-    // check, and collapsing the two would hide a body that parsed but was the wrong type.
     expect(await resp.json()).toMatchObject({ error: "Invalid JSON" });
     expect(config.codexAccountPriorities).toBeUndefined();
   });
@@ -4002,8 +3972,6 @@ describe("codex-auth API", () => {
     expect((await read()).pinned).toBe(true);
   });
 
-  // Under round-robin the pin caps the tier while the cursor moves inside it, so `pinned`
-  // alone cannot tell a surface which card to mark. The id is reported independently.
   test("GET /api/codex-auth/active names the pinned account even when it is not active", async () => {
     const config = makeConfig({ activeCodexAccountId: "side", activeCodexAccountPinned: "work" });
     seedPoolAccount(config, { id: "work", email: "work@example.test" });
@@ -4017,11 +3985,6 @@ describe("codex-auth API", () => {
     expect(data.pinnedAccountId).toBe("work");
   });
 
-  // A null id clears the selection rather than making one, so it must not leave a pin
-  // behind. Pinning the __main__ fallback would produce a pin no effective active
-  // account matches: GET reports pinned:false while selectPriorityTier still honours it
-  // as a floor, silently capping the pool at the main account's tier — the exact
-  // inverse of ordering main last, with no surface that shows or clears it.
   test("clearing the active account releases the pin instead of pinning main", async () => {
     const config = makeConfig({
       activeCodexAccountId: "work",
@@ -4069,7 +4032,7 @@ describe("codex-auth API", () => {
       saveCodexAccountCredential(account.id, {
         accessToken: `access-${account.id}`,
         refreshToken: `refresh-${account.id}`,
-        expiresAt: Date.now() + 5 * 60_000,
+        expiresAt: Date.now() + 60 * 60_000,
         chatgptAccountId: account.id,
       });
     }
@@ -4192,7 +4155,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("offline", {
       accessToken: "offline-access",
       refreshToken: "offline-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "offline",
     });
     globalThis.fetch = (async () => new Response(null, { status: 502 })) as typeof fetch;
@@ -4228,7 +4191,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("reused", {
       accessToken: "old-access",
       refreshToken: "old-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "old-account",
     });
     let releaseFetch!: () => void;
@@ -4253,7 +4216,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("reused", {
       accessToken: "new-access",
       refreshToken: "new-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "new-account",
     });
     releaseFetch();
@@ -4378,7 +4341,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-delete", {
       accessToken: "access-delete",
       refreshToken: "refresh-delete",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-delete",
     });
     for (const registration of STATE_STORE_REGISTRATIONS) registerStateStore(registration);
@@ -4482,7 +4445,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-untouched", {
       accessToken: "access-untouched",
       refreshToken: "refresh-untouched",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-untouched",
     });
     const beforeConfig = structuredClone(config);
@@ -4510,7 +4473,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential(accountId, {
       accessToken: "legacy-access",
       refreshToken: "legacy-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "legacy-account",
     });
 
@@ -4534,7 +4497,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential(MAIN_CODEX_ACCOUNT_ID, {
       accessToken: "legacy-pool-access",
       refreshToken: "legacy-pool-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "legacy-pool-account",
     });
     writeFileSync(join(TEST_CODEX_HOME, "auth.json"), JSON.stringify({
@@ -4574,11 +4537,6 @@ describe("codex-auth API", () => {
     expect(data.status).toBe("expired");
   });
 
-  /**
-   * Device login (#3366): the route used to drop `deviceCode` and hand every
-   * non-empty URL to a local browser. On a headless hub that means no code to
-   * type and a browser spawn that cannot work.
-   */
   test("POST /api/codex-auth/login with device:true returns the code and opens no browser", async () => {
     const oauth = await import("../../src/oauth");
     const openUrlModule = await import("../../src/lib/open-url");
@@ -4930,7 +4888,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-login-recovery", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-pool-login-recovery",
     });
 
@@ -4945,7 +4903,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential(accountId, {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-pool-login-partial",
     });
     markAccountNeedsReauth(accountId);
@@ -4963,7 +4921,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-reauth-stale", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-pool-reauth-stale",
     });
 
@@ -5009,7 +4967,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("existing", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-existing",
     });
 
@@ -5070,7 +5028,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-no-reauth", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-pool-no-reauth",
     });
 
@@ -5101,7 +5059,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("cred-only", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-cred-only",
     });
 
@@ -5125,7 +5083,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("pool-reauth", {
       accessToken: "tok",
       refreshToken: "ref",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-pool-reauth",
     });
 
@@ -5328,8 +5286,6 @@ describe("codex-auth API", () => {
       needsReauth: authFailed,
       health: { status: authFailed ? "reauth_required" : "warning", reason: authFailed ? expectedReason : "validation_pending" },
     });
-    // The reason travels with the state, so an operator reading the account surface can tell a
-    // failed refresh from a pending validation without inferring it from `health` (#4212).
     if (authFailed) expect(row).toMatchObject({ reauthReason: expectedReason });
     else expect(row).not.toHaveProperty("reauthReason");
     fail = false;
@@ -5755,7 +5711,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("reauth-race", {
       accessToken: "old-reauth-access",
       refreshToken: "old-reauth-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-reauth-race",
     });
     const result = await completeMockCodexOAuth({
@@ -5785,7 +5741,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("shared-account-id", {
       accessToken: "main-access",
       refreshToken: "main-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "shared-account-id",
     });
 
@@ -5807,7 +5763,7 @@ describe("codex-auth API", () => {
     saveCodexAccountCredential("reauth-plan", {
       accessToken: "old-plan-access",
       refreshToken: "old-plan-refresh",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acct-reauth-plan",
     });
     updateAccountQuota("reauth-plan", 67, 1782628379);
@@ -5908,7 +5864,7 @@ describe("codex-auth API", () => {
     const replacement = {
       accessToken: "replacement",
       refreshToken: "replacement-r",
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: "acc-conflict",
     };
     const originalFetch = globalThis.fetch;
@@ -6136,7 +6092,6 @@ describe("manual reset cooldown recovery (#3973)", () => {
       expect(quotaRecoveryRecordForTests("manual-a")).toBeUndefined();
       const config = setup();
       const original = getCodexAccountCredential("manual-a")!;
-      // Establish a non-undefined replacement stamp before the manual claim.
       saveCodexAccountCredential("manual-a", original);
       const before = readCodexAccountRecord("manual-a")!;
       expect(before.replacedAt).toBe(now);
@@ -6335,7 +6290,6 @@ describe("manual reset cooldown recovery (#3973)", () => {
       void second.catch(rejectDeadline);
       await within(secondStarted.promise);
       release401.release();
-      // The replay's refreshed lineage can have a different generation key.
       secondFinish.release();
       const [firstRows, secondRows] = await within(Promise.all([first, second]));
       const oldPercentages = [firstRows, secondRows].map(rows => rows.find(account => account.id === "manual-a")?.quota?.weeklyPercent);

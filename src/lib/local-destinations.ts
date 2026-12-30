@@ -45,8 +45,8 @@ import { apiKeyStatus } from "../server/api-key-budgets/policy";
 import { loadServiceTokenFromFile, serviceApiTokenFilePath } from "./service-secrets";
 import type { OcxConfig } from "../types";
 
-export type LocalInferenceConfig = Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">;
-export type LocalManagementConfig = Pick<OcxConfig, "hostname" | "runtimeRole" | "hub">;
+type LocalInferenceConfig = Pick<OcxConfig, "hostname" | "unauthenticatedLoopbackListener">;
+type LocalManagementConfig = Pick<OcxConfig, "hostname" | "runtimeRole" | "hub">;
 
 export interface LocalInferenceDestination {
   /** Origin a local client wire dials, e.g. `http://127.0.0.1:10104`. */
@@ -140,14 +140,7 @@ export function localLoopbackInferencePorts(
   return ports;
 }
 
-/**
- * The DATA-PLANE admission credential this host can present to its own public listener.
- *
- * Same ladder the Codex provider table and `ocx opencode` already use — environment token,
- * hardened service token file, first configured `apiKeys` entry — and deliberately NOT the
- * admin token, which must never leave the management surface. `undefined` means the caller has
- * nothing to attach and has to degrade loudly.
- */
+/** The DATA-PLANE admission credential this host can present to its own public listener. */
 export function localAdmissionToken(
   config: Pick<OcxConfig, "apiKeys"> | undefined,
   env: NodeJS.ProcessEnv = process.env,

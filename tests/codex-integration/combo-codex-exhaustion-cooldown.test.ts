@@ -33,7 +33,6 @@ describe("a depleted Codex plan window", () => {
     ["vendor 5-hour window", 429, "1308", "Usage limit reached for 5 hour"],
   ])("cools the target for ten minutes, not 60s (%s)", (_label, status, code, message) => {
     coolComboTarget(combo, target, { now, status, code, message });
-    // The whole point: still cooling a minute later, when the 60s default would have expired.
     expect(isComboTargetInCooldown(combo, target, now + 60_000)).toBe(true);
     expect(isComboTargetInCooldown(combo, target, now + 10 * 60_000 - 1)).toBe(true);
     expect(isComboTargetInCooldown(combo, target, now + 10 * 60_000)).toBe(false);

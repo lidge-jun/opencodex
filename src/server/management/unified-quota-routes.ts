@@ -1,8 +1,3 @@
-/**
- * `GET /api/unified-quotas`: unified quota projection (`ocx.unified-quotas/1`) combining
- * Codex OAuth cache, provider reports, per-account OAuth/CLI caches, passive API-key limits,
- * and server-side Meta Muse 429 observations while keeping each configured provider separate.
- */
 import type { ManagementContext } from "./context";
 import { jsonResponse } from "../auth-cors";
 

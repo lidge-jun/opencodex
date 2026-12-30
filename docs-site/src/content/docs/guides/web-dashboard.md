@@ -160,21 +160,13 @@ human session: show stored API key values, join this machine to another one thro
 consent and star the repository. It cannot apply a Codex CLI update or change Desktop compatibility, which need a
 proxy bound to loopback.
 
-## Classic dashboard
+## Dashboard
 
-The current dashboard opens on **Home**. Its sidebar groups pages into **Everyday** and
-**Fine-tuning**. **Route** opens client integrations and has a separate setup tab. The previous design stays available as the
-**classic dashboard** at `/classic/` on the same proxy, for example `http://127.0.0.1:10100/classic/`.
+The dashboard opens on **Home**. Its sidebar groups pages into **Everyday** and
+**Fine-tuning**. **Route** opens client integrations and has a separate setup tab. Bookmarks to
+the retired `/classic` routes receive an HTTP 302 redirect to `/`.
 
-- To switch, select the clock icon (**Classic dashboard**) beside the theme switch at the foot of
-  the sidebar. The classic sidebar has **New dashboard** at the top of its foot to come back.
-- The choice is remembered per browser, so opening `/` later lands on the dashboard you picked.
-  The desktop app follows the same choice. The tray popover always uses the new design.
-- The classic dashboard is a snapshot of the previous design. It talks to the same proxy and
-  changes the same settings, but pages and settings added after the redesign appear only in the
-  new dashboard.
-
-The sidebar rows described under [Dashboard layout](#dashboard-layout) are the classic
+The sidebar rows described under [Dashboard layout](#dashboard-layout) are the modern
 dashboard's.
 
 ### Collapsible sidebar rail
@@ -184,11 +176,11 @@ On viewports wider than `760px`, collapsing the sidebar (via the top strip toggl
 - **Top mark and toggle**: Windows, Linux, and browser sessions center the brand mark in the `56px` top strip and place the expand toggle at the bottom of the rail. macOS desktop keeps traffic lights and the collapse toggle in the top strip.
 - **Navigation and Search**: The rail centers the menu search button (`Cmd+K` / `Ctrl+K`, closed with `Escape`, the close button, or clicking outside) above centered **Everyday** route icons with tooltips and a left active indicator bar.
 - **Fine-tuning flyout**: Selecting the collapsed **Fine-tuning** button opens a portaled menu listing **Proxy details**, **Advisor**, and **All settings** with arrow-key navigation, `Tab` exit, and `Escape` dismissal.
-- **Footer popovers**: Condensed **Proxy** and **Preferences & links** (`...`) buttons open portaled popovers containing proxy status/controls (including stopping and reloading labels), the language picker, Classic dashboard toggle, theme switch, GitHub/version row, and update indicator. Narrow screens (`760px` and below) keep the slide-out mobile drawer.
+- **Footer popovers**: Condensed **Proxy** and **Preferences & links** (`...`) buttons open portaled popovers containing proxy status/controls (including stopping and reloading labels), the language picker, theme switch, GitHub/version row, and update indicator. Narrow screens (`760px` and below) keep the slide-out mobile drawer.
 
 ## Dashboard layout
 
-The sidebar has eight rows, in order: **Dashboard**, **Connect**, **Codex**, **Providers**, **Models**, **Subagents**, **Usage & Logs**, and **Remote Link**. **Connect** opens the page headed **Connect**, with its tab strip ordered **Codex**, **Claude**, **Claude Desktop**, **Grok Build**, then the remaining integrations. Claude has no sub-tabs; it shows the Claude Code settings directly. Claude Desktop is a separate Connect tab at `#claude/desktop`. Connect has no section switcher. **Subagents** opens Subagents and groups Subagents and Advisor (`#advisor`) with a pill-shaped section switcher. **Usage & Logs** opens Usage and groups Usage, Logs & Debug, and Storage with a pill-shaped section switcher. The last row, **Remote Link**, groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available) with the same switcher. **Codex** is the renamed **Codex Set** row; the preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code. The former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`. Startup (`#startup`) stays outside the sidebar.
+The sidebar has eight daily rows in order: **Home**, **Route**, **Providers**, **Models**, **Accounts & limits**, **Subagents**, **Usage & Logs**, and **Remote Link**. A second **Fine-tuning** tier contains **Proxy details**, **Advisor**, and **All settings**. **Home** includes Startup (`#startup`). **Route** opens client integrations and includes the setup checklist plus Claude as a tab. **Providers** opens provider configuration, while **Models** manages the model catalog. **Accounts & limits** is the Codex account pool. **Subagents** opens Subagents. **Usage & Logs** groups Usage, Logs, Sessions, and Storage. **Remote Link** groups Remote Link (`#remote`) and Remote Workspace (`#remote-workspace`, when available). Preserved URLs include `#codex-set`, `#claude`, `#claude/code`, and `#claude/desktop`; the former `#claude/settings` bookmark opens Code, and the former `#claude/account` bookmark redirects to `#providers?provider=anthropic&tab=accounts`.
 
 Responses first-output timing includes streamed function arguments and custom-tool input, as well
 as text and reasoning. A tool-only turn can therefore have a first-output time even without prose.
@@ -200,22 +192,44 @@ one column and model/effort controls share another. On narrower screens, control
 labels in the same reading order. Long version labels are shortened visually; hover the version
 badge or the version value to read the full value.
 
+### When opencodex was updated while the dashboard was open
+
+An open tab keeps the dashboard it was loaded with. If the running opencodex changes, the version in
+the sidebar shows both numbers and a banner explains what to do:
+
+- **The running opencodex is newer.** The page becomes read-only. You can still look around, but
+  changes are not sent until you choose **Refresh page**.
+- **The running opencodex is older**, for example after a rollback. Changes that version supports
+  still work. Newer ones are not sent.
+
+The page does not refresh by itself while it may hold something you typed or changed, because a
+refresh clears it. Copy what you need first. If a part of the dashboard is missing after an update
+and nothing is unsaved, the page refreshes itself once. If that does not help, it says so and leaves
+the next step to you.
+
+If the versions still differ after a refresh, restart opencodex. If the message stays, reinstall it.
+See [Update failed](/troubleshooting/update-failed/).
+
+When you manage a Hub directly, the Hub's version is compared as well. If it is newer than this
+dashboard, Hub settings are read-only here: update opencodex on this device or use the Hub's own
+dashboard.
+
 ### Quota summary bar
 
-A one-line summary at the top of every page except the Startup page shows each provider's current
-quota usage, for example `OpenAI 31% | Claude 54% | xAI 12% | Google 8%`. It reads the same provider
-quota reports as the Providers workspace (`GET /api/provider-quotas`, every 60 seconds while the tab
-is visible) and never forces an upstream refresh.
+At the top of every page except Startup, the summary shows each provider's remaining
+quota, for example `OpenAI 31% left` and `Claude 54% left`. It reads the same reports as the
+Providers workspace (`GET /api/provider-quotas`, every 60 seconds while the tab is visible)
+and never forces an upstream refresh.
 
 - Each chip shows the preferred reported window: weekly first, then monthly, then 5-hour, then a
   provider-named window or prepaid credits.
-- Critical prepaid credits (90% or more used) take the headline when the preferred regular window
-  is not critical. If that window is also critical, it remains the headline.
-- A chip turns amber at 70% used and red at 90% used.
-- A row marked **Model** shows usage against that model’s own limit. For example, Opus can reach
-  100% while the account has used 20% of its weekly allowance. The account card and provider
-  summary use the shared allowance. If only model limits are available, the card shows those
-  readings without claiming the account is exhausted.
+- When 10% or less of the prepaid credits remain, the chip shows the credit balance unless
+  the preferred regular window is also critical. In that case, the regular window takes priority.
+- A chip turns amber at 30% left and red at 10% left.
+- A **Model** row shows the remaining quota for that model. For example, Opus can have `0% left`
+  while the account still has `80% left` for the week. The account card and provider summary use
+  the shared allowance. When only model limits are available, the card shows those readings
+  without marking the account as exhausted.
 - Hover or keyboard-focus a chip to see each reported window, its observation time and any
   reported reset time. The details stay open as the pointer moves from the chip into the popover,
   including across the small visual gap. On a touch screen, the first tap shows those details.
@@ -259,7 +273,8 @@ is visible) and never forces an upstream refresh.
 | **Codex Auth** | Add ChatGPT/Codex pool accounts, select the next-session account, refresh 5h / weekly / 30d quotas, enable or disable quota auto-switch, set its 1–100% threshold, and configure transient-failure failover. |
 | **Subagents** | Set the first 16 `spawn_agent` priorities through `subagentModels`, using bare native or namespaced routed models. This is not an allowlist: unused positions may be filled from visible catalog rows. A saved model that is turned off or missing from the catalog keeps its position and carries a note saying so. The **Workflow limits for subagents** panel sets how many turns one task may run in parallel and how many model requests and distinct subagents it may use per 10-minute window. See [workflow limits](/reference/configuration/server/#workflow-limits). |
 | **Models** | Toggle native GPT and routed models, set provider allowlists and context caps, choose v1/base/v2, and configure the v2 thread limit. The page distinguishes a catalog saved on the hub, a catalog fetched by this client, and activation in a running client. A fetch timestamp does not prove it includes the latest hub save, and runtime activation is shown as unverified. Configured providers stay visible as zero-model groups when discovery is off or returns no rows. |
-| **Logs** | Auto-refresh recent requests with tokens, requested effort and (when available) effective outbound effort, resolved model, provider, status, request id, duration, and error details. The detail view includes the exact reasoning wire field when the adapter emits one. Filter by opaque conversation/session id (when the client sends one), and by Auto Mode classifier stage, within the selected bounded log view. |
+| **Logs** | Auto-refresh recent requests with tokens, requested effort and (when available) effective outbound effort, resolved model, provider, status, request id, duration, and error details. The detail view includes the exact reasoning wire field when the adapter emits one. Filter by opaque conversation/session id (when the client sends one), and by Auto Mode classifier stage, within the selected bounded log view. The Modern dashboard also provides an indexed **History** tab at `#logs/history` for durable request filtering and route-decision explanations, including candidate evidence and upstream attempts. |
+| **Remote Link** | Inspect SSH paths and route status for each Home link, recover forced-revoke residuals, inspect operation journal details and resolve eligible residual operations, and inspect Child operation history and diagnostics. Destructive path removal, recovery and operation resolution require explicit confirmation. |
 | **Usage / Debug** | Inspect token-usage coverage and trends. Usage can aggregate the selected period for all marked classifier stages or one stage; **All traffic** remains distinct from both marked stages and includes legacy/unmarked traffic. The Models table also breaks each model down into input tokens, output tokens, cache hits, cache writes, and cache hit rate; a dash means cache telemetry for that metric is unavailable. Or enable opt-in provider transport and usage-extraction diagnostics. |
 | **Storage** | Read-only CODEX_HOME disk breakdown (sessions, archives, DBs, attachments). Optional archived cleanup: preview the oldest N%, then quarantine to `CODEX_HOME/.trash` (default) or permanently delete behind an explicit checkbox. **Auto-cleanup policy** is opt-in and **default OFF** (`storageCleanupPolicy.enabled`); configure threshold/target/schedule/mode on the Storage page, or trigger **Run now**. Quarantined entries can be restored from the Storage page (JSONL + threads). Active sessions stay read-only. Cleanup and restore are refused while Codex holds the newest/active `state_*.sqlite` locked. |
 | **Stop** | Gracefully stop the proxy and installed background service, restore native Codex, and exit (`POST /api/stop`). On Windows with the Task Scheduler backend the dashboard refuses and asks you to run `ocx stop` instead: that wrapper can respawn the proxy after the task ends, and only a stop running outside this process can verify the restart window before restoring your client config. Nothing is changed when it refuses. It also refuses for a proxy the OpenCodex desktop app runs, which the app would start again: use the app's tray **Stop proxy** or **Quit** there. |
@@ -462,7 +477,7 @@ The language picker includes **Português** (Brazilian Portuguese, `pt-BR`). Por
 
 Dashboard sections have direct links: `#dashboard` opens Overview, and `#dashboard/providers` and
 `#dashboard/models` open the other two. Reload, bookmark, and Back all keep the section you were
-on. **Logs** works the same way with `#logs` and `#logs/debug`. An older `#providers/workspace`
+on. **Logs** works the same way with `#logs`, `#logs/debug` and the Modern indexed history tab at `#logs/history`. An older `#providers/workspace`
 bookmark now lands on `#providers`.
 
 Cost values in **Logs** and **Usage** are API list-price equivalents calculated from reported tokens.
@@ -590,7 +605,7 @@ The selected key's header has **Disable** (or **Enable**) beside **Rename** and 
 
 The apply route requires a current explicitly paired browser session on trusted loopback ingress, matching Origin and CSRF headers, and `confirmed: true`. Automatic local sign-in, a remembered admin session, an admin token or Tailscale sign-in alone cannot authorize this action; when apply is refused for that reason the tab shows the local pairing form and the equivalent `ocx system codex-cli-update apply` command.
 
-For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Connect → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost` or a connected-client role cannot issue this local pairing authority. A wildcard bind can [pair a loopback browser](#use-resets-when-the-proxy-listens-on-every-interface), but that session does not satisfy the apply route. Remote pairing does not remove the apply route's trusted-loopback requirement.
+For standalone local pairing, open the dashboard at its configured literal `http://127.0.0.1:<port>` or `http://[::1]:<port>` origin. Use the existing local pairing form in **Route → API Keys** or Remote Link setup: run the displayed `ocx gui pair --origin "<browser-origin>"` command locally, then redeem its one-time code in that form. Pairing does not apply an update; a subsequent confirmed API request is still required. A server configured with hostname `localhost` or a connected-client role cannot issue this local pairing authority. A wildcard bind can [pair a loopback browser](#use-resets-when-the-proxy-listens-on-every-interface), but that session does not satisfy the apply route. Remote pairing does not remove the apply route's trusted-loopback requirement.
 
 Without an eligible HTTP pairing path, use `ocx system codex-cli-update plan` followed by `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. This uses the same durable job owner without a GUI session. Pairing proves authority to write the protected configuration home, not human identity or protection from unrestricted same-user processes.
 
@@ -620,7 +635,7 @@ the panel. If creation or rotation succeeds after the session or view changes, i
 value stays hidden. After switching servers, returning to the
 original server revalidates its key list. Pending rotations remain available for explicit commit or abort.
 
-The dashboard's management plane is separate from direct client→hub model traffic. **Connect → API Keys** shows pending rotations, displays a replacement secret only once, and requires explicit commit or abort. Browser logout invalidates only the current remote session. Connected usage is the hub store filtered by the client's `apiKeyId`; disconnected usage is local, with no mirroring.
+The dashboard's management plane is separate from direct client→hub model traffic. **Route → API Keys** shows pending rotations, displays a replacement secret only once, and requires explicit commit or abort. Browser logout invalidates only the current remote session. Connected usage is the hub store filtered by the client's `apiKeyId`; disconnected usage is local, with no mirroring.
 
 The **built-in** v2 guidance presents advisory preferences, not a guaranteed spawn override. A custom `injectionPrompt` replaces that text entirely and must include `{{model}}` and `{{effort}}` placeholders, and optionally `{{roster}}`, for those values to appear.
 
@@ -630,12 +645,12 @@ catalog entry.
 
 ## Codex Auth and account pools
 
-The **Codex Auth** page manages the native ChatGPT/Codex route:
+The **Codex Auth** page manages the native ChatGPT/Codex route.
 
-Each account's 5-hour and weekly rows show what is left of the quota, as Codex does. A bar is full at
-`100% left` after a reset and shrinks with use, so 90% used reads `10% left` on a one-tenth bar in the
-warning color. The reset time is listed separately. The provider's **Overview** and **Usage** tabs and
-the quota summary bar show the used percentage.
+Each account's 5-hour and weekly bars show how much quota remains. A full bar reads `100% left`
+after a reset. It shrinks with use, so `10% left` fills one-tenth of the bar and `0% left` leaves
+it empty. The reset time appears separately. The provider's **Overview** and **Usage** tabs and
+the quota summary bar also show the remaining percentage.
 
 Pool mode selects across the main and added Codex accounts; Direct uses only the caller/main login.
 In-flight requests keep their captured credentials, and a 401/403 reauthentication or 429 cooldown
@@ -703,8 +718,8 @@ maintainers do not provide policy advice and cannot resolve provider enforcement
   If that bounded refresh cannot finish, the dashboard shows an amber success-with-recovery notice;
   run `ocx sync` to retry. The account or setting change itself remains saved.
 
-The Providers overview separately summarizes Pool-mode usage as a display-only weighted capacity
-estimate, alongside the effective account's raw quota and the next capacity recovery. See
+In Pool mode, the Providers overview shows a weighted estimate of remaining pool capacity,
+the effective account's remaining quota and the next capacity recovery. The estimate is for display only. See
 [Providers overview pool capacity](/guides/providers/#providers-overview-pool-capacity) for the
 visible fields, incomplete-coverage meaning, and routing boundary.
 
@@ -793,15 +808,15 @@ Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and L
 
 ### Claude
 
-**Claude** is a tab inside **Connect**, whose tab strip places Codex, Claude, Claude Desktop, and Grok Build in that order. Claude has no sub-tabs: it shows the Claude Code settings directly. The page starts with **Claude Code CLI first-party**, followed by **Get started**, **General**
+**Claude** is a tab inside **Route**, whose tab strip places Codex, Claude, Claude Desktop, and Grok Build in that order. Claude has no sub-tabs: it shows the Claude Code settings directly. The page starts with **Claude Code CLI first-party**, followed by **Get started**, **General**
 (compatibility, agent instructions, and context controls), **Background helper model**,
 **Model interception**, **Available models**, and finally **Claude connection**. A sticky Save bar
 shows **No changes** or **Unsaved changes**, with **Revert** to discard edits and **Save** to commit
 them. Both switches apply immediately; **Save** never changes them. When interception is stopped, the page shows why and offers **Start interception**, which starts it in place without restarting OpenCodex. The former Code, Settings, and Account sub-tabs are gone; everything the read-only Settings view showed except the intercept port number is on this page.
 
-**Claude Desktop** is its own Connect tab at `#claude/desktop`. It contains the Desktop mode picker, a per-model list of what Claude Desktop shows (see [Choose which models Claude Desktop lists](/guides/claude-code/#choose-which-models-claude-desktop-lists)), and model families under **Advanced**. One status row shows whether Claude Desktop runs the profile, with a separate chip for whether dashboard edits are saved, and **Save** and **Save & apply** beside it.
+**Claude Desktop** is its own Route tab at `#claude/desktop`. It contains the Desktop mode picker, a per-model list of what Claude Desktop shows (see [Choose which models Claude Desktop lists](/guides/claude-code/#choose-which-models-claude-desktop-lists)), and model families under **Advanced**. One status row shows whether Claude Desktop runs the profile, with a separate chip for whether dashboard edits are saved, and **Save** and **Save & apply** beside it.
 
-On the Connect overview, select **Update needed** on an enabled Claude Desktop card to re-apply its settings. If the settings apply but OpenCodex cannot save the integration state, the card warns that the displayed status may be out of date.
+On the Route overview, select **Update needed** on an enabled Claude Desktop card to re-apply its settings. If the settings apply but OpenCodex cannot save the integration state, the card warns that the displayed status may be out of date.
 
 Claude/Anthropic accounts are managed only on **Providers > Anthropic > Accounts**: login and the browser option, the account roster with switch, pause, remove, and reauthentication, the paste-code field, account pool settings, and quota. Claude no longer has an Account sub-tab. Provider-level controls such as the default provider, removal, and the enabled switch stay on Providers.
 

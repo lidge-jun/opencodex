@@ -5,7 +5,7 @@ import { credentialGeneration, markAccountNeedsReauthIfGeneration } from "../../
 import type { OAuthCredentials } from "../../oauth/types";
 
 /** The stored account whose token is probed; a rejection retires exactly this credential generation. */
-export interface DshQuotaProbeOwner {
+interface DshQuotaProbeOwner {
   accountId: string;
   credential: OAuthCredentials;
 }
@@ -58,11 +58,8 @@ export async function fetchDshAccountQuota(
     if (!summary) return null;
 
     // DeepSeek platform reports monetary wallet amounts (normal_wallets, bonus_wallets, total_costs)
-    // without capacity or percentage-based rate-limit windows.
-    // Fabricating a synthetic percent: 0 custom window would falsely mark an empty wallet (¥0.00)
-    // as "0% used" (healthy quota) and pollute quota exhaustion / account ranking.
-    // Instead, return AUTHORITATIVE_EMPTY_QUOTA to confirm the credential is active while leaving
-    // quota routing evidence unknown.
+    // without capacity or percentage-based rate-limit windows. Instead, return AUTHORITATIVE_EMPTY_QUOTA
+    // to confirm the credential is active while leaving quota routing evidence unknown.
     return AUTHORITATIVE_EMPTY_QUOTA;
   } catch {
     return null;

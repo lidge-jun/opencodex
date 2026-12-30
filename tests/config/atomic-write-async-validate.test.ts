@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { atomicWriteFileAsync, type AtomicWriteAsyncIO } from "../../src/config/atomic-write";
 import { createTempHome } from "../helpers/temp-home";
 
@@ -20,6 +20,28 @@ test("an async write refused right before its rename leaves the target and remov
     expect(readdirSync(home.root)).toEqual(["store.json"]);
     await atomicWriteFileAsync(path, "mine", undefined, { validateBeforeRename: () => {} });
     expect(readFileSync(path, "utf8")).toBe("mine");
+  } finally { home.remove(); }
+});
+
+test("an async write reports its rename before any other queued work, and only once it is done", async () => {
+  const home = createTempHome("ocx-async-renamed-");
+  try {
+    const path = home.path("store.json");
+    const calls: string[] = [];
+    const afterRename = (target: string) => { calls.push("renamed " + readFileSync(target, "utf8")); };
+    await atomicWriteFileAsync(path, "mine", undefined, {
+      validateBeforeRename: () => { queueMicrotask(() => calls.push("queued")); },
+      afterRename,
+    });
+    expect(calls).toEqual(["renamed mine", "queued"]);
+    await expect(atomicWriteFileAsync(path, "refused", undefined, {
+      validateBeforeRename: () => { throw new Error("refused"); },
+      afterRename,
+    })).rejects.toThrow("refused");
+    expect(calls).toHaveLength(2);
+    const io: AtomicWriteAsyncIO = { write: writeFileSync, harden: () => {}, rename: renameSync, truncate: () => {}, unlink: () => {} };
+    await atomicWriteFileAsync(path, "own", io, { afterRename });
+    expect(calls.at(-1)).toBe("renamed own");
   } finally { home.remove(); }
 });
 

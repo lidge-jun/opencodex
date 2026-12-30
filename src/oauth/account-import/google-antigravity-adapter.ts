@@ -1,4 +1,5 @@
 import { validateAntigravityImportCredential } from "../google-antigravity";
+import { settleAfterLogin } from "../credential-stores";
 import { upsertCredentialByIdentity } from "../store";
 import type { OAuthCredentials } from "../types";
 import { probeAntigravityUsageQuota } from "../../providers/quota/antigravity";
@@ -22,12 +23,6 @@ export interface AntigravityImportAdapterDeps {
   verifyProject?(accessToken: string, projectId: string, signal?: AbortSignal): Promise<boolean>;
 }
 
-/**
- * The account-bound admission probe for a fallback project: the same Cloud Code Assist quota
- * probe the account pool runs, authenticated with this account's own access token against the
- * named project. Only a parsed quota answer admits it; denial, rate limiting, transport failure
- * or an unusable body all keep the record out.
- */
 export async function verifyAntigravityImportProject(accessToken: string, projectId: string, signal?: AbortSignal): Promise<boolean> {
   if (signal?.aborted) return false;
   try {
@@ -52,7 +47,11 @@ function safeProviderEmail(value: unknown): string | null {
 export function createAntigravityAccountImportAdapter(
   deps: AntigravityImportAdapterDeps = {
     validate: validateAntigravityImportCredential,
-    upsert: credential => upsertCredentialByIdentity(ACCOUNT_IMPORT_PROVIDER, credential),
+    async upsert(credential) {
+      const disposition = await upsertCredentialByIdentity(ACCOUNT_IMPORT_PROVIDER, credential);
+      await settleAfterLogin(ACCOUNT_IMPORT_PROVIDER);
+      return disposition;
+    },
     verifyProject: verifyAntigravityImportProject,
   },
 ): AccountImportAdapter {

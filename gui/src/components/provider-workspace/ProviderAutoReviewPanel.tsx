@@ -1,16 +1,3 @@
-/**
- * ProviderAutoReviewPanel — the provider-wide and per-model auto-review reviewer (#9489).
- *
- * Shown in a provider's Settings tab, outside the settings draft: each choice is one PATCH through
- * the same callback as the form (onUpdateProvider). The provider choice sends only
- * `autoReviewModel`, and a model choice sends only that model's `autoReviewModelOverrides` entry, so
- * clearing one never touches the other or a sibling model (the API merges overrides per key).
- *
- * The "effective" column comes from the catalog writer's own resolution
- * (GET /api/auto-review-settings/effective), so it shows the reviewer Codex is actually given and
- * which setting supplied it, including selectors that fell through because they were invalid or
- * not in the catalog.
- */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { isApiTargetCaptureCurrent, targetFetch } from "../../api";
 import { useT, type TKey } from "../../i18n/shared";
@@ -19,9 +6,9 @@ import { useRenderTargetCapture } from "../../use-render-target-capture";
 import { encodeRoutedModelId } from "../../../../src/providers/slug-codec";
 import type { ProviderUpdateCallback, ProviderUpdatePatch, WorkspaceItem } from "./types";
 
-export type AutoReviewSource = "model" | "provider" | "global" | "codex_config" | "native" | "none";
+type AutoReviewSource = "model" | "provider" | "global" | "codex_config" | "native" | "none";
 
-export interface AutoReviewEffectiveRow {
+interface AutoReviewEffectiveRow {
   slug: string;
   provider?: string;
   modelKey?: string;
@@ -29,7 +16,7 @@ export interface AutoReviewEffectiveRow {
   source: AutoReviewSource;
 }
 
-export const AUTO_REVIEW_EFFECTIVE_PATH = "/api/auto-review-settings/effective";
+const AUTO_REVIEW_EFFECTIVE_PATH = "/api/auto-review-settings/effective";
 
 const SOURCE_LABELS: Record<AutoReviewSource, TKey> = {
   model: "pws.autoReview.source.model",

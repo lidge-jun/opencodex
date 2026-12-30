@@ -836,7 +836,6 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
         expect(observed.chatAuth).toEqual(["Bearer rejected-access", "Bearer access-b"]);
         expect(observed.chatProjects).toEqual(["initial-project-id", "project-b"]);
         expect(observed.counts.refresh).toBe(0);
-        // Cooldowns are kept per quota family; postResponses asks for a Gemini model.
         expect(eligibleFailoverAccounts("google-antigravity", Date.now(),
           classifyModelFamilyForQuota("google-antigravity", "gemini-3.8-flash"))).not.toContain(failedId);
         for (const row of getAccountSet("google-antigravity")!.accounts) expect(row.needsReauth).not.toBe(true);
@@ -880,7 +879,6 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
     const failedId = getAccountSet("google-antigravity")!.activeAccountId;
     await seedSibling();
     saveConfig(antigravityConfig());
-    // Three physical sends on the first account (the transient ladder), then the sibling answers.
     const observed = installOAuthFetch([status, status, status, 200]);
     const server = startServer(0);
     try {
@@ -1200,7 +1198,7 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
     const failedId = getAccountSet("google-antigravity")!.activeAccountId;
     await seedSibling();
     saveConfig(antigravityConfig());
-    const observed = installOAuthFetch([401, 200], { tokenThrow: "invalid_grant" });
+    const observed = installOAuthFetch([401, 200], { tokenErrorDescription: "revoked" });
     const server = startServer(0);
     try {
       const response = await postResponses(server);
@@ -1494,7 +1492,7 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
       const message = json.error?.message ?? "";
       expect(response.status).toBe(401);
       expect(json.error?.type).toBe("authentication_error");
-      expect(message).toBe(PUBLIC_OAUTH_AUTHENTICATION_ERROR);
+      expect(message).toBe("Not logged in to google-antigravity. Run: ocx login google-antigravity");
       expect(message).not.toContain(WINDOWS_PATH_CANARY);
       expect(message).not.toContain(UNC_PATH_CANARY);
       expect(message).not.toContain(POSIX_PATH_CANARY);
@@ -1519,7 +1517,7 @@ describe("Google Antigravity OAuth upstream 401 replay", () => {
       const message = json.error?.message ?? "";
       expect(response.status).toBe(401);
       expect(json.error?.type).toBe("authentication_error");
-      expect(message).toBe(PUBLIC_OAUTH_AUTHENTICATION_ERROR);
+      expect(message).toBe("Not logged in to google-antigravity. Run: ocx login google-antigravity");
       expect(message).not.toContain(WINDOWS_PATH_CANARY);
       expect(message).not.toContain(UNC_PATH_CANARY);
       expect(message).not.toContain(POSIX_PATH_CANARY);

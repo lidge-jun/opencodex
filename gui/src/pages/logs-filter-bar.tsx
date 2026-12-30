@@ -40,13 +40,6 @@ function speedBounds(value: string): Pick<LogFilterState, "minTokPerSec" | "maxT
   return { minTokPerSec: undefined, maxTokPerSec: undefined };
 }
 
-/*
- * The Logs toolbar (React Bits monitoring-5 + data-table-1): one row with the conversation
- * search, a Filters disclosure and the column toggles; the rest of the
- * filters fold into a panel under it, and whatever is active shows as removable chips with
- * the match count and one reset. The folded panel stays mounted so its fields keep their
- * state and remain reachable by label.
- */
 export function LogsFilterBar({
   filters, options, hasActiveFilters, filteredCount, totalCount, t, onFilterChange, onResetFilters, trailing,
 }: LogsFilterBarProps) {

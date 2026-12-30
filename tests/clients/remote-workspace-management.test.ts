@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { handleManagementAPI } from "../../src/server/management-api";
-import {
-  RemoteWorkspaceHub,
-  generateRemoteControlIdentityKeyPair,
-  type RemoteWorkspaceHubState,
-  type RemoteWorkspaceHubStateStore,
-  type RemoteWorkspaceSessionService,
-} from "../../src/remote-control";
+import { RemoteWorkspaceHub, type RemoteWorkspaceHubState, type RemoteWorkspaceHubStateStore } from "../../src/remote-control/workspace-hub";
+import { generateRemoteControlIdentityKeyPair } from "../../src/remote-control/crypto";
+import type { RemoteWorkspaceSessionService } from "../../src/remote-control/workspace-sessions";
 import type { OcxConfig } from "../../src/types";
 
 const previousEnabled = process.env.OCX_REMOTE_WORKSPACE_ENABLED;

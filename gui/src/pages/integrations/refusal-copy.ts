@@ -3,13 +3,6 @@ import { IntegrationApiError, type IntegrationRefusalEnvelope } from "./integrat
 import { NativeApiError, type NativeRefusalEnvelope } from "./native-api";
 import type { AsideProfileOutcome } from "./aside-profile-contract";
 
-/**
- * Envelopes the server sends that are NOT writer refusals.
- *
- * `integration_mutation_busy` is the common one: it carries no `reason`, so it
- * never becomes a refusal, and without this map the user saw the server's raw
- * English `error` string in every locale.
- */
 const CODE_KEYS: Record<string, TKey> = {
   integration_mutation_busy: "integrations.error.busy",
   integration_journal_newest_protected: "integrations.rollback.deleteNewest",
@@ -18,16 +11,7 @@ const CODE_KEYS: Record<string, TKey> = {
   invalid_aside_profile_response: "integrations.aside.loadError",
 };
 
-/**
- * One place that turns a refusal into the sentence a user can act on.
- *
- * Every surface used to format its own, and each one dropped a different
- * field: the bulk flow lost `snapshotPath`, and nothing anywhere disclosed
- * `residual`. `residual` is the most important of the three — it means
- * compensation itself failed, so the file may be sitting in an intermediate
- * state and the user is the only one who can finish the recovery.
- */
-export function refusalOf(error: unknown): IntegrationRefusalEnvelope | null {
+function refusalOf(error: unknown): IntegrationRefusalEnvelope | null {
   return error instanceof IntegrationApiError ? error.refusal : null;
 }
 
@@ -53,20 +37,9 @@ export function copilotRefusalKey(reason: string | undefined): TKey | undefined 
   }
 }
 
-/**
- * Reasons whose localized copy REPLACES the server's message rather than
- * accompanying it.
- *
- * The writer always sends a non-empty English `message`, so anything that
- * merely falls back to a dictionary key never evaluates it. For most refusals
- * that is right — the message names the user's own file and we cannot say it
- * better. `non_loopback` is the exception: it is a fixed policy explanation
- * with no per-file detail, so a Korean or Japanese user was reading English
- * prose written for a server log.
- */
 const LOCALIZED_REASONS: ReadonlySet<string> = new Set(["non_loopback"]);
 
-export type Translate = (key: TKey, vars?: Record<string, string>) => string;
+type Translate = (key: TKey, vars?: Record<string, string>) => string;
 
 function describeNativeRefusal(
   t: Translate,
@@ -83,6 +56,7 @@ function describeNativeRefusal(
   }
   if (refusal.reason === "not_installed") return t("integrations.native.error.notInstalled");
   if (refusal.reason === "config_busy") return t("integrations.native.error.configBusy");
+  if (refusal.reason === "metadata_unreadable" && refusal.clientId === "claude") return t("integrations.native.error.claudeUnsafeMetadata");
   if (refusal.reason === "metadata_unreadable") return t("integrations.native.error.desktopUnsafeMetadata", { path: configPath ?? "" });
   if (refusal.reason === "cleanup_incomplete") {
     return t("integrations.native.error.desktopCleanupIncomplete", { paths: (refusal.residualPaths ?? []).join(", ") });

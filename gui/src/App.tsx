@@ -9,8 +9,7 @@ import { useSidebarUpdateBadge } from "./components/use-sidebar-update-badge";
 import { SidebarRailFoot } from "./components/sidebar-rail-foot";
 import { DesktopStarOnboarding } from "./components/desktop-star-onboarding";
 import { TelemetryConsentCard } from "./components/telemetry-consent-card";
-import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh, IconHistory } from "./icons";
-import { switchDashboardEdition } from "./lib/dashboard-edition";
+import { IconMenu, IconGlobe, IconPower, IconX, IconRefresh } from "./icons";
 import { groupForPage, visibleGroupPages } from "./nav-groups";
 import { SidebarNav } from "./components/sidebar-nav";
 import { SectionSwitcher } from "./components/SectionSwitcher";
@@ -38,6 +37,10 @@ import { ThemeSwitch, type ThemeMode } from "./components/theme-switch";
 import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
+import { RuntimeCompatibilityBanner } from "./components/runtime-compatibility-banner";
+import { installRuntimeWriteGuard } from "./runtime-compatibility";
+import { runtimeVersionLabel } from "./runtime-version-label";
+import { useRuntimeCompatibility } from "./use-runtime-compatibility";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
 import { installHostVisibilityAttribute } from "./host-visibility";
 
@@ -69,6 +72,7 @@ const API_BASE = import.meta.env.VITE_API_BASE || "";
 const INITIAL_TARGETS = standaloneApiTargets(API_BASE);
 configureApiTargets(INITIAL_TARGETS);
 installApiAuthFetch();
+installRuntimeWriteGuard();
 const THEME_KEY = "ocx-theme";
 
 const Dashboard = retryableLazy(() => import("./pages/Dashboard"));
@@ -93,8 +97,7 @@ function RouteLoadingFallback(): ReactElement {
   return <div className="alert" role="status">{t("common.loading")}</div>;
 }
 
-
-export interface RemoteWorkspaceRouteProps {
+interface RemoteWorkspaceRouteProps {
   available: boolean;
   apiBase: string;
   hubOrigin: string;
@@ -118,11 +121,6 @@ function readStoredTheme(): Theme {
   return t === "light" || t === "dark" ? t : "system";
 }
 
-/*
- * The section switcher hides once only one member is left (Remote Workspace becoming
- * unavailable). If a switcher button had focus, hand it to this page's sidebar row when that
- * row is on screen, else to the main region, so keyboard focus never drops to <body>.
- */
 function focusAfterSwitcher(): void {
   const row = document.querySelector<HTMLElement>(".sidebar .nav-item.active");
   const box = row?.getBoundingClientRect();
@@ -141,10 +139,6 @@ function focusAfterSwitcher(): void {
 
 export default function App() {
   const { page, navigateToPage } = useAppRouteState();
-  /*
-   * App needs the Models tab for one reason only: the full-bleed combos modifier lives
-   * on `.main-inner`, which is App's element. Models owns every other tab concern.
-   */
   const [modelsTab, setModelsTab] = useState<ModelsTab>(readModelsTab);
   useEffect(() => {
     const syncModelsTab = () => setModelsTab(readModelsTab());
@@ -170,11 +164,6 @@ export default function App() {
   const [sessionLoggingOut, setSessionLoggingOut] = useState(false);
   const [starOnboardingSettled, setStarOnboardingSettled] = useState(false);
   const handleStarOnboardingSettled = useCallback(() => setStarOnboardingSettled(true), []);
-  /*
-   * Results from the two sidebar orbs used to be `alert()`, which the app's webview draws
-   * nowhere, so a refused stop and a completed one looked identical: nothing happened.
-   * The toast is portaled, so reporting from the shell costs the page no layout.
-   */
   const [actionFeedback, setActionFeedback] = useState<{ tone: NoticeTone; text: string } | null>(null);
   /** Bumped on every report so a repeated identical message restarts the dismiss timer. */
   const [feedbackRevision, setFeedbackRevision] = useState(0);
@@ -246,10 +235,6 @@ export default function App() {
   // Claude is a tab inside Connect: both pages render one Integrations shell under one
   // boundary, so moving between Claude and another Connect tab keeps drafts and focus.
   const shellPage: Page = page === "claude" ? "integrations" : page;
-  // A Hub can serve the dashboard on a public HTTPS origin without requiring an admin token.
-  // Such a request cannot mint the ordinary loopback session; only an operator-paired session
-  // can manage Remote Link. Pairing recovery therefore follows the actual runtime role and the
-  // RemoteLink authorization result, not the unrelated admin-token prompt policy.
   const hubPairingAvailable = page === "remote" && runtimeRoleFromDocument() === "hub";
   const remotePairingFormOpen = hubPairingAvailable && hubPairingOpen;
 
@@ -346,7 +331,14 @@ export default function App() {
   const updateBadgeLabel = updateBadge.updateAvailable && updateBadge.latestVersion
     ? t("sidebar.updateAvailable", { version: updateBadge.latestVersion })
     : undefined;
-  const displayedVersion: string = healthPoll.data?.version ?? __APP_VERSION__;
+  const healthVersion = healthPoll.data?.version ?? null;
+  const compatibility = useRuntimeCompatibility({
+    enabled: targetsSettled,
+    hubKey: targets.connected && targets.shared.transport === "direct" ? sharedTarget.key : null,
+    hubReady: sharedSessionReady,
+    healthVersion,
+  });
+  const version = runtimeVersionLabel(compatibility, healthVersion, t);
   // The sidebar status follows the health check: a failed or missing health route is "Offline",
   // never a default "Online". Before the first answer it stays Online, as the page itself
   // loaded from this proxy.
@@ -393,10 +385,6 @@ export default function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // The sidebar control is on every page, including Models. Bumping an epoch on a
-  // settled restart lets the models tab re-read staleness without the two surfaces
-  // sharing a controller — the backend is already single-flight, so what is missing
-  // is invalidation, not mutual exclusion.
   const [codexRestartEpoch, setCodexRestartEpoch] = useState(0);
   const { restarting: codexRestarting, restart: handleCodexRestart } = useCodexRestart(sharedBase, {
     onSettled: () => setCodexRestartEpoch(epoch => epoch + 1),
@@ -417,15 +405,6 @@ export default function App() {
       formatUnknown: () => t("dash.stopUnknown"),
       mode: targets.connected ? "client" : "standalone",
     });
-    /*
-     * Only an accepted stop leaves the control pending, because the page is about to go
-     * away with the server. A refusal and an unknown both mean the user is still here and
-     * still looking at a running dashboard, so the control comes back either way.
-     *
-     * They are not reported the same, though. A refusal is the server's own answer and
-     * reads as a failure; an unknown is the absence of an answer, and claiming either
-     * success or failure there is the thing this lane exists to stop.
-     */
     if (outcome.status !== "accepted") {
       setStopping(false);
       report(outcome.message, outcome.status === "rejected" ? "err" : "warn");
@@ -443,17 +422,6 @@ export default function App() {
   const deviceForgetAvailable = hasRememberedDashboardDevice("shared");
   const endSessionLabel = t(deviceForgetAvailable ? "connection.forgetDevice" : "connection.sessionLogout");
 
-  /*
-   * The brand is the control users reach for first when they want out of a deep page,
-   * and it used to be an inert <div>: clicking the logo did nothing, so a user on
-   * #providers had no obvious way back to the first screen. It is a button now.
-   *
-   * One node, two mount points (mobile topbar and drawer head), so both become
-   * interactive from this single definition. `navigateToPage` is the deliberate-
-   * navigation helper the nav rows use — it pushes a history entry, so Back still
-   * returns to where the user came from — and closing the drawer is required because
-   * the second mount lives inside it.
-   */
   const brand = (
     <button
       type="button"
@@ -465,7 +433,7 @@ export default function App() {
     >
       <BrandMark className="ui-v2 brand-logo-v2 h-[24px] w-[27px]" label={t("app.logoAria")} />
       <span className="name">opencodex</span>
-      <span className="ver" title={displayedVersion}>v{displayedVersion}</span>
+      <span className={version.mismatch ? "ver ver--mismatch" : "ver"} title={version.title}>{version.text}</span>
     </button>
   );
   // The wide-screen strip carries the wordmark beside the collapse toggle; the version moves
@@ -545,10 +513,6 @@ export default function App() {
             style={{ flex: 1, minWidth: 0, width: "100%" }}
           />
         </div>
-        <button type="button" className="sidebar-orb" onClick={() => switchDashboardEdition("classic")}
-          aria-label={t("shellV2.uiClassic")} title={t("shellV2.uiClassicHint")}>
-          <IconHistory />
-        </button>
         {themeSwitch}
       </div>
       <SidebarGithubRow
@@ -563,8 +527,9 @@ export default function App() {
           setNavOpen(false);
           openDesktopCliPage();
         }}
-        version={<span className="sidebar-version" title={displayedVersion}>v{displayedVersion}</span>}
+        version={!version.mismatch && <span className="sidebar-version" title={version.title}>{version.text}</span>}
       />
+      {version.mismatch && <div className="sidebar-version-pair" title={version.title}>{version.text}</div>}
       {zoomManaged && (
         <div className="sidebar-meta-row">
           <DesktopZoomControl percent={desktopZoom.percent} canZoomIn={desktopZoom.canZoomIn}
@@ -688,6 +653,8 @@ export default function App() {
             exists even while the bar inside it does not. The browser dashboard keeps the
             bar as it was: no strip, no reserved row. */}
         {desktopShell ? <MainTopStrip>{quotaSummary}</MainTopStrip> : quotaSummary}
+        {/* Outside .main-inner, so a page change never remounts it. */}
+        <RuntimeCompatibilityBanner compatibility={compatibility} />
         {/*
           Combos is full-bleed, unlike every other surface, and it is reachable only as
           a Models tab. `.main-inner` is App's element, so App is the only place that

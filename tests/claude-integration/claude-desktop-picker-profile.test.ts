@@ -355,7 +355,6 @@ describe("picker boundary and recovery receipts", () => {
         expect(applyDesktopPickerProfile({ proxyPort: 41234, env: env(), configDir })).toEqual({ ok: false, reason: "write_failed" });
         expect(metadataFailed).toBe(true); expect(recoveryFailed).toBe(true);
         expect(readFileSync(meta, "utf8")).toBe(beforeMeta);
-        // A failed rollback leaves a real residue; do not mistake the opaque failure for restoration.
         expect(readJson(profile!).egressProxyUrl).toBe("http://127.0.0.1:41234");
         expect(readFileSync(join(library, `${foreign}.json`), "utf8")).toBe('{"foreign":true}\n');
       } finally { removing.mockRestore(); renaming.mockRestore(); writing.mockRestore(); }

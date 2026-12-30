@@ -22,7 +22,6 @@ afterEach(() => clearComboTargetCooldowns(combo));
 
 async function consumeAdapterError(event: Extract<AdapterEvent, { type: "error" }>) {
   const { httpStatus, error } = adapterFailureFromEvent(event);
-  // Same child formatter boundary as run-turn-execution, including the original event code.
   return consumeComboFailure(formatErrorResponse(httpStatus, error.type, error.message, {
     code: error.code, classified: true, upstreamCode: event.code ?? null,
   }));

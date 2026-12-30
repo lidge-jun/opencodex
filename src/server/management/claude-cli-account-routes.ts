@@ -1,10 +1,3 @@
-/**
- * Management API routes for `Claude Code (SDK)` (`claude-cli`) multi-account profiles,
- * 0-turn quota refresh, pool strategy, auto-quota-probe toggle, and delegation opt-out.
- *
- * Lazy-loaded from `src/server/management-api.ts` on `/api/claude-cli/accounts` so unrelated
- * management requests never pull adapter or child-process modules onto the hot path.
- */
 import { execFile } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -46,6 +39,7 @@ import { ClaudeKeychainRemovalError } from "../../adapters/claude-cli/named-keyc
 import { computeCanonicalClaudeIdentityKey, isClaudeProfileCurrent } from "../../adapters/claude-cli/profile-identity";
 import { ClaudeProfileInUseError } from "../../adapters/claude-cli/profile-leases";
 import { getConfigDir } from "../../config/paths";
+import { emailMaskingEnabled, projectEmailsInText } from "../../lib/privacy";
 import { currentClaudeIdentityKey } from "../../adapters/claude-cli/usage-admission";
 import { desktopGuiOrigin, hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import {
@@ -67,7 +61,6 @@ export interface ClaudeCliAccountRoutesDeps {
   probeProfile?: (profile: ClaudeCliAccountProfile, deps?: ClaudeProfileProbeDeps) => Promise<ClaudeProfileProbeResult>;
 }
 
-/** Open a short-lived private Terminal script so the user signs in directly via `claude`. */
 async function openClaudeLoginTerminal(profile: ClaudeCliAccountProfile): Promise<void> {
   const binary = findClaudeCliBinary("claude");
   if (!binary) throw new Error("claude CLI unavailable");
@@ -127,6 +120,21 @@ function signInProblem(
   return { status: recorded.status, detail: recorded.detail, checkedAt: recorded.checkedAt };
 }
 
+function projectAddresses<T extends { identity?: ClaudeCliAccountProfile["identity"]; displayLabel?: string; label?: string; detail?: string }>(
+  ctx: ManagementContext,
+  row: T,
+): T {
+  const mask = emailMaskingEnabled(ctx.config);
+  const text = (value: string | undefined) => value === undefined ? undefined : projectEmailsInText(value, mask, row.identity?.email);
+  return {
+    ...row,
+    ...(row.identity ? { identity: { ...row.identity, email: text(row.identity.email), organizationName: text(row.identity.organizationName) } } : {}),
+    ...(row.displayLabel === undefined ? {} : { displayLabel: text(row.displayLabel) }),
+    ...(row.label === undefined ? {} : { label: text(row.label) }),
+    ...(row.detail === undefined ? {} : { detail: text(row.detail) }),
+  };
+}
+
 async function accountsPayload(
   ctx: ManagementContext,
   deps: ClaudeCliAccountRoutesDeps,
@@ -146,7 +154,7 @@ async function accountsPayload(
     const obs = accountKey && recorded?.identity === accountKey ? recorded : undefined;
     const problem = obs ?? (accountKey ? undefined : signInProblem(profile.name, recorded));
     const health = getClaudeProfileRuntimeHealth(profile.name, now, deps.profileStatePath, undefined, accountKey);
-    return {
+    return projectAddresses(ctx, {
       name: profile.name,
       isDefault: profile.isDefault,
       ...(profile.configDir ? { configDir: profile.configDir } : {}),
@@ -162,7 +170,7 @@ async function accountsPayload(
       ...(problem?.detail ? { detail: problem.detail } : {}),
       ...(health.cooldownUntil !== undefined ? { cooldownUntil: health.cooldownUntil } : {}),
       ...(health.authUnavailableUntil !== undefined ? { authUnavailableUntil: health.authUnavailableUntil } : {}),
-    };
+    });
   });
 
   return {
@@ -327,7 +335,7 @@ export async function handleClaudeCliAccounts(
       : undefined;
     const refreshed = await runRefreshQuota(targetName, deps);
     if (refreshed.status === 404) return jsonResponse({ error: refreshed.error }, 404);
-    return jsonResponse({ probed: refreshed.probed, ...await accountsPayload(ctx, deps) });
+    return jsonResponse({ probed: refreshed.probed.map(row => projectAddresses(ctx, row)), ...await accountsPayload(ctx, deps) });
   }
 
   if (pathname === "/api/claude-cli/accounts" && ctx.req.method === "GET") {
@@ -383,7 +391,7 @@ export async function handleClaudeCliAccounts(
       }
       const loginCommand = claudeLoginCommand(created.configDir);
       return jsonResponse(
-        { created, loginCommand, terminalOpened, ...await accountsPayload(ctx, deps) },
+        { created: projectAddresses(ctx, created), loginCommand, terminalOpened, ...await accountsPayload(ctx, deps) },
         201,
       );
     }
@@ -416,7 +424,7 @@ export async function handleClaudeCliAccounts(
       const targetName = typeof rec.name === "string" ? rec.name : undefined;
       const refreshed = await runRefreshQuota(targetName, deps);
       if (refreshed.status === 404) return jsonResponse({ error: refreshed.error }, 404);
-      return jsonResponse({ probed: refreshed.probed, ...await accountsPayload(ctx, deps) });
+      return jsonResponse({ probed: refreshed.probed.map(row => projectAddresses(ctx, row)), ...await accountsPayload(ctx, deps) });
     }
 
     if (action === "settings") return applySettings(rec, ctx, deps);

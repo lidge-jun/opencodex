@@ -4,67 +4,28 @@ import { getConfigDir } from "../config/paths";
 import { readAntigravityWireSnapshot, writeAntigravityWireSnapshot, type AntigravitySuffixMap } from "./antigravity-wire-snapshot";
 
 // Google Antigravity (Cloud Code Assist) bundled model list.
-//
-// Single source of truth: the Antigravity `:fetchAvailableModels` backend, the same one the `agy`
-// CLI resolves labels against. The ids below separate CCA wire ids, collapsed picker entries,
-// and hidden compatibility aliases for saved selections. The CCA envelope's `model` field must
-// receive the wire id (for example "Gemini 3.1 Pro (High)" => gemini-pro-agent), while the
-// picker collapses complete low/medium/high families discovered by CCA, including new versions.
-// Partial families remain wire-addressable rather than advertising an invented effort ladder.
 
 // ── Wire IDs (what CCA :fetchAvailableModels returns) ──
 
 /** Current Antigravity Flash generation. */
 const GEMINI_FLASH_CURRENT = "gemini-3.8-flash";
 
-/**
- * Gemini 4 Argon. Like 3.8 it publishes one wire id per tier (`-low/-medium/-high`) and no
- * `-tiered` row, verified 2026-10-14 against live CCA. CCA serves these ids only to the CLI
- * User-Agent (see antigravityUserAgentForWireModel), and only to AI Ultra / Enterprise accounts.
- */
+// Gemini 4 Argon. Like 3.8 it publishes one wire id per tier (`-low/-medium/-high`) and no `-tiered` row,
+// verified 2026-10-14 against live CCA.
 const GEMINI_ARGON = "gemini-4-argon";
 
-/**
- * Claude 5.5 on Antigravity: one wire id per tier (`-low/-medium/-high`), each 1,000,000 tokens
- * with image input, observed in live CCA discovery on 2026-10-03
- * (devlog/_fin/261003_release_lane_c). They ride the IDE User-Agent like every non-Argon model.
- */
+// Claude 5.5 on Antigravity: one wire id per tier (`-low/-medium/-high`), each 1,000,000 tokens with
+// image input, observed in live CCA discovery on 2026-10-03.
 const CLAUDE_OPUS_55 = "claude-opus-5-5";
 const CLAUDE_SONNET_55 = "claude-sonnet-5-5";
 
-/**
- * Previous Flash generation — still served, still picker-visible.
- *
- * 3.6 vanished from CCA the moment 3.7 shipped, which is why RETIRED_FLASH_TIERS exists. 3.8
- * did not do that: Google documents 3.7 Flash as "remains fully supported", and a 2026-09-03
- * :fetchAvailableModels call returns 3.8, 3.7 AND 3.6 wire ids together. Retiring 3.7 here
- * would strand a model the backend is actively serving.
- */
+/** Previous Flash generation — still served, still picker-visible. */
 const GEMINI_FLASH_PREVIOUS = "gemini-3.7-flash";
 
-/**
- * Wire ID that CCA accepts for the RETIRED-tier redirect target (currently 3.7).
- *
- * Google renamed 3.7 to carry a `-tiered` suffix; the picker-visible ID stays
- * `gemini-3.7-flash` (stripped by `pickerModelIdForDiscoveredWireId`). This constant is named
- * for its ROLE, not for the current generation: 3.8 is current and has no `-tiered` id, so a
- * name like GEMINI_FLASH_WIRE_ID would now point readers at the wrong model.
- */
+/** Wire ID that CCA accepts for the RETIRED-tier redirect target (currently 3.7). */
 const GEMINI_RETIRED_FLASH_TARGET_WIRE_ID = "gemini-3.7-flash-tiered";
 
-/**
- * Retired Flash ids → the reasoning tier they used to encode.
- *
- * Google pulls the previous Flash model from CCA almost immediately when the next
- * one ships, so a saved selection cannot keep pointing at it. A flat alias would
- * strand the user's tier: `resolveAntigravityEffortWireModel` rule 1 treats any
- * alias as "the suffix IS the effort" and deliberately sends no thinkingConfig, so
- * `gemini-3.6-flash-high` would silently become an untiered 3.7 call. Carrying the
- * level here preserves what the user actually chose.
- *
- * 3.7 exposes tiers through `thinkingLevel` on ONE wire id rather than through
- * suffixed wire ids, which is why the mapping is id → level and not id → id.
- */
+/** Retired Flash ids → the reasoning tier they used to encode. */
 const RETIRED_FLASH_TIERS: Record<string, string> = {
   // 3.6 generation.
   "gemini-3.6-flash": "medium", // bare base carried a medium default
@@ -78,16 +39,6 @@ const RETIRED_FLASH_TIERS: Record<string, string> = {
   "gemini-3.5-flash-high": "high",
   "gemini-3-flash-agent": "high",
 };
-
-const ANTIGRAVITY_WIRE_MODELS = [
-  "gemini-3.7-flash-tiered",
-  "gemini-3.1-pro-low",
-  "gemini-pro-agent",
-  "gemini-3.1-flash-image",
-  "claude-sonnet-4-6",
-  "claude-opus-4-6-thinking",
-  "gpt-oss-120b-medium",
-];
 
 const ANTIGRAVITY_PICKER_MODEL_BY_WIRE_ID: Record<string, string> = {
   "claude-opus-5-5-low": CLAUDE_OPUS_55,
@@ -155,28 +106,14 @@ function pickerModelIdForDiscoveredWireId(
     return wireId;
   }
 
-  // Display labels are a LAST resort, never a first one. CCA labels a tier row
-  // "Gemini 3.7 Flash (High)", which slugs to `gemini-3.7-flash-high` — a per-tier
-  // picker row that re-splits exactly the ladder the collapse rules above just
-  // joined, and that carries no effort ladder of its own. Consulting the label
-  // first (the #1897 regression) turned every collapsed base model back into three
-  // suffix rows and stripped reasoning-effort control from the picker.
-  //
-  // The label still earns its keep where nothing else can speak: an id Google has
-  // renamed on the wire while keeping a stable public name.
+  // Display labels are a LAST resort, never a first one.
   const displayModelId = antigravityDisplayModelId(info.displayName, wireId);
   if (displayModelId && !collapsesIntoKnownPickerModel(displayModelId)) return displayModelId;
 
   return wireId;
 }
 
-/**
- * Whether a display-derived id is really a tier of a picker-visible base model.
- *
- * `gemini-3.7-flash-high` looks like a model id and is not one: it is the "high"
- * rung of `gemini-3.7-flash`, whose ladder lives in ANTIGRAVITY_MODEL_EFFORTS.
- * Publishing it as its own row is what breaks effort selection.
- */
+/** Whether a display-derived id is really a tier of a picker-visible base model. */
 function collapsesIntoKnownPickerModel(candidateId: string): boolean {
   const effortMatch = /^(.*)-(low|medium|high)$/.exec(candidateId);
   const baseId = effortMatch?.[1];
@@ -230,30 +167,11 @@ const ANTIGRAVITY_EFFORT_WIRE_MAP: Record<string, Record<string, string>> = {
   },
 };
 
-/**
- * Base models whose every effort maps to a wire id that ALREADY encodes the tier.
- *
- * Sending `thinkingLevel` beside such a suffix states the effort twice, and CCA does not reject
- * the contradiction — a `-low` wire id paired with `HIGH` returns 200, so the tier that actually
- * ran becomes unknowable from the response. Membership also makes static resolution
- * byte-identical to discovery, except when an opted-in Argon summary needs its matching level.
- *
- * `gemini-3.1-pro` is deliberately absent: its `high` rung is `gemini-pro-agent`, which carries
- * no tier suffix, so there the level is the only thing naming the effort.
- */
+/** Base models whose every effort maps to a wire id that ALREADY encodes the tier. */
 const ANTIGRAVITY_SUFFIX_TIER_MODELS = new Set([GEMINI_ARGON, "gemini-3.8-flash", CLAUDE_OPUS_55, CLAUDE_SONNET_55]);
 
-/**
- * Suffix-tier models that withhold `thought: true` text unless the request ALSO names its tier
- * in `thinkingConfig.thinkingLevel`.
- *
- * Measured against live CCA (2026-10-27): `gemini-4-argon-high` with
- * `{includeThoughts: true}` alone answers 200 with `thoughtsTokenCount` in the thousands and
- * zero thought parts — the whole plan arrives as ordinary visible text. Sending
- * `{thinkingLevel: "high", includeThoughts: true}` on the same wire id returns the thought
- * parts. `gemini-3.8-flash-high` does not behave this way: its include-only request still
- * returns thoughts, so it stays out of this set and keeps the one-field shape.
- */
+// Suffix-tier models that withhold `thought: true` text unless the request ALSO names its tier in
+// `thinkingConfig.thinkingLevel`.
 const ANTIGRAVITY_THOUGHT_LEVEL_REQUIRED_SUFFIX_MODELS = new Set([GEMINI_ARGON]);
 
 function suffixThoughtLevel(wireModelId: string, includeThoughts: boolean | undefined): string | undefined {
@@ -292,13 +210,7 @@ function completeDiscoveredEffortWireModelIds(
   return suffixEffortMap;
 }
 
-/**
- * Default rung for a model known only from live discovery. Gemini 4 Hydrogen defaults to high:
- * its low/medium/high/xhigh ladder and high default were verified on Vertex AI by #8583's author
- * (2026-11-13). On CCA it is entitlement-gated: an account whose discovery listed the four
- * `gemini-4-hydrogen-*` tiers answered an xhigh request with 200 (2026-11-12), so this applies only
- * once that account's CCA discovery lists the family. Other discovered families keep medium when they have it.
- */
+/** Default rung for a model known only from live discovery. */
 const ANTIGRAVITY_DISCOVERED_DEFAULT_EFFORT: Record<string, string> = {
   "gemini-4-hydrogen": "high",
 };
@@ -321,10 +233,8 @@ const ANTIGRAVITY_DEFAULT_EFFORT: Record<string, string> = {
   "gemini-3.1-pro": "high",
 };
 
-/**
- * Gemini base models whose efforts ride on `thinkingLevel` against a single wire id
- * instead of suffixed wire ids, with the level applied when the caller names none.
- */
+// Gemini base models whose efforts ride on `thinkingLevel` against a single wire id instead of suffixed
+// wire ids, with the level applied when the caller names none.
 const ANTIGRAVITY_THINKING_LEVEL_MODELS: Record<string, string> = {
   "gemini-3.7-flash": "medium",
 };
@@ -333,10 +243,7 @@ const ANTIGRAVITY_THINKING_LEVEL_MODELS: Record<string, string> = {
 // Flash generation, where it is an error rather than a quieter tier.
 const ANTIGRAVITY_THINKING_LEVELS = new Set(["low", "medium", "high"]);
 
-/**
- * Picker-visible model IDs whose CCA wire ID differs (the `-tiered` rename).
- * Models not listed here use themselves as the wire ID.
- */
+/** Picker-visible model IDs whose CCA wire ID differs (the `-tiered` rename). */
 const ANTIGRAVITY_PICKER_TO_WIRE: Record<string, string> = {
   "gemini-3.7-flash": GEMINI_RETIRED_FLASH_TARGET_WIRE_ID,
 };
@@ -366,12 +273,8 @@ const ANTIGRAVITY_VISIBLE_MODEL_ALIASES: Record<string, string> = {
 const ANTIGRAVITY_COMPATIBILITY_MODEL_ALIASES: Record<string, string> = {
   "gemini-3.1-pro-low": "gemini-3.1-pro-low",
   "gemini-pro-agent": "gemini-pro-agent",
-  // ── Retired Flash generations ──
-  // Google takes the previous Antigravity Flash model offline almost immediately
-  // once its successor ships, so 3.6 (and the 3.5 ids that used to land on it)
-  // route to 3.7. These stay in the alias map — not only in the tier map below —
-  // because `parseAntigravityAvailableModels` uses THIS map to keep a stale CCA
-  // payload from republishing a dead wire id as a picker row.
+  // ── Retired Flash generations ── Google takes the previous Antigravity Flash model offline almost
+  // immediately once its successor ships, so 3.6 (and the 3.5 ids that used to land on it) route to 3.7.
   ...Object.fromEntries(
     Object.keys(RETIRED_FLASH_TIERS).map(retired => [retired, GEMINI_RETIRED_FLASH_TARGET_WIRE_ID]),
   ),
@@ -391,14 +294,7 @@ export const ANTIGRAVITY_MODELS = [
   CLAUDE_SONNET_55,
 ];
 
-/**
- * Every base id the routing and discovery rules recognise: the static lineup plus models that
- * left it. Removing a model from the picker must not change how a saved selection routes or how
- * a discovered row collapses, so these legacy bases stay known here. Live discovery on
- * 2026-10-14 no longer returns gemini-3.7-flash(-tiered) or the gemini-3.1-pro wire ids (both
- * 404), but still returns the Claude 4.6 rows and gpt-oss-120b-medium, which therefore keep
- * appearing through discovery.
- */
+/** Every base id the routing and discovery rules recognise: the static lineup plus models that left it. */
 export const ANTIGRAVITY_KNOWN_PICKER_MODELS: readonly string[] = [
   ...ANTIGRAVITY_MODELS,
   GEMINI_FLASH_PREVIOUS,
@@ -458,10 +354,9 @@ export const ANTIGRAVITY_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   [GEMINI_ARGON]: ["text", "image"],
   [CLAUDE_OPUS_55]: ["text", "image"],
   [CLAUDE_SONNET_55]: ["text", "image"],
-  // Google documents 3.7 Flash as also accepting video, audio and PDF, but this proxy
-  // carries only text and image parts (`OcxImageContent`, src/types.ts) and the Codex
-  // catalog normalizes `input_modalities` against a closed enum. Advertising a modality
-  // the wire cannot carry would be a promise we break at request time.
+  // Google documents 3.7 Flash as also accepting video, audio and PDF, but this proxy carries only text
+  // and image parts (`OcxImageContent`, src/types.ts) and the Codex catalog normalizes `input_modalities`
+  // against a closed enum.
   "gemini-3.8-flash": ["text", "image"],
   "gemini-3.7-flash": ["text", "image"],
   "gemini-3.1-pro": ["text", "image"],
@@ -499,14 +394,7 @@ interface DiscoveredWireModelMapping {
 
 const discoveredWireModelsByBaseUrl = new Map<string, DiscoveredWireModelMapping | null>();
 
-/**
- * Strip trailing slashes without a backtracking regex.
- *
- * `/\/+$/` is polynomial-ReDoS on attacker-influenceable input (CodeQL js/polynomial-redos):
- * a long run of slashes makes the engine retry every suffix. The base URL comes from provider
- * config, which is not hostile in the ordinary case — but "not hostile today" is a property of
- * the caller, not of this function, and a linear scan costs nothing.
- */
+/** Strip trailing slashes without a backtracking regex. */
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
   while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;
@@ -619,13 +507,6 @@ function discoveredAntigravityEffortWireModelId(
   return Object.values(effortMap)[0];
 }
 
-/**
- * Convert the CCA display label used by `agy` into its public model selector.
- *
- * The wire id is authoritative for requests, while the label is authoritative for the
- * user-facing selector when Google has renamed or re-tiered a model. Keep both instead
- * of maintaining a provider-specific list of known model names.
- */
 function antigravityDisplayModelId(displayName: unknown, wireId: string): string | undefined {
   if (typeof displayName !== "string") return undefined;
   const label = displayName.trim();
@@ -647,11 +528,7 @@ function antigravityDisplayModelId(displayName: unknown, wireId: string): string
   return isValidModelDiscoveryModelId(preserved) ? preserved : compact;
 }
 
-/**
- * Extract the CCA models that are valid for agent requests. The endpoint also returns tab,
- * command, commit-message, transcription, and standalone image-generation models; those are not
- * callable through the CCA agent envelope and must not be published to the Codex catalog.
- */
+/** Extract the CCA models that are valid for agent requests. */
 export function parseAntigravityAvailableModels(
   payload: unknown,
   maxModels = MODEL_DISCOVERY_MAX_MODELS,
@@ -719,12 +596,7 @@ export function parseAntigravityAvailableModels(
     const info = antigravityRecord(models[wireId]);
     if (!info || info.disabled === true || wireId.endsWith("-disabled") || available.has(wireId)) continue;
     if (available.size >= limit) return null;
-    // Compatibility aliases are deliberately routed to NEWER wire ids for saved
-    // selections. CCA keeps serving retired generations (3.5/3.6 Flash tiers) in its
-    // agent list long after they stop being the model anyone should pick, so admitting
-    // them as independently discovered rows republishes exactly the dead tiers the
-    // alias map exists to retire. Routing for a saved id still works — it resolves
-    // through ANTIGRAVITY_MODEL_ALIASES — it just no longer gets its own picker row.
+    // Compatibility aliases are deliberately routed to NEWER wire ids for saved selections.
     const alias = Object.hasOwn(ANTIGRAVITY_MODEL_ALIASES, wireId)
       ? ANTIGRAVITY_MODEL_ALIASES[wireId]
       : undefined;
@@ -751,12 +623,8 @@ export function parseAntigravityAvailableModels(
       wireModelId: wireId,
       ...(effortWireModelIds ? { effortWireModelIds } : {}),
       ...(contextWindow ? { contextWindow } : {}),
-      // Tri-state, deliberately not a ternary: `true` asserts image support,
-      // `false` asserts against it, and ABSENT is unknown. Collapsing absent into
-      // `["text"]` let routing read it as a confident `image: false` (#1796). The
-      // strict catalog still receives its `["text"]` compatibility default
-      // downstream via ensureStrictCatalogFields; only the routing-evidence
-      // channel stays honest about what was never asserted.
+      // Tri-state, deliberately not a ternary: `true` asserts image support, `false` asserts against it,
+      // and ABSENT is unknown.
       ...(supportsImages === true
         ? { inputModalities: ["text", "image"] as string[] }
         : supportsImages === false
@@ -775,11 +643,7 @@ export function resolveAntigravityWireModelId(modelId: string, baseUrl?: string)
     : modelId;
 }
 
-/**
- * Whether the given model ID is a suffix wire ID or compat alias that already encodes
- * an effort level. The suffix names the effort; an opted-in Argon summary additionally
- * repeats that same level in thinkingConfig.
- */
+/** Whether the given model ID is a suffix wire ID or compat alias that already encodes an effort level. */
 export function isAntigravitySuffixModelId(modelId: string): boolean {
   return !ANTIGRAVITY_KNOWN_PICKER_MODELS.includes(modelId);
 }
@@ -789,16 +653,7 @@ export function retiredAntigravityFlashTier(modelId: string): string | undefined
   return Object.hasOwn(RETIRED_FLASH_TIERS, modelId) ? RETIRED_FLASH_TIERS[modelId] : undefined;
 }
 
-/**
- * Resolve a picker-visible base model + optional reasoning effort to the CCA wire model ID.
- *
- * Precedence (evaluated in order):
- * 1. Suffix wire ID or compat alias → resolve via `resolveAntigravityWireModelId`.
- * 2. Mapped Gemini base with effort → return mapped wire ID + thinkingLevel.
- * 3. Mapped Gemini base without effort → return default-effort wire ID.
- * 4. Claude Opus with effort → return identity + thinkingLevel (no suffix variants exist).
- * 5. All other IDs → return `resolveAntigravityWireModelId(modelId)`, no thinkingConfig.
- */
+/** Resolve a picker-visible base model + optional reasoning effort to the CCA wire model ID. */
 export function resolveAntigravityEffortWireModel(
   modelId: string,
   effort?: string,
@@ -810,13 +665,8 @@ export function resolveAntigravityEffortWireModel(
     return suffixThoughtWire(discoveredEffortWireModelId, options?.includeThoughts);
   }
 
-  // A collapsed picker row reports ONE representative wire id (whichever tier CCA
-  // listed first), so live discovery cannot describe a ladder — it can only name a
-  // single rung. Letting it answer for a base model we already have a ladder for
-  // collapses every effort onto that one rung: `gemini-3.1-pro` low and high both
-  // became `gemini-pro-agent`, and `gemini-3.7-flash` sent thinkingLevel=low against
-  // the `-high` wire id, a request that contradicts itself. Rules 1b/2/3 below own
-  // these models; discovery answers only for ids no rule knows.
+  // A collapsed picker row reports ONE representative wire id (whichever tier CCA listed first), so live
+  // discovery cannot describe a ladder — it can only name a single rung.
   const hasOwnEffortLadder = Object.hasOwn(ANTIGRAVITY_THINKING_LEVEL_MODELS, modelId)
     || Object.hasOwn(ANTIGRAVITY_EFFORT_WIRE_MAP, modelId);
   const discoveredWireModelId = hasOwnEffortLadder
@@ -833,11 +683,8 @@ export function resolveAntigravityEffortWireModel(
     };
   }
 
-  // Rule 0: retired Flash id — Google has taken the wire id offline, so route to the 3.7
-  // redirect target and carry the tier the retired id encoded. (3.7, not "the current
-  // generation": 3.8 is current but these ids were retired onto 3.7, which is still served.)
-  // This runs BEFORE the suffix check because those ids are aliases, and rule 1 would drop
-  // the tier.
+  // Rule 0: retired Flash id — Google has taken the wire id offline, so route to the 3.7 redirect target
+  // and carry the tier the retired id encoded.
   const retiredTier = retiredAntigravityFlashTier(modelId);
   if (retiredTier) {
     return {
@@ -866,10 +713,6 @@ export function resolveAntigravityEffortWireModel(
   const effortMap = ANTIGRAVITY_EFFORT_WIRE_MAP[modelId];
   if (effortMap) {
     const suffixTiered = ANTIGRAVITY_SUFFIX_TIER_MODELS.has(modelId);
-    // Normalize FIRST for suffix-tiered models. The discovery path clamps max/xhigh/ultra to
-    // `high` for a family without a discovered xhigh tier (a family that has one selects it, see
-    // ANTIGRAVITY_ABOVE_HIGH_EFFORTS), so a static path that skipped the clamp answered `medium`
-    // for the same request: one input, two tiers, decided by whether discovery happened to run.
     const requested = suffixTiered && effort
       ? resolveAntigravityThinkingLevel(effort) ?? effort
       : effort;
@@ -893,10 +736,8 @@ export function resolveAntigravityEffortWireModel(
 }
 
 
-// ── Usage aggregation reverse map (picker/call base identity) ──
-// Effort wire IDs and compatibility aliases must collapse to the same picker-visible
-// base model that users invoke after effort routing. Historical logs store suffix IDs;
-// summary aggregation consults this reverse map so one call model = one usage row.
+// ── Usage aggregation reverse map (picker/call base identity) ── Effort wire IDs and compatibility
+// aliases must collapse to the same picker-visible base model that users invoke after effort routing.
 const ANTIGRAVITY_USAGE_BASE_BY_ID: Record<string, string> = (() => {
   const rev: Record<string, string> = {};
   for (const base of ANTIGRAVITY_KNOWN_PICKER_MODELS) rev[base] = base;
@@ -910,11 +751,7 @@ const ANTIGRAVITY_USAGE_BASE_BY_ID: Record<string, string> = (() => {
     // If alias is itself a base/wire already mapped, keep that mapping.
     else if (rev[wire]) rev[alias] = rev[wire]!;
   }
-  // Retired ids keep their OWN identity for usage aggregation, overriding the alias
-  // pass above. Routing sends new 3.6 calls to 3.7, but a usage row written months ago
-  // records a model the user actually called: relabelling it would move historical spend
-  // onto a model that did not exist then, and away from the 3.6 price row that still
-  // prices it correctly. Retirement changes what we CALL, not what we RECORD.
+  // Retired ids keep their OWN identity for usage aggregation, overriding the alias pass above.
   for (const retired of Object.keys(RETIRED_FLASH_TIERS)) rev[retired] = retired;
   // Usage identity is stable even before discovery; routing keeps its own live evidence.
   for (const base of ["claude-sonnet-5-5", "claude-opus-5-5"]) {
@@ -926,10 +763,7 @@ const ANTIGRAVITY_USAGE_BASE_BY_ID: Record<string, string> = (() => {
   return rev;
 })();
 
-/**
- * Canonical picker/call model id for usage aggregation.
- * Unknown ids stay identity so future CCA models do not invent mappings.
- */
+/** Canonical picker/call model id for usage aggregation. */
 export function canonicalAntigravityUsageModel(modelId: string): string {
   const id = modelId.trim();
   if (!id) return modelId;

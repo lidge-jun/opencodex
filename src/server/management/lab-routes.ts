@@ -1,18 +1,3 @@
-/**
- * CL-04 read-only Compatibility Lab management API.
- *
- * - GET /api/lab/status
- * - GET /api/lab/verdicts
- * - GET /api/lab/subjects
- * - GET /api/lab/subjects/:subjectId
- * - GET /api/lab/observations
- * - GET /api/lab/events
- * - GET /api/lab/events/:eventId
- * - GET /api/lab/artifacts
- * - GET /api/lab/artifacts/:digest
- * - GET /api/lab/catalog
- */
-
 import {
   ARTIFACT_CLASSES,
   EVIDENCE_LAYERS,

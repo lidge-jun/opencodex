@@ -117,7 +117,6 @@ export async function observeWindowsInstall(prefix: string): Promise<WindowsInst
     for (const file of observed.files) files.push({ relativePath: key(win32.relative(prefix, file.path)),
       size: file.identity.size, digest: file.digest, identity: JSON.stringify(file.identity) });
   }
-  // Detect namespace changes while the bounded observations yielded.
   const again = inventory(prefix);
   if (JSON.stringify([...again.directories, ...again.paths].sort()) !== JSON.stringify([...directories, ...paths].sort())
     || JSON.stringify(absent) !== JSON.stringify(again.absent)) throw new Error("installation_changed");

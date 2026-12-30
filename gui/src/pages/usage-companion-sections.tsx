@@ -15,12 +15,6 @@ import {
   type groupCompanionModels,
 } from "./usage-companion-utils";
 
-/*
- * Presentational blocks of the Menu bar & widget tab. The panel owns loading and autosave;
- * these only lay the settings out as v2 cards: install status, the live preview, and the
- * settings grouped by what they change (menu bar, chart, popover).
- */
-
 const MENU_METRICS = ["requests", "tokens", "cost", "quota", "none"] as const;
 const WINDOWS = [6, 24, 72, 168] as const;
 const CHART_STYLES = ["line", "stackedBar"] as const;

@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from "node:child_process";
+import { spawnOwnedCli } from "../../runtime/owned-processes";
+import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
@@ -27,13 +28,7 @@ import {
 
 export type StepSpawnFn = (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
 
-/**
- * Capabilities this route cannot work without.
- *
- * Without `sdk-tools` the runtime answers text only while looking healthy, which is the one failure
- * this provider must never present as success: the client would conclude the model simply chose not
- * to call its tools, and a routed coding session would silently degrade into a chat.
- */
+/** Capabilities this route cannot work without. */
 const REQUIRED_CAPABILITIES = ["streaming-input", "sdk-tools"] as const;
 const CLEANUP_ATTEMPTS = 2;
 const MAX_PARALLEL_CLEANUPS = 4;
@@ -104,14 +99,7 @@ export interface StepSessionOptions {
   handshakeTimeoutMs: number;
   /** Ceiling on a request the runtime has not answered, in ms. */
   requestTimeoutMs: number;
-  /**
-   * Ceiling on a reverse request this peer holds.
-   *
-   * StepCode's own `SDK_TOOL_TIMEOUT_MS` is 120s and answering late produces a `permission_denied`
-   * message inside the model's context rather than a transport error. Bounding the hold shorter than
-   * that turns a too-slow tool into a clean failed turn instead of a session the model believes was
-   * denied.
-   */
+  /** Ceiling on a reverse request this peer holds. */
   reverseRequestHoldMs: number;
   /** Reap a session with no activity for this long, in ms. */
   idleTimeoutMs: number;
@@ -138,12 +126,7 @@ interface HeldReverseRequest {
 
 export { StepSessionError } from "./errors";
 
-/**
- * What the adapter needs to hear while a session is live.
- *
- * Every event carries the session that produced it: the handler is shared across every conversation,
- * so the origin is the only way to route a frame to the turn that is waiting for it.
- */
+/** What the adapter needs to hear while a session is live. */
 export type StepSessionEvent =
   | { type: "event"; frame: StepFrame; session: StepCliSession }
   | { type: "reverse_request"; frame: StepFrame; session: StepCliSession };
@@ -152,19 +135,7 @@ export interface StepSessionHandlers {
   onEvent(event: StepSessionEvent): void;
 }
 
-/**
- * One long-lived `step --sdk-stdio` process, keyed by client conversation.
- *
- * StepCode carries conversation context only in process memory: `query.input` reduces every message
- * to plain text and images (`readQueryInput`), so an assistant turn, a declared tool call and its
- * result cannot be replayed through the wire. The session therefore has to outlive one proxied
- * request, and the client keeps it alive by echoing back the `providerState` this class mints —
- * the same mechanism Kiro uses for `conversationId`.
- *
- * That constraint is also why a captured tool call is held open rather than answered here. The
- * client executes the tool and reports it on its next request; delivering that result to this
- * reverse request is how it reaches the model, inside the query the model is already running.
- */
+/** One long-lived `step --sdk-stdio` process, keyed by client conversation. */
 export class StepCliSession {
   readonly #options: StepSessionOptions;
   readonly #deps: StepSessionDeps;
@@ -196,13 +167,6 @@ export class StepCliSession {
   #idleTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #exitListeners = new Set<() => void>();
 
-  /**
-   * Register a callback fired once the owned process cleanup is confirmed.
-   *
-   * The pool needs this to drop a conversation whose process died: a restart would come back with no
-   * memory of the tool results the client already delivered, and those are not recoverable from the
-   * transcript this route cannot replay.
-   */
   onExit(listener: () => void): () => void {
     if (this.#cleanupComplete) {
       listener();
@@ -290,7 +254,7 @@ export class StepCliSession {
     }
     // A deadline-aware close can take ownership while workspace creation is pending.
     if (this.#closed) return;
-    const spawn = this.#deps.spawn ?? nodeSpawn;
+    const spawn = this.#deps.spawn ?? spawnOwnedCli;
     const child = spawn(invocation.file, invocation.args, {
       ...invocation.options,
       env: this.#options.env,
@@ -302,12 +266,7 @@ export class StepCliSession {
     this.#child = child;
     child.once("exit", () => { this.#leaderExited = true; });
 
-    // stderr must be drained continuously: an unread pipe fills and blocks the child mid-turn. Only a
-    // bounded tail is retained, and it is never logged as content.
-    //
-    // `setEncoding("utf8")` rather than decoding each chunk: StepCode prints CJK diagnostics (未登录),
-    // and a multibyte character split across two chunks would decode to U+FFFD on both halves, so the
-    // not-signed-in detection that matches on that text would stop firing.
+    // stderr must be drained continuously: an unread pipe fills and blocks the child mid-turn.
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
       this.#touch();
@@ -449,9 +408,7 @@ export class StepCliSession {
     }
   }
 
-  /**
-   * Negotiate the protocol and verify this route can actually keep tool ownership.
-   */
+  /** Negotiate the protocol and verify this route can actually keep tool ownership. */
   async handshake(): Promise<StepFrame> {
     this.#handshake ??= this.#negotiate();
     return this.#handshake;
@@ -478,14 +435,9 @@ export class StepCliSession {
     return response;
   }
 
-  /**
-   * Open one query and return its ids.
-   *
-   * `hasPermissionCallback` is what disables StepCode's fail-closed default: without it an
-   * approval-requiring tool is blocked and the run terminated before this peer is ever consulted.
-   * `permissionMode` is sent explicitly for the same reason — the CLI otherwise starts in
-   * "Full Access (auto-resume)".
-   */
+  // Open one query and return its ids. `hasPermissionCallback` is what disables StepCode's fail-closed
+  // default: without it an approval-requiring tool is blocked and the run terminated before this peer is
+  // ever consulted.
   async startQuery(options: {
     model: string | undefined;
     maxThinkingTokens: number | undefined;
@@ -512,12 +464,7 @@ export class StepCliSession {
     return { queryId, sessionId: this.#sessionId ?? "" };
   }
 
-  /**
-   * Queue one user message.
-   *
-   * Only text and images survive this hop, which is exactly why the session must outlive a request
-   * instead of being rebuilt from a replayed transcript.
-   */
+  /** Queue one user message. */
   async sendInput(queryId: string, text: string): Promise<void> {
     await this.#send(this.#nextId(), "query.input", {
       queryId,
@@ -531,13 +478,7 @@ export class StepCliSession {
     this.#releaseReverse(frame.id);
   }
 
-  /**
-   * Refuse a tool call with a reason the model can act on.
-   *
-   * A tool result frame carrying only `{message}` is not a refusal: StepCode reads `payload.content`
-   * and renders an absent content list as an EMPTY result, which the model reports as a tool that ran
-   * and produced nothing. Only an `error` envelope throws inside the SDK tool wrapper.
-   */
+  /** Refuse a tool call with a reason the model can act on. */
   refuseToolCall(frame: StepFrame, reason: string): void {
     this.#respondError(frame.id, "TOOL_NOT_AVAILABLE", reason);
     this.#releaseReverse(frame.id);
@@ -558,13 +499,7 @@ export class StepCliSession {
     this.#releaseReverse(frame.id);
   }
 
-  /**
-   * Deliver a client-executed tool result to the call this session is holding open.
-   *
-   * Returns false when nothing is held for that frame — the runtime's own timer already fired, or
-   * the session was reaped — so the caller reports a too-slow tool instead of continuing against a
-   * call the model has already been told was denied.
-   */
+  /** Deliver a client-executed tool result to the call this session is holding open. */
   resolveHeldToolResult(frame: StepFrame, result: { content: readonly unknown[]; isError?: boolean }): boolean {
     const held = this.#held.get(frame.id);
     if (!held || held.answered || held.method !== "sdk_tool.invoke") return false;
@@ -584,17 +519,7 @@ export class StepCliSession {
     return [...this.#held.values()].filter(entry => !entry.answered).map(entry => entry.frame);
   }
 
-  /**
-   * Close this query's input stream with `query.input_end`.
-   *
-   * Not optional housekeeping: StepCode's `#maybeFinish` refuses to finish a query whose input has
-   * not ended, so without this the runtime's single query slot is never released and the NEXT
-   * `query.start` on the same process fails with SESSION_BUSY. A multi-turn text conversation would
-   * therefore work for exactly one turn.
-   *
-   * Deliberately not sent when a tool call was captured: that query is still owed the client's tool
-   * result, and ending its input would let the runtime finish it before the model continues.
-   */
+  /** Close this query's input stream with `query.input_end`. */
   async endInput(queryId: string): Promise<void> {
     if (this.#closed) return;
     await this.#send(this.#nextId(), "query.input_end", { queryId }, this.#options.requestTimeoutMs);
@@ -651,9 +576,7 @@ export class StepCliSession {
     }
   }
 
-  /**
-   * Reap the owned process tree before releasing this session. Concurrent callers share cleanup.
-   */
+  /** Reap the owned process tree before releasing this session. */
   close(code = 0): Promise<void> {
     if (this.#closePromise) return this.#closePromise;
     this.#closed = true;

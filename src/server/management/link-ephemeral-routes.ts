@@ -74,8 +74,6 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
       lease: { instanceId, generation, expiresAt: leaseExpiresAt(issuedAt, ttl), keyFingerprint: key.fingerprint },
       ...(overrides ? { overrides } : {}),
     };
-    // One locked write replaces the previous generation: from its rename on, the old record, and with it the old key,
-    // is gone from every admission read, and the new one is admissible.
     let outcome: "written" | "changed" | "removal" | EphemeralIssueRefusal;
     try {
       outcome = withConfigMutationLockSync(() => {
@@ -133,7 +131,6 @@ export async function issueEphemeralLink(ctx: ManagementContext, state: LinkRout
   } finally { releasePrior?.(); }
 }
 
-/** POST /api/link/ephemeral/renew {instanceId, generation, leaseTtlSeconds} */
 export async function renewEphemeralLease(ctx: ManagementContext, state: LinkRouteState): Promise<Response> {
   const body = exactBody(await readManagementJsonBodyOr(ctx.req, null), ["instanceId", "generation", "leaseTtlSeconds"]);
   if (!body || !validInstanceId(body.instanceId) || !isLeaseGeneration(body.generation) || !isLeaseTtlSeconds(body.leaseTtlSeconds)) {

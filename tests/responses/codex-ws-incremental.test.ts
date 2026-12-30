@@ -37,7 +37,6 @@ test('only acknowledged output anchors an exact prefix and new turn metadata per
 });
 test('only the admitted caller that seeded a prefix may continue it', () => {
   const next = frame([message('user', 'prefix'), answer, message('user', 'next')]);
-  // Same caller still sends a delta.
   const same = {}; seed(same);
   expect(prepare(same, next, ALICE)!.delta).toBe(true); forget(same);
   // A different caller on the same socket state falls back to the full frame and the
@@ -519,9 +518,7 @@ test('a second admitted caller on one credential, account and thread gets a full
     await (await run(first, 'alice-one', ALICE)).text();
     // Different caller, identical upstream credential/account/thread and a matching prefix.
     await (await run(follow, 'bob-one', 'principal:bob')).text();
-    // No admitted caller at all.
     await (await run(follow, 'anon-one', undefined)).text();
-    // The original caller still continues its own prefix.
     await (await run(follow, 'alice-two', ALICE)).text();
     const frames = RecordingSocket.all.flatMap(socket => socket.frames);
     const byRequest = (id: string) => frames.find(f => f.client_metadata['x-client-request-id'] === id);
@@ -585,7 +582,6 @@ test('history slimming applies to the init a WS dispatch override supplies', asy
       const provider = Object.assign({ adapter: 'openai-responses', baseUrl: CODEX_URL },
         { fetch: (async () => { httpSends++; return new Response('unexpected'); }) as unknown as typeof fetch });
       const fetcher = providerFetch(provider as never, '1.4.4', {
-        // A rebuilt init (fresh object, same body) must still be slimmed before the WS frame.
         dispatchOverride: async (input, init, execute) => { overrides++; return execute(input, { ...init }); },
       });
       const image = { type: 'input_image', image_url: 'data:image/png;base64,' + 'A'.repeat(8_000) };

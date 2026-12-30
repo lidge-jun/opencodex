@@ -98,7 +98,6 @@ async function run(first: Uint8Array[], retry: Uint8Array[]) {
 
 describe("Kiro completion retry after a plain-text answer (claude-sonnet-5)", () => {
   test("the retry states the turn's state instead of presuming an open task", () => {
-    // The phrase the model answered with "no active task ... to continue".
     expect(KIRO_COMPLETION_RETRY_MESSAGE).not.toContain("Continue the existing task");
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("no final answer has reached the user yet");
     // A direct completion route for a retry with no previous reply (reasoning only), and the
@@ -106,7 +105,6 @@ describe("Kiro completion retry after a plain-text answer (claude-sonnet-5)", ()
     expect(KIRO_COMPLETION_RETRY_MESSAGE)
       .toContain(`If the task is complete, call ${KIRO_COMPLETION_TOOL_NAME} now with the complete final answer;`);
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("if your previous reply already was that answer, submit it unchanged.");
-    // The progress-prose path the retry exists for (#531) keeps its instruction.
     expect(KIRO_COMPLETION_RETRY_MESSAGE).toContain("next real tool call now");
   });
 

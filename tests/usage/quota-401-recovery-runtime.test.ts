@@ -40,11 +40,11 @@ afterEach(async () => {
   resetQuotaRecoveryForTests();
 });
 
-async function seedAccount(id: string): Promise<number> {
+async function seedAccount(id: string, refreshToken = "grant"): Promise<number> {
   const { readCodexAccountRecord, saveCodexAccountCredential } = await import("../../src/codex/account-store");
   saveCodexAccountCredential(id, {
     accessToken: REJECTED,
-    refreshToken: "grant",
+    refreshToken,
     expiresAt: Date.now() + 3600_000,
     chatgptAccountId: "acc",
   });
@@ -170,7 +170,7 @@ test("a revoked grant routes to terminal settlement, a slow one does not", async
   expect(quotaRecoveryTerminalFor("dead-grant", revokedGeneration)).toBe(true);
   expect(quotaRecoveryRecordForTests("dead-grant")).toMatchObject({ state: "spent", terminal: true });
 
-  const slowGeneration = await seedAccount("slow-grant");
+  const slowGeneration = await seedAccount("slow-grant", "another-grant");
   globalThis.fetch = (async () => { throw new Error("socket hang up"); }) as typeof fetch;
   const slowClaim = claimQuotaRecovery("slow-grant", slowGeneration);
   if (!slowClaim.granted) throw new Error("expected a claim");
@@ -214,7 +214,6 @@ test("a revoked grant stays needs-reauth across polls, through the real quota pa
 
   const second = await listCodexAuthAccounts(config, true);
   expect(second.find(row => row.id === "dead-grant")?.needsReauth).toBe(true);
-  // And the dead grant is not retried on every poll.
   expect(tokenCalls).toBe(1);
 });
 
@@ -230,7 +229,6 @@ test("a transient refresh failure does not quarantine the account", async () => 
   }) as typeof fetch;
 
   const rows = await listCodexAuthAccounts(loadConfig(), true);
-  // A network failure proves nothing about the grant.
   expect(rows.find(row => row.id === "slow-grant")?.needsReauth).toBe(false);
   // Nor may it leave a durable quarantine behind.
   const { isAccountNeedsReauth } = await import("../../src/codex/auth-api");
@@ -337,7 +335,6 @@ test("an already-aborted caller starts no refresh at all", async () => {
   expect(fetches).toBe(0);
   expect(rejected).toBe(reason);
   expect(failures).toBe(1);
-  // And the claim is not left held: it was released, not abandoned to its lease.
   expect(quotaRecoveryRecordForTests("pre-aborted")).toMatchObject({ state: "backoff" });
 });
 
@@ -357,7 +354,6 @@ test("structured terminal evidence on the FIRST 401 needs no refresh and is gene
 
   const rows = await listCodexAuthAccounts(loadConfig(), true);
   expect(rows.find(row => row.id === "structured-first")?.needsReauth).toBe(true);
-  // A body that says the grant is dead needs no refresh to prove it.
   expect(tokenCalls).toBe(0);
   expect(isAccountNeedsReauth("structured-first")).toBe(true);
 

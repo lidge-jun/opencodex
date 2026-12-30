@@ -4,13 +4,6 @@ import type { TFn } from "../../i18n/shared";
 import { openCompatibilityPair, protocolPairUpstream } from "../../protocol-deep-links";
 import { FEATURE_DISPOSITION_KEYS, PROTOCOL_MODE_KEYS, protocolHopLabel, protocolPathLabel } from "./protocol-labels";
 
-/**
- * The protocol section of the Logs detail dialog: what this request actually did, attempt by
- * attempt. Reason codes and feature ids are fixed machine identifiers and render as code; the
- * internal Responses hop is labelled as internal. A row without a valid trace says so instead
- * of inferring a path from other fields. A traced row links to the compatibility matrix
- * prefiltered to its client API and upstream wire, where the Lab verdicts (not this trace) live.
- */
 export function ProtocolTracePanel({ trace, t }: { trace: unknown; t: TFn }) {
   const parsed = parseProtocolTraceV1(trace);
   const inbound = parsed?.inbound;

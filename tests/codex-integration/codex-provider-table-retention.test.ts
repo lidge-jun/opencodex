@@ -282,7 +282,6 @@ describe("Cyber access-program capability in the legacy table (openai/codex 708e
     const fresh = buildProviderTableBlockForTarget(target);
     for (const block of [fresh, oldShape(fresh)]) {
       const content = user + block;
-      // The blank separator line the writer emits before its marker stays with the surrounding file.
       expect(removeOcxSection(content)).toBe(user + "\n");
       expect(hasOcxProviderTable(removeOcxSection(content))).toBe(false);
     }
@@ -296,7 +295,6 @@ describe("Cyber access-program capability in the legacy table (openai/codex 708e
     expect(removal).toContainEqual({ file: "config.toml", key: "model_providers.opencodex.capabilities", change: "remove" });
     const addition = codexConfigKeyChanges(userKeys, withTable);
     expect(addition).toContainEqual({ file: "config.toml", key: "model_providers.opencodex.capabilities", change: "add" });
-    // The old shape differs only by that key.
     expect(codexConfigKeyChanges(userKeys + oldShape(fresh), withTable))
       .toEqual([{ file: "config.toml", key: "model_providers.opencodex.capabilities", change: "add" }]);
     // Unrelated user keys stay masked and unchanged.

@@ -245,8 +245,6 @@ test("non-Lite history stays structural when the hosted declaration rides in add
   }
 });
 
-// The exact synthetic request from #7250: Sol answered it with server_error until the declaration
-// was added. Every Responses destination gets the same treatment, with or without the opt-in.
 test.each([
   { name: "canonical ChatGPT Codex", provider: { ...canonical, projectResponsesLiteHostedSearchHistory: undefined } },
   { name: "public OpenAI API", provider: { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1" } as OcxProviderConfig },

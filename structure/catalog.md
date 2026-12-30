@@ -407,14 +407,11 @@ Pool mode routes across main plus added Codex credentials. Key rules:
   domains one directory apart. They cannot both describe an account at once, because
   `isTransientOnlyAffinityBlock` refuses to recognise a transient hold on an account carrying
   quota health -- which is why no request ever pays two recovery permits for one send.
-- **The credential store is generation-guarded.** A refresh takes a lock and persists only if the
-  generation it started from still holds; a lost race raises a generation-conflict error rather
-  than overwriting the newer credential (`src/codex/account-store.ts`). Callers handle that error;
-  they do not assume a silent retry. A busy lock is different: the
-  [commit retries until it settles](providers/openai-accounts.md), because the old token is already spent.
-  The lock itself is identity-scoped: a not-yet-readable lock counts as held until it ages out,
-  and release requires a usable matching descriptor identity. Unknown identity leaves the path
-  for stale recovery without replacing the callback outcome when the path probe fails; confirmed-owner unlink errors other than `ENOENT` still propagate. Acquisition, stale reclamation and identity-checked release run inside the existing synchronous SQLite config-mutation transaction; the async refresh callback runs outside it. Release keeps the descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery. Busy release coordination preserves the callback outcome and leaves the path for stale recovery. This serializes cooperating writers; stat/unlink is not atomic against non-cooperating filesystem writers.
+- **The credential store is generation-guarded.** A refresh persists only if the generation it started
+  from still holds, so a newer login with its own token is never overwritten. A newer login of the same account
+  that brought the used refresh token back gets the token that followed (`src/codex/account-store.ts`). A busy store does
+  not end a refresh: the new token waits in its record, as the
+  [credential refresh protocol](providers/credential-refresh.md) states.
 - **Authentication identity, quota domain, and cache domain are tracked separately**
   (`src/routing/identity-domains.ts`). `classifyCredential` returns all three with provenance:
   `pool.credentialGroups` supplies operator-declared quota domains, a small built-in table

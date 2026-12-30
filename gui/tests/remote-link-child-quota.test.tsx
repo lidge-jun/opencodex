@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import type { Root } from "react-dom/client";
 import { act, type ReactElement } from "react";
 import RemoteLink from "../src/pages/RemoteLink";
@@ -14,22 +15,22 @@ import { CHILD_QUOTA_STATUSES } from "../src/remote-link-child-ops-api";
 
 let win: Window;
 let root: Root | null = null;
-let previous: Record<string, unknown>;
-const globals = ["window", "document", "navigator", "localStorage", "fetch", "IS_REACT_ACT_ENVIRONMENT"] as const;
+let dom: DomHarness;
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  win = new Window({ url: "http://localhost/#remote" });
-  for (const [key, value] of Object.entries({ window: win, document: win.document, navigator: win.navigator, localStorage: win.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
+  dom = installDom({ url: "http://localhost/#remote", saveGlobals: ["fetch"] });
+  win = dom.window;
 });
 afterEach(async () => {
-  try { if (root) await act(async () => { root?.unmount(); }); }
-  finally {
-    root = null;
-    resetSharedQuotaClocksForTests();
-    try { await win.happyDOM.close(); } finally { for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] }); }
+  try {
+    await dom.unmount(root);
+  } finally {
+    try {
+      root = null;
+      resetSharedQuotaClocksForTests();
+    } finally {
+      await dom.teardown();
+    }
   }
 });
 
@@ -69,7 +70,7 @@ describe("parsing", () => {
 });
 
 describe("the block", () => {
-  test("shows what is left per window, the age on the Home's clock, and an exhausted window as reached", async () => {
+  test("shows what is left per window, the age on the Home's clock, and an exhausted window at zero", async () => {
     const host = await mount(<RemoteLinkChildQuota quota={view()} />);
     const section = host.querySelector(".remote-link-child-quota")!;
     expect(section.getAttribute("aria-label")).toBe("Antigravity quota on this Child");
@@ -77,7 +78,7 @@ describe("the block", () => {
     expect(section.textContent).toContain("Received: 2m ago");
     expect(section.textContent).not.toContain("Outdated");
     expect([...section.querySelectorAll("[role=progressbar]")].map(bar => [bar.getAttribute("aria-label"), bar.getAttribute("aria-valuetext")]))
-      .toEqual([["5-hour limit", "80% left"], ["Weekly limit", "Limit reached"], ["cap", "45% left"]]);
+      .toEqual([["5-hour limit", "80% left"], ["Weekly limit", "0% left"], ["cap", "45% left"]]);
     expect(section.textContent).toContain("Spending cap · for information only");
   });
 
@@ -118,7 +119,7 @@ test("the page asks for ?children=1 and puts the block under its own row only", 
   }) as typeof fetch;
   const host = await mount(<RemoteLink apiBase="http://fixture" diagnosticsApiBase="http://fixture" sessionReady />);
   for (let i = 0; i < 100 && !host.querySelector(".remote-link-child-quota"); i += 1) await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
-  expect(paths).toContain("/api/link/status?children=1");
+  expect(paths).toContain("/api/link/status?children=1&routes=1");
   const rows = [...host.querySelectorAll(".remote-link-row")];
   expect(rows.map(item => item.querySelectorAll(".remote-link-child-quota").length)).toEqual([1, 0]);
   expect(rows[0]!.textContent).toContain("Gemini Models");

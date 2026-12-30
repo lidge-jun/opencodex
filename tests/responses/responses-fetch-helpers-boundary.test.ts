@@ -58,7 +58,6 @@ describe("native Codex HTTP upload representation", () => {
   }
 
   test("sends large Unicode JSON as identical UTF-8 bytes without changing request metadata", async () => {
-    // Fewer than 1 MiB of JS code units, but over 1 MiB on the wire.
     const body = JSON.stringify({ input: "é🦊".repeat(200_000) });
     const signal = new AbortController().signal;
     const headers = { "content-type": "application/json", "x-request-test": "preserved" };
@@ -255,7 +254,6 @@ describe("Responses fetch-helper import boundary", () => {
     expect(expectRuntimeImportBoundary(readFileSync(helperPath, "utf8"))).toEqual([
       // Import-free receipt shared with adapter-owned dispatch.
       "../../lib/executor-physical-send-receipt",
-      // Import-free sent-header registry read by the request log (#6911).
       "../../lib/outbound-credential-registry",
       // Import-free proof that the executor preserves destination and credentials.
       "../../lib/passive-key-fetch-proof",
@@ -275,21 +273,24 @@ describe("Responses fetch-helper import boundary", () => {
       // Import-free plugin rewrite slot (src/plugins/upstream-hooks.ts).
       "../../plugins/upstream-hooks",
       "../../providers/request-pacing",
-      // #9434 per-send wire record: an import-free normalizer, and its Response marks (request-pacing only).
       "../../usage/attempt-wire",
       // Turn-state handle redemption at the send (src/server/turn-state-handles.ts); node: built-ins only.
       "../turn-state-handles",
       "./attempt-wire-marks",
-      // Opt-in request-body codec at the final send (#7247); runtime imports are node: built-ins only.
-      // Opt-in incremental Codex WS upload gate; the flag itself lives in src/config.
       "./codex-ws-incremental",
       // Opt-in outbound Codex history slimming at the final send.
       "./history-slim",
+      "./pre-send",
       "./request-compression",
       // Combo admission checked again at the send (src/server/responses/send-admission.ts); node: built-ins only.
       "./send-admission",
       "./ws-upstream",
     ]);
+  });
+
+  test("the pre-send slot reaches only the Bun test entrypoint guard", () => {
+    expect(expectRuntimeImportBoundary(readFileSync(resolve(repoRoot, "src/server/responses/pre-send.ts"), "utf8")))
+      .toEqual(["../../lib/test-home-guard"]);
   });
 
   test("the physical-send receipt is an import-free runtime leaf", () => {

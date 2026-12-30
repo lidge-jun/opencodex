@@ -1,14 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import ProviderWorkspaceShell from "../src/components/provider-workspace/ProviderWorkspaceShell";
 import { LanguageProvider } from "../src/i18n/provider";
 import { readSessionListCache, writeSessionListCache } from "../src/session-list-cache";
 
-const globals = ["document", "window", "navigator", "localStorage", "sessionStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<(typeof globals)[number], unknown>;
-let originalFetch: typeof globalThis.fetch;
+let dom: DomHarness;
 let win: Window;
 let host: HTMLElement;
 let root: Root | null = null;
@@ -142,46 +141,27 @@ function aggregateWindowPayload(weeklyIncomplete: boolean, monthlyIncomplete: bo
 }
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)])) as typeof previous;
-  originalFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(win.navigator, "language", { configurable: true, value: "en-US" });
+  dom = installDom({ navigatorLanguage: "en-US", windowGlobals: ["sessionStorage"], saveGlobals: ["fetch"], createHost: true });
+  win = dom.window;
+  host = dom.host;
   Object.defineProperty(win, "event", { configurable: true, writable: true, value: undefined });
-  Object.defineProperties(globalThis, {
-    document: { configurable: true, value: win.document },
-    window: { configurable: true, value: win },
-    navigator: { configurable: true, value: win.navigator },
-    localStorage: { configurable: true, value: win.localStorage },
-    sessionStorage: { configurable: true, value: win.sessionStorage },
-  });
-  (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   quotaPayload = aggregatePayload();
   rejectQuotaFetch = false;
   quotaFetchOverride = null;
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async (input: string) => {
-      const url = String(input);
-      if (url.includes("/api/provider-quotas") && rejectQuotaFetch) throw new Error("quota unavailable");
-      if (url.includes("/api/provider-quotas") && quotaFetchOverride) return quotaFetchOverride();
-      if (url.endsWith("/api/models")) return Response.json([]);
-      if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
-      const body = url.includes("/api/provider-quotas") ? quotaPayload : {};
-      return quotaResponse(body);
-    },
-  });
-  host = win.document.createElement("div") as unknown as HTMLElement;
-  win.document.body.appendChild(host as never);
+  dom.setFetch((async (input: string) => {
+        const url = String(input);
+        if (url.includes("/api/provider-quotas") && rejectQuotaFetch) throw new Error("quota unavailable");
+        if (url.includes("/api/provider-quotas") && quotaFetchOverride) return quotaFetchOverride();
+        if (url.endsWith("/api/models")) return Response.json([]);
+        if (url.endsWith("/api/selected-models")) return Response.json({ selected: {}, available: {}, liveModelCounts: {} });
+        const body = url.includes("/api/provider-quotas") ? quotaPayload : {};
+        return quotaResponse(body);
+      }) as typeof fetch);
 });
 
 afterEach(async () => {
-  if (root) {
-    const current = root;
-    await act(async () => { current.unmount(); });
-    root = null;
-  }
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
-  Object.defineProperty(globalThis, "fetch", { configurable: true, value: originalFetch });
+  await dom.teardown(root);
+  root = null;
 });
 
 async function mountShell(quotaRefreshEpoch = 0, targetKey?: string) {
@@ -212,9 +192,9 @@ test("provider quota fetch preserves aggregate capacity through shell state and 
 
   const text = host.textContent ?? "";
   expect(text).toContain("Configured-weight pool estimate");
-  expect(text).toContain("31% used");
+  expect(text).toContain("70% left");
   expect(text).toContain("Current effective account · pro");
-  expect(text).toContain("8%");
+  expect(text).toContain("92% left");
   // #3155 split these: an uncalibrated plan is COUNTED at baseline, so it is no longer
   // reported as excluded. The exclusion line now says only what it can prove.
   expect(text).toContain("Incomplete coverage: 1 account(s) excluded");
@@ -238,9 +218,9 @@ test("quota cache is target-scoped and resets immediately on target change", asy
   globalThis.fetch = (async () => await new Promise<Response>(() => {})) as typeof fetch;
 
   await mountShell(0, "hub-b");
-  expect(host.textContent).toContain("77% used");
+  expect(host.textContent).toContain("23% left");
   await mountShell(0, "hub-a");
-  expect(host.textContent).not.toContain("77% used");
+  expect(host.textContent).not.toContain("23% left");
 });
 
 test("successful empty quota response removes cached providers and updates session cache", async () => {
@@ -272,7 +252,7 @@ test("expired session quota is rejected and a failed fetch cannot keep it render
 
   const text = host.textContent ?? "";
   expect(text).not.toContain("Configured-weight pool estimate");
-  expect(text).not.toContain("99% used");
+  expect(text).not.toContain("1% left");
   expect(readSessionListCache(QUOTA_CACHE_KEY)).toEqual({});
 });
 
@@ -291,7 +271,7 @@ test("a cancelled superseded quota rejection cannot rewrite state or session cac
   await mountShell(0);
   await mountShell(1);
   expect(calls).toBe(2);
-  expect(host.textContent ?? "").toContain("63% used");
+  expect(host.textContent ?? "").toContain("37% left");
   const cached = readSessionListCache(QUOTA_CACHE_KEY);
   const writes: string[] = [];
   const storage = win.sessionStorage as unknown as Storage;
@@ -311,7 +291,7 @@ test("a cancelled superseded quota rejection cannot rewrite state or session cac
 
   expect(writes).toEqual([]);
   expect(readSessionListCache(QUOTA_CACHE_KEY)).toEqual(cached);
-  expect(host.textContent ?? "").toContain("63% used");
+  expect(host.textContent ?? "").toContain("37% left");
 });
 
 test("all-stale response renders coverage only without a numeric fallback", async () => {
@@ -341,7 +321,7 @@ test("all-stale response renders coverage only without a numeric fallback", asyn
   const text = host.textContent ?? "";
   expect(text).not.toContain("Configured-weight pool estimate");
   expect(text).not.toContain("Current effective account");
-  expect(text).not.toContain("80% used");
+  expect(text).not.toContain("20% left");
   expect(text).toContain("Incomplete coverage: 2 account(s) excluded");
 });
 
@@ -386,7 +366,7 @@ test("a fully included pool still surfaces the uncalibrated-plan notice", async 
   const text = host.textContent ?? "";
   expect(text).toContain("1 account(s) on an uncalibrated plan are counted at the baseline seat weight");
   expect(text).not.toContain("Incomplete coverage");
-  expect(text).toContain("44% used");
+  expect(text).toContain("56% left");
 });
 
 test("coverage-only API report remains visible in the rate-limit overview", async () => {
@@ -417,7 +397,7 @@ test("coverage-only API report remains visible in the rate-limit overview", asyn
   expect(text).toContain("Incomplete coverage: 3 account(s) excluded");
   expect(text).toContain("1 account(s) on an uncalibrated plan are counted at the baseline seat weight");
   expect(text).not.toContain("No rate-limit data yet");
-  expect(text).not.toMatch(/\d+(?:\.\d+)?% used/);
+  expect(text).not.toMatch(/\d+(?:\.\d+)?% (?:left|used)/);
 });
 
 test("mixed-window coverage uses a distinct warning without whole-account exclusion", async () => {

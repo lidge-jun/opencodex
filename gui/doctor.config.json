@@ -5,7 +5,6 @@
   "ignore": {
     "files": [
       "dist/**",
-      "classic/**",
       "node_modules/**"
     ],
     "overrides": [
@@ -14,26 +13,213 @@
           "src/pages/Models.tsx"
         ],
         "rules": [
-          "react-hooks/exhaustive-deps"
+          "react-hooks/exhaustive-deps",
+          "react-doctor/no-giant-component"
+        ]
+      },
+      {
+        "files": [
+          "src/App.tsx",
+          "src/components/AddProviderModal.tsx",
+          "src/components/CodexAccountPool.tsx",
+          "src/components/ComboWorkspace.tsx",
+          "src/components/MemoryObservabilityCard.tsx",
+          "src/components/ModelPriceDialog.tsx",
+          "src/components/ModelSettingsDialog.tsx",
+          "src/components/apikeys-workspace/ApiKeysListPanel.tsx",
+          "src/components/apikeys-workspace/ApiKeysWorkspace.tsx",
+          "src/components/codex-account-reset-modal.tsx",
+          "src/components/codex-set/BaseVariantDialog.tsx",
+          "src/components/combo-workspace-detail-panel.tsx",
+          "src/components/models/CustomModelDialog.tsx",
+          "src/components/pool/AccountPoolBar.tsx",
+          "src/components/provider-catalog/ProviderCatalog.tsx",
+          "src/components/provider-workspace/AnthropicAccountPoolSettings.tsx",
+          "src/components/provider-workspace/AnthropicResetGrants.tsx",
+          "src/components/provider-workspace/ProviderAuthPanel.tsx",
+          "src/components/provider-workspace/ProviderDetails.tsx",
+          "src/components/provider-workspace/ProviderOverview.tsx",
+          "src/components/provider-workspace/ProviderSettings.tsx",
+          "src/components/provider-workspace/ProviderWorkspaceShell.tsx",
+          "src/components/session-inspector/PromptInspector.tsx",
+          "src/components/sidebar-nav.tsx",
+          "src/components/subagents-workspace/SubagentDelegationSection.tsx",
+          "src/components/telemetry-profile-card.tsx",
+          "src/pages/Advisor.tsx",
+          "src/pages/ApiKeys.tsx",
+          "src/pages/ClaudeCode.tsx",
+          "src/pages/ClaudeDesktop.tsx",
+          "src/pages/Combos.tsx",
+          "src/pages/CompatibilityMatrix.tsx",
+          "src/pages/Providers.tsx",
+          "src/pages/RemoteLink.tsx",
+          "src/pages/RoutingProfiles.tsx",
+          "src/pages/Sessions.tsx",
+          "src/pages/Startup.tsx",
+          "src/pages/Subagents.tsx",
+          "src/pages/codex-set-prompt.tsx",
+          "src/pages/integrations/FileIntegrationPage.tsx",
+          "src/pages/integrations/IntegrationsOverview.tsx",
+          "src/pages/usage-companion-panel.tsx",
+          "src/ui.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-giant-component"
+        ]
+      },
+      {
+        "files": [
+          "src/components/CodexPoolStrategySetting.tsx",
+          "src/components/CompactionRoutingPanel.tsx",
+          "src/components/MainAccountHardLockSetting.tsx",
+          "src/components/MemoryModelsPanel.tsx",
+          "src/components/ModelPriceDialog.tsx",
+          "src/components/UltraFastTierSetting.tsx",
+          "src/components/apikeys-workspace/ApiKeysListPanel.tsx",
+          "src/components/apikeys-workspace/ApiKeysWorkspace.tsx",
+          "src/components/pool/AccountPoolBar.tsx",
+          "src/components/provider-workspace/AnthropicAccountPoolSettings.tsx",
+          "src/components/provider-workspace/ProviderBulkCompletionTest.tsx",
+          "src/components/provider-workspace/ProviderSettings.tsx",
+          "src/pages/ClaudeDesktop.tsx",
+          "src/pages/LogsHistory.tsx",
+          "src/pages/RemoteLink.tsx",
+          "src/pages/RemoteLinkPathControls.tsx",
+          "src/pages/RemoteLinkRecoveryPanel.tsx",
+          "src/pages/RoutingProfiles.tsx",
+          "src/pages/Sessions.tsx",
+          "src/pages/Subagents.tsx",
+          "src/pages/codex-cli-update.tsx",
+          "src/pages/codex-desktop-compatibility.tsx",
+          "src/pages/desktop-compatibility-startup-setting.tsx",
+          "src/pages/integrations/LazyCodexRoleModels.tsx"
+        ],
+        "rules": [
+          "react-doctor/prefer-useReducer"
+        ]
+      },
+      {
+        "files": [
+          "src/components/QuotaBars.tsx",
+          "src/components/provider-workspace/ProviderRail.tsx"
+        ],
+        "rules": [
+          "react-doctor/only-export-components"
+        ]
+      },
+      {
+        "files": [
+          "src/components/CodexAccountPool.tsx",
+          "src/components/CodexPoolStrategySetting.tsx",
+          "src/pages/Combos.tsx",
+          "src/pages/CompatibilityMatrix.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-pass-data-to-parent"
+        ]
+      },
+      {
+        "files": [
+          "src/components/CodexAccountPool.tsx",
+          "src/components/ModelPickerOrderEditor.tsx",
+          "src/components/provider-workspace/ProviderSettings.tsx",
+          "src/components/subagents-workspace/SubagentForceControl.tsx",
+          "src/pages/Combos.tsx",
+          "src/pages/CompatibilityMatrix.tsx",
+          "src/pages/RoutingProfiles.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-pass-live-state-to-parent"
+        ]
+      },
+      {
+        "files": [
+          "src/components/CodexAccountPool.tsx",
+          "src/components/provider-workspace/AgyAccounts.tsx",
+          "src/components/provider-workspace/ProviderSettings.tsx",
+          "src/components/subagents-workspace/SubagentForceControl.tsx",
+          "src/pages/Combos.tsx",
+          "src/pages/CompatibilityMatrix.tsx"
+        ],
+        "rules": [
+          "react-doctor/no-prop-callback-in-effect"
+        ]
+      },
+      {
+        "files": [
+          "src/components/AddProviderModal.tsx",
+          "src/components/codex-set/BaseVariantDialog.tsx",
+          "src/components/codex-set/CustomLayerDialog.tsx",
+          "src/components/models/CustomModelDialog.tsx",
+          "src/components/models/ModelsGlobalControls.tsx",
+          "src/components/models-page/ModelsContextSettingsModal.tsx",
+          "src/components/provider-workspace/ProviderDialogs.tsx",
+          "src/components/session-inspector/FormattingOptionsMenu.tsx",
+          "src/components/sidebar-rail-foot.tsx",
+          "src/components/storage-page/ArchivedCleanupPanel.tsx",
+          "src/components/storage-page/QuarantineTrashPanel.tsx",
+          "src/pages/codex-set-prompt.tsx",
+          "src/pages/dashboard-vision-popover.tsx",
+          "src/ui.tsx"
+        ],
+        "rules": [
+          "react-doctor/prefer-html-dialog"
+        ]
+      },
+      {
+        "files": [
+          "src/components/CodexPoolStrategySetting.tsx",
+          "src/components/ModelPriceDialog.tsx",
+          "src/components/codex-account-reset-modal.tsx",
+          "src/components/codex-set/BaseVariantDialog.tsx",
+          "src/components/codex-set/CustomLayerDialog.tsx",
+          "src/components/provider-workspace/ProviderDetails.tsx",
+          "src/pages/RoutingProfiles.tsx"
+        ],
+        "rules": [
+          "react-doctor/rerender-state-only-in-handlers"
+        ]
+      },
+      {
+        "files": [
+          "src/codex-weekly-conflict.ts",
+          "src/components/CodexCreditsRow.tsx",
+          "src/components/QuotaBars.tsx",
+          "src/components/main-hard-lock-banner.tsx",
+          "src/components/quota-summary-bar/QuotaSummaryBar.tsx",
+          "src/components/storage-page/ArchivedCleanupPanel.tsx",
+          "src/components/telemetry-profile-card.tsx",
+          "src/components/v2-usage/usage-activity.tsx",
+          "src/components/v2-usage/usage-breakdown.tsx",
+          "src/components/v2-usage/usage-metrics.tsx",
+          "src/components/v2-usage/usage-source.ts",
+          "src/components/v2-usage/usage-toolbar.tsx",
+          "src/pages/Home.tsx",
+          "src/pages/tray/TrayUsage.tsx",
+          "src/quota/unified-model.ts"
+        ],
+        "rules": [
+          "react-doctor/js-hoist-intl"
+        ]
+      },
+      {
+        "files": [
+          "src/components/AddProviderModal.tsx",
+          "src/components/sidebar-nav.tsx",
+          "src/pages/Sessions.tsx",
+          "src/pages/dashboard-vision-popover.tsx",
+          "src/pages/usage-companion-panel.tsx",
+          "src/ui.tsx"
+        ],
+        "rules": [
+          "react-doctor/prefer-use-effect-event"
         ]
       }
     ]
   },
   "rules": {
     "react-doctor/no-fetch-in-effect": "off",
-    "react-doctor/no-giant-component": "off",
-    "react-doctor/prefer-useReducer": "off",
-    "react-doctor/no-pass-live-state-to-parent": "off",
-    "react-doctor/no-pass-data-to-parent": "off",
-    "react-doctor/no-prop-callback-in-effect": "off",
-    "react-doctor/no-derived-state": "off",
-    "react-doctor/no-derived-state-effect": "off",
-    "react-doctor/only-export-components": "off",
-    "react-doctor/prefer-html-dialog": "off",
-    "react-doctor/js-hoist-intl": "off",
     "react-doctor/no-loading-flag-reset-outside-finally": "off",
-    "react-doctor/rerender-state-only-in-handlers": "off",
-    "react-doctor/prefer-use-effect-event": "off",
     "react-doctor/js-combine-iterations": "off"
   }
 }

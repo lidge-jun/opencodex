@@ -8,6 +8,7 @@ import { ownsRetirement, resumedRevokeJournal, revokeOperationDigest } from "../
 import { acquireAliasLock } from "../../src/link/alias-lock";
 import { claimLinkRetirement, disownLinkRetirement, readLinkRetirement } from "../../src/link/retirement";
 import { linkSuspendedByRevoke, OPERATION_JOURNAL_MAX_RECENT_SETTLED, OPERATION_JOURNAL_MAX_UNSETTLED, readOperationsJournal, resolveLinkOperation, writeOperationsJournal, type LinkOperation } from "../../src/link/operations-journal";
+import { getConfigPath, getDefaultConfig } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import type { SshRunner, SshRunResult } from "../../src/link/ssh-runner";
@@ -130,7 +131,6 @@ test("a purge without the Child's report keeps the link; the Child may have chan
   expect(h.journal().operations[0]!.receipt).toBeUndefined();
   expect(h.restarts).toBe(0);
   expect(linkSuspendedByRevoke(h.journalPath, LINK)).toBe(true);
-  // The hold goes before the outcome is written: a reload in that window must already find the link suspended.
   expect(h.suspendedAtHoldRelease).toEqual([true]);
 });
 
@@ -253,7 +253,6 @@ test("a recorded revoke entry pruned between the read and the replay falls throu
   writeOperationsJournal(h.journalPath, { version: 1, operations: [{ operationId: OP, kind: "revoke", alias: ALIAS, linkId: LINK, digest: revokeOperationDigest({ linkId: LINK, purge: true, force: false }),
     createdAt: at, updatedAt: at, state: "committed", finishedAt: at, effects: [] }] });
   writeOperationsJournal(gonePath, { version: 1, operations: [] });
-  // The first read sees the entry; every later one sees the journal after another write pruned it.
   let reads = 0;
   h.setJournalPath(() => (reads++ === 0 ? h.journalPath : gonePath));
   const revoked = await h.revoke({ purge: true, operationId: OP });
@@ -450,6 +449,27 @@ test("a journalled revoke that died after claiming its receipt, with the link st
   expect(h.ssh).toEqual([]);
 });
 
+test.each(["the operation", "a force that took its receipt over"])("a resumed revoke is refused beside a config file from a later build before anything stops, receipt held by %s", async holder => {
+  const h = harness();
+  const receipt = claimLinkRetirement(record(), root, () => h.store, "purge", OP);
+  if (holder !== "the operation") disownLinkRetirement(receipt, root);
+  const held = readLinkRetirement(LINK, root);
+  const at = new Date(NOW).toISOString();
+  writeOperationsJournal(h.journalPath, { version: 1, operations: [{
+    operationId: OP, kind: "revoke", alias: ALIAS, linkId: LINK, digest: revokeOperationDigest({ linkId: LINK, purge: true, force: false }),
+    createdAt: at, updatedAt: at, state: "open", effects: [],
+  } as LinkOperation] });
+  writeFileSync(getConfigPath(), JSON.stringify({ ...getDefaultConfig(), openaiProviderTierVersion: 3 }));
+  await expect(h.revoke({ purge: true, operationId: OP })).rejects.toThrow("written by newer version");
+  expect([h.stops, h.ssh, h.store.links.length, h.config.apiKeys!.length]).toEqual([[], [], 1, 1]);
+  expect(h.journal().operations[0]!.state).toBe("open");
+  expect(readLinkRetirement(LINK, root)).toEqual(held);
+  // Once this version can read the file again, the same request finishes the revoke.
+  writeFileSync(getConfigPath(), JSON.stringify(getDefaultConfig()));
+  expect((await h.revoke({ purge: true, operationId: OP })).body.outcome).toBe("committed");
+  expect(h.store.links).toEqual([]);
+});
+
 test("a resolved unknown revoke whose cleanup then finishes on repeat settles committed without its resolution", async () => {
   const h = harness();
   const intent = join(root, "route-intent.json");
@@ -609,7 +629,6 @@ test("a failed_clean owner whose removal resumes from its receipt settles commit
 
 test("an open revoke whose record is gone does not replay committed while another identity's receipt is outstanding", async () => {
   const h = harness();
-  // Its own receipt was replaced by one without its operation id: the post-commit work is not known to be done.
   claimLinkRetirement(record(), root, () => h.store, "force");
   h.store = { ...h.store, links: [] };
   const at = new Date(NOW).toISOString();
@@ -710,7 +729,6 @@ test.each([true, false])("a plain --force finishes a receipt whose owner a dead 
   expect(h.ssh.length).toBe(ssh);
   expect(h.store.links).toEqual([]);
   expect(readLinkRetirement(LINK, root)).toBeNull();
-  // The owner was settled as its own replay would settle it while its receipt was outstanding, and keeps that.
   expect(h.journal().operations[0]!.state).toBe("unknown");
   expect((await h.revoke({ purge: true, operationId: OP })).body.outcome).toBe("unknown");
 });
@@ -975,7 +993,6 @@ test.skipIf(process.platform !== "darwin")("a plain --force that cannot disown t
 });
 
 test("a plain --force settles the owner it took over before clearing the receipt, so a crash after the clear cannot credit the owner", async () => {
-  // The owner wrote its record_removed intent and died before the store write.
   let broken = false;
   // A directory where the journal file belongs fails both its read (EISDIR) and its write on every
   // platform. A path under a file did not: Windows reports ENOENT there, which the journal rightly
@@ -988,7 +1005,6 @@ test("a plain --force settles the owner it took over before clearing the receipt
     createdAt: AT_ISO, updatedAt: AT_ISO, state: "open",
     effects: [{ effect: "key_revoked", phase: "intent", at: AT_ISO }, { effect: "key_revoked", phase: "done", at: AT_ISO }, { effect: "record_removed", phase: "intent", at: AT_ISO }],
   } as LinkOperation] });
-  // The force removes the record; the journal then becomes unwritable (at the post-commit reload) before the owner settles.
   const forced = await h.revoke({ force: true });
   expect(forced.status).toBe(500);
   expect(h.store.links).toEqual([]);
@@ -1078,7 +1094,6 @@ test("a disowned receipt pins its former owner past retention, so a later failed
     operationId: "other-op", kind: "revoke", alias: "other-alias", linkId: "lnk_fedcba9876543210", digest: revokeOperationDigest({ linkId: "lnk_fedcba9876543210", purge: false, force: true }),
     createdAt: AT_ISO, updatedAt: AT_ISO, state: "unknown", finishedAt: AT_ISO, error: { code: "operation_interrupted", status: 409 }, effects: [],
   } as LinkOperation] });
-  // An unrelated journal write prunes what has outlived retention; the former owner is pinned by the receipt.
   expect(resolveLinkOperation(h.journalPath, "other-op", NOW, ownsRetirement)).not.toBeNull();
   expect(h.journal().operations.map(op => op.operationId)).toContain(OP);
   expect((await h.revoke({ force: true })).status).toBe(502);
@@ -1130,7 +1145,6 @@ test("a failed_clean receipt owner refused at the tombstone limit finishes with 
   // A new id cannot take the removal over while this operation owns its receipt.
   const other = await h.revoke({ force: true, operationId: "detach-other" });
   expect({ status: other.status, code: code(other) }).toEqual({ status: 409, code: "link_retirement_owned" });
-  // Once capacity is freed, the original id resumes and finishes (the CLI's guidance: repeat the same id first).
   removeTombstone("lnk_" + (0).toString(16).padStart(16, "0"), tombstonesPath());
   const resumed = await h.revoke({ force: true, operationId: OP });
   expect({ status: resumed.status, outcome: resumed.body.outcome }).toEqual({ status: 200, outcome: "committed" });

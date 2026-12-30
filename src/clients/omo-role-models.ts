@@ -1,13 +1,4 @@
-/**
- * omo (Codex / LazyCodex)'s per-role model setting, `"[codex]".agents.<role>.model` in `~/.omo/omo.jsonc`.
- * The section name carries its brackets: LazyCodex reads `[codex]`, and its strict loader drops a
- * bare `codex` key as unknown, so a pick written there never reaches a role.
- *
- * LazyCodex 5.1.1 and later reads it, and callers reach this only after `detectLazyCodex`
- * says LazyCodex is installed. The file is omo's, so this writes only on an explicit
- * dashboard or CLI pick, never creates the file, and refuses a file with comments: the write
- * re-serializes JSON, and a comment the user wrote would be lost without a word.
- */
+/** omo (Codex / LazyCodex)'s per-role model setting, `"[codex]".agents.<role>.model` in `~/.omo/omo.jsonc`. */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -133,11 +124,7 @@ function serialize(text: string, doc: JsonObject): string {
   return text.startsWith("\ufeff") ? `\ufeff${out}` : out;
 }
 
-/**
- * The one rewrite of omo.jsonc that every role edit goes through, checked and not yet written.
- * `edit` sees what a role's entry holds now and says what to change in it. An entry a removed model
- * leaves empty goes away, since only a write that added the model can have created it.
- */
+/** The one rewrite of omo.jsonc that every role edit goes through, checked and not yet written. */
 export function planOmoRoles(
   roles: readonly string[],
   edit: (role: string, held: OmoRoleEntry) => OmoRoleEdit,
@@ -178,10 +165,6 @@ export function planOmoRoles(
 /**
  * `reasoning` left undefined keeps the entry's level; null removes it, so a level LazyCodex cannot
  * express does not leave a stale one behind for its next install to apply.
- * `model` left undefined keeps the entry's model, so an effort-only save of a role that inherits
- * its model never adds a pin here. LazyCodex declares both keys optional, so an entry may carry
- * `reasoning` alone; an absent entry is created only when there is a value to put in it.
- * `onReplace` receives the entry as it was, before anything is written, so the history can put it back.
  */
 export function writeOmoRoleModel(
   role: string,

@@ -15,7 +15,6 @@ export function nativeReplayBytes(blob: string): number {
   return /[^\x00-\x7f]/.test(blob) ? 2 * blob.length : blob.length;
 }
 
-/** The body holds the same replay strings, so their charge ends before the whole body is charged. */
 export function transferNativeReplayToBody(budget: TranslatorBudget, bodyBytes: number, replayBytes: number): void {
   budget.releaseRetained(replayBytes, { kind: "reasoning" });
   budget.chargeRetained(bodyBytes, { kind: "request_copies" });

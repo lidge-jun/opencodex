@@ -4,10 +4,6 @@ import { cn } from "@/lib/utils";
 import { iconButton } from "./classes";
 import { QuestionIcon } from "./HelpDisclosure";
 
-/**
- * A "?" disclosure toggle for longer explanations. The text stays in the document while
- * closed (`hidden`), so it remains discoverable and testable while taking no space until opened.
- */
 export function useHelpDisclosure(label: string, options?: { surface?: "panel" | "inset" }) {
   const t = useT();
   const [open, setOpen] = useState(false);

@@ -1,9 +1,3 @@
-/**
- * Claude Desktop picker mode: the one server-side controller for every picker mutation.
- *
- * While a server runs, enable, disable and Desktop mode transitions run here, serialized by one
- * lock (devlog/_fin/260924_claude_desktop_picker_mode/030_wp4_picker_activation.md, D11).
- */
 import type { OcxConfig } from "../types";
 import { claudeDesktopIntegrationEnabled } from "../codex/desired-state";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
@@ -78,7 +72,6 @@ export interface DesktopPickerControllerDeps {
   persistPreference: (value: boolean) => boolean;
   /** Bound picker CONNECT proxy port (Desktop's egress), or null when it is not running. */
   proxyPort: () => number | null;
-  /** Bind a dormant relay on explicit enable, under the controller's mutation lock. */
   ensureProxy?: () => Promise<void>;
   configDir: string;
   persistentAuthority?: { store?: PickerCaStore };
@@ -361,10 +354,6 @@ export function offlinePickerStatus(config: OcxConfig, platform: NodeJS.Platform
   return emptyStatus(config, platform, reason);
 }
 
-/**
- * Run a Desktop mode transition under the controller lock, or, with no controller, with offline
- * ops: disableLocked removes leftover picker artifacts; enableLocked reports proxy_unavailable.
- */
 export function runDesktopTransition<T>(
   controller: DesktopPickerController | null,
   fn: (ops: DesktopPickerOps) => Promise<T>,

@@ -1,14 +1,3 @@
-/**
- * Last upstream token-refresh result per OAuth account, for the account diagnostics route.
- *
- * Process-local and keyed by config home, login slot, account id and login incarnation (the account's
- * `loginId`, which every login mints anew). The refresh path passes the account row it read the
- * dispatched credential from, and the home and incarnation are taken from that moment, so a login that
- * replaces the account before or during the refresh never inherits the old credential's result. A restart, or a server for another home, starts with no result, which the
- * route reports as `lastRefresh: null`. At most `MAX_OAUTH_REFRESH_OUTCOMES` entries are kept, least
- * recently written first out. A failure is reduced to a
- * fixed reason (and an HTTP status when the error carries one); no error text, token or email is kept.
- */
 import { getConfigDir } from "../config/paths";
 import { oauthCredentialSlot } from "./credential-siblings";
 import type { ProviderAccount } from "./types";

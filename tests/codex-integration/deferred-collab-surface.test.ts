@@ -1,12 +1,3 @@
-/**
- * Deferred V1 collaboration evidence from the codex-rs `<tools>` world-state fragment (#6844).
- *
- * With tool search, codex-rs defers the V1 tools under `multi_agent_v1` and renders none of them,
- * so the code-mode listing (code-mode-collab-surface.test.ts) proves nothing. Fragment shapes follow
- * core/src/context/world_state/tools.rs and tools_budget.rs: a snapshot, then Added/Removed diffs,
- * the empty-state notice, name-only rows and omission lines. Requests go through parseRequest so
- * the developer items and tool envelopes take the production path.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,7 +39,6 @@ function exec(description = EXEC_TEMPLATE): Record<string, unknown> {
   return { type: "custom", name: "exec", description, format: { type: "grammar", syntax: "lark", definition: "start: /.+/" } };
 }
 
-/** A code-mode-only Codex envelope whose exec lists no collaboration tool (V1 deferred). */
 function codeModeTools(execTool: Record<string, unknown> = exec(), extra: unknown[] = []): unknown[] {
   return [
     { type: "namespace", name: "functions", description: "", tools: [execTool, fn("wait"), fn("request_user_input")] },
@@ -265,7 +255,6 @@ describe("deferred V1 evidence across previous_response_id continuations", () =>
     else process.env["OPENCODEX_HOME"] = priorHome;
   });
 
-  /** Stores one turn and returns the next request expanded from it. */
   function turn(id: string, request: Record<string, unknown>, nextInput: unknown[]): Record<string, unknown> {
     rememberResponseState(request, { id, status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }] }, undefined, { force: true });
     return expandPreviousResponseInput({ ...body(codeModeTools(), nextInput), previous_response_id: id, store: false }) as Record<string, unknown>;

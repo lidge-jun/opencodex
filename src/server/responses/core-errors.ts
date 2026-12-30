@@ -103,8 +103,6 @@ export function normalizeUpstreamErrorText(text: string, fallback: string): Norm
       code = identity.code.trim();
     }
     if (!code) {
-      // OpenRouter carries its classification in metadata.reason beside a numeric code;
-      // without this the combo classifiers see no structured code at all.
       const metadata = source.metadata;
       if (metadata !== null && typeof metadata === "object" && !Array.isArray(metadata)) {
         const reason = (metadata as Record<string, unknown>).reason;
@@ -258,26 +256,11 @@ export function comboUnavailable(comboId: string, now = Date.now(), exclusion?: 
 
 
 
-
-/**
- * Build the 499 JSON error the proxy returns when the client disconnects before the
- * response completes (`client_cancelled`).
- */
 export function clientCancelledResponse(): Response {
   return markProxyError(formatErrorResponse(499, "client_cancelled", "Client cancelled request"));
 }
 
-/**
- * The Responses answer to a local Anthropic pool refusal (`AnthropicAccountCooldownError`).
- *
- * When every held account is out on spent quota the refusal is a usage limit (#6991), which the
- * Codex client stops on and renders with its reset time; anything else stays the retryable
- * `rate_limit_error` it always was. A combo child keeps the retryable form and wording: the combo
- * hops on any 429 and rebuilds the body anyway, and `isAnthropicPoolLocalRefusal` in
- * `core-combo.ts` deliberately cools the target for the short local fallback, which a usage-limit
- * code or usage-limit prose would stretch to the ten-minute exhaustion fallback in
- * `combos/failover.ts`.
- */
+/** The Responses answer to a local Anthropic pool refusal (`AnthropicAccountCooldownError`). */
 export function anthropicPoolCooldownResponse(
   refusal: {
     message: string;
@@ -309,11 +292,6 @@ export function isLocalOAuthPoolRefusal(error: unknown): error is LocalOAuthPool
     || error instanceof AnthropicAccountCooldownError;
 }
 
-/**
- * Shared local OAuth / Anthropic pool refusal response builder.
- * Preserves typed 403 pause, 401 sign-in, and 429 cooldown/usage-limit refusals
- * across adapter dispatch and hosted sidecar loops without misreporting them as 502.
- */
 export function localOAuthPoolRefusalResponse(
   error: unknown,
   options: { comboAttempt?: boolean; logCtx?: { errorCode?: string } } = {},

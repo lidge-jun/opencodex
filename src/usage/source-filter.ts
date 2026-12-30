@@ -5,12 +5,7 @@ export const USAGE_SOURCE_CLIENTS = [
   "all", "codex", "orca", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside", "antigravity", "agy", "t3code", "goat", ...OPENVIKING_USAGE_CLIENTS, "other", "unknown",
 ] as const;
 export type UsageSourceClient = (typeof USAGE_SOURCE_CLIENTS)[number];
-/**
- * The client labels a `codex` source filter includes, beyond legacy Codex-surface rows.
- *
- * The SQL candidate index derives its `IN (...)` list from this roster, so adding a Codex
- * client here cannot silently narrow a filtered usage query.
- */
+/** The client labels a `codex` source filter includes, beyond legacy Codex-surface rows. */
 export const USAGE_CODEX_CLIENT_LABELS = ["codex_cli", "codex_desktop", "codex_ide"] as const;
 export type UsageDeviceFilter = { kind: "all" | "no-key" | "unconfigured" } | { kind: "key"; id: string };
 export interface UsageSourceFilter { client: UsageSourceClient; device: UsageDeviceFilter }

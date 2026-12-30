@@ -6,10 +6,6 @@ import { isDebugFlagEnabled } from "./debug-shared";
 
 const FLAGS = ["debug", "usage", "injection", "claude"] as const;
 
-/*
- * The four debug switches as one settings card: what the tab is for in one line, then a
- * switch row per stream. Turning a stream on is what fills the live tail below.
- */
 export function DebugSettingsPanel({
   debug,
   debugBusy,

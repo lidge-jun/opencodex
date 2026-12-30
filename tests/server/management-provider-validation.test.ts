@@ -939,7 +939,6 @@ describe("provider management validation", () => {
       modelAdapters: { "provider-image-model": "openai-chat" },
       modelPreferHostedTools: { "provider-image-model": ["image_generation"] },
     })).toContain("requires the openai-responses wire");
-    // Explicit custom-gateway preferences no longer inherit the retired native Spark rule.
     expect(providerManagementConfigError("custom", {
       adapter: "openai-responses",
       baseUrl: "https://api.openai.com/v1",
@@ -1314,7 +1313,6 @@ describe("provider management validation", () => {
     }
   });
 
-  // #1409: the add/edit form's payload type has no member for contextWindow or
   test("canonical OpenAI can set, clear, and persist annotateEmptyToolOutputs via PATCH", async () => {
     // The canonical seed comparison rejects any provider that diverges from the built-in
     // transport seed, so a user-owned overlay must be stripped from the comparison candidate
@@ -1502,8 +1500,6 @@ describe("provider management validation", () => {
         expect(response.status).toBe(400);
         expect(await response.json()).toMatchObject({ error: expect.stringContaining("autoReviewModel") });
       }
-      // POST carries the same prohibition: the clear forms are normalized away before the
-      // merged-row guard, so they have to be rejected on the submitted body instead.
       for (const body of [
         { autoReviewModel: null },
         { autoReviewModelOverrides: {} },
@@ -1666,7 +1662,6 @@ describe("provider management validation", () => {
       });
       expect(patch.status).toBe(200);
       expect(loadConfig().providers.openai?.modelContextWindows).toEqual({ "gpt-5.6-luna": 900000 });
-      // The alias overlay itself must survive the patch untouched.
       expect(loadConfig().providers.openai?.defaultAliases).toBe(true);
     } finally {
       resolvedError.mockRestore();
@@ -1809,7 +1804,6 @@ describe("provider management validation", () => {
   });
 
 
-  // #1409: the add/edit form's payload type has no member for contextWindow or
   test("provider POST overwrite preserves an explicit annotateEmptyToolOutputs: false", async () => {
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
@@ -1834,9 +1828,6 @@ describe("provider management validation", () => {
       expect(create.status).toBe(200);
       expect(loadConfig().providers.deepseek?.annotateEmptyToolOutputs).toBe(false);
 
-      // DeepSeek carries a registry default of `true`. An overwrite that says nothing about
-      // annotation must not resurrect it: the operator turned the annotation OFF on purpose,
-      // and enrichment cannot tell "client omitted" from "registry supplied" once it has run.
       const overwrite = await fetch(new URL("/api/providers", server.url), {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -1852,8 +1843,6 @@ describe("provider management validation", () => {
       expect(overwrite.status).toBe(200);
       expect(loadConfig().providers.deepseek?.annotateEmptyToolOutputs).toBe(false);
 
-      // The stored value is only half the contract — assert the RUNTIME resolution too, since
-      // router.ts backfills the registry default beneath user entries at resolve time.
       const { routedProviderConfig } = await import("../../src/router");
       const stored = loadConfig().providers.deepseek;
       expect(stored).toBeDefined();
@@ -1880,11 +1869,6 @@ describe("provider management validation", () => {
     }
   });
 
-  // #1409: the add/edit form's payload type has no member for contextWindow or
-  // modelContextWindows, so an overwrite arrives without them. Registry enrichment then fills
-  // the absent fields from the seed and the stored row loses the user's values — for
-  // opencode-go the seed is exactly {"kimi-k3": 262144}, which is what the reporter found in
-  // place of their deepseek-v4-flash override.
   describe("provider POST overwrite preserves hand-edited context windows (#1409)", () => {
     // These save/merge assertions do not depend on live DNS destination discovery.
     let resolvedDestination: ReturnType<typeof spyOn<typeof destinationPolicy, "providerDestinationResolvedError">>;
@@ -1998,7 +1982,6 @@ describe("provider management validation", () => {
       try {
         expect((await seedProvider(server.url, {})).status).toBe(200);
 
-        // No prior row exists, so enrichment is authoritative and the seed must land.
         expect(loadConfig().providers["opencode-go"]?.modelContextWindows).toBeDefined();
       } finally {
         await server.stop(true);
@@ -2018,7 +2001,6 @@ describe("provider management validation", () => {
         });
         expect(patch.status).toBe(200);
 
-        // Deletion is an explicit null through PATCH, which the POST carry-over must not undo.
         expect(loadConfig().providers["opencode-go"]?.modelContextWindows?.["deepseek-v4-flash"]).toBeUndefined();
       } finally {
         await server.stop(true);
@@ -3457,8 +3439,6 @@ describe("provider management validation", () => {
   });
 
   test("PATCH destination benchmark exception stays scoped to the canonical openai row", async () => {
-    // A non-canonical openai row and any OpenAI-LOOKING custom provider must not inherit
-    // the fake-IP exception: their PATCHes still fail closed on benchmark answers.
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -3504,7 +3484,6 @@ describe("provider management validation", () => {
         { allowBenchmarkAddresses: false },
       );
 
-      // Non-canonical row named "openai"-adjacent: no exception either.
       const openaiProxy = await patch("openai-proxy", { defaultModel: "gpt-x" });
       expect(openaiProxy?.status).toBe(400);
       expect(resolvedError).toHaveBeenCalledWith(
@@ -3923,7 +3902,6 @@ describe("provider management validation", () => {
           codexAccountMode: "pool",
         });
 
-        // Second load proves the persisted row survives config-schema restart checks.
         const afterReload = loadConfig();
         expect(afterReload.providers.openai.baseUrl).toBe("https://chatgpt.com/backend-api/codex");
         expect(afterReload.providers.openai.codexAccountMode).toBe("pool");
@@ -4204,7 +4182,6 @@ describe("provider management validation", () => {
     expect(openaiEdit?.status).toBe(400);
     expect(await openaiEdit?.json()).toMatchObject({ error: expect.stringContaining("canonical") });
 
-    // Unknown-only bodies are rejected.
     expect((await patch("extra", { bogus: 1 }))?.status).toBe(400);
   });
 
@@ -4385,7 +4362,6 @@ describe("provider management validation", () => {
       "x-app": "cli",
     });
 
-    // null and empty object both clear the whole block.
     expect((await patch("agw", { headers: null }))?.status).toBe(200);
     expect(liveConfig.providers.agw.headers).toBeUndefined();
     expect((await patch("agw", { headers: { "X-A": "b" } }))?.status).toBe(200);
@@ -4468,8 +4444,6 @@ describe("provider management validation", () => {
 
     expect((await patch("hdr", { headers: { "X-Foo": "old" } }))?.status).toBe(200);
     expect(liveConfig.providers.hdr.headers).toEqual({ "X-Foo": "old" });
-    // A casing-only update must replace the existing key, not leave both behind for
-    // Headers normalization to combine into "x-foo: old, new".
     expect((await patch("hdr", { headers: { "x-foo": "new" } }))?.status).toBe(200);
     expect(liveConfig.providers.hdr.headers).toEqual({ "x-foo": "new" });
     expect(Object.keys(liveConfig.providers.hdr.headers!)).toHaveLength(1);
@@ -4506,9 +4480,6 @@ describe("provider management validation", () => {
       });
     };
 
-    // Clearing user-managed headers must not delete the registry-owned static
-    // metadata (meta-muse's User-Agent and x-api-version markers) the transport
-    // relies on.
     expect((await patch("meta-muse", { headers: null }))?.status).toBe(200);
     expect(liveConfig.providers["meta-muse"].headers).toEqual({
       "User-Agent": "muse-build/1.3.0 (opencodex compatibility)",
@@ -4713,7 +4684,6 @@ describe("provider management validation", () => {
       });
       expect(await valuedAll.json()).toMatchObject({ ok: true, value: 600_000, caps: { "test-openai": 600_000, other: 600_000 } });
 
-      // Set-all off clears every cap.
       const cleared = await fetch(new URL("/api/provider-context-caps", server.url), {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -4721,7 +4691,6 @@ describe("provider management validation", () => {
       });
       expect(await cleared.json()).toMatchObject({ ok: true, value: 600_000, caps: {} });
 
-      // Set-all on caps every provider at the current value.
       const all = await fetch(new URL("/api/provider-context-caps", server.url), {
         method: "PUT",
         headers: { "content-type": "application/json" },
@@ -4892,7 +4861,6 @@ describe("provider transport option management contract (#1668, #2816)", () => {
         }),
       });
       expect(created?.status).toBe(200);
-      // Live config, disk reload, and the public GET row must all carry the pin.
       expect(liveConfig.providers["h1-provider"]?.upstreamHttpVersion).toBe("http1.1");
       expect(loadConfig().providers["h1-provider"]?.upstreamHttpVersion).toBe("http1.1");
       const list = await request("/api/providers");
@@ -4905,9 +4873,6 @@ describe("provider transport option management contract (#1668, #2816)", () => {
 
 
   test("POST with upstreamHttpVersion: null persists nothing and survives a reload", async () => {
-    // The management validator accepts null as "clear this", but POST persisted the body as
-    // submitted while the loader schema rejected null. The provider then failed to parse on the
-    // next start and the operator landed in invalid-config recovery for a value the API accepted.
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;
@@ -4928,7 +4893,6 @@ describe("provider transport option management contract (#1668, #2816)", () => {
       });
       expect(created?.status).toBe(200);
 
-      // Absent, not null: live, on disk, and after a full reload.
       expect(liveConfig.providers["null-provider"]).toBeDefined();
       expect(Object.hasOwn(liveConfig.providers["null-provider"]!, "upstreamHttpVersion")).toBe(false);
 
@@ -4938,7 +4902,6 @@ describe("provider transport option management contract (#1668, #2816)", () => {
       const reloaded = loadConfig();
       expect(reloaded.providers["null-provider"]).toBeDefined();
       expect(reloaded.providers["null-provider"]?.upstreamHttpVersion).toBeUndefined();
-      // The other providers survived, i.e. the reload did not fall into recovery.
       expect(Object.keys(reloaded.providers).length).toBeGreaterThan(1);
 
       const list = await request("/api/providers");
@@ -4950,7 +4913,6 @@ describe("provider transport option management contract (#1668, #2816)", () => {
   });
 
   test("a config already holding upstreamHttpVersion: null still loads", async () => {
-    // Compatibility for anything the old POST path already wrote to disk.
     if (existsSync(TEST_DIR)) removeTreeWithRetry(TEST_DIR);
     mkdirSync(TEST_DIR, { recursive: true });
     process.env.OPENCODEX_HOME = TEST_DIR;

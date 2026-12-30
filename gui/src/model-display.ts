@@ -1,8 +1,3 @@
-/**
- * Global model display-name mapping: renders an inline SVG icon for recognized
- * model slugs. Used across all GUI surfaces (dropdowns, tables, badges) so the
- * 5.6 trio is instantly distinguishable. No emoji — Lucide-style SVG only.
- */
 import { createElement, type ReactNode } from "react";
 import { IconSun, IconGlobe, IconMoon, IconLock } from "./icons";
 

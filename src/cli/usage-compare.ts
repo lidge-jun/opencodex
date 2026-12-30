@@ -7,6 +7,7 @@
 import { readClientConnectionState, sameClientConnectionOwner } from "../client/state";
 import { fetchHubUsage } from "../client/hub-client";
 import { readServiceApiTokenState, serviceApiTokenFingerprint } from "../lib/service-secrets";
+import { discoverRuntimeCapabilities } from "../server/runtime-discovery";
 import { runningProxyUpdateHeaders } from "../oauth/login-cli";
 import { readRuntimePort, type RuntimePortState } from "../config/process-state";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
@@ -27,11 +28,11 @@ import {
   type RuntimeApiDeps,
 } from "./runtime-api";
 
-export const USAGE_COMPARE_USAGE = `Usage:
+const USAGE_COMPARE_USAGE = `Usage:
   ocx usage compare [--range <today|1d|7d|30d>] [--surface <all|codex|claude|grok>]
       [--provider <name>] [--model <id>] [--api-key-id <id>] [--json]`;
 
-export type CompareRange = "today" | "7d" | "30d";
+type CompareRange = "today" | "7d" | "30d";
 export type UsageCompareDeps = RuntimeApiDeps & Pick<LocalManagementReadDeps, "directFetch"> & {
   now?: () => number;
   readRuntime?: typeof readRuntimePort;
@@ -232,6 +233,10 @@ function pinUsageRuntime(deps: UsageCompareDeps, owner: UsageOwner): (suffix: st
       throw new Error("Usage runtime changed during comparison; no comparison was produced. Retry for the current runtime.");
     }
     liveIdentity = identity;
+    if (live.engine !== undefined || pinned.engine !== undefined) {
+      await discoverRuntimeCapabilities(live, { readRuntime: assertRuntime, directFetch: deps.directFetch, fetchImpl: deps.fetchImpl });
+      assertUsageOwner(owner);
+    }
     const read = await fetchBoundLocalManagementRead(live, `/api/usage?${suffix.replace(/^\?/, "")}`, {
       fetchImpl: deps.fetchImpl, directFetch: deps.directFetch, readRuntime: assertRuntime,
       timeoutMs: 60_000, requireResponseProof: true,

@@ -92,19 +92,14 @@ function fingerprintInvalidField(value: unknown): InvalidFieldShape | undefined 
 }
 
 /**
- * Streamed string fields are absent when null or undefined (#1731): OpenAI-compatible
- * streamers repeat already-sent `id`/`name`/`arguments` as null on continuation deltas.
- * The accumulator and this diagnostic share this predicate so they cannot disagree about
- * which delta was the invalid one.
+ * Streamed string fields are absent when null or undefined: OpenAI-compatible streamers repeat
+ * already-sent `id`/`name`/`arguments` as null on continuation deltas.
  */
 export function isInvalidStreamStringField(value: unknown): boolean {
   return value != null && typeof value !== "string";
 }
 
-/**
- * Explain only the rejected wire shape, never its values. This diagnostic exists so provider
- * compatibility can be tightened from evidence without retaining tool arguments or credentials.
- */
+/** Explain only the rejected wire shape, never its values. */
 export function diagnoseInvalidToolCalls(
   rawToolCalls: unknown,
   mode: "stream" | "response",
@@ -122,15 +117,8 @@ export function diagnoseInvalidToolCalls(
       };
     }
     if (mode === "stream") {
-      // The streamed path validates the pieces it is about to store (#1531): a present
-      // `function` must be a record, and a present `name`/`arguments`/`id` must be a string.
-      // Blank names are caught later at flush, not here, so they are not diagnosed on this
-      // branch. Describe exactly that boundary rather than tightening compatibility in a
-      // diagnostic change.
-      // #1731: "present" means the same thing here as in the accumulator — null and undefined
-      // are both absent, because some OpenAI-compatible streamers repeat already-sent fields
-      // as null on continuation deltas. A separate predicate here would diagnose accepted
-      // padding as the failure and point compatibility work at the wrong delta.
+      // The streamed path validates the pieces it is about to store: a present `function` must be a
+      // record, and a present `name`/`arguments`/`id` must be a string.
       const streamFunction = (rawToolCall as { function?: unknown }).function;
       if (streamFunction !== undefined && streamFunction !== null) {
         if (!isRecord(streamFunction)) {
@@ -152,11 +140,8 @@ export function diagnoseInvalidToolCalls(
       }
       continue;
     }
-    // Precedence must mirror the buffered validator below, or a payload with more than one
-    // problem is reported under the wrong reason and sends compatibility work after the wrong
-    // shape. That validator checks the `function` container first (`!isRecord(rawToolCall) ||
-    // !isRecord(rawToolCall.function)`), then id/name/arguments types together, and only then
-    // the blank name.
+    // Precedence must mirror the buffered validator below, or a payload with more than one problem is
+    // reported under the wrong reason and sends compatibility work after the wrong shape.
     if (!isRecord(rawToolCall.function)) {
       return {
         reason: "tool_call_function_not_object",

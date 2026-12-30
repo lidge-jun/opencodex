@@ -1,16 +1,3 @@
-/**
- * Ultra Fast: name the tier the proxy is already carrying.
- *
- * PR #2994 added an `ultrafast` row to the pinned catalog and was closed unmerged with
- * the verdict that the picker gained a choice the wire could not honor —
- * `src/codex/data/upstream-models.json` advertises only `priority`, so the row was
- * fabricated metadata. That decision stands: nothing here synthesizes a catalog row.
- *
- * What #3429 reported is separately true and fixable. A caller who supplies
- * `service_tier: "ultrafast"` themselves gets the request forwarded, and then the proxy
- * records `fastOutcome: "not-requested"` and no speed label — it asserts the user asked
- * for nothing. These tests pin the corrected accounting.
- */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -201,7 +188,6 @@ describe("ultrafast intent is recognised, not mistaken for silence", () => {
   });
 
   test("unrelated tiers still fold to undefined", () => {
-    // "auto" reaching a canonical marker would turn every default request into Fast intent.
     expect(canonicalFastTierMarker("auto")).toBeUndefined();
     expect(canonicalFastTierMarker("default")).toBeUndefined();
     expect(canonicalFastTierMarker("ultra")).toBeUndefined();
@@ -223,17 +209,12 @@ describe("ultrafast gets a speed label", () => {
   });
 
   test("auto and absent still produce no label", () => {
-    // A label here would put a speed badge on every ordinary request.
     expect(requestLogSpeedLabel("auto")).toBeUndefined();
     expect(requestLogSpeedLabel(undefined)).toBeUndefined();
     expect(requestLogSpeedLabel("")).toBeUndefined();
   });
 });
 
-/**
- * The catalog half. The flag PRESERVES a tier the operator supplied; it never invents one,
- * which is the line PR #2994 was closed for crossing.
- */
 describe("routed rows and the ultrafast opt-in", () => {
   const operatorRow = () => ({
     slug: "kimi/k3",
@@ -255,7 +236,6 @@ describe("routed rows and the ultrafast opt-in", () => {
   });
 
   test("with the flag ON the operator's ultrafast survives regeneration", () => {
-    // The whole reported symptom: a hand-edited catalog lost the tier on every sync.
     const entry = normalizeRoutedCatalogEntry(operatorRow(), false, undefined, { ultraFastTier: true });
     expect(entry.service_tiers).toEqual([{ id: "ultrafast", name: "Ultra Fast", description: "operator supplied" }]);
     expect(entry.additional_speed_tiers).toEqual(["ultrafast"]);
@@ -273,8 +253,6 @@ describe("routed rows and the ultrafast opt-in", () => {
   });
 
   test("the flag invents nothing when the operator supplied no ultrafast", () => {
-    // A row carrying only the upstream Fast tier is stripped whether the flag is on or off:
-    // upstream advertises no ultrafast, so there is nothing to preserve.
     const fastOnly = {
       slug: "kimi/k3",
       service_tiers: [{ id: "priority", name: "Fast" }],

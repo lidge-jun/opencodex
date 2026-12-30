@@ -1,13 +1,6 @@
 import type { ResetCreditRequest } from "./codex-account-pool-handlers";
 import type { CodexResetCredit } from "./codex-account-pool-utils";
 
-/**
- * A chosen-credit spend whose outcome is unknown (timeout, unreadable or unrecognised answer).
- * It may have spent the credit, so until a definite answer arrives the only post allowed for
- * that account is a retry of this exact credit and operation id. Kept per dashboard target and
- * account so closing and reopening the dialog cannot lose it; `credit` is the row as it was
- * listed, for display after it stops being listed.
- */
 export type ResetCreditHold = ResetCreditRequest & { accountReceipt?: string; credit?: CodexResetCredit };
 
 const STORAGE_KEY = "ocx.codexResetCreditHolds.v1";

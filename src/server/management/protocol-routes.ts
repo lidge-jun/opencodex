@@ -1,18 +1,4 @@
-/**
- * Protocol vocabulary and request-path preview for the dashboard.
- *
- * Loaded on demand from src/server/management-api.ts, like the other optional namespaces:
- * the planner reaches the router and the ingress eligibility rules, and a static import
- * would put them on every dashboard request.
- *
- * GET (optionally with `?provider=<name>`, src/protocols/provider-summary.ts) and the plan
- * preview are read-only. The preview is computed from config alone
- * (src/protocols/plan-snapshot.ts): it sends nothing upstream, advances no combo state, and
- * never logs its input. PATCH /api/protocols/settings is the one writer; it validates in
- * src/server/management/protocol-settings-patch.ts, persists through the locked
- * saveConfigPreservingClaudeCode, and answers with the fresh GET shape. Authentication is
- * inherited from the management chain.
- */
+import { isConfigWriteRefusal } from "../../config/write-refusal";
 import { jsonResponse } from "../auth-cors";
 import { isProtocol, PROTOCOL_CONTRACT_VERSION } from "../../protocols/contract";
 import { isProtocolFeature, PROTOCOL_FEATURES, type ProtocolFeature } from "../../protocols/features";
@@ -130,6 +116,7 @@ async function patchProtocolSettings(ctx: ManagementContext): Promise<Response> 
     // Undo in memory too: a live config that serves a state the file does not hold would
     // reopen (or keep closed) the surface only until the next restart.
     restoreProtocolSettings(config, snapshot);
+    if (isConfigWriteRefusal(error)) throw error;
     return isConfigLockContention(error)
       ? jsonResponse({ error: { code: "config_busy", message: "Another process is saving the configuration. Try again in a moment." } }, 409, req, config)
       : jsonResponse({ error: { code: "write_failed", message: "The configuration could not be saved." } }, 500, req, config);

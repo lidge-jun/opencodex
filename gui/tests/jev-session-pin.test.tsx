@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { draftEquals, parseComboList, toPutBody, validateComboDraft } from "../src/combo-workspace-data";
@@ -8,34 +9,22 @@ import { AddComboModal } from "../src/components/combo-workspace-add-modal";
 import { LanguageProvider } from "../src/i18n/provider";
 import Combos from "../src/pages/Combos";
 
-const globals = ["document", "window", "navigator", "localStorage", "IS_REACT_ACT_ENVIRONMENT"] as const;
-let previous: Record<string, unknown>;
+let dom: DomHarness;
 let testWindow: Window;
 let root: Root | undefined;
 let host: HTMLDivElement;
-let originalFetch: typeof fetch;
 let sequence = 0;
-const row = { id: "pin", model: "combo/pin", strategy: "jev", targets: [{ provider: "openai", model: "gpt-5" }] };
+const row = { id: "pin", model: "combo/pin", revision: "rev-pin", strategy: "jev", targets: [{ provider: "openai", model: "gpt-5" }] };
 
 beforeEach(() => {
-  previous = Object.fromEntries(globals.map(key => [key, Reflect.get(globalThis, key)]));
-  originalFetch = globalThis.fetch;
-  testWindow = new Window({ url: "http://localhost/#models/combos" });
-  Object.defineProperty(testWindow.navigator, "language", { configurable: true, value: "en-US" });
-  for (const [key, value] of Object.entries({ document: testWindow.document, window: testWindow,
-    navigator: testWindow.navigator, localStorage: testWindow.localStorage, IS_REACT_ACT_ENVIRONMENT: true })) {
-    Object.defineProperty(globalThis, key, { configurable: true, value });
-  }
-  host = document.createElement("div");
-  document.body.append(host);
+  dom = installDom({ url: "http://localhost/#models/combos", navigatorLanguage: "en-US", saveGlobals: ["fetch"], createHost: true });
+  testWindow = dom.window;
+  host = dom.host;
 });
 
 afterEach(async () => {
-  if (root) await act(async () => { root!.unmount(); });
+  await dom.teardown(root);
   root = undefined;
-  globalThis.fetch = originalFetch;
-  testWindow.close();
-  for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: previous[key] });
 });
 
 async function flush() {
@@ -163,20 +152,19 @@ test("invalid and blank enabled TTL show accessible bounds errors without sendin
   expect(puts.at(-1)!.combo.sessionPin).toEqual({ ttlMs: 86400000 });
 });
 
-for (const failure of ["http", "network"] as const) test(`${failure} save failure retains the edited pin and allows retry`, async () => {
+for (const failure of ["http", "network"] as const) test(`${failure} save failure retains the edited pin and blocks retry until verified`, async () => {
   const page = await openPage({ ttlMs: 90001 });
   await enter("#cwi-edit-session-pin-ttl", "180000");
   page.fail(failure);
   await submit();
   expect(input("#cwi-edit-session-pin-ttl").value).toBe("180000");
   expect(input("#cwi-edit-session-pin").checked).toBe(true);
-  expect(save().disabled).toBe(false);
+  expect(save().disabled).toBe(true);
   expect(host.querySelector(".notice-err")).not.toBeNull();
   page.fail();
   await submit();
-  expect(page.puts).toHaveLength(2);
-  expect(page.puts[1]!.combo.sessionPin).toEqual({ ttlMs: 180000 });
-  expect(save().disabled).toBe(true);
+  expect(page.puts).toHaveLength(1);
+  expect(page.puts[0]!.combo.sessionPin).toEqual({ ttlMs: 180000 });
 });
 
 test("same-ID refresh after save replaces optimistic pin state before another save", async () => {

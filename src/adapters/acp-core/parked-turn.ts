@@ -1,11 +1,4 @@
-/**
- * Custody of an ACP agent whose prompt waits for client tool results.
- *
- * Between two client requests nobody else reads the agent's stdout. A parked turn does: it keeps the
- * output for the next request, answers the agent's own requests, and ends the wait in time. The
- * agent gives up a tools/call after its MCP client timeout, so the wait ends earlier. The prompt is
- * then cancelled, and a later request can prompt the same agent again with the results as text.
- */
+/** Custody of an ACP agent whose prompt waits for client tool results. */
 import type { AcpAccountSwitchGuard } from "./account-switch";
 import {
   buildMethodNotFoundFrame,
@@ -107,10 +100,7 @@ function keepChildErrorsHandled(child: AcpChildProcess): void {
 
 const hasExited = (child: AcpChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
 
-/**
- * Reap a live child and close its tool endpoint. The endpoint closes last: closing answers the open
- * calls, and a model that is still running would act on that answer.
- */
+/** Reap a live child and close its tool endpoint. */
 export async function releaseAcpLiveChild(live: AcpLiveChildHandle): Promise<void> {
   live.toolBridge?.setBatchHandler(undefined);
   try {

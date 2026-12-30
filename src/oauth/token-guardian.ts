@@ -1,16 +1,3 @@
-/**
- * Token Guardian — background proactive OAuth refresh.
- *
- * Keeps idle tokens from aging out server-side (the reported multi-account Codex-pool bug) by
- * refreshing them BEFORE a request needs them. It is a CALLER of the existing refresh machinery —
- * it adds no new refresh/locking logic:
- *   - single-account providers → getValidAccessToken() (in-memory dedup + persist)
- *   - multi-account Codex pool  → getValidCodexToken()  (file lock + generation CAS + grant fingerprint)
- *
- * Safety by construction: the guardian only touches a provider whose EFFECTIVE refreshPolicy is
- * "proactive", and the global switch (config.tokenGuardian.enabled) defaults OFF, so a default
- * install adds zero ToS-detection surface. See devlog 260703_oauth-multi-account-refresh-and-tos.
- */
 import { loadConfig } from "../config";
 import type { OcxConfig, OcxTokenGuardianConfig } from "../types";
 import { listAccounts } from "./store";
@@ -19,13 +6,15 @@ import {
   getValidCodexToken,
   listCodexAccountIds,
   markCodexAccountValidated,
-  markCodexAccountValidationFailed,
   readCodexAccountRecord,
   TokenRefreshError,
   CodexCredentialRefreshBusyError,
+  CodexCredentialRefreshLockTimeoutError,
   CodexCredentialRefreshStaleError,
 } from "../codex/account-store";
 import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
+import { noteCodexBearerAccepted, noteCodexRefreshFailure, noteCodexWarmupFailure, quarantineGeneration } from "../codex/refresh-grant-state";
+import { CODEX_GUARDIAN_REFRESH_LEAD_MS } from "../codex/token-expiry";
 import { codexWarmupFailureReason, warmCodexAccount } from "../codex/warmup";
 import { codexAccountFetch } from "../codex/account-egress-runtime";
 import { getMainAccountToken, MAIN_CODEX_ACCOUNT_ID } from "../codex/main-account";
@@ -224,21 +213,26 @@ export async function guardianSweep(nowMs: number = Date.now()): Promise<Guardia
       // no grant of its own, so it keeps the sweep, matching the quota probe's hold.
       if (record.lastCodexValidationTerminal === true && record.lastCodexValidationStatus === "failed"
         && !cred.sourceAuthPath) continue;
-      const needsRefresh = cred.expiresAt <= nowMs + horizonMs;
+      // Pool tokens live for days, so one tick of lead would refresh far too early. A token that
+      // expires between two sweeps is refreshed by the next request, or by the next sweep.
+      const needsRefresh = cred.expiresAt <= nowMs + CODEX_GUARDIAN_REFRESH_LEAD_MS;
       const needsWarmup = opts.codexWarmupEnabled
         && !record.codexValidationPending
         && (record.lastCodexValidatedAt === undefined || nowMs - record.lastCodexValidatedAt > opts.codexWarmupMaxAgeSeconds * 1000);
       if (!needsRefresh && !needsWarmup) continue;
       const key = `codex:${id}`;
       if (inBackoff(key, nowMs)) { result.skippedBackoff.push(key); continue; }
-      // The generation this sweep is acting on. A successful refresh commits a new one, and a
-      // failure that follows belongs to THAT credential, so the fence has to move with it.
-      let observedGeneration = record.generation;
       tasks.push(async () => {
         let warmupGeneration: number | undefined;
         try {
-          const token = await getValidCodexToken(id);
-          observedGeneration = token.generation;
+          const token = await getValidCodexToken(id, { refreshLeadMs: CODEX_GUARDIAN_REFRESH_LEAD_MS });
+          if (token.graceUntilMs !== undefined) {
+            // The refresh failed but the old token still works. The store already has the verdict; a
+            // terminal one here would take a serving account away.
+            recordFailure(key, nowMs, opts.backoffBaseSeconds, opts.backoffMaxSeconds, false, writerGeneration);
+            result.failed.push(key);
+            return;
+          }
           if (needsRefresh) result.refreshed.push(key);
           const current = readCodexAccountRecord(id);
           if (needsWarmup && current?.credential && current.deletedAt == null
@@ -247,10 +241,19 @@ export async function guardianSweep(nowMs: number = Date.now()): Promise<Guardia
             await warmCodexAccount({
               accessToken: token.accessToken,
               chatgptAccountId: token.chatgptAccountId,
+              account: { id, generation: token.generation },
               model: opts.codexWarmupModel,
               transport: codexAccountFetch(id),
             });
-            markCodexAccountValidated(id, Date.now(), token.generation);
+            // The credential may have a newer grant by now. The token that was sent works in any case.
+            noteCodexBearerAccepted(id, token.generation);
+            try {
+              markCodexAccountValidated(id, Date.now(), token.generation);
+            } catch (error) {
+              // The warmup itself worked. Unsaved, it proves nothing to anybody, and the next sweep repeats it.
+              if (!(error instanceof CodexCredentialRefreshLockTimeoutError)) throw error;
+              console.warn("[token-guardian] a completed Codex warmup could not be saved because the config lock is busy");
+            }
             result.warmed.push(key);
           }
           backoff.delete(key);
@@ -270,16 +273,14 @@ export async function guardianSweep(nowMs: number = Date.now()): Promise<Guardia
             // and additionally excluded every TokenRefreshError. The verdict landed only in the
             // in-memory backoff map, which no health surface reads and no restart survives, so the
             // account kept its login-time "ok" while every request with it 401'd (#4120).
-            markCodexAccountValidationFailed(id, `refresh_${terminal.reason}`, {
-              expectedGeneration: observedGeneration,
-              terminal: true,
-            });
+            const failedGeneration = quarantineGeneration(id, terminal);
+            if (failedGeneration !== undefined) {
+              noteCodexRefreshFailure(id, failedGeneration, terminal);
+            }
           } else if (warmupGeneration !== undefined && !(err instanceof TokenRefreshError)) {
             // warmupGeneration is set only once the warmup actually started against a record
             // still at the token's generation, so it is a tighter fence than the pre-sweep read.
-            markCodexAccountValidationFailed(id, codexWarmupFailureReason(err), {
-              expectedGeneration: warmupGeneration,
-            });
+            noteCodexWarmupFailure(id, warmupGeneration, codexWarmupFailureReason(err), err);
           }
           recordFailure(key, nowMs, opts.backoffBaseSeconds, opts.backoffMaxSeconds, terminal !== undefined, writerGeneration);
           result.failed.push(key);
@@ -312,12 +313,6 @@ export function reconcileGuardianBackoff(context: GenerationContext): number {
   return removed;
 }
 
-/**
- * Start the background sweep loop. Returns a handle whose stop() clears the pending timer (in-flight
- * refreshes settle on their own). Schedules recursively so each interval gets fresh jitter. The loop
- * runs even when the guardian is disabled (each sweep is a cheap no-op) so toggling `enabled` in
- * config takes effect on the next tick without a restart.
- */
 export function startTokenGuardian(): TokenGuardianHandle {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;

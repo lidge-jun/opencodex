@@ -27,7 +27,8 @@ import {
 } from "./jev-decision-contract";
 
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
-export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
+const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
+export const COMBO_COOLDOWN_REPROBE_KEYS = ["enabled", "intervalMs"] as const;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
 export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
@@ -37,7 +38,6 @@ export {
   JEV_DECISION_TIMEOUT_MIN_MS,
   isJevCostTier,
   isSystemOneEndpoint,
-  type JevCostTier,
 } from "./jev-decision-contract";
 export { COMBO_NAMESPACE, preservesPhysicalComboProvider, isNativeAliasCombo, targetKey, parseComboModelId, comboModelId, comboPublicModelId, comboDisabledModelId, comboDisabledModelSelectors, resolveComboId, isValidComboId } from "./identifiers";
 
@@ -50,7 +50,7 @@ const COMBO_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-
 /** Bare aliases in this family require the explicit `nativeAlias` opt-in below. */
 const NATIVE_OPENAI_FAMILY_PATTERN = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
 
-export interface ComboValidationIssue {
+interface ComboValidationIssue {
   path: Array<string | number>;
   message: string;
 }
@@ -174,7 +174,7 @@ export function comboAliasIssues(
   return issues;
 }
 
-export interface ComboValidationOptions {
+interface ComboValidationOptions {
   requireEnabledTarget?: boolean;
   /**
    * Save-time only: also reject a `decisionProvider` row the runtime would skip (disabled, or no
@@ -284,7 +284,7 @@ export function comboConfigIssues(
         || !Number.isSafeInteger(reprobe.intervalMs) || reprobe.intervalMs < 1000 || reprobe.intervalMs > 86_400_000)) {
         issues.push({ path: ["cooldownReprobe", "intervalMs"], message: "cooldownReprobe.intervalMs must be an integer from 1000 to 86400000" });
       }
-      if (Object.keys(reprobe).some(key => key !== "enabled" && key !== "intervalMs")) {
+      if (Object.keys(reprobe).some(key => !(COMBO_COOLDOWN_REPROBE_KEYS as readonly string[]).includes(key))) {
         issues.push({ path: ["cooldownReprobe"], message: "cooldownReprobe supports only enabled and intervalMs" });
       }
     }

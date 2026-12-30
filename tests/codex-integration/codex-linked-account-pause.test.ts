@@ -32,7 +32,7 @@ function seedPoolAccount(config: OcxConfig, account: { id: string; email: string
   config.codexAccounts!.push({ id: account.id, email: account.email, isMain: false });
   saveCodexAccountCredential(account.id, {
     accessToken: `access-${account.id}`, refreshToken: `refresh-${account.id}`,
-    expiresAt: Date.now() + 300_000, chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
+    expiresAt: Date.now() + 60 * 60_000, chatgptAccountId: account.chatgptAccountId ?? `acct-${account.id}`,
   });
 }
 
@@ -284,7 +284,6 @@ for (const mainState of ["oversized", "directory", "invalid-home", "api-key-malf
       writeFileSync(homePath, "not-a-directory");
       process.env.CODEX_HOME = homePath;
     } else if (mainState === "oversized") {
-      // Valid ChatGPT JSON would succeed with the old unbounded reader.
       writeFileSync(authPath, JSON.stringify({
         tokens: { access_token: "opaque-main", account_id: "main-scope" },
         padding: " ".repeat(MAX_AUTH_BYTES),

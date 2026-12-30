@@ -1,8 +1,7 @@
 /**
- * The sign-in in progress for one account label (./relogin.ts), as a private file beside the profiles.
- *
- * It names the process that runs the sign-in. Its id also names the private directory a named account signs in to,
- * so whoever drops the ticket of a process that was killed can remove the credential it may have left there.
+ * The sign-in in progress for one account label (./relogin.ts), as a private file beside the
+ * profiles. Its id also names the private directory a named account signs in to, so whoever drops the
+ * ticket of a process that was killed can remove the credential it may have left there.
  */
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +16,10 @@ export interface ReloginTicket {
   holder?: RecordedHolder;
   startedAt?: number;
   reservedUntil?: number;
+  /** A default login keeps exclusive access until its CLI finishes stopping. */
+  cancelled?: true;
+  /** The default CLI can run only after its PID replaces "starting". */
+  writer?: "starting" | RecordedHolder;
 }
 
 const ticketFile = (name: string, root: string): string => join(root, ".relogin-" + name);
@@ -33,11 +36,10 @@ export function readTicket(name: string, root: string): ReloginTicket | undefine
   } catch { return undefined; }
 }
 
-export function replaceFile(file: string, id: string, content: string, before?: () => void): void {
+export function replaceFile(file: string, id: string, content: string): void {
   const temporary = file + "." + id;
   try {
     writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
-    before?.();
     renameSync(temporary, file);
   } finally { rmSync(temporary, { force: true }); }
 }
@@ -54,12 +56,19 @@ export function dropTicket(name: string, root: string): void {
   if (ticket) rmSync(signInDir(ticket.id, root), { recursive: true, force: true });
 }
 
-/** Whether the ticket's sign-in may still be open. One whose process is gone, or never started in time, is not. */
-export function ticketActive(ticket: ReloginTicket, now: number): boolean {
-  if (!ticket.holder) return (ticket.reservedUntil ?? 0) > now;
-  const holder = observeRecordedHolder(ticket.holder);
-  if (holder === "gone") return false;
-  // A PID recorded elsewhere may name any process here, so an answer to it proves nothing.
-  if (holder === "alive" && samePidSpace(ticket.holder.ownerScope, ownerScope())) return true;
+/** A PID in another scope cannot tell us whether the recorded process is still running. */
+function holdsLabel(holder: RecordedHolder, ticket: ReloginTicket, now: number): boolean {
+  const status = observeRecordedHolder(holder);
+  if (status === "gone") return false;
+  if (status === "alive" && samePidSpace(holder.ownerScope, ownerScope())) return true;
   return now - (ticket.startedAt ?? 0) < UNKNOWN_HOLD_MS;
+}
+
+/** Either the wrapper or a registered writer can still own the label. */
+export function ticketActive(ticket: ReloginTicket, now: number): boolean {
+  // Before registration the child waits on a pipe owned by the wrapper. A dead
+  // wrapper closes it without granting permission, so normal holder recovery applies.
+  const writer = ticket.writer;
+  if (writer && writer !== "starting" && holdsLabel(writer, ticket, now)) return true;
+  return ticket.holder ? holdsLabel(ticket.holder, ticket, now) : (ticket.reservedUntil ?? 0) > now;
 }

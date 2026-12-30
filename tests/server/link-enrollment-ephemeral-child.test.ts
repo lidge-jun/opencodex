@@ -329,7 +329,6 @@ describe("Home Remote Link enrollment, SSH plant, and --purge removal with ephem
     expect(body.residual).toBeUndefined();
     expect(h.store.links).toHaveLength(0);
 
-    // Now simulate purge failure during rollback -> residual: true with --purge recovery
     const h2 = buildHarness();
     h2.state.confirmedHosts!.set("barebox", {
       alias: "barebox",
@@ -364,7 +363,6 @@ describe("Home Remote Link enrollment, SSH plant, and --purge removal with ephem
     expect(liveResidual("full", undefined, id)).toEqual({ residualKind: "enrollment", residualInstall: "full", linkId: id, recovery: residualRecovery("full", id) });
     expect(residualRecovery("plant", id, "windows")).toContain('"%LOCALAPPDATA%\\opencodex\\bin\\ocx-child.exe" detach --purge --expect-link ' + id);
     expect(residualRecovery("plant", id, "windows")).toContain('"%USERPROFILE%\\.cache\\opencodex\\bin\\ocx-child.exe" detach --purge --expect-link ' + id);
-    // The lightweight agent is named by its managed path, which need not be on PATH, with the copy placed by hand (#8694 review).
     expect(residualRecovery("ephemeral", id, "posix")).toContain("Run ~/.cache/opencodex/bin/ocx-child detach --expect-link " + id + " on the Child");
     expect(residualRecovery("ephemeral", id, "posix")).toContain("command -v ocx-child");
     expect(residualRecovery("ephemeral", id, "windows")).toContain('"%LOCALAPPDATA%\\opencodex\\bin\\ocx-child.exe" detach --expect-link ' + id);
@@ -374,7 +372,6 @@ describe("Home Remote Link enrollment, SSH plant, and --purge removal with ephem
     expect(residualRecovery("ephemeral", id, "posix")).toContain("through ~/.local/bin/ocx-child, which need not be on PATH");
     expect(residualRecovery("ephemeral", id, "windows")).toContain("through %USERPROFILE%\\.local\\bin\\ocx-child.exe, which need not be on PATH");
     expect(residualRecovery("enrollment", id)).toContain("~/.local/bin/ocx-child (%USERPROFILE%\\.local\\bin\\ocx-child.exe on Windows)");
-    // A purge path that is not found means no planted binary is there: the text says what that means (#8696).
     for (const platform of ["posix", "windows", undefined] as const) {
       expect(residualRecovery("plant", id, platform)).toContain("If the command is not found there, the binary is not installed");
     }
@@ -386,7 +383,6 @@ describe("Home Remote Link enrollment, SSH plant, and --purge removal with ephem
     for (const kind of ["plant", "ephemeral", "full", "enrollment"] as const) {
       expect(residualRecovery(kind, id)).not.toMatch(/(ocx-child detach|ocx disconnect)( --purge)?( on| before| \(|,)/);
     }
-    // No id, nothing can be bound: the Child is left.
     expect(residualRecovery("full", undefined)).toBe("This answer does not name the attempt's link id, so no step on the Child can be bound to it: leave the Child as it is.");
   });
 

@@ -1,9 +1,3 @@
-/**
- * #7705: an opt-in, per-provider alias template derived at resolution time. Manual aliases win,
- * then built-in ones, then the template; a generated name that would collide with anything already
- * claimed is skipped on both sides rather than renamed, so the result does not depend on roster
- * order. Nothing here writes configuration.
- */
 import { describe, expect, spyOn, test } from "bun:test";
 import { aliasTemplateError, expandAliasTemplate, modelBasename } from "../../src/providers/alias-template";
 import { effectiveModelAliases, templateAliasPlan } from "../../src/providers/default-aliases";

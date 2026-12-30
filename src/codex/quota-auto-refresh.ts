@@ -11,6 +11,7 @@ import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import { isCodexAccountPaused } from "./account-pause";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
 import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, poolQuotaHistoryIdentityOf, readCodexAccountRecord } from "./account-store";
+import { failedWith, noteCodexBearerAccepted, noteCodexWarmup401 } from "./refresh-grant-state";
 import { codexAccountLogLabel } from "./account-label";
 import { getMainAccountToken, getValidMainAccountToken, MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
@@ -159,7 +160,6 @@ export function codexQuotaAutoRefreshStatus(
   };
 }
 
-/** Select retained, enabled boundaries newer than both durable and in-memory completions. */
 export function dueCodexQuotaAutoRefreshWindows(
   config: OcxConfig,
   accountId: string,
@@ -266,7 +266,6 @@ function rememberWindows(
   }
 }
 
-/** Load metadata recovery only when an opted-in account actually needs a probe. */
 async function refreshQuota(config: OcxConfig, accountId: string): Promise<void> {
   const { refreshCodexQuotaForActivation } = await import("./auth-api");
   await refreshCodexQuotaForActivation(config, accountId);
@@ -293,17 +292,19 @@ async function warmAccount(config: OcxConfig, accountId: string, beforeSend?: (w
     const mode = beforeSend?.(!!poolWriter, token.generation);
     if (!mode) return false;
     try {
-      await warmCodexAccount({ ...token, allowModelFallback: mode === "due", transport: codexAccountFetch(accountId), onCompleted: headers => {
+      await warmCodexAccount({ ...token, account: { id: accountId, generation: token.generation }, allowModelFallback: mode === "due", transport: codexAccountFetch(accountId), onCompleted: headers => {
         if (isCodexAccountGenerationLive(accountId, token.generation)) {
           applyAccountQuotaFromUpstreamHeaders(accountId, headers, writerGeneration, undefined, { poolWriter, poolResponse: true });
         }
       } });
     } catch (error) {
       if (error instanceof CodexWarmupError && error.status === 401) {
-        markAccountNeedsReauth(accountId, writerGeneration, token.generation);
+        noteCodexWarmup401(accountId, token.generation, error);
+        markAccountNeedsReauth(accountId, writerGeneration, token.generation, failedWith(accountId, token.generation, error));
       }
       throw error;
     }
+    noteCodexBearerAccepted(accountId, token.generation);
     if (!isCodexAccountGenerationLive(accountId, token.generation)
       && (!poolWriter || !sameHistory(accountId, poolWriter.historyIdentity))) return false;
     return;
@@ -641,7 +642,6 @@ export function registerCodexQuotaAutoRefreshWorker(config: OcxConfig): () => vo
   });
 }
 
-/** Clear scheduling and single-flight state between isolated test cases. */
 export function resetCodexQuotaAutoRefreshForTests(): void {
   inFlight = null;
   resetCodexQuotaAutoRefreshStateForTests();

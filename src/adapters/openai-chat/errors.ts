@@ -3,12 +3,10 @@ import { isCyberPolicyCode } from "../../lib/errors";
 import { redactSecretString } from "../../lib/redact";
 import type { AdapterEvent, OcxUsage } from "../../types";
 
-// 260715 (issue #126): surface upstream error detail through the web-search sidecar loop.
-// loop.ts only appends a suffix to "Provider error N" when the adapter exposes
-// formatErrorBody; without it, strict OpenAI-compatible backends (NVIDIA NIM pydantic
-// validation, "This model only supports single tool-calls at once!", etc.) were reduced
-// to a bare status code. JSON-only extraction: recognized string fields are returned,
-// HTML/non-JSON bodies yield "" so raw markup is never echoed to the client.
+// 260715: surface upstream error detail through the web-search sidecar loop. loop.ts only appends a
+// suffix to "Provider error N" when the adapter exposes formatErrorBody; without it, strict
+// OpenAI-compatible backends (NVIDIA NIM pydantic validation, "This model only supports single tool-calls
+// at once!", etc.) were reduced to a bare status code.
 export function formatOpenAIChatErrorBody(status: number, _headers: Headers, payloadText: string): string {
   let parsed: unknown;
   try {

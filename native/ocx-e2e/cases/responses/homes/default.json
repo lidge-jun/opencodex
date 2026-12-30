@@ -1,0 +1,60 @@
+{
+  "hostname": "127.0.0.1",
+  "defaultProvider": "p1",
+  "providers": {
+    "p1": {
+      "adapter": "openai-responses",
+      "baseUrl": "http://loopback.invalid/p1/v1",
+      "authMode": "key",
+      "apiKey": "synth-key",
+      "allowPrivateNetwork": true,
+      "upstreamWebsocket": false,
+      "transientRetryOn5xx": {
+        "enabled": true,
+        "attempts": 1
+      }
+    },
+    "p2": {
+      "adapter": "openai-responses",
+      "baseUrl": "http://loopback.invalid/p2/v1",
+      "authMode": "key",
+      "apiKey": "synth-key",
+      "allowPrivateNetwork": true,
+      "upstreamWebsocket": false,
+      "transientRetryOn5xx": {
+        "enabled": true,
+        "attempts": 1
+      }
+    }
+  },
+  "combos": {
+    "ov": {
+      "strategy": "failover",
+      "waitForCooldownMs": 0,
+      "targets": [
+        {
+          "provider": "p1",
+          "model": "m-combo-fail"
+        },
+        {
+          "provider": "p2",
+          "model": "m2"
+        }
+      ]
+    },
+    "cd": {
+      "strategy": "failover",
+      "waitForCooldownMs": 0,
+      "targets": [
+        {
+          "provider": "p1",
+          "model": "m-r09-a"
+        },
+        {
+          "provider": "p2",
+          "model": "m-r09-b"
+        }
+      ]
+    }
+  }
+}

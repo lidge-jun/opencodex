@@ -8,10 +8,6 @@ import { formatRelativeTime, relativeTimeLabelsFromT } from "../../provider-work
 import { formatUsdBalance } from "../../quota/unified-model";
 import "./unified-quota.css";
 
-/**
- * OpenAI API prepaid balance, shared by `UnifiedQuotaCard` and `ProviderCurrentQuota`.
- * An unavailable balance states why and links to OpenAI Billing. It never shows an amount.
- */
 export function OpenAiPrepaidBalance({ balance, now, children }: {
   balance: Balance;
   /** Shared clock value; the current time when omitted. */

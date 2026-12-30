@@ -1,8 +1,3 @@
-/**
- * Click-to-copy primitives shared by the endpoint list and the curl examples.
- * Extracted so neither of the panels that use them has to carry the tooltip
- * portal machinery.
- */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "../i18n/shared";

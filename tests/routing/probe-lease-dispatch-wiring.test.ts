@@ -60,7 +60,7 @@ function makeThreeAccountConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
     saveCodexAccountCredential(id, {
       accessToken: `access-${id}`,
       refreshToken: `refresh-${id}`,
-      expiresAt: Date.now() + 5 * 60_000,
+      expiresAt: Date.now() + 60 * 60_000,
       chatgptAccountId: `acct-${id}`,
     });
   }
@@ -167,9 +167,6 @@ describe("a held binding with nowhere to detour is bounded, not sent", () => {
     const start = Date.now();
     expect(resolveCodexAccountForThread(threadId, config, start)).toBe("a");
 
-    // A provider-wide 503 hits every account, so every sibling is soft-avoided and there is
-    // nowhere to detour. This is the exact state in which the old code returned the failing
-    // account to every caller.
     for (const id of ["a", "b", "c"]) streakTransientFailures(config, id, start);
 
     const probe = resolveCodexAccountForThreadDetailed(threadId, config, start);
@@ -267,7 +264,6 @@ describe("the trial is handed back on every path that does not send", () => {
       transientProbe: { lease, affinityGeneration: 1 },
     });
 
-    // Paced by the interval now, not stranded behind the lease deadline.
     expect(canAcquireTransientProbe("release-acct", now + TRANSIENT_PROBE_INTERVAL_MS)).toBe(true);
   });
 
@@ -346,7 +342,6 @@ describe("the pool-wide window classifies one physical send", () => {
     expect(classifyPoolRecoveryDispatch("probe", now, limiter).admitted).toBe(true);
     expect(limiter.state(now).recoveryDispatches).toBe(0);
 
-    // One recovery dispatch fits the allowance; the next does not.
     expect(classifyPoolRecoveryDispatch("retry", now, limiter).admitted).toBe(true);
     expect(limiter.state(now).recoveryDispatches).toBe(1);
 

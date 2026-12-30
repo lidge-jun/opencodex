@@ -1,11 +1,6 @@
 import type { GatewayInboundProtocol } from "../api-access-models";
 
-/**
- * Per-key usage as the server rolls it up. A discriminated union: when two config
- * entries share an id there is no per-key total, and an optional flag beside
- * `requests7d: 7` would invite rendering the 7 anyway.
- */
-export type ApiKeyUsage =
+type ApiKeyUsage =
   | { ambiguous: true }
   | { ambiguous?: false; requests7d: number; totalRequests: number; lastUsedAt?: string };
 
@@ -50,10 +45,6 @@ export interface ApiKeyBudgetStatus extends ApiKeyBudget {
   periodStart: string | null;
   resetsAt: string | null;
   exhausted: boolean;
-  /**
-   * Usage cannot be counted: earlier usage is still being imported, storage cannot be read, or usage
-   * lost in a restart is missing until the operator accepts it (`acceptMissingBudgetUsage`).
-   */
   unavailable?: "importing" | "storage" | "unrecovered";
   /** Earlier usage whose logged provider is ambiguous, left out of `used`, in the budget's unit. */
   ambiguous?: number;
@@ -76,11 +67,6 @@ export const MAX_API_KEY_BUDGETS = 32;
 /** Largest budget limit the server's budget schema accepts. */
 export const MAX_API_KEY_BUDGET_LIMIT = 1e12;
 
-/**
- * Why a policy save did not land. `rejected` is the server refusing the edit itself (HTTP 400),
- * which the same edit cannot get past by retrying; `reason` is its validation message when it
- * sent one. `failed` is the transient remainder: timeout, unreachable server, any other status.
- */
 export type ApiKeyPolicySaveFailure = { kind: "rejected"; reason?: string } | { kind: "failed" };
 
 export type ApiKeyPolicySaveResult = { ok: true } | ({ ok: false } & ApiKeyPolicySaveFailure);
@@ -105,22 +91,10 @@ export function mostUsedBudget(budgets: readonly ApiKeyBudgetStatus[]): ApiKeyBu
   return best;
 }
 
-/**
- * Outcome of a stored-key reveal. `denied` is the server's standing answer to a
- * dashboard session without stored-secret authority — a loopback session may
- * list masked keys but cannot disclose one until the operator pairs this
- * browser or signs in through a trusted identity. `failed` is the transient
- * remainder: timeout, unreachable server, malformed answer.
- */
 export type RevealKeyResult =
   | { ok: true; key: string }
   | { ok: false; kind: "denied" | "failed" };
 
-/**
- * A usage object the GUI can actually render. Coercing a malformed one to zeroes
- * would state "used zero times" about data we could not read — the exact false
- * confidence `attributionSince` exists to avoid.
- */
 export function isApiKeyUsage(value: unknown): value is ApiKeyUsage {
   if (!value || typeof value !== "object") return false;
   const usage = value as Record<string, unknown>;
@@ -170,10 +144,6 @@ export type ApiSurfacesInfo = Record<GatewayInboundProtocol, ApiSurfaceInfo> & {
 const SURFACE_SOURCES = new Set<ApiSurfaceSource>(["fixed", "default", "api-surfaces", "claude-code-legacy", "invalid"]);
 const SURFACE_NAMES = ["responses", "chat", "messages"] as const satisfies readonly GatewayInboundProtocol[];
 
-/**
- * `surfaces` from the keys payload, or `undefined` when an older server sent none or the value
- * is unusable. Callers fall back to the pre-surfaces display rather than inventing a state.
- */
 export function parseApiSurfaces(value: unknown): ApiSurfacesInfo | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -239,7 +209,7 @@ export function isAudioApiInfo(value: unknown, baseUrl: string): value is AudioA
   } catch { return false; }
 }
 
-export type ModelTestState = "idle" | "testing" | "ok" | "error";
+type ModelTestState = "idle" | "testing" | "ok" | "error";
 export interface ModelTestResult { state: ModelTestState; detail?: string }
 /** Per model, per protocol: a result belongs to the chip that produced it. */
 export type ModelTests = Record<string, Partial<Record<GatewayInboundProtocol, ModelTestResult>>>;
@@ -266,10 +236,6 @@ export function deriveApiEndpoints(endpoint: string): ApiEndpointInfo {
 }
 
 export function formatCreatedDate(iso: string, localeTag?: string): string {
-  // A hand-edited config can carry a non-string createdAt, which the server
-  // salvages to "" rather than discarding a working key. Rendering that as
-  // "Invalid Date" states something false about the key; an em dash says the
-  // one true thing, which is that we do not know when it was created.
   const parsed = new Date(iso);
   if (!iso || Number.isNaN(parsed.getTime())) return "—";
   return parsed.toLocaleDateString(localeTag);

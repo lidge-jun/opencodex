@@ -24,9 +24,8 @@ description: opencodex 進行身分驗證並與 LLM 供應商通訊的所有方�
 
 ### Providers 總覽的池容量
 
-對 Codex 登入的 Pool 模式，Providers 總覽會顯示依設定權重估算的**池已使用容量**，而不是把任一帳號
-當成 provider 總量。同一列也會顯示目前有效帳號的原始配額百分比，讓你能區分 pool estimate 與新請求
-實際會使用的帳號。
+Codex 登入使用 Pool 模式時，Providers 總覽會依各帳號設定的權重，估算整個帳號池的剩餘容量百分比。
+同一列也會顯示下一筆請求所用帳號的剩餘配額。
 
 當 reset 資訊可用時，總覽會顯示下一次重置時間，以及預期可恢復的容量，格式為
 `+N% pool capacity`。**Incomplete coverage**（不完整覆蓋）代表至少一個 pool 帳號無法安全納入估算，
@@ -500,8 +499,8 @@ provider-wide parallel tool call 或 OpenAI `reasoning_effort`。可在
 使用 `authMode: "key"`，且 base URL 為 canonical `https://api.a6api.com` 或
 `https://api.a6api.com/v1` 的 custom `openai-chat` provider，會在 dashboard 與
 `ocx account refresh <provider>` 顯示 A6API credit meter。provider 名稱可自訂；偵測依據 canonical HTTPS
-endpoint。meter 會使用帳號的 hard credit limit，把 A6API token unit 換算成 USD，並顯示已使用百分比與
-剩餘 credit。Token 到期不會顯示為 quota reset，因為到期不代表 credit 會補充。
+endpoint。系統會依帳號的 hard credit limit 將 A6API token unit 換算成 USD，儀表板則顯示
+剩餘額度及其占總額度的百分比。Token 到期不會顯示為 quota reset，因為到期不代表 credit 會補充。
 
 ```json
 {
@@ -644,9 +643,9 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 
 ## Providers 總覽的速率限制
 
-Providers 總覽的 **Rate limits** 區段會在 provider 有使用量／billing endpoint 時，顯示從該 endpoint
-refresh 的即時 utilization bar。bar 代表特定 window（5 小時、weekly、monthly 或 provider-specific）
-已消耗的比例。
+Providers 總覽的**速率限制**區段會顯示每個時段的剩餘配額，包括 5 小時、每週、每月及供應商自訂的時段。
+顯示 `剩餘 100%` 時，長條是滿的。隨著用量增加，長條會逐漸縮短，配額用盡時會變空並顯示 `剩餘 0%`。
+如果供應商提供用量或帳務查詢端點，系統會從該端點更新資料。
 
 具有 live probe 的 provider：OpenAI/Codex、Anthropic、xAI、Cursor、Kimi、Google Antigravity、
 OpenRouter、DeepSeek、ClinePass、Z.AI、MiniMax、Moonshot、Venice、Synthetic、DeepInfra、Neuralwatt，

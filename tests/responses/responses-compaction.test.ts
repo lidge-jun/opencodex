@@ -276,7 +276,6 @@ describe("native compact response body deadline", () => {
       );
       expect(result.bytes).toBeInstanceOf(Uint8Array);
       expect(result.bytes).toEqual(bytes);
-      // Decoding the returned bytes for inspection must match Response.text() and leave response unread.
       expect(new TextDecoder().decode(result.bytes)).toBe(expectedText);
       expect(result.response.bodyUsed).toBe(false);
       expect(await result.response.text()).toBe(expectedText);
@@ -757,8 +756,6 @@ describe("remote compaction v1 helpers (260707 Design-B sweep)", () => {
   });
 
   test("the retained tail never begins on a lone low surrogate", () => {
-    // The reviewer's repro: an 80,001-code-unit message BEGINNING with an
-    // astral character, so the 80k budget cut lands exactly inside the pair.
     const withAstral = "🎆" + "가".repeat(79_999);
     expect(withAstral.length).toBe(80_001);
     const output = buildCompactV1Output([withAstral], "summary");

@@ -1,10 +1,13 @@
 import { readManagementJsonBodyOr, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonFields, isJsonObject } from "../../server/management/body";
 import { withCodexAccountLogLabel } from "../account-label";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
+import { settleAfterLogin } from "../../oauth/credential-stores";
 import { getCodexAccountCredential, markCodexAccountValidated, readCodexAccountRecord, saveCodexAccountCredential, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError } from "../account-store";
 import { clearAccountQuota, isCodexQuotaExhausted, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../../config";
+import { assertPersistedConfigNotNewer } from "../../config/persisted-mutation";
+import { ConfigWritePublishedError } from "../../config/persist-unlocked";
 import { appendDefaultCodexAccountNamespace, codexAccountPickerEnabled } from "../account-namespaces";
 import { catalogRefreshIsPending, normalizeCatalogDisposition } from "../catalog-refresh-status";
 import { checkAccountIdCollisionWithNativeMain as checkAccountIdCollision, CodexCollisionReadBusyError } from "./login-collision";
@@ -17,6 +20,7 @@ import { CodexWarmupError, codexWarmupFailureReason, isCodexWarmupProvisioningFa
 import { codexAccountFetch } from "../account-egress-runtime";
 import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 import type { CodexAccount, CodexAccountCredentials, OcxConfig } from "../../types";
+import { explicitChatGptAccountId } from "../../oauth/chatgpt";
 import type { OAuthCredentials } from "../../oauth/types";
 import type { CatalogDisposition } from "../convergence-types";
 import { isValidCodexAccountId } from "../account-id";
@@ -24,7 +28,7 @@ import { codexAccountIdNamespaceCollisionError } from "../account-namespace-matc
 import { jsonResponse } from "./http";
 import { codexAuthLoginState, MAX_CODEX_LOGIN_STATE_ROWS, CODEX_LOGIN_TERMINAL_TTL_MS, CodexLoginStateBusyError, setCodexLoginState, pruneCodexLoginState, expireCodexAuthFlow } from "./login-state";
 import type { CodexLoginStateRow } from "./login-state";
-import { getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
+import { adoptPublishedRuntimeConfig, getRuntimeConfig, configuredPoolAccount, nonEmptyPlan, saveRuntimeConfig } from "./runtime-config";
 
 const CODEX_CREDENTIAL_PERSISTENCE_ERROR = "Account was saved, but credential setup did not complete. Reauthenticate or remove the account.";
 const CODEX_CREDENTIAL_PERSISTENCE_CODE = "codex_credential_persistence_failed";
@@ -72,8 +76,6 @@ export async function verifyCodexAccountWarmup(
     return {
       ok: false,
       response: jsonResponse({
-        // Every fallback model was refused for a provisioning reason, so telling the operator to
-        // reauthenticate sends them back through a login that already succeeded.
         error: isCodexWarmupProvisioningFailure(err)
           ? "Codex account warmup failed. Verify account model access or provisioning and try again."
           : "Codex account warmup failed. Reauthenticate the account and try again.",
@@ -104,6 +106,16 @@ export function codexCredentialPersistenceFailure(accountId: string, catalogRefr
   };
 }
 
+/** A published write is on disk although its bookkeeping failed. The login goes on, so account and credential stay together. */
+function saveLoginConfig(sourceConfig: OcxConfig, runtimeConfig: OcxConfig): void {
+  try {
+    saveRuntimeConfig(sourceConfig, runtimeConfig);
+  } catch (error) {
+    if (!(error instanceof ConfigWritePublishedError)) throw error;
+    adoptPublishedRuntimeConfig(sourceConfig, runtimeConfig, error);
+  }
+}
+
 /** Persist config before publishing secret or runtime state under the shared mutation coordinator. */
 export function persistNewCodexAccount(
   sourceConfig: OcxConfig,
@@ -111,7 +123,8 @@ export function persistNewCodexAccount(
   addedAccount: CodexAccount,
   staged: StagedNewCodexAccountState,
 ): PersistNewCodexAccountOutcome {
-  return withConfigMutationLockSync(() => {
+  let outcome: PersistNewCodexAccountOutcome | undefined;
+  const persist = (): PersistNewCodexAccountOutcome => {
     const previousConfig = { ...runtimeConfig };
     let pickerVisibilityChanged: boolean;
     try {
@@ -130,7 +143,7 @@ export function persistNewCodexAccount(
       const namespaceAdded = tracksPickerNamespaces
         && appendDefaultCodexAccountNamespace(runtimeConfig, addedAccount);
       pickerVisibilityChanged = namespaceAdded || retainedPickerBindingRestored;
-      saveRuntimeConfig(sourceConfig, runtimeConfig);
+      saveLoginConfig(sourceConfig, runtimeConfig);
     } catch (error) {
       for (const key of Object.keys(runtimeConfig) as Array<keyof OcxConfig>) {
         delete runtimeConfig[key];
@@ -141,6 +154,7 @@ export function persistNewCodexAccount(
 
     try {
       const generation = saveCodexAccountCredential(addedAccount.id, staged.credential, {
+        explicitLogin: true,
         validationPending: staged.validatedAt === undefined,
       });
       if (staged.validatedAt !== undefined) markCodexAccountValidated(addedAccount.id, staged.validatedAt, generation);
@@ -151,7 +165,13 @@ export function persistNewCodexAccount(
       return { status: "publication-failed" as const, pickerVisibilityChanged };
     }
     return { status: "committed" as const, pickerVisibilityChanged };
-  });
+  };
+  try {
+    return withConfigMutationLockSync(() => (outcome = persist()));
+  } catch (error) {
+    if (outcome) return outcome;
+    throw error;
+  }
 }
 
 /** Bounded catalog-convergence callback supplied by the management dispatcher. */
@@ -234,11 +254,12 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
     const { startLoginFlow, getLoginStatus, publicOAuthAuthenticationErrorMessage } = await import("../../oauth");
     const result = await startLoginFlow("chatgpt", {
       forceLogin: true,
+      // The pool store keeps this credential. The separate `chatgpt` login must not be replaced by it.
+      persistToStore: false,
       ...(useDeviceFlow ? { flow: "device" as const } : {}),
     }, {
       flowId,
       retainOutcome: () => ownsFlow() && (loginOwner.status === "starting" || loginOwner.status === "pending"),
-      // ChatGPT's scratch slot can be replaced by another login before this poller wakes up.
       onCredentialPersisted: credential => { persistedCredential = credential; },
     });
 
@@ -261,12 +282,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
     (async () => {
       try {
         let completed = false;
-        // The device grant lives 15 minutes and the whole point is that the
-        // user walks to another device to enter the code. A 5-minute server
-        // budget would kill the flow at minute five while the grant is still
-        // valid. The extra 30 attempts past 450 are settlement margin: a user
-        // who authorizes in the final seconds still needs the token exchange
-        // and credential write to land before this loop gives up.
         const pollAttempts = useDeviceFlow ? 480 : 150;
         for (let i = 0; i < pollAttempts; i++) {
           await new Promise(r => setTimeout(r, 2000));
@@ -275,8 +290,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
           if (st.status === "error") {
             settlePoolLogin({
               status: "error",
-              // startLoginFlow projects background failures before storing login status, so
-              // fixed actionable OAuth messages retain their type-derived remediation here.
               error: st.error,
               doneAt: Date.now(),
             });
@@ -287,7 +300,9 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
             const cred = persistedCredential;
             persistedCredential = undefined;
             if (cred) {
-              const oauthAccountId = cred.accountId;
+              // The workspace must come from the token that will be sent with it. `cred.accountId` may
+              // be an organization membership, which upstream does not accept as an account.
+              const oauthAccountId = explicitChatGptAccountId(cred.access);
               if (!oauthAccountId) {
                 settlePoolLogin({
                   status: "error",
@@ -303,7 +318,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               let quota: Omit<StoredAccountQuota, "updatedAt"> | null = null;
               let policyQuota: Omit<StoredAccountQuota, "updatedAt"> | null = null;
               let wham: { data: WhamUsageResponse } | undefined;
-              // The account's route; a new login has no row yet and takes the provider's.
               const accountTransport = codexAccountFetch(accountId, { newLogin: !reauth });
               try {
                 const tokens = { access_token: cred.access, account_id: oauthAccountId };
@@ -438,7 +452,9 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               if (!ownsPendingFlow()) return;
               publishingPoolLogins.add(loginOwner);
               if (existingIdx >= 0) {
+                assertPersistedConfigNotNewer();
                 const generation = saveCodexAccountCredential(accountId, credential, {
+                  explicitLogin: true,
                   validationPending: warmup.validatedAt === undefined,
                 });
                 // A successful reauthentication replaces the credential generation. Do not let a
@@ -467,7 +483,8 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
                 if (isCodexAccountPaused(latestConfig, accountId) && latestConfig.codexAccountPauseState?.[accountId]?.details) {
                   setCodexAccountPaused(latestConfig, accountId, false);
                 }
-                saveRuntimeConfig(config, latestConfig);
+                saveLoginConfig(config, latestConfig);
+                await settleAfterLogin("chatgpt");
               } else {
                 const addedAccount = withCodexAccountLogLabel({ id: accountId, email, plan, isMain: false }, accounts);
                 newAccountPersistence = persistNewCodexAccount(
@@ -488,6 +505,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               // A new quota row is generation-gated by live account ownership. Reconcile the
               // durable config owner first so a partial prior sweep cannot reject this write.
               if (newAccountPersistence?.status === "committed") {
+                await settleAfterLogin("chatgpt");
                 setAccountQuotaFromParsed(accountId, quota, undefined, undefined, policyQuota, undefined, false, true, null, wham);
               }
               const { catalogRefreshPending } = await convergeAccountNamespaceCatalog(

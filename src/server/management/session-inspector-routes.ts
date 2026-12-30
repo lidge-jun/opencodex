@@ -1,6 +1,3 @@
-/**
- * Management API routes for the opt-in Session Inspector dashboard surface.
- */
 import {
   clearCapturedSessions,
   deleteCapturedSession,

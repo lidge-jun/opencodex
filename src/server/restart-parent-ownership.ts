@@ -22,12 +22,6 @@ function recordExists(path: string): boolean {
   }
 }
 
-/**
- * Called only after completed drain and successful listener stop, before waiting for child health.
- * The parent is still alive, but no longer owns a listener or startup recovery. Retire only this
- * process's records under the same lease that serializes child recovery and publication. Ordinary
- * live/unknown owners retain the startup fence; no child marker grants an exemption from it.
- */
 export function retireRestartParentOwnership(port?: number): void {
   const lease = acquireOwnershipMutationLease(serviceStatePaths());
   try {

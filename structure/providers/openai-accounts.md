@@ -177,15 +177,16 @@ Pool mode needs stable public names and a store that survives concurrent refresh
   rather than invoking the control action; `ocx account clear` skips selector resolution entirely
   and always clears the selection. A user alias is display metadata; routing consults
   credential identity, never the alias.
-- The credential store is generation-guarded and refresh-locked (`src/codex/account-store.ts`): a
-  refresh persists only if the generation it started from still holds, and a lost race raises a
-  generation-conflict error instead of overwriting the newer credential. Once upstream has answered, the old refresh token is spent, so a busy config lock or publication fence never ends that refresh. `src/codex/rotated-credential-commit.ts` retries the commit with jittered asynchronous waits until it settles, and every attempt reloads the store under the lock and rechecks the generation. Until then the refresh keeps its grant lock and its in-process entry, so no caller in this process sends the spent token. Callers stop waiting after 55 seconds, or at once when the commit has already waited 25, with the retryable `CodexCredentialRefreshLockTimeoutError`. When a refresh returns the same access token, the record keeps the generation that introduced it in the optional `accessTokenGeneration` field, so `src/codex/plan-from-token.ts` does not treat the old JWT as newer than a WHAM-observed plan. Accounts that joined the refresh are stored in the same write, or by the same refresh before it ends if they joined later, a forced refresh reports its outcome only after the commit, and shutdown waits for the commit inside its existing deadline. The pending credential exists only in this process: if the process exits first, or another process reclaims the grant lock after 60 seconds, the account can need a new login. `tests/codex-integration/codex-account-store-commit-contention.test.ts` covers this.
-  The lock is held and released by file identity rather than by path. A lock that exists but is
-  not yet readable counts as held until it ages past the stale window, because its owner creates
-  the file and writes its metadata as two steps, and a holder deletes the lock only while the
-  path still resolves to the file it created. If descriptor identity is unavailable or unusable,
-  release leaves the path for stale-lock recovery. Path-probe errors preserve the callback outcome; confirmed-owner unlink errors other than `ENOENT` still propagate. The stat/unlink pair is not an atomic
-  compare-and-delete against non-cooperating writers. Cooperating acquisition, stale reclamation and release serialize inside the synchronous config-mutation transaction, released before the async callback. Release keeps its descriptor open through identity comparison and any unlink, then closes it. Failed metadata writes remove only a matching owned path after successful coordination; unknown identity, failed probes or unavailable coordination retain the path for stale recovery.
+- The credential store is generation-guarded (`src/codex/account-store.ts`): a refresh persists only if the generation it
+  started from still holds, so a newer login with its own token wins. One of the same account that brought the used token back
+  gets its successor. `src/codex/pool-token-exchange.ts` sends the token through the [credential refresh protocol](credential-refresh.md). Every pool account, ChatGPT
+  slot and native login that holds the same token for the same ChatGPT account receives the result in that
+  exchange. When a save waits over 30 seconds, it goes on and callers get the new token from memory, or a
+  generation conflict if a new login replaced the account. When a refresh returns the same access token, the
+  record keeps the generation that introduced it in the optional `accessTokenGeneration` field, so `src/codex/plan-from-token.ts` does not treat the old JWT as newer than a
+  WHAM-observed plan. A refresh whose outcome is unknown is not repeated: the account asks for a login once its
+  access token has expired. `tests/codex-integration/codex-account-store-commit-contention.test.ts` covers late saves.
+  A refusal by the [home lease](credential-refresh.md#home-lease) sends nothing, or leaves a new token in its record.
 
 ## Sidecars, management, and UI
 
@@ -259,8 +260,9 @@ with a failed status), `auth-api/pool-quota-probe.ts` answers passive quota read
 `refresh_failed` reauthentication result instead of spending the dead grant again. Passive reads
 are GET listings including `?refresh=1`, dashboard quota polls, priming, and recovery probes. An
 explicit `POST /api/codex-auth/accounts/refresh` from any principal, a post-reset readback, and
-source-linked credentials still probe, and any credential write or completed validation clears
-the verdict. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
+source-linked credentials still probe, but none of them sends a refused grant again (see
+[Codex pool token lifecycle](codex-pool-token-lifecycle.md)). A completed validation clears
+the verdict. A new credential does too, unless it keeps the access token that upstream rejected. The token guardian's pool sweep (`src/oauth/token-guardian.ts`) skips those records
 with the same source-linked exemption instead of re-posting the grant every backoff window.
 
 A native-main refusal is stored by physical auth path and refresh-grant fingerprint in a bounded
@@ -296,7 +298,7 @@ Same-identity device reauth obtains a new login grant and keeps its pre-publicat
 ## Pool login policy and cancellation
 
 For ChatGPT/Codex pool logins, `codexAuthMethod` applies at proxy startup. With `"device-only"`, `src/codex/auth-api/login-flow.ts` forces a device grant and returns `authMethod: "device-only"`. `src/cli/account-auth.ts` attempts to cancel that flow when the caller supplies `--code` or requests a JSON wait without `--no-wait`. The policy covers only pool login.
-The pool poller requires success for its exact flow id and receives that flow's persisted credential through the OAuth lifecycle callback. Automatic OAuth cleanup retains that exact outcome while the pool login is starting or pending. It rechecks ownership immediately before writing. Pool cancellation remains available through identity and eligibility checks, including after OAuth settles. After publication starts, cancellation is refused while the catalog result settles.
+The pool poller requires success for its exact flow id and receives that flow's credential through the OAuth lifecycle callback. The login runs with `persistToStore: false`, so the separate generic `chatgpt` login in `auth.json` is not replaced and is never used as the pool account's credential. Automatic OAuth cleanup retains that exact outcome while the pool login is starting or pending. It rechecks ownership immediately before writing. Pool cancellation remains available through identity and eligibility checks, including after OAuth settles. After publication starts, cancellation is refused while the catalog result settles.
 
 ## Native-main refresh ownership
 

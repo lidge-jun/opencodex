@@ -32,14 +32,7 @@ export function activeStorePath(opts?: Paths): string {
   return opts?.storePath ?? join(activeCodexHome(), "opencodex-prompt.json");
 }
 
-/**
- * Where authored base-prompt variants live, one markdown file per variant.
- *
- * A directory of real files rather than another JSON store, because
- * `model_instructions_file` points Codex at a path it reads directly. Embedding the
- * bodies in `opencodex-prompt.json` would mean materialising a temp file at selection
- * time, which is a second write path for no gain.
- */
+/** Where authored base-prompt variants live, one markdown file per variant. */
 export function activeBaseVariantDir(opts?: Paths): string {
   return opts?.baseVariantDir ?? join(activeCodexHome(), "opencodex-prompt-base");
 }

@@ -115,7 +115,6 @@ describe("GET /v1/hub-state", () => {
       });
       expect(res.status).toBe(200);
       expect(res.headers.get("cache-control")).toBe("no-store");
-      // No validator to revalidate with, for the same reason /v1/catalog emits none.
       expect(res.headers.get("etag")).toBeNull();
       const text = await res.text();
       const state = parseHubStateBody(JSON.parse(text));
@@ -123,7 +122,6 @@ describe("GET /v1/hub-state", () => {
       expect(state!.runtimeRole).toBe("hub");
       expect(state!.origin).toBe("https://hub.example.test:8443");
       expect(typeof state!.hubVersion).toBe("string");
-      // The exact defect: the hub HAS xai and IS logged in, and a client must be able to see it.
       expect(state!.providers.find(p => p.name === "xai")).toEqual({
         name: "xai",
         adapter: "openai-chat",
@@ -207,8 +205,6 @@ describe("GET /v1/hub-state", () => {
         headers: { "x-opencodex-api-key": DATA_KEY },
       });
       expect(res.status).toBe(404);
-      // A distinct code, not the generic not_found: it is what tells "this host is not a hub"
-      // apart from "this build has no such route", and the latter would pass vacuously.
       expect(await res.json()).toMatchObject({ error: { code: "hub_state_not_a_hub" } });
     } finally {
       await server.stop(true);
@@ -216,8 +212,6 @@ describe("GET /v1/hub-state", () => {
   });
 
   test("hitting a cap is reported as truncated rather than silently clipped", async () => {
-    // 201 providers against a 200 cap. A body that simply stopped at 200 would tell a client the
-    // other provider does not exist, which is the same confident-and-wrong report #4236 is about.
     const providers: Record<string, unknown> = {};
     for (let i = 0; i < 201; i += 1) {
       providers[`p${i}`] = { adapter: "openai-chat", baseUrl: "https://example.test/v1", models: ["m"] };

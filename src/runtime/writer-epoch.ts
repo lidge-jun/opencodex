@@ -12,7 +12,7 @@ import { closeSync, existsSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { initializeConfigGeneration } from "../codex/generation";
-import { isWriterEpoch } from "./home-lease-descriptor";
+import { isWriterEpoch, nextWriterEpoch } from "./home-lease-descriptor";
 
 export const FENCE_DATABASE_FILENAME = "config-mutation.sqlite";
 const FENCE_READ_WAIT_MS = 1_000;
@@ -56,34 +56,34 @@ export function fenceSignature(home: string): string | null {
   }
 }
 
-/**
- * The published fence, or `busy` when a writer kept it locked for a second. Null when there is no database, or
- * one that cannot be read at all: no later holder can have published an epoch there either.
- */
-export type FenceReading = number | "busy" | null;
+/** Only a legacy file SQLite identifies as not a database can stand in for an absent fence. */
+export type FenceReading = number | "busy" | "unavailable" | null;
 
 /**
  * Read the fence and keep a read lock on it until `release`. No higher epoch can be published meanwhile, so a
  * write published in between is ordered before the takeover. Hold it for one rename, not for a whole write:
  * config commits wait for it.
+ *
+ * With `checkWaitMs` it takes the one config transaction instead, waiting that long. That also keeps every check
+ * out, because a check holds that transaction while it runs. Nothing is written, so nothing is synced.
  */
-export function holdFence(home: string): { fence: FenceReading; release(): void } {
+export function holdFence(home: string, checkWaitMs?: number): { fence: FenceReading; database?: Database; release(): void } {
   const path = join(home, FENCE_DATABASE_FILENAME);
   let database: Database | undefined;
   const release = (): void => {
     try { database?.close(); } catch { /* closing ends the read transaction */ }
     database = undefined;
   };
-  if (!existsSync(path)) return { fence: null, release };
   try {
     // Not `readonly`: Apple's SQLite then refuses this process a write lock on the same file as an I/O error
     // (SQLITE_IOERR_LOCK), which reads as a filesystem without locks instead of a busy database.
     database = new Database(path, { readwrite: true, create: false });
-    database.exec(`PRAGMA busy_timeout = ${FENCE_READ_WAIT_MS}; BEGIN`);
-    return { fence: readFenceInTransaction(database), release };
+    database.exec(`PRAGMA busy_timeout = ${checkWaitMs ?? FENCE_READ_WAIT_MS}; BEGIN${checkWaitMs === undefined ? "" : " IMMEDIATE"}`);
+    return { fence: readFenceInTransaction(database), database, release };
   } catch (error) {
     release();
-    return { fence: isSqliteBusy(error) ? "busy" : null, release };
+    const legacy = (error as { code?: unknown })?.code === "SQLITE_NOTADB";
+    return { fence: isSqliteBusy(error) ? "busy" : legacy ? null : "unavailable", release };
   }
 }
 
@@ -126,6 +126,25 @@ function createFenceDatabase(path: string): void {
 }
 
 /**
+ * Whether a config transaction is open, for a check that publishes no epoch. Any other failure to look is
+ * left to the check's own transaction on the same file, which refuses with it.
+ */
+export function configTransactionOpen(home: string, waitMs: number): boolean {
+  const path = join(home, FENCE_DATABASE_FILENAME);
+  if (!existsSync(path)) return false;
+  let database: Database | undefined;
+  try {
+    database = new Database(path, { readwrite: true, create: false });
+    database.exec(`PRAGMA busy_timeout = ${Math.max(0, Math.floor(waitMs))}; BEGIN IMMEDIATE; ROLLBACK`);
+    return false;
+  } catch (error) {
+    return isSqliteBusy(error);
+  } finally {
+    try { database?.close(); } catch { /* closing ends any open transaction */ }
+  }
+}
+
+/**
  * Choose the next epoch above both `leaseEpoch` and the fence, and publish it before anyone uses it.
  *
  * Taking the write lock also proves that no config transaction of an earlier writer is still open, so
@@ -149,14 +168,14 @@ export function claimNextEpoch(home: string, leaseEpoch: number, waitMs: number)
     if (mode?.journal_mode === "wal") return "busy";
     database.exec("BEGIN IMMEDIATE");
     initializeConfigGeneration(database);
-    const next = Math.max(leaseEpoch, readFenceInTransaction(database)) + 1;
+    const next = nextWriterEpoch(leaseEpoch, readFenceInTransaction(database));
     raiseFenceInTransaction(database, next);
     database.exec("COMMIT");
     return next;
   } catch (error) {
     if (isSqliteBusy(error)) return "busy";
     const code = String((error as { code?: unknown }).code);
-    if (/^SQLITE_(?:NOTADB|CORRUPT)/.test(code) && readFence(home) === null) return leaseEpoch + 1;
+    if (code === "SQLITE_NOTADB" && readFence(home) === null) return nextWriterEpoch(leaseEpoch);
     throw error;
   } finally {
     try { database?.close(); } catch { /* closing ends any open transaction */ }

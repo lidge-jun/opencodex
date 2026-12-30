@@ -4,8 +4,6 @@ import type { AdvisorPlanInput } from "../../src/server/responses/advisor-plan-s
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import type { OcxConfig } from "../../src/types";
 
-// #7859: the Advisor plan must receive the caller policy admitted at ingress, captured before the
-// first await. Each case widens the live config while the body is still being read.
 const originalCreate = slot.createRegisteredAdvisorPlan;
 const inputs: AdvisorPlanInput[] = [];
 mock.module("../../src/server/responses/advisor-plan-slot", () => ({

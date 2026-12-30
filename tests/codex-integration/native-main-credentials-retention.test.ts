@@ -52,6 +52,7 @@ let root: string;
 let home: string;
 let authPath: string;
 let previousCodexHome: string | undefined;
+let previousOcxHome: string | undefined;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ocx-native-retention-"));
@@ -60,6 +61,9 @@ beforeEach(() => {
   authPath = join(home, "auth.json");
   previousCodexHome = process.env.CODEX_HOME;
   process.env.CODEX_HOME = home;
+  previousOcxHome = process.env.OPENCODEX_HOME;
+  process.env.OPENCODEX_HOME = join(root, "ocx");
+  mkdirSync(process.env.OPENCODEX_HOME);
   setNativeMainRefreshResolutionForTests(OPENCODEX_MODE);
   resetNativeMainRetentionForTests();
   resetMainCodexAccountIdentityTrackingForTests();
@@ -73,6 +77,8 @@ afterEach(() => {
   clearAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID);
   if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
   else process.env.CODEX_HOME = previousCodexHome;
+  if (previousOcxHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousOcxHome;
   removeTreeWithRetry(root);
 });
 

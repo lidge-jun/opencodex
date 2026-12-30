@@ -1,14 +1,3 @@
-/**
- * The dashboard's write of one Codex agent role's model, its reasoning effort, or both.
- *
- * Codex overrides the spawn-time model with the root `model` pin in
- * `$CODEX_HOME/agents/<role>.toml`, so that pin is what decides a child's model. This module
- * edits exactly that value when a caller passes a model, plus the root `model_reasoning_effort`
- * when a caller passes an effort, and nothing else: every other byte of the file, including the
- * instructions multiline string that usually mentions `model =` in prose, is left as it was. An
- * omitted model leaves the pin as it is, so a role that inherits its model keeps inheriting it.
- * It runs only on an explicit user action; no sync or startup path calls it.
- */
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollowUnclaimed } from "../config/atomic-write";
@@ -59,11 +48,6 @@ export function validateAgentRoleEffort(effort: unknown): string {
   return effort;
 }
 
-/**
- * Set a root string key. An existing value is replaced inside its quotes and keeps its
- * quote style when the new value allows it; a missing key is inserted after the leading
- * comment block with the file's own line ending.
- */
 function setTomlRootString(content: string, location: TomlModelKeyLocation | null, key: string, value: string): string {
   if (location?.inRootTable) {
     if (!location.span) {

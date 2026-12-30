@@ -1,3 +1,4 @@
+import { isConfigWriteRefusalCode } from "../config/write-refusal";
 import { clientLinkStatusIdentity } from "../client/link-status";
 import { clientLinkTunnelStatus } from "../client/link-tunnel";
 import { loadConfig } from "../config";
@@ -88,7 +89,7 @@ export type LinkStatusPayload = Omit<LinkStatusDto, "links"> & {
   links: Array<Omit<LinkStatusDto["links"][number], "child" | "ws"> & { child?: LinkChildOpsView; ws?: LinkWsView }>;
 };
 
-export interface LinkIssuePayload {
+interface LinkIssuePayload {
   linkId: string;
   apiKeyId: string;
   key: string;
@@ -320,6 +321,8 @@ async function linkRequest<T>(path: string, init: RequestInit, deps: LinkCliDeps
 const OPERATION_OUTCOMES = new Set(["committed", "failed_clean", "residual", "unknown"]);
 
 function errorCodeBody(body: unknown): { error: { code: string; hint?: string; cause?: string }; residual?: true; operationId?: string; outcome?: string; residualKind?: string; residualInstall?: "ephemeral" | "full"; linkId?: string; remotePlatform?: "posix" | "windows"; operationState?: "open" | "unknown"; bound?: "unsettled" | "recent" } | null {
+  // A refused config write answers in the management API's own shape, with the code beside the text.
+  if (isRecord(body) && isConfigWriteRefusalCode(body.code)) return { error: { code: body.code.toLowerCase() } };
   if (!isRecord(body) || !isRecord(body.error)) return null;
   const code = body.error.code;
   if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) return null;

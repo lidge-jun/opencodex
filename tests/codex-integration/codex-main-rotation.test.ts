@@ -60,7 +60,7 @@ function saveCred(id: string): void {
   saveCodexAccountCredential(id, {
     accessToken: `access-${id}`,
     refreshToken: `refresh-${id}`,
-    expiresAt: Date.now() + 5 * 60_000,
+    expiresAt: Date.now() + 60 * 60_000,
     chatgptAccountId: `acct-${id}`,
   });
 }
@@ -155,7 +155,6 @@ describe("main account rotation (Option A)", () => {
     updateAccountQuota("b", 50, 0);
     updateAccountQuota(MAIN_CODEX_ACCOUNT_ID, 5, 0);
     expect(pickLowestUsageCodexAccount(config)).toBe(MAIN_CODEX_ACCOUNT_ID);
-    // Excluding main falls back to the lowest-usage pool account.
     expect(pickLowestUsageCodexAccount(config, MAIN_CODEX_ACCOUNT_ID)).toBe("b");
   });
 
@@ -268,9 +267,6 @@ describe("main account rotation (Option A)", () => {
     }
     try {
       expect(isCodexFailureWindowDegraded(MAIN_CODEX_ACCOUNT_ID, now)).toBe(true);
-      // First reconcile observes the fixture identity; the physical switch happens on the
-      // replacement write below and must drop the alias-keyed window like every other
-      // runtime row the purge owns.
       expect(reconcileMainCodexAccountRuntimeState()).toBe(false);
       writeFileSync(
         join(CODEX_DIR, "auth.json"),
@@ -517,8 +513,6 @@ describe("main account rotation (Option A)", () => {
 
   test("provider log label unifies the main account with the passthrough provider", () => {
     const config = makeConfig();
-    // main-pool (MAIN_CODEX_ACCOUNT_ID) and the main passthrough (null) are the same physical
-    // account, so both log under the base provider name and aggregate into one usage row.
     expect(formatCodexProviderForLog("chatgpt", MAIN_CODEX_ACCOUNT_ID, config)).toBe("chatgpt");
     expect(formatCodexProviderForLog("chatgpt", null, config)).toBe("chatgpt");
   });

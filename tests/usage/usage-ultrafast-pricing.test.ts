@@ -149,7 +149,6 @@ describe("Ultrafast pricing", () => {
     const request = estimateRequestCost({ provider: "openai", model: "gpt-6.2-sol", usageStatus: "reported", usage,
       serviceTier: serviceTierContext({ tierOutcome: mapped, timestamp: NOV_2026 }) })!;
     expect(request.cost.total).toBeCloseTo(0.09, 10);
-    // Ordinary Priority keeps its 2x premium.
     expect(attemptTotal({ ...mapped, wireValue: "priority" })?.cost.total).toBeCloseTo(0.06, 10);
   });
 });

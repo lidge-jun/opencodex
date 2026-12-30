@@ -58,13 +58,7 @@ function cursorFreeformInputSchema(tool: OcxTool): unknown {
   };
 }
 
-/**
- * Structured single-replacement schema advertised to Cursor models in addition to the freeform
- * `apply_patch` tool. Cursor-trained models reliably emit exact-match replacements (the native
- * Edit shape) but cannot produce Codex's freeform patch grammar, so every file edit attempt on the
- * Cursor route produced malformed `apply_patch` payloads that the Codex client rejected locally
- * (#1017). Calls to this tool are converted server-side into a valid apply_patch payload.
- */
+/** Structured single-replacement schema advertised to Cursor models in addition to the freeform `apply_patch` tool. */
 export const CURSOR_EDIT_FILE_INPUT_SCHEMA = {
   type: "object",
   properties: {
@@ -99,11 +93,7 @@ export const CURSOR_MULTI_EDIT_INPUT_SCHEMA = {
   additionalProperties: false,
 } as const;
 
-/**
- * Responses/Codex-side schema used ONLY for arg-key normalization after Cursor returns a call.
- * Cursor models are trained to emit `cmd`; Codex `shell_command` / `exec_command` validate
- * `command`. Keeping `cmd` out of this schema lets `normalizeArgKeys` rewrite `cmd` → `command`.
- */
+/** Responses/Codex-side schema used ONLY for arg-key normalization after Cursor returns a call. */
 export const CODEX_SHELL_BRIDGE_ARG_NORMALIZE_SCHEMA = {
   type: "object",
   properties: {
@@ -134,11 +124,7 @@ export function cursorToolInputSchema(tool: OcxTool): unknown {
   return isBareCodexExecCommandTool(tool) ? CURSOR_EXEC_COMMAND_INPUT_SCHEMA : (tool.parameters ?? {});
 }
 
-/**
- * Schema used to normalize completed Cursor tool args back to Responses/Codex field names.
- * Must NOT reuse `cursorToolInputSchema` for the shell bridge: advertising `cmd` while also
- * treating `cmd` as canonical prevents the `cmd` → `command` rewrite Codex requires (#399).
- */
+/** Schema used to normalize completed Cursor tool args back to Responses/Codex field names. */
 export function cursorToolArgNormalizeSchema(tool: OcxTool): unknown {
   if (tool.freeform) {
     if (isBareCodexShellBridgeTool(tool)) {
@@ -183,9 +169,7 @@ function shellBridgeArgNormalizeSchema(tool: OcxTool): unknown {
   };
 }
 
-/**
- * Required command payload keys for a shell bridge tool, derived from the advertised schema when present.
- */
+/** Required command payload keys for a shell bridge tool, derived from the advertised schema when present. */
 export function shellBridgeRequiredCommandKeys(
   toolName: string,
   schema?: unknown,
