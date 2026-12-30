@@ -164,7 +164,7 @@ export function policyCandidateHealthEvidence(
 ): RouteHealthEvidence {
   const livePool = candidate.provider === OPENAI_CODEX_PROVIDER_ID
     ? codexPoolHealthEvidence(config, now)
-    : nonCodexLivePoolHealthEvidence(config, candidate.provider, now);
+    : nonCodexLivePoolHealthEvidence(config, candidate.provider, now, candidate.model);
   return {
     ...healthEvidenceForCandidate({
       provider: candidate.provider,

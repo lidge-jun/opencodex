@@ -1,6 +1,6 @@
 import { normalizeAccountPoolStickyLimit, normalizeAccountPoolStrategy, notePoolRotationFailure } from "../codex/pool-rotation";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
-import { configuredAnthropicInstance } from "../providers/anthropic-instance";
+import { configuredAnthropicInstance, type AnthropicInstanceId } from "../providers/anthropic-instance";
 import { anthropicInactiveSessionPercent } from "../providers/quota/anthropic-family-headers";
 import type { ProviderQuota } from "../providers/quota-types";
 import type { OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
@@ -20,6 +20,7 @@ import {
 import type { OAuthAccessSnapshot } from "./index";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { credentialGeneration, getAccountCredential, getAccountCredentialWithStatus, getAccountSet } from "./store";
+import type { OAuthCredentials } from "./types";
 
 export const admitted = (ctx: AnthropicInstanceContext, config: OcxConfig): boolean =>
   configuredAnthropicInstance(config, ctx.instance) === ctx.instance;
@@ -154,14 +155,20 @@ export function canRefreshPoolAccount(ctx: AnthropicInstanceContext, accountId: 
   return set?.activeAccountId === accountId;
 }
 
-/** Background `local-cli` slots with expired access are not pool-eligible. */
+export function isAnthropicPoolCredentialUsable(
+  instance: AnthropicInstanceId,
+  credential: Pick<OAuthCredentials, "source" | "expires">,
+  now: number,
+  canRefresh: () => boolean,
+): boolean {
+  if (credential.source !== "local-cli") return true;
+  return instance !== "anthropic2" && (canRefresh() || credential.expires > now + REFRESH_SKEW_MS);
+}
+
 export function isPoolCredentialUsable(ctx: AnthropicInstanceContext, accountId: string, now: number): boolean {
   const cred = getAccountCredential(ctx.instance, accountId);
   if (!cred) return false;
-  if (ctx.instance === "anthropic2" && cred.source === "local-cli") return false;
-  if (cred.source !== "local-cli") return true;
-  if (canRefreshPoolAccount(ctx, accountId)) return true;
-  return cred.expires > now + REFRESH_SKEW_MS;
+  return isAnthropicPoolCredentialUsable(ctx.instance, cred, now, () => canRefreshPoolAccount(ctx, accountId));
 }
 
 export function getEligibleAccounts(ctx: AnthropicInstanceContext, now = Date.now(), model?: string): string[] {
