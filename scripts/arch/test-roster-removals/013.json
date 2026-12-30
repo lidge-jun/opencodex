@@ -1,0 +1,15 @@
+{
+  "removals": [
+    {
+      "name": "a large continuation that does not fit can be sent again, and is counted until the turn ends",
+      "replacedBy": "a large continuation is refused for its own turn without retry advice and beside another turn with retry advice",
+      "reason": "renamed and consolidated into one continuation case that keeps both refusals (own-turn 413 without retry advice, other-turn 503 with retry advice) and the charge release after each",
+      "category": "consolidated"
+    },
+    {
+      "name": "a large steering frame that does not fit is refused alone, and the running turn goes on",
+      "replacedBy": "a large steering frame refused beside another lease gets retry advice, and the running turn goes on",
+      "reason": "renamed: a large steering frame refused beside another lease now carries retry advice, while the refused frame is still not delivered and the running turn goes on"
+    }
+  ]
+}
