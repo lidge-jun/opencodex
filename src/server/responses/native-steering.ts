@@ -284,6 +284,12 @@ export class NativeSteeringChannel {
     this.advertisedBytes += bytes;
   }
 
+  /** True when `continue(frame)` would deliver it as the running turn's continuation; reads state only. */
+  willContinue(frame: Frame): boolean {
+    const parent = this.currentId ? this.parents.get(this.currentId) : undefined;
+    return Boolean(this.send && !this.finished && this.currentId && parent?.ended && frame.previous_response_id === this.currentId);
+  }
+
   continue(frame: Frame): boolean {
     if (this.finished || !this.send) return false;
     this.assertTimely();

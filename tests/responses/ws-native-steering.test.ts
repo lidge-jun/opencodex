@@ -444,6 +444,19 @@ test("a large continuation that cannot fit beside its own turn is refused as too
   await waitFor(() => charged() === 0);
 });
 
+test("a create naming an earlier response while the turn is active is a new turn, not a too-large continuation", async () => {
+  const { ws, send, sent, id } = await begin();
+  // The running response has not ended, so continue() declines this create and the handler starts a
+  // new turn. The running turn's own charge must leave it retryable, never a non-retryable 413.
+  const own = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - 1_000, ws.data.nativeControlTurn!)!;
+  try {
+    send({ type: "response.create", model: "gpt-5.5", previous_response_id: id, input: largeInput() });
+    await waitFor(() => sent.some(frame => frame.type === "error"));
+    expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { type: "server_error", code: "server_busy" }, headers: { "retry-after": "5" } });
+  } finally { own.release(); }
+  await waitFor(() => charged() === 0);
+});
+
 test("closing the socket returns the charge of an accepted steering frame", async () => {
   const { ws, send, handler, id } = await begin();
   send({ type: "response.steer", previous_response_id: id, input: largeInput() });

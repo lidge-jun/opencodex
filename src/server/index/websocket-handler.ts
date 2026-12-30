@@ -268,9 +268,11 @@ export function createWebsocketHandler(
           return;
         }
         if (frame.type === "response.inject" || frame.type === "response.steer" || (frame.type === "response.create" && ws.data.nativeControl)) {
-          // Only a create with a previous response can continue the running turn. Any other one is a new turn and is
-          // charged as such below.
-          const chargesControl = Boolean(ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null));
+          // Only a create the channel would actually continue the running turn with belongs to that turn. Any other
+          // create, even one naming a previous response, is a new turn and is charged as such below.
+          const chargesControl = Boolean(ws.data.nativeControl && (
+            frame.type !== "response.create"
+            || (frame.previous_response_id != null && ws.data.nativeControl.willContinue(frame))));
           const controlOwner = chargesControl ? ws.data.nativeControlTurn : undefined;
           const charge = chargesControl ? requestContainerBudget.tryCharge(containers, controlOwner) : undefined;
           if (charge === null) {
