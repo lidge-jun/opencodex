@@ -53,7 +53,7 @@ counters that are stale or older than their own window without a reset time. Ant
 family, where a family with an expired reading counts as unknown. A spent credit allowance stays `critical`
 while `routingQuota` says the provider is available. A provider row appears beside its accounts when it carries something they do not, including a newer
 reading, because a refresh of some providers updates the report and not the account cache.
-Coverage: `tests/cli/cli-quota.test.ts`.
+Coverage: tests/cli/cli-quota.test.ts.
 
 ## OpenAI API prepaid balance
 
@@ -134,7 +134,7 @@ status at 90%. Account switching thresholds, window selection, model allowances 
 wire percentages retain their original meanings. See [Companion usage](companion.md)
 for native surfaces.
 
-Coverage lives in `tests/providers/unified-quota-projection.test.ts`,
-`tests/providers/provider-openai-prepaid-balance.test.ts`, `gui/tests/openai-prepaid-balance.test.tsx`,
-`tests/server/unified-quota-routes.test.ts`, `gui/tests/unified-quota-ui.test.tsx`,
-`gui/tests/codex-remaining-quota.test.tsx`, and `gui/tests/unified-quota-copy.test.ts`.
+Coverage lives in tests/providers/unified-quota-projection.test.ts,
+tests/providers/provider-openai-prepaid-balance.test.ts, gui/tests/openai-prepaid-balance.test.tsx,
+tests/server/unified-quota-routes.test.ts, gui/tests/unified-quota-ui.test.tsx,
+gui/tests/codex-remaining-quota.test.tsx, and gui/tests/unified-quota-copy.test.ts.

@@ -49,7 +49,7 @@ not a placement. Idle-window steering and the
 lineage first-placement hint run before the strategy: idle-window steering already requires headroom,
 and a child of a live conversation starts on the account its parent is being served from.
 
-`tests/codex-integration/codex-round-robin-headroom.test.ts` covers placement, the at-threshold edge,
+tests/codex-integration/codex-round-robin-headroom.test.ts covers placement, the at-threshold edge,
 all-over fallback, per-account and zero thresholds, unknown usage, Reserve, sticky release and re-entry,
 preview agreement, cooldown re-placement, the priority tier, and the bound, failover, model-roster and
 lineage boundaries.

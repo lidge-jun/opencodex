@@ -100,10 +100,10 @@ replayed: requests the hung process held are lost as in a crash.
 
 ## Coverage
 
-`tests/service/service-health-sentinel-policy.test.ts` (guards and negative controls, including
+tests/service/service-health-sentinel-policy.test.ts (guards and negative controls, including
 phase-aligned recurring stalls), `-runner` (ordering, fail-closed paths, lease), `-launch` (gate,
 environment, drain hook, config admission) and `-process` (the real launcher and sentinel against a
 fixture that stops answering, on every CI OS).
-`tests/service/service-health-sentinel-linux.test.ts` covers injected syscall errors, reparenting
+tests/service/service-health-sentinel-linux.test.ts covers injected syscall errors, reparenting
 during acquisition, PID reuse, already-exited targets, repeated recovery, teardown and descriptor
 cleanup. Linux additionally exercises the real FFI syscalls against a disposable process.

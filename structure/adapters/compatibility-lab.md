@@ -3,7 +3,7 @@
 ## Core isolation and synchronous activation
 
 The protected core request-path files carry no load-time import chain into Lab runtime code:
-the guard in `tests/lab/core-lab-boundary.test.ts` walks static imports, side-effect imports,
+the guard in tests/lab/core-lab-boundary.test.ts walks static imports, side-effect imports,
 and re-exports transitively from the guard-owned `PROTECTED` list and prints the offending
 chain on failure. A dynamic `import()` is a deferred edge the walk deliberately does not
 follow, because lazy loading behind a namespace or activation check is the sanctioned remedy —
@@ -22,7 +22,7 @@ guard test.
 
 CL-03 live-route evidence is generated only for an exact `RouteSubjectV1` and remains separate from protocol-conformance and task-effectiveness evidence.
 
-`src/routing/compatibility/version.ts` computes the implementation identity from the generated compatibility manifest. Source and npm runs read the prepared manifest from disk; `scripts/build-standalone.ts` requires and validates it and embeds it in the compiled executable. Missing or invalid source manifests fail closed, and invalid standalone build inputs fail the build. `tests/ci-workflows/standalone-compatibility-version.test.ts` checks the identity outside the checkout.
+`src/routing/compatibility/version.ts` computes the implementation identity from the generated compatibility manifest. Source and npm runs read the prepared manifest from disk; `scripts/build-standalone.ts` requires and validates it and embeds it in the compiled executable. Missing or invalid source manifests fail closed, and invalid standalone build inputs fail the build. tests/ci-workflows/standalone-compatibility-version.test.ts checks the identity outside the checkout.
 
 The live runner fails closed before destination resolution unless the selected scenario is applicable and every route precondition, including explicit `lab_run_approval`, is satisfied. Destination resolution is bounded by the CL-03 connect timeout, policy-checks every resolved address, freezes the approved address set, and fingerprints only the immutable destination snapshot. Raw URLs and resolved addresses are not persisted as Lab evidence.
 
@@ -161,7 +161,7 @@ transaction, this build still refuses to run beside such a directory whose owner
 within the seven-day ceiling, or which is ownerless and less than a day old, and fails closed when
 that path is not a directory. It never creates, moves or removes that directory. It removes
 older builds' UUID-named detached copies while preserving a live older holder.
-`tests/lab/lab-community-mutation-lock.test.ts`
+tests/lab/lab-community-mutation-lock.test.ts
 covers cross-process refusal, release on crash, and that acquire and release never rename or
 remove the canonical lock path.
 

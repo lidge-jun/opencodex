@@ -311,11 +311,11 @@ held increments, and keep their keys' budgets `unavailable` until they land.
   in `gui/src/api-access-models.ts`, which counts an account-qualified `<selector>/<model>` row
   as the model its `policy_id` names, and a row published under an alias as its `native_id`.
 
-`tests/server/api-key-policies.test.ts` covers status, periods, matching, input parsing, admission of
+tests/server/api-key-policies.test.ts covers status, periods, matching, input parsing, admission of
 disabled and expired keys and recognition of their secrets, import without double counting, scope
 exclusion and refusal bodies on Chat Completions and Responses, the temporary refusal while history
 is imported and the accurate total after it, account-namespace rows against a provider of the same
 name, the management API and `/v1/key/info`.
-`tests/server/api-key-budget-recovery.test.ts` covers an unreadable unwritten file, held requests
+tests/server/api-key-budget-recovery.test.ts covers an unreadable unwritten file, held requests
 missing from the ledger and their acceptance, a startup migration stopped after its config, an intent that cannot be recorded, and an earlier migration's pending intent, on another budget or the same one.
 
