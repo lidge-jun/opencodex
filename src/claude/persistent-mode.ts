@@ -54,9 +54,13 @@ export function routeSupportsPersistent(route: string, config: OcxConfig): boole
 }
 
 /**
- * The base of a synthetic `<selector>--persistent` id, or null. A selector that names a real model
- * keeps winning, and the base's route must run Persistent, so the marker never reroutes a model.
- * A Fast base (`<selector>--fast`) is judged by its bare model and returned with `--fast` kept.
+ * The base selector of a synthetic `<selector>--persistent` id, or null when `model` is not one.
+ * A selector that names a real model (a model-map entry, a Desktop alias, or a model the catalog
+ * or provider lists) keeps winning, and only a base whose route can run Persistent is accepted,
+ * so the marker never reroutes a model.
+ *
+ * The base may itself be a synthetic Fast row (`<selector>--fast--persistent`). Its bare model is
+ * judged, and the returned base keeps `--fast` for the ingress Fast parser that runs next.
  */
 export function decodeClaudePersistentSelector(
   model: string,

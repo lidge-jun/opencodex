@@ -234,7 +234,7 @@
   "src/claude/inbound.ts::assistantMessageToItems": {"lines":78,"branches":42},
   "src/claude/intercept/picker-listener.ts::startPickerListener": {"lines":352,"branches":6},
   "src/claude/intercept/runtime.ts::startClaudeIntercept": {"lines":247,"branches":61},
-  "src/claude/model-info.ts::buildAnthropicModelInfos": {"lines":109,"branches":46},
+  "src/claude/model-info.ts::buildAnthropicModelInfos": {"lines":116,"branches":49},
   "src/claude/outbound.ts::responsesJsonToAnthropicMessage": {"lines":112,"branches":72},
   "src/claude/outbound.ts::responsesSseToAnthropicSse": {"lines":610,"branches":2},
   "src/claude/outbound.ts::responsesSseToAnthropicSse/start": {"lines":549,"branches":1},
