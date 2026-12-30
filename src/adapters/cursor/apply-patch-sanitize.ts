@@ -59,37 +59,50 @@ function isGitPreambleLine(line: string): boolean {
     || GIT_FILE_HEADER.test(line);
 }
 
-/** Marks hunk edits. There `--- a/x` deletes `-- a/x`; it opens a file only right before `+++ b/x` or `@@`. */
+/** Marks hunk edits. There `+++ b/x` adds a line, and `--- a/x` opens a file only before `+++ b/x` or right before `@@`. */
 function markHunkEdits(lines: readonly string[]): boolean[] {
-  let named = false;
-  let added = "";
+  let file = "";
   let inHunk = false;
+  const isAdd = () => file.startsWith("*** Add File:");
+  const repeatsName = (line: string) => {
+    if (isDevNull(line)) return line.startsWith("-") && isAdd();
+    const path = parseGitSidePath(line, "a") ?? parseGitSidePath(line, "b");
+    return path !== undefined && [": ", " a/", " b/"].some(before => file.endsWith(before + path));
+  };
   const following = (index: number) => {
     let next = index + 1;
     while (lines[next] === "" || GIT_META_PREFIX.test(lines[next] ?? "")) next += 1;
     return lines[next] ?? PATCH_END;
   };
-  const opensFile = (index: number) => {
+  const isHeader = (line: string, index: number) => {
+    if (!GIT_FILE_HEADER.test(line)) return false;
+    const beforeHunk = lines[index + 1]?.startsWith("@@") === true;
+    if (line.startsWith("+")) {
+      const expected = file === "" || repeatsName(line);
+      return inHunk ? expected && beforeHunk : expected || beforeHunk || !isAdd();
+    }
     const next = following(index);
-    return next.startsWith("@@") || (lines[index]!.startsWith("---") && next.startsWith("+++") && GIT_FILE_HEADER.test(next));
+    if (beforeHunk || (next.startsWith("+") && GIT_FILE_HEADER.test(next))) return true;
+    return !inHunk && (!isAdd() || repeatsName(line));
   };
-  // A `+` line of a new file is content, unless it repeats the name of that file.
-  const isAdded = (line: string) => added !== "" && line.startsWith("+") && !added.endsWith(parseGitSidePath(line, "b") ?? "\n");
-  const endsFile = (line: string) => line.startsWith("*** ") || isFenceLine(line) || GIT_FILE_HEADER.test(line);
+  const isSeparator = (index: number) => {
+    const next = following(index);
+    if (next.startsWith("@@") || (GIT_FILE_HEADER.test(next) && next.startsWith("-"))) return true;
+    if (isCodexFileOpLine(next) || repeatsName(next)) return true;
+    return lines[index - 1]?.startsWith("+") && (next === PATCH_END || isFenceLine(next));
+  };
   return lines.map((line, index) => {
     if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) {
-      named = false;
-      added = "";
+      file = "";
       inHunk = false;
-    } else if (isCodexFileOpLine(line) || line.startsWith("diff --git ") || (GIT_FILE_HEADER.test(line) && (opensFile(index) || (!inHunk && !isAdded(line))))) {
-      named = true;
-      added = line.startsWith("*** Add File:") ? rewriteCodexFileOpLine(line) : "";
+    } else if (isCodexFileOpLine(line) || line.startsWith("diff --git ") || isHeader(line, index)) {
+      if (!repeatsName(line)) file = rewriteCodexFileOpLine(line);
       inHunk = false;
     } else if (line.startsWith("@@")) {
       inHunk = true;
-    } else if (added && line === "---" && lines[index - 1]?.startsWith("+") && endsFile(following(index))) {
+    } else if (isAdd() && line === "---" && isSeparator(index)) {
       return false;
-    } else if ((named || inHunk) && /^[-+ ]/.test(line)) {
+    } else if ((file !== "" || inHunk) && /^[-+ ]/.test(line)) {
       inHunk = true;
       return true;
     }
@@ -124,13 +137,13 @@ function parseDiffGitPaths(line: string): { a: string; b: string } | undefined {
 function parseGitSidePath(line: string, side: "a" | "b"): string | undefined {
   const quoted = new RegExp(`^(?:---|[+][+][+]) "${side}\\/(.+)"$`).exec(line);
   if (quoted) return unquoteGitPath(quoted[1]);
-  const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/(.+)$`).exec(line);
+  const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/([^\t]+)`).exec(line);
   if (plain) return unquoteGitPath(plain[1]);
   return undefined;
 }
 
 function isDevNull(line: string): boolean {
-  return /^(---|\+\+\+) \/dev\/null$/.test(line);
+  return /^(---|\+\+\+) \/dev\/null(?:\t|$)/.test(line);
 }
 
 function rewriteHunkHeader(line: string): string {

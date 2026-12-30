@@ -774,7 +774,7 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("keeps unified-diff context lines on an Update File", () => {
-    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also"];
+    const hunk = [" keep", "---", "--- a/b ratio", "+-- b/a ratio", "-old", "+++ b/new", " also", "+++ /dev/null", "@@", "-x", "+y"];
     const patch = ["*** Begin Patch", "*** Update File: a.txt", "@@", ...hunk, "*** End Patch"].join("\n");
     const unified = ["--- a/a.txt", "+++ b/a.txt", "@@ -1,5 +1,4 @@", ...hunk].join("\n");
     expect(sanitizeCodexApplyPatch(patch)).toBe(patch);
@@ -855,7 +855,7 @@ describe("translateStructuredEditCall", () => {
 
   test("splits two unified diffs that have no diff --git lines", () => {
     expect(sanitizeCodexApplyPatch([
-      "--- a/a.txt",
+      "--- a/a.txt\t2026-01-01 00:00:00",
       "+++ b/a.txt",
       "@@ -1 +1 @@",
       "-old",
@@ -1056,8 +1056,14 @@ describe("translateStructuredEditCall", () => {
   test("prefixes unprefixed Add File body lines with +", () => {
     const add = (...body: string[]) => ["*** Begin Patch", "*** Add File: hello.txt", ...body, "*** End Patch"].join("\n");
     expect(sanitizeCodexApplyPatch(add("---", "title: hello", "---"))).toBe(add("+---", "+title: hello", "+---"));
-    expect(sanitizeCodexApplyPatch(add("+++ b/c", "+one", "---", "two"))).toBe(add("+++ b/c", "+one", "+---", "+two"));
-    for (const body of [["+++ b/hello.txt", "+one"], ["+one", "---"]]) expect(sanitizeCodexApplyPatch(add(...body))).toBe(add("+one"));
+    for (const first of ["+++ b/c", "+++ b/lo.txt", "+--- a/x"]) {
+      expect(sanitizeCodexApplyPatch(add(first.replace("+-", "-"), "+one", "---", "two"))).toBe(add(first, "+one", "+---", "+two"));
+    }
+    const dated = "--- /dev/null\t1970-01-01 00:00:00";
+    for (const body of [["---", "+++ b/hello.txt", "+one"], [dated, "+++ b/hello.txt", "+one", "---"], ["---", "@@", "+one"]]) {
+      expect(sanitizeCodexApplyPatch(add(...body))).toBe(add("+one"));
+    }
+    expect(sanitizeCodexApplyPatch(add("one", "---", "*** Add File: b.md", "two"))).toBe(add("+one", "*** Add File: b.md", "+two"));
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {
