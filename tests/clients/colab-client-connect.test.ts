@@ -32,6 +32,7 @@ const LOCATIONS: Record<ColabClientId, { path: string; container: string }> = {
   claude: { path: ".claude.json", container: "mcpServers" },
 };
 const JSON_CLIENTS = mcpConfig.JSON_MCP_CLIENT_IDS;
+const legacyKorean = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]); // "한글" in CP949, invalid as UTF-8
 
 const fileOf = (id: ColabClientId) => join(home, ...LOCATIONS[id].path.split("/"));
 const read = (id: ColabClientId) => readFileSync(fileOf(id), "utf8");
@@ -83,7 +84,7 @@ test("Codex appears once beside the JSON clients, and none are found in an empty
 
 for (const id of ["commandcode", "qoder"] as const) {
   test(`${id}: Advisor and Colab preserve unrelated JSON tokens on registration and cleanup`, () => {
-    const original = '{"account":9007199254740993,"rate":1e400,"mcpServers":{"other":{"id":9007199254740995}},'
+    const original = '{"label":"한글\ufffd","account":9007199254740993,"rate":1e400,"mcpServers":{"other":{"id":9007199254740995}},'
       + '"hooks":{"UserPromptSubmit":[{"matcher":"existing","id":9007199254740997,"hooks":[]}]}}\r\n';
     write(id, original);
     expect(connectColabClient(id, options).changed).toBe(true);
@@ -287,6 +288,14 @@ describe.each(JSON_CLIENTS.map(id => [id] as const))("%s", id => {
     expect(stateOf(id)).toBe("unreadable");
     expect(refusal(() => connectColabClient(id, options)).code).toBe("config_unreadable");
     expect(read(id)).toBe("{ // a comment\n}");
+    const legacy = Buffer.concat([Buffer.from('{"label":"'), legacyKorean, Buffer.from('"}')]);
+    writeFileSync(fileOf(id), legacy);
+    expect(mountAdvisorMcpForClient(id, options)).toMatchObject({ ok: false, changed: false });
+    expect(existsSync(join(home, ".opencodex", "advisor-mcp-backups", id))).toBe(false);
+    expect(stateOf(id)).toBe("unreadable");
+    expect(refusal(() => connectColabClient(id, options)).code).toBe("config_unreadable");
+    expect(existsSync(join(home, ".opencodex", "colab-client-backups", id))).toBe(false);
+    expect(readFileSync(fileOf(id))).toEqual(legacy);
   });
 });
 
@@ -524,7 +533,7 @@ describe("Codex", () => {
     ["plain", plain],
     ["without a last line break", 'model = "x"'],
     ["with Windows line breaks", plain.replaceAll("\n", "\r\n")],
-    ["with a BOM and a multiline string", '\uFEFFnotes = """\n[mcp_servers.opencodex-colab]\n"""\n'],
+    ["with a BOM and a multiline string", '\uFEFF# 한글\ufffd\nnotes = """\n[mcp_servers.opencodex-colab]\n"""\n'],
     ["empty", ""],
   ])("has its file back byte for byte: %s", (_name, original) => {
     write("codex", original);
@@ -563,6 +572,10 @@ describe("Codex", () => {
       expect(refusal(() => connectColabClient("codex", options)).code as string).toBe(code);
       expect(read("codex")).toBe(text);
     }
+    const legacy = Buffer.concat([Buffer.from("# "), legacyKorean, Buffer.from("\n")]);
+    writeFileSync(fileOf("codex"), legacy);
+    expect(refusal(() => connectColabClient("codex", options)).code).toBe("config_unreadable");
+    expect(readFileSync(fileOf("codex"))).toEqual(legacy);
     expect(existsSync(join(home, ".opencodex", "colab-client-entries.json"))).toBe(false);
     write("codex", plain);
     const locked = withConfigWriteLock(fileOf("codex"), () => refusal(() => connectColabClient("codex", options)));

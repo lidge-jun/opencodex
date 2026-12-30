@@ -9,6 +9,7 @@ import {
 import { atomicWriteFile, isMissingPathError, type AtomicWriteHooks } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
+import { editableText } from "../lib/editable-text";
 import {
   buildClientMcpEntry, canonicalClientPath, isPlainObject, JSON_MCP_CLIENT_IDS, MCP_CLIENTS, mcpClientEnv, ocxMcpCommand, resolveOpencodeConfigDir,
   resolveSafeHome, syncOwnershipFingerprintIfClean, type JsonMcpClientId, type McpClientFacts, type McpClientOptions,
@@ -231,7 +232,7 @@ function sharedWithOther(records: EntryRecords, id: ColabClientId, path: string,
 
 function readConfig(path: string): string | null {
   try {
-    return readFileSync(path, "utf8");
+    return editableText(readFileSync(path), path);
   } catch (error) {
     if (isMissingPathError(error)) return null;
     throw new UneditableConfigError();

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { getConfigDir } from "../config/paths";
+import { editableText } from "../lib/editable-text";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { isBunTestFileProcess } from "../lib/test-home-guard";
 import { fingerprint, integrationsDir, readRecords, writeRecord, type OwnershipRecord } from "./ownership";
@@ -207,7 +208,7 @@ export function readJsonObject(path: string): { text: string | null; doc: JsonOb
   try {
     const stat = lstatSync(path);
     if (!stat.isFile() || stat.isSymbolicLink()) return { text: null, doc: null, parseError: true };
-    const text = readFileSync(path, "utf8");
+    const text = editableText(readFileSync(path), path);
     const parsed: unknown = JSON.parse(text);
     if (!isPlainObject(parsed)) return { text, doc: null, parseError: true };
     return { text, doc: parsed, parseError: false };
