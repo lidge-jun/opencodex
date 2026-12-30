@@ -112,7 +112,7 @@ appears as `extensions.openaiPrepaidBalance` in `GET /api/unified-quotas` and as
   extra-usage/reset-grant, Codex 5h/7d, OpenAI prepaid balance, Grok credits, and Muse MSP).
 - Live production wiring: `gui/src/pages/codex-set-multiauth.tsx` (`#codex-set` / Accounts & limits)
   mounts `UnifiedProviderQuotasSection` via `useUnifiedQuotaSnapshot`, whose cards list each account through
-  `ProviderAccountQuotas.tsx` when a provider has several, or when only its accounts hold a reading; `AccountQuotaTable.tsx`
+  `ProviderAccountQuotas.tsx` when a provider has several, or when only its accounts hold a reading or a failed check; `AccountQuotaTable.tsx`
   renders `QuotaBarRow` and `QuotaStatusPill`; `ProviderCurrentQuota.tsx` delegates refresh state
   to `QuotaRefreshControl`; `AnthropicResetGrants.tsx` and `GrokResetCoupons.tsx` delegate ticket
   badges to `ResetTicketBadge`; `QuotaSummaryBar.tsx` uses `QuotaStatusPill`, `useQuotaClock`, and

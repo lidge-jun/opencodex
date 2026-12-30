@@ -20,7 +20,7 @@ export function UnifiedProviderQuotasSection({
   const excluded = new Set(excludeProviders);
   const providers = (snapshot.data?.providers ?? []).filter(
     item => !excluded.has(item.provider) && (item.windows.length > 0 || item.extensions !== undefined
-      || item.accounts.some(account => account.windows.length > 0)),
+      || item.accounts.some(account => account.windows.length > 0 || account.quotaUnavailable)),
   );
 
   if (providers.length === 0) return null;

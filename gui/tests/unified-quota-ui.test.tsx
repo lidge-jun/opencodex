@@ -368,12 +368,22 @@ describe("shared unified quota UI component family", () => {
             accounts: [],
             passiveKeyLimits: [],
           },
+          {
+            provider: "kiro",
+            label: "Kiro",
+            adapter: "kiro",
+            observed: false,
+            windows: [],
+            accounts: [{ accountId: "k", label: "Never read", quotaUnavailable: true, windows: [] }],
+            passiveKeyLimits: [],
+          },
         ],
         passiveKeyLimits: [],
       }),
     });
     try {
       const host = await mount(<UnifiedProviderQuotasSection apiBase="" excludeProviders={["openai"]} />);
+      expect(host.querySelector('[data-unified-quota-provider="kiro"] li')?.textContent).toContain("Rate-limit data temporarily unavailable");
       expect(host.querySelector('[data-unified-quota-provider="openai"]')).toBeNull();
       expect(host.querySelector('[data-unified-quota-provider="anthropic"]')).not.toBeNull();
       expect(host.textContent).toContain("Other provider limits");
@@ -383,7 +393,7 @@ describe("shared unified quota UI component family", () => {
       for (const text of ["Personal", "Paused", "90% left"]) expect(second).toContain(text);
       for (const text of ["No reading", "rate-limited the quota check", "95% left"]) expect(unread).toContain(text);
       expect(unread).not.toContain("Healthy");
-      expect([...host.querySelectorAll('a')].map(link => link.getAttribute("href"))).toEqual(["#providers?provider=anthropic&tab=accounts"]);
+      expect([...host.querySelectorAll('a')].map(link => link.getAttribute("href"))).toEqual(["#providers?provider=anthropic&tab=accounts", "#providers?provider=kiro&tab=accounts"]);
     } finally {
       clearClientResourceStoresForTests();
       if (prevFetch) Object.defineProperty(globalThis, "fetch", prevFetch);
