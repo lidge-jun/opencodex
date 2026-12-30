@@ -7,7 +7,7 @@ import type { StringDecoder } from "node:string_decoder";
 import { MAX_ACP_LINE_BYTES } from "./framing";
 import type { AcpChildProcess } from "./process";
 
-export interface ParkLiveChildOptions {
+interface ParkLiveChildOptions {
   child: AcpChildProcess;
   pendingTail: string;
   reap: () => Promise<void>;
@@ -21,7 +21,7 @@ export interface ParkLiveChildOptions {
   closeStreamsOnRelease?: boolean;
 }
 
-export interface ParkedLiveChildControl {
+interface ParkedLiveChildControl {
   claim(): string | undefined;
   release(): Promise<void>;
   detach(): void;

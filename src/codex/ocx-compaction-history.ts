@@ -30,18 +30,18 @@ import { decodeRetainedCompaction } from "../responses/retained-compaction";
 import { resolveCodexHomeDir } from "./home";
 import { resolveCodexStateDbPath } from "./paths";
 
-export interface OcxCompactionRewriteResult {
+interface OcxCompactionRewriteResult {
   content: string;
   replaced: number;
 }
 
-export interface OcxCompactionHistoryRecoveryResult {
+interface OcxCompactionHistoryRecoveryResult {
   rolloutPath: string;
   backupPath: string | null;
   replaced: number;
 }
 
-export interface OcxCompactionHistoryRecoveryOptions {
+interface OcxCompactionHistoryRecoveryOptions {
   threadId: string;
   codexHome?: string;
   stateDbPath?: string;

@@ -12,11 +12,9 @@ import {
 } from "./health-store";
 
 /** Sliding window for transient upstream faults. Distinct from the 5-minute consecutive-streak gap. */
-export const CODEX_SLIDING_FAILURE_WINDOW_MS = 60_000;
-export const CODEX_SLIDING_FAILURE_MIN_SAMPLES = 20;
-export const CODEX_SLIDING_FAILURE_DEGRADE_RATIO = 0.25;
-export const CODEX_SLIDING_FAILURE_RECOVER_RATIO = 0.1;
-export const CODEX_SLIDING_FAILURE_RECOVER_SUSTAIN_MS = 30_000;
+const CODEX_SLIDING_FAILURE_WINDOW_MS = 60_000;
+const CODEX_SLIDING_FAILURE_MIN_SAMPLES = 20;
+const CODEX_SLIDING_FAILURE_RECOVER_SUSTAIN_MS = 30_000;
 const MAX_SAMPLES = 512;
 
 type Sample = { at: number; failed: boolean; credentialGeneration?: number };
@@ -44,7 +42,7 @@ export function noteCodexFailureWindowOutcome(
   appendSample(config, accountId, failed, now, generation);
 }
 
-export function codexFailureWindowEnabled(config: OcxConfig): boolean {
+function codexFailureWindowEnabled(config: OcxConfig): boolean {
   return config.codexFailureWindow !== false;
 }
 

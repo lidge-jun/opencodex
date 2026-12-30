@@ -121,7 +121,7 @@ export function parseLinkChildParityReport(value: unknown): LinkChildParityRepor
   return { linkId, lastApplyAt, runtimeStartedAt, appliedCodexSettingsDigest: digest, sequence, ...route, ...applied };
 }
 
-export interface LinkChildParityStore {
+interface LinkChildParityStore {
   /**
    * Keep the report for its link unless a newer one is already kept (by `runtimeStartedAt`, then
    * `sequence`), dropping every entry whose link is not in `currentLinkIds`. True when kept.

@@ -22,7 +22,7 @@ import {
   runProviderCompletionTest, type ProviderCompletionTestDependencies, type ProviderCompletionTestResult,
 } from "./provider-completion-test";
 
-export const CAPABILITY_PROBE_MAX_EFFORTS = 6;
+const CAPABILITY_PROBE_MAX_EFFORTS = 6;
 const CAPABILITY_PROBE_WIRES = ["openai-chat", "openai-responses"] as const;
 const DEFAULT_EFFORTS = ["low", "medium", "high"];
 const BODY_KEYS = new Set(["name", "model", "checks", "efforts", "confirmMetered", "apply"]);
@@ -36,7 +36,7 @@ type Check = "image" | "reasoning";
 type Classification = Check | "baseline";
 type ProbeError = { code: string; status?: number };
 type Outcome = { status: "accepted" | "rejected" | "inconclusive"; error?: ProbeError; stop: boolean };
-export type ProviderCapabilityProbeResult = {
+type ProviderCapabilityProbeResult = {
   applicable: true; sent: true; metered: boolean; provider: string; model: string;
   /** Plain prompt sent first; unless accepted, every variant is inconclusive (a 400 is not about the variant). */
   baseline: { status: Outcome["status"]; error?: ProbeError };
@@ -48,7 +48,7 @@ export type ProviderCapabilityProbeResult = {
 const invalid = (error = "invalid capability probe request") => jsonResponse({ error }, 400);
 
 /** API-key auth to a non-local destination is billed per request; everything else is not. */
-export function providerProbeIsMetered(name: string, row: OcxProviderConfig): boolean {
+function providerProbeIsMetered(name: string, row: OcxProviderConfig): boolean {
   const authKind = PROVIDER_REGISTRY.find(entry => entry.id === name)?.authKind;
   if ((row.authMode ?? authKind ?? "key") !== "key") return false;
   const kind = typeof row.baseUrl === "string" ? assessUrlDestination(row.baseUrl)?.kind : undefined;

@@ -13,7 +13,7 @@ import {
 } from "./gen/agent_pb";
 import { execBytes, execStreamCloseBytes } from "./native-exec-common";
 
-export interface ForegroundShellResult {
+interface ForegroundShellResult {
   stdout: string;
   stderr: string;
   code: number;
@@ -45,12 +45,12 @@ export function nativeShellDisabledMessage(hint?: string): string {
   );
 }
 
-export function foregroundShellUnavailableMessage(redirectHint?: string): string {
+function foregroundShellUnavailableMessage(redirectHint?: string): string {
   return "Cursor foreground native shell is unavailable without kernel-backed descendant ownership. "
     + (redirectHint ?? "Use the client shell tool instead.");
 }
 
-export function runForegroundShell(
+function runForegroundShell(
   _command: string,
   _cwd: string,
   _hardTimeout: number,

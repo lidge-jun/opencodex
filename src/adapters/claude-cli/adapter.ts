@@ -67,7 +67,7 @@ import {
   prepareClaudeStructuredOutput,
   type ClaudeStructuredOutputSpec,
 } from "./structured-output";
-export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
+export { clearClaudeCliSessionsForTests } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
 // advertises the request's tools but never executes them; Codex (or Pi) owns execution and approval.
@@ -101,7 +101,7 @@ export type ClaudeCliAdapterDeps = ClaudePersistentDeps & {
   delegationCheck?: (incoming: IncomingMeta, parsed: OcxParsedRequest) => ClaudeCliPolicyRefusal | undefined;
 };
 
-export interface ClaudeBuildArgsOptions {
+interface ClaudeBuildArgsOptions {
   /** Persistent conversation mode: omits `--no-session-persistence`, enables `--permission-prompt-tool stdio`. */
   persistent?: boolean;
   /** Explicit session UUID (`--session-id=<id>`) for a fresh persistent session. */
@@ -112,7 +112,7 @@ export interface ClaudeBuildArgsOptions {
   autoCompactWindow?: number;
 }
 
-export interface ClaudeChildEnvOptions {
+interface ClaudeChildEnvOptions {
   resume?: boolean;
   /** Explicit isolated `CLAUDE_CONFIG_DIR` for a named profile. */
   configDir?: string;

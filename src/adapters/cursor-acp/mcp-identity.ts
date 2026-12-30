@@ -24,7 +24,7 @@ function trimmedString(record: Record<string, unknown>, key: string): string | u
  * Extract fenced JSON object arguments from a `session/request_permission` `toolCall`
  * (`kind: "other"`, `"<name>: <tool>"` title, no `rawInput`, single text block).
  */
-export function extractCursorPermissionArguments(tool: Record<string, unknown>): Record<string, unknown> | undefined {
+function extractCursorPermissionArguments(tool: Record<string, unknown>): Record<string, unknown> | undefined {
   if (tool.rawInput !== undefined && tool.rawInput !== null) return undefined;
   if (tool.kind !== "other") return undefined;
   if (typeof tool.title !== "string" || !tool.title.includes(": ")) return undefined;
@@ -44,7 +44,7 @@ export function extractCursorPermissionArguments(tool: Record<string, unknown>):
   }
 }
 
-export interface NormalizedCursorToolCall extends Record<string, unknown> {
+interface NormalizedCursorToolCall extends Record<string, unknown> {
   rawInput?: unknown;
   _meta?: unknown;
 }

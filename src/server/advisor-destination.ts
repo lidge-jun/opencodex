@@ -21,11 +21,6 @@ function advisorDestinationMatchesWorker(
   }
 }
 
-/** Only exempt a route when the Advisor selector resolves to the same concrete destination. */
-export function isAdvisorDestination(route: Pick<RouteResult, "providerName" | "modelId">, config: OcxConfig, model: string): boolean {
-  return advisorDestinationMatchesWorker(route, config, model) ?? false;
-}
-
 /** Shared by native eligibility and the runtime so both select the same independent expert. */
 export function resolveAdvisorModelForRoute(
   worker: AdvisorWorkerRoute,

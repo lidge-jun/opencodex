@@ -24,7 +24,7 @@ export const ROUTE_PART_A_CAP_MS = 6_000;
 export const ROUTE_STRAY_SWEEP_CAP_MS = 4_000;
 const REGISTRATION_PROBE_MS = 2_000;
 
-export interface RouteServiceStopIo {
+interface RouteServiceStopIo {
   platform?: NodeJS.Platform;
   stop?: (request: { capMs?: number; allowUnderOwnWrapper?: boolean }) => Promise<ServiceStopOutcome>;
   assertEnvironment?: () => void;
@@ -47,7 +47,7 @@ async function liveRegistration(): Promise<Awaited<ReturnType<NonNullable<RouteS
   return { scheduler, winsw };
 }
 
-export function partARecordMatchesRegistration(
+function partARecordMatchesRegistration(
   record: PendingTeardownPartA,
   current: Awaited<ReturnType<NonNullable<RouteServiceStopIo["registration"]>>>,
 ): boolean {

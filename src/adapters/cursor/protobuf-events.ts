@@ -18,13 +18,11 @@ import {
 
 export { sanitizeCodexApplyPatch, sanitizeEmittedApplyPatchArgs } from "./apply-patch-sanitize";
 export {
-  createCursorContextUsageTracker, reportableContextTokens, resolvedTurnUsage, usageFromContextTokens,
-  type CursorContextUsageControls, type CursorContextUsageTracker,
+  createCursorContextUsageTracker, resolvedTurnUsage,
 } from "./context-usage-tracker";
 export { mapSyntheticMcpExecToToolEvents, mcpArgsFromToolCall, type CursorProtobufEventState } from "./protobuf-tool-calls";
 export {
   foldSequentialStructuredEdits, translateStructuredEditCall,
-  type StructuredEditPair, type StructuredEditTranslation,
 } from "./structured-edit-translate";
 
 const DEFAULT_MAX_CLIENT_TOOL_CALLS = 330;

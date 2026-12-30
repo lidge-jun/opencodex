@@ -6,7 +6,7 @@
  * 708 to 4,388 of them with no text or tool call until the user cancelled, and the client kept them
  * all in its history. No other recorded response had 100 or more, so a run this long is a stuck turn.
  */
-export const MAX_CONSECUTIVE_EMPTY_REASONING_BLOCKS = 256;
+const MAX_CONSECUTIVE_EMPTY_REASONING_BLOCKS = 256;
 
 export const EMPTY_REASONING_LOOP_CODE = "empty_reasoning_loop_detected";
 
@@ -19,7 +19,7 @@ export class EmptyReasoningLoopError extends Error {
   }
 }
 
-export interface EmptyReasoningGuard {
+interface EmptyReasoningGuard {
   progress(): void;
   /** Same, for streamed text: whitespace alone is not progress. */
   text(value: string): void;

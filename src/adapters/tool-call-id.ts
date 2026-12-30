@@ -39,7 +39,7 @@ export function anthropicToolCallId(rawId: string | undefined): string | undefin
   return fitToolCallId(parts.cleaned, parts.hash);
 }
 
-export type ToolCallIdAllocator = {
+type ToolCallIdAllocator = {
   /** Claim an already-conforming source id so no rewrite can be handed the same value. */
   reserve(rawId: string | undefined): void;
   /** Wire id for a raw id, stable within the request. `undefined` means "not representable". */

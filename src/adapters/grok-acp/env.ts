@@ -1,13 +1,13 @@
 /** Scoped child-process environment for `Grok Build (ACP)` (`grok`). */
 import type { OcxProviderConfig } from "../../types";
-import { applyAcpNetworkEgress, buildScopedAcpEnv, InvalidProviderEgressError, type AcpCaProbe } from "../acp-core/env";
+import { applyAcpNetworkEgress, buildScopedAcpEnv, type AcpCaProbe } from "../acp-core/env";
 import type { AcpTurnWorkspace } from "../acp-core/process";
 import { GROK_ACP_PROVIDER_ID } from "./metadata";
 
-export const GROK_HOME_ENV = "GROK_HOME";
+const GROK_HOME_ENV = "GROK_HOME";
 const GROK_EGRESS_TARGET_URL = "https://cli-chat-proxy.grok.com";
 
-export interface GrokEnvOptions {
+interface GrokEnvOptions {
   hostEnv?: NodeJS.ProcessEnv;
   /** Isolated named-profile `GROK_HOME` directory (pinned last when set). */
   profileDir?: string;
@@ -52,5 +52,3 @@ export function grokAcpNetworkEnv(
     caProbe,
   });
 }
-
-export { InvalidProviderEgressError };

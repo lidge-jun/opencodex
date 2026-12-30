@@ -4,7 +4,7 @@ export const MAX_CURSOR_PROTO_FIELDS = 128;
 const MAX_ERROR_DETAIL_VALUE_CHARS = 16_384;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 
-export type BoundedProtoFieldResult = "handled" | "skip" | "reject";
+type BoundedProtoFieldResult = "handled" | "skip" | "reject";
 
 /**
  * Walk wire fields of a bounded protobuf message while rejecting deprecated group tags.

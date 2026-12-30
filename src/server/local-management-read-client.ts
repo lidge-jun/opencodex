@@ -16,7 +16,7 @@ import {
 import { directLocalHttpFetch } from "./direct-local-http";
 import { probeHostname, type LiveProxy } from "./proxy-liveness";
 
-export type LocalManagementReadResult =
+type LocalManagementReadResult =
   | { kind: "response"; response: Response; targetPid: number }
   | {
     kind: "unavailable";

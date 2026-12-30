@@ -20,7 +20,7 @@ export const ACP_METHOD_NOT_FOUND = -32601;
 export type JsonRpcId = number | string;
 export type JsonRpcFrame = Record<string, unknown>;
 
-export interface AcpJsonRpcError {
+interface AcpJsonRpcError {
   code?: unknown;
   message?: string;
   data?: unknown;
@@ -160,7 +160,7 @@ export function buildMethodNotFoundFrame(id: JsonRpcId): JsonRpcFrame {
   return { jsonrpc: "2.0", id, error: { code: ACP_METHOD_NOT_FOUND, message: "Method not found" } };
 }
 
-export interface AcpAgentCapabilities {
+interface AcpAgentCapabilities {
   allowsImage: boolean | undefined;
   supportsResume: boolean;
   supportsLoad: boolean;
@@ -234,7 +234,7 @@ export function classifyAcpFrame(value: unknown): ClassifiedAcpFrame {
   return { kind: "response", id: value.id, error };
 }
 
-export interface NdjsonDecodeBatch {
+interface NdjsonDecodeBatch {
   frames: ClassifiedAcpFrame[];
   invalidLines: number;
   /** Number of valid frames before the first malformed line, in wire order. */
@@ -242,7 +242,7 @@ export interface NdjsonDecodeBatch {
   overflow?: "line" | "total";
 }
 
-export interface NdjsonLineDecoderOptions {
+interface NdjsonLineDecoderOptions {
   maxLineBytes?: number;
   maxTotalBytes?: number;
   /** Tolerate non-JSON startup banner lines before the first valid JSON-RPC frame. */
@@ -414,7 +414,7 @@ export function mapAcpUsageUpdate(update: Record<string, unknown>, current?: Ocx
   return undefined;
 }
 
-export type AcpTerminalOutcome =
+type AcpTerminalOutcome =
   | { kind: "done"; stopReason?: "max_tokens" }
   | { kind: "refusal" }
   | { kind: "aborted" }

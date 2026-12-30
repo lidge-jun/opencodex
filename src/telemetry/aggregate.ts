@@ -15,7 +15,7 @@ import {
   type TelemetryRequestsV1,
 } from "./contract";
 
-export interface DisjointTelemetryTokens {
+interface DisjointTelemetryTokens {
   inputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
@@ -91,7 +91,7 @@ const PRESET_TO_PROVIDER_KIND: Readonly<Record<string, TelemetryProviderKind>> =
  * Map a logged provider identifier to the closed vendor-level `TelemetryProviderKind` roster.
  * Custom/unknown provider keys never enter the payload; they map to `"other"`.
  */
-export function classifyProviderKind(provider: string): TelemetryProviderKind {
+function classifyProviderKind(provider: string): TelemetryProviderKind {
   const trimmed = provider.trim().toLowerCase();
   if (!trimmed) return "other";
   const direct = PRESET_TO_PROVIDER_KIND[trimmed];
@@ -103,7 +103,7 @@ export function classifyProviderKind(provider: string): TelemetryProviderKind {
 /**
  * Map a model identifier to the closed `TelemetryModelFamily` prefix roster.
  */
-export function classifyModelFamily(model: string): TelemetryModelFamily {
+function classifyModelFamily(model: string): TelemetryModelFamily {
   const trimmed = model.trim().toLowerCase();
   if (!trimmed) return "other";
   const slash = trimmed.lastIndexOf("/");
@@ -152,7 +152,7 @@ function nonNegInt(value: number | undefined): number {
  * - `outputTokens`: output minus reasoning
  * - `reasoningTokens`
  */
-export function disjointTelemetryTokens(usage: OcxUsage | undefined): DisjointTelemetryTokens {
+function disjointTelemetryTokens(usage: OcxUsage | undefined): DisjointTelemetryTokens {
   if (!usage) {
     return {
       inputTokens: 0,
@@ -198,7 +198,7 @@ export function disjointTelemetryTokens(usage: OcxUsage | undefined): DisjointTe
   };
 }
 
-export interface DailyTelemetryAccumulator {
+interface DailyTelemetryAccumulator {
   onEntry: (entry: PersistedUsageEntry) => void;
   finalize: () => DailyTelemetryAggregate;
 }
@@ -209,7 +209,7 @@ export interface DailyTelemetryAccumulator {
  * Accumulates counters directly inside `onEntry` for entries falling inside `day`
  * and never retains `PersistedUsageEntry` rows in memory.
  */
-export function createDailyTelemetryAccumulator(day: string): DailyTelemetryAccumulator {
+function createDailyTelemetryAccumulator(day: string): DailyTelemetryAccumulator {
   const dayStartMs = parseCalendarUtcDayMs(day);
   if (dayStartMs === null) {
     throw new Error(`Invalid UTC day: ${day}`);

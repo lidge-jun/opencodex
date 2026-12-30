@@ -11,9 +11,9 @@ import { NativeProfileError } from "./native-profile-types";
 import { gatherGrantEvidence, withEvidence } from "./refresh-grant-state";
 import { issuedTokenExpiresAt } from "./token-expiry";
 
-export interface PoolExchangeAccount { id: string; generation: number; refreshToken: string; workspace: string }
+interface PoolExchangeAccount { id: string; generation: number; refreshToken: string; workspace: string }
 
-export interface PoolExchangeOptions {
+interface PoolExchangeOptions {
   signal: AbortSignal;
   label(id: string): string;
   /** Throws when the token must not be sent any more, or when nobody needs the refresh now. */
@@ -75,7 +75,7 @@ async function sendPoolRefresh(account: PoolExchangeAccount, attempt: Credential
   };
 }
 
-export type PoolTokenExchange =
+type PoolTokenExchange =
   | { kind: "changed" }
   | { kind: "held" }
   /** The accounts keep the refresh token of the answer and ask for a login. */

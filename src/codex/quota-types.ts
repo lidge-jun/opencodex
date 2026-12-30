@@ -1,7 +1,7 @@
 /** Quota wire/storage shapes. This leaf must not import credential or config owners. */
 /** Long-window default; explicit main-account hard-lock thresholds may override it. */
 export const MAIN_ACCOUNT_HARD_LOCK_PERCENT = 98;
-export const MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT = 98;
+const MAIN_ACCOUNT_HARD_LOCK_SHORT_PERCENT = 98;
 export const MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT = 80;
 
 export function resolveMainAccountHardLockThresholdValues(value: { short?: unknown; long?: unknown } | undefined): { short: number; long: number } {
@@ -49,7 +49,7 @@ export function hasSpendableCodexCredits(
     && typeof credits.balance === "number" && Number.isFinite(credits.balance) && credits.balance > 0);
 }
 
-export interface OverageCreditEvidence {
+interface OverageCreditEvidence {
   creditsAfterLimit?: boolean;
   credits?: {
     hasCredits?: boolean;
@@ -198,7 +198,7 @@ export type WhamUsageWindow = {
   limit_window_seconds?: number;
 };
 
-export type WhamAdditionalRateLimit = {
+type WhamAdditionalRateLimit = {
   limit_name?: unknown;
   metered_feature?: unknown;
   rate_limit?: {

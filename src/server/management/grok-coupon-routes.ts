@@ -25,7 +25,7 @@ import {
 } from "../../grok/reset-coupon-ledger";
 
 /** The capability says whether this session may also redeem, and how to get one that may; consume enforces it again. */
-export type GrokResetCouponsResponse = ResetSessionCapability & {
+type GrokResetCouponsResponse = ResetSessionCapability & {
   accountId: string;
   tokens: Array<{
     tokenId: string;
@@ -35,7 +35,7 @@ export type GrokResetCouponsResponse = ResetSessionCapability & {
   remaining: number;
 };
 
-export interface GrokConsumeCouponRequestBody {
+interface GrokConsumeCouponRequestBody {
   accountId?: string;
   tokenId?: string;
   operationId?: string;

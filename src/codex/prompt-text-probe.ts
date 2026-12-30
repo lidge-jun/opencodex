@@ -58,7 +58,7 @@ const UNMAPPED_LAYER_IDS = [
   "git-attribution",
 ] as const;
 
-export interface LayerText {
+interface LayerText {
   text: string | null;
   /** Why the text is absent, when it is. */
   reason: "ok" | "empty-source" | "not-rendered" | "not-exposed" | "unmapped" | "unavailable";
@@ -72,7 +72,7 @@ export interface LayerText {
  * on. `LayerText.reason` has six coarse values and cannot express any of this,
  * which is why the detailed answer travels on its own record.
  */
-export type BasePromptReason =
+type BasePromptReason =
   | "ok"
   | "config-not-found"
   | "config-unreadable"
@@ -88,7 +88,7 @@ export type BasePromptReason =
   | "override-too-large"
   | "override-unreadable";
 
-export interface BasePromptText {
+interface BasePromptText {
   /** The base prompt, when a configured source published one. */
   text: string | null;
   reason: BasePromptReason;
@@ -110,13 +110,13 @@ export interface BasePromptText {
  * a caller that needs "is Codex installed at all" versus "Codex rejected the
  * command" cannot get that from a sentence.
  */
-export type PromptProbeFailureKind =
+type PromptProbeFailureKind =
   | "program-not-found"
   | "command-unsupported"
   | "execution-failed"
   | "output-invalid";
 
-export interface PromptProbeFailure {
+interface PromptProbeFailure {
   kind: PromptProbeFailureKind;
   /** The command line that was attempted or resolved, for display. */
   command: string;

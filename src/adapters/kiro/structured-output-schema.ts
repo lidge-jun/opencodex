@@ -10,11 +10,11 @@ import {
 type JsonRecord = Record<string, unknown>;
 
 /** Schema-node visits every validation may spend regardless of the value's size. */
-export const KIRO_STRICT_BASE_VISITS = 10_000;
+const KIRO_STRICT_BASE_VISITS = 10_000;
 /** Extra schema-node visits granted per JSON value in the answer. */
-export const KIRO_STRICT_VISITS_PER_VALUE_NODE = 16;
+const KIRO_STRICT_VISITS_PER_VALUE_NODE = 16;
 /** One depth limit across references, anyOf branches, properties and items. */
-export const KIRO_STRICT_MAX_DEPTH = 128;
+const KIRO_STRICT_MAX_DEPTH = 128;
 /** Deepest schema nesting accepted at the boundary. */
 const MAX_SCHEMA_DEPTH = 64;
 /** Schema nodes accepted at the boundary; preparation work is linear in this. */
@@ -353,7 +353,7 @@ class OverBudget extends Error {
 }
 
 /** The outcome of one strict validation, with the schema-node visits it spent. */
-export interface KiroStrictValidation {
+interface KiroStrictValidation {
   problem?: string;
   visits: number;
   budget: number;

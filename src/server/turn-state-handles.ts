@@ -79,7 +79,7 @@ export function issueTurnStateHandle(value: string, binding: string, now = Date.
   return handle;
 }
 
-export type TurnStateResolution = { value: string } | { dropped: "unknown" | "mismatch" };
+type TurnStateResolution = { value: string } | { dropped: "unknown" | "mismatch" };
 
 /**
  * What to forward for an inbound turn-state under `binding`: the upstream token for a live handle

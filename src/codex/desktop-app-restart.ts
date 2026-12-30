@@ -43,14 +43,12 @@ import { windowsDesktopAppAdapter, windowsDefaultExec } from "./desktop-app/wind
 import { isTestHomeGuardArmed } from "../lib/test-home-guard";
 import { beginCodexCliSelectionParentWrite, withCodexCliSelectionParentWriteAsync, CodexCliSelectionMutationBusyError } from "./cli-update-selection-gate";
 
-export type { DesktopAppExecOptions } from "./desktop-app/types";
-
 /** How long a graceful close is given before the forced pass. */
 const GRACEFUL_EXIT_TIMEOUT_MS = 15_000;
 /** How long a forced kill is given before the target counts as surviving. */
 const FORCED_EXIT_TIMEOUT_MS = 5_000;
 
-export interface DesktopAppRestartHandoff {
+interface DesktopAppRestartHandoff {
   helperPid: number;
   logPath: string;
 }
@@ -76,7 +74,7 @@ export interface DesktopAppRestartIo {
   allowHandoff?: boolean;
 }
 
-export type DesktopAppRestartReason =
+type DesktopAppRestartReason =
   | "unsupported_platform"
   | "test_environment"
   | "package_discovery_failed"

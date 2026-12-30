@@ -17,7 +17,7 @@ import {
 export const CURSOR_TOOL_COUNT_LIMIT = 330;
 export const CURSOR_TOOL_BYTES_LIMIT = 120_000;
 
-export interface CursorToolBudgetResult {
+interface CursorToolBudgetResult {
   tools: OcxTool[];
   omitted: OcxTool[];
 }

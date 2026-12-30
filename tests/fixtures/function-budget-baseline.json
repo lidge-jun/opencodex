@@ -346,7 +346,7 @@
   "src/codex/shim-migration.ts::migrateLegacyUnixShim": {"lines":102,"branches":69},
   "src/codex/shim-overlay.ts::publishOverlay": {"lines":105,"branches":53},
   "src/codex/shim.ts::autoRestoreWindowsCodexShim": {"lines":120,"branches":53},
-  "src/codex/shim.ts::installCodexShimFromState": {"lines":194,"branches":64},
+  "src/codex/shim.ts::installCodexShimFromState": {"lines":193,"branches":63},
   "src/codex/shim.ts::refreshObsoleteUnixShims": {"lines":117,"branches":44},
   "src/codex/subagent-defaults.ts::transformManagedSubagentDefaults": {"lines":118,"branches":43},
   "src/codex/sync.ts::syncModelsToCodex": {"lines":245,"branches":108},

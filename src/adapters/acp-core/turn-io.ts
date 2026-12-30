@@ -18,7 +18,7 @@ export function writeJsonRpcFrame(child: Pick<AcpChildProcess, "stdin">, frame: 
   }
 }
 
-export interface RawLinePumpOptions {
+interface RawLinePumpOptions {
   initialBuffer?: string;
   initialSawFrame?: boolean;
   maxLineBytes?: number;
@@ -88,7 +88,7 @@ export function createRawLinePump(options: RawLinePumpOptions): RawLinePump {
   };
 }
 
-export interface RawTurnStreamOptions {
+interface RawTurnStreamOptions {
   child: AcpChildProcess;
   isLiveReuse: boolean;
   isSettled: () => boolean;
@@ -144,7 +144,7 @@ export function attachRawTurnStreams(options: RawTurnStreamOptions): { hasStream
   return { hasStreams: true, detach };
 }
 
-export interface AbortCancelWaitOptions {
+interface AbortCancelWaitOptions {
   child: AcpChildProcess;
   sessionId: string;
   promptId: JsonRpcId | undefined;
@@ -155,7 +155,7 @@ export interface AbortCancelWaitOptions {
 }
 
 /** Send `session/cancel` and briefly wait for the prompt reply or child close before aborting cleanly. */
-export function startAbortCancelWait(options: AbortCancelWaitOptions): () => void {
+function startAbortCancelWait(options: AbortCancelWaitOptions): () => void {
   const { child, sessionId, promptId, graceMs, isPromptReply, onSettled } = options;
   const stdout = child.stdout;
   if (!stdout) { onSettled(); return () => {}; }
@@ -188,7 +188,7 @@ export function startAbortCancelWait(options: AbortCancelWaitOptions): () => voi
   return cleanup;
 }
 
-export interface TurnAbortOptions {
+interface TurnAbortOptions {
   child: AcpChildProcess;
   sessionId: string | undefined;
   prompting: boolean;

@@ -15,7 +15,7 @@ import {
 import { verifierManifestDigest } from "./subject";
 
 /** In-memory authority for the frozen CL-07 fabric scenario catalogue. */
-export interface FabricCaseAuthority {
+interface FabricCaseAuthority {
   schemaVersion: number;
   sourceCommit: string;
   assertionDslVersion: string;
@@ -178,7 +178,7 @@ export function expandFabricScenario(
 }
 
 /** Expand a fabric suite id into the canonical suite manifest object. */
-export function expandFabricSuiteManifest(
+function expandFabricSuiteManifest(
   suiteId: string = FABRIC_SUITE_ID,
   authority: FabricCaseAuthority = loadFabricCaseAuthority(),
 ): Record<string, unknown> {
@@ -203,14 +203,6 @@ export function expandFabricSuiteManifest(
     })),
     verificationRule: "all-applicable-required-pass-v1",
   };
-}
-
-/** Digest of the expanded fabric scenario manifest for a case. */
-export function fabricScenarioManifestDigest(
-  caseRecord: CaseRecord = loadFabricCaseAuthority().cases[0]!,
-  authority: FabricCaseAuthority = loadFabricCaseAuthority(),
-): string {
-  return scenarioManifestDigest(expandFabricScenario(caseRecord, authority));
 }
 
 /** Digest of the expanded fabric suite manifest. */

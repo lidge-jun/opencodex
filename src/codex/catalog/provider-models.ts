@@ -51,7 +51,7 @@ import {
 import { discoverCodeBuddy, discoverCursor, discoverDevin, discoverQoder, discoverZed } from "./account-discovery";
 import { discoverHttpModels } from "./http-discovery";
 
-export { configuredProviderModelIds, type ProviderModelsResult } from "./discovery-session";
+export { configuredProviderModelIds } from "./discovery-session";
 
 /** Observed Kiro ids advertised in the public catalog: plain ids that need no router decoding. */
 const KIRO_PUBLISHABLE_MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;

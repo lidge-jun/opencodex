@@ -13,7 +13,7 @@
  * statically importing `models-runtime` — that import is deliberately dynamic
  * to keep the management-API client off the `ocx models add` path.
  */
-export const MODELS_RUNTIME_SUBCOMMANDS = [
+const MODELS_RUNTIME_SUBCOMMANDS = [
   "live",
   "price",
   "set-price",

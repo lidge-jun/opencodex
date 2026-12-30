@@ -97,7 +97,7 @@ async function recoverPublishedSuggestion(
   }, 200, ctx.req, ctx.config);
 }
 
-export function parseExcludedProviders(value: unknown): string[] | null {
+function parseExcludedProviders(value: unknown): string[] | null {
   if (!Array.isArray(value) || value.length > MAX_PROVIDERS) return null;
   const out: string[] = [];
   for (const entry of value) {

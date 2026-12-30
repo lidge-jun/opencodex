@@ -11,10 +11,10 @@ import { ToolEnvelopeEchoFilter } from "../../lib/tool-envelope-echo-filter";
 import { isTranslatorBudgetExceededError } from "../../lib/translator-budget";
 import { buildQoderConversationInput, qoderCnImageInputSupported } from "./image-input";
 
-export type QoderAdapterDeps = CodingAgentDeps;
+type QoderAdapterDeps = CodingAgentDeps;
 
 type QoderErrorEvent = Extract<AdapterEvent, { type: "error" }>;
-export type QoderRecoverableNoticeReason = "auth" | "daily_limit" | "personal_credits" | "cn_pricing_url";
+type QoderRecoverableNoticeReason = "auth" | "daily_limit" | "personal_credits" | "cn_pricing_url";
 
 function hasExplicitErrorCode(raw: unknown): boolean {
   if (raw === undefined || raw === null) return false;

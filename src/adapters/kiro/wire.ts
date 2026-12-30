@@ -9,7 +9,7 @@ export const KIRO_IDE_VERSION = "1.0.0";
 export const KIRO_FALLBACK_SERIALIZATION_ENVELOPE_BYTES = 64 * 1024;
 export type KiroWireClient = "ide" | "cli";
 
-export function kiroCliPlatform(): "linux" | "macos" | "windows" {
+function kiroCliPlatform(): "linux" | "macos" | "windows" {
   return process.platform === "win32" ? "windows" : process.platform === "darwin" ? "macos" : "linux";
 }
 
@@ -37,7 +37,7 @@ export interface KiroToolResult {
   status: string;
   toolUseId: string;
 }
-export interface KiroUserInputMessage {
+interface KiroUserInputMessage {
   content: string;
   modelId?: string;
   origin?: string;

@@ -20,7 +20,7 @@ import {
 
 export type StartupInstallAction = "install-service" | "install-shim";
 
-export type StartupInstallState =
+type StartupInstallState =
   | { status: "idle" }
   | {
       status: "running";
@@ -85,7 +85,7 @@ export function getStartupInstallState(): StartupInstallState {
 }
 
 /** True when this attempt still owns the active/indeterminate/blocked lock. */
-export function ownsStartupInstallAttempt(attemptId: string): boolean {
+function ownsStartupInstallAttempt(attemptId: string): boolean {
   return (installState.status === "running"
     || installState.status === "indeterminate"
     || installState.status === "blocked")
@@ -137,7 +137,7 @@ export function startupInstallArgv(
   return ["codex-shim", "install"];
 }
 
-export interface CliInstallFailure {
+interface CliInstallFailure {
   /** Machine marker such as OCX_ERROR_CODE=..., when present in any stream. */
   code: string | null;
   stdout: string;
