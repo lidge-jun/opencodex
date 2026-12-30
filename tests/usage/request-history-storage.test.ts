@@ -537,6 +537,17 @@ describe("indexing does not block the proxy", () => {
     }
   });
 
+  function writeDriftedFormat3(driftedDev: string): void {
+    writeFormat3Index(indexPath());
+    const db = new Database(indexPath());
+    try {
+      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      db.close();
+    }
+  }
+
   test("old-format retirement tolerates macOS/APFS device drift while staying strict on non-darwin", async () => {
     seed(3);
     const live = currentUsageLogRevision()!;
@@ -555,20 +566,9 @@ describe("indexing does not block the proxy", () => {
       lastUsedDay: 0,
     }, live, "linux")).toBe(false);
 
-    const writeDriftedFormat3 = () => {
-      writeFormat3Index(indexPath());
-      const db = new Database(indexPath());
-      try {
-        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(drifted.dev);
-        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } finally {
-        db.close();
-      }
-    };
-
     // On darwin, an old v3 index whose source_dev drifted is still covered and gets removed on upgrade.
     setPersistedLedgerIdentityPlatformForTests("darwin");
-    writeDriftedFormat3();
+    writeDriftedFormat3(drifted.dev);
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
     expect(existsSync(keptPath())).toBe(false);
     closeRequestHistoryIndex();
@@ -578,7 +578,7 @@ describe("indexing does not block the proxy", () => {
     rmSync(indexPath(), { force: true });
     rmSync(`${indexPath()}-wal`, { force: true });
     rmSync(`${indexPath()}-shm`, { force: true });
-    writeDriftedFormat3();
+    writeDriftedFormat3(drifted.dev);
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-2", "req-1", "req-0"]);
     expect(existsSync(keptPath())).toBe(true);
   });
@@ -589,14 +589,7 @@ describe("indexing does not block the proxy", () => {
     const driftedDev = String(BigInt(live.dev) + 7n);
 
     // Format 3: same-length in-place rewrite after device drift must keep routing-history-v3.sqlite.
-    writeFormat3Index(indexPath());
-    let db = new Database(indexPath());
-    try {
-      db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally {
-      db.close();
-    }
+    writeDriftedFormat3(driftedDev);
     const rewritten = readFileSync(usageLogPath(), "utf8").replace('"provider":"a"', '"provider":"z"');
     const fd = openSync(usageLogPath(), "r+");
     try { writeSync(fd, rewritten, 0); } finally { closeSync(fd); }
@@ -612,7 +605,7 @@ describe("indexing does not block the proxy", () => {
     rmSync(keptPath(), { force: true });
     await openRequestHistoryIndex();
     closeRequestHistoryIndex();
-    db = new Database(indexPath());
+    let db = new Database(indexPath());
     try {
       db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(String(BigInt(currentUsageLogRevision()!.dev) + 9n));
       db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -644,16 +637,6 @@ describe("indexing does not block the proxy", () => {
     seed(4);
     const live = currentUsageLogRevision()!;
     const driftedDev = String(BigInt(live.dev) + 13n);
-    const writeDriftedFormat3 = () => {
-      writeFormat3Index(indexPath());
-      const db = new Database(indexPath());
-      try {
-        db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
-        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-      } finally {
-        db.close();
-      }
-    };
 
     const simulateRetention = () => {
       // Simulate retention trimming older rows and atomically replacing usage.jsonl (new inode).
@@ -665,7 +648,7 @@ describe("indexing does not block the proxy", () => {
     setPersistedLedgerIdentityPlatformForTests("darwin");
 
     // 1. Unattended maintenance aborts deletion and keeps the old file intact.
-    writeDriftedFormat3();
+    writeDriftedFormat3(driftedDev);
     setHistoryRemovalBoundaryHookForTests(() => {
       setHistoryRemovalBoundaryHookForTests(undefined);
       simulateRetention();
@@ -680,7 +663,7 @@ describe("indexing does not block the proxy", () => {
     rmSync(`${indexPath()}-wal`, { force: true });
     rmSync(`${indexPath()}-shm`, { force: true });
     seed(2, 4);
-    writeDriftedFormat3();
+    writeDriftedFormat3(driftedDev);
     setHistoryRemovalBoundaryHookForTests(() => {
       setHistoryRemovalBoundaryHookForTests(undefined);
       simulateRetention();
@@ -867,12 +850,7 @@ describe("indexing does not block the proxy", () => {
     rmSync(`${indexPath()}-wal`, { force: true });
     rmSync(`${indexPath()}-shm`, { force: true });
     rmSync(keptPath(), { force: true });
-    writeFormat3Index(indexPath());
-    const v3Db = new Database(indexPath());
-    try {
-      v3Db.query("UPDATE schema_meta SET value = ? WHERE key = 'source_dev'").run(driftedDev);
-      v3Db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally { v3Db.close(); }
+    writeDriftedFormat3(driftedDev);
     setHistoryBeforeRemovalOpenHookForTests(() => {
       setHistoryBeforeRemovalOpenHookForTests(undefined);
       buildFreshSuccessorAt(indexPath(), live, Math.floor(Date.now() / DAY_MS), "preserved");
