@@ -1,13 +1,5 @@
-/**
- * Separate `Codex (App Server)` (`codex-app-server`) ProviderAdapter speaking official
- * `codex app-server` JSON-RPC over stdio.
- *
- * Completely independent from `OpenAI (Codex OAuth)` (`openai-codex`):
- * - Uses isolated named `CODEX_HOME` profiles (`profiles.ts`), never `~/.codex` or `auth.json` pool.
- * - Enforces the D8 SIWC no-account-rotation guard (`policy.ts`) before spawning any child.
- * - `runTurn`-only; all failures use fixed proxy wording (`retryable: false`) so child stderr and
- *   internal error text never reach the client.
- */
+// Separate `Codex (App Server)` (`codex-app-server`) ProviderAdapter speaking official `codex app-server`
+// JSON-RPC over stdio.
 import {
   codexAppServerFailure, createTurnOutput, invalidRequest, isRecord, MAX_HELD_OUTPUT_EVENTS, MAX_HELD_OUTPUT_CODE_UNITS,
   type CodexAppServerFailureCode, type ErrorEvent,
@@ -66,10 +58,7 @@ const DEFAULT_TURN_TIMEOUT_MS = 10 * 60 * 1000;
 const INTERRUPT_SETTLE_MS = 3_000;
 export { codexAppServerFailure, MAX_HELD_OUTPUT_CODE_UNITS, MAX_HELD_OUTPUT_EVENTS, type CodexAppServerFailureCode } from "./turn-output";
 
-/**
- * An app-server that predates a native input or turn option rejects `turn/start` as invalid. The
- * request is never resent without it, because that would answer a different question.
- */
+/** An app-server that predates a native input or turn option rejects `turn/start` as invalid. */
 function turnStartRejection(error: unknown, plan: CodexTurnPlan): ErrorEvent | undefined {
   if (!(error instanceof CodexAppServerRpcError)) return undefined;
   if (error.rpcCode !== RPC_INVALID_PARAMS && error.rpcCode !== RPC_INVALID_REQUEST) return undefined;

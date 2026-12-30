@@ -54,12 +54,9 @@ describe("363-B: tool result reaches the model via rootPromptMessagesJson", () =
     // tool result. Reference: danger-pi buildRootPromptMessagesJson.
     expect(serialized).toContain("FILE CONTENTS HERE");
     expect(serialized).toContain("call_1");
-    // The prior user turn must also be replayed (not system-only).
     expect(serialized).toContain("read a file");
   });
 
-  // The Auto router replays the result as root text since #8538 (cursor-auto-tool-result-replay.test.ts);
-  // other native resume models still rely on turns[] alone.
   test("native resume models keep tool results on turns[], not as assistant-role root text", () => {
     const bytes = encodeCursorRunRequest({
       modelId: "composer-2",
@@ -100,7 +97,6 @@ describe("363-B: tool result reaches the model via rootPromptMessagesJson", () =
     // "[Tool Call]" text. The model few-shot-mimics that marker and emits later parallel/mixed tool
     // calls as inert text instead of real tool frames (halting multi-tool continuations).
     expect(serialized).not.toContain("[Tool Call]");
-    // composer-2.5 still needs the paired tool RESULT echo in the model-visible prompt.
     expect(serialized).toContain("FILE CONTENTS HERE");
     expect(serialized).toContain("call_1");
   });
@@ -678,13 +674,11 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
     });
     expect(getCursorClientToolTraceView().armed).toBe(true);
 
-    // Unrelated conversation or wrong toolCallId continuation on same thread cannot join step 2.
     expect(claimCursorClientToolTraceTurn({
       conversationId: "different-conv",
       rawMessages: [{ role: "user", content: "hi", timestamp: 1 }],
     })).toBeUndefined();
 
-    // Matching callId `call_write_1` continuation claims step 2.
     const step2Turn = claimCursorClientToolTraceTurn({
       conversationId: step1Req.conversationId,
       rawMessages: [
@@ -971,7 +965,6 @@ describe("Cursor single-request client-tool metadata trace (#8866)", () => {
       rawMessages: [{ role: "toolResult", toolCallId: callId, toolName: "read", content: "ok", isError: false, timestamp: 3 }],
     });
 
-    // Step 2 answers A and relays C; A is consumed, B and C stay outstanding.
     const turn2 = continuationFor(conversationId, "call_A")!;
     expect(turn2).toBeDefined();
     turn2.beginAttempt();

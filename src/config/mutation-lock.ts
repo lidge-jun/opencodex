@@ -87,14 +87,7 @@ export class NestedConfigMutationError extends Error {
   }
 }
 
-/**
- * Prepare the shared config-mutation database path for an independent top-level
- * SQLite transaction. Callers must not invoke this while holding
- * {@link withConfigMutationLockSync}; a second `BEGIN IMMEDIATE` deliberately
- * fails busy instead of joining an uncommitted transaction.
- *
- * @throws {NestedConfigMutationError} If a config mutation lock is already held.
- */
+/** Prepare the shared config-mutation database path for an independent top-level SQLite transaction. */
 export function prepareConfigMutationDatabasePathForWrite(): string {
   if (configMutationLockDepth > 0) {
     throw new NestedConfigMutationError();
@@ -135,15 +128,8 @@ export function withConfigMutationLockSync<T>(fn: () => T, dir?: string): T {
   return underHomeAuthority(() => withHomeWriteAuthority(home, () => runConfigMutation(path, home, fn)));
 }
 
-/**
- * Run `check` while no other process can commit a config mutation, without committing one itself.
- *
- * It excludes the same config mutations as {@link withConfigMutationLockSync}. Use it when `check` changes no
- * authoritative state: an offline CLI command then locks the home without claiming a new writer epoch,
- * which would sync three commits to disk each time. A mutation started under it is refused. `loadConfig()` is
- * allowed, and can still save its backup of a damaged config, which never takes the lease. What the check
- * found can change as soon as it returns. Inside an open mutation it joins that transaction.
- */
+// `loadConfig()` is allowed, and can still save its backup of a damaged config, which never takes
+// the lease.
 export function withConfigMutationCheckSync<T>(check: () => T, dir?: string): T {
   if (configMutationLockDepth > 0) {
     configMutationLockDepth += 1;
@@ -163,7 +149,6 @@ function underHomeAuthority<T>(run: () => T): T {
   }
 }
 
-/** Open the database with its write transaction begun. `prepare` runs inside it. */
 function beginConfigTransaction(path: string, home: string, prepare?: (database: Database) => void): Database {
   let database: Database | undefined;
   let transactionOpen = false;
@@ -305,20 +290,8 @@ export function observeConfigGeneration(): ConfigGenerationObservation {
   return observeConfigGenerationAtPath(join(getConfigDir(), CONFIG_MUTATION_DB_FILENAME));
 }
 
-/**
- * Read the generation from the transaction that is open RIGHT NOW.
- *
- * The observer cannot do this job. On the very first acquisition the
- * `BEGIN IMMEDIATE` that creates the table has not committed yet, so a separate
- * read-only connection cannot read a generation from it — measured, not
- * assumed. A caller that compared a pre-lock observation against an observer
- * re-read would therefore refuse every first write as stale.
- *
- * Throwing when no transaction is open is deliberate. Being called outside the
- * lock is broken plumbing, and returning a typed "unavailable" would let that
- * bug arrive disguised as an environmental failure — retried forever, on a
- * machine where nothing is wrong.
- */
+// On the very first acquisition the `BEGIN IMMEDIATE` that creates the table has not committed yet,
+// so a separate read-only connection cannot read a generation from it — measured, not assumed.
 export function readConfigGenerationInCurrentMutationTransaction(): ConfigGeneration {
   if (configMutationLockDepth < 1 || !configMutationDatabase) {
     throw new Error(

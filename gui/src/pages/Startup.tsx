@@ -148,16 +148,6 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
       const res = await fetch(`${apiBase}/api/startup-health`, { signal });
       if (!res.ok) throw new Error("fetch failed");
       const next = await res.json() as StartupHealthData;
-      // #1245: a failed install notice is a claim about ONE attempt, not about the
-      // current state. Once health independently shows that attempt's goal is met —
-      // the user may well have reached it another way — the notice contradicts what
-      // the same page is showing and must yield.
-      //
-      // Scoped per action deliberately. `status` is overall restart safety, so a
-      // machine protected by the service would otherwise erase a failed SHIM
-      // install, which is still true and still actionable. Each action clears only
-      // against the health field it was trying to change; restoring native routing
-      // retires both, since neither install is outstanding then.
       setInstallResult(current => {
         if (current?.kind !== "error") return current;
         // Native routing retires an install that existed to protect a local
@@ -317,10 +307,6 @@ export default function Startup({ apiBase, machineApiBase = apiBase, connected =
       setInstallResult({ kind: "success", action, repair: opts?.repair === true });
       refresh();
     } catch (error) {
-      // #1245: remember whether this attempt was made while startup depended on
-      // local routing. A later switch to native retires an install that existed to
-      // protect that dependency, but says nothing about an optional shim a native
-      // machine can still choose to install.
       setInstallResult({ kind: "error", action, repair: opts?.repair === true, detail: error instanceof Error ? error.message : String(error), forLocalRouting: data?.localRoutingDependency === true });
     } finally {
       setInstallBusy(null);

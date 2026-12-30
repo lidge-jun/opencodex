@@ -41,13 +41,8 @@ function panelDomId(tab: IntegrationTab): string {
   return `integrations-panel-${tab}`;
 }
 
-/*
- * The strip carries 18 tabs on one row, which is precisely where a mark earns
- * its place: the eye finds a logo faster than it reads the tenth label. Two
- * tabs have no client behind them -- `overview` is the page itself and `keys`
- * is a credential surface, not an integration -- so they stay text-only rather
- * than borrowing a mark that would imply a client.
- */
+// Two tabs have no client behind them -- `overview` is the page itself and `keys` is a credential surface, not
+// an integration -- so they stay text-only rather than borrowing a mark that would imply a client.
 function tabMark(tab: IntegrationTab): string | null {
   if (tab === "overview" || tab === "keys") return null;
   return INTEGRATION_MARKS[tab] ?? null;
@@ -56,11 +51,6 @@ function tabMark(tab: IntegrationTab): string | null {
 export default function Integrations({ apiBase, machineApiBase = apiBase, connected = false }: { apiBase: string; machineApiBase?: string; connected?: boolean }) {
   const t = useT();
   const [tab, setTab] = useState<IntegrationTab>(readIntegrationTab);
-  /*
-   * Panels mount lazily and then STAY mounted, hidden, so a half-typed key or
-   * an unsaved Grok selection survives a tab hop. Each mounted panel is gated
-   * by `active`, which is what stops a hidden one from polling.
-   */
   const [mounted, setMounted] = useState<ReadonlySet<IntegrationTab>>(
     () => new Set([readIntegrationTab()]),
   );
@@ -93,12 +83,6 @@ export default function Integrations({ apiBase, machineApiBase = apiBase, connec
     } finally { setMachineSyncing(false); }
   };
 
-  /*
-   * Every tab change goes through here, whether it came from a click or from
-   * the browser's own history. Accumulating the mounted set in an effect
-   * instead would run a second render pass after every switch for a value
-   * both callers already know.
-   */
   const activateTab = (next: IntegrationTab) => {
     setTab(next);
     setMounted(current => (current.has(next) ? current : new Set([...current, next])));

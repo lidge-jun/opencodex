@@ -5,9 +5,6 @@ import { ownedAnthropicErrorPayload } from "../../src/lib/messages-error-body";
 import { upstreamConditionMessage } from "../../src/lib/upstream-condition";
 import { recordUpstreamProviderErrorDetail, recordUpstreamValidationDetail, type FailureDetail } from "../../src/server/request-log-failure-detail";
 
-// #8864: DashScope compatible-mode rejects the developer role with a 400 the proxy used to report only as
-// "The provider rejected the request." The cause must reach the client and the request log as proxy-owned
-// facts: a fixed sentence and the closed pair messages.role/enum. No upstream text is kept.
 const DASHSCOPE = "developer is not one of ['system','assistant','user','tool','function'] - 'messages.[0].role'";
 const MOONSHOT = "Invalid request: role 'developer' is not allowed";
 const SERDE = "Failed to deserialize the JSON body into the target type: messages[0].role: unknown variant `developer`, expected one of `system`, `user`";

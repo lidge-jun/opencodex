@@ -1,8 +1,8 @@
 # Protocol Paths
 How a request on one public inference API reaches an upstream wire, in shared vocabulary. The
 transport behavior of each ingress stays owned by [Inbound Compatibility Surfaces](inbound-compat.md)
-and [Responses transport](../transports/responses.md); this doc owns the names, the declared
-feature dispositions and the baseline those docs are measured against.
+and [Responses transport](../transports/responses.md); this doc owns the names and declared
+feature dispositions those docs are measured against.
 ## Vocabulary and leaf modules
 
 `src/protocols/contract.ts` defines the three public protocols (`responses`, `chat`,
@@ -25,7 +25,7 @@ or trace reports cannot disagree. `nativeMessagesDeclineReason` in
 `src/server/messages-native-eligibility.ts` does the same for the managed native Messages lane
 (below).
 
-`contract.ts`, `src/protocols/features.ts`, `src/protocols/baseline.ts`,
+`contract.ts`, `src/protocols/features.ts`,
 `src/protocols/path.ts`, `src/protocols/dto.ts`, `src/protocols/plan.ts`, `src/protocols/guard.ts` and
 `src/protocols/shadow.ts` are leaf modules: the dashboard imports them directly, so they import
 nothing but each other and the type-only compatibility vocabulary in
@@ -59,18 +59,6 @@ The current-code claims follow the translators: `chatCompletionsToResponsesBody`
 `seed`, `audio` or `prediction`, and `src/claude/inbound.ts` drops `top_k` and maps a thinking
 budget to an effort tier. `tests/responses/protocol-features.test.ts` pins them. These are
 declared claims, not Lab evidence, and never imply a verified verdict.
-
-## Baseline
-
-`src/protocols/baseline.ts` holds eighteen cells — three ingresses, three protocol upstreams,
-streaming on and off — each with the path an eligible single-provider route takes today and the
-path the protocol-first-class work targets. Today Chat to Chat and Responses to Responses are
-native, Chat and Messages reach a Responses upstream through their codec directly, and every
-other Chat or Messages pair (including Messages to a proxy-managed Anthropic key) travels through
-`responses-internal`; every routed Chat or Messages path streams internally and folds for a
-non-streaming client. No target cell contains `responses-internal`. `current` describes the
-default configuration, with every rollout switch off.
-`tests/responses/protocol-baseline.test.ts` pins both sides.
 
 ## Plan and trace shapes
 
@@ -184,10 +172,10 @@ first `features()` call and caches them, and hands out `freshBody()` copies, eac
 `structuredClone` charged under `request_copies`. Candidate checks use the uncharged `readBody()`. Each native Chat or Messages child applies Auto to its own copy in place.
 On a failed response or exception, `releaseBody(copy)` needs that same object to return its charge before the next target takes a copy. The original body remains unchanged.
 
-`src/protocols/codecs/{chat,messages,responses}.ts` are named entry points over the existing
-translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody`,
-`messagesToResponsesTranslation` is `anthropicToResponsesTranslation`, `responsesToIr` is
-`parseRequest` — plus each protocol's feature scanner. They add no behavior; the Chat and
+`src/protocols/codecs/{chat,messages}.ts` are named entry points over the existing
+translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody` and
+`messagesToResponsesTranslation` is `anthropicToResponsesTranslation` — plus each protocol's
+feature scanner. They add no behavior; the Chat and
 Messages ingresses call the bridge through them.
 
 `checkRepresentable` in `src/protocols/guard.ts` judges a request path the caller computed with

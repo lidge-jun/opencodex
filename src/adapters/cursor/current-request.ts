@@ -2,13 +2,7 @@ import type { OcxMessage } from "../../types";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { OPAQUE_COMPACTION_NOTE, SUMMARY_PREFIX } from "../../responses/compaction";
 
-/**
- * The current user request for an external-model tool continuation.
- *
- * Host-generated context (canonical compaction summaries, opaque-compaction notes and standalone
- * ambient-browser wrappers) stays in history but is not a new user instruction. It is recognized by
- * its exact canonical shape, the same prefix rule the Codex client uses to detect a stored summary.
- */
+/** The current user request for an external-model tool continuation. */
 function isAmbientBrowserContext(text: string): boolean {
   if (!/^<in-app-browser-context\s/.test(text)) return false;
   const openingEnd = text.indexOf(">");

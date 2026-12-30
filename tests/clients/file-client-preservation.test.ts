@@ -1,9 +1,3 @@
-/**
- * OpenCode, OpenClaw, Hermes, Kimi Code and Gemini CLI keep everything in their files that is not ours.
- *
- * One table, one sequence: connect, edit the file beside our entries, let a refresh run, disconnect. The file then has
- * to be the one the person would have without us, byte for byte: comments, key order, unknown keys, quotes, line ends.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,7 +131,6 @@ describe.each(Object.entries(FILES) as [IntegrationClientId, UserFile[]][])("%s"
       expect(connected).toContain(file.from);
       writeFileSync(pathOf(file), connected.replace(file.from, file.to));
     });
-    // An edit beside our entries is not a change to the integration.
     expect(unified()).toBe("on");
     expect(unified(10999)).toBe("modified");
     if (clientId !== "hermes") expect(await refreshIntegrationCoordinated(input(10999))).toMatchObject({ ok: true, changed: true });

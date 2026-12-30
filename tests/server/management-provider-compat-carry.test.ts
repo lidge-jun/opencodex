@@ -1,16 +1,3 @@
-/**
- * What a provider save keeps (#5563): operator compatibility settings survive an
- * unrelated POST overwrite with the same name, and none of them, nor the stored key pool, follow
- * the provider to a new destination.
- *
- * Each survival case saves through the management API, reloads the config from disk, routes the
- * provider the way a request would, and checks the next outgoing chat body. The expected body is
- * compared with the one built without the setting, so a probe that the setting does not affect
- * fails instead of passing vacuously.
- *
- * The two reasoning lists' PATCH and dashboard-save cases live in
- * management-provider-reasoning-lists.test.ts.
- */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -157,7 +144,6 @@ const tool = {
   function: { name: "get_weather", parameters: { type: "object", properties: {} } },
 };
 
-/** Hosted search mixed with a client function tool, serialized through the Responses adapter. */
 function mixedHostedToolTypes(provider: OcxProviderConfig): unknown {
   const built = withTestTranslatorBudget(createResponsesPassthroughAdapter({ ...provider, adapter: "openai-responses" })).buildRequest({
     modelId: MODEL,
@@ -174,9 +160,7 @@ function mixedHostedToolTypes(provider: OcxProviderConfig): unknown {
 }
 
 interface CarryCase {
-  /** The stored row besides adapter and base URL. */
   seed: Partial<OcxProviderConfig>;
-  /** What the next outgoing request shows about the setting. */
   probe: (provider: OcxProviderConfig) => unknown;
 }
 
@@ -244,7 +228,6 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     probe: provider => translatedAssistant(provider)?.reasoning_content,
   },
   requiresReasoningPlaceholderModels: {
-    // The preserve list alone implies a placeholder on a cache miss; the explicit [] opts out.
     seed: { preserveReasoningContentModels: [MODEL], requiresReasoningPlaceholderModels: [] },
     probe: provider => translatedAssistant(provider)?.reasoning_content,
   },
@@ -270,7 +253,6 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
   },
   forwardAdvisorTool: {
     seed: { forwardAdvisorTool: true },
-    // The Anthropic adapter's server-tool plan for this (non-first-party) gateway.
     probe: provider => planAnthropicServerTools({ ...provider, adapter: "anthropic" },
       [{ type: "advisor_20260301", name: "advisor", model: "claude-opus-4-8" }], undefined, new Set(), false).declared,
   },
@@ -281,7 +263,6 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
   },
   messagePhaseInference: {
     seed: { messagePhaseInference: true },
-    // Whether this row's Responses passthrough streams get the phase-inference rewrite.
     probe: provider => providerInfersMessagePhase(provider),
   },
   embeddingModels: {

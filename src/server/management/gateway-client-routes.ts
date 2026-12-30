@@ -1,9 +1,3 @@
-/**
- * Dashboard and CLI routes that point Google's Antigravity clients (desktop app, `agy`)
- * at this proxy. Adapter only: what is written, stashed and restored lives in
- * `src/integrations/gateway-clients`. Auth and origin checks run before dispatch, so a
- * mutation here is gated like every other management POST.
- */
 import { GATEWAY_CLIENT_IDS, connectGatewayClient, gatewayActionBody, disconnectGatewayClient, gatewayClientsStatus, isGatewayClientId, productionGatewayClientContext, resolveGatewayTarget, type GatewayClientContext, type GatewayClientId } from "../../integrations/gateway-clients";
 import { jsonResponse } from "../auth-cors";
 import { readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";

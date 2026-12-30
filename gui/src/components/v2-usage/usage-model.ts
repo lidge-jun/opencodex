@@ -3,15 +3,11 @@ import type { SourceFilter } from "./usage-source";
 import type { UsageApp as UsageAppClient, UsageLegacyWire } from "../../../../src/usage/app-breakdown";
 import type { Locale, TFn } from "../../i18n/shared";
 import { formatTokens } from "../../format-tokens";
+export { formatOptionalPct } from "../../intl-formatters";
 import type { UsageReadMetadata } from "../../usage-summary-resource";
 
-/*
- * Shapes and pure helpers behind the v2 Usage report. The response shapes mirror
- * `src/usage/summary.ts`; every field a proxy may omit stays optional here.
- */
-
 export type Range = "all" | "30d" | "7d";
-export type UsageSurface = "all" | "codex" | "claude" | "grok";
+type UsageSurface = "all" | "codex" | "claude" | "grok";
 
 export interface UsageSummaryTotals {
   throughputTokensPerSec?: number;
@@ -42,7 +38,7 @@ export interface UsageSummaryTotals {
   unmeteredRequests?: number;
 }
 
-export interface UsageDayModel {
+interface UsageDayModel {
   model: string;
   provider: string;
   requests: number;
@@ -179,20 +175,12 @@ export function formatOptionalTokens(value: number | undefined, locale: Locale, 
     : unavailable;
 }
 
-export function formatOptionalPct(value: number | null | undefined, unavailable: string): string {
-  return typeof value === "number" && Number.isFinite(value) ? formatPct(value) : unavailable;
-}
-
-export type DayModelTokenCoverage =
+type DayModelTokenCoverage =
   | { kind: "legacy" }
   | { kind: "unavailable" }
   | { kind: "complete" }
   | { kind: "partial"; measured: number; total: number };
 
-/**
- * A daily model row's token display state. Missing coverage is legacy-server rendering,
- * never "zero known requests"; malformed coverage also falls back rather than inventing totals.
- */
 export function dayModelTokenCoverage(
   model: Pick<UsageDayModel, "attemptCount" | "measuredAttempts">,
 ): DayModelTokenCoverage {
@@ -207,14 +195,6 @@ export function dayModelTokenCoverage(
   return { kind: "partial", measured, total };
 }
 
-/**
- * The numeric figure to show beside a day model's coverage state. Partial rows use
- * measuredTotalTokens when the server supplies it, so a recorded total that includes
- * unreported attributions is never presented as a measured subtotal. A count-only
- * server response has no measured-only subtotal, so partial rows stay unlabeled rather
- * than presenting their combined recorded total as measured. Unavailable rows
- * may still show a recorded total with the visible unavailable marker, as before.
- */
 export function dayModelDisplayTokens(
   model: Pick<UsageDayModel, "attemptCount" | "measuredAttempts" | "totalTokens" | "measuredTotalTokens">,
 ): number | undefined {
@@ -229,13 +209,6 @@ export function dayModelDisplayTokens(
   return coverage.kind === "complete" ? model.totalTokens : undefined;
 }
 
-/**
- * Why a row's hit rate covers less than its input, or why it has none at all.
- *
- * The rate is an average over the input tokens whose cache detail was actually reported, so a
- * provider that reports reads and never reports writes still has one. Only a row where nothing
- * reported cache detail has nothing to average, and that is the row that shows an em dash.
- */
 export function cacheHitRateTitle(model: UsageModel, locale: Locale, t: TFn): string | undefined {
   if (typeof model.cacheHitRate !== "number" || !Number.isFinite(model.cacheHitRate)) {
     return t("usage.cacheHitRate.unmeasured");
@@ -264,11 +237,6 @@ function isoDate(day: Date): string {
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 }
 
-/**
- * The last `count` calendar days (oldest → newest), zero-filled. Current proxies already
- * zero-fill their preset windows, but an older one only lists days with activity, and the bar
- * chart needs a stable axis either way.
- */
 export function lastDays(days: UsageDay[], count: number): UsageDay[] {
   const byDate = new Map(days.map(d => [d.date, d]));
   const out: UsageDay[] = [];

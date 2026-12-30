@@ -35,9 +35,8 @@ export function connectFrameEncoding(payload: Uint8Array, encoding: string | und
 }
 
 /**
- * Bounded decompression for Connect frames carrying `CONNECT_FLAG_COMPRESSED` (`0x01`).
- * Uses asynchronous zlib work and `maxOutputLength`; the caller derives that limit from the
- * frame, ratio, and cumulative turn budgets. Unknown encodings fail closed.
+ * Bounded decompression for Connect frames carrying `CONNECT_FLAG_COMPRESSED` (`0x01`). Unknown
+ * encodings fail closed.
  */
 export async function decompressConnectFramePayload(
   payload: Uint8Array,

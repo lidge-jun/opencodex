@@ -399,8 +399,6 @@ describe("readBoundedResponseBody", () => {
 			await readBoundedResponseBody(responseFromChunks(...coarse), { maxBytes: CUSTOM_CAP });
 			const coarseGrowths = boundedBodyBufferGrowthsForTests();
 
-			// 20k one-byte chunks fit inside the 64 KiB seed: no growth at all, and the
-			// same body delivered as one chunk behaves identically.
 			expect(fineGrowths).toBe(coarseGrowths);
 			expect(fineGrowths).toBeLessThanOrEqual(2);
 

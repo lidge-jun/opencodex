@@ -31,7 +31,16 @@ test("display-only balance survives Free plan projection and never ranks as exha
   expect(normalizeQuotaForPlan(value, "Free")?.workbuddyCredits?.remaining).toBe(0);
   expect(maxQuotaUtilisation(value)).toBe(-1);
   const html = renderToStaticMarkup(<LanguageProvider><ProviderAccountQuota quota={value} quotaMode="probe" /></LanguageProvider>);
-  expect(html).toContain("0 credits"); expect(html).toContain("100% used");
+  expect(html).toContain("0 credits"); expect(html).toContain("0% left");
+});
+
+test("reserved credits reduce the remaining meter and a zero budget has no meter", () => {
+  const render = (total: number) => {
+    const value = { ...quota(), workbuddyCredits: { ...balance, total, used: 0, remaining: 0, frozen: total } };
+    return renderToStaticMarkup(<LanguageProvider><ProviderAccountQuota quota={value} quotaMode="probe" /></LanguageProvider>);
+  };
+  expect(render(350)).toContain("0% left");
+  expect(render(0)).not.toContain("progressbar");
 });
 
 test("malformed balances and unsafe dates cannot break the quota panel", () => {

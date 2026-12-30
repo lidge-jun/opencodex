@@ -65,10 +65,6 @@ function parsePackageManifest(bytes: Uint8Array, releaseName: string): WindowsSt
   return { version };
 }
 
-/**
- * Recognize the standalone installer's layout behind `visibleBinDir` and read the selected
- * release version. Read-only: nothing is executed, and any other layout returns null.
- */
 export async function inspectWindowsStandaloneCodexInstall(
   visibleBinDir: string,
   deps: WindowsStandaloneInspectionDeps = {},

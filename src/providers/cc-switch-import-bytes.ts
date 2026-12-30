@@ -1,7 +1,5 @@
-/**
- * Pure byte-level validators, RFC 8259 JSON string/key scanners, and Codex TOML byte parser
- * for keyless CC-Switch provider import.
- */
+// Pure byte-level validators, RFC 8259 JSON string/key scanners, and Codex TOML byte parser for keyless
+// CC-Switch provider import.
 export class CcSwitchImportError extends Error {
   constructor(message: string) {
     super(message);
@@ -99,11 +97,7 @@ export function encodeCodePointUtf8(cp: number, target: Uint8Array, offset: numb
   return 4;
 }
 
-/**
- * Strict RFC 8259 + UTF-8 byte-level JSON string validator.
- * Validates escapes (including paired UTF-16 surrogates) and multi-byte UTF-8 sequences
- * without decoding string contents into JavaScript strings.
- */
+/** Strict RFC 8259 + UTF-8 byte-level JSON string validator. */
 export function validateUtf8AndJsonStringBounds(
   bytes: Uint8Array,
   quotePos: number,
@@ -629,14 +623,7 @@ export function isDisallowedMetadataValue(value: string, kind: MetadataFieldKind
   }
 }
 
-/**
- * Syntax-aware, single-line TOML projection for Codex settings_config.config.
- * Operates on a transient UTF-8 byte buffer (zeroed by the caller in finally) and decodes ONLY:
- * - [table] headers (bare or quoted)
- * - root model, model_provider, base_url, openai_base_url, wire_api
- * - [model_providers.<key>] base_url and wire_api
- * Rejects triple-quoted strings, inline tables, arrays, unclosed quotes, or non-assignment lines.
- */
+/** Syntax-aware, single-line TOML projection for Codex settings_config.config. */
 export interface CodexTomlProjection {
   model?: string;
   modelProvider?: string;
@@ -655,10 +642,7 @@ function tomlKeyMetadataKind(key: AllowedTomlKey): MetadataFieldKind {
   return "url";
 }
 
-/**
- * Unescape a single-line TOML quoted string slice (without surrounding quotes) into a transient
- * Uint8Array. Caller must zero `out` in finally.
- */
+/** Unescape a single-line TOML quoted string slice (without surrounding quotes) into a transient Uint8Array. */
 export function unescapeTomlStringBytes(
   raw: Uint8Array,
   quoteByte: number,

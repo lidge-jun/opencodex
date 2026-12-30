@@ -1,11 +1,3 @@
-/**
- * HTTP refusals for the Codex (App Server) provider.
- *
- * An adapter error event is delivered inside an already committed response, so a request this
- * provider cannot hold would answer 200 on Responses and a generic 502 on Chat. The input is
- * therefore checked before dispatch, and the response is held until the app-server accepts the
- * turn, so a rejection there keeps its own status and message too.
- */
 import { CodexAppServerInputError, buildCodexTurnPlan } from "../../adapters/codex-app-server/input";
 import { inputMediaRefusal } from "../../adapters/input-media-guard";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";

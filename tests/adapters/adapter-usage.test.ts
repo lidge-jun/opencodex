@@ -53,7 +53,6 @@ describe("adapter reasoning and usage details", () => {
     ]);
   });
 
-  // #9306: some Chat Completions gateways report usage with Responses field names.
   test("OpenAI-compatible non-streaming reads Responses-style usage aliases", async () => {
     const adapter = createOpenAIChatAdapter(provider);
     const events = await adapter.parseResponse?.(new Response(JSON.stringify({

@@ -8,7 +8,6 @@ const isObject = value => Boolean(value) && typeof value === "object" && !Array.
 const isNonNegativeSafeInteger = value => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const nonEmptyString = value => typeof value === "string" && value.length > 0;
 
-/** Parse the ownership payload shared by the Bun service code and the Node launcher. */
 export function parseServiceOwnershipRecord(value) {
   if (!isObject(value)) return null;
   if (value.owner !== "cli" && value.owner !== "desktop") return null;
@@ -16,7 +15,6 @@ export function parseServiceOwnershipRecord(value) {
   return value;
 }
 
-/** Parse the COMPLETE install record; ownership alone is not enough to trust the file. */
 export function parseServiceInstallStateRecord(value) {
   if (!isObject(value) || (value.version !== 1 && value.version !== 2)) return null;
   if (!nonEmptyString(value.codexHome) || !nonEmptyString(value.opencodexHome)) return null;
@@ -55,7 +53,6 @@ function errorCode(error) {
   return error && typeof error === "object" && "code" in error ? String(error.code ?? "") : "";
 }
 
-/** Read every supplied state path without collapsing absent, invalid and unreadable. */
 export function inspectServiceStateRecords(paths, read = path => readFileSync(path, "utf8")) {
   return paths.map(path => {
     let raw;
@@ -86,13 +83,6 @@ export function serviceStateFingerprint(value) {
   return canonical(value);
 }
 
-/**
- * Select one authoritative generation from mirrored state.
- *
- * The final path is authoritative. A lower-revision mirror is repairable; a same-or-newer
- * disagreement is unordered evidence and fails closed. Before the authority exists, one valid
- * active-home record is imported exactly once as migration input.
- */
 export function selectAuthoritativeServiceState(evidence) {
   const authority = evidence.at(-1);
   if (!authority) return { kind: "none", revision: 0, needsRepair: false };

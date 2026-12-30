@@ -4,32 +4,13 @@ import type { OcxProviderConfig } from "../types";
 import { deriveKeyLoginMap, enrichProviderFromRegistry, type DerivedKeyLoginProvider } from "../providers/derive";
 import { providerModelsUrl, resolveProviderModelDiscoveryUrl } from "../providers/model-discovery";
 
-/**
- * API-key "login" providers: not OAuth — the flow opens the provider's dashboard so the user can
- * create/copy a key, then validates + stores it as the provider's `apiKey` (authMode "key").
- * Most use the OpenAI-compatible chat API (`openai-chat` adapter, `Authorization: Bearer <key>`); a
- * few expose only an Anthropic-compatible endpoint and set `adapter: "anthropic"` (default
- * `x-api-key`, optional bearer via `apiKeyTransport`).
- */
 export interface KeyLoginProvider extends DerivedKeyLoginProvider {}
 
 export const KEY_LOGIN_PROVIDERS: Record<string, KeyLoginProvider> = deriveKeyLoginMap();
 
-/**
- * Copy a registry entry's seed/classification (`models`, `liveModels`, `noVisionModels`,
- * `noReasoningModels`, `defaultModel`) onto a provider config being created, for any field the
- * caller didn't already supply. Lets the vision/reasoning classification actually reach the saved
- * config (the GUI/API only send adapter/baseUrl/apiKey/defaultModel). No-op for unknown names.
- *
- * `modelSupportsReasoningSummaries` and the verbosity capability are deliberately excluded from
- * what gets persisted. They are
- * registry-only metadata resolved at runtime, and this function feeds a config that is about to
- * be written to disk. Persisting today's registry defaults would freeze them as the user's own
- * overrides: a later registry correction — say we learn a model's backend rejects summary
- * delivery — would never reach anyone who created their provider before the correction, and they
- * would keep getting upstream 400s with no way to know why. Catalog gathering enriches a
- * detached runtime clone, so the defaults still apply where they matter.
- */
+// Copy a registry entry's seed/classification (`models`, `liveModels`, `noVisionModels`,
+// `noReasoningModels`, `defaultModel`) onto a provider config being created, for any field the
+// caller didn't already supply.
 export function enrichProviderFromCatalog(name: string, prov: OcxProviderConfig): void {
   const hadOwnSummaries = Object.hasOwn(prov, "modelSupportsReasoningSummaries");
   const submittedSummaries = prov.modelSupportsReasoningSummaries;

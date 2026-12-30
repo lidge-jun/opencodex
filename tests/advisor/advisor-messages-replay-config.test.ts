@@ -67,12 +67,9 @@ test("a linked request view resolves the live factory at lookup time", async () 
   try {
     expect((await createRegisteredAdvisorPlan({ config: view, workerIdentity: "w", workerModelId: "w" }))?.tool.name).toBe("advisor");
     expect((await createRegisteredAdvisorPlan({ config: nested, workerIdentity: "w", workerModelId: "w" }))?.tool.name).toBe("advisor");
-    // The plan still receives the view it was asked for, not the live object.
     expect(seen.map(input => input.config)).toEqual([view, nested]);
     expect(seen[0]!.config).toBe(view);
-    // The read-through accessor keeps the view cloneable (#7974).
     expect(structuredClone(view).cacheRetention).toBe("short");
-    // An unrelated copy never inherits a factory it was not linked to.
     expect(createRegisteredAdvisorPlan({ config: { ...live }, workerIdentity: "w", workerModelId: "w" })).toBeNull();
   } finally { setAdvisorPlanFactory(live, null); }
   // Disabling the live config detaches every view linked to it.
@@ -103,7 +100,6 @@ test("/v1/messages reaches the factory registered on the live config and sends t
     expect(response.status).toBe(200);
     expect(seen).toHaveLength(1);
     expect(seen[0]!.config).not.toBe(config);
-    // The Messages turn runs the automatic preflight pass, not only the tool declaration.
     expect(preflights).toHaveLength(1);
     expect(JSON.stringify(preflights[0]!.context.messages)).toContain("fixture");
     expect(workerBodies).toHaveLength(1);
@@ -262,9 +258,6 @@ function messagesRequest(task = TASK): Request {
   });
 }
 
-// Regression: the plan used to take its activity store from the replay view. Stores are keyed by
-// config identity, and the management route reads the live config's store, so a consultation made
-// through /v1/messages was invisible in the dashboard and the CLI activity feed.
 test("/v1/messages records its consultation in the management-visible activity feed", async () => {
   const release = acquireOwnedSpendHome();
   const fixture = translatedAdvisorFixture();
@@ -280,7 +273,6 @@ test("/v1/messages records its consultation in the management-visible activity f
     const feed = await managementActivity(fixture.config);
     expect(feed.entries).toHaveLength(1);
     expect(feed.entries[0]).toMatchObject({ trigger: "preflight", status: "ok", advisorModel: "expert/worker" });
-    // The feed's record is the consultation whose advice reached the worker.
     expect(JSON.stringify(fixture.workerBodies[0])).toContain(ADVICE);
   } finally { setAdvisorPlanFactory(fixture.config, null); release(); }
 });

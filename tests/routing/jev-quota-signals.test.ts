@@ -17,7 +17,6 @@ import type { OcxConfig } from "../../src/types";
 import { jevChoiceEfforts } from "../../src/server/responses/jev-combo-choice";
 
 const now = 2_000_000_000_000;
-/** Build a weekly decision window with the given percentage. */
 const window = (percent: number, extra: Partial<DecisionQuotaWindow> = {}): DecisionQuotaWindow => ({ window: "weekly", percent, observedAt: now, ...extra });
 const candidates: JevCandidate[] = [{ key: "p/a", provider: "p", model: "a", reasoningEfforts: ["low"] }, { key: "p/b", provider: "p", model: "b", reasoningEfforts: ["low"] }];
 const fallback = { targetKey: "p/a", effort: "low" as const };

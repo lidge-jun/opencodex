@@ -3,17 +3,8 @@ import { ADVISOR_SERVER_TOOL_NAME, advisorReplayBlock, isAdvisorCallInput, isAdv
 import { isClaudeWebSearchToolName } from "./outbound";
 import { AnthropicRequestError, isRec, type Rec } from "./inbound-records";
 
-/**
- * Claude Code opens its system prompt with a per-request billing line
- * (`x-anthropic-billing-header: cc_version=…; cc_entrypoint=…; cch=…;`) whose `cch` value
- * changes on every request. Anthropic excludes it from caching; a translated Responses
- * destination does not, so the first bytes of `instructions` — and the system-derived
- * fallback `prompt_cache_key` — rotated every turn and prefix caching never hit (#6627).
- * Native Anthropic passthrough never reaches this translation and keeps the line.
- *
- * Anchored at the prompt start without the multiline flag, like the Antigravity strip in
- * `src/adapters/google.ts`, so a mention later in the prompt is never touched.
- */
+// Claude Code opens its system prompt with a per-request billing line (`x-anthropic-billing-header:
+// cc_version=…; cc_entrypoint=…; cch=…;`) whose `cch` value changes on every request.
 function stripClaudeBillingHeader(text: string): string {
   return text.replace(/^x-anthropic-billing-header:[^\n]*\n*/, "");
 }
@@ -42,12 +33,6 @@ export function systemToInstructions(system: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * The `instructions` prefix ending at the caller's last cache-marked system block, when blocks
- * follow it. Claude Code ends its system with a per-turn env block; joining everything into one
- * Anthropic system block moved the breakpoint onto those changing bytes, so system and every
- * later breakpoint missed on each turn. The Anthropic adapter splits its system here instead.
- */
 export function systemCachePrefix(system: unknown): string | undefined {
   if (!Array.isArray(system)) return undefined;
   const last = system.findLastIndex(block => isRec(block) && block.cache_control != null);
@@ -114,7 +99,6 @@ export function declaredAnthropicServerTools(raw: unknown): Rec[] | undefined {
 
 export type HostedAdvisorSelection = "selected" | "ambiguous";
 
-/** Read the named choice against the original catalog before Messages lowers it to a function. */
 export function hostedAdvisorSelection(raw: unknown): HostedAdvisorSelection | undefined {
   if (!isRec(raw) || !isRec(raw.tool_choice) || !Array.isArray(raw.tools)
     || raw.tool_choice.type !== "tool" || raw.tool_choice.name !== ADVISOR_SERVER_TOOL_NAME) return undefined;
@@ -138,7 +122,6 @@ export function hasAnthropicOnlyServerTool(raw: Rec): boolean {
     || (isRec(tool) && typeof tool.type === "string" && tool.type.startsWith("web_fetch_")));
 }
 
-/** Validate original call/result order without inventing inputs or pairing a later call backwards. */
 function replayableServerRun(run: readonly Rec[]): boolean {
   const pending = new Map<string, Rec>();
   const completed = new Set<string>();

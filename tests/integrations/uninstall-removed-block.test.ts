@@ -1,9 +1,3 @@
-/**
- * An uninstall after the person took our entries out of a client's file by hand.
- *
- * The ownership record is all that is left then. It has to go without a write to the client's file, for every client,
- * and the cases where an entry could still be there have to keep it.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -95,12 +95,6 @@ function request(models: readonly ExportModel[] = MODELS) {
 }
 
 describe("Raycast client config", () => {
-  /*
-   * The shape is Raycast's, not ours: `providers` is a SEQUENCE, `base_url`
-   * ends in `/v1` without `/chat/completions`, and there is no `api_keys` at
-   * all because a loopback bind is unauthenticated. Every model carries all
-   * five abilities so Raycast never has to guess at a missing one.
-   */
   test("emits one provider element with the documented field vocabulary", () => {
     const document = buildClientConfig("raycast", context()) as RaycastGeneratedConfig;
     expect(Object.keys(document)).toEqual(["providers"]);
@@ -156,12 +150,6 @@ describe("Raycast client config", () => {
     })).toBe("Custom Name");
   });
 
-  /*
-   * Abilities follow the catalog row, not the vendor name. Temperature and
-   * reasoning_effort use opposite flags as a conservative export convention.
-   * This is not a complete per-model capability oracle. system_message and
-   * tools retain the client export convention, not verified per-model support.
-   */
   test("maps vision and reasoning ladders onto abilities per model", () => {
     const document = buildClientConfig("raycast", context()) as RaycastGeneratedConfig;
     expect(abilitiesOf(document, "anthropic/claude-opus-5")).toEqual({
@@ -217,11 +205,6 @@ describe("Raycast client config", () => {
     expect(spec.filename).toBe("raycast-providers.yaml");
   });
 
-  /*
-   * The whole point of the `[id=opencodex]` selector: the user's own element
-   * survives every operation, we replace only ours, and a disable leaves the
-   * sequence exactly as the user wrote it.
-   */
   test("apply, refresh and disable touch only our element of the sequence", () => {
     const configPath = installRaycast(USER_SEED);
 

@@ -28,7 +28,6 @@ import {
   spawnOnHome, storePath, tokenEndpoint, useLifecycleHome, waitUntil,
 } from "../helpers/team-token-lifecycle";
 
-/** What a pool account's failure means when its response is slow, its save fails, or another path asks as well. */
 
 useLifecycleHome();
 
@@ -52,7 +51,6 @@ const recoverUnsaved = async (error: Error = Object.assign(new Error("no"), { co
   try { return await recover(); } finally { write.mockRestore(); errors.mockRestore(); }
 };
 
-/** An error response whose body ends only when the test says so. */
 const stalled401 = (code: string) => {
   let end = () => {};
   const stream = new ReadableStream<Uint8Array>({ start(controller) {
@@ -395,7 +393,6 @@ describe("a change that cannot be saved", () => {
       return JSON.parse(readFileSync(report, "utf8"));
     };
     expect(await peer()).toMatchObject({ sent: 0, result: { kind: "busy" } });
-    // The next write of the owner saves the round. The peer's own round is then the last one.
     seed("b", { access: "bearer-b", grant: "grant-b" });
     expect(record("a").sameBearer401State).toMatchObject({ count: 1 });
     expect(await peer()).toMatchObject({ sent: 1, result: { kind: "rejected", quarantine: true } });

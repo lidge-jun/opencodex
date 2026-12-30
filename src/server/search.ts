@@ -6,18 +6,7 @@ import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/a
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
 import { codexUsageLimitNamed } from "../codex/quota-rejection";
 import { resolveProviderHeaders } from "../providers/provider-header-resolve";
-/**
- * /v1/alpha/search relay.
- *
- * codex-rs's built-in search client executes CLIENT-SIDE: it POSTs `alpha/search` against the
- * configured base_url with the same ChatGPT bearer auth used for model requests. Under Design B
- * injection base_url is this proxy, so the request otherwise dies on the /v1/* JSON-404 guard.
- * The endpoint is private to the ChatGPT Codex backend, so the honest answer while a forward
- * provider is configured is to copy bytes. When none is, a configured web-search sidecar
- * (anthropic / xai / gemini / exa) can still answer — see src/web-search/alpha-search.ts.
- * That fallback never runs while a forward candidate exists, and never borrows a different
- * paid backend than the one the operator named.
- */
+/** /v1/alpha/search relay. */
 import { formatErrorResponse } from "../bridge";
 import { openAiSidecarCreditRefusal } from "../providers/openai-sidecar-credit";
 import {
@@ -94,8 +83,6 @@ export async function handleSearch(
         const denial = admissionScopeDenial(config, admission, model, route);
         if (denial) return denial;
         logCtx.provider = route.providerName;
-        // The row charges the model admission judged, not the selector: `combo/search` resolves to
-        // one of the combo's targets, and `devin/swe-2` to `swe-2`. The selector stays requested.
         logCtx.requestedModel = model;
         logCtx.model = route.modelId;
         logCtx.routeDecision = route.routeDecision;
@@ -167,9 +154,6 @@ export async function handleSearch(
 
   let openAiDenial: Response | undefined;
   if (!accountNamespace) {
-    // The canonical OpenAI candidate and requested model are known before Pool selection.
-    // A backend-only routed session may run selection to prove a hard-lock refusal.
-    // A selected account ends verification before credential acquisition or dispatch.
     const searchModel = typeof model === "string" && model.trim() ? model : undefined;
     const denial = admissionScopeDenial(config, admission, searchModel, {
       providerName: candidates[0]!.providerName, modelId: searchModel,

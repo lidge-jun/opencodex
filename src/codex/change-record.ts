@@ -1,15 +1,3 @@
-/**
- * What an injection is about to do to config.toml and its journal, written down before it does it.
- *
- * The journal says what the user had and what we wrote. It can only say the second once config.toml is replaced, so a
- * process that dies in between used to leave a journal that every later restore had to refuse. The record holds the
- * finished journal text and enough about config.toml to tell whether our write reached it.
- *
- * Settling runs at the start of every write section, under the config lock, so nobody is inside a change it finds. It
- * writes the journal and nothing else. When the files do not prove what happened, everything stays, record included.
- *
- * Contract: structure/clients/integration-recovery.md.
- */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -212,7 +200,6 @@ function wantedJournal(change: CodexChange): string | null | undefined {
   return profileIsOurs(change) ? journal.final : journal.before;
 }
 
-/** Make the journal file say what was decided. A blank one goes when there is nothing to put back. */
 function writeJournalText(held: LockHandle, wanted: string | null): void {
   if (wanted === journalText() && !(wanted === null && journalIsBlank())) return;
   publishConfigWriteTarget(CODEX_CONFIG_PATH, held, JOURNAL_PATH, (path, hooks) => {
@@ -222,7 +209,6 @@ function writeJournalText(held: LockHandle, wanted: string | null): void {
   if (journalText() !== wanted) throw new Error("the Codex journal could not be settled");
 }
 
-/** Whether the journal on disk is one this change left. Anything else is a later writer's and none of our business. */
 function journalIsOurs(change: CodexChange, current: string | null): boolean {
   const { holder, config, journal } = change;
   if (journalIsBlank()) return true;
@@ -246,10 +232,6 @@ export function keepCodexChange(held: LockHandle | undefined): void {
   try { if (codexChangeRecorded()) save(change); } catch { /* the record on disk still describes the files */ }
 }
 
-/**
- * This process is through. It wrote or put back every file itself, so there is nothing to work out. One that connected
- * nothing leaves an earlier interrupted connection as it found it.
- */
 export function endCodexChange(held: LockHandle, committed: boolean): void {
   const change = open.get(held), earlier = replaced.get(held);
   open.delete(held);
@@ -264,10 +246,6 @@ export function endCodexChange(held: LockHandle, committed: boolean): void {
 
 export const UNSETTLED_CODEX_CHANGE = "An interrupted Codex change is not settled. Nothing was written. See ocx status.";
 
-/**
- * Finish or undo the journal of a change whose process is gone. It can replace the journal, so the caller has checked
- * that it may write here at all. The record stays, marked as settled, while its journal still has routing to take out.
- */
 export function settleCodexChange(held: LockHandle): CodexChangeState {
   if (open.has(held)) return "none"; // our own, in progress
   let change: CodexChange | SetAside | null;
@@ -301,7 +279,6 @@ export function settleCodexChange(held: LockHandle): CodexChangeState {
   return "settled";
 }
 
-/** Whether a journal claims that something of it is still in the files. A restore that keeps one takes its Codex home out. */
 function hasClaim(journal: string): boolean {
   try { return (JSON.parse(journal) as { opencodexHome?: unknown }).opencodexHome !== undefined; } catch { return true; }
 }
@@ -320,7 +297,6 @@ export function dropSettledCodexChange(held: LockHandle, finished: string | null
   if (change?.kind === "connect" && change.settled && (!routingLeft(change) || textOf(CHANGE_PATH) === finished)) removeChange();
 }
 
-/** Whether something has to be settled or set aside before a connection writes. */
 export function codexChangeUnsettled(): boolean {
   try {
     if (interruptedCodexRestore()?.unreadable) return true;
@@ -356,10 +332,6 @@ function finishSetAside(held: LockHandle, change: SetAside, current: string | nu
   removeChange();
 }
 
-/**
- * Take interrupted evidence out of use without writing config.toml or the profile. `backUp` gets everything that is about
- * to go and returns where it put it. Null when there is nothing interrupted.
- */
 export function setCodexEvidenceAside(
   held: LockHandle, unverified: boolean, backUp: (evidence: { journal: string | null; change: string | null; restore: string | null }) => string,
 ): { backup: string } | null {
@@ -376,7 +348,6 @@ export function setCodexEvidenceAside(
   return { backup };
 }
 
-/** Whether a change is waiting for a writer. Cheap: most of the time there is no record. */
 export function codexChangeRecorded(): boolean {
   return statSync(CHANGE_PATH, { throwIfNoEntry: false }) !== undefined;
 }
@@ -387,10 +358,6 @@ function abandoned(change: CodexChange | SetAside, text: string | null): boolean
   return !writerLockInUse(configWriteLockPath(CODEX_CONFIG_PATH)) && textOf(CHANGE_PATH) === text;
 }
 
-/**
- * An interrupted change, or null. Read-only. `stuck`: no writer can settle it, so nothing is written until a person decides.
- * "locked": the caller holds the config lock, so nobody is working on it.
- */
 export function interruptedCodexChange(locked = false): { reason: string; recovery: NativeRecovery; stuck: boolean } | null {
   try {
     const text = textOf(CHANGE_PATH), change = readChange();

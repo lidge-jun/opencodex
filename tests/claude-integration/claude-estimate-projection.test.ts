@@ -32,7 +32,6 @@ let previousHome: string | undefined;
 let releaseSpendHome: (() => void) | undefined;
 let isolatedHomeActive = false;
 
-/** Only the end-to-end case needs a home; the estimator cases below are pure. */
 function setUpIsolatedHome(): void {
   previousHome = process.env.OPENCODEX_HOME;
   testDir = mkdtempSync(join(tmpdir(), "ocx-claude-estimate-"));
@@ -57,7 +56,6 @@ function restoreIsolatedHome(): void {
 
 afterEach(restoreIsolatedHome);
 
-/** A Chat-completions upstream that records what the proxy actually sent it. */
 function mockChatUpstreamCapturing(): { server: ReturnType<typeof Bun.serve>; captured: Array<Record<string, unknown>> } {
   const captured: Array<Record<string, unknown>> = [];
   const server = Bun.serve({
@@ -86,10 +84,6 @@ function mockConfig(baseUrl: string): OcxConfig {
 }
 
 test("estimateClaudeRequestTokens drops replayed thinking the settled Chat wire does not send", () => {
-  // The defect this pins (#4857 family): a routed openai-chat turn serializes replayed
-  // thinking only as `reasoning_content`, and only for preserve-listed models — the
-  // signature is never sent at all. Counting the caller's own blocks made the published
-  // message_start floor 3.28x the upstream's reported prompt on a live 260-message turn.
   const thinking = {
     type: "thinking",
     thinking: "T".repeat(60_000),
@@ -115,7 +109,6 @@ test("estimateClaudeRequestTokens drops replayed thinking the settled Chat wire 
   const native = estimateClaudeRequestTokens(raw, "m", { text: true, signature: true });
   expect(native).toBe(Math.max(1, estimateTokens(JSON.stringify(raw.messages), "m")));
   expect(native).toBe(estimateClaudeRequestTokens(raw, "m"));
-  // The dropped measure must not still be carrying the signature's bytes.
   expect(dropped).toBeLessThan(native / 3);
 });
 
@@ -132,7 +125,6 @@ test("a redacted_thinking blob is priced where the wire carries it and dropped w
   // The all-true projection is the identity fast path, so the native default must agree exactly.
   expect(kept).toBe(estimateClaudeRequestTokens(redactedOnly, "m"));
   expect(kept).toBeGreaterThan(10_000);
-  // What is left is the JSON envelope around an emptied block, not 90k characters of blob.
   expect(dropped).toBeLessThan(kept / 20);
   // A signature-less thinking block beside it still answers to the axes that own it.
   const both = {
@@ -148,9 +140,6 @@ test("a redacted_thinking blob is priced where the wire carries it and dropped w
 });
 
 test("a preserve-listed Chat model still serializes no redacted_thinking", () => {
-  // The preserve list buys `reasoning_content`, nothing more: the assistant branch builds that
-  // string from `type: "thinking"` parts alone. The shared helper therefore reports the blob's
-  // axis false for every Chat provider, listed or not, and the estimate follows it.
   const listed: OcxProviderConfig = {
     adapter: "openai-chat",
     baseUrl: "http://127.0.0.1:1/v1",
@@ -178,8 +167,6 @@ test("projectClaudeRequest is pure, idempotent, and keeps emptied messages", () 
 });
 
 test("estimateClaudeRequestTokens counts a body with no thinking identically under every projection", () => {
-  // Guards the default path the pre-existing estimator tests rely on: with nothing to
-  // project away, the projection cannot change the answer.
   const raw = {
     system: "be brief",
     messages: [{ role: "user", content: [{ type: "text", text: "no thinking here" }] }],
@@ -233,9 +220,7 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
     expect(response.status).toBe(200);
     return ((await response.json()) as { input_tokens: number }).input_tokens;
   };
-  // Provider says Responses, the model says Chat: the Chat body is the one that gets sent.
   expect(await countFor("openai-responses", "openai-chat")).toBe(chatWire);
-  // Responses keeps visible reasoning in the estimate, regardless of how its wire was selected.
   expect(await countFor("openai-chat", "openai-responses")).toBe(responsesWire);
   expect(await countFor("openai-responses")).toBe(responsesWire);
   // modelMap chooses the wire, but the client label still selects the token estimate ratio.
@@ -248,10 +233,6 @@ test("count_tokens prices the wire the modelAdapters override selects, in both d
 });
 
 test("message_start floor describes the prompt the Chat wire actually sent, not the replayed thinking", async () => {
-  // End-to-end pin for the route-aware projection: the estimator must read the SETTLED route,
-  // not just accept a projection when handed one. A routed openai-chat turn with no
-  // preserveReasoningContentModels entry serializes no replayed thinking, so a floor that
-  // still counts it overstates the prompt — the live defect that published 3.28x.
   setUpIsolatedHome();
     const upstream = mockChatUpstreamCapturing();
     saveConfig(mockConfig(`${upstream.server.url.toString().replace(/\/$/, "")}/v1`));
@@ -294,7 +275,6 @@ test("message_start floor describes the prompt the Chat wire actually sent, not 
     const sentEstimate = estimateTokens(JSON.stringify(sent.messages), "mock/test-model");
     expect(published).toBeLessThan(sentEstimate * 1.5);
     expect(published).toBeGreaterThan(sentEstimate * 0.5);
-    // And it must be far below what counting the caller's own thinking would produce.
     expect(published).toBeLessThan(estimateClaudeRequestTokens({ messages: JSON.parse(JSON.stringify([thinking])) }, "mock/test-model") / 2);
   } finally {
     await server.stop(true);
@@ -303,7 +283,6 @@ test("message_start floor describes the prompt the Chat wire actually sent, not 
   }
 }, { timeout: SERVER_BUDGET_MS });
 
-/** Frames an Anthropic-wire upstream answers with, including the usage frame a client reads. */
 const ANTHROPIC_SSE_FRAMES = [
   'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_b","type":"message","role":"assistant","model":"m2","content":[],"stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":7,"output_tokens":0}}}\n\n',
   'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n',
@@ -313,7 +292,6 @@ const ANTHROPIC_SSE_FRAMES = [
   'event: message_stop\ndata: {"type":"message_stop"}\n\n',
 ].join("");
 
-/** Chat-wire frames for the upstream that answers the combo's second target in the Chat case. */
 const CHAT_SSE_FRAMES = [
   `data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: "assistant", content: "sunny" } }] })}\n\n`,
   `data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 3 } })}\n\n`,
@@ -411,7 +389,6 @@ async function comboFailoverFloor(second: {
   model: string;
   adapter: string;
   frames: string;
-  /** Native ids the destination advertises, for a target the caller names by alias. */
   models?: string[];
   modelAliases?: Record<string, string>;
   preserveReasoningContentModels?: string[];
@@ -473,7 +450,6 @@ async function comboFailoverFloor(second: {
     const startFrame = text.slice(text.indexOf("event: message_start"));
     const published = (JSON.parse(startFrame.slice(startFrame.indexOf("data: ") + 6, startFrame.indexOf("\n\n")))
       .message.usage.input_tokens) as number;
-    // The hop really happened: the first target refused once, the second served once.
     expect(firstBodies).toHaveLength(1);
     expect(secondBodies).toHaveLength(1);
     return { published, secondBodies };
@@ -487,12 +463,6 @@ async function comboFailoverFloor(second: {
 }
 
 test("a combo failover publishes the floor of the target that answered, not the ingress pick", async () => {
-  // The ingress route names the combo's first target; the physical send names whichever target
-  // answered. Those are different bodies when the targets sit on different wires, and a memo read
-  // from the ingress pick prices the wrong one: here target A is a Chat wire that would drop the
-  // replayed thinking entirely, while target B is an Anthropic wire that forwards it verbatim.
-  // A floor left at the ingress pick therefore understates a prompt B really received — the
-  // mirror image of the over-count this file pins, and just as wrong for a context meter.
   const { published, secondBodies } = await comboFailoverFloor({
     provider: "b", model: "m2", adapter: "anthropic", frames: ANTHROPIC_SSE_FRAMES,
   });
@@ -503,9 +473,6 @@ test("a combo failover publishes the floor of the target that answered, not the 
 
   const nativeWire = estimateClaudeRequestTokens({ messages: COMBO_MESSAGES }, "combo/pair", CLAUDE_NATIVE_THINKING);
   const chatWire = estimateClaudeRequestTokens({ messages: COMBO_MESSAGES }, "combo/pair", { text: false, signature: false, redacted: false });
-  // The ablation: the ingress pick is the Chat target, whose projection prices this body at a
-  // rounding error next to what B received. Holding the floor above it is what a memo keyed on
-  // the settled wire buys.
   expect(chatWire).toBeLessThan(nativeWire / 100);
   expect(published).toBeGreaterThan(chatWire * 20);
   expect(published).toBeLessThan(nativeWire * 1.5);
@@ -552,12 +519,6 @@ test("a combo failover to a registry provider prices its merged preserve list", 
 }, { timeout: SERVER_BUDGET_MS });
 
 test("a combo target named by alias prices the preserve list under its resolved id", async () => {
-  // A combo target may name a model by alias (`am`), and the Chat adapter resolves that to the
-  // provider's native id before it decides whether the wire serializes replayed thinking — its
-  // preserve list holds native ids, and matching is exact. An attempt that records the alias
-  // therefore reads the preserve list under a name that is not in it, prices the replayed text as
-  // dropped, and understates a prompt the upstream really received. The attempt row has to carry
-  // the id the adapter will actually send, which is what the routing result already holds.
   const { published, secondBodies } = await comboFailoverFloor({
     provider: "aliased",
     model: "am",
@@ -567,7 +528,6 @@ test("a combo target named by alias prices the preserve list under its resolved 
     modelAliases: { "aliased-model": "am" },
     preserveReasoningContentModels: ["aliased-model"],
   });
-  // The wire received the resolved id, and with it the replayed text the preserve list buys.
   expect(secondBodies[0]!.model).toBe("aliased-model");
   const forwarded = JSON.stringify(secondBodies[0]!.messages);
   expect(forwarded).toContain("reasoning_content");
@@ -576,7 +536,6 @@ test("a combo target named by alias prices the preserve list under its resolved 
   const textKept = estimateClaudeRequestTokens({ messages: COMBO_MESSAGES }, "combo/pair", { text: true, signature: false, redacted: false });
   const textDropped = estimateClaudeRequestTokens({ messages: COMBO_MESSAGES }, "combo/pair", { text: false, signature: false, redacted: false });
   expect(textKept).toBeGreaterThan(textDropped * 20);
-  // The alias must not cost the projection the preserve list's verdict.
   expect(published).toBeGreaterThan(textDropped * 20);
   expect(published).toBeLessThan(textKept * 1.5);
   expect(published).toBeGreaterThan(textKept * 0.5);

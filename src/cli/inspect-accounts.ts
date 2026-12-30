@@ -5,7 +5,7 @@ import type { AccountDiagnosticsRow } from "../server/management/account-diagnos
 import { CliUsageError, printData, rejectArgs, runtimeRequest, takeFlag, takeOption, type RuntimeApiDeps } from "./runtime-api";
 import { compactAge, compactDuration, tableLines } from "./table-cells";
 
-export const INSPECT_ACCOUNTS_USAGE = "Usage: ocx inspect accounts --provider <id> [--json]";
+const INSPECT_ACCOUNTS_USAGE = "Usage: ocx inspect accounts --provider <id> [--json]";
 
 interface AccountDiagnostics { provider: string; models: string[] | null; accounts: AccountDiagnosticsRow[] }
 

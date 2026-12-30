@@ -1,16 +1,3 @@
-/**
- * Durable generation ownership for OpenCodex config bytes.
- *
- * The WP8b C-phase review found that config ABA and moved configuration could
- * not be detected because cooperating saves had no durable counter. This module
- * owns the singleton schema and conditional increment in the existing config
- * mutation database; callers that already hold its transaction reuse that
- * Database handle so bytes and generation remain one cooperating commit.
- *
- * A hand edit from a non-cooperating writer deliberately does not increment this
- * counter. The convergence contract detects that case with its post-commit file
- * observation instead of pretending SQLite can coordinate an external editor.
- */
 import { chmodSync, statSync } from "node:fs";
 
 import { Database } from "bun:sqlite";
@@ -154,11 +141,6 @@ export function readConfigGenerationAtPath(databasePath: string): ConfigGenerati
   }
 }
 
-/**
- * Observe generation state without preparing the mutation database in any way.
- * Missing storage is a first-class state: only cooperating config writes have
- * authority to create and initialize the generation singleton.
- */
 export function observeConfigGenerationAtPath(
   databasePath: string,
 ): ConfigGenerationObservation {

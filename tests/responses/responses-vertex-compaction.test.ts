@@ -56,7 +56,6 @@ describe("Vertex routed compaction summary delivery", () => {
     const upstreamOrigin = vertex ? "https://aiplatform.googleapis.com" : "https://generativelanguage.googleapis.com";
     const config = {
       defaultProvider: "fixture",
-      // #6881's regular-turn option must not replay a routed compaction.
       emptyCompletionRetry: true,
       ...(emergency ? { compactionRecovery: { enabled: true, model: "emergency/fixture-fallback" } } : {}),
       providers: {

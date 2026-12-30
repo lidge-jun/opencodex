@@ -1,7 +1,3 @@
-/**
- * Antigravity ACP provider is open to delegated and automated turns by default, and the operator can
- * opt out through the management API. The CLI is tests/fixtures/agy-acp/fake-agy.ts; no real agy runs.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,12 +1,12 @@
-/**
- * Bounded in-memory overrides for Cursor conversation continuity.
- *
- * When an invalid_argument recovery mints a fresh conversation id for a store:false
- * thread-identified client, later turns without previous_response_id must reuse that
- * recovered id instead of recomputing the stale deterministic thread hash.
- */
+/** Bounded in-memory overrides for Cursor conversation continuity. */
 
 import { createHash } from "node:crypto";
+import {
+  evictOldestMapEntries,
+  normalizeCursorIdentityScope,
+  pruneTtlMap,
+  touchLruMapEntry,
+} from "./bounded-map";
 
 const OVERRIDE_TTL_MS = 60 * 60 * 1000;
 const OVERRIDE_MAX_ENTRIES = 2048;
@@ -14,20 +14,27 @@ const OVERRIDE_MAX_ENTRIES = 2048;
 const overrides = new Map<string, { conversationId: string; updatedAt: number }>();
 const conversationRewrites = new Map<string, { to: string; root: string; updatedAt: number }>();
 
+function now(): number {
+  return Date.now();
+}
+
+function pruneBoundedTimestampMap<V extends { updatedAt: number }>(
+  map: Map<string, V>,
+  at: number,
+  ttlMs: number,
+  maxEntries: number,
+): void {
+  pruneTtlMap(map, at, ttlMs, entry => entry.updatedAt);
+  evictOldestMapEntries(map, maxEntries);
+}
+
 function rewriteKey(conversationId: string, identityScope?: string): string {
-  const identity = createHash("sha256").update(identityScope?.trim() || "local").digest("hex");
+  const identity = createHash("sha256").update(normalizeCursorIdentityScope(identityScope)).digest("hex");
   return `${identity}\0${conversationId}`;
 }
 
 function pruneRewrites(at: number): void {
-  for (const [key, entry] of conversationRewrites) {
-    if (at - entry.updatedAt > OVERRIDE_TTL_MS) conversationRewrites.delete(key);
-  }
-  while (conversationRewrites.size > OVERRIDE_MAX_ENTRIES) {
-    const oldest = conversationRewrites.keys().next().value;
-    if (oldest === undefined) break;
-    conversationRewrites.delete(oldest);
-  }
+  pruneBoundedTimestampMap(conversationRewrites, at, OVERRIDE_TTL_MS, OVERRIDE_MAX_ENTRIES);
 }
 
 export function rememberCursorConversationRewrite(from: string, to: string, identityScope?: string): void {
@@ -38,8 +45,7 @@ export function rememberCursorConversationRewrite(from: string, to: string, iden
   const root = conversationRewrites.get(rewriteKey(from, identityScope))?.root ?? from;
   const redirects = [...conversationRewrites].filter(([key, entry]) => key.startsWith(scope) && entry.root === root);
   for (const [key] of redirects) {
-    conversationRewrites.delete(key);
-    conversationRewrites.set(key, { to, root, updatedAt: at });
+    touchLruMapEntry(conversationRewrites, key, { to, root, updatedAt: at });
   }
   conversationRewrites.set(rewriteKey(from, identityScope), { to, root, updatedAt: at });
   conversationRewrites.set(rewriteKey(to, identityScope), { to, root, updatedAt: at });
@@ -52,31 +58,13 @@ export function resolveCursorConversationRewrite(conversationId: string, identit
   const key = rewriteKey(conversationId, identityScope);
   const entry = conversationRewrites.get(key);
   if (!entry) return conversationId;
-  conversationRewrites.delete(key);
-  conversationRewrites.set(key, { ...entry, updatedAt: at });
+  touchLruMapEntry(conversationRewrites, key, { ...entry, updatedAt: at });
   return entry.to;
-}
-
-function now(): number {
-  return Date.now();
-}
-
-function prune(at: number): void {
-  for (const [key, entry] of overrides) {
-    if (at - entry.updatedAt > OVERRIDE_TTL_MS) overrides.delete(key);
-    else break; // Map iterates insertion order; refreshed entries are moved to the end
-  }
-  while (overrides.size > OVERRIDE_MAX_ENTRIES) {
-    const oldest = overrides.keys().next().value;
-    if (oldest === undefined) break;
-    overrides.delete(oldest);
-  }
 }
 
 /** Scope key for a client thread, optionally namespaced by authenticated tenant/operator identity. */
 export function cursorThreadScopeKey(threadId: string, identityScope?: string): string {
-  const scope = identityScope?.trim() || "local";
-  return `${scope}\0${threadId}`;
+  return `${normalizeCursorIdentityScope(identityScope)}\0${threadId}`;
 }
 
 export function rememberCursorThreadConversation(
@@ -86,9 +74,8 @@ export function rememberCursorThreadConversation(
 ): void {
   const key = cursorThreadScopeKey(threadId, identityScope);
   const at = now();
-  overrides.delete(key);
-  overrides.set(key, { conversationId, updatedAt: at });
-  prune(at);
+  touchLruMapEntry(overrides, key, { conversationId, updatedAt: at });
+  pruneBoundedTimestampMap(overrides, at, OVERRIDE_TTL_MS, OVERRIDE_MAX_ENTRIES);
 }
 
 export function lookupCursorThreadConversation(
@@ -103,8 +90,7 @@ export function lookupCursorThreadConversation(
     overrides.delete(key);
     return undefined;
   }
-  overrides.delete(key);
-  overrides.set(key, { conversationId: entry.conversationId, updatedAt: at });
+  touchLruMapEntry(overrides, key, { conversationId: entry.conversationId, updatedAt: at });
   return entry.conversationId;
 }
 
@@ -128,14 +114,7 @@ type OverflowRemintState = {
 const overflowRemintByScope = new Map<string, OverflowRemintState>();
 
 function pruneOverflowRemints(at: number): void {
-  for (const [scopeKey, entry] of overflowRemintByScope) {
-    if (at - entry.updatedAt > CURSOR_OVERFLOW_REMINT_TTL_MS) overflowRemintByScope.delete(scopeKey);
-  }
-  while (overflowRemintByScope.size > CURSOR_OVERFLOW_REMINT_MAX_ENTRIES) {
-    const oldest = overflowRemintByScope.keys().next().value;
-    if (oldest === undefined) break;
-    overflowRemintByScope.delete(oldest);
-  }
+  pruneBoundedTimestampMap(overflowRemintByScope, at, CURSOR_OVERFLOW_REMINT_TTL_MS, CURSOR_OVERFLOW_REMINT_MAX_ENTRIES);
 }
 
 function overflowRemintEntry(scopeKey: string): OverflowRemintState {
@@ -144,8 +123,7 @@ function overflowRemintEntry(scopeKey: string): OverflowRemintState {
   const existing = overflowRemintByScope.get(scopeKey);
   if (existing) {
     existing.updatedAt = at;
-    overflowRemintByScope.delete(scopeKey);
-    overflowRemintByScope.set(scopeKey, existing);
+    touchLruMapEntry(overflowRemintByScope, scopeKey, existing);
     return existing;
   }
   const fresh: OverflowRemintState = { surfaced: false, remintCount: 0, skip: false, updatedAt: at };
@@ -170,8 +148,7 @@ export function shouldSurfaceCursorOverflowFirst(scopeKey: string): boolean {
 }
 
 export function markCursorOverflowSurfaced(scopeKey: string): void {
-  const entry = overflowRemintEntry(scopeKey);
-  entry.surfaced = true;
+  overflowRemintEntry(scopeKey).surfaced = true;
 }
 
 export function shouldSkipCursorOverflowRemint(scopeKey: string): boolean {
@@ -180,8 +157,7 @@ export function shouldSkipCursorOverflowRemint(scopeKey: string): boolean {
   const entry = overflowRemintByScope.get(scopeKey);
   if (entry) {
     entry.updatedAt = at;
-    overflowRemintByScope.delete(scopeKey);
-    overflowRemintByScope.set(scopeKey, entry);
+    touchLruMapEntry(overflowRemintByScope, scopeKey, entry);
   }
   return entry?.skip === true || (entry?.remintCount ?? 0) >= CURSOR_OVERFLOW_REMINT_MAX;
 }
@@ -211,48 +187,25 @@ export const CURSOR_INCOMPLETE_TOOL_REMINT_MAX = 3;
 export const CURSOR_INCOMPLETE_TOOL_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
 export const CURSOR_INCOMPLETE_TOOL_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
 
-type IncompleteToolRemintState = {
-  remintCount: number;
-  updatedAt: number;
-};
-
-/**
- * One bounded next-turn remint allowance, keyed by retained thread scope.
- *
- * Each recovery reason owns its own instance. Sharing one budget would let a cheap, frequent
- * failure spend the allowance that a rarer, more expensive recovery depends on.
- */
+/** One bounded next-turn remint allowance, keyed by retained thread scope. */
 function createCursorRemintBudget(max: number, ttlMs: number, maxEntries: number) {
-  const byScope = new Map<string, IncompleteToolRemintState>();
-
-  const prune = (at: number): void => {
-    for (const [scopeKey, entry] of byScope) {
-      if (at - entry.updatedAt > ttlMs) byScope.delete(scopeKey);
-    }
-    while (byScope.size > maxEntries) {
-      const oldest = byScope.keys().next().value;
-      if (oldest === undefined) break;
-      byScope.delete(oldest);
-    }
-  };
+  const byScope = new Map<string, { remintCount: number; updatedAt: number }>();
+  const prune = (at: number): void => pruneBoundedTimestampMap(byScope, at, ttlMs, maxEntries);
 
   return {
-    /** Record one remint; returns false when this budget is exhausted. */
     record(scopeKey: string): boolean {
       const at = now();
       prune(at);
       const existing = byScope.get(scopeKey);
       if (existing && existing.remintCount >= max) {
         existing.updatedAt = at;
-        byScope.delete(scopeKey);
-        byScope.set(scopeKey, existing);
+        touchLruMapEntry(byScope, scopeKey, existing);
         return false;
       }
       const entry = existing ?? { remintCount: 0, updatedAt: at };
       entry.remintCount += 1;
       entry.updatedAt = at;
-      byScope.delete(scopeKey);
-      byScope.set(scopeKey, entry);
+      touchLruMapEntry(byScope, scopeKey, entry);
       prune(at);
       return true;
     },
@@ -283,12 +236,10 @@ export function cursorIncompleteToolRemintScopeKey(
   return cursorOverflowRemintScopeKey(threadOwner, identityScope);
 }
 
-/** Record one incomplete-tool remint; returns false when the independent cap is exhausted. */
 export function recordCursorIncompleteToolRemint(scopeKey: string): boolean {
   return incompleteToolRemintBudget.record(scopeKey);
 }
 
-/** A clean turn replenishes this recovery without changing the overflow retry budget. */
 export function clearCursorIncompleteToolRemint(scopeKey: string): void {
   incompleteToolRemintBudget.clear(scopeKey);
 }
@@ -301,16 +252,7 @@ export function cursorIncompleteToolRemintCountForTests(): number {
   return incompleteToolRemintBudget.countForTests();
 }
 
-/**
- * Max next-turn rotations after a MID-STREAM envelope echo, per retained scope.
- *
- * Deliberately a separate budget from the incomplete-tool allowance. A mid-stream echo is a
- * cheap, repeatable formatting failure, while an incomplete client-tool stream is a rarer
- * structural one; on a shared counter a model that echoes every turn would spend the budget
- * that incomplete-tool recovery depends on. Bounding it at all is the point: the echo has
- * already reached the client and cannot be quarantined, so without a cap a persistently
- * echoing model would remint the conversation on every single turn, forever.
- */
+/** Max next-turn rotations after a MID-STREAM envelope echo, per retained scope. */
 export const CURSOR_ENVELOPE_ECHO_REMINT_MAX = 3;
 export const CURSOR_ENVELOPE_ECHO_REMINT_TTL_MS = CURSOR_OVERFLOW_REMINT_TTL_MS;
 export const CURSOR_ENVELOPE_ECHO_REMINT_MAX_ENTRIES = CURSOR_OVERFLOW_REMINT_MAX_ENTRIES;
@@ -335,12 +277,10 @@ export function cursorEnvelopeEchoRemintScopeKey(
   return cursorOverflowRemintScopeKey(threadOwner, identityScope);
 }
 
-/** Record one envelope-echo remint; returns false when the independent cap is exhausted. */
 export function recordCursorEnvelopeEchoRemint(scopeKey: string): boolean {
   return envelopeEchoRemintBudget.record(scopeKey);
 }
 
-/** A turn that completed without an echo replenishes only this budget. */
 export function clearCursorEnvelopeEchoRemint(scopeKey: string): void {
   envelopeEchoRemintBudget.clear(scopeKey);
 }

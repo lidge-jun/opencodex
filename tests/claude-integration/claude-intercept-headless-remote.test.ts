@@ -128,7 +128,6 @@ test("listener routeRequest rescues explicit routed aliases while preserving des
     expect(await headlessRes.json()).toEqual({ via: "router" });
     expect(dispatchedBodies).toEqual([aliasBody, nativeBody]);
 
-    // When both desktop and cli intents are off, even an explicit alias is never routed.
     desired = { desktop: false, cli: false };
     const offRes = await fetch(`https://127.0.0.1:${listener.port}/v1/messages`, {
       method: "POST",

@@ -8,7 +8,7 @@ import { downloadVideoToArtifact, type VideoBudget } from "./artifacts";
 import { downloadOpenAiVideoToArtifact, pollOpenAiVideoJob, submitOpenAiVideoJob } from "./openai-video-client";
 import { pollVideoJob, submitVideoJob, type VideoProviderAuth, type XaiVideoPollResult, type XaiVideoSubmitRequest } from "./xai-video-client";
 
-export interface VideoWire {
+interface VideoWire {
   submit(req: XaiVideoSubmitRequest, auth: VideoProviderAuth, signal?: AbortSignal): Promise<{ requestId: string }>;
   poll(requestId: string, auth: VideoProviderAuth, signal?: AbortSignal): Promise<XaiVideoPollResult>;
   /** Whether a finished job must name a video URL. */

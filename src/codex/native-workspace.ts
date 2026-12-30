@@ -28,10 +28,6 @@ function identityContradicts(idToken: string, accessToken: string): boolean {
     || differs(extractEmail(idToken), extractEmail(undefined, accessToken));
 }
 
-/** Resolve one locally owned native envelope. Opaque bearers retain their existing envelope fallback.
- * Credential reads retain ID-first compatibility on disagreement. Policy writers and admission
- * require the consistent account as well as their own ownership, freshness and member checks.
- */
 export function resolveNativeWorkspace(tokens: { id_token?: unknown; access_token?: unknown; account_id?: unknown }) {
   const id = typeof tokens.id_token === "string" ? tokens.id_token : undefined;
   const access = typeof tokens.access_token === "string" ? tokens.access_token : undefined;

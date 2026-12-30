@@ -180,9 +180,7 @@ describe("antigravity reasoning-replay cache", () => {
   });
 
   test("retains EVERY signature across a sequential tool loop (regression)", () => {
-    // Step 1: FC1 returns sig A.
     observeAntigravityReplay(MODEL, SESSION, [fcPart("fc1", { i: 1 }, "sig-aaaaaaaaaaaaaaaa")]);
-    // Step 2: FC2 returns sig B (different identity, same partIndex 0).
     observeAntigravityReplay(MODEL, SESSION, [fcPart("fc2", { i: 2 }, "sig-bbbbbbbbbbbbbbbb")]);
     // Next request history has both model turns; BOTH must get their own signature back.
     const contents = [
@@ -457,7 +455,6 @@ describe("antigravity replay fixed-size key identities", () => {
     const metrics = antigravityReplayMetrics();
     expect(metrics.sessions).toBe(1);
     expect(metrics.totalBytes).toBe(64 + 64 + "sig-1234567890abcdef".length);
-    // The INTERNAL map keys are the derived identities, never the raw strings.
     expect(antigravityReplaySessionKeysForTests()).toEqual([derived]);
   });
 
@@ -496,7 +493,6 @@ describe("antigravity replay fixed-size key identities", () => {
     const parts = contents[0].parts as Array<{ thoughtSignature?: string }>;
     expect(parts[0]!.thoughtSignature).toBe(sigLone);
     expect(parts[1]!.thoughtSignature).toBe(sigReplacement);
-    // Valid surrogate pairs keep deriving stably alongside.
     expect(antigravityFunctionCallKeyForTests("f", { k: "pair🎆ok" }))
       .toBe(antigravityFunctionCallKeyForTests("f", { k: "pair🎆ok" }));
   });
@@ -608,7 +604,6 @@ describe("antigravity replay fixed-size key identities", () => {
 
     // Comfortably inside the cap: canonicalizes normally.
     expect(antigravityCanonicalJsonBoundedForTests(nest(120), 1024 * 1024)).toContain('{"n":');
-    // Past the cap: a null refusal, never a thrown RangeError.
     expect(antigravityCanonicalJsonBoundedForTests(nest(200), 1024 * 1024)).toBeNull();
     expect(antigravityCanonicalJsonBoundedForTests(nest(50_000), 8 * 1024 * 1024)).toBeNull();
   });
@@ -629,11 +624,9 @@ describe("antigravity replay fixed-size key identities", () => {
     for (let index = 0; index < 20_000; index += 1) wide[`k${index}`] = index;
     const sortSpy = spyOn(Array.prototype, "sort");
     expect(antigravityCanonicalJsonBoundedForTests(wide, 64 * 1024)).toBeNull();
-    // Exactly one node visited (the object itself) and NO sort happened.
     expect(canonicalScanUnitsForTestsValue()).toBe(1);
     expect(sortSpy).not.toHaveBeenCalled();
     sortSpy.mockRestore();
-    // A conforming object still sorts and walks normally.
     expect(antigravityCanonicalJsonBoundedForTests({ b: 1, a: 2 }, 1024)).toBe('{"a":2,"b":1}');
   });
 
@@ -777,7 +770,6 @@ describe("durable antigravity replay snapshot", () => {
     const metrics = antigravityReplayMetrics();
     expect(metrics.sessions).toBe(1);
     expect(metrics.calls).toBe(1);
-    // Recomputed from the signature: 64-byte session key + 64-byte call key + 100-byte signature.
     expect(metrics.totalBytes).toBe(64 + 64 + 100);
   });
 
@@ -810,7 +802,6 @@ describe("durable antigravity replay snapshot", () => {
     expect((contents[0].parts[0] as { thoughtSignature?: string }).thoughtSignature).toBe(unicodeSig);
     const metrics = antigravityReplayMetrics();
     expect(metrics.sessions).toBe(1);
-    // 64-byte session key + 64-byte call key + 32-byte UTF-8 signature.
     expect(metrics.totalBytes).toBe(64 + 64 + new TextEncoder().encode(unicodeSig).byteLength);
   });
 
@@ -832,7 +823,6 @@ describe("durable antigravity replay snapshot", () => {
     // Metrics first: the load itself must collapse the duplicate and count once.
     const metrics = antigravityReplayMetrics();
     expect(metrics.calls).toBe(1);
-    // 64-byte session key + one 64-byte call key + 20-byte signature: no double count.
     expect(metrics.totalBytes).toBe(64 + 64 + SIG.length);
     // Load-time cleanup is persisted back to the snapshot.
     await flushAntigravityReplay();

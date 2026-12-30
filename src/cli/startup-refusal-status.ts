@@ -17,9 +17,9 @@ import { startupOwnershipRefusal } from "./start-owner-fence";
  * that does not answer would take the start fence's full probe budget. An observation that runs out of
  * this time reports nothing rather than a refusal that is only the clock.
  */
-export const STANDING_REFUSAL_BUDGET_MS = 1_000;
+const STANDING_REFUSAL_BUDGET_MS = 1_000;
 
-export interface StandingStartupRefusal {
+interface StandingStartupRefusal {
   reason: Exclude<ProxyLivenessUnknownReason, "probe-budget-exhausted"> | null;
   message: string;
 }

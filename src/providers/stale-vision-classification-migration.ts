@@ -1,51 +1,8 @@
-/**
- * Repair vision classifications a saved config inherited from a stale registry seed.
- *
- * `enrichProviderFromRegistry` is fill-only and asymmetric, which is right for a hand-tuned
- * value but freezes a wrong one:
- *
- * - `noVisionModels` is filled ALL-OR-NOTHING (`if (!prov.noVisionModels && seed.noVisionModels)`),
- *   so a config saved while the list was current keeps that list forever.
- * - `modelInputModalities` is filled per-key BENEATH the saved value, so a saved `["text"]` for
- *   one id survives every later registry correction.
- *
- * Correcting the registry therefore fixes new installs only. This projection is the other half.
- * It repairs the two saved values a stale seed left behind, in both states that reach a running
- * process:
- *
- * - the full pair: modalities still exactly the stale declaration, and the id in the list. Both
- *   are rewritten.
- * - the half-repaired row: modalities already corrected but the id still in the list. The
- *   sidecar predicate reads `noVisionModels` BEFORE the modality list, so that row keeps
- *   stripping images until the name goes as well; this projection removes it and leaves the
- *   modalities untouched.
- *
- * The paired modalities value is the guard in both states, which is also why it has to be
- * readable: a name in the list with no modality declaration beside it is ambiguous — either a
- * half-finished repair or an entry the operator added on purpose — and this projection does not
- * guess which. It leaves that row alone.
- *
- * Identity is the same rule enrichment uses, read from the same helper: the registry must still
- * own the row (`providerMatchesRegistryTransport`, the check `enrichProviderFromRegistry` makes
- * before it writes registry metadata) and the row must still be on the entry's adapter.
- * `opencode-go` is an existing key preset without `preserveCustomDestination`, so the id alone
- * claims a row — exactly as it does for enrichment — while an entry that opts into destination
- * preservation narrows this projection for free.
- *
- * Nothing here writes `modelCapabilities`. That is the dedicated per-model axis, it outranks
- * every source this file touches, and it is where a deliberate text-only override belongs
- * (`ocx provider edit <provider> --model <id> --text-only` writes it).
- *
- * Scope is deliberately one entry. The Go gateway's `deepseek-v4.1-flash` was declared text-only
- * from jawcode metadata and was measured natively multimodal on 2026-09-19 (see the note at that
- * entry in `data/providers/registry.v1.json`). Its sibling `deepseek-v4-flash` still rejects images
- * upstream, and the keyed Zen tier (`opencode-zen`) could not be probed at
- * all — an unverified tier is not evidence, so neither is touched here.
- */
+/** Repair vision classifications a saved config inherited from a stale registry seed. */
 import { PROVIDER_REGISTRY, providerMatchesRegistryTransport } from "./registry";
 import type { OcxConfig } from "../types";
 
-export interface StaleVisionClassification {
+interface StaleVisionClassification {
   /** Registry provider id whose saved rows may carry the wrong classification. */
   provider: string;
   model: string;
@@ -54,7 +11,7 @@ export interface StaleVisionClassification {
   toModalities: string[];
 }
 
-export interface StaleVisionClassificationProjection {
+interface StaleVisionClassificationProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
@@ -69,14 +26,7 @@ export const STALE_VISION_CLASSIFICATIONS: readonly StaleVisionClassification[] 
   },
 ];
 
-/**
- * Whether the registry still owns the row whose saved values would be rewritten.
- *
- * `providerMatchesRegistryTransport` is the rule enrichment applies, so this projection and the
- * fill that put the stale values there answer identity the same way. Adapter equality stays as
- * an additional tightening: a row moved onto another wire is not the row the seed described,
- * however the registry entry is pinned.
- */
+/** Whether the registry still owns the row whose saved values would be rewritten. */
 function providerStillMatchesRegistry(id: string, prov: OcxConfig["providers"][string]): boolean {
   const entry = PROVIDER_REGISTRY.find(row => row.id === id);
   if (entry === undefined || entry.adapter !== prov.adapter) return false;

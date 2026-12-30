@@ -28,12 +28,7 @@ export function copyResponsesClientMetadata(target: Headers, incoming: Headers, 
   }
 }
 
-/**
- * Strip trailing slashes with a linear scan rather than a regex.
- *
- * `/\/+$/` retries candidate end positions when a long slash run is not at the end of the
- * string; the scan walks each character once and produces the same result on every input.
- */
+/** Strip trailing slashes with a linear scan rather than a regex. */
 function stripTrailingSlashes(value: string): string {
   let end = value.length;
   while (end > 0 && value.charCodeAt(end - 1) === 47) end -= 1;

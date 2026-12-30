@@ -4,10 +4,7 @@ import type { OcxTool, OcxToolChoice } from "./tools";
 import type { TierDecision, TierObservationContext } from "./provider";
 import type { TranslatorBudget } from "../lib/translator-budget";
 
-/**
- * Per-request Auto speed state. Final-route normalization records the accelerated tiers the
- * route could send; the tier is settled once the serving account is known.
- */
+/** Per-request Auto speed state. */
 export interface OcxJevQuotaPacingPlan {
   /** Accelerated tiers this route may send, fastest first. Empty means standard only. */
   candidates: {
@@ -29,10 +26,7 @@ export interface OcxReasoningReplayIdentity {
   providerName: string;
   /** Opaque process-local digest of the exact upstream destination. */
   providerDestinationIdentity: string;
-  /**
-   * The same destination, digested WITHOUT the process-local random key, so it can key a
-   * durable store. Absent when no base URL was resolvable.
-   */
+  /** The same destination, digested WITHOUT the process-local random key, so it can key a durable store. */
   providerDestinationDurableIdentity?: string;
   adapterName: string;
   modelId: string;
@@ -58,17 +52,11 @@ export interface OcxReasoningReplayScopeRef {
    */
   readonly clientPrincipalId?: string;
   /**
-   * True only when request preparation admitted the caller on the loopback data plane and resolved
-   * no context principal. Never a principal: it selects the shared keyless namespace for state whose
-   * loopback callers already share one trust domain, which today is the sidecar search replay memo.
+   * True only when request preparation admitted the caller on the loopback data plane and resolved no
+   * context principal.
    */
   readonly keylessLoopback?: boolean;
-  /**
-   * Conversation namespace for replay state. The request's own thread-id wins so a child agent
-   * cannot write its route into the parent's record (#8632); otherwise this is the Codex
-   * parent-thread id, and headerless Responses callers use a raw sanitized thread/Cursor/session
-   * fallback, never the hashed request-log conversation id.
-   */
+  /** Conversation namespace for replay state. */
   readonly clientThreadId: string;
   current?: Readonly<OcxReasoningReplayIdentity>;
 }
@@ -102,10 +90,7 @@ export interface OcxParsedRequest {
   _nativeReasoningReplay?: ReadonlyMap<string, string>;
   _nativeReasoningBoundOwner?: NativeReasoningOwner;
   _nativeReasoningMint?: { owner?: NativeReasoningOwner };
-  /**
-   * The Claude client's typed Anthropic web tools, as declared. Only the anthropic adapter reads
-   * them, and only for api.anthropic.com; every other destination never sees them.
-   */
+  /** The Claude client's typed Anthropic web tools, as declared. */
   _anthropicServerTools?: readonly Record<string, unknown>[];
   /**
    * Routed Anthropic compaction summary: build tools and system exactly as the ordinary request
@@ -118,40 +103,28 @@ export interface OcxParsedRequest {
    * without ever running the sidecar (#7307).
    */
   _summaryWebSearch?: Record<string, unknown>;
-  /**
-   * Compaction request after a decoded checkpoint. The parser withholds the continuation note from
-   * every summary; a prefix-preserving route adds it back where the ordinary request carries it,
-   * so the summary keeps that request's system prompt (#7307).
-   */
+  /** Compaction request after a decoded checkpoint. */
   _summaryCheckpointNote?: boolean;
   /**
    * Completed server-tool exchanges from the Claude client's history, keyed by the block that
    * followed them (`call:<tool_use id>` / `text:<text>`). Same audience as `_anthropicServerTools`.
    */
   _anthropicServerReplay?: ReadonlyMap<string, readonly Record<string, unknown>[]>;
-  /**
-   * The caller's `instructions` prefix through its last cache-marked system block. The anthropic
-   * adapter ends a system block there so the breakpoint stays off the per-turn tail.
-   */
+  /** The caller's `instructions` prefix through its last cache-marked system block. */
   _anthropicSystemCachePrefix?: string;
   /** The request arrived on the Anthropic Messages surface (Claude Code, Claude Desktop). */
   _anthropicInbound?: boolean;
   /** The request arrived on the Chat Completions surface and was translated to Responses. */
   _chatInbound?: boolean;
-  /**
-   * Boundary between replayed history and this turn's newly appended input. Usually the
-   * items the proxy restored from local previous_response_id state; also set when the
-   * CLIENT already carried that history verbatim and the proxy skipped the prepend.
-   */
+  /** Boundary between replayed history and this turn's newly appended input. */
   _replayPrefixLen?: number;
   /** First parsed message eligible as current input. Recomputed when a projection removes historical messages. */
   _currentInputMessageStart?: number;
   /** Parsed-message index before the first conversational item in a continuation's current delta. */
   _continuationConversationMessageIndex?: number;
   /**
-   * True when the full history for a previous_response_id request is present in the input —
-   * whether the proxy expanded it or the client already sent it. Consumers read this as
-   * "this request is self-contained", never as "the proxy mutated it".
+   * True when the full history for a previous_response_id request is present in the input — whether
+   * the proxy expanded it or the client already sent it.
    */
   _previousResponseInputExpanded?: boolean;
   /** Provider-private stable Cursor conversation id resolved from the Responses previous_response_id chain. */
@@ -163,14 +136,13 @@ export interface OcxParsedRequest {
   /** Internal ACP continuation namespace bound to a verified principal and a thread-pinned socket. */
   _acpResumeOwner?: Readonly<{ key: string; signal: AbortSignal }>;
   /**
-   * This request's OWN Codex thread id (`thread-id`), as opposed to `_clientThreadId`, which
-   * carries `x-codex-parent-thread-id` and is therefore shared by every parallel child of one
-   * parent. Only a surface that must distinguish siblings should read it.
+   * This request's OWN Codex thread id (`thread-id`), as opposed to `_clientThreadId`, which carries
+   * `x-codex-parent-thread-id` and is therefore shared by every parallel child of one parent.
    */
   _codexOwnThreadId?: string;
   /** True when promptCacheKey identifies a shared cache cohort rather than one conversation. */
   _promptCacheKeyIsSharedCohort?: boolean;
-  /** Synthetic `session_id` promoted from an unclassified `prompt_cache_key` (#9137); never a conversation id. */
+  /** Synthetic `session_id` promoted from an unclassified `prompt_cache_key`; never a conversation id. */
   _promotedPromptCacheSessionId?: string;
   /** Cursor-only thread owner; may be an opaque process-local Desktop session/thread identity. */
   _cursorClientThreadId?: string;
@@ -191,20 +163,14 @@ export interface OcxParsedRequest {
    * Set when replayed reasoning item ids name items in a store this destination cannot read: by
    * prepareOpaqueBlobRecovery before the one recovery rebuild, and by bindRouteReasoningReplayScope
    * while the rejection memo is live or after a proven switch to a different destination or
-   * credential. The Responses passthrough then removes the `id` of every replayed reasoning item,
-   * whether or not it carries a blob. A stateful destination resolves a replayed id against its own
-   * store, so keeping it turns the send into `Item with id 'rs_…' not found` (#5583). A model
-   * change on the same destination and credential does not set this.
+   * credential. A model change on the same destination and credential does not set this.
    */
   _dropForeignReasoningItemIds?: boolean;
   /** Final-route opt-in: emit v2 collaboration message arguments as plaintext on ChatGPT. */
   _plaintextV2AgentMessages?: boolean;
   _plaintextV2Decision?: boolean;
   _plaintextV2EverPrepared?: boolean;
-  /**
-   * Optional authenticated tenant/operator namespace for Cursor thread→conversation derivation.
-   * When absent (single-operator local proxy), derivation stays local-scoped.
-   */
+  /** Optional authenticated tenant/operator namespace for Cursor thread→conversation derivation. */
   _cursorIdentityScope?: string;
   /**
    * True for helper/shadow/compaction turns that must not append into the main Cursor conversation
@@ -226,44 +192,24 @@ export interface OcxParsedRequest {
   _anthropicImageOwner?: OcxProviderContinuationOwner;
   /** Internal image recovery summary that must bypass native adaptive thinking defaults. */
   _anthropicImageSummary?: true;
-  /**
-   * The hosted `{type:"web_search", ...}` tool config, stashed when Codex enables web search. Routed
-   * (non-OpenAI) providers can't run it server-side, so the proxy re-exposes it as a function tool and
-   * executes searches via the gpt-5.6-luna sidecar (see src/web-search). Absent when not requested.
-   */
+  /** The hosted `{type:"web_search", ...}` tool config, stashed when Codex enables web search. */
   _webSearch?: Record<string, unknown>;
   /**
    * Replayed hosted `web_search_call` cells the parser rebuilt as `web_search` call/result pairs
-   * (src/responses/web-search-replay.ts). The web-search sidecar swaps in the result it recorded for
-   * a cell, or removes the pairs when it does not run (src/web-search/sidecar-search-replay.ts).
+   * (src/responses/web-search-replay.ts).
    */
   _replayedWebSearchCells?: OcxReplayedWebSearchCell[];
   /** Hosted image_generation tool config stashed for the image bridge sidecar (see src/images). */
   _imageGeneration?: { toolNames: Set<string>; originalTool?: Record<string, unknown> };
-  /**
-   * True when Codex requested structured output (`text.format` = json_schema/json_object). The
-   * web-search tool_result is then rendered as compact JSON instead of markdown prose, so its
-   * answer/"Sources:" text can't bleed into and corrupt the model's schema-constrained output.
-   */
+  /** True when Codex requested structured output (`text.format` = json_schema/json_object). */
   _structuredOutput?: boolean;
-  /**
-   * True for a Claude Messages `output_config.format` json_schema. Anthropic promises an answer
-   * that conforms to that schema, whatever `strict` the Responses translation states for
-   * OpenAI-compatible destinations, so an emulating adapter (Kiro) holds it to full conformance.
-   * Process-local; never forwarded.
-   */
+  /** True for a Claude Messages `output_config.format` json_schema. */
   _structuredOutputConformance?: boolean;
-  /**
-   * A Messages `output_config.format` json_schema the shared translator dropped as
-   * unrepresentable. Process-local; the Claude CLI adapter refuses it before usage admission or
-   * spawn, while other destinations keep the translator's existing drop behavior.
-   */
+  /** A Messages `output_config.format` json_schema the shared translator dropped as unrepresentable. */
   _droppedMessagesJsonSchemaFormat?: OcxRequestOptions["textFormat"];
   /**
    * True when the input carried `{type:"compaction_trigger"}` — Codex remote compaction v2 asking
-   * this turn to produce a `{type:"compaction"}` output item. Routed adapters can't natively;
-   * the server runs the model as a summarizer and the bridge emits a synthetic compaction item
-   * (see src/responses/compaction.ts).
+   * this turn to produce a `{type:"compaction"}` output item.
    */
   _compactionRequest?: boolean;
   /** Final-route, config-owned outbound history budget. Never read from client input or stored in replay. */
@@ -281,33 +227,21 @@ export interface OcxParsedRequest {
   _portableCompaction?: boolean;
   /**
    * Codex memory pipeline phase this turn belongs to, when `memoryModels` routes it
-   * (src/server/responses/memory-models.ts). Read at the effort choke point, which runs after the
-   * route is known.
+   * (src/server/responses/memory-models.ts).
    */
   _memoryModelPhase?: "extract" | "consolidation";
-  /**
-   * True when the current request newly introduced a stored compaction summary/marker. Historical
-   * markers restored by previous_response_id expansion were already acknowledged and do not reset
-   * provider-private continuation caches again on every later turn.
-   */
+  /** True when the current request newly introduced a stored compaction summary/marker. */
   _contextCompactionBoundary?: boolean;
   /**
    * Codex's own per-turn metadata for this request says `history_initialization: "New"` (HTTP header,
-   * or a WebSocket frame's own `client_metadata`). Read once in request preparation; the experimental
-   * Anthropic `perMessageEffort` option takes it as the new-transcript receipt (#6895).
+   * or a WebSocket frame's own `client_metadata`).
    */
   _codexNewHistory?: boolean;
   /** This turn's per-message effort bookkeeping (src/adapters/anthropic/per-message-effort.ts). */
   _perMessageEffort?: PerMessageEffortTurn;
   /** Internal-only Chat session fallback for advisor adaptive ledger scoping (never sent upstream). */
   _advisorSessionIdentity?: string;
-  /**
-   * Core-owned registration slot for the optional advisor subsystem (src/advisor). Set per request
-   * by the sidecar planner, never at module load: the core Responses path only sees this
-   * structural shape, so an advisor-disabled install imports no advisor module. When present, the
-   * adapter delivery wraps the worker's event stream with it — the guard holds synthetic
-   * `advisor` tool calls, consults the configured expert model, and re-dispatches the worker.
-   */
+  /** Core-owned registration slot for the optional advisor subsystem (src/advisor). */
   _advisorGuard?: (options: {
     parsed: OcxParsedRequest;
     translatorBudget?: TranslatorBudget;
@@ -321,9 +255,7 @@ export interface OcxParsedRequest {
 
 export interface OcxContext {
   systemPrompt?: string[];
-  /** Proxy-authored suffixes in systemPrompt (including any joining separator). Keeping their
-   * provenance lets adapters relocate caller text while preserving the original system layout.
-   * advisorToolName marks a complete runtime-owned Advisor block for destination name mapping/removal. */
+  /** Proxy-authored suffixes in systemPrompt (including any joining separator). */
   proxySystemPrompt?: { blockIndex: number; suffix: string; advisorToolName?: string }[];
   messages: OcxMessage[];
   tools?: OcxTool[];
@@ -351,9 +283,7 @@ export interface OcxAssistantMessage {
   /**
    * Kiro's encrypted reasoning blob for THIS assistant turn — the opaque value from the turn's
    * `reasoningContentEvent` (`signature` for the GPT-5.6 family, `redactedContent` for the base64
-   * shape), tagged with the wire field it must be replayed on (see kiro/reasoning.ts). Kiro
-   * replays it to preserve model reasoning across turns. Provider-specific and unrenderable, so it
-   * rides the message rather than a content part: any other adapter simply ignores it.
+   * shape), tagged with the wire field it must be replayed on (see kiro/reasoning.ts).
    */
   kiroRedactedReasoning?: string;
 }
@@ -398,28 +328,11 @@ export interface OcxVideoContent {
    * the upstream can fetch itself (a YouTube watch URL, a Files API uri).
    */
   videoUrl: string;
-  /**
-   * Gemini's agentic video mode, carried verbatim from the caller's
-   * `video_url.processing` (#3271). Absent for every request that does not ask
-   * for it, so no existing traffic gains a field.
-   */
+  /** Gemini's agentic video mode, carried verbatim from the caller's `video_url.processing`. */
   processing?: string;
 }
 
-/**
- * An attached document carried as bytes rather than as a description of itself.
- *
- * Both inbound parsers used to reduce an attachment to a title before any adapter ran, so no
- * adapter could forward one even to a target that has a representation for it, and the caller
- * could not tell "the model read the document" from "the model was told a document existed"
- * (#5212).
- *
- * `text` is that marker, derived once from what the part knows and kept on the part itself.
- * Every text-only consumer in the tree reaches a `.text` fallback for a part it does not
- * recognize, so carrying it here means a wire with no document representation still states the
- * attachment instead of emitting `undefined` or a mislabelled `[video]`. Only the wires that
- * have a counterpart read `data`.
- */
+/** An attached document carried as bytes rather than as a description of itself. */
 export interface OcxDocumentContent {
   type: "document";
   /** `[document: name]` marker, for every wire with no document representation. */
@@ -432,11 +345,7 @@ export interface OcxDocumentContent {
   filename?: string;
 }
 
-/**
- * Inline audio carried by Codex's Responses input. Chat Completions accepts this as an
- * `input_audio` content part only for WAV and MP3 payloads, so the normalized form keeps the
- * base64 bytes and a wire-safe format label rather than the original data URL.
- */
+/** Inline audio carried by Codex's Responses input. */
 export interface OcxAudioContent {
   type: "audio";
   /** Base64 payload with no `data:` prefix. */
@@ -466,21 +375,13 @@ export interface OcxToolCall {
   arguments: Record<string, unknown>;
   customWireName?: string;
   thoughtSignature?: string;
-  /**
-   * Provider-issued opaque metadata that must survive the whole round trip unchanged
-   * (issue #1735). A signed Gemini part is only valid when its signature comes back on the
-   * SAME part it was issued for, so this travels with the individual tool call rather than
-   * being matched by name/arguments after the fact.
-   */
+  /** Provider-issued opaque metadata that must survive the whole round trip unchanged. */
   providerMetadata?: OcxProviderOpaqueToolCallMetadata;
   /** MCP namespace (e.g. "mcp__context7") when this call targets a namespaced tool. */
   namespace?: string;
 }
 
-/**
- * Opaque, provider-scoped tool-call metadata. Values are never parsed, merged, re-encoded, or
- * synthesized — they are carried verbatim or not at all.
- */
+/** Opaque, provider-scoped tool-call metadata. */
 export interface OcxProviderOpaqueToolCallMetadata {
   google?: {
     thoughtSignature?: string;
@@ -500,10 +401,7 @@ export interface OcxRequestOptions {
   explicitClientToolChoices?: readonly { type: "function" | "custom"; name: string; namespace?: string }[];
   parallelToolCalls?: boolean;
   reasoning?: string;
-  /**
-   * Independent reasoning toggle resolved at client-compatibility ingress. This is distinct from
-   * the strength-like `reasoning` effort: toggle-only models consume this value as `thinking.type`.
-   */
+  /** Independent reasoning toggle resolved at client-compatibility ingress. */
   thinkingEnabled?: boolean;
   hideThinkingSummary?: boolean;
   /** Provider policy: suppress raw content-channel reasoning while summaries stay visible. */
@@ -522,11 +420,8 @@ export interface OcxRequestOptions {
   /** Responses prompt-cache affinity key. Passthrough preserves it via _rawBody; routed adapters do not consume it unless their upstream wire supports it. */
   promptCacheKey?: string;
   /**
-   * Responses `text.format` (json_schema / json_object), preserved for adapters whose
-   * upstream wire has an equivalent. The openai-chat adapter re-nests it as chat
-   * `response_format`, the exact inverse of responseFormatToText in src/chat/inbound.ts.
-   * The native passthrough ignores it (it forwards `_rawBody.text` verbatim) and Kiro
-   * emulates it through a private structured-output tool (src/adapters/kiro/structured-output.ts).
+   * Responses `text.format` (json_schema / json_object), preserved for adapters whose upstream wire
+   * has an equivalent.
    */
   textFormat?: {
     type: "json_schema" | "json_object";
@@ -550,10 +445,7 @@ export interface OcxProviderContinuationOwner {
   credentialIdentity: string;
 }
 
-/**
- * Provider-private state that must follow a locally expanded `previous_response_id` chain.
- * Kept out of public Responses output and persisted only in the bounded local continuation cache.
- */
+/** Provider-private state that must follow a locally expanded `previous_response_id` chain. */
 export interface OcxProviderContinuationState {
   /** Proxy-authored owner metadata; stripped before provider adapters receive the state. */
   __ocxOwner?: OcxProviderContinuationOwner;
@@ -595,13 +487,8 @@ export type AdapterEvent =
   | { type: "tool_call_end"; incomplete?: true }
   /** Internal boundary between a guarded first pass and its one-shot continuation. */
   | { type: "assistant_boundary" }
-  // Native web-search activity surfaced by the web-search sidecar so Codex renders a "Searched the
-  // web" cell. Emitted as a lifecycle PAIR at real wall-clock moments by src/web-search/loop.ts
-  // (routed adapters never emit these): `begin` right before the sidecar runs so Codex shows the
-  // "Searching the web" spinner, then `end` once it resolves. The bridge maps begin → an
-  // output_item.added(in_progress) and end → the matching output_item.done(completed|failed) under
-  // the SAME output index, so the activity animates instead of flashing completed instantly.
-  // `itemId` lets the loop name the client-visible cell so it can record the result for replay.
+  // Native web-search activity surfaced by the web-search sidecar so Codex renders a "Searched the web"
+  // cell.
   | { type: "web_search_call_begin"; id: string; itemId?: string }
   | {
       type: "web_search_call_end"; id: string; itemId?: string; queries: string[]; status?: "completed" | "failed"; sources?: OcxUrlCitation[];
@@ -647,20 +534,13 @@ export type AdapterEvent =
       replaySafeBeforeOutput?: boolean;
     };
 
-/**
- * A web source backing a search answer. Surfaced on the search-end event and rendered by the bridge
- * as a `url_citation` annotation on the following assistant message (the desktop app's Sources chip
- * reads these; the TUI ignores annotations, so this is additive).
- */
+/** A web source backing a search answer. */
 export interface OcxUrlCitation {
   url: string;
   title?: string;
 }
 
-/**
- * One turn's per-message effort state (#6895). Spread copies of the parsed request share it, so a
- * rebuild of the same turn is seen as a second build.
- */
+/** One turn's per-message effort state. */
 export interface PerMessageEffortTurn {
   /** The pending decision this turn owns, until it commits or is abandoned. */
   token?: string;
@@ -676,17 +556,6 @@ export interface OcxProviderCost {
   cacheWrite: number;
 }
 
-/**
- * Canonical usage convention (devlog/260711_claude_inbound/070):
- * - `inputTokens` is the TOTAL prompt size, INCLUDING cache reads and cache writes
- *   (OpenAI Responses convention). Anthropic parse sites normalize into this shape.
- * - `cachedInputTokens` is cache READ tokens only (a subset of `inputTokens`).
- * - `cacheReadInputTokens`/`cacheCreationInputTokens` carry the read/write split when
- *   the provider reports both; reads mirror `cachedInputTokens`.
- * - `cacheCreation1hInputTokens` is the 1-hour-TTL subset of `cacheCreationInputTokens`
- *   (Anthropic `cache_creation.ephemeral_1h_input_tokens`), priced at the 1h write tier.
- * - `totalTokens` = inputTokens + outputTokens. Never re-add cache detail on top.
- */
 export interface OcxUsage {
   /** Provider-reported credit spend, independent of token estimates and USD pricing. */
   providerCredits?: number;
@@ -694,11 +563,7 @@ export interface OcxUsage {
   providerCost?: OcxProviderCost;
   inputTokens: number;
   outputTokens: number;
-  /**
-   * Absolute active-context size after the response. Stateful providers can expose this separately
-   * from their per-attempt usage. Responses serialization derives the input side from
-   * `contextTotalTokens - outputTokens` so output is never added to an absolute checkpoint twice.
-   */
+  /** Absolute active-context size after the response. */
   contextTotalTokens?: number;
   totalTokens?: number;
   cachedInputTokens?: number;
@@ -707,19 +572,13 @@ export interface OcxUsage {
   cacheCreation1hInputTokens?: number;
   reasoningOutputTokens?: number;
   estimated?: boolean;
-  /**
-   * The adapter read these counts off the upstream's own usage frame. Only an adapter whose
-   * provider is estimated by default (usageForFinalLog) sets it, and a merge keeps it only when
-   * every leg had it. A figure taken off a bridged wire or guessed never carries it, so the
-   * provider default still marks those as estimated.
-   */
+  /** The adapter read these counts off the upstream's own usage frame. */
   upstreamReported?: true;
   /**
    * The raw upstream usage object for Responses-shaped upstreams (openai/codex#41980 parity):
-   * codex-rs preserves the complete `response.usage` object through its own pipeline, so fields
-   * the proxy does not model (subscription metadata, future counters) must survive the bridged /
-   * rebuilt `response.completed` too. Accounting paths read only the canonical fields above; the
-   * wire rebuild merges this object's unknown keys back under the normalized values.
+   * codex-rs preserves the complete `response.usage` object through its own pipeline, so fields the
+   * proxy does not model (subscription metadata, future counters) must survive the bridged / rebuilt
+   * `response.completed` too.
    */
   rawUsage?: Record<string, unknown>;
 }

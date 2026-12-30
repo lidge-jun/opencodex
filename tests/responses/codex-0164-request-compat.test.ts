@@ -156,11 +156,9 @@ describe("prompt_cache_key policy (openai/codex#55587)", () => {
       expect(wire.url).toBe(CANONICAL + "/responses");
       expect(Object.hasOwn(wire.body, "prompt_cache_key")).toBe(policy.key !== undefined);
       expect(wire.body.prompt_cache_key).toBe(policy.key);
-      // The policy controls the body only; the identity headers are the same on every request.
       expect(identityOf(wire)).toEqual(identityOf(seen[0]!));
     }
     expect(identityOf(seen[0]!)).toMatchObject({ "session-id": SESSION, "thread-id": ROOT_THREAD });
-    // A custom or missing key is not a conversation change in Logs.
     expect(conversationIds[0]).toBeString();
     expect(new Set(conversationIds).size).toBe(1);
   }, 20_000);

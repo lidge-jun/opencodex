@@ -32,12 +32,6 @@ import {
   type ProfileStatus,
 } from "../telemetry-profile-api";
 
-/*
- * Home card for the opt-in public leaderboard profile. Shown while anonymous telemetry is on, and
- * whenever a profile exists so it can always be disconnected. Connecting is the user's own choice:
- * nothing is pre-filled or pre-checked, and the server accepts it only from a human session.
- */
-
 const AVATAR_HEX: Readonly<Record<ProfileAvatar, string>> = {
   slate: "#64748b", red: "#ef4444", orange: "#f97316", amber: "#f59e0b", lime: "#84cc16", green: "#22c55e",
   teal: "#14b8a6", cyan: "#06b6d4", blue: "#3b82f6", indigo: "#6366f1", violet: "#8b5cf6", pink: "#ec4899",

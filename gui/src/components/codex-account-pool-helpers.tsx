@@ -2,13 +2,9 @@ import { useCountdownNow } from "../hooks/useCountdownNow";
 import type { Locale, TFn } from "../i18n/shared";
 import { IconTicket } from "../icons";
 import type { CodexAccountEntry } from "./codex-account-pool-types";
-import { creditExpiry, formatCreditDate, formatCreditDateTime } from "./codex-account-pool-utils";
+import { formatCreditDate, formatCreditDateTime } from "../intl-formatters";
+import { creditExpiry } from "./codex-account-pool-utils";
 
-/**
- * Expiry line shared by the Codex reset credits, Grok coupons and Claude reset grants: the date
- * and the precise time left, counted down live, or the expired copy once it has passed. Nothing
- * renders for a time that does not parse.
- */
 export function CreditExpiry({ expiresAt, template, locale, t }: {
   expiresAt: string;
   template: "codexAuth.creditExpires" | "grokCoupon.expires" | "anthropicGrant.expires";
@@ -49,11 +45,6 @@ export function CodexCreditItem({ index, resetTitle, grantedAt, expiresAt, isNex
   );
 }
 
-/**
- * The pin marker is the release affordance too: selecting it again asks the operator to
- * confirm dropping the manual selection, which the server resolves as an unpin back to
- * automatic selection. Kept as a badge-button like the reset-credit one above.
- */
 export function CodexPinnedBadge({ t, onUnpin }: { t: TFn; onUnpin: () => void }) {
   return (
     <button type="button"

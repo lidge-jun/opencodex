@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { Window } from "happy-dom";
+import type { Window } from "happy-dom";
+import { installDom, type DomHarness } from "./helpers/dom-harness";
 import {
   apiBaseForPlane,
   apiTargetIdentity,
@@ -43,7 +44,7 @@ test("API-key rotation is not a logical target change, but a different link is",
 let win: Window;
 let previousWindow: unknown;
 let previousDocument: unknown;
-let previousFetch: typeof fetch;
+let dom: DomHarness;
 
 /**
  * Stand in for the runtime-role meta tag the server injects into the served document.
@@ -76,19 +77,15 @@ const status = (transport: "direct" | "relay"): MachineStatusV1 => ({
 beforeEach(() => {
   previousWindow = Reflect.get(globalThis, "window");
   previousDocument = Reflect.get(globalThis, "document");
-  previousFetch = globalThis.fetch;
-  win = new Window({ url: "http://localhost/" });
-  Object.defineProperty(globalThis, "window", { configurable: true, value: win });
-  Object.defineProperty(globalThis, "document", { configurable: true, value: win.document });
-  // Most rows here exercise the connected path; the standalone rows set their own role.
+  dom = installDom({ omit: ["navigator", "localStorage"], reactActEnvironment: false, saveGlobals: ["fetch"] });
+  win = dom.window;
   setRuntimeRole("client");
 });
 
 afterEach(() => {
-  globalThis.fetch = previousFetch;
   Object.defineProperty(globalThis, "window", { configurable: true, value: previousWindow });
   Object.defineProperty(globalThis, "document", { configurable: true, value: previousDocument });
-  win.close();
+  dom.restore();
 });
 
 describe("two-plane API targets", () => {

@@ -28,19 +28,16 @@ import { resetUsageAggregateCacheForTests } from "../../src/server/management/us
 
 let temp = "";
 
-/** The remote command a call site must send: ocx wrapped in the PATH prelude, quoted once. */
 function remoteOcx(args: readonly string[]): string {
   return quoteRemote(remoteOcxArgv(args));
 }
 
-/** A bare `ocx` exec (a call site that skipped `remoteOcxArgv`) behaves like a remote without it. */
 const BARE_OCX: SshRunResult = { code: 127, stdout: "", stderr: "bare ocx call: not wrapped by remoteOcxArgv" };
 
 function isBareOcx(argv: readonly string[]): boolean {
   return /^'ocx'( |$)/.test(argv.at(-1) ?? "");
 }
 
-/** The line OpenSSH records for a probe: under the HostKeyAlias it ran with, as the real client does. */
 function hostKeyLine(argv: readonly string[]): string {
   const alias = argv.find(value => value.startsWith("HostKeyAlias="))?.slice("HostKeyAlias=".length) ?? "client";
   return alias + " ssh-ed25519 AAAA\n";
@@ -1469,7 +1466,6 @@ test("apply refuses when the confirmed key is no longer the one trusted for its 
           if ((argv.at(-1) ?? "") === "echo ocx-link-probe") {
             const destination = argv[argv.indexOf("--") + 1]!;
             const file = argv.find(value => value.startsWith("UserKnownHostsFile="))!.slice("UserKnownHostsFile=".length);
-            // Each spelling answers with its own key, as two machines would.
             writeFileSync(file, destination + " ssh-ed25519 KEY" + destination + "\n");
             return { code: 0, stdout: "ocx-link-probe\n", stderr: "" };
           }
@@ -1484,7 +1480,6 @@ test("apply refuses when the confirmed key is no longer the one trusted for its 
     };
     return { h, confirm, apply: (alias: string) => call("/api/link/apply", "POST", { alias }, deps, "gui-session", true, "pairing", true, h.config) };
   };
-  // Two confirmations under case variants with different keys, before either is applied.
   const variants = await scenario();
   await variants.confirm("Home");
   await variants.confirm("home");
@@ -1598,7 +1593,6 @@ test("a link whose first store write failed is stored again by cleanup only if i
         if (failRead) { failRead = false; throw new Error("store read failed"); }
         return h.deps.readLinkStore!();
       },
-      // The write throws before it stores anything, so its outcome is unknown to apply.
       writeLinkStore: (next: LinkStore) => {
         if (failWrite) { failWrite = false; throw new Error("store write failed"); }
         h.deps.writeLinkStore!(next);

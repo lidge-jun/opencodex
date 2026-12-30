@@ -49,8 +49,8 @@ function delegateProvider(provider: OcxProviderConfig, zedProvider: ZedProvider)
     apiKey: "zed-delegate-placeholder",
     models: undefined,
     liveModels: false,
-    // The anthropic delegate names api.anthropic.com only to borrow its body builder; the wire goes
-    // to Zed, which is not the first-party host the Advisor server tool defaults to (#8448).
+    // The anthropic delegate names api.anthropic.com only to borrow its body builder; the wire goes to
+    // Zed, which is not the first-party host the Advisor server tool defaults to.
     forwardAdvisorTool: false,
   };
   if (zedProvider === "anthropic") {
@@ -72,11 +72,7 @@ function forceStreaming(parsed: OcxParsedRequest): OcxParsedRequest {
   return { ...parsed, stream: true, _rawBody: rawBody };
 }
 
-/**
- * Promote the current turn's additional_tools before the Responses delegate repairs input.
- * Repair can drop a replayed reasoning item and slide the wrapper under the original prefix
- * length, which then hides the current catalog. The caller's raw body stays untouched.
- */
+/** Promote the current turn's additional_tools before the Responses delegate repairs input. */
 function promoteOpenAiToolsBeforeRepair(parsed: OcxParsedRequest): OcxParsedRequest {
   if (!isRecord(parsed._rawBody)) return forceStreaming(parsed);
   const raw = parsed._rawBody;
@@ -148,18 +144,7 @@ function isNativeTerminalEvent(provider: ZedProvider, event: Record<string, unkn
   return Array.isArray(event.choices) && event.choices.some(choice => isRecord(choice) && typeof choice.finish_reason === "string" && choice.finish_reason.length > 0);
 }
 
-/**
- * Translate Zed's NDJSON/SSE completion frames into the delegated provider's native SSE.
- *
- * The request declares support for the stream-ended status, so a well-formed response ends with
- * an explicit terminal status (or `[DONE]`). The stream fails closed instead of synthesizing a
- * success when that guarantee is broken: a malformed or non-object frame, a frame over
- * `MAX_ZED_FRAME_CHARS`, a partial trailing frame, or an EOF with neither a terminal status nor a
- * native terminal event becomes the provider-native error. Nothing is forwarded after a terminal
- * status or `[DONE]`; frames after a native terminal event still pass, because some wires (Chat
- * with usage) send a usage chunk after `finish_reason`. Upstream failure text goes through
- * `scrub`, which removes this account's token and user id.
- */
+/** Translate Zed's NDJSON/SSE completion frames into the delegated provider's native SSE. */
 export function zedEventStream(
   body: ReadableStream<Uint8Array>,
   provider: ZedProvider,
@@ -206,11 +191,7 @@ export function zedEventStream(
     controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
   }
 
-  /**
-   * Close a stream whose provider never sent its own terminal event. Once it has, a synthetic
-   * one would follow it, and last-wins delegate parsers would replace a real `length`,
-   * `content_filter` or `MAX_TOKENS` finish reason with a plain stop.
-   */
+  /** Close a stream whose provider never sent its own terminal event. */
   function emitTerminal(controller: TransformStreamDefaultController<Uint8Array>): void {
     if (!sawNativeTerminal) emit(controller, nativeTerminalPayload(provider));
   }
@@ -384,7 +365,6 @@ export function createZedAdapter(provider: OcxProviderConfig, cacheRetention?: A
         const allowed = choice.tools.filter(supported);
         providerRequest.tool_choice = allowed.length ? { ...choice, tools: allowed } : "none";
       } else if ((isRecord(choice) && !supported(choice)) || (choice === "required" && tools.length === 0)) {
-        // Match the shared hosted-tool policy when no supported selection remains.
         providerRequest.tool_choice = "none";
       }
     }

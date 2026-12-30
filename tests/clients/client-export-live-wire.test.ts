@@ -324,7 +324,6 @@ describe.skipIf(!KILO_BIN)("kilo export live wire (opt-in: OCX_TEST_KILO_BIN)", 
     const run = await client.run(["run", "-m", `opencodex/${ALPHA}`, "--variant", "medium", "hi"]);
     const turn = lastRealTurn(upstream.requests);
     expect(run.code).toBe(0);
-    // medium is not declared; the client falls back to the model's base options.
     expect(reasoningEffortOf(turn?.body)).toBe("low");
   }, UPSTREAM_TIMEOUT);
 
@@ -389,9 +388,6 @@ describe.skipIf(!KILO_BIN)("kilo export live wire (opt-in: OCX_TEST_KILO_BIN)", 
   }, UPSTREAM_TIMEOUT);
 });
 
-// ===========================================================================
-// Full chain: client -> real ocx proxy -> scripted upstream
-// ===========================================================================
 
 describe("mixed OpenCode export through the real proxy (opt-in)", () => {
   for (const [generation, bin] of [["V1", OC_V1_BIN], ["V2", OC_BIN]] as const) {

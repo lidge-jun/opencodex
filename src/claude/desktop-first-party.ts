@@ -1,24 +1,3 @@
-/**
- * Claude Desktop first-party mode.
- *
- * Desktop has two ways to reach opencodex:
- *
- *   - `gateway` (default): the third-party deployment profile (src/claude/desktop-3p.ts). The
- *     whole app is switched to a gateway build; picker entries are opencodex aliases.
- *   - `first-party`: the app keeps its ordinary claude.ai login, Chat tab, connectors and remote
- *     control. Only the Claude Code process it spawns for the Code tab (and that process's
- *     subagents) is redirected, through the `HTTPS_PROXY`/`NODE_EXTRA_CA_CERTS` env in
- *     `~/.claude/settings.json` (src/claude/intercept/settings.ts) and the server's intercept pair
- *     (src/claude/intercept/runtime.ts). It sends Claude subscription traffic through a local
- *     interception proxy, so every first-party surface carries the account-risk notice in
- *     src/claude/desktop-risk.ts.
- *
- * The two are mutually exclusive on disk: applying one removes the other. The mode is persisted
- * in `claudeCode.desktopMode`. Installs that predate the field keep what they run: a selected
- * gateway row or a gateway apply marker keeps `gateway`, and first-party env that opencodex wrote
- * into Claude Code's settings keeps `first-party` (observeClaudeDesktopMode), so moving the default
- * to gateway never flips a working Desktop under the operator.
- */
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { WindowsSecretAclSettleTimeoutError } from "../lib/windows-secret-acl";
 import { join } from "node:path";
@@ -61,13 +40,6 @@ export interface ClaudeDesktopModeObservation {
   firstPartySettingsUnreadable?: boolean;
 }
 
-/**
- * Effective Desktop mode. An explicit `claudeCode.desktopMode` wins. Without one, what is on disk
- * decides for installs that predate the field: a selected owned gateway row or a persisted gateway
- * apply marker keeps `gateway`, owned first-party settings keep `first-party`. Everything else is
- * the gateway default. Pure: callers that decide an apply or a write pass
- * `observeClaudeDesktopMode(config)`.
- */
 export function resolveClaudeDesktopMode(
   config: DesktopModeConfig,
   observed: ClaudeDesktopModeObservation = {},
@@ -141,7 +113,6 @@ export interface DesktopFirstPartyInspection {
   proxyPort: number | null;
   caCertPath: string;
   settings: ClaudeInterceptSettingsState;
-  /** settings.json carries exactly the env the current config would write. */
   applied: boolean;
   /** Ours, but for an older port/config directory. Re-apply refreshes it. */
   stale: boolean;
@@ -150,7 +121,6 @@ export interface DesktopFirstPartyInspection {
 export interface DesktopFirstPartyOptions {
   opencodexConfigDir?: string;
   claudeConfigDir?: string;
-  /** Read-only projections cap settings bytes and validate the opened descriptor. */
   settingsReadLimit?: number;
 }
 
@@ -265,10 +235,6 @@ export async function rollbackDesktopFirstPartySettled(configDir: string, rollba
   }
 }
 
-/**
- * Write the first-party env into Claude Code's settings. Creates the local CA first so the
- * path we point `NODE_EXTRA_CA_CERTS` at exists before Claude Code ever reads it.
- */
 export function applyDesktopFirstParty(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole" | "client">,
   options: DesktopFirstPartyOptions = {},

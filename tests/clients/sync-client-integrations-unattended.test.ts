@@ -190,7 +190,6 @@ describe("Desktop refresh-only retains ownership and selected bytes", () => {
       persist(); const before = snapshot();
       const results = await syncEnabledClientIntegrations(12345, config, deps(), unattended);
       expect(results.find(row => row.client === "claude-desktop")).toBeUndefined(); expect(snapshot()).toEqual(before);
-      // Invoke the writer too: the cheap fan-out gate alone must not be the ownership boundary.
       const result = writeDesktop3pConfig(12345, [], models, "fixture-key", "static", config.claudeCode?.desktopProfile,
         undefined, { lockPath: join(root, "locks", "desktop.sqlite") },
         { appliedFingerprint: config.claudeCode?.desktopProfile?.appliedFingerprint ?? "", admit: () => current && config.runtimeRole !== "hub" });

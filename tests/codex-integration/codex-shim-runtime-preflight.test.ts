@@ -67,12 +67,10 @@ describe("Windows shim selected-runtime preflight", () => {
   }
 
   test("fresh install refuses before moving the native launcher or creating state", () => fixture(paths => {
-    // An unreadable record is refused outright, before admission and before any move.
     writeFileSync(paths.state, "{}");
     const before = snapshot(paths);
     expect(installCodexShim({ selectRuntime: () => runtime, assertRuntimeWritable: () => { throw new RuntimePreflightError("create"); } })).toMatchObject({ installed: false, refused: true });
     expect(snapshot(paths)).toEqual(before);
-    // No prior installation: explicit install must still admit before its first move.
     unlinkSync(paths.state);
     const launchers = () => ({ wrapper: readFileSync(paths.wrapper, "utf8"), backup: readFileSync(paths.backup, "utf8"), entries: readdirSync(paths.home) });
     const fresh = launchers();

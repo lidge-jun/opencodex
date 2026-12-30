@@ -14,7 +14,6 @@ test.each(["journal", "config", "profile"] as const)("a first connection killed 
   dieAfter(point);
   expect(restoreAsync()).toMatchObject({ success: true });
   expect([text(), readFileSync(profile, "utf8")]).toEqual([ORIGINAL, mine]);
-  // Again on a native home without any journal, where nothing but the text says whose file it is.
   expect(restoreAsync()).toMatchObject({ success: true });
   expect(restore()).toMatchObject({ success: true });
   expect(readFileSync(profile, "utf8")).toBe(mine);
@@ -81,7 +80,6 @@ test.each([
   renameSync(`${journal}.away`, journal);
   expect(act()).toEqual({ ok: true });
   expect(text()).not.toBe(routed);
-  // Still to be taken out, and still known how.
   expect(reason()).toContain("finishes it");
   expect(restoreAsync()).toMatchObject({ success: true });
   expect(reason()).toBeNull();

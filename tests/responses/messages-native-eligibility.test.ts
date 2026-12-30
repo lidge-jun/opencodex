@@ -1,8 +1,3 @@
-/**
- * Which Messages routes take the managed native lane (PF-08), and that the planner reports the
- * same rule: `nativeMessagesDeclineReason` (src/server/messages-native-eligibility.ts) and the
- * Messages candidates of `buildProtocolPlanSnapshot` (src/protocols/plan-snapshot.ts).
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";

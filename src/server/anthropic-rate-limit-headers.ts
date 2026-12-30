@@ -4,7 +4,6 @@ type Normalize = (value: string) => string | undefined;
 const MAX_EPOCH = 253402300799;
 const STATUS: ReadonlyMap<string, string> = new Map([["allowed", "allowed"], ["rejected", "rejected"]]);
 const CLAIM_HEADER = "anthropic-ratelimit-unified-representative-claim";
-/** The window that set the unified status: `five_hour`, `seven_day` or a `seven_day_<family>` limit. */
 const claim: Normalize = value => /^(?:five_hour|seven_day(?:_[a-z]{1,16}){0,3})$/.test(value) ? value : undefined;
 const count: Normalize = value => {
   if (!/^[0-9]{1,16}$/.test(value)) return undefined;

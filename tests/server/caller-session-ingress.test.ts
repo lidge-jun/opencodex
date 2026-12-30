@@ -42,7 +42,6 @@ describe("caller session identity through admitted HTTP ingress", () => {
       globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
         const req = new Request(input, init);
         if (req.url === "https://chatgpt.com/backend-api/codex/responses") wires.push(req.headers);
-        // The existing fixture rejects unknown outbound requests; never fall through to live fetch.
         return blockedFetch(req);
       }, { preconnect() { /* No fixture opens an upstream socket. */ } });
       try {
@@ -98,7 +97,6 @@ describe("caller session identity through admitted HTTP ingress", () => {
     });
   }
 
-  // #9137: a Responses caller that names its conversation only through prompt_cache_key.
   for (const transport of ["responses", "ws"] as const) {
     test(`${transport} promotes a body prompt_cache_key when no session header is sent`, async () => {
       const fixture = await reserveIngressFixture();

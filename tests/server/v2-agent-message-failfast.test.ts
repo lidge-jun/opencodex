@@ -200,8 +200,6 @@ describe("V2 routed agent-message ciphertext guard", () => {
   });
 
   test("a MESSAGE reply that carries real text stays readable", () => {
-    // The control. Widening the envelope must not turn every agent reply into a
-    // blocked one -- only the ones with nothing left after the header comes off.
     expect(hasUnreadableEncryptedAgentTask(agentMessage([
       { type: "input_text", text: `${MESSAGE_ROUTING_ENVELOPE}the worker finished the migration` },
       { type: "encrypted_content", encrypted_content: FERNET_TASK },
@@ -234,8 +232,6 @@ describe("V2 routed agent-message ciphertext guard", () => {
   });
 
   test("a FINAL_ANSWER reply that carries real text stays readable", () => {
-    // The control. The widened strip must not turn a FINAL_ANSWER carrying real text
-    // into a blocked one.
     expect(hasUnreadableEncryptedAgentTask(agentMessage([
       { type: "input_text", text: `${FINAL_ANSWER_ENVELOPE}the worker finished the migration` },
       { type: "encrypted_content", encrypted_content: FERNET_TASK },
@@ -679,13 +675,11 @@ describe("routed Responses agent-message ciphertext repair", () => {
     expect(sent).not.toContain("gAAAA");
     expect(sent).not.toContain("agent_message");
     expect(sent).toContain("[encrypted content omitted]");
-    // The readable half of the item survives: only the bytes nobody could read are replaced.
     expect(sent).toContain("the child finished the migration");
   });
 
   test("repairs the same shape at the tail, where the readability guard reports readable", async () => {
     const input = [mixedChildResult()];
-    // The gap itself: this is the guard that was supposed to be the boundary.
     expect(hasUnreadableEncryptedAgentTask(input)).toBe(false);
     const outbound = captureOutbound("relay-model");
 
@@ -697,8 +691,6 @@ describe("routed Responses agent-message ciphertext repair", () => {
   });
 
   test("omits ciphertext that arrives as text rather than in an encrypted slot", async () => {
-    // #3021 saw a delegated reply reach the parent as raw `gAAAA...` text. The readability guard
-    // reports it readable, and the xAI lowering path would have forwarded it as prose.
     const input = [{ type: "agent_message", author: "/root/child", recipient: "/root", content: FERNET_TASK }];
     expect(hasUnreadableEncryptedAgentTask(input)).toBe(false);
     const outbound = captureOutbound("relay-model");

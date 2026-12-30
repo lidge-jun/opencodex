@@ -295,7 +295,6 @@ test.each(["unavailable", "refused", "logged-out"])("keyring-only credential obs
 test("without renewal, five-minute credit expiry produces a local 429", async () => {
   seed({ hasCredits: true, balance: 5, observedAt: now });
   await expect(resolveCodexAuthContext(new Headers(), cfg, "pool")).resolves.toMatchObject({ kind: "main-pool" });
-  // When WHAM cannot renew the expired balance, admission still fails closed with a local 429.
   fetchWith(async () => new Response("unavailable", { status: 503 }));
   now += 300_001;
   await refused();

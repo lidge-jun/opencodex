@@ -91,7 +91,6 @@ export function parseProtocolSettingsPatch(body: unknown): ParsedProtocolSetting
   return { ok: true, patch };
 }
 
-/** The config subtrees a patch may touch, captured so a failed save can be undone. */
 export interface ProtocolSettingsSnapshot {
   apiSurfaces: unknown;
   protocols: unknown;
@@ -118,10 +117,6 @@ export type ApplyProtocolSettingsResult =
   | { ok: true; claudeCodeChanged: boolean }
   | { ok: false; code: string; message: string };
 
-/**
- * Apply a validated patch to the live config. Checks that depend on the merged state run
- * before anything is written, so a refusal leaves the config untouched.
- */
 export function applyProtocolSettingsPatch(config: OcxConfig, patch: ProtocolSettingsPatch): ApplyProtocolSettingsResult {
   const protocols: Rec = isRec(config.protocols) ? { ...config.protocols } : {};
   if (patch.rollout) {

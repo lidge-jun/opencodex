@@ -114,6 +114,21 @@ function ActiveWorkspaceSuggestions(props: Props) {
   const quota = new Map(buildQuotaSummary(reports, (provider) => provider)
     .filter((row) => !row.passive)
     .map((row) => [row.provider, row.windows]));
+  const memberQuota = (provider: string, model: string) => {
+    let used: number | undefined;
+    let rankUsed = 0;
+    for (const window of quota.get(provider) ?? []) {
+      if (window.percent === undefined) continue;
+      const family = (window.label ?? "").toLowerCase().split(/[\s(]/)[0];
+      const matches = window.modelId
+        ? window.modelId.toLowerCase() === model.toLowerCase()
+        : !family || window.labelKey !== undefined || model.toLowerCase().startsWith(family);
+      if (!matches) continue;
+      used = Math.max(used ?? 0, window.percent);
+      rankUsed = Math.max(rankUsed, window.suggestionPercent ?? window.percent);
+    }
+    return used === undefined ? undefined : { rank: Math.max(0, 100 - rankUsed), used };
+  };
   return (
     <>
       {conflictAlert}
@@ -124,16 +139,7 @@ function ActiveWorkspaceSuggestions(props: Props) {
           providers={props.providers}
           hiddenModels={new Set(props.hiddenModels)}
           lockedComboId={props.lockedComboId}
-          remainingPercent={(provider, model) => {
-            const used = (quota.get(provider) ?? []).flatMap((window) => {
-              const family = (window.label ?? "").toLowerCase().split(/[\s(]/)[0];
-              const matches = window.modelId
-                ? window.modelId.toLowerCase() === model.toLowerCase()
-                : !family || window.labelKey !== undefined || model.toLowerCase().startsWith(family);
-              return matches && window.percent !== undefined ? [window.percent] : [];
-            });
-            return used.length ? Math.max(0, Math.min(100, 100 - Math.max(...used))) : undefined;
-          }}
+          memberQuota={memberQuota}
           validate={(item, isCreate) => {
             const others = props.combos.filter((combo) => isCreate || combo.id !== item.id);
             return validateComboDraft(item, {

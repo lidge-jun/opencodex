@@ -1,13 +1,3 @@
-/**
- * Explicit stdio MCP server exposing OpenCodex's configured Advisor model as `consult_advisor`.
- *
- * Designed for harnesses whose built-in models talk outside OpenCodex's proxy (such as WorkBuddy
- * built-in DeepSeek/Kimi/Hy3). Importing this module starts no timer, socket, or proxy.
- *
- * Each tool invocation shares a 45s default wait between setup and `POST /api/advisor/consult`
- * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
- * response and can resume waiting immediately without aborting slow reasoning advisors.
- */
 import { PassThrough, Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -15,7 +5,7 @@ import { z } from "zod";
 import type { RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
 
-export const MCP_CONSULT_WAIT_MS = 45_000;
+const MCP_CONSULT_WAIT_MS = 45_000;
 const MIN_MCP_CONSULT_WAIT_MS = 5_000;
 // Stay safely below Bun's HTTP listener idleTimeout (255s).
 const MAX_MCP_CONSULT_WAIT_MS = 240_000;
@@ -44,13 +34,13 @@ export const CONSULT_ADVISOR_TOOL_ANNOTATIONS = {
   openWorldHint: true,
 } as const;
 
-export interface AdvisorMcpOptions extends RuntimeApiDeps {
+interface AdvisorMcpOptions extends RuntimeApiDeps {
   waitMs?: number;
   progressIntervalMs?: number;
   prepareRuntime?: () => Promise<void>;
 }
 
-export interface ConsultAdvisorToolInput {
+interface ConsultAdvisorToolInput {
   question?: string;
   context?: string;
   workerModel?: string;
@@ -60,7 +50,7 @@ export interface ConsultAdvisorToolInput {
   afterElapsedMs?: number;
 }
 
-export interface McpToolTextResult {
+interface McpToolTextResult {
   [key: string]: unknown;
   isError?: boolean;
   content: Array<{ type: "text"; text: string }>;
@@ -76,7 +66,6 @@ function errorMessageFromBody(body: unknown, fallback: string): string {
   return fallback;
 }
 
-// A caller can stop waiting even when a shared preflight or a probe has not settled.
 async function waitForSetup<T>(prepare: () => Promise<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const aborted = Promise.withResolvers<never>();
@@ -118,8 +107,7 @@ export async function callAdvisorConsultApi(
         ...(budgetId ? { budgetId } : {}),
         waitMs: effectiveWaitMs,
       };
-  // Discovery only needs the MCP contract. Load authenticated proxy discovery
-  // when a consultation is requested, including when polling an existing one.
+  // MCP discovery must not start the proxy.
   const { RuntimeApiError, runtimeBaseUrl, runtimeRequest } = await import("../cli/runtime-api");
   const deadline = new AbortController();
   const startedAt = performance.now();
@@ -257,19 +245,16 @@ function createAdvisorServer(options: AdvisorMcpOptions, shutdown: AbortSignal, 
   return server;
 }
 
-/** Only the dedicated CLI owns its process. A blocked Bun pipe can keep it alive even after
- * the transport has detached. An embedded server must never terminate its caller. */
-export async function runAdvisorMcpCli(options: AdvisorMcpOptions = {}): Promise<void> {
-  if (!await runServer(options)) process.exit(Number(process.exitCode) || 1);
+// A blocked Bun pipe can keep the CLI alive after detach. Only the CLI owns the process.
+export async function serveAdvisorMcp(
+  options: AdvisorMcpOptions & { onShutdownTimeout?: () => void } = {},
+  host: "embedded" | "cli" = "embedded",
+): Promise<void> {
+  if (await runServer(options)) return;
+  if (host === "cli") process.exit(Number(process.exitCode) || 1);
+  options.onShutdownTimeout?.();
 }
 
-/** Final output may be incomplete at the deadline. Notify the host after detaching its streams. */
-export async function serveAdvisorMcp(options: AdvisorMcpOptions & { onShutdownTimeout?: () => void } = {}): Promise<void> {
-  if (!await runServer(options)) options.onShutdownTimeout?.();
-}
-
-// An embedding app may start another server before the previous write has
-// settled. Share one late-error guard per actual output stream across those runs.
 const writeGuards = new WeakMap<Writable, { pending: number; release: () => void }>();
 
 function forwardOutput(stream: Writable, chunk: Uint8Array, complete: (error?: Error | null) => void): void {
@@ -305,8 +290,7 @@ function forwardOutput(stream: Writable, chunk: Uint8Array, complete: (error?: E
 async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
   const controller = new AbortController();
   const pending = new Set<Promise<unknown>>();
-  // An SDK wire closes both directions on input EOF. Stop reading first so
-  // serveStdio.close() can still send results for acknowledged subscriptions.
+  // SDK EOF closes both directions before pending subscriptions can send final results.
   const input = new PassThrough();
   let attached = false;
   const detachInput = (): void => {
@@ -323,8 +307,7 @@ async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
     controller.abort();
   };
   const done = new Promise<void>(resolve => controller.signal.addEventListener("abort", () => resolve(), { once: true }));
-  // Own the SDK's drain waiters. Destroying this stream releases them without
-  // emitting a synthetic error on, or closing, the caller's stdout.
+  // Release SDK drain waiters without closing the host's stdout.
   const output = new Writable({
     highWaterMark: 1,
     write(chunk, _encoding, complete) {
@@ -358,13 +341,10 @@ async function runServer(options: AdvisorMcpOptions): Promise<boolean> {
       process.stdin.pipe(input, { end: false });
     }
     await done;
-    // Closing sends a final result to each live subscription. Give all of them
-    // one grace period, even if the host keeps stdin open and stops reading.
     const expired = new Promise<false>(resolve => {
       timer = setTimeout(() => resolve(false), 1_000);
     });
     const graceful = Promise.allSettled([transport.close(), ...pending]).then(async () => {
-      // An ordinary response, too, may still be waiting for the reader.
       output.end();
       await closed;
       return true;

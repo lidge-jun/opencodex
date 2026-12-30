@@ -83,7 +83,6 @@ test("same-home self mapping succeeds and validation creates no salt", () => {
   expect(configDiagnosticsFromRaw(JSON.stringify(candidate({ [alias("P")]: "P" }))).warnings?.join("\n") ?? "").not.toContain("spendPoolAliases invalid");
   const ledger = createSpendReservationLedger({ salt, policy: policy({ [alias("P")]: "P" }, ["P", "Q"]) });
   expect(reserve(ledger).reserved).toBe(true);
-  // This is a same-home rule: an alias from another salt has no claimed current owner.
   expect(validateConfigCandidate(candidate({ [alias("P", "8".repeat(64))]: "Q" })).ok).toBe(true);
 });
 

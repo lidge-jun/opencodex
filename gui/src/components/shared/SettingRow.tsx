@@ -10,24 +10,10 @@ interface SettingRowProps {
   children?: ReactNode;
   className?: string;
   controlsClassName?: string;
-  /**
-   * When `false` on `variant="legacy"`, renders `control` as a direct child of
-   * `.setting-row` rather than wrapping it in `.setting-controls` (matches pre-cutover
-   * Switch/SettingToggle rows so mobile CSS never forces switches onto a full-width line).
-   */
   wrapControl?: boolean;
-  /**
-   * `"v2"` uses the Tailwind settings-form row layout; `"legacy"` emits `.setting-row` /
-   * `.setting-label` / `.setting-controls` so older surfaces keep identical styling
-   * and test selectors.
-   */
   variant?: "v2" | "legacy";
 }
 
-/**
- * Shared setting row: plain label and optional hint/help on the left, control on the right,
- * and optional detail/feedback content underneath.
- */
 export function SettingRow({
   label,
   hint,

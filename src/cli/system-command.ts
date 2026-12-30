@@ -385,5 +385,3 @@ export function codexRestartLines(result: unknown): string[] {
   }
   return [...lines, `The Codex desktop app was not restarted (${reason ?? "no outcome reported"}).`];
 }
-
-export const SYSTEM_USAGE = USAGE;

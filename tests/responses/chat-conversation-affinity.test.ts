@@ -11,7 +11,6 @@ import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/iso
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
-// #3433 transport contract only: these client-assigned fixture IDs are not a capture of Hermes.
 const originalFetch = globalThis.fetch;
 const identityHeaders = ["session_id", "session-id", "thread-id", "x-codex-parent-thread-id"];
 let isolated: IsolatedCodexHome;
@@ -28,7 +27,6 @@ beforeEach(() => {
   releaseSpendHome = acquireOwnedSpendHome();
 });
 afterEach(() => {
-  // Released before this case restores and removes its home so no live database is unlinked.
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   globalThis.fetch = originalFetch;

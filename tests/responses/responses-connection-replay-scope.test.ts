@@ -117,7 +117,6 @@ test("a scope binds to the handshake thread and a cast literal is never live", (
   expect(connectionReplayScopeForThread(scope, "own-a")).toBe(scope);
   expect(connectionReplayScopeForThread(scope, "own-b")).toBeUndefined();
   expect(connectionReplayScopeForThread(scope, undefined)).toBeUndefined();
-  // The handle carries no readable authority: no enumerable fields, no serialized shape.
   expect(Object.keys(scope)).toEqual([]);
   expect(JSON.stringify(scope)).toBe("{}");
   // A structurally identical literal holds no record: forgery by shape is refused everywhere.
@@ -580,10 +579,8 @@ test("byte pressure deletes connection-owned state instead of spilling it to dis
   await flushResponseState();
   await runPendingResponseStatePersistForTests();
   await flushPendingResponseSpillsForTests();
-  // Neither the durable snapshot nor any spill file holds the connection payload or its key.
   expect(snapshotText() + spillDirText()).not.toContain("conn payload");
   expect(snapshotText() + spillDirText()).not.toContain(key);
-  // The durable entry's own retention policy is unchanged.
   expect(JSON.stringify(replay("resp-durable", "own-b", ownerB).input)).toContain("durable task");
 });
 
@@ -599,7 +596,6 @@ test("an unmeasurable connection write leaves no tombstone and no snapshot trace
   expect(responseStateMetrics().count).toBe(0);
   await runPendingResponseStatePersistForTests();
   expect(snapshotText()).not.toContain("resp-unserial");
-  // Control: the durable path really does leave a replay-visible tombstone.
   rememberResponseState({ input: [] }, { id: "resp-durable-dead", output: [{ type: "message", content: 2n }] }, undefined,
     { clientThreadId: "own-b", replayOwnerKey: ownerB });
   expect(previousResponseReplayFailure(replay("resp-durable-dead", "own-b", ownerB))?.reason).toBe("spill_failed");
@@ -680,7 +676,6 @@ test("a superseded foreign publication for the same id cannot pull a scoped writ
   const disk = snapshotText() + spillDirText();
   expect(disk).not.toContain("conn payload");
   expect(disk).not.toContain(key);
-  // The connection entry remains replayable from memory — memory-only, not deleted.
   expect(JSON.stringify(replay("resp-shared", "own-a", key).input)).toContain("conn payload");
   releaseConnectionReplayScope(scope);
   expect(responseStateMetrics().count).toBe(0);

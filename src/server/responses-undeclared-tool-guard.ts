@@ -24,17 +24,8 @@ export const CLIENT_EXECUTED_CALL_TYPES: ReadonlySet<string> = new Set([
 /** Codex groups ordinary top-level tools here; unlike an MCP namespace, it has no wire prefix. */
 const BUILTIN_FUNCTIONS_NAMESPACE = "functions";
 
-/**
- * Hosted declarations whose response items the PROVIDER executes, keyed by the request
- * declaration type. These need no client answer, so their names are deliberately absent from
- * the request catalog and must not be read as an undeclared client tool.
- *
- * xAI surfaces hosted `x_search` as `custom_tool_call`. Probed 2026-08-23 against the OAuth CLI
- * destination: its hosted calls use an `xs_call-` call-id prefix. Observed call names were
- * `x_keyword_search`, `x_semantic_search`, and `x_user_search` — three literals for one tool,
- * which is why authorization keys on the declaration, item type, and call-id prefix, never on
- * the name.
- */
+// Hosted declarations whose response items the PROVIDER executes, keyed by the request declaration
+// type.
 export type ProviderExecutedCallType = Readonly<{
   itemType: string;
   callIdPrefix: string;
@@ -129,14 +120,7 @@ function addWireToolName(
   if (!NAMESPACED_BARE_ALIAS_EXCLUDED_NAMES.has(name)) names.add(name);
 }
 
-/**
- * Catalog view owned by the current Responses turn.
- *
- * `previous_response_id` expansion prepends stored input items, including historical
- * `additional_tools` declarations. Those items remain conversation history but cannot grant
- * execution authority to this turn. Top-level `tools` always belongs to the current request;
- * only input catalogs at or after the replay boundary are current.
- */
+/** Catalog view owned by the current Responses turn. */
 export function currentTurnWireToolCatalogBody(
   body: unknown,
   replayPrefixLength: number | undefined,
@@ -169,14 +153,7 @@ function addWireToolSpecs(
   }
 }
 
-/**
- * Tool names the OUTBOUND Responses body actually declared.
- *
- * This reads the body that goes upstream rather than the parsed internal tool list: the
- * passthrough forwards wire shapes (namespaced MCP groups, `additional_tools` items carried
- * inside `input`, routed custom-tool rewrites) that the internal list flattens or renames, and
- * only the wire names can be compared against what the provider echoes back.
- */
+/** Tool names the OUTBOUND Responses body actually declared. */
 export function collectDeclaredWireToolNames(body: unknown, options?: { canonicalOnly?: boolean }): Set<string> {
   const names = new Set<string>();
   if (!isPlainObject(body)) return names;
@@ -194,11 +171,6 @@ export function collectDeclaredWireToolNames(body: unknown, options?: { canonica
   return names;
 }
 
-/**
- * Function names that translated adapters give to nameless hosted declarations in this catalog.
- * The parser exposes a declared `{type:"tool_search"}` to Chat-style providers as the function
- * `tool_search`, so only a declaration present in this (current-turn) body authorizes that name.
- */
 export function collectTranslatedHostedToolNames(body: unknown): Set<string> {
   const names = new Set<string>();
   if (!isPlainObject(body)) return names;
@@ -216,16 +188,7 @@ export function collectTranslatedHostedToolNames(body: unknown): Set<string> {
   return names;
 }
 
-/**
- * Collects explicitly declared bare wire tool names from a Responses request body.
- *
- * Bare wire tools are top-level declarations (or grouped under the builtin `functions`
- * namespace) that are not namespaced and do not carry a flattened namespace delimiter (`__`)
- * or dotted namespace alias (`.`).
- *
- * @param body - The outbound or inbound request body.
- * @returns A set of declared bare tool names.
- */
+/** Collects explicitly declared bare wire tool names from a Responses request body. */
 export function collectDeclaredBareWireToolNames(body: unknown): Set<string> {
   const names = new Set<string>();
   if (!isPlainObject(body)) return names;
@@ -391,7 +354,6 @@ function isReadableWireToolCatalog(value: unknown): boolean {
     && (value.length === 0 || value.some(isReadableWireToolSpec));
 }
 
-/** Whether a request contains a supported catalog, including an explicit empty deny-all array. */
 export function hasExplicitWireToolCatalog(body: unknown): boolean {
   if (!isPlainObject(body)) return false;
   if (isReadableWireToolCatalog(body.tools)) return true;
@@ -403,12 +365,6 @@ export function hasExplicitWireToolCatalog(body: unknown): boolean {
   );
 }
 
-/**
- * Whether the caller declared an explicitly EMPTY catalog — `tools: []` or an
- * `additional_tools` item with `tools: []`. Unlike an absent or partial catalog this is an
- * unambiguous deny-all: no deferred registry can exist under it, so even deferred wires
- * enforce it. A hosted-only catalog is NOT empty — it still defers like an absent one.
- */
 export function hasExplicitEmptyToolCatalog(body: unknown): boolean {
   if (!isPlainObject(body)) return false;
   if (Array.isArray(body.tools) && body.tools.length === 0) return true;
@@ -421,17 +377,6 @@ export function hasExplicitEmptyToolCatalog(body: unknown): boolean {
   );
 }
 
-/**
- * Evaluates whether an individual output item represents an undeclared tool call.
- *
- * @param item - The item to check.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredNamelessClientCallTypes - Nameless client call types declared by the request.
- * @param providerExecutedCallTypes - Call types executed by the provider.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @param declaredCustom - Current bare custom declarations eligible for code-mode recovery.
- * @returns The undeclared tool call name if unauthorized, or undefined if permitted.
- */
 function undeclaredNameInItem(
   item: unknown,
   declared: ReadonlySet<string>,
@@ -483,17 +428,6 @@ function undeclaredNameInItem(
   return name;
 }
 
-/**
- * First undeclared client tool named by a Responses SSE payload, or undefined.
- *
- * @param payload - The parsed SSE event payload.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredNamelessClientCallTypes - Nameless client call types declared by the request.
- * @param providerExecutedCallTypes - Call types executed by the provider.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @param declaredCustom - Current bare custom declarations eligible for code-mode recovery.
- * @returns The name of the first undeclared tool call, or undefined.
- */
 export function undeclaredToolCallName(
   payload: unknown,
   declared: ReadonlySet<string>,
@@ -517,17 +451,6 @@ export function undeclaredToolCallName(
   return undefined;
 }
 
-/**
- * First undeclared client tool in a Responses object's `output` array, or undefined.
- *
- * @param response - The Responses result object containing `output`.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredNamelessClientCallTypes - Nameless client call types declared by the request.
- * @param providerExecutedCallTypes - Call types executed by the provider.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @param declaredCustom - Current bare custom declarations eligible for code-mode recovery.
- * @returns The name of the first undeclared tool call, or undefined.
- */
 export function undeclaredToolCallNameInResponse(
   response: unknown,
   declared: ReadonlySet<string>,
@@ -544,26 +467,10 @@ export function undeclaredToolCallNameInResponse(
   return undefined;
 }
 
-/**
- * Formats an error message indicating that a routed provider emitted an undeclared tool call.
- *
- * @returns A formatted error message string.
- */
 export function undeclaredToolCallMessage(): string {
   return UNDECLARED_TOOL_CALL_MESSAGE;
 }
 
-/**
- * Normalizes a single output item's default-namespaced tool call back to declared bare tool.
- *
- * Strips invented `default.` prefixes or `namespace: "default"` from tool calls when the bare
- * tool name was declared and neither dotted nor flattened namespaced forms were declared (#4176).
- *
- * @param item - The output item to normalize.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @returns An object with the normalized value and a boolean indicating if changes occurred.
- */
 export function normalizeDefaultNamespaceInItem(
   item: unknown,
   declared: ReadonlySet<string>,
@@ -605,22 +512,6 @@ export function normalizeDefaultNamespaceInItem(
       }
     }
     // Authorization and emission were reading two different resolvers for the same question.
-    // `undeclaredNameInItem` resolves an emitted name through `normalizeDeclaredToolName`, which
-    // maps a `default.`-prefixed code-mode helper onto the declared `exec` (#4412) as well as a
-    // `default.`-prefixed bare tool (#4176); the rewrite above learned only the second case. So a
-    // routed Muse turn under a code-mode catalog had `default.view_image` ACCEPTED as `exec` and
-    // then relayed under the name the upstream schema rejects. Codex stored
-    // `{"type":"function_call","name":"default.view_image"}`, answered "unsupported call", and
-    // every later replay of that history — a side chat, a compaction — was refused on
-    // `input[N].name` for the lifetime of the conversation (#5095).
-    //
-    // Emit the name the guard authorized rather than a second, weaker opinion about it. The two
-    // must agree: a name good enough to admit is the name the client has to receive.
-    //
-    // Gated on the name actually being unusable, so this branch cannot touch a name the upstream
-    // accepts whatever the resolver would have said about it. The routed-custom-tool and
-    // namespace restores run earlier in the same chain and already rewrite the shapes they own,
-    // which leaves this as the boundary check for the names no restore claimed.
     if (!isSchemaValidResponsesToolName(name)) {
       const authorized = normalizeDeclaredToolName(name, declared, declaredBare);
       if (
@@ -633,14 +524,6 @@ export function normalizeDefaultNamespaceInItem(
   return { value: item, changed: false };
 }
 
-/**
- * Normalizes default-namespaced tool calls in a Responses object's `output` array.
- *
- * @param response - The Responses result object containing `output`.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @returns An object with the normalized response and a boolean indicating if changes occurred.
- */
 export function normalizeDefaultNamespaceInResponse(
   response: unknown,
   declared: ReadonlySet<string>,
@@ -659,14 +542,6 @@ export function normalizeDefaultNamespaceInResponse(
   return { value: { ...response, output: newOutput }, changed: true };
 }
 
-/**
- * Normalizes default-namespaced tool calls in a Responses SSE payload object.
- *
- * @param payload - The parsed SSE event payload.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @returns An object with the normalized payload and a boolean indicating if changes occurred.
- */
 export function normalizeDefaultNamespaceInPayload(
   payload: unknown,
   declared: ReadonlySet<string>,
@@ -698,14 +573,6 @@ export function normalizeDefaultNamespaceInPayload(
   return { value: payload, changed: false };
 }
 
-/**
- * Normalizes default-namespaced tool calls in a raw Responses JSON string.
- *
- * @param jsonText - Raw JSON string representing a Responses object.
- * @param declared - All wire tool names declared in the request catalog.
- * @param declaredBare - Explicitly declared bare tool names without namespace provenance.
- * @returns The normalized JSON string, or original text if unchanged or invalid JSON.
- */
 export function normalizeDefaultNamespaceInJson(
   jsonText: string,
   declared: ReadonlySet<string>,

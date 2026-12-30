@@ -251,7 +251,7 @@ describe("test runner captured output", () => {
       // Only the synchronous spawn is mocked; no other test or later subprocess uses it.
       spawn.mockRestore();
       expect(await pending).toEqual({ exitCode: 1, output: "partial output\n\n" });
-      expect(emitted).toEqual(["partial output\n", "[test] captured output is incomplete; collected output is shown above.\n"]);
+      expect(emitted).toEqual(["partial output\n"]);
       expect(cancelled).toBe(true);
     } finally {
       spawn.mockRestore();
@@ -798,28 +798,19 @@ describe("bun test argv", () => {
       .toBeGreaterThan(OCX_CHILD_CONFORMANCE_BUILD_MS + OCX_CHILD_CONFORMANCE_RUN_MS);
   });
 
-  const downgradeLanes = ["", "-npm", "-pnpm", "-bun"].map(suffix => `update-plain-downgrade${suffix}.test.ts`);
-  const rollbackLanes = ["", "-prepare"].map(suffix => `update-rollback-launcher${suffix}.test.ts`);
-  const orchestrationLanes = ["entry", "parent"].map(part => `update-orchestrated-${part}.test.ts`);
   test("the hosted manifest carries explicit serial deadlines in seconds", () => {
     const rows = serialFullSuiteBatchManifest().split("\n");
     expect(rows.map(row => row.split("\t")[0])).toEqual([...SERIAL_FULL_SUITE_FILES]);
-    expect(rows).toContain("integrations/gemini-cli-crash-recovery.test.ts");
-    expect(rows).toContain("integrations/integration-crash-recovery.test.ts");
     for (const file of ["client-link-stop", "client-link-stop-recovery", "client-link-stop-sibling"]) {
       expect(rows).toContain(`clients/${file}.test.ts`);
     }
     expect(rows).toContain("clients/link-ocx-child-conformance.test.ts\t300");
     expect(rows).toContain("codex-integration/codex-shim.test.ts");
-    const interrupted = ["injection-journal", "injection-lock", "injection-profile", "injection-sync", "injection", "restore-provider-restart", "restore-record-restart", "restore-startup", "restore"];
-    for (const file of interrupted) expect(rows).toContain(`codex-integration/codex-interrupted-${file}.test.ts`);
-    for (const name of [...downgradeLanes, ...rollbackLanes, ...orchestrationLanes]) expect(rows).toContain(`update/${name}`);
   });
 
   test("a control budget is bounded and changes only the main lane", () => {
     const baseline = resolveBunTestPlan([], undefined, {});
     expect(baseline[0]!.timeoutMs).toBe(900_000);
-    for (const name of [...downgradeLanes, ...rollbackLanes, ...orchestrationLanes]) expect(baseline.find(lane => lane.label === name)?.timeoutMs).toBe(baseline[0]!.timeoutMs);
     const control = resolveBunTestPlan([], undefined, { OCX_TEST_MAIN_TIMEOUT_MS: "3600000" });
     expect(control[0]!.timeoutMs).toBe(3_600_000);
     expect(control.slice(1)).toEqual(baseline.slice(1));

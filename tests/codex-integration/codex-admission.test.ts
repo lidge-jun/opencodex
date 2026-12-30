@@ -47,7 +47,6 @@ function baseConfig(): OcxConfig {
   };
 }
 
-/** Everything the producer may read, and nothing it may create. */
 function seed(config: OcxConfig = baseConfig(), codexToml = 'model = "gpt-5"\n'): void {
   writeFileSync(join(opencodexHome, "config.json"), JSON.stringify(config, null, 2));
   writeFileSync(join(codexHome, "config.toml"), codexToml);
@@ -232,8 +231,6 @@ describe("ownership is an authority, not a formality", () => {
     });
     expect(result.kind).toBe("refused");
     expect(result.kind === "refused" && result.authority).toBe("service-home");
-    // The two refusals must not read alike: one is someone else's home, the
-    // other is a question nobody could answer, and they need different actions.
     expect(result.kind === "refused" && result.message).toContain("could not be proven");
   });
 

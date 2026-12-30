@@ -13,7 +13,9 @@ pub mod binary;
 mod bounded_file;
 pub mod capture_catalog;
 pub mod capture_mcp;
+#[cfg(test)]
 mod claude_launch_parse;
+#[cfg(test)]
 mod claude_models;
 mod codec;
 pub mod env;
@@ -57,10 +59,6 @@ mod engine_api;
 #[allow(dead_code)]
 mod port_seams;
 use port_seams::items;
-
-const _: fn(&str) -> Option<u64> = claude_launch_parse::valid_auto_compact_window;
-const _: fn(&str) -> String = claude_models::strip_claude_backend_decoration;
-const _: for<'a> fn(&'a str) -> &'a str = claude_models::strip_date_suffix;
 
 pub use account_pool::{
     DEFAULT_MAX_FAILOVERS, PoolAccount, PoolRequestError, PoolSelectionDecision,
@@ -124,3 +122,30 @@ pub use usage_types::{
     AccountRefusal, ModelFamily, QuotaBucket, QuotaGroup, QuotaSource, QuotaStatus, QuotaWindow,
     UnifiedAccountQuota,
 };
+
+#[cfg(test)]
+mod claude_parsing_tests {
+    use super::claude_launch_parse::valid_auto_compact_window;
+    use super::claude_models::{strip_claude_backend_decoration, strip_date_suffix};
+
+    #[test]
+    fn compact_windows_require_positive_digits_and_stay_in_range() {
+        assert_eq!(valid_auto_compact_window(" 100K "), Some(100_000));
+        assert_eq!(valid_auto_compact_window("1m"), Some(1_000_000));
+        for invalid in ["99k", "0100k", "1000001", "18446744073709551615M"] {
+            assert_eq!(valid_auto_compact_window(invalid), None);
+        }
+    }
+
+    #[test]
+    fn model_decorations_and_date_suffixes_are_independent() {
+        let name = strip_claude_backend_decoration("us.anthropic.claude-20260101-v1:0");
+        assert_eq!(name, "claude-20260101");
+        assert_eq!(strip_date_suffix(&name), "claude");
+        assert_eq!(strip_date_suffix("claude-2026010"), "claude-2026010");
+        assert_eq!(
+            strip_claude_backend_decoration("claude-v2beta"),
+            "claude-v2beta"
+        );
+    }
+}

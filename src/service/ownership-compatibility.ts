@@ -22,7 +22,6 @@ export type RegisteredManagingCliInvocation =
   | { readonly status: "unknown"; readonly reason: string }
   | { readonly status: "resolved"; readonly executable: string; readonly args: readonly string[] };
 
-/** Resolve the exact command baked into the preserved service registration. */
 export function registeredManagingCliInvocation(
   state: ServiceInstallState | null,
 ): RegisteredManagingCliInvocation {
@@ -103,14 +102,7 @@ function compatibilityToken(input: ServiceTakeoverCompatibilityInput): string {
   })).digest("hex");
 }
 
-/**
- * Decide whether permanent desktop ownership can be offered.
- *
- * Both managing surfaces are mandatory observations. `absent` is a trustworthy answer;
- * `unknown` is not. An observed service registration additionally needs the protocol marker
- * written by a CLI whose start/repair/update paths honor the ownership claim. This is what
- * keeps the preserved registration from starting an older runtime at the next login.
- */
+/** Decide whether permanent desktop ownership can be offered. */
 export function assessServiceTakeoverCompatibility(
   input: ServiceTakeoverCompatibilityInput,
 ): ServiceTakeoverCompatibility {

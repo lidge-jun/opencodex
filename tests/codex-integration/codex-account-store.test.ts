@@ -480,7 +480,6 @@ describe("codex-account-store CRUD", () => {
     expect(record.lastCodexValidationStatus).toBe("ok");
     expect(record.lastCodexValidationTerminal).toBeUndefined();
 
-    // The same verdict against the CURRENT generation is accepted.
     expect(markCodexAccountValidationFailed("fenced", "refresh_revoked", {
       expectedGeneration: record.generation,
       terminal: true,
@@ -504,7 +503,6 @@ describe("codex-account-store CRUD", () => {
     markCodexAccountValidationFailed("terminal", "refresh_revoked", { terminal: true });
     expect(readCodexAccountRecord("terminal")!.lastCodexValidationTerminal).toBe(true);
 
-    // A transient failure afterwards must neither clear nor re-assert the terminal marker.
     markCodexAccountValidationFailed("terminal", "http_status:500");
     expect(readCodexAccountRecord("terminal")!.lastCodexValidationTerminal).toBe(true);
 
@@ -523,7 +521,6 @@ describe("codex-account-store CRUD", () => {
     expect(saveCodexAccountCredentialIfGeneration("terminal", generation, rotated)).toBe(true);
     const record = readCodexAccountRecord("terminal")!;
     expect(record.lastCodexValidationTerminal).toBeUndefined();
-    // The non-terminal half of the verdict is still preserved metadata.
     expect(record.lastCodexValidationStatus).toBe("failed");
   });
 
@@ -998,8 +995,6 @@ describe("codex-account-store CRUD", () => {
         forceRefreshCodexPoolToken("forced-concurrent", { rejectedGeneration: generation, rejectedAccessToken: "rejected" }),
       ]);
       expect(calls).toBe(1);
-      // One generation increment, not two: a second bump would invalidate the affinity the
-      // first caller just handed forward.
       expect(readCodexAccountRecord("forced-concurrent")!.generation).toBe(generation + 1);
       expect(both.some(r => r.status === "fulfilled" && r.value.accessToken === "rotated")).toBe(true);
     } finally {
@@ -1197,7 +1192,6 @@ describe("codex-account-store CRUD", () => {
     globalThis.fetch = (async () => {
       calls += 1;
       await new Promise(resolve => setTimeout(resolve, 10));
-      // Same refresh grant retained, so an ordinary caller joins this very flight.
       return Response.json({ access_token: "rotated", refresh_token: "grant", expires_in: 3600 });
     }) as typeof fetch;
 
@@ -1361,7 +1355,6 @@ describe("codex-account-store CRUD", () => {
       if (!(result instanceof Error)) {
         expect(result.selfRefreshed).toBe(false);
       }
-      // The replacement survives regardless.
       expect(readCodexAccountRecord("external")!.credential!.accessToken).toBe("external-access");
     } finally {
       globalThis.fetch = originalFetch;
@@ -1369,8 +1362,6 @@ describe("codex-account-store CRUD", () => {
   });
 
   test("a transient error merely mentioning invalid_grant stays transient (#2887 review 2)", async () => {
-    // Matching the phrase anywhere in the combined code+description text would retire a
-    // healthy account on an upstream blip — reintroducing the defect this path fixes.
     const { forceRefreshCodexPoolToken, readCodexAccountRecord, saveCodexAccountCredential, TokenRefreshError } =
       await import("../../src/codex/account-store");
     saveCodexAccountCredential("blip", {
@@ -1405,11 +1396,8 @@ describe("codex-account-store CRUD", () => {
       await import("../../src/codex/account-store");
     const expiresAt = 0;
     const shared = { refreshToken: "dormant-grant", expiresAt, chatgptAccountId: "acc" };
-    // Owner drives the refresh. `dormant` is an untouched duplicate that never calls in — the
-    // record the rotated grant used to skip, leaving it to send a dead grant on its next refresh.
     saveCodexAccountCredential("dormant-owner", { accessToken: "shared-old", ...shared });
     saveCodexAccountCredential("dormant-alias", { accessToken: "shared-old", ...shared });
-    // Negative cases: each must be left strictly alone.
     saveCodexAccountCredential("alias-other-account", {
       accessToken: "shared-old",
       refreshToken: "dormant-grant",
@@ -1524,7 +1512,6 @@ describe("codex-account-store CRUD", () => {
     })) as typeof fetch;
     try {
       await getValidCodexToken("tokenful-owner");
-      // The owner rotated.
       expect(readCodexAccountRecord("tokenful-owner")!.credential!.refreshToken).toBe("tokenful-rotated");
       // The tombstone kept its stale grant and stayed deleted: propagation skipped it on `deletedAt`
       // alone, since its credential was present and every other eligibility field matched the owner.
@@ -1573,7 +1560,6 @@ describe("codex-account-store CRUD", () => {
       expect(tokenCalls).toBe(1);
       expect(result.accessToken).toBe("own-new");
       expect(getCodexAccountCredential("foreign-caller")?.accessToken).not.toBe("sibling-fresh");
-      // The sibling is untouched: this path must not write to another identity's record.
       expect(getCodexAccountCredential("foreign-sibling")?.accessToken).toBe("sibling-fresh");
     } finally {
       globalThis.fetch = originalFetch;
@@ -1667,7 +1653,6 @@ describe("codex-account-store CRUD", () => {
       expect(result.accessToken).toBe(planJwt("pro"));
       expect(readCodexAccountRecord("fragile-flight")!.credential?.refreshToken).toBe("fragile-rotated");
       expect(handoffs).toEqual([["fragile-flight", generation, generation + 1]]);
-      // Plan reconciliation sits behind the handoffs in the same settlement and must still run.
       expect(loadConfig().codexAccounts?.[0]?.plan).toBe("pro");
       expect(loadConfig().codexAccounts?.[0]?.planSource).toBe("jwt");
     } finally {

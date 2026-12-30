@@ -1,13 +1,3 @@
-/**
- * Alibaba Token Plan (Beijing) serves the same models over both the OpenAI Responses
- * wire and Chat Completions, and Alibaba documents an official Responses API plus a
- * Codex integration guide on the same base (#5097). The registry pins the
- * live-verified models to native Responses for Responses inbound only; chat and
- * anthropic inbound keep the provider-wide chat wire, mirroring the DeepSeek
- * deepseek-v4-flash precedent. The end-to-end cases assert the captured upstream URL
- * because a resolver-only test would pass even if the handleResponses replay flipped
- * the wire back.
- */
 import { afterEach, describe, expect, test } from "bun:test";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
@@ -138,10 +128,6 @@ describe("the Token Plan wire default survives the handleResponses replay", () =
     expect(url).not.toContain("chat/completions");
   });
 
-  // The review on #5188 asked for this model by name: it is the only pinned model that
-  // loses thinkingBudgetModels' numeric thinking_budget translation when it moves to the
-  // Responses wire, so its upstream URL has to be pinned by evidence, not by symmetry
-  // with the other two.
   test("qwen3.7-plus reaches the Responses upstream, never /chat/completions", async () => {
     const url = await drive("qwen3.7-plus", "responses");
     expect(url).toContain("token-plan.cn-beijing.maas.aliyuncs.com");
@@ -149,10 +135,6 @@ describe("the Token Plan wire default survives the handleResponses replay", () =
     expect(url).not.toContain("chat/completions");
   });
 
-  // Moving qwen3.7-plus off Chat drops the numeric thinking_budget translation. The live
-  // evidence on #5188 is that this gateway accepts the whole effort ladder as
-  // reasoning.effort strings on the Responses wire, so the outgoing body must carry the
-  // caller's effort as that string and no Chat-side budget field.
   test("qwen3.7-plus sends the caller's effort as reasoning.effort on the Responses wire", async () => {
     const captured = await driveCapture("qwen3.7-plus", "responses", { reasoning: { effort: "high" } });
     expect(captured?.url).toContain("/responses");

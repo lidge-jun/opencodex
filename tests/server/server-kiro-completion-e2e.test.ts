@@ -389,10 +389,6 @@ describe("Kiro completion through public server endpoints", () => {
 
 
   test("answer-like prose plus a completion answer in ONE inference renders exactly one answer", async () => {
-    // The user-visible defect: Kiro emits answer-shaped prose and then calls the private completion
-    // tool in the SAME inference. Releasing both made bridge.ts close the commentary message and
-    // open a second one with near-identical text, so the client rendered the answer twice.
-    // Adapter-event coverage cannot prove this is gone — the split happens in the bridge.
     const upstream = scriptedKiroUpstream([
       [textFrame("The workspace is ready."), ...completionFrames("The workspace is ready.")],
     ]);
@@ -414,7 +410,6 @@ describe("Kiro completion through public server endpoints", () => {
       const wire = await response.text();
       const events = responseEvents(wire);
 
-      // One inference only: the completion answer resolves the turn, so no bounded fallback runs.
       expect(upstream.requests).toHaveLength(1);
 
       // Exactly one visible assistant answer, and the prose is not repeated as its own message.
@@ -518,8 +513,6 @@ describe("Kiro completion through public server endpoints", () => {
             const events = responseEvents(body);
             expect(events.filter(event => event.name === "response.completed")).toHaveLength(1);
             expect(events.some(event => event.name === "response.output_text.delta")).toBe(false);
-            // The empty-completion guard's failure event must not appear: a local terminal is a
-            // deliberate no-inference turn, not an upstream empty completion.
             expect(body).not.toContain("empty_completion_retry_failed");
           } else {
             const json = JSON.parse(body) as { status?: string; output?: unknown[] };
@@ -578,10 +571,6 @@ describe("Kiro completion through public server endpoints", () => {
       // send here means the proxy forgot its own delivered answer and restarted finished work.
       expect(upstream.requests).toHaveLength(1);
 
-      // Suppression must SURVIVE being used. A local terminal emits no output, so it writes no new
-      // record; if the read consumed or overwrote the original one, the second identical replay
-      // would send upstream and the loop this fix exists to end would return one turn later. The
-      // observed live failure was exactly a repeated identical history, not a single stray turn.
       const replayAgain = await originalFetch(new URL("/v1/responses", proxy.url), {
         method: "POST",
         headers: { "content-type": "application/json", session_id: "kiro-recorded-final-thread" },
@@ -746,11 +735,6 @@ describe("Kiro completion through public server endpoints", () => {
   });
 });
 
-// The behavioural tests above prove nothing was SENT. This one proves the request log says so.
-// The C-phase verifier caught exactly this gap: the first implementation logged the local terminal
-// with `estimated: true`, because Kiro usage is marked estimated provider-wide. Zero counts from a
-// turn that made no inference are exact, and a row that claims otherwise is indistinguishable from
-// a real turn whose usage frame never arrived.
 describe("Kiro local terminal accounting", () => {
   for (const stream of [true, false]) {
     test(`a delivered final answer logs exact zero usage and no send (stream=${stream})`, async () => {
@@ -785,7 +769,6 @@ describe("Kiro local terminal accounting", () => {
         const entry = getRequestLogEntries().find(row => row.provider === "kiro-test");
         expect(entry).toBeDefined();
         expect(entry!.localTerminalReason).toBe("kiro_final_answer_already_delivered");
-        // Exact, not estimated: this is the assertion the first implementation failed.
         expect(entry!.usageStatus).toBe("reported");
         expect(entry!.usage?.estimated).toBeUndefined();
         expect(entry!.usage?.inputTokens).toBe(0);

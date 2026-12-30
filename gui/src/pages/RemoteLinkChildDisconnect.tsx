@@ -6,12 +6,6 @@ import { useT } from "../i18n/shared";
 /** The link a connected Child reports in `/api/machine/status`. */
 export interface ChildLinkView { linkId: string; home: string | null }
 
-/**
- * The way out of a Remote Link on the Child itself (#8985). The Child's listener refuses durable
- * changes from a dashboard session (a loopback session proves possession, not presence), so the page
- * names the commands instead of offering a button. `--expect-link` makes the disconnect refuse unless
- * this computer is still on the link the page shows.
- */
 export function RemoteLinkChildDisconnect({ link }: { link: ChildLinkView }): ReactElement {
   const t = useT();
   const { outcomeFor, copy } = useCopyFeedback<string>();

@@ -40,7 +40,6 @@ export type ReplacePublisher =
 /** Called immediately before every rename attempt, including each Windows retry. */
 export interface RenameValidationHooks { validateBeforeRename?: (destination: string) => void }
 export interface AsyncRenameHooks extends RenameValidationHooks {
-  /** Runs right after the rename. Whoever awaits the write goes on later, after other work that is queued. */
   afterRename?: (destination: string) => void;
 }
 
@@ -77,11 +76,6 @@ function bump(
   counters.set(key, current);
 }
 
-/**
- * Process-lifetime snapshot, keyed `publisher:CODE`. These reset on restart,
- * which is fine: the question they answer is "does this ever fire at all", not
- * "how often per hour".
- */
 export function readWindowsReplaceRetryCounters(): Record<string, ReplaceRetryCounts> {
   const out: Record<string, ReplaceRetryCounts> = {};
   for (const [key, counts] of counters) out[key] = { ...counts };
@@ -113,7 +107,6 @@ export function transientWindowsReplaceCode(
   return code === "EBUSY" || code === "EPERM" || code === "EACCES" ? code : null;
 }
 
-/** One filesystem operation plus its retry observers, carried as members (not free callbacks). */
 export interface WindowsFileOperationStep<T> {
   run: () => T;
   onRetry?: (code: ReplaceRetryCode, exhausted: boolean) => void;

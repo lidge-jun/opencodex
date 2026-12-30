@@ -1,43 +1,4 @@
-/**
- * Full validation for strict structured output (`strict: true`) on Kiro.
- *
- * A strict caller is promised a value that conforms to the whole schema, which the light root
- * checks in structured-output.ts cannot keep: `{"title":42,"extra":true}` passes a root `type` and
- * `required` check against a schema that wants a string title and forbids extra keys. Kiro's wire
- * cannot constrain decoding, so the emulation enforces the contract afterwards instead.
- *
- * Every schema this module accepts is validated exactly and in bounded work; anything else is
- * refused before a request is sent, because relaying a value the proxy could not check would break
- * the promise strict mode makes. The supported subset:
- *
- * - `type` (a known type or a non-empty array of them), `properties`, `required`,
- *   `additionalProperties` (boolean or schema), `items` (one schema), `enum`, `const`, `anyOf`.
- *   A `const` or `enum` literal that contains a number is refused: the request reaches this module
- *   already parsed, so a literal such as `1.0000000000000001` arrives as `1`, and an exact equality
- *   check would accept a value the caller excluded.
- * - `$ref` only as `#/$defs/<name>` or `#/definitions/<name>`, naming a definition in the root's
- *   `$defs`/`definitions`. `$defs`/`definitions` are accepted only at the root. Root-relative
- *   references (`#`, `#/properties/...`), references into annotations and remote references are
- *   refused, and so is a cycle of references and `anyOf` branches that consumes none of the value.
- * - `minLength`, `maxLength`, `minItems`, `maxItems` as non-negative safe integers.
- * - `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum` as finite numbers that are either
- *   safe integers or non-integers with at most 15 significant digits. This is a heuristic: a bound
- *   written with more digits than a double holds can still arrive rounded, so a value within about
- *   one unit in the last place of the bound may be judged on the wrong side. The model's numbers
- *   are compared against their original text exactly.
- * - `multipleOf`, `pattern` and `patternProperties` are refused. `multipleOf` is exact equality on a
- *   possibly rounded number, and a regular expression evaluated against model output can take
- *   super-linear time on the request path.
- *
- * Annotations (`title`, `description`, `default`, ...) carry no assertion and are ignored.
- *
- * Work is bounded per value: one validation may visit at most
- * {@link KIRO_STRICT_BASE_VISITS} schema nodes plus {@link KIRO_STRICT_VISITS_PER_VALUE_NODE} per JSON
- * value in the answer, and nest at most {@link KIRO_STRICT_MAX_DEPTH} schema levels deep across
- * references, `anyOf` branches, properties and items. A value that needs more is reported as
- * non-conforming, so a recursive `anyOf` cannot branch exponentially and a deep value cannot
- * exhaust the stack.
- */
+/** Full validation for strict structured output (`strict: true`) on Kiro. */
 import {
   compareKiroDecimal,
   isKiroDecimalInteger,
@@ -97,10 +58,7 @@ function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * JSON Schema keyword names a refusal may name. Any other key is the caller's own text and is not
- * echoed: a refusal names a keyword only from this fixed vocabulary.
- */
+/** JSON Schema keyword names a refusal may name. */
 const NAMEABLE_KEYWORDS = new Set([
   "schema", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "anyOf",
   "oneOf", "allOf", "not", "if", "then", "else", "$ref", "$defs", "definitions", "$anchor", "$dynamicRef",
@@ -127,10 +85,7 @@ function isFaithfulNumber(value: unknown): value is number {
   return kiroDecimal(String(value)).digits.length <= 15;
 }
 
-/**
- * The JSON values in a `const`/`enum` literal, or -1 when it contains a number. Iterative, so a deep
- * literal is safe; it stops counting at `limit`.
- */
+/** The JSON values in a `const`/`enum` literal, or -1 when it contains a number. */
 function literalNodes(literal: unknown, limit: number): number {
   const stack = [literal];
   let count = 0;
@@ -278,10 +233,8 @@ function prepare(schema: JsonRecord): PreparedSchema {
   return { root };
 }
 
-/**
- * Refuse a cycle of `$ref` and `anyOf` edges: following it consumes none of the value, so it can
- * never decide anything. Recursion through `properties`, `items` or `additionalProperties` is fine.
- */
+// Refuse a cycle of `$ref` and `anyOf` edges: following it consumes none of the value, so it can never
+// decide anything.
 function assertNoEmptyCycle(nodes: StrictNode[]): void {
   const state = new Map<StrictNode, 1 | 2>();
   // Each frame builds its node's edge list once, so the walk is linear in nodes plus edges.
@@ -406,12 +359,7 @@ export interface KiroStrictValidation {
   budget: number;
 }
 
-/**
- * Validate `value` (holding `valueNodes` JSON values) against the strict `schema`.
- *
- * Problems are fixed categories. They never quote a property name, a path or any other text from
- * the model's answer or the caller's schema, because they reach the caller and diagnostics.
- */
+/** Validate `value` (holding `valueNodes` JSON values) against the strict `schema`. */
 export function validateKiroStrictValue(schema: JsonRecord, value: KiroJsonValue, valueNodes: number): KiroStrictValidation {
   const { root } = preparedFor(schema);
   const budget = KIRO_STRICT_BASE_VISITS + KIRO_STRICT_VISITS_PER_VALUE_NODE * valueNodes;
@@ -505,13 +453,7 @@ const LITERAL_KEYS = new Set(["const", "enum", "default", "examples"]);
 /** Keys whose values map names to schemas; a name such as "const" is not a keyword there. */
 const SCHEMA_MAPS = new Set(["properties", "$defs", "definitions"]);
 
-/**
- * Point every local `$ref` at the original root after the schema moves under `properties.value`.
- *
- * `#` and root-relative pointers such as `#/items` now resolve against the wrapper, so they gain
- * the `/properties/value` prefix. `#/$defs/...` and `#/definitions/...` keep their target because
- * the wrapper hoists the definitions to its own root.
- */
+/** Point every local `$ref` at the original root after the schema moves under `properties.value`. */
 export function rewriteKiroWrappedRefs(schema: unknown, root = true): unknown {
   if (Array.isArray(schema)) return schema.map(item => rewriteKiroWrappedRefs(item, false));
   if (!isRecord(schema)) return schema;

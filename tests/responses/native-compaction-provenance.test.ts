@@ -101,7 +101,6 @@ describe("native compact provenance publication", () => {
       expect(log.observedTerminalStatus).toBe(payload.status);
     }
     provider.apiKey = row.replayCredential === "A" ? "provenance-a-fixture" : "provenance-b-fixture";
-    // Replay a blob actually returned by compact, or probe the prior A blob after text replacement.
     const output = payload && !Array.isArray(payload) && "output" in payload ? payload.output : undefined;
     const minted = Array.isArray(output) ? output.find(item => item && typeof item === "object"
       && "encrypted_content" in item && item.encrypted_content === blobB.encrypted_content) : undefined;

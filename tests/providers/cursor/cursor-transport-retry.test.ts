@@ -258,7 +258,6 @@ describe("runCursorTurnWithRetry — transport close ordering (WP180)", () => {
     await new Promise(resolve => setTimeout(resolve, 20));
     ac.abort("stop");
     await expect(pending).rejects.toBeDefined();
-    // Attempt 1 closed exactly once; no second transport was ever made.
     expect(log).toEqual(["make1", "run1", "close1"]);
   });
 

@@ -13,12 +13,11 @@
  * Design and audit history: `devlog/_fin/260815_gui_codex_restart/`.
  */
 
-export const CODEX_RESTART_METHOD = "POST";
 export const CODEX_RESTART_PATH = "/api/system/codex-restart";
 export const CODEX_APP_SERVER_STATE_PATH = "/api/system/codex-app-server";
 
 /** Mirrors CodexAppServerCatalogState so the GUI never imports runtime code. */
-export type CodexAppServerState = "fresh" | "stale" | "not_running" | "unknown";
+type CodexAppServerState = "fresh" | "stale" | "not_running" | "unknown";
 
 export type CodexRestartCode =
   | "stopped"
@@ -32,15 +31,9 @@ export interface CodexAppServerStateResponse {
   runningCount: number;
 }
 
-/**
- * The desktop half of a restart. Scalar-only for the same reason as the rest of this
- * contract: pid lists and a closed-vocabulary reason, never a command line or an OS
- * error message, both of which routinely embed a path or a username.
- *
- * `reason: "picker_current"` means the shell was deliberately left running because it
- * launched after the current catalog was written, so only the app-servers restarted and
- * the operator's unsaved client state was kept (#4761).
- */
+// The desktop half of a restart. Scalar-only for the same reason as the rest of this contract: pid
+// lists and a closed-vocabulary reason, never a command line or an OS error message, both of which
+// routinely embed a path or a username.
 export interface CodexDesktopRestartSummary {
   attempted: boolean;
   stopped: number[];
@@ -61,9 +54,7 @@ const DESKTOP_PICKER_STATES: readonly string[] = ["current", "stale", "unknown",
 /** POST response. All four arrays are pid lists — never command lines. */
 export interface CodexRestartResponse {
   success: boolean;
-  /** Classifier reading taken BEFORE any signal, so the UI can explain why it acted. */
   stateBefore: CodexAppServerState;
-  /** Whether a catalog or cache write happened during this request. */
   synced: boolean;
   requested: number[];
   stopped: number[];
@@ -91,24 +82,13 @@ const RESTART_CODES: readonly string[] = [
   "partially_stopped",
 ];
 
-/**
- * A pid is a positive safe integer. Accepting a float or a negative number would
- * let a malformed body reach UI code that renders counts and indexes lengths.
- */
 function isPidList(value: unknown): value is number[] {
   return Array.isArray(value)
     && value.every(entry => typeof entry === "number" && Number.isSafeInteger(entry) && entry > 0);
 }
 
-/**
- * Runtime guard for GUI consumers: a 2xx body is not automatically this shape.
- *
- * Structure is not enough. A body can be structurally valid and still contradict
- * itself — `code: "stopped"` alongside surviving pids, or `success: true` with a
- * failure code — and a caller that trusts it reports a success that did not happen.
- * A version-skewed or regressed proxy is exactly how that arrives, so the
- * cross-field invariants are checked here rather than assumed.
- */
+// A version-skewed or regressed proxy is exactly how that arrives, so the cross-field invariants are
+// checked here rather than assumed.
 export function isCodexRestartResponse(value: unknown): value is CodexRestartResponse {
   if (typeof value !== "object" || value === null) return false;
   const view = value as Record<string, unknown>;
@@ -180,4 +160,3 @@ export function isCodexAppServerStateResponse(
     && Number.isSafeInteger(view.runningCount)
     && view.runningCount >= 0;
 }
-

@@ -43,11 +43,6 @@ function UsageEmpty({ filtered, t }: { filtered: boolean; t: TFn }) {
   );
 }
 
-/**
- * The report in reading order: the four headline figures, the daily chart, then the
- * breakdowns. Each section is an anchor (`#usage-section-<id>`), so links into the report keep
- * landing on the right block even though the page no longer carries a section strip.
- */
 function UsageWorkspaceBody({
   data,
   range,
@@ -289,10 +284,6 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
           {(client === "grok" || client === "aside" || client === "other") && <p className="text-fg-muted text-[13px]" role="status">{t("usageV2.clientUnverified")}</p>}
           {client === "codex" && typeof data?.legacyUnclassifiedRequests === "number" && <p className="text-fg-muted text-[13px]" role="status">{t("usageV2.legacy", { count: data.legacyUnclassifiedRequests })}</p>}
           {data?.historyTruncated && (
-            // Naming the loaded window is the point: without it, `30d` and "Available history"
-            // look identical on a busy installation even though both may cover far less than
-            // they claim (#1497). `warn` rather than `ok` because a total that silently omits
-            // in-range rows is a caveat, not a status update.
             <Notice tone="warn">
               {(() => {
                 // Both bounds must be renderable before the detailed wording is used: an older
@@ -328,10 +319,6 @@ export default function Usage({ apiBase, connected = false, apiKeyId, topology =
   );
 }
 function renderableInstant(value: number | null | undefined): string | null {
-  // The reader preserves whatever timestamp a row carries, including hand-edited values far
-  // outside Date's supported range. A presence check alone would then render the literal
-  // string "Invalid Date" in a notice whose whole job is to be trustworthy, so the bound is
-  // only used once it round-trips through Date.
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   const at = new Date(value);
   return Number.isFinite(at.getTime()) ? at.toLocaleString() : null;

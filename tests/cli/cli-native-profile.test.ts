@@ -214,7 +214,6 @@ describe("ocx account main", () => {
 
     expect(await cmdAccount(["main", "reauth", "--device", "extra"], deps)).toBe(2);
     expect(await cmdAccount(["main", "reauth"], deps)).toBe(2);
-    // The pool login route is never touched for __main__.
     expect(JSON.stringify(requests)).not.toContain("/api/codex-auth/login");
     expect(errors.join(" ")).not.toContain("access_token");
   });

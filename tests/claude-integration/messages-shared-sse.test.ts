@@ -81,7 +81,6 @@ test("fragmented large Anthropic frames have a linear normalization budget", asy
     expect(new Uint8Array(await new Response(result.stream).arrayBuffer())).toEqual(bytes);
     expect(result.log.usage).toEqual({ inputTokens: 12, outputTokens: 5 });
     expect(result.calls).toEqual([{ status: 200, meta: { closeReason: "terminal" } }]);
-    // Count actual normalization input rather than asserting a machine-dependent time limit.
     expect(normalizedChars).toBeLessThanOrEqual(bytes.length * 2);
   } finally {
     replace.mockRestore();

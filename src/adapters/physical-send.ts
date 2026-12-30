@@ -14,8 +14,7 @@ type PacedFetch = typeof globalThis.fetch & {
   unpacedFetch?: typeof globalThis.fetch;
 };
 
-/** One ordinal sequence per adapter fetchResponse call, across all of its inference retries.
- * Consumption starts at the guarded executor receipt. */
+/** One ordinal sequence per adapter fetchResponse call, across all of its inference retries. */
 export function createAdapterPhysicalSend(ctx: AdapterFetchContext = {}, fallback = globalThis.fetch) {
   const executor = (ctx.executor ?? fallback) as PacedFetch;
   let ordinal = 0;

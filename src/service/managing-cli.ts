@@ -1,18 +1,3 @@
-/**
- * Observe the two CLIs that can manage this runtime: the one baked into the preserved
- * service registration, and the `ocx` the PATH resolves today.
- *
- * Both answers feed `assessServiceTakeoverCompatibility`, which refuses a takeover when
- * either observation is unknown — a managing binary that cannot be named cannot be held to
- * the ownership-aware floor. `absent` is a trustworthy answer; `unknown` is not.
- *
- * The PATH lookup is an in-module directory scan rather than `where`/`which`: spawning a
- * shell builtin to find a binary makes the answer depend on the host's PATH handling, and
- * this module exists so the resolve/claim path is deterministic and testable. And the one
- * thing it must never do is spawn `process.execPath`: that binary is THIS CLI, and asking
- * it for its version under `ocx --version` semantics is the recursion #5418 closed. When
- * the located file IS this binary, its version is already known.
- */
 import { existsSync, statSync } from "node:fs";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { delimiter, posix, win32 } from "node:path";
@@ -34,7 +19,7 @@ const VERSION_PROBE_TIMEOUT_MS = 5000;
  */
 const VERSION_PROBE_ATTEMPTS = 2;
 
-export interface ManagingCliDeps {
+interface ManagingCliDeps {
   /** Environment to scan PATH/PATHEXT in. Defaults to `process.env`. */
   env?: Record<string, string | undefined>;
   /** Spawn seam. Defaults to `spawnSync`. */
@@ -45,7 +30,6 @@ export interface ManagingCliDeps {
   ownVersion?: () => string;
   /** Filesystem existence seam. */
   exists?: (path: string) => boolean;
-  /** Validate the selected candidate as a regular file. */
   isFile?: (path: string) => boolean;
   /** Host platform override for tests. */
   platform?: NodeJS.Platform;
@@ -175,10 +159,6 @@ function observePathCli(
   return probeVersion(found, [], deps);
 }
 
-/**
- * Both managing-CLI observations, for `assessServiceTakeoverCompatibility` and for the
- * revalidation `recordServiceOwner` runs inside its lock.
- */
 export function observeManagingClis(
   state: ServiceInstallState | null,
   deps: ManagingCliDeps = {},

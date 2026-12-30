@@ -1,7 +1,3 @@
-/**
- * ApiKeysWorkspace — rail + main for the API tab. Overview hosts the existing
- * endpoint/auth/generate/models/usage panels; selecting a key opens detail.
- */
 import { useEffect, useMemo, useState } from "react";
 import { IconChevron, IconTrash } from "../../icons";
 import { SectionTabs } from "../section-tabs";
@@ -85,9 +81,6 @@ export interface ApiKeysWorkspaceProps {
   onDismissNewKey: () => void;
   onCopyKey: () => void;
   onDelete: (id: string) => Promise<boolean>;
-  /** Full key for a click-to-reveal in the key table; absent hides the control.
-   *  The result discriminates a standing 403 refusal — the list answers it with
-   *  the pairing surface, not a retry hint — from a transient failure. */
   onRevealKey?: (id: string) => Promise<RevealKeyResult>;
   /** Same result as a policy edit, so a refusal can say why the server turned the name down. */
   onRename: (id: string, name: string) => Promise<ApiKeyPolicySaveResult>;
@@ -191,11 +184,6 @@ export default function ApiKeysWorkspace({
   const selectedRotationId = selected
     ? (rotationSecret?.id === selected.id ? rotationSecret.rotationId : selected.pendingRotation?.id)
     : undefined;
-  // A pending rotation keeps the section up no matter which handlers are wired:
-  // the pending/expiry notice is status, not an action, and hiding it would
-  // leave the user unable to tell a rotation is in flight — or strand a
-  // revealed one-time secret. Only an idle key still needs a callable start.
-  // Buttons inside keep their own per-handler gating.
   const rotationEnabled = selectedRotationId !== undefined || Boolean(onRotationStart);
   const mutationPending = deleting || renamePending || rotationPending || statusPending || policySavesInFlight > 0;
 
@@ -222,10 +210,8 @@ export default function ApiKeysWorkspace({
     }
   };
 
-  // When the host did not wire a copy handler, the one-time secret still needs
-  // a way off the screen — a disabled button would strand it. Falls back to a
-  // direct clipboard write; the secret is shown once, so a failed write must
-  // say so instead of leaving the button to imply it copied.
+  // When the host did not wire a copy handler, the one-time secret still needs a way off the screen — a disabled
+  // button would strand it.
   const copyRotationSecretFallback = () => {
     const secret = rotationSecret;
     if (!secret) return;

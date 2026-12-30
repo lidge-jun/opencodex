@@ -1,15 +1,5 @@
-/**
- * Per-conversation `CommandCode-Session-Id` header derivation for Command Code's Provider API
- * (`https://api.commandcode.ai/provider/v1`, #9845).
- *
- * Starting 2026-12-23 UTC, `/provider/v1/chat/completions`, `/provider/v1/messages`, and
- * `/provider/v1/responses` require a stable per-conversation session ID (printable ASCII, <= 256
- * chars; a UUID works). Decision models (`/provider/v1/systemone`) and image endpoints are exempt.
- *
- * Hashing trusted conversation signals into a deterministic UUIDv4-shaped digest keeps the header
- * stable across turns of one conversation, distinct across conversations and authenticated
- * principals, bounded to 36 printable ASCII characters, and free of raw caller identifiers.
- */
+// Per-conversation `CommandCode-Session-Id` header derivation for Command Code's Provider API
+// (`https://api.commandcode.ai/provider/v1`, #9845).
 import { createHash, randomUUID } from "node:crypto";
 import type { OcxParsedRequest, OcxProviderConfig, OcxReasoningReplayScopeRef } from "../types";
 import { claudeSessionUserId } from "../usage/log-conversation-id";
@@ -37,12 +27,11 @@ const INBOUND_AFFINITY_HEADERS = [
 ] as const;
 
 /**
- * Inbound session-affinity headers carried onto internal Chat/Messages-to-Responses bridge
- * requests and Command Code Responses auth rebuilds when the client did not send a canonical
- * `FORWARD_HEADERS` session header. None of these belong to `FORWARD_HEADERS`, so canonical
- * OpenAI forward endpoints never receive them.
+ * Inbound session-affinity headers carried onto internal Chat/Messages-to-Responses bridge requests
+ * and Command Code Responses auth rebuilds when the client did not send a canonical `FORWARD_HEADERS`
+ * session header.
  */
-export const INTERNAL_SESSION_AFFINITY_HEADERS = [
+const INTERNAL_SESSION_AFFINITY_HEADERS = [
   "commandcode-session-id",
   "x-session-affinity",
   "x-session-id",
@@ -150,8 +139,8 @@ function firstInboundAffinityHeader(
   for (const name of INBOUND_AFFINITY_HEADERS) {
     const value = trimmedNonEmpty(headers.get(name));
     if (!value) continue;
-    // Never treat a synthetic `session_id` promoted from an unclassified `prompt_cache_key` (#9137)
-    // as a caller conversation identity.
+    // Never treat a synthetic `session_id` promoted from an unclassified `prompt_cache_key` as a caller
+    // conversation identity.
     if (name === "session_id" && promotedPromptCacheSessionId && value === promotedPromptCacheSessionId) continue;
     return value;
   }
@@ -167,12 +156,7 @@ function deterministicSessionUuid(kind: string, value: string, principal?: strin
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
-/**
- * Derive a stable, printable-ASCII UUIDv4-shaped `CommandCode-Session-Id` from trusted
- * per-conversation signals. Shared or unclassified prompt-cache cohorts (including synthetic
- * `session_id` / replay scopes promoted from an unclassified `prompt_cache_key`) never collapse
- * unrelated conversations; requests with no conversation identity receive a fresh random UUID.
- */
+/** Derive a stable, printable-ASCII UUIDv4-shaped `CommandCode-Session-Id` from trusted per-conversation signals. */
 export function resolveCommandCodeProviderSessionId(input?: CommandCodeProviderSessionInput): string {
   const parsed = input?.parsed;
   const headers = input?.incomingHeaders;

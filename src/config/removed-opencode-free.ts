@@ -57,8 +57,6 @@ export function sanitizeRemovedOpenCodeFreeForLoad(parsed: unknown): boolean {
     return row;
   }
 
-  // Register removed public aliases before pruning remaining references, including a
-  // combo whose decision model points to another combo disabled later in the map.
   let removedRoute: boolean;
   do {
     removedRoute = false;

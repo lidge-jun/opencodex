@@ -1,11 +1,9 @@
 /**
- * The last Claude Code subscription observations, persisted beside the proxy's other state.
- *
- * The read model lives here rather than in `src/adapters/claude-cli/usage-admission.ts` because
- * `/api/provider-quotas` reads it as well, and `src/providers/quota.ts` is statically reachable
- * from `src/server/responses/core.ts`: importing the adapter would drag its token/Keychain and
- * child-process layer into every install. The adapter owns identity resolution and gating; this
- * module owns only the files.
+ * The last Claude Code subscription observations, persisted beside the proxy's other state. The read
+ * model lives here rather than in `src/adapters/claude-cli/usage-admission.ts` because
+ * `/api/provider-quotas` reads it as well, and `src/providers/quota.ts` is statically reachable from
+ * `src/server/responses/core.ts`: importing the adapter would drag its token/Keychain and
+ * child-process layer into every install.
  */
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -35,7 +33,7 @@ export type ClaudeProfileQuotaStatus =
   | "quota_exhausted"
   | "unavailable";
 
-export interface ClaudeProfileUsageSnapshot extends ClaudeUsageSnapshot {
+interface ClaudeProfileUsageSnapshot extends ClaudeUsageSnapshot {
   profileName: string;
   status?: ClaudeProfileQuotaStatus;
   detail?: string;
@@ -130,10 +128,7 @@ export function activeModelRefusals(
   return Object.keys(active).length > 0 ? { modelRefusals: active } : {};
 }
 
-/**
- * The admission file, or undefined when it is missing or any field fails validation. A rejected
- * file reads as "never checked", so a corrupt cache can neither admit nor refuse a launch.
- */
+/** The admission file, or undefined when it is missing or any field fails validation. */
 export function loadClaudeUsageSnapshot(path: string): ClaudeUsageSnapshot | undefined {
   try {
     const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -173,17 +168,12 @@ export function readClaudeUsageSnapshots(path: string): ClaudeUsageSnapshot[] {
 /**
  * The newest recorded usage snapshot, from memory or the admission file, optionally only for one
  * account. Read-only: it resolves no sign-in (no Keychain read), runs no probe and writes nothing.
- * `identity` is the admission's own SHA-256 account key, never the account uuid itself.
  */
 export function peekClaudeUsageObservation(deps: { statePath?: string; identity?: string } = {}): ClaudeUsageObservation | null {
   const rows = readClaudeUsageSnapshots(claudeUsageStatePath(deps.statePath))
     .filter(row => deps.identity === undefined || row.identity === deps.identity);
   return rows.sort((a, b) => b.checkedAt - a.checkedAt)[0] ?? null;
 }
-
-// ---------------------------------------------------------------------------
-// Multi-profile quota & cooldown state (isolated per CLAUDE_CONFIG_DIR profile)
-// ---------------------------------------------------------------------------
 
 function loadProfileQuotaMapFromDisk(path: string): Record<string, ClaudeProfileUsageSnapshot> {
   const out: Record<string, ClaudeProfileUsageSnapshot> = {};
@@ -230,9 +220,7 @@ function writeProfileQuotaMapToDisk(path: string, profiles: Record<string, Claud
   } catch { /* Memory map still retains per-profile cooldowns and quota observations. */ }
 }
 
-/**
- * Save a single profile's quota/cooldown snapshot without overwriting any sibling profile's state.
- */
+/** Save a single profile's quota/cooldown snapshot without overwriting any sibling profile's state. */
 export function saveClaudeProfileUsageSnapshot(
   path: string,
   profileName: string,

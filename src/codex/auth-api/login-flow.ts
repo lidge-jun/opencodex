@@ -76,8 +76,6 @@ export async function verifyCodexAccountWarmup(
     return {
       ok: false,
       response: jsonResponse({
-        // Every fallback model was refused for a provisioning reason, so telling the operator to
-        // reauthenticate sends them back through a login that already succeeded.
         error: isCodexWarmupProvisioningFailure(err)
           ? "Codex account warmup failed. Verify account model access or provisioning and try again."
           : "Codex account warmup failed. Reauthenticate the account and try again.",
@@ -171,7 +169,6 @@ export function persistNewCodexAccount(
   try {
     return withConfigMutationLockSync(() => (outcome = persist()));
   } catch (error) {
-    // The lock commits after the account and its credential were stored, and that failure does not remove them.
     if (outcome) return outcome;
     throw error;
   }
@@ -285,12 +282,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
     (async () => {
       try {
         let completed = false;
-        // The device grant lives 15 minutes and the whole point is that the
-        // user walks to another device to enter the code. A 5-minute server
-        // budget would kill the flow at minute five while the grant is still
-        // valid. The extra 30 attempts past 450 are settlement margin: a user
-        // who authorizes in the final seconds still needs the token exchange
-        // and credential write to land before this loop gives up.
         const pollAttempts = useDeviceFlow ? 480 : 150;
         for (let i = 0; i < pollAttempts; i++) {
           await new Promise(r => setTimeout(r, 2000));
@@ -299,8 +290,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
           if (st.status === "error") {
             settlePoolLogin({
               status: "error",
-              // startLoginFlow projects background failures before storing login status, so
-              // fixed actionable OAuth messages retain their type-derived remediation here.
               error: st.error,
               doneAt: Date.now(),
             });
@@ -329,7 +318,6 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
               let quota: Omit<StoredAccountQuota, "updatedAt"> | null = null;
               let policyQuota: Omit<StoredAccountQuota, "updatedAt"> | null = null;
               let wham: { data: WhamUsageResponse } | undefined;
-              // The account's route; a new login has no row yet and takes the provider's.
               const accountTransport = codexAccountFetch(accountId, { newLogin: !reauth });
               try {
                 const tokens = { access_token: cred.access, account_id: oauthAccountId };

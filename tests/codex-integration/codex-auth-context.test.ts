@@ -688,8 +688,6 @@ describe("Codex auth context", () => {
     expect(cfg.activeCodexAccountId).toBe("pool-a");
     expect(cfg.activeCodexAccountPinned).toBe("pool-a");
 
-    // The preceding model-only detour must not replace the operator's shared
-    // selection; a following ordinary request still uses the pinned pool account.
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
       modelId: "gpt-5.5",
       isMainAccountTokenLive: () => true,
@@ -990,9 +988,6 @@ describe("Codex auth context", () => {
     const resolved = await resolveCodexAuthContext(headers, cfg, "pool");
     expect(resolved).toMatchObject({ kind: "pool", accountId: "pool-a" });
     if (resolved.kind !== "pool") throw new Error("expected pool context");
-    // The parent used to BE the key (#4546 wp8); since #4780 the tree is the binding unit and
-    // the session is the cohort. What matters here is that the key stays opaque, derives from
-    // the session rather than any caller-supplied identifier, and is stable across turns.
     expect(resolved.affinityKey?.startsWith("app:")).toBe(true);
     expect(resolved.affinityKey).not.toContain("canonical-parent-thread");
     expect(resolved.affinityKey).not.toContain("desktop-session-private");
@@ -1133,10 +1128,6 @@ describe("Codex auth context", () => {
   });
 
   test("selection order never bypasses an exact account selector", async () => {
-    // Regression: `codexAccountPriorities` narrows the pool to the highest tier, but it
-    // is an ordering boundary over the pool path only. A request that names an account
-    // exactly must resolve to exactly that account, no matter how another account is
-    // ordered — otherwise the selector itself would be overridden by routing metadata.
     const cfg = config();
     cfg.activeCodexAccountId = "pool-b";
     cfg.codexAccountPriorities = { "pool-b": 2, "pool-a": 1 };
@@ -1158,8 +1149,6 @@ describe("Codex auth context", () => {
       chatgptAccountId: "pool_b_acc",
     });
 
-    // The pool path honors the order: pool-b outranks pool-a, so an unbound request
-    // prefers pool-b.
     await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", { modelId: "gpt-5.5" }))
       .resolves.toMatchObject({ kind: "pool", accountId: "pool-b" });
 
@@ -1177,7 +1166,6 @@ describe("Codex auth context", () => {
       fixedAccount: true,
     });
     expect(cfg.activeCodexAccountId).toBe("pool-b");
-    // An exact selector must not release an operator pin either.
     expect(cfg.activeCodexAccountPinned).toBe("pool-b");
   });
 
@@ -1379,7 +1367,6 @@ describe("Codex auth context", () => {
       await expect(resolve(new Headers({
         authorization: `Bearer ${callerJwt("teammate@example.test")}`,
       }))).resolves.toMatchObject({ kind: "main", accountId: null });
-      // An unreadable caller identity fails closed.
       await expect(resolve(new Headers({
         authorization: "Bearer opaque-caller-token",
       }))).rejects.toBeInstanceOf(CodexAccountCooldownError);
@@ -1744,7 +1731,6 @@ describe("Codex auth context", () => {
       expect(probeCtx).toMatchObject({ kind: "pool", accountId: "pool-a" });
       const probeLeaseId = (probeCtx as { probeLeaseId?: string }).probeLeaseId;
       expect(probeLeaseId).toBeTruthy();
-      // The admitted request must not be blocked again downstream.
       expect(() => assertCodexAuthContextNotCooled(probeCtx)).not.toThrow();
 
       // A second concurrent request still gets the cooldown.
@@ -1796,7 +1782,6 @@ describe("Codex auth context", () => {
         modelId: "gpt-5.3-codex-spark",
       });
 
-      // Retired evidence cannot cool the account or create a new scope.
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.6-terra" }))
         .resolves.toMatchObject({ kind: "pool", accountId: "pool-a" });
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.3-codex-spark" }))
@@ -1808,7 +1793,6 @@ describe("Codex auth context", () => {
         modelId: "gpt-5.6-terra",
       });
 
-      // Manually typed retired ids have no quota-scope exception to ordinary cooldowns.
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.6-luna" }))
         .rejects.toBeInstanceOf(CodexAccountCooldownError);
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.3-codex-spark" }))
@@ -1852,7 +1836,6 @@ describe("Codex auth context", () => {
     }
     try {
       Date.now = () => now;
-      // Establish an ordinary binding; retired evidence must not move it.
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.6-terra" }))
         .resolves.toMatchObject({ kind: "pool", accountId: "pool-a" });
 
@@ -1867,7 +1850,6 @@ describe("Codex auth context", () => {
       expect(cfg.activeCodexAccountId).toBe("pool-a");
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.6-terra" }))
         .resolves.toMatchObject({ kind: "pool", accountId: "pool-a" });
-      // Repeated manually typed requests retain the same shared affinity.
       await expect(resolveCodexAuthContext(headers, cfg, "pool", { modelId: "gpt-5.3-codex-spark" }))
         .resolves.toMatchObject({ kind: "pool", accountId: "pool-a" });
     } finally {
@@ -2332,7 +2314,6 @@ describe("cooldown error surface", () => {
 
     expect(message).toContain("(main)");
     expect(message).not.toContain("__main__");
-    // No recorded source falls back to the default label rather than printing undefined.
     expect(message).toContain("source: default");
   });
 
@@ -2481,7 +2462,6 @@ test("pool exhaustion never falls back to an observed paused main caller", async
   await expect(resolveCodexAuthContext(headers, cfg, "pool", {
     requestScopedMainCredential: true,
   })).rejects.toBeInstanceOf(CodexMainProfileDrainingError);
-  // Direct remains caller-owned; the pause applies to Pool fallback, not unrelated callers.
   expect(await resolveCodexAuthContext(headers, cfg, "direct", {
     requestScopedMainCredential: true,
   })).toMatchObject({ kind: "main", accountId: null });

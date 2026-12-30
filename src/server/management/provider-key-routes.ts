@@ -1,9 +1,3 @@
-/**
- * Provider API-key pool and dashboard data-key routes.
- *
- * OAuth account login stays in oauth-account-routes.ts, which re-exports
- * the shared issuance helpers.
- */
 import { randomBytes, randomUUID } from "node:crypto";
 import { hasOwnProvider, isValidProviderName, saveConfigPreservingClaudeCode } from "../../config";
 import { isCodexAppServerProvider } from "../../config/schema/codex-app-server-references";
@@ -44,12 +38,8 @@ async function readJsonBody(req: Request): Promise<Record<string, unknown> | nul
   }
 }
 
-/**
- * The single place key-name rules live. The config read schema is deliberately
- * permissive so an existing config can never become unloadable; this is the write
- * boundary that keeps new junk out. A non-string name used to reach `.trim()` and
- * throw.
- */
+// The single place key-name rules live. The config read schema is deliberately permissive so an
+// existing config can never become unloadable; this is the write boundary that keeps new junk out.
 function validateKeyName(
   raw: unknown,
   opts: { required: boolean },
@@ -112,10 +102,6 @@ export function revokeApiKeyInProcess(config: OcxConfig, id: string): boolean {
   return true;
 }
 
-/**
- * The key pool reports a config it could not write like a key it does not know. Name a file from a later build
- * instead: a caller limited to switching accounts skips the early check, and the file can change after it.
- */
 function keyChangeFailed(error: string, status: number): Response {
   assertPersistedConfigNotNewer();
   return jsonResponse({ error }, status);
@@ -294,7 +280,6 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
         commitProviderPatch(config, () => { removeExpiredApiKeyRotations(config); }, saveConfigPreservingClaudeCode);
         reconcileLiveStateStores();
       } catch (error) {
-        // The list is readable without this cleanup, and an expired rotation no longer authenticates.
         if (!isConfigWriteRefusal(error)) throw error;
       }
     }
@@ -322,7 +307,6 @@ export async function handleProviderKeyRoutes(ctx: ManagementContext): Promise<R
       } } : {}),
       usage: rollup.get(k.id) ?? { requests7d: 0, totalRequests: 0 },
     }));
-    // Read after the views: the first key with budgets is what creates the store this reports on.
     const budgetHistory = apiKeyBudgetHistoryState();
     return jsonResponse({
       keys: keyViews,

@@ -1,9 +1,3 @@
-/**
- * `ocx restore --set-aside-interrupted`: the way out when interrupted evidence cannot say what is ours.
- *
- * It keeps config.toml and the profile exactly as they are, backs the evidence up privately and takes it out of use. A
- * person types it. Nothing calls it on its own.
- */
 import { existsSync, readFileSync } from "node:fs";
 import { setCodexEvidenceAside } from "./change-record";
 import { assertCodexHomeOwner, codexHomeIsAbsent } from "./codex-home-owner";

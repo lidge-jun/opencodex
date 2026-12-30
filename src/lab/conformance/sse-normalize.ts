@@ -47,13 +47,3 @@ export function normalizeSseBytes(bytes: Uint8Array, sourceProtocol: string): No
   }
   return events;
 }
-
-export function eventsFromBridgeFrames(
-  frames: Array<{ event?: string; data: Record<string, unknown> }>,
-): NormalizedEvent[] {
-  return frames.map((frame, ordinal) => ({
-    event: frame.event ?? (typeof frame.data.type === "string" ? frame.data.type : "message"),
-    data: frame.data,
-    ordinal,
-  }));
-}

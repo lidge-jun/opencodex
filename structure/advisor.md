@@ -209,8 +209,8 @@ re-exported by `src/advisor/settings.ts`) compares trimmed, case-insensitive mod
 When `advisor.model` names the worker, a distinct `advisor.fallbackModel` replaces it. Without one,
 the runtime omits the plan, tool, preflight and notice, logging one `[advisor] skipped same-model worker=<id>` line.
 Each consultation resolves live settings; a new same-model conflict yields `blocked: "settings"`
-without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External
-MCP/CLI (`src/advisor/external-consult.ts`) is exempt because its worker string is client-reported, not routed.
+without dispatch. Consultation, dedup, activity, cooldown and logs use the effective model. External MCP/CLI (`src/advisor/external-consult.ts`) knows only the worker name the client reports or a transcript holds. `resolveAdvisorModelForReportedWorker` compares its model id with that of `advisor.model`, without the provider, which the proxy cannot know. The name counts as itself and as what it stands for here: an alias, a name generated for Claude clients or an entry of `claudeCode.modelMap`. The report can only choose between the two models the user has configured, so it needs no proof.
+On a match a distinct `advisor.fallbackModel` answers. Without one the primary still answers, because somebody asked for this consultation, and the result has `sameModelAsWorker` and a note that it is no independent opinion. A combo or policy, an unknown name and a missing one count as a different model.
 
 The loopback call re-enters the normal data plane, so model resolution, provider auth, effort
 mapping, and usage accounting are the routing authority's job. Any model string the router

@@ -13,15 +13,6 @@ function isOpenableUrl(url: string): boolean {
   }
 }
 
-/**
- * The authorization URL of a login in progress: selectable text, a copy button,
- * and a manual open — the single owner for every login surface (workspace panel,
- * add-provider modal, Codex account modal, native main-account reauth).
- *
- * `openLabel` exists because "Didn't open?" is only true when something tried to
- * open a browser. A device grant and a login whose operator declined the
- * automatic launch never did, so for them the link is simply the way in.
- */
 export function LoginUrlBlock({ url, openLabel }: { url: string; openLabel?: string }) {
   const t = useT();
   const { outcomeFor, copy } = useCopyFeedback<string>();
@@ -35,10 +26,6 @@ export function LoginUrlBlock({ url, openLabel }: { url: string; openLabel?: str
     : outcome === "unavailable"
       ? t("prov.linkCopyUnavailable")
       : t("prov.copyLink");
-  // The authorization URL comes from the provider's login flow, so it is not
-  // inherently trustworthy: only offer navigation for schemes a browser can
-  // safely open. Unsafe or malformed values stay visible and copyable but are
-  // never rendered as a clickable link.
   const canOpen = isOpenableUrl(url);
 
   return (
@@ -64,12 +51,6 @@ export type LoginHintData = {
   url?: string;
   deviceCode?: string;
   instructions?: string;
-  /**
-   * What the proxy reported about opening the browser itself. Absent from older
-   * servers and from surfaces with no server launch; only `"failed"` changes
-   * what is shown, because `"started"` proves a launcher ran, not that a page
-   * rendered.
-   */
   browserLaunch?: BrowserLaunch;
 };
 
@@ -86,22 +67,6 @@ export type LoginHintPaste = {
   onSubmit: () => void;
 };
 
-/**
- * The single renderer for a login in progress, on every surface that can start
- * one: the provider workspace panel, the add-provider modal, and the Codex
- * account modal.
- *
- * It exists because those surfaces each used to render a different subset — one
- * showed the device code but had no paste field, another had the paste field
- * and dropped the device code, and a third showed nothing at all. Which
- * affordances a user gets is a property of the provider's flow, not of which
- * dialog they happened to open.
- *
- * Order is deliberate: the device code first because it is the short thing a
- * human has to type, then the URL, then any provider prose, then the paste
- * fallback for when the browser cannot reach the loopback callback. Device
- * grants poll for approval instead: their human code is not a callback code.
- */
 export function LoginHint({ hint, paste, providerId }: { hint: LoginHintData; paste?: LoginHintPaste; providerId?: string }) {
   const t = useT();
   const deviceCopy = useCopyFeedback<string>();
@@ -121,11 +86,6 @@ export function LoginHint({ hint, paste, providerId }: { hint: LoginHintData; pa
   // Nothing tried to open a browser for a device grant or a declined launch, so
   // the link is labelled as the way in rather than as a recovery.
   const openLabel = deviceCode || hint.browserLaunch === "skipped" ? t("prov.openSignInPage") : undefined;
-  // Copy the code and open the page in one click, the way device logins usually
-  // go: the user lands on a page asking for a code that is already on their
-  // clipboard. The copy is started before the open so it still runs inside the
-  // click's user activation; the code stays on screen either way. Inside the
-  // desktop app the new window is handed to the default browser by the shell.
   const copyAndOpen = deviceCode && isOpenableUrl(url)
     ? () => {
       deviceCopy.copy(deviceCode, deviceCode);

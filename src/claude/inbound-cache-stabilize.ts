@@ -1,23 +1,3 @@
-/**
- * Claude Code appends growing `<total_tokens>…</total_tokens>` footers (and
- * occasional TaskCreate nudges) into system text that becomes Responses
- * `instructions`. That churn breaks Muse/Go prefix cache on the instructions
- * prefix even when tools stay stable. Strip dynamics from instructions;
- * drop token footers and surface the latest TaskCreate notice on `input` instead.
- *
- * Peeling is identified by harness shape: only a trailing, unfenced,
- * canonical notice at the end of instructions is removed. An unmatched fence
- * opener covers through EOF. No match → the original string is returned
- * byte-for-byte. The matcher is content identity only; `translateAnthropicRequest`
- * requires `claudeCode.stabilizePromptCache: true` before this helper runs. Claude Code
- * writes `<total_tokens>N tokens left</total_tokens>`.
- *
- * TaskCreate nudge text has drifted across Claude Code builds; match the
- * known exact paragraphs (legacy + 2.1.263 "tracking progress" form) as
- * trailing alternatives so a mid-session nudge cannot pin older footers
- * above it and flip `instructions` after a previously stable peel.
- */
-
 const TOTAL_NOTICE_RE = /^<total_tokens>[0-9]+ tokens left<\/total_tokens>$/;
 
 /** Legacy Claude Code TaskCreate reminder (pre-"tracking progress"). */

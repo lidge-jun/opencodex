@@ -1,8 +1,5 @@
-/**
- * Dependency-free OpenRouter routing contract shared by the proxy and the dashboard bundle:
- * the canonical destination check, the endpoint-list route path, and the shape of one row of
- * that list. Keep it free of runtime imports; the dashboard compiles it without Node types.
- */
+// Dependency-free OpenRouter routing contract shared by the proxy and the dashboard bundle: the canonical
+// destination check, the endpoint-list route path, and the shape of one row of that list.
 
 /** Management route listing the inference providers OpenRouter can serve one model through. */
 export const OPENROUTER_ENDPOINTS_PATH = "/api/providers/openrouter-endpoints";

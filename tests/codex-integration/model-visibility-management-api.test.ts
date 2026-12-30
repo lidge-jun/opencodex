@@ -74,8 +74,6 @@ async function put(body: unknown): Promise<Response> {
 describe("atomic model visibility management", () => {
   test("catalog busy maps management and v1 models to 503 startup to warn-skip and system-env to skip", async () => {
     const management = await Bun.file(new URL("../../src/server/management-api.ts", import.meta.url)).text();
-    // The catalog-busy mapping moved into the serve-options leaf when src/server/index.ts
-    // became a facade, then into the /v1/models route leaf (#9636).
     const server = await Bun.file(new URL("../../src/server/index/serve-models-route.ts", import.meta.url)).text();
     const prewarm = await Bun.file(new URL("../../src/cli/catalog-prewarm.ts", import.meta.url)).text();
     const systemEnv = await Bun.file(new URL("../../src/server/system-env.ts", import.meta.url)).text();
@@ -364,7 +362,6 @@ describe("atomic model visibility management", () => {
   });
 
   test("an unknown native id is still rejected (#2886)", async () => {
-    // The validation set widens to what this build knows, not to anything a caller names.
     const before = loadConfig();
     expect((await put({
       scope: "models",
@@ -432,7 +429,6 @@ test("an invalid trailing target leaves a mixed OpenAI provider-group update ato
   saveConfig(config);
 
   for (const enabled of [false, true]) {
-    // Both valid targets would change state before the final invalid target is reached.
     config.disabledModels = enabled ? ["other/keep", "openai/gpt-5.5", "gpt-5.6-luna"] : ["other/keep"];
     saveConfig(config);
     const before = structuredClone(config);
@@ -542,7 +538,6 @@ test("drifted file-backed model reads project arrival disables without changing 
     config.providers[provider]!.models!.push("local-extra");
     const before = structuredClone(config);
     const diskBefore = readFileSync(join(TEST_DIR, "config.json"), "utf8");
-    // The same inventory is publishable as a synthetic caller: provenance is the difference.
     const syntheticRows = await listManagementModelRows(structuredClone(config), { entitlementWaitMs: 0 });
     expect(syntheticRows.find(row => row.namespaced === `${provider}/c`)?.disabled).toBe(true);
 

@@ -58,7 +58,6 @@ export interface ManagementApiDeps {
   getClaudeInterceptState?: typeof import("../../claude/intercept/runtime").getClaudeInterceptState;
   /** Reconciliation seam for field-scoped rollback tests. */
   reconcileClaudeFirstPartySettings?: typeof import("../../claude/first-party-settings").reconcileClaudeFirstPartySettings;
-  /** Read-only process-local aggregate metrics; absent keeps the scrape route unavailable. */
   requestMetrics?: RequestMetricsSnapshotter;
   checkPackageUpdate?: (channel: Channel) => Promise<UpdateCheckResult>;
   /** Test seam for the dashboard restart supervisor check (src/update/worker-launch.ts). */
@@ -77,7 +76,6 @@ export interface ManagementApiDeps {
   createManagementConvergeCodex?: (config: Readonly<OcxConfig>) => ConvergeCodex;
   /** Test-only destination for best-effort Claude agent-definition sync. */
   claudeAgentConfigDir?: string;
-  /** Startup-health seam keeps route tests from launching platform probes. */
   getCachedStartupHealth?: (config: Pick<OcxConfig, "codexAutoStart">) => Promise<StartupHealth>;
   /**
    * Persistence seam for route-level tests. Production leaves this unset and uses
@@ -86,21 +84,10 @@ export interface ManagementApiDeps {
    * OPENCODEX_HOME (incident: devlog 260730.../070).
    */
   saveConfigPreservingClaudeCode?: (config: OcxConfig) => void;
-  /**
-   * Catalog seam for the Grok toggle (WP2, devlog 260803_integrations_toggle_all
-   * Rev 3 N2). Production leaves this unset and the route dynamic-imports the
-   * real one — a static import would close a cycle with management-api.ts.
-   * Tests stub it to orphan the fixture file mid-fetch (the r7 recheck test).
-   */
   fetchAllModels?: (config: OcxConfig) => Promise<CatalogModel[]>;
   /** Codex role auto-assign's one sizing model call; route tests answer it without a provider. */
   completeCodexRoleSizing?: import("./codex-role-auto-assign").CompleteRoleSizing;
   loadCodexRoleCapability?: import("../../codex/role-capability").LoadCapability;
-  /**
-   * Writer seam for the Grok toggle: lets a test place the file in any state
-   * between the pre-write recheck and the write itself (the r8 post-inspection
-   * tests). Production leaves this unset and uses the real writer.
-   */
   injectGrokConfig?: typeof injectGrokConfig;
   /** Desktop mutation seams keep route tests inside temporary config libraries. */
   removeDesktop3pStandardPivot?: typeof removeDesktop3pStandardPivot;
@@ -123,16 +110,8 @@ export interface ManagementApiDeps {
     action: StartupInstallAction,
     options?: { repair?: boolean },
   ) => Promise<{ message: string }>;
-  /**
-   * Native-main profile persistence seam for server-boundary tests. Production
-   * leaves this unset, so the route creates its normal NativeProfileManager.
-   */
-  /**
-   * Codex app-server restart seam (devlog/_fin/260815_gui_codex_restart).
-   * Grouped rather than three separate fields: the route is an adapter over one
-   * service, and a route test that could not stub it would really terminate the
-   * developer's own Codex app-servers.
-   */
+  // Grouped rather than three separate fields: the route is an adapter over one service, and a route
+  // test that could not stub it would really terminate the developer's own Codex app-servers.
   codexRestartService?: {
     readState: typeof readCodexAppServerState;
     performRestart: typeof performCodexRestart;

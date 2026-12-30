@@ -50,7 +50,6 @@ import {
   unbindCodexAccountEgressConfig,
   type CodexAccountEgressBinding,
 } from "../codex/account-egress-runtime";
-// The state module alone: the scheduler and its aggregation stay behind the dynamic import below.
 import { TELEMETRY_ENV_OPT_OUT_REFRESH_MS, endTelemetryEnvOptOut, recordTelemetryEnvOptOut } from "../telemetry/state";
 import { telemetryProfilePath } from "../telemetry/profile/paths";
 
@@ -128,7 +127,6 @@ async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolea
     ]);
   const runtime = readRuntimePort(process.pid);
   const config = loadConfig();
-  // An explicit catalog tick on a hub is not permission to enroll its local clients.
   if (!runtime || !current() || !localClientSyncAllowed(config)) return [];
   return syncEnabledClientIntegrations(runtime.port, config, {}, { unattended: { isCurrent: current } });
 }
@@ -164,17 +162,11 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
     // Opt-in: the tick itself is a no-op unless config.quotaResetNotify is enabled with a
     // sink, and the interval is unref'd, so a default install pays one dormant timer.
     startQuotaResetPoller();
-    // The configured cadence is resolved out of band: reading it here would put a static edge
-    // to the config barrel on the load-time path the quota boundary guard pins.
     void import("../quota/reset-poller")
       .then(poller => poller.syncQuotaResetPollerCadence())
       .catch(() => {
         // The next tick adopts it.
       });
-    // Default-on: explicit false or a zero cadence makes ticks dormant. Both startup
-    // and interval timers are unref'd. The scheduler
-    // module keeps every heavy import inside its tick, so naming it statically here
-    // costs a module record and nothing else.
     setCatalogAutoRefreshClientFanout(refreshConnectedClientsAfterCatalogChange);
     startCatalogAutoRefresh();
     const configDir = getConfigDir();
@@ -332,14 +324,6 @@ function releaseOwnerSynchronously(owner: LeaseOwner): "inactive" | "shared" | "
   return "last";
 }
 
-/**
- * Acquire one server's lease on process-wide singleton loops.
- *
- * The first live server starts the loops. Later servers only add a reference and
- * become the current policy sink; out-of-order release restores the newest
- * remaining sink. The final release owns timer and Worker teardown. Resources
- * registered while this server starts are released with this exact lease.
- */
 export function acquireServerBackgroundLifecycle(
   applyPolicy: PolicyApply,
   config: OcxConfig,
@@ -416,8 +400,6 @@ export function acquireServerBackgroundLifecycle(
     },
     release() {
       if (releaseFlight) return releaseFlight;
-      // Default installs have no low-quota write. Preserve synchronous owner removal;
-      // an unconditional await here extends process-global ownership into later starts.
       if (!owner.lowQuota.hasPendingSave()) releaseFlight = finishRelease();
       else releaseFlight = owner.lowQuota.flush().then(finishRelease, finishRelease);
       return releaseFlight;

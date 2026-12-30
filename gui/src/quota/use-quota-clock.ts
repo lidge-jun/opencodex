@@ -1,15 +1,3 @@
-/**
- * Unified countdown clock & polling cadence for every quota surface.
- *
- * Solves two long-standing inconsistencies:
- * 1. Multiple independent `setInterval` timers per chip/table row — replaced with one shared
- *    visibility-aware clock bucket per granularity (`1s`, `30s`, `60s`) plus bounded reset-boundary
- *    wakeups so countdowns and reset transitions stay synchronized across the dashboard.
- * 2. Hardcoded 15s / 30s / 60s polling split — `useQuotaPollingCadence` reads the user's
- *    `QuotaLiveRefreshSetting` (`quota-live-refresh-pref.ts`) so turning live updates off stops
- *    polling everywhere and dialing the interval adjusts cadence uniformly (with optional per-route
- *    safety floors for legacy uncached endpoints).
- */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDataSurface } from "../data-surface";
 import {
@@ -103,7 +91,7 @@ export function resetSharedQuotaClocksForTests(): void {
   clockBuckets.clear();
 }
 
-export interface UseQuotaClockOptions {
+interface UseQuotaClockOptions {
   /** Shared tick granularity in ms (default 30_000; pass 1000 for live second countdowns). */
   tickMs?: number;
   /** Disable ticking (e.g. when a deterministic `overrideNow` is supplied in tests). */
@@ -116,9 +104,6 @@ export interface UseQuotaClockOptions {
   overrideNow?: number;
 }
 
-/**
- * Subscribe to the single shared quota clock plus an optional exact reset-boundary wakeup.
- */
 export function useQuotaClock(options: UseQuotaClockOptions = {}): number {
   const { tickMs = 30_000, enabled = true, nextResetAt, resetAtCandidates, overrideNow } = options;
   const [now, setNow] = useState<number>(() => overrideNow ?? Date.now());
@@ -168,10 +153,6 @@ export function useQuotaClock(options: UseQuotaClockOptions = {}): number {
   return overrideNow ?? now;
 }
 
-/**
- * Pure cadence resolver honoring `QuotaLiveRefreshSetting`.
- * Returns `undefined` when live updates are disabled, or `max(floorSeconds, intervalSeconds) * 1000`.
- */
 export function resolveQuotaPollIntervalMs(
   pref: QuotaLiveRefreshPref,
   options: { floorSeconds?: number } = {},
@@ -181,20 +162,11 @@ export function resolveQuotaPollIntervalMs(
   return Math.max(floor, pref.intervalSeconds) * 1000;
 }
 
-/**
- * Unified polling cadence hook honoring `QuotaLiveRefreshSetting`.
- * Surfaces reading cache-backed `/api/unified-quotas` use the user's exact interval (5–600s,
- * default 15s); legacy endpoints can pass a safety `floorSeconds` while still honoring off/slower choices.
- */
 export function useQuotaPollingCadence(options: { floorSeconds?: number } = {}): number | undefined {
   const pref = useQuotaLiveRefreshPref();
   return resolveQuotaPollIntervalMs(pref, options);
 }
 
-/**
- * Read `GET /api/unified-quotas` through the shared data-surface cache with unified polling cadence
- * and an explicit `refresh()` action that requests `?refresh=1`.
- */
 export function useUnifiedQuotaSnapshot(
   apiBase: string,
   options: { provider?: string; enabled?: boolean; floorSeconds?: number } = {},

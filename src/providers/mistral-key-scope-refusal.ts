@@ -4,25 +4,16 @@ import { carryReplayRefusal, carryReplayRefusalToClient } from "../lib/upstream-
 import type { OcxProviderConfig } from "../types";
 import type { RequestFailureCause } from "../usage/telemetry-contract";
 
-/**
- * Narrow refusal parser for Mistral's HTTP 403 `APIKeyScope.*` model-scope denial.
- *
- * A Vibe-scoped Mistral API key is valid for Vibe-scoped models, while `GET /v1/models` can still
- * list models (such as `zai-glm-5-4`) that `POST https://api.mistral.ai/v1/chat/completions`
- * refuses with HTTP 403:
- * `Model <id> is not available for API key with scope APIKeyScope.<scope>`.
- *
- * That refusal is a per-model scope policy on a working credential — never a revoked/expired key
- * and never a reason to auto-pause or globally cool the key. Only canonical key-auth Mistral Chat
- * (`https://api.mistral.ai/v1`) responses carrying that exact bounded sentence match.
- */
+// Narrow refusal parser for Mistral's HTTP 403 `APIKeyScope.*` model-scope denial. That refusal is a
+// per-model scope policy on a working credential — never a revoked/expired key and never a reason to
+// auto-pause or globally cool the key.
 
 const MAX_REFUSAL_CHARS = 8 * 1024;
 const MODEL_SCOPE_REFUSAL = /^Model\s+([A-Za-z0-9._:/-]{1,128})\s+is not available for API key with scope\s+(APIKeyScope\.[A-Za-z0-9_-]{1,64})\.?$/i;
 const AUTH_ERROR_TYPES = new Set(["authentication_error", "invalid_api_key"]);
 const AUTH_ERROR_CODES = new Set(["invalid_api_key", "authentication_error", "expired_token", "unauthorized"]);
 
-export interface MistralKeyScopeRefusal {
+interface MistralKeyScopeRefusal {
   readonly model: string;
   readonly scope: string;
 }
@@ -62,10 +53,7 @@ function matchSentence(raw: string): MistralKeyScopeRefusal | null {
   };
 }
 
-/**
- * Parse a bounded HTTP 403 body for Mistral's exact `APIKeyScope.*` model-scope sentence.
- * Rejects non-403 statuses, oversized payloads, authentication envelopes, and unrelated 403 text.
- */
+/** Parse a bounded HTTP 403 body for Mistral's exact `APIKeyScope.*` model-scope sentence. */
 export function parseMistralKeyScopeRefusal(status: number, bodyText: string): MistralKeyScopeRefusal | null {
   if (status !== 403 || typeof bodyText !== "string" || bodyText.length === 0 || bodyText.length > MAX_REFUSAL_CHARS) {
     return null;

@@ -2,11 +2,6 @@ import { OPENAI_PROVIDER_TIER_VERSION } from "../types/wire";
 import type { OcxConfig } from "../types";
 import { getConfigPath } from "./paths";
 
-/**
- * Version fields that change what the rest of `config.json` means, with the highest value this build
- * understands. A higher number means a later build wrote the file, so this build may neither load it
- * nor write it. The `config` row of `src/state/formats.ts` carries the same number.
- */
 export const CONFIG_VERSION_LIMITS: Readonly<Record<string, number>> = Object.freeze({
   openaiProviderTierVersion: OPENAI_PROVIDER_TIER_VERSION,
 });

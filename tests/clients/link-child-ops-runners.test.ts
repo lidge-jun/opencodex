@@ -196,7 +196,6 @@ describe("sync runner", () => {
     const ssh = fakeSsh({ sync: [SYNCED] });
     expect(await run(runSyncItem, record(), job("sync", "none", "auto"), makeEnv(ssh, { autoSyncAllowed: () => false }).env)).toEqual({ state: "busy", reason: "link-active" });
     expect(ssh.calls).toEqual([]);
-    // A manual sync never asks.
     expect(await run(runSyncItem, record(), job("sync"), makeEnv(ssh, { autoSyncAllowed: () => false }).env)).toMatchObject({ state: "succeeded" });
   });
 });
@@ -389,7 +388,6 @@ describe("update runner", () => {
     makeEnv(ssh, { observe: async () => outcome, ...overrides });
   const ok = () => fakeSsh({ sync: [SYNCED], apply: [applied(0)] });
 
-  // A manual update of an ephemeral record replants (tests/clients/link-child-fleet-recognition.test.ts); the sweep never does.
   test("an automatic update of an ephemeral record is unsupported with no SSH", async () => {
     const ssh = fakeSsh();
     expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update", "none", "auto"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
@@ -410,7 +408,6 @@ describe("update runner", () => {
       .toEqual({ state: "offline", reason: "ssh-failed" });
     expect(await run(runUpdateItem, record(), job("update"), updateEnv(ssh, { state: "owner-action", reason: "legacy-ocx", observation: null, probe: null }).env))
       .toEqual({ state: "owner-action", reason: "legacy-ocx" });
-    // 4529522000: an ocx-child selected without childKind observes succeeded with no probe.
     expect(await run(runUpdateItem, record(), job("update"), updateEnv(ssh, { state: "succeeded", reason: null, observation: null, probe: null }).env))
       .toEqual({ state: "unsupported", reason: "ephemeral" });
     expect(ssh.kinds()).toEqual(["sync", "sync", "sync"]);

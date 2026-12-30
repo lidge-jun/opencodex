@@ -1,10 +1,4 @@
-/**
- * The one place that opens the usage ledger for reading.
- *
- * Every reader addresses rows by their byte offset in the ledger and never touches a file
- * descriptor, so how the ledger is stored stays a decision of this module. Appending
- * (`log.ts`) and replacing the file (`ledger-retention.ts`) are not reads and stay with their owners.
- */
+/** The one place that opens the usage ledger for reading. */
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { fillLedgerGap, openLedgerPiece, readLedgerLayout, UsageLedgerIncompleteError, type LedgerIdentity, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
 import type { LedgerPart } from "./ledger-part";
@@ -43,10 +37,7 @@ export interface UsageLedgerFile {
   revision(): UsageLogRevision;
   /** The same facts at full precision. */
   stat(): UsageLedgerStat;
-  /**
-   * Reads ledger bytes from `position` into `target`. May return fewer bytes than asked for;
-   * 0 means the ledger ends at `position`.
-   */
+  /** Reads ledger bytes from `position` into `target`. */
   read(target: Buffer, targetOffset: number, length: number, position: number): number;
   /** Row bytes between two offsets, without the filler that follows a renamed file. */
   storedBytes(from: number, to: number): number;

@@ -1,4 +1,4 @@
-/** Cached Intl formatters — avoids reconstructing on every render/call. */
+import type { TFn } from "./i18n/shared";
 
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 
@@ -34,9 +34,14 @@ const CREDIT_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
   timeZoneName: "shortOffset",
 };
 
+const MEDIUM_DATE_TIME_OPTIONS: Intl.DateTimeFormatOptions = {
+  dateStyle: "medium",
+  timeStyle: "short",
+};
+
 const dateFormatters = new Map<string, Intl.DateTimeFormat>();
 
-function cachedDateFormatter(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+export function cachedDateFormatter(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = cacheKey(locale, options);
   let fmt = dateFormatters.get(key);
   if (!fmt) {
@@ -44,6 +49,31 @@ function cachedDateFormatter(locale: string | undefined, options: Intl.DateTimeF
     dateFormatters.set(key, fmt);
   }
   return fmt;
+}
+
+export function formatMediumDateTime(value: string | number | Date | undefined, locale: string | undefined): string | null {
+  if (value === undefined || value === "") return null;
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return cachedDateFormatter(locale, MEDIUM_DATE_TIME_OPTIONS).format(date);
+}
+
+export function formatTimestamp(ms: number | undefined, locale: string, fallback = "\u2014"): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms <= 0) return fallback;
+  return new Date(ms).toLocaleString(locale);
+}
+
+export function formatOptionalPct(value: number | null | undefined, unavailable = "\u2014"): string {
+  return typeof value === "number" && Number.isFinite(value) ? `${Math.round(value * 100)}%` : unavailable;
+}
+
+export function formatContextWindow(value: number | undefined, t: TFn): string | null {
+  if (!value) return null;
+  // Providers report 2^20 (1048576); dividing by 1e6 would render as "1.048576M".
+  if (value >= 1_048_576) return t("claudeDesktop.contextM", { n: Math.round(value / 1_048_576) });
+  return value >= 1_000_000
+    ? t("claudeDesktop.contextM", { n: value / 1_000_000 })
+    : t("claudeDesktop.contextK", { n: Math.round(value / 1_000) });
 }
 
 export function formatCreditDate(iso: string, locale?: string): string {
@@ -66,23 +96,12 @@ const USD_ESTIMATE_FORMAT = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 4,
 });
 
-/**
- * Format a USD cost estimate for display. Returns "—" when unavailable.
- * The amount is a fixed `$1.2345` regardless of locale: the Logs column header and the CLI
- * usage report both print `~$`, and `Intl` under ko/zh renders `US$`, which read as a
- * different unit. The locale parameter is kept so callers stay source-compatible.
- */
 export function formatEstimatedUsdValue(value: number, _locale?: string): string {
   if (!Number.isFinite(value) || value < 0) return "\u2014";
   return `~${USD_ESTIMATE_FORMAT.format(value)}`;
 }
 
-/**
- * Display width of a remaining-time string. `short` spells whole days out ("1 Tag", "2 Tage",
- * "1 day") and abbreviates the smaller units ("2 Std. 59 Min."); `narrow` is the compact table
- * form ("6d 10h", "45m").
- */
-export type RemainingTimeStyle = "short" | "narrow";
+type RemainingTimeStyle = "short" | "narrow";
 
 type DurationUnit = "day" | "hour" | "minute" | "second";
 
@@ -91,14 +110,6 @@ function formatUnit(value: number, unit: DurationUnit, locale: string | undefine
   return cachedNumberFormat(locale, { style: "unit", unit, unitDisplay }).format(value);
 }
 
-/**
- * Time left until `targetMs` in at most two units, pluralized by the locale through `Intl`:
- * seconds under a minute, minutes under an hour, hours and minutes under a day, and days and
- * hours from there ("45 Sek.", "59 Min.", "2 Std. 59 Min.", "1 Tag 3 Std.", "6 Tage 10 Std.").
- * A zero second unit is left out ("3 Std.", "1 Tag"). Seconds round up, so the text reads
- * "1 Sek." until the instant passes rather than "0 Sek." before it. Returns null when the
- * target is not in the future or not a finite time, so callers can show their expired copy.
- */
 export function formatRemainingTime(
   targetMs: number,
   locale?: string,

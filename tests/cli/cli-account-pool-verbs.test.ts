@@ -2,14 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { cmdClearCooldown, cmdPause, cmdPauseExhausted, cmdRoutes } from "../../src/cli/account-extended";
 import type { AccountDeps } from "../../src/cli/account-api";
 
-/**
- * #2702: pause, resume, and pause-exhausted existed as server routes with
- * no CLI caller, so steering the account pool was dashboard-only.
- *
- * The requests are asserted, not just the output. A verb that prints the right sentence while
- * calling the wrong route or method is the failure these tests exist to catch -- and the
- * method is a real trap here, since the issue reports POST and the server implements PUT.
- */
 interface Captured {
   method: string;
   path: string;
@@ -426,10 +418,6 @@ describe("generic OAuth pool-settings contract (#695)", () => {
   });
 
   test("a generic pool that reports inert false is live, not unknown", async () => {
-    // `inert: false` used to be lumped in with the malformed bodies above, which made the CLI
-    // render a threshold the kernel is actually applying as "threshold support is unknown" --
-    // the opposite of the truth. The three states are distinct: true is stored-but-not-applied,
-    // false is applied, absent is a server that does not speak the field at all.
     const out = capture();
     try {
       expect(await cmdAutoSwitch(

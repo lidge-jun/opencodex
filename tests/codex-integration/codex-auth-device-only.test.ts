@@ -101,7 +101,6 @@ describe("codexAuthMethod device-only enforcement", () => {
     expect(result.flow).toBe("device");
     expect(result.data.deviceCode).toBe("ABCD-EFGH");
     expect(result.data.authMethod).toBe("device-only");
-    // Even with openBrowser:true the hub opens nothing: the page belongs on another device.
     expect(result.opened).toBe(0);
   });
 

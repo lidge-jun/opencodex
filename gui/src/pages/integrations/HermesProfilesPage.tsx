@@ -7,11 +7,6 @@ import IntegrationStateBadge from "./IntegrationStateBadge";
 import FileIntegrationPage from "./FileIntegrationPage";
 import { loadHermesProfiles } from "./hermes-profile-api";
 
-/**
- * Hermes keeps one config.yaml per profile (#7674). With only the default
- * profile this page is the plain Hermes page; with named profiles it adds a
- * picker, and the controls below act on the selected profile alone.
- */
 export default function HermesProfilesPage({ apiBase, active = true }: { apiBase: string; active?: boolean }) {
   const t = useT();
   const [chosen, setSelected] = useState("default");

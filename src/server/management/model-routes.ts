@@ -7,15 +7,6 @@ import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
 import { isExportModelNames, supportsAliasModelNames } from "../../clients/config-export/model-names";
 
 /**
- * Codex parses a catalog entry's `input_modalities` as a closed enum, and one out-of-enum
- * value makes it reject the ENTIRE catalog file — plugins, apps and MCP servers all stop
- * loading over one model's metadata (#759).
- *
- * The catalog writer normalizes on the way out, but a rejected value stored here would still
- * be handed back to the GUI and CLI as if it were real, and the offline `ocx models add` path
- * already refuses it. Validate at ingress so all three paths agree.
- */
-/**
  * The modalities a declaration may carry. `video` is missing on purpose: the wire carries text
  * and image parts, so advertising it would be a promise no request path can keep.
  */
@@ -67,7 +58,6 @@ function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?:
   return { values: [...canonicalizeListedReasoningLevels(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
-/** Default effort must be a ladder member that the declared ladder actually includes. */
 function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined): { value?: string; error?: string } {
   if (raw === undefined) return {};
   if (raw === null) return { value: undefined };
@@ -204,15 +194,6 @@ function summarizeExportedModels(client: ExportClientId, document: unknown): { m
   return EXPORT_CLIENTS[client].summarize(document);
 }
 
-/**
- * What a recent arrival looks like in the picker (#8236), by the same rules the catalog applies:
- * a disabled slug hides it, and a non-empty provider selection shows only what it names.
- * `auto-disabled` means the `off` policy disabled it (or a row from before that was recorded),
- * `disabled` that someone else did; `not-selected` that the selection leaves it out.
- * `rows` is the provider's cached discovery, read passively: an Antigravity base inherits the
- * disable of its known tiers and is selected through any of them, exactly as
- * `filterCatalogVisibleModels` decides. Without cached rows those family rules have nothing to read.
- */
 function arrivalState(
   config: OcxConfig,
   provider: string,
@@ -233,7 +214,6 @@ function arrivalState(
 
 const MODEL_ID_LIST_ERROR = "models must be an array of model ids";
 
-/** The model ids of a request that replaces a list. Only an empty array clears it, so anything without an id is refused. */
 function modelIdList(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const ids = value.filter((entry): entry is string => typeof entry === "string");
@@ -377,10 +357,6 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   if (providerAliasMatch && req.method === "PUT") {
     let name: string;
     try { name = decodeURIComponent(providerAliasMatch[1]!); } catch { return jsonResponse({ error: "invalid provider encoding" }, 400); }
-    // `keys` is not a provider name: `/api/providers/keys/alias` is the API-KEY POOL's rename
-    // endpoint (oauth-account-routes.ts), and model routes are dispatched BEFORE it. Without
-    // this guard the alias route matched `name = "keys"`, found no such provider, and returned
-    // 404 for every key-pool rename.
     if (name === "keys") return null;
     // Own keys only: `__proto__` or `constructor` would otherwise resolve to Object.prototype.
     if (!hasOwnProvider(config.providers, name)) return jsonResponse({ error: `provider '${name}' not found` }, 404, req, config);
@@ -724,14 +700,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     try {
       destination = spec.destination(process.env);
     } catch (error) {
-      // A client's own environment override can name a path the resolver
-      // refuses — a relative value, which this process and the client would
-      // resolve against different working directories. That is a
-      // user-correctable configuration error, not a server fault, so it leaves
-      // this boundary as a bounded 400 instead of escaping handleManagementAPI
-      // as a generic 500 and stripping the message that says how to fix it.
-      // `integrations/state.ts` and `integrations/writer.ts` already catch the
-      // same error on their paths; this route was the one that did not.
+      // A client's own environment override can name a path the resolver refuses — a relative value,
+      // which this process and the client would resolve against different working directories.
       if (!(error instanceof ClientPathError)) throw error;
       return jsonResponse({ error: error.message }, 400, req, config);
     }
@@ -780,9 +750,6 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       destination,
       apiKeyEnv: spec.apiKeyEnv,
       exportHint: spec.exportHint,
-      // The client's own format and the exact bytes for it. The GUI previously
-      // re-serialized `config` as JSON, which is wrong for four of the six
-      // clients; `mediaType` also drives the download blob.
       format: built.format,
       mediaType: built.mediaType,
       text: built.text,
@@ -832,11 +799,6 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     const supportedNative = new Set([
       ...nativeModelRows(config).map(row => row.slug),
       ...accountNativeQualified,
-      // A model suppressed by an unconfirmed entitlement roster is absent from
-      // nativeModelRows, so validating against those rows alone rejected a model this build
-      // knows perfectly well and left the operator with no way to clear its disable key
-      // (#2886). Accepting the target says "this build knows this model", not "this account
-      // may use it" — visibility only writes disabledModels and routing stays gated.
       ...NATIVE_OPENAI_MODELS,
     ]);
     const targets: Array<{ id: string; native: boolean }> = [];
@@ -932,23 +894,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     return jsonResponse(config.customModels ?? []);
   }
 
-  /*
-   * Per-model overrides for a routed row, addressed by provider + upstream model id.
-   *
-   * Deliberately not a custom model. A custom model is a row the operator declares; this edits
-   * facts about a row that already exists, through the provider-level per-model maps the runtime
-   * already reads. Creating a custom model to change one field would replace the row's identity
-   * and its discovery provenance, which is the opposite of what an edit means.
-   *
-   * Every field is optional and `null` CLEARS the declaration rather than writing a default: that
-   * is what hands the fact back to the registry, the catalog and the provider, instead of pinning
-   * today's answer as an override that silently outlives the data it came from.
-   *
-   * Display name is not here on purpose. The row already has a dedicated editor for it
-   * (PUT /api/providers/{provider}/model-display-names) with its own provenance display; a second
-   * control writing the same key is two statements that can drift, and this endpoint's job is the
-   * capability axes nothing else edits.
-   */
+  // Per-model overrides for a routed row, addressed by provider + upstream model id.
   if (url.pathname === "/api/model-settings" && req.method === "PUT") {
     let parsedBody: unknown;
     try { parsedBody = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
@@ -1016,14 +962,6 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
         ladder = parsed.values ?? [];
       }
     }
-    /*
-     * Validated against the ladder this write leaves behind, not the one that happens to be stored:
-     * a caller replacing both in one request must not be rejected for the value it is replacing, and
-     * a default-only request must be judged against the ladder the model actually resolves — which
-     * may be the provider-level, registry, native or catalog one, not only a per-model entry.
-     * `inheritedModelReasoningEfforts` is what the clear case leaves behind: it removes the model's
-     * entry from a copy before resolving, so it answers the post-write state.
-     */
     const resultingLadder = ladder === undefined
       ? (Array.isArray(storedLadder) ? storedLadder : effectiveModelReasoningEfforts(config, provider, modelId))
       : (ladder ?? inheritedModelReasoningEfforts(config, provider, modelId));
@@ -1171,16 +1109,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       }
       publicationError = true;
     }
-    /*
-     * Drop this provider's live `/models` cache before converging.
-     *
-     * The gather bakes the resolved hints into the rows it caches, and on a cache hit it re-applies
-     * the config through `clampObservedModelLimits`, where a configured window may only LOWER the
-     * observed one. A raised or cleared override would therefore keep reading back the previous
-     * answer for the whole TTL, and a cleared modality or ladder would keep the baked one. Clearing
-     * the entry is what makes the save visible on the next read, the same reason
-     * `PUT /api/provider-context-caps` clears it per affected provider.
-     */
+    // Drop this provider's live `/models` cache before converging.
     clearModelCache(provider);
     let catalogRefresh: CatalogDisposition;
     if (publicationError) catalogRefresh = { status: "skipped", reason: "not-requested", retryable: true };
@@ -1326,9 +1255,6 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     return jsonResponse({ ok: true, catalogRefresh });
   }
 
-  // Per-provider catalog allowlist (issue #52): when a provider has a non-empty selectedModels list,
-  // only those ids ship to Codex's catalog / /v1/models. GET returns the CURRENT selection plus the
-  // FULL available set per provider (unfiltered — the picker needs everything to choose from).
   if (url.pathname === "/api/selected-models" && req.method === "GET") {
     const models = await fetchAllModels(config);
     const available: Record<string, string[]> = {};

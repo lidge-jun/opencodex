@@ -107,7 +107,6 @@ describe("clear (D8)", () => {
     expect(holds.count(A)).toBe(1);
     expect(holds.clear(A)).toEqual({ ok: false, reason: "write-failed" });
     expect(holds.count(A)).toBe(1);
-    // The process dies here: the next start must not see the link as idle.
     expect(store().count(A)).toBeGreaterThan(0);
   };
 

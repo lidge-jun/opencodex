@@ -190,7 +190,6 @@ describe("native-owner fixture process-control boundary", () => {
   test("restart is refused instead of invoking the live service or claiming a successful restart", async () => {
     await expect(handleSystemRoutes(contextFor(CODEX_RESTART_PATH, "POST", nativeOwnerRestartService)))
       .rejects.toThrow(NATIVE_OWNER_RESTART_REFUSAL);
-    // A refused call does not poison a later read or make the next restart succeed.
     expect(await nativeOwnerRestartService.readState()).toEqual({ state: "unknown", runningCount: 0 });
     await expect(nativeOwnerRestartService.performRestart()).rejects.toThrow(NATIVE_OWNER_RESTART_REFUSAL);
   });

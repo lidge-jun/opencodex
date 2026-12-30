@@ -24,10 +24,7 @@ export function sanitizeConversationIdInput(raw: string | undefined | null): str
   return trimmed;
 }
 
-/**
- * Cap / sanitize a correlation id for persistence.
- * Always hashes so client-controlled headers cannot land emails or short secrets in usage.jsonl.
- */
+/** Cap / sanitize a correlation id for persistence. */
 export function normalizeLogConversationId(raw: string | undefined | null): string | undefined {
   const trimmed = sanitizeConversationIdInput(raw);
   if (!trimmed) return undefined;
@@ -38,14 +35,7 @@ const CODEX_THREAD_LINK_PREFIX = "codex://threads/";
 /** Real thread links stay well under this bound; larger pastes skip unwrapping so per-row matching stays cheap. */
 const LOG_CONVERSATION_LINK_MAX = 512;
 
-/**
- * Unwrap a pasted `codex://threads/<id>` deep link to the bare thread id. Codex's
- * "copy session link" clipboard carries that URI form while clients send the bare id
- * on the wire, so Logs search accepts either paste without changing what is persisted.
- * Query/fragment metadata (e.g. `?hostId=…`) belongs to the link, not the id, and is
- * dropped. The scan is a bounded linear walk — no ambiguous regex — because this runs
- * per log row on every filter evaluation.
- */
+/** Unwrap a pasted `codex://threads/<id>` deep link to the bare thread id. */
 export function unwrapLogConversationQuery(query: string): string {
   const trimmed = query.trim();
   if (
@@ -63,12 +53,7 @@ export function unwrapLogConversationQuery(query: string): string {
   return segment !== "" && !/[/\s]/.test(segment) ? segment : trimmed;
 }
 
-/**
- * The candidate ids a conversation query may legitimately match. Unwrapping a pasted
- * `codex://threads/<id>` link must add a match path, not replace one: a client can
- * literally send a `codex://threads/…` session id, which is hashed whole for storage,
- * so the untouched paste stays a candidate too.
- */
+/** The candidate ids a conversation query may legitimately match. */
 export function logConversationQueryCandidates(query: string): string[] {
   const trimmed = query.trim();
   const unwrapped = unwrapLogConversationQuery(trimmed);
@@ -77,10 +62,7 @@ export function logConversationQueryCandidates(query: string): string[] {
   return [...new Set([unwrapped, trimmed, session])];
 }
 
-/**
- * Stored lookup keys for a caller's query. Older rows may already contain the literal value.
- * Yield the literal first so exact matches in the live log need no hashing.
- */
+/** Stored lookup keys for a caller's query. */
 export function* logConversationLookupKeys(query: string): Generator<string> {
   for (const candidate of logConversationQueryCandidates(query)) {
     if (!candidate) continue;
@@ -90,11 +72,7 @@ export function* logConversationLookupKeys(query: string): Generator<string> {
   }
 }
 
-/**
- * Remote Claude Code adds a per-turn attribution token (`tk`) to its metadata.user_id JSON
- * blob. Drop it, as Claude Code itself does, so every turn of one session keeps one identity.
- * Any other user_id, including one that is nothing but `tk`, is returned unchanged.
- */
+/** Remote Claude Code adds a per-turn attribution token (`tk`) to its metadata.user_id JSON blob. */
 export function claudeSessionUserId(userId: string): string {
   if (!userId.trimStart().startsWith("{")) return userId;
   try {

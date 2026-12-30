@@ -1,10 +1,5 @@
 import { cn } from "@/lib/utils";
 
-/*
- * Shared v2 layout and interactive primitive classes used across Home, Route (Connect /
- * Setup / Combos), Subagents, and Command Palette surfaces.
- */
-
 /** Bare icon at rest, a soft plate on hover; sized from the small control token (28px). */
 export const iconButton = cn(
   "ui-v2 inline-flex size-[var(--ocx-control-h-sm)] shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-fg-muted",

@@ -46,7 +46,6 @@ export {
   METADATA_REFUSED_SENTINEL,
   URL_SYNTAX_REFUSED_SENTINEL,
   equalsAsciiBytes,
-  isAllowedMetadataBytes,
   isDisallowedMetadataValue,
   parseCodexTomlBytes,
   resolveCodexProjection,
@@ -54,8 +53,6 @@ export {
   validateJsonPrimitiveBytes,
   validateUtf8AndJsonStringBounds,
   type CcSwitchInvalidReason,
-  type CodexTomlProjection,
-  type MetadataFieldKind,
 };
 
 const MAX_SQLITE_BYTES = 32 * 1024 * 1024;

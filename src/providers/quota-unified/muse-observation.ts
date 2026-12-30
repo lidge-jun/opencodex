@@ -1,11 +1,4 @@
-/**
- * Server-side Meta Muse (MSP 1.4) 429 rate-limit observation.
- *
- * Replaces browser-side `/api/logs` scraping (`gui/src/muse-limit-observation.ts`) by reading the
- * in-memory request log directly on the proxy for enabled Meta Muse OAuth accounts.
- * Supports both per-account multi-account pool observations (`deriveServerMuseLimitObservationsByAccount`)
- * and the active-account provider fallback (`deriveServerMuseLimitObservation`).
- */
+/** Server-side Meta Muse (MSP 1.4) 429 rate-limit observation. */
 import type { OcxConfig } from "../../types";
 import type { ProviderQuotaReport } from "../quota/report-cache";
 import { getCachedProviderAccountQuota, hydrateAccountQuotaCache } from "../quota/account-cache";
@@ -19,7 +12,7 @@ export const MUSE_OBSERVATION_SOURCE = "meta-muse:rate-limit-observation";
 const MUSE_CANONICAL_BASE_URL = "https://api.meta.ai/v1";
 const MAX_MUSE_RESET_DELAY_MS = 8 * 24 * 60 * 60_000;
 
-export interface MuseObservationLogRow {
+interface MuseObservationLogRow {
   provider?: string;
   accountLogLabel?: string;
   status?: number;
@@ -86,12 +79,7 @@ function buildMuseLimitObservation(
   return { accountId, observedAt: latest.timestamp, resetAt, report };
 }
 
-/**
- * Derive live 429 observations for eligible Muse accounts. The roster can also
- * request evidence for paused accounts and accounts awaiting reauthentication.
- * Select strictly by latest finite request start time (`timestamp`) per account,
- * so a newer-started non-429 request supersedes an older 429 even if finalized out of order.
- */
+/** Derive live 429 observations for eligible Muse accounts. */
 export function deriveServerMuseLimitObservationsByAccount(
   config: Partial<OcxConfig> | undefined,
   logs: readonly (RequestLogEntry | MuseObservationLogRow)[],
@@ -151,11 +139,7 @@ export function retainedMuseLimitsByAccount(
   return result;
 }
 
-/**
- * Derive a rate-limit observation from retained request-log rows for the active Meta Muse
- * OAuth account. Selects by latest request start time (`timestamp`), never finalization order,
- * so a newer successful request supersedes an older 429 even if they finished out of order.
- */
+/** Derive a rate-limit observation from retained request-log rows for the active Meta Muse OAuth account. */
 export function deriveServerMuseLimitObservation(
   config: OcxConfig,
   logs: readonly (RequestLogEntry | MuseObservationLogRow)[],

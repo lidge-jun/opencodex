@@ -94,7 +94,6 @@ describe("Cursor tool-result image passthrough", () => {
     expect(items!.length).toBe(2);
     expect(items![0].content.case).toBe("text");
     expect(items![0].content.case === "text" ? items![0].content.value.text : "").toBe("here is the screen");
-    // The decisive assertion: the encoder emits the actual bytes, not a placeholder.
     expect(items![1].content.case).toBe("image");
     if (items![1].content.case !== "image") throw new Error("expected image content");
     expect(items![1].content.value.mimeType).toBe("image/png");
@@ -250,11 +249,6 @@ describe("Cursor tool-result image admission safety", () => {
 
 
 describe("Cursor tool-result image encoding never enlarges a step", () => {
-  // Round-2 audit finding: at a 1024-byte ceiling an 831-char argument serialized to 993 bytes
-  // with the legacy placeholder but 1025 with the new one — the degraded placeholder itself
-  // pushed a previously admissible step over the limit. The invariant is that a degraded image
-  // must never cost MORE than the legacy text it replaced, so this compares the two encodings
-  // directly rather than guessing at an absolute ceiling.
   test("a degraded image is never larger than the legacy placeholder it replaces", () => {
     const legacyText = "[image input unsupported by Cursor adapter phase 3: auto]";
     const oversized = `data:image/png;base64,${Buffer.from(new Uint8Array(4096).fill(3)).toString("base64")}`;
@@ -293,7 +287,6 @@ describe("Cursor tool-result image encoding never enlarges a step", () => {
 
       expect(items).toBeDefined();
       expect(items!.every(i => i.content.case === "text")).toBe(true);
-      // Re-decoding base64 on every shrink attempt measured ~3s for 100 images before the fix.
       expect(elapsed).toBeLessThan(2000);
     } finally {
       setCursorBlobLimitsForTests();
@@ -302,10 +295,6 @@ describe("Cursor tool-result image encoding never enlarges a step", () => {
 });
 
 describe("Cursor no-image tool results encode exactly as before", () => {
-  // Round-3 audit: legacy flattened text parts into ONE newline-joined item, while the first
-  // pass emitted one protobuf item per part. The extra per-item framing was enough to push a
-  // previously admissible step over the blob ceiling (1020 -> 1025 bytes at a 1024 limit).
-  // These compare real serialized bytes, not decoded fields.
   function stepBytesFor(content: unknown): number {
     const bytes = request(content as never);
     const msg = fromBinary(AgentClientMessageSchema, bytes);

@@ -1,16 +1,3 @@
-// #5691: an explicit last-resort cooldown policy for failover combos.
-//
-// Without it, a *brief* cooldown on a preferred target makes the ordinary
-// selector fall straight through to a target the operator marked emergency-only.
-// The policy says: when a normal target is merely cooling and we could wait it
-// out inside the combo's existing wait budget, wait — do not dispatch the
-// last resort yet.
-//
-// The property that matters more than the feature is the one in
-// `TestThePolicyNeverCausesAnOutage` below: a policy that could keep a
-// last-resort target ineligible when every normal target is genuinely gone
-// would convert a fallback into an outage, which is strictly worse than the
-// premature routing it exists to prevent.
 import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import {
   advanceComboAfterFailure,
@@ -136,8 +123,6 @@ describe("the policy never causes an outage", () => {
   });
 
   test("a combo of only last-resort targets still dispatches", async () => {
-    // Degenerate, but an operator can write it, and "defer the last resort
-    // until a normal target is available" must not mean "never dispatch".
     const cfg = config({
       targets: [{ provider: "c", model: "m3", lastResort: true }],
     });

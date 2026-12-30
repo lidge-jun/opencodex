@@ -296,7 +296,6 @@ describe("writing the provider store the client reads", () => {
 
     expect(disableIntegration(input()).ok).toBe(true);
     expect(readFileSync(configPath(), "utf8")).not.toContain("opencodex");
-    // And now the same switch reaches the client.
     expect(applyIntegration(input()).ok).toBe(true);
     expect(readPath(readStore(), OUR_PROVIDER_RULE)).toBeDefined();
   });
@@ -367,8 +366,6 @@ describe("writing the provider store the client reads", () => {
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
 
-    // Undo used to require the row to name the config file, which would have
-    // made every store operation unrestorable.
     const undone = restoreIntegration({ ...input(), opId: applied.opId! });
 
     expect(undone.ok).toBe(true);

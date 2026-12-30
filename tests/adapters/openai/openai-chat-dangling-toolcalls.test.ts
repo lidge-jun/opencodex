@@ -106,14 +106,12 @@ describe("openai-chat dangling tool_calls hardening", () => {
     assertWireInvariants(messages);
     const roles = messages.map(m => m.role);
     expect(messages[0]).toEqual({ role: "user", content: "hi" });
-    // canonical history order: assistant, tool(real), then the barrier in its own slot (#5213)
     const aIdx = roles.indexOf("assistant");
     expect(roles[aIdx + 1]).toBe("tool");
     expect(messages[aIdx + 1].tool_call_id).toBe("call_x");
     expect(messages[aIdx + 1].content).toBe('{"answers":{}}');
     expect(messages[aIdx + 2]).toEqual({ role: "developer", content: "[injected guidance]" });
     expect(roles[aIdx + 3]).toBe("user");
-    // no synthetic result fabricated for an answered call
     expect(messages.some(m => typeof m.content === "string" && m.content.includes("no tool result was recorded"))).toBe(false);
   });
 

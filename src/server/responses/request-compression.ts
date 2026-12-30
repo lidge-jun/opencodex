@@ -43,7 +43,6 @@ export const MAX_BACKGROUND_COMPRESSIBLE_BODY_BYTES = 128 * 1024 * 1024;
  */
 const NANOGPT_CHAT_RESPONSES = /^https:\/\/(?:api\.)?nano-gpt\.com\/api\/v1\/(?:chat\/completions|responses)$/;
 export const NANOGPT_AUTO_COMPRESSION_MIN_BYTES = 4 * 1024 * 1024;
-/** Each job holds the request text and its UTF-8 copy, so only a few may run at the same time. */
 const MAX_BACKGROUND_GZIPS = 2;
 /** Far above a normal run (well under a second). After it the request no longer waits for the job. */
 const BACKGROUND_GZIP_TIMEOUT_MS = 10_000;
@@ -184,7 +183,6 @@ function isLargeNanoGptBody(target: string, body: unknown, headers: Headers): bo
   return size >= NANOGPT_AUTO_COMPRESSION_MIN_BYTES && size <= maxBodyBytes;
 }
 
-/** The result of one background compression. It belongs to one attempt and can be taken once. */
 export class PreparedUpstreamBody {
   constructor(private source: string | undefined, private coded: CompressedUpstreamBody | null) {}
 

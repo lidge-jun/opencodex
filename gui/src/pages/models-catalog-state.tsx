@@ -1,22 +1,9 @@
 import { useI18n } from "../i18n/shared";
+import { formatMediumDateTime } from "../intl-formatters";
 
-function formatSyncTime(value: string | undefined, locale: string): string | null {
-  if (!value) return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
-
-/*
- * How a saved catalog reaches Codex, folded to one line under the Models subtitle.
- * Standalone installs have two steps (save here, Codex loads it on restart). An `ocx connect`
- * client adds the hub sync in between; `catalogSyncedAt` exists only in that mode.
- * The honesty contract from #5031 stays: a sync time does not prove it includes the latest
- * hub save, and OpenCodex cannot see which list a running Codex uses.
- */
 export function ModelCatalogDelivery({ connected, catalogSyncedAt }: { connected: boolean; catalogSyncedAt?: string }) {
   const { locale, t } = useI18n();
-  const syncedAt = formatSyncTime(catalogSyncedAt, locale);
+  const syncedAt = formatMediumDateTime(catalogSyncedAt, locale);
   const steps: Array<{ id: string; chip: string; title: string; body: string }> = connected
     ? [
       { id: "saved", chip: t("models.delivery.chip.savedHub"), title: t("models.delivery.savedHub.title"), body: t("models.delivery.savedHub.body") },

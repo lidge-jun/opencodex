@@ -325,7 +325,7 @@ async function saveDesktopMode(mode: ClaudeDesktopMode, deps: ApplyProfileDeps, 
   }
 }
 
-export type DesktopApplyTarget =
+type DesktopApplyTarget =
   | { kind: "first-party" }
   | { kind: "gateway"; mode: Desktop3pConfigMode };
 
@@ -335,7 +335,7 @@ export type DesktopApplyTarget =
  * mode or observed first-party settings). A connected client still uses gateway, because the
  * intercept proxy lives on the hub.
  */
-export function defaultDesktopApplyMode(
+function defaultDesktopApplyMode(
   config: Pick<OcxConfig, "claudeCode" | "port" | "runtimeRole">,
   connection: ClientConnectionState = readClientConnectionState(),
   observed: ClaudeDesktopModeObservation = observeClaudeDesktopMode(config),

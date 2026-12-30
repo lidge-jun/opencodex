@@ -10,7 +10,7 @@ if (args.length === 2 && args[0] === "advisor" && args[1] === "mcp"
     const { getConfigDir } = await import("../config/config-dir");
     // Cache the config home while the launch directory is still available.
     try { getConfigDir(); } catch { /* Report path resolution failures through the tool call. */ }
-    const { runAdvisorMcpCli } = await import("../advisor/mcp-server");
+    const { serveAdvisorMcp } = await import("../advisor/mcp-server");
     const preflight = async () => {
       getConfigDir();
       await import("../lib/process-holder-native");
@@ -18,12 +18,12 @@ if (args.length === 2 && args[0] === "advisor" && args[1] === "mcp"
       await runCli(args);
     };
     let ready: Promise<void> | undefined;
-    await runAdvisorMcpCli({
+    await serveAdvisorMcp({
       prepareRuntime: () => ready ??= preflight().catch(error => {
         ready = undefined;
         throw error;
       }),
-    });
+    }, "cli");
   } catch (error) {
     const { runCliAction } = await import("./runtime-api");
     process.exitCode = await runCliAction(async () => { throw error; });

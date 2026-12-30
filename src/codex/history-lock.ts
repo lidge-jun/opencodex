@@ -1,34 +1,3 @@
-/**
- * H — the cross-process history serialization primitive.
- *
- * Today a native apply or restore performs SQLite rows, the backup manifest and
- * every rollout file on the caller thread, and the manifest and rollout writes
- * sit OUTSIDE the provider's SQLite transaction
- * (`src/codex/history-provider.ts:606-648,656-698`). A SQLite busy timeout
- * therefore serializes one third of a state transition and explains one stall.
- * H is held across the whole unit — DB, manifest and rollouts together — so an
- * opposite-direction process cannot overtake through the unguarded files.
- *
- * Two ways H differs from K, both forced by review:
- *
- * `H -> N` is a real edge, not a violation. The Worker reads the coordinator row
- * and writes its terminal state while holding H, and both take BEGIN IMMEDIATE
- * on N. That is why H must be its own database: sharing N's would make the
- * Worker contend with itself. `N -> H`, `K -> H` and `C -> H` are forbidden, and
- * the resulting `H -> N -> K -> C` order was checked acyclic in review round 3.
- *
- * H is keyed by the canonical state database as well as the canonical home,
- * because one CODEX_HOME can name a different `state_5.sqlite` and those are not
- * the same exclusion (`src/codex/user-identity.ts`).
- *
- * The permit is a runtime registration, not a type. An opaque TypeScript brand
- * proves a permit-bearing call path exists; it cannot prove the callback still
- * holds the lock, and a permit leaked past its callback type-checks perfectly.
- * So every history mutator asks this module at runtime whether the permit it was
- * handed is still live for the state database it is about to write.
- *
- * Design record: devlog/_fin/260804_codex_write_substrate/005_contract.md §6.
- */
 import { chmodSync, lstatSync, realpathSync } from "node:fs";
 
 import { Database } from "bun:sqlite";

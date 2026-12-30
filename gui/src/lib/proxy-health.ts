@@ -9,15 +9,6 @@ export interface ManagementHealth {
   uptime: number | null;
 }
 
-/**
- * Which health route answers on the machine plane.
- *
- * A connected Child serves its dashboard from the machine listener, which admits the
- * unauthenticated `/healthz` and refuses every `/api/*` route but `/api/machine/*`
- * (src/client/machine-listener.ts). Everywhere else the machine and shared planes are one
- * management origin, and a Remote Hub's management ingress denies `/healthz` on purpose, so
- * the dashboard asks the authenticated management counterpart instead (#8506).
- */
 export function machineHealthPath(connected: boolean): "/healthz" | "/api/system/health" {
   return connected ? "/healthz" : "/api/system/health";
 }
@@ -32,12 +23,6 @@ function readUptime(body: unknown): number | null {
   return typeof uptime === "number" && Number.isFinite(uptime) && uptime >= 0 ? uptime : null;
 }
 
-/**
- * Probe one health route. A 2xx body yields its version and uptime. A 401 or 403 means the
- * process answered and only refused this session (a public standalone before the token prompt,
- * a hub before pairing), so the proxy is reachable with nothing more known. Any other status is
- * no answer (null); a network failure or abort throws to the caller.
- */
 export async function readManagementHealth(
   base: string,
   path: string,

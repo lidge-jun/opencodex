@@ -7,14 +7,6 @@ import { createBoundedFetch } from "../bounded-fetch";
 
 type Feedback = { tone: "ok" | "err"; message: string } | null;
 
-/**
- * Opt-in Ultra Fast service tier.
- *
- * The switch adds the documented Ultrafast choice to native GPT-6 Astra and GPT-6.1 Sol in
- * the Codex picker and keeps an operator-configured `ultrafast` tier on routed rows. The
- * description names the plan requirement because the generated catalog replaces ChatGPT's
- * plan-aware model list: the switch is the operator's statement that their plan is eligible.
- */
 export default function UltraFastTierSetting({ apiBase, controller }: { apiBase: string; controller: CodexAccountPoolController }) {
   const t = useT();
   const [ids, setIds] = useState<string[] | null>(null);
