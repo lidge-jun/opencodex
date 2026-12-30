@@ -1,20 +1,4 @@
-/**
- * Add registry models to a saved roster that is still the previous registry seed.
- *
- * `enrichProviderFromRegistry` copies the registry's `models` only when a row has none, so
- * every config saved while an older roster was current keeps that roster forever. That is
- * the right posture for a hand-edited list and the wrong one for an untouched seed: a model
- * the vendor added never reaches the install, and when the vendor's live `/models` roster
- * does not list it either, nothing else can surface it.
- *
- * This rewrites one thing: a saved `models` list that is still byte-for-byte the roster
- * this file names as `from`, on a provider that still carries the registry adapter, and
- * only while the registry currently seeds `to`. A list the user changed does not match and
- * is left alone. For each added id it also fills a per-model context window, output limit
- * and default effort, but only inside a container the row already has: enrichment fills
- * those records all-or-nothing, so creating one here would hide the rest of the registry seed.
- * Same shape and restraint as `stale-context-window-migration`.
- */
+/** Add registry models to a saved roster that is still the previous registry seed. */
 import { ALIBABA_INTL_TOKEN_PLAN_BASE_URL, MOONSHOT_CN_BASE_URL, MOONSHOT_INTL_BASE_URL } from "./base-url-choices";
 import { PROVIDER_REGISTRY, normalizedProviderEndpoint } from "./registry";
 import {
@@ -56,7 +40,7 @@ import type { OcxConfig } from "../types";
 import { PROVIDER_DEFAULT_MODELS_VERSION } from "../config/default-model-versions";
 import { modelRecordValue } from "../reasoning-effort";
 
-export interface StaleModelRoster {
+interface StaleModelRoster {
   /** Registry provider id whose saved rows may carry the old roster. */
   provider: string;
   /** The exact saved roster this migration may replace, and nothing else. */
@@ -64,10 +48,7 @@ export interface StaleModelRoster {
   /** Exact old roster after id renames; metadata additions still compare against `from`. */
   afterModelRenames?: readonly string[];
   to: readonly string[];
-  /**
-   * Ids `from` carries that the registry has since dropped. A refreshed row keeps them after
-   * `to`, so a saved defaultModel or selection naming one is never orphaned by the refresh.
-   */
+  /** Ids `from` carries that the registry has since dropped. */
   retain?: readonly string[];
   /** Per-model seed values for the added ids, written only into containers that exist. */
   contextWindows?: Readonly<Record<string, number>>;
@@ -80,14 +61,13 @@ export interface StaleModelRoster {
   /** A partial saved map would leave an added vision model without its image input. */
   inputModalities?: Readonly<Record<string, string[]>>;
   /**
-   * For a provider whose saved URL may point elsewhere (pay-as-you-go or Custom), the
-   * destinations whose roster `to` describes. A row on any other URL keeps its list; a row
-   * with no saved URL uses the registry default and is refreshed.
+   * For a provider whose saved URL may point elsewhere (pay-as-you-go or Custom), the destinations
+   * whose roster `to` describes.
    */
   destinationBaseUrls?: readonly string[];
 }
 
-export interface StaleModelRosterProjection {
+interface StaleModelRosterProjection {
   config: OcxConfig;
   changed: boolean;
   warnings: string[];
@@ -122,10 +102,7 @@ function googleModelsAfterArgonRename(models: readonly string[]): string[] {
   return renamed.filter(id => !seen.has(id) && seen.add(id));
 }
 
-/**
- * MiniMax-M3.1-Flash (2026-10-21). MiniMax's /v1/models roster does not list the
- * Flash, so live discovery cannot add it; the catalog keeps it only when it is configured.
- */
+/** MiniMax-M3.1-Flash (2026-10-21). */
 export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
   // 261222 Claude 5.6. claude-cli has no live discovery, so a row saved with any roster it shipped
   // since 2026-09-24 stays on it. The anthropic rows discover new ids live and need no entry.
@@ -272,8 +249,8 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     ...entry,
     defaultReasoningEfforts: { "deepseek-v4.1-flash-1017": "high", ...("defaultReasoningEfforts" in entry ? entry.defaultReasoningEfforts : {}) },
   })),
-  // Kimi K3.1 Pro (#7653). Both the International and China platforms list kimi-k3.1-pro and
-  // -highspeed; a Custom URL may be another gateway, so it keeps its saved list.
+  // Kimi K3.1 Pro. Both the International and China platforms list kimi-k3.1-pro and -highspeed; a Custom
+  // URL may be another gateway, so it keeps its saved list.
   {
     provider: "moonshot",
     from: KIMI_API_MODELS_BEFORE_K31,
@@ -318,10 +295,7 @@ function fillExisting<T>(container: Record<string, T> | undefined, values: Reado
 
 /** Bump PROVIDER_DEFAULT_MODELS_VERSION when this list gains a released preset's next default move. */
 export { PROVIDER_DEFAULT_MODELS_VERSION };
-/**
- * [provider, default a released registry shipped, verified new default, canonical destination].
- * Evidence for each new default is in tests/helpers/current-gen-defaults.ts.
- */
+/** [provider, default a released registry shipped, verified new default, canonical destination]. */
 export const PROVIDER_DEFAULT_MODEL_MOVES = [
   ["openai-apikey", "gpt-5.5", "gpt-6.2-sol", "https://api.openai.com/v1"],
   ["tokenlab", "gpt-5.6-terra", "gpt-6.2-sol", "https://api.tokenlab.sh/v1"],

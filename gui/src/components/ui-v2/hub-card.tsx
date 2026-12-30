@@ -21,10 +21,6 @@ const HUB_BADGE_TONE: Record<HubBadge["tone"], StatusPillTone> = {
   optional: "muted",
 };
 
-/*
- * Design system v2 hub card: a borderless surface that is one big button. The arrow and
- * the lift on hover say "this opens somewhere"; the badge carries state, never colour alone.
- */
 export function HubCard({ title, term, body, badge, icon, onOpen, openLabel }: HubCardProps) {
   return (
     <button

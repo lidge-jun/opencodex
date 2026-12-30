@@ -27,7 +27,6 @@ describe("app-server line rewrite", () => {
     expect(out.result.ordinaryUsageAllowed).toBe(true);
     expect(out.result.rateLimits.rateLimitReachedType).toBeNull();
     expect(out.result.rateLimitsByLimitId.codex.rateLimitReachedType).toBeNull();
-    // Displayed usage is never changed.
     expect(out.result.rateLimits.primary).toEqual(EXHAUSTED_RATE_LIMITS.rateLimits.primary);
     expect(out.result.rateLimits.planType).toBe("pro");
   });

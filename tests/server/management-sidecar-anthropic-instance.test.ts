@@ -255,12 +255,9 @@ test("Claude overrides check an inherited global pool only while the merged back
   const config = anthropicInstanceConfig();
   config.webSearchSidecar = { backend: "anthropic", model: "claude-haiku-4-5", anthropicInstance: "anthropic2" };
   config.visionSidecar = { backend: "anthropic", model: "claude-haiku-4-5", anthropicInstance: "anthropic2" };
-  // The inherited pool is inert once the override leaves Anthropic, exactly as in buildClaudeReplayConfig.
   expect(anthropicSidecarPatchError(config, { webSearchSidecar: { backend: "openai" }, visionSidecar: { backend: "openai" } }, true)).toBeUndefined();
   expect(anthropicSidecarPatchError(config, { visionSidecar: { backend: "routed", model: "anthropic/claude-sonnet-4-6" } }, true)).toBeUndefined();
-  // A pool the override sets itself is still validated against its effective backend.
   expect(anthropicSidecarPatchError(config, { webSearchSidecar: { backend: "openai", anthropicInstance: "anthropic" } }, true)).toContain("requires an anthropic backend");
-  // While the merged backend stays Anthropic, the inherited pool still conflicts with a model naming the other pool.
   expect(anthropicSidecarPatchError(config, { visionSidecar: { model: "anthropic/claude-sonnet-4-6" } }, true)).toContain("conflicts");
   // Vice versa: a global OpenAI block accepts an override that selects Anthropic and a pool.
   const openai = anthropicInstanceConfig();
@@ -300,7 +297,6 @@ test("options resolve B exactly, report mixed only with known parent, and refuse
 });
 
 test("Claude vision options resolve the pool inherited from the Claude model, as the runtime planner does", async () => {
-  // Only Pool 2 is usable; no explicit helper pool or backend is configured.
   const config = anthropicInstanceConfig(); login("anthropic2");
   config.claudeCode = { model: "anthropic2/claude-haiku-4-5" };
   const body = await (await request(config, "/api/claude-code")).json() as {

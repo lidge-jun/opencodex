@@ -1,10 +1,12 @@
+import { orchestratedUpdateStderrLine } from "../../src/update/orchestrated-stderr.mjs";
 import { expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
-import { copyUpdateRuntime } from "../helpers/update-runtime-tree";
+import { NPM_STUB_SOURCE } from "../helpers/npm-registry-stub";
+import { copyRuntimeDependencies, copyUpdateRuntime } from "../helpers/update-runtime-tree";
 import { isOrchestratedUpdateArgv, parseOrchestratedUpdateArgs } from "../../src/update/orchestrated-arguments.mjs";
 import { buildOrchestratedPlan, type PlanInputs } from "../../src/update/orchestrated-plan";
 import { observeOrchestratedPlan, type OrchestratedPlanDeps } from "../../src/update/orchestrated-entry";
@@ -101,9 +103,24 @@ test("the Node launcher's npm apply asks its Bun plan for the same downgrade per
   }
 });
 
+test("while a state restore is unfinished, an orchestrated apply is refused before anything is asked", async () => {
+  const home = mkdtempSync(join(tmpdir(), "ocx-orchestrated-unfinished-"));
+  const never = () => { throw new Error("must not be reached"); };
+  try {
+    mkdirSync(join(home, "backups/update-attempt-0001"), { recursive: true });
+    writeFileSync(join(home, "backups/update-attempt-0001/update-snapshot-fence.json"), JSON.stringify({ schema: 1, attemptId: "attempt-0001", state: "in-progress" }));
+    const result = await applyNodeOrchestratedUpdate({ ok: true, mode: "apply", version: "2.97.0" }, {
+      installer: "npm", currentVersion: "2.98.0", cliRoot: "/", home, launcher: "/fixture/bin/ocx.mjs",
+      resolveBun: never, plan: never, identity: never, spawn: never,
+    });
+    expect(result).toMatchObject({ exitCode: 10, result: { applied: false, error: "state-restore-unfinished" } });
+    expect(orchestratedUpdateStderrLine(result.exitCode, result.result)).toContain("ocx start");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 // A real pinned downgrade through the Node launcher, with the transactional npm install and its
 // verification, and the two refusals around it.
-const FAKE_NPM = "#!@@NODE@@\nconst fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nconst spec=a.find(x=>x.startsWith('@bitkyc08/opencodex@'));const v=spec?spec.split('@').pop():'';\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':v);\nelse if(a[0]==='install'){const s=a[a.indexOf('--prefix')+1],d=p.join(s,'lib/node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version=v;fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));}\nelse process.exit(90);\n";
+const FAKE_NPM = "#!@@NODE@@\n" + NPM_STUB_SOURCE + "const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2);\nfs.appendFileSync(process.env.OCX_FIXTURE_LOG,JSON.stringify(a)+'\\n');\nconst spec=a.find(x=>x.startsWith('@bitkyc08/opencodex@'));const v=spec?spec.split('@').pop():'';\nif(stubRegistry(a,v)) process.exit(0);\nif(a[0]==='config') console.log(process.env.OCX_FIXTURE_CACHE);\nelse if(a[0]==='view') console.log(a.includes('dist.integrity')?'sha512-YWJj':v);\nelse if(a[0]==='install'){const s=stubPrefix(a),d=p.join(s,'node_modules/@bitkyc08/opencodex');fs.cpSync(process.env.OCX_FIXTURE_PKG,d,{recursive:true,mode:fs.constants.COPYFILE_FICLONE});const m=JSON.parse(fs.readFileSync(p.join(d,'package.json')));m.version=stubVersion(a);fs.writeFileSync(p.join(d,'package.json'),JSON.stringify(m));stubCommitLock(a);}\nelse process.exit(90);\n";
 test.skipIf(process.platform === "win32")("an npm install downgrades to an exact version only with --allow-downgrade and never below the floor", () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-downgrade-npm-")));
   const home = join(root, "home"), pkg = join(root, "lib/node_modules/@bitkyc08/opencodex"), path = join(root, "path");
@@ -113,7 +130,7 @@ test.skipIf(process.platform === "win32")("an npm install downgrades to an exact
     copyUpdateRuntime(pkg);
     const manifest = JSON.parse(readFileSync(repoPath("package.json"), "utf8")); manifest.version = "2.98.0";
     writeFileSync(join(pkg, "package.json"), JSON.stringify(manifest));
-    symlinkSync(repoPath("node_modules"), join(pkg, "node_modules"));
+    copyRuntimeDependencies(pkg);
     writeFileSync(join(home, "config.json"), JSON.stringify({ port: 1 }));
     const executable = Bun.which("node"); if (!executable) throw new Error("Node required");
     const node = spawnSync(executable, ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();

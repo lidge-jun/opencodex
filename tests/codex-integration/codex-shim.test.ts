@@ -102,10 +102,7 @@ describe("Codex autostart shim", () => {
   });
 
   test("every shim flavor exports the Bun provenance it was built with (#848)", () => {
-    // The shim reaches the daemon through `ocx ensure`, which inherits this env;
-    // without it a Codex-autostarted service reports no provenance at all.
     const unix = buildUnixCodexShim("/usr/local/bin/codex-real", "/usr/local/bin/bun", "/opt/opencodex/src/cli.ts", "override", "/tmp/token");
-    // Source and the binary it describes are stamped as a pair.
     expect(unix).toContain("OCX_BUN_RUNTIME_SOURCE='override' OCX_BUN_RUNTIME_PATH='/usr/local/bin/bun' '/usr/local/bin/bun' '/opt/opencodex/src/cli.ts' ensure");
 
     expect(buildWindowsCodexShim("C:\\Tools\\codex-real.exe", "C:\\Bun\\bun.exe", "C:\\ocx\\cli.ts", "override"))
@@ -122,7 +119,6 @@ describe("Codex autostart shim", () => {
     // execPath relaunch paths would preserve that contradiction into the daemon.
     const unix = buildUnixCodexShim("/usr/local/bin/codex-real", "/usr/local/bin/bun", "/cli.ts", "override");
     expect(unix).not.toContain("export OCX_BUN_RUNTIME_SOURCE");
-    // The only occurrence is the one-shot assignment prefixed onto `ensure`.
     expect((unix.match(/OCX_BUN_RUNTIME_SOURCE/g) ?? []).length).toBe(1);
     expect((unix.match(/OCX_BUN_RUNTIME_PATH/g) ?? []).length).toBe(1);
     expect(unix.indexOf("OCX_BUN_RUNTIME_SOURCE")).toBeGreaterThan(unix.indexOf("ocx_subcommand"));
@@ -494,7 +490,6 @@ exit 126
       process.env.OPENCODEX_HOME = home;
       writeFileSync(codexPath, original, "utf8");
       chmodSync(codexPath, 0o755);
-      // No descendants: only invalidate bounded probe metadata, then exit.
       writeFileSync(shellPath, `#!/bin/sh\nprintf '%s' '${rejectedDetail}' > "$OCX_SHIM_PROBE_REENTRY_PATH"\n`, "utf8");
       chmodSync(shellPath, 0o755);
       setCodexShimProbeShellForTests(shellPath);
@@ -936,7 +931,6 @@ wait "$child"
         expect(readFileSync(launchers[0])).toEqual(native);
         expect(existsSync(wrappers[0])).toBe(false);
         expect(existsSync(statePath)).toBe(false);
-        // Changed staging bytes are uncertain artifacts, so preserve them for inspection.
         expect(readFileSync(staged, "utf8")).toContain(SHIM_MARKER);
       } finally { setCodexShimProbeHookForTests(null); }
     });
@@ -1000,7 +994,6 @@ exit 0
       expect(installed.installed).toBe(false);
       expect(installed.message).toContain("Native launcher changed during validation");
       expect(readFileSync(codexPath, "utf8")).toBe(concurrent);
-      // Package-manager publication wins; the overlay never backs up or restores native.
       expect(existsSync(`${codexPath}.opencodex-real`)).toBe(false);
       expect(existsSync(join(home, "codex-shim.json"))).toBe(false);
     } finally {
@@ -1232,9 +1225,6 @@ printf '%s\\n' child-codex
             });
             expect(result.error).toBeUndefined();
             expect(result.status, result.stderr).toBe(0);
-            // An ensure failure no longer stops Codex from launching (#5261). The wrapper
-            // reports it on stderr and hands over to the real launcher, so the error that
-            // reaches the caller is always Codex's own, in both phases.
             const surfaced = "fixture Codex failure";
             expect(result.stdout.trim().split(/\r?\n/)).toEqual([
               `error:${surfaced}`, `after:${callerToken ?? ""}`, "presence-preserved:True",
@@ -2164,10 +2154,6 @@ describe("WSL PATH interop guard", () => {
   });
 });
 
-// #2412: a version-manager upgrade (mise/asdf/volta) rewrites its install tree
-// in place, destroying both the shim and its sibling .opencodex-real backup.
-// The bail was silent, and the CLI warns only when a message exists, so start /
-// ensure / service repair all reported success while routing stayed native.
 describe("version-manager shim destruction (#2412)", () => {
   test("classifies version-manager install trees without catching ordinary paths", () => {
     expect(isVersionManagerOwnedCodexPath("/home/u/.local/share/mise/installs/codex/latest/bin/codex")).toBe(true);
@@ -2190,8 +2176,6 @@ describe("version-manager shim destruction (#2412)", () => {
       rmSync(backups[0]);
       const result = autoRestoreCodexShim({ enabled: () => true, stabilitySleep: skipStabilityWait });
       expect(result.status).toBe("ineligible");
-      // The silent bail is the whole defect: cli/codex-shim-autorestore.ts warns
-      // only when a message exists.
       expect(result.message).toBeTruthy();
       expect(result.message).toContain(process.platform === "win32" ? "backup" : "native Codex launcher");
     });
@@ -2242,7 +2226,6 @@ describe("Codex shim read-only backing inspection", () => {
         backingKind: "real",
       });
 
-      // Retain legacy preserve-only inspection coverage independently of overlay schema.
       const state = { platform: process.platform, wrapperPath: wrappers[0],
         originalPath: wrappers[0], backupPath: backups[0],
         wrappers: [{ wrapperPath: wrappers[0], originalPath: wrappers[0], backupPath: backups[0], preserveOnly: true }] };

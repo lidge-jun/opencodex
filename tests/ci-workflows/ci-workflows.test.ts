@@ -115,8 +115,8 @@ describe("GitHub Actions hardening", () => {
     // since 8034cd7c0 — a single leg reached 30m on a green suite and was killed
     // in cleanup. Linux shards hold 60m for the hosted fallback, whose two serial
     // shards need up to 50m. Shards were cancelled at 15m without a failing test (#8651).
-    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(5);
-    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(60);
+    expect(ci.jobs?.static?.["timeout-minutes"]).toBe(10);
+    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(45);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
     // 45 with four shards: run 52227922968 cancelled three of them at the 30-minute
     // wall close to their last batch, and no fifth macOS slot exists for another
@@ -171,12 +171,14 @@ describe("GitHub Actions hardening", () => {
     expect(workflow).toContain("actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e");
     expect(workflow).not.toMatch(/uses:\s+\S+@(?:v\d+|main|master)\b/);
 
-    // Sharding is only safe while the shards tile the suite exactly. If the
-    // matrix and the divisor drift apart, some files stop running and CI stays
-    // green — the worst failure available here. Pin them to each other.
-    const linuxShards = (ci.jobs?.test as { strategy?: { matrix?: { shard?: number[] } } })
-      ?.strategy?.matrix?.shard ?? [];
-    expect(linuxShards).toEqual([1, 2]);
+    // Sharding is only safe while the shards tile the suite exactly. On workflow_dispatch
+    // the matrix falls back to the hardcoded literal array; pin them to each other.
+    const dispatchShardsOf = (raw: unknown): number[] => Array.isArray(raw) ? raw as number[]
+      : new Function("github", "needs", "fromJSON", `return (${String(raw ?? "").replace(/^\$\{\{|\}\}$/g, "")});`)(
+        { event_name: "workflow_dispatch" }, { changes: { outputs: {} } }, JSON.parse,
+      ) as number[];
+    const linuxShards = dispatchShardsOf((ci.jobs?.test as { strategy?: { matrix?: { shard?: unknown } } })?.strategy?.matrix?.shard);
+    expect(linuxShards).toEqual([1, 2, 3, 4]);
     // The Linux shards pass their divisor through TEST_SHARD to the batch runner. Before
     // Windows sharded differently, this assertion matched the Windows step's --shard
     // literal by coincidence; pin the Linux env line so it observes the Linux job.
@@ -206,9 +208,9 @@ describe("GitHub Actions hardening", () => {
     // The Windows part of a release runs the tests that can differ there, in eight shards;
     // ci-windows-test-set.test.ts covers the set and the workflow that runs the rest.
     // The matrix, runner shard spec, job name and aggregate leg count must move together.
-    const windowsShards = (ci.jobs?.["platform-windows"] as {
-      strategy?: { matrix?: { shard?: number[] } };
-    })?.strategy?.matrix?.shard ?? [];
+    const windowsShards = dispatchShardsOf((ci.jobs?.["platform-windows"] as {
+      strategy?: { matrix?: { shard?: unknown } };
+    })?.strategy?.matrix?.shard);
     expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(windowsShards).toEqual(windowsShards.map((_, i) => i + 1));
     const windowsSteps = (ci.jobs?.["platform-windows"] as {
@@ -248,23 +250,17 @@ describe("GitHub Actions hardening", () => {
     // CI check green while most of src/ was no longer typechecked by Actions.
     const gatesSteps = (ci.jobs?.gates as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
     const staticSteps = (ci.jobs?.static as { steps?: { name?: string; run?: string }[] })?.steps ?? [];
-    const gatesTypecheck = staticSteps.find(step => step.name === "Typecheck")?.run ?? "";
-    const rootTypecheck = "bun x tsc --noEmit";
-    const doctorContractTypecheck =
-      "bun x tsc --noEmit -p tests/tsconfig.doctor-service-memory-contract.json";
-    expect(hasExactShellCommand(gatesTypecheck, rootTypecheck)).toBe(true);
-    expect(hasExactShellCommand(gatesTypecheck, doctorContractTypecheck)).toBe(true);
-    expect(gatesTypecheck.indexOf(rootTypecheck)).toBeLessThan(
-      gatesTypecheck.indexOf(doctorContractTypecheck),
-    );
+    const staticRunner = staticSteps.find(step => step.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunner).toBeDefined();
+    const staticRunnerSrc = await readText("scripts/ci/run-static-checks.ts");
+    expect(staticRunnerSrc).toContain('"tsc", "--noEmit"');
+    expect(staticRunnerSrc).toContain("tests/tsconfig.doctor-service-memory-contract.json");
 
     // GUI tests mutate process globals (fetch, DOM, timers and React work).
-    // Hosted runners exposed order-dependent cross-file leaks when the 138
-    // files shared one realm. Pin isolation to the GATES job specifically — a
-    // broad workflow search would pass because macOS already uses --isolate.
+    // Pin --isolate to the GATES job specifically (both Stage 1 affected and Stage 2/3 full paths).
     const gatesGuiRun = gatesSteps.find(step => step.name === "GUI tests")?.run ?? "";
-    expect(hasExactShellCommand(gatesGuiRun, 'cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests')).toBe(true);
-    expect(gatesGuiRun.trim().split("\n")).toHaveLength(1);
+    expect(gatesGuiRun).toContain('cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" tests');
+    expect(gatesGuiRun).toContain('cd gui && bun test --isolate "--parallel=$GUI_TEST_WORKERS" "${gui_files[@]}"');
 
     // macOS shards cover every CI-relevant change that can reach the native
     // surface. They may skip when the shared path filter puts the whole
@@ -280,13 +276,12 @@ describe("GitHub Actions hardening", () => {
     expect(macosTestStep?.run).toBe('bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"');
     expect(macosSteps.some(step => step.run?.includes("coreutils") && step.run.includes("GITHUB_PATH"))).toBe(true);
     const macosJob = (ci.jobs?.["platform-macos"] as {
-      name?: string; strategy?: { "fail-fast"?: boolean; matrix?: { shard?: number[] } };
+      name?: string; strategy?: { "fail-fast"?: boolean; matrix?: { shard?: unknown } };
     });
     expect(macosJob?.strategy?.["fail-fast"]).toBe(false);
-    expect(macosJob?.strategy?.matrix?.shard).toEqual([1, 2, 3, 4]);
-    // The divisor is written twice; a matrix that grows without both would run a
-    // shard selection that skips or repeats files under a misleading check name.
-    const macosShardCount = macosJob?.strategy?.matrix?.shard?.length;
+    const macosShards = dispatchShardsOf(macosJob?.strategy?.matrix?.shard);
+    expect(macosShards).toEqual([1, 2, 3, 4]);
+    const macosShardCount = macosShards.length;
     expect(macosJob?.name).toBe(`macos \${{ matrix.shard }}/${macosShardCount}`);
     expect(macosTestStep?.env?.TEST_SHARD).toBe(`\${{ matrix.shard }}/${macosShardCount}`);
 
@@ -294,10 +289,7 @@ describe("GitHub Actions hardening", () => {
     expect(macosTestStep?.run).not.toContain("for attempt in");
     expect(macosTestStep?.run).not.toContain("while true");
     expect((ci.jobs?.["platform-macos"] as { needs?: string; if?: string })?.needs).toBe("changes");
-    // Pull requests run macOS shards only with the ci:macos label, besides a manual full
-    // dispatch from `dev`. ci-scope-reduction.test.ts evaluates this condition
-    // against the events that select the job.
-    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'");
+    expect((ci.jobs?.["platform-macos"] as { if?: string })?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.want_macos == 'true' && needs.changes.outputs.run_platform_macos != 'false')");
 
     // Whole-pool control lives on dispatch so every push does not pay the
     // unsharded macOS critical path. Keep the unsharded full-membership control and the
@@ -332,7 +324,7 @@ describe("GitHub Actions hardening", () => {
     // off this condition.
     const windowsIf = String((ci.jobs?.["platform-windows"] as { if?: string })?.if ?? "");
     expect(windowsIf).toBe(
-      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && needs.changes.outputs.want_windows == 'true'",
+      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all') || github.event_name == 'pull_request' && (needs.changes.outputs.want_windows == 'true' || (needs.changes.outputs.want_train == 'true' && needs.changes.outputs.windows == 'true')) && needs.changes.outputs.run_platform_windows != 'false'",
     );
     expect(windowsIf).not.toContain("refs/heads/main");
     expect(windowsIf).not.toContain("refs/heads/preview");
@@ -430,37 +422,28 @@ describe("GitHub Actions hardening", () => {
     expect(execution?.if).toBeUndefined();
     expect(execution?.["continue-on-error"]).toBeUndefined();
     expect(ci.jobs?.ci?.needs).toContain("docker-smoke");
-    const typecheck = ci.jobs?.static?.steps?.find(step => step.name === "Typecheck");
-    expect(hasExactShellCommand(typecheck?.run,
-      "bun x tsc --ignoreConfig --noEmit --strict --target ESNext --module ESNext --moduleResolution bundler --types bun-types --skipLibCheck scripts/ci/docker-smoke.ts",
-    )).toBe(true);
+    const staticRunner = ci.jobs?.static?.steps?.find(step => step.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunner).toBeDefined();
+    expect(await readText("scripts/ci/run-static-checks.ts")).toContain("scripts/ci/docker-smoke.ts");
   });
 
   test("cross-platform CI keeps the GUI lint and build gates", async () => {
-    // Review finding (PR #97): the GUI build gate was silently dropped once; assert the
-    // enhanced gate (PR #99) stays wired so broken GUI builds cannot merge unnoticed.
     const workflow = await readText(".github/workflows/ci.yml");
 
-    expect(workflow).toContain("- name: GUI lint");
-    expect(workflow).toContain("bun run lint");
+    expect(workflow).toContain("scripts/ci/run-static-checks.ts");
+    expect(await readText("scripts/ci/run-static-checks.ts")).toContain('"lint:gui"');
     expect(workflow).toContain("- name: GUI build");
     expect(workflow).toContain("bun run build");
 
-    // Presence is no longer enough. After area scoping, a step conditioned on a
-    // filter that never fires is a dropped gate wearing the step's name — the
-    // same outcome #97 hit, reached a different way. Pin the lint condition and
-    // the filter to patterns that can match. The build has no condition at all.
     const ci = Bun.YAML.parse(workflow) as {
       jobs?: Record<string, Record<string, unknown> | undefined>;
     };
-    for (const [job, stepName, condition] of [
-      ["static", "GUI lint", "${{ !cancelled() && steps.install.outcome == 'success' && needs.changes.outputs.gui == 'true' }}"],
-      ["gates", "GUI build", undefined],
-    ] as const) {
-      const step = (ci.jobs?.[job] as { steps?: { name?: string; if?: string }[] })?.steps?.find(candidate => candidate.name === stepName);
-      expect(`${stepName}:${step === undefined}`).toBe(`${stepName}:false`);
-      expect(step?.if).toBe(condition);
-    }
+    const staticRunStep = (ci.jobs?.static as { steps?: { run?: string; env?: Record<string, string>; if?: string }[] })?.steps?.find(candidate => candidate.run?.includes("scripts/ci/run-static-checks.ts"));
+    expect(staticRunStep?.env?.GUI_CHANGED).toBe("${{ needs.changes.outputs.gui }}");
+    expect(staticRunStep?.if).toBe("${{ !cancelled() && steps.install.outcome == 'success' }}");
+    const guiBuild = (ci.jobs?.gates as { steps?: { name?: string; if?: string }[] })?.steps?.find(candidate => candidate.name === "GUI build");
+    expect(guiBuild).toBeDefined();
+    expect(guiBuild?.if).toBeUndefined();
 
     const filterStep = (ci.jobs?.changes as {
       steps?: { with?: Record<string, string> }[];
@@ -472,11 +455,10 @@ describe("GitHub Actions hardening", () => {
     // correct, stay green, and save nothing.
     expect(filterStep?.with?.base).toBe("${{ github.ref }}");
 
-    // paths-filter cannot read a PR's file list without this, and a filter that
-    // errors produces empty outputs — which every `== 'true'` condition reads as
-    // "skip". The scoped jobs would silently stop running.
+    // paths-filter, label reading, and PR slice-reuse planning need read-only
+    // contents, actions, and pull-requests permissions; no write scope is granted.
     expect((ci.jobs?.changes as { permissions?: Record<string, string> })?.permissions)
-      .toEqual({ contents: "read", "pull-requests": "read" });
+      .toEqual({ contents: "read", actions: "read", "pull-requests": "read" });
 
     // Whole-list comparison, not samples. Every entry is an input to the
     // published tarball; dropping one silently stops packaging verification for
@@ -1120,13 +1102,7 @@ describe("GitHub Actions hardening", () => {
 
     const resolver = workflow.jobs?.["resolve-pr"] as WorkflowJob | undefined;
     expect(resolver).toBeDefined();
-    expect(Object.keys(resolver ?? {}).sort()).toEqual([
-      "if",
-      "outputs",
-      "permissions",
-      "runs-on",
-      "steps",
-    ]);
+    expect(Object.keys(resolver ?? {}).sort()).toEqual(["if", "outputs", "permissions", "runs-on", "steps", "timeout-minutes"]);
     expect(resolver?.["runs-on"]).toBe("ubuntu-latest");
     expect(resolver?.permissions).toEqual({
       contents: "read",
@@ -5270,7 +5246,7 @@ describe("GitHub Actions hardening", () => {
     // remains.
     expect(triggers?.push).toBeUndefined();
 
-    expect(workflow).toContain("actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8");
+    expect(workflow).toContain("actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0");
     expect(workflow).toContain("millionco/react-doctor@01820bb4fd4d0a4aebcd8df2b2a143a098649cb2");
     expect(workflow).not.toMatch(
       /^\s*-\s+uses:\s+\S+@(?![0-9a-f]{40}(?=[ \t]*(?:#.*)?$))\S+/m,

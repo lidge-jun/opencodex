@@ -179,8 +179,6 @@ describe("Responses phase inference block rewrite", () => {
         { type: "message", id: "msg_2", role: "assistant", phase: "commentary" },
       ]),
     ].flatMap(b => rewrite(b));
-    // msg_2 carries an explicit upstream commentary phase, so it wins even
-    // though the message happens to close the turn.
     expect(out.map(phaseOf)).toEqual(["commentary", undefined, "final_answer", "commentary,commentary"]);
     rewrite.dispose?.();
   });
@@ -222,8 +220,6 @@ describe("Responses phase inference block rewrite", () => {
     rewrite.dispose?.();
   });
 
-  // Ingwannu P2 on #7375: the snapshot must agree with every item-done phase,
-  // including gateways that omit message ids on events or snapshot items.
   function messageDoneWithoutId(outputIndex: number, text: string, phase?: string): string {
     const item: Record<string, unknown> = {
       type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text }],
@@ -325,8 +321,6 @@ describe("Responses phase inference block rewrite", () => {
     rewrite.dispose?.();
   });
 
-  // Codex P2 on #7554: a null or unknown upstream phase is not an explicit
-  // decision, so it is inferred and the snapshot agrees with the event.
   test.each([null, "analysis"])("a %p upstream phase is inferred like a missing one", phase => {
     const rewrite = createResponsesPhaseInferenceBlockRewrite(createTestTranslatorBudget());
     const done = (index: number, text: string) => sse("response.output_item.done", {

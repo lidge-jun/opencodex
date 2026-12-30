@@ -1,8 +1,3 @@
-/**
- * ProviderRail — the provider list rail of the workspace view (WP080a):
- * icon/status helpers and RailRow. The surrounding shell (search/filter/sort
- * chrome) arrives in WP080b; detail panels in WP090/091.
- */
 /* eslint-disable react-refresh/only-export-components -- label helpers co-locate with the rail row */
 import { useT, type TFn } from "../../i18n/shared";
 import { IconStar } from "../../icons";
@@ -58,17 +53,6 @@ export function ProviderIcon({ name, adapter, baseUrl, cls }: {
 }) {
   const t = useT();
   const src = providerIconSrc(name, { adapter, baseUrl });
-  /*
-   * Three ways to paint a mark, because two of them are wrong for most files.
-   *
-   * An <img> keeps the vendor's colours, which is what a brand deserves and what
-   * works whenever the artwork has enough contrast against both tiles. A neutral
-   * silhouette does not: one fill of near-black or near-white vanishes against
-   * one of the two surfaces, so it is drawn as a themed mask instead. And a mark
-   * that carries real colour but is dominantly dark can be neither -- masking
-   * would flatten its palette, leaving it alone leaves it invisible -- so its own
-   * artwork sits on a constant light plate, the way a favicon already assumes.
-   */
   const paint = providerIconPaint(src);
   const tileClass = paint === "plate" ? `${cls} provider-icon--plate`
     : paint === "dark-plate" ? `${cls} provider-icon--plate-dark`
@@ -90,11 +74,6 @@ export function ProviderIcon({ name, adapter, baseUrl, cls }: {
   );
 }
 
-/**
- * Colored initial-letter tile for providers without a logo asset (long-tail
- * presets and custom providers). Hue is derived deterministically from the
- * provider id so the same provider always gets the same color.
- */
 function ProviderFallbackMark({ name, label }: { name: string; label: string }) {
   const hue = [...name].reduce((acc, ch) => acc + ch.charCodeAt(0), 0) % 360;
   const initial = (label.trim()[0] ?? name[0] ?? "?").toUpperCase();

@@ -2,17 +2,15 @@ import Foundation
 
 /// Which share of a quota window a menu bar surface shows.
 ///
-/// OpenAI (Codex login) shows what is left, as Codex itself does: 0% used is a full bar reading
-/// "100% left", and 90% used is a one-tenth bar reading "10% left". Every other provider shows the
-/// consumed share. Reports keep carrying consumed percentages, and both the limiting window and
-/// its severity are always judged on those, so the display never changes which window is shown.
+/// Every provider shows what is left: 0% used is a full bar reading "100% left", and 90% used is a
+/// one-tenth bar reading "10% left". Wire reports keep consumed percentages for selection and severity.
 public enum QuotaDisplay: String, Equatable, Sendable {
     case used, remaining
 
     public enum Severity: Equatable, Sendable { case normal, warn, critical }
 
-    public init(provider: String) {
-        self = provider == "openai" ? .remaining : .used
+    public init(provider _: String) {
+        self = .remaining
     }
 
     /// Display-only exhaustion cutoff shared with the dashboard, which reads 99.5% as used up.

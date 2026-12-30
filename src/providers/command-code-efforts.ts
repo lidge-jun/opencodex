@@ -1,30 +1,6 @@
 import { readBoundedResponseBody } from "../lib/bounded-body";
 
-/*
- * Keys must match the EXACT upstream /provider/v1/models ids (GLM ships as `zai-org/GLM-5.3`, not
- * `zai-org/glm-5.3`). The table doubles as the router's known-ids decode source (via
- * `knownModelIdsForProvider`), so a case mismatch makes a Codex-facing slug such as
- * `commandcode/zai-org-GLM-5.3` pass through undecoded and upstream rejects it with
- * `unsupported_model`.
- *
- * PROVENANCE. commandcode.ai renders each /models/<slug> profile client-side, but the delivered HTML
- * carries the loader data as a React Router payload: one `streamController.enqueue("<json>")` call
- * whose JSON is an indexed value table. A model record's `reasoningEfforts` field points at an array
- * of indices that resolve to effort names (for example the 2026-08-29 glm-5-3-flash page resolved
- * 224=low, 225=medium, 226=high, 227=xhigh, 569=max, cross-checked six for six against committed
- * rows). Rows marked "captured 2026-09-23" were read from that payload. On the same date a live
- * `refreshCommandCodeReasoningEfforts` pass reproduced every other row except GLM-5, GLM-5.1 and
- * GLM-5.2-Fast (their payload ladders are empty, so the static rows stay) and the Muse 1.x rows.
- *
- * The profile is Command Code's per-model statement, but /alpha/generate validates effort against
- * one global enum (low..max) and accepts rungs a profile omits: `max` on muse-spark-1.2 and
- * 1.3-contributor, and `high` and `max` on Qwen3.8-Flash, all returned 200 on 2026-09-23 while
- * `ultra` returned 400. A correction therefore adds the rungs a profile newly lists and keeps the
- * rungs the upstream measurably accepts; dropping them would strip an effort that works today,
- * including Codex's default `high`. The refresh path decodes the same payload, so it narrows a row
- * only after the upstream actually rejects a rung. Issue #5096 supplies additional live API
- * measurements that widen the DeepSeek Flash, GLM-5.3, Gemini-3.7-Flash and HY4 rows.
- */
+/** Keys must match the EXACT upstream /provider/v1/models ids (GLM ships as `zai-org/GLM-5.3`, not `zai-org/glm-5.3`). */
 const COMMAND_CODE_MODEL_EFFORTS = {
   // Captured profile payload 2026-09-23: claude-fable-5-1.html.
   "claude-fable-5-1": {
@@ -106,9 +82,6 @@ const COMMAND_CODE_MODEL_EFFORTS = {
     profileUrl: "https://commandcode.ai/models/glm-5-3-flashx",
   },
   // Captured profile payload 2026-09-23: muse-spark-1-3.html.
-  // Muse Spark: the Command Code CLI prints "has no adjustable reasoning effort", but /alpha/generate
-  // accepts reasoning_effort for these routes (verified 2026-08-13 on 1.2-contributor: low..max 200,
-  // ultra 400), so the table, not the CLI, is the ladder authority.
   "meta/muse-spark-1.3": {
     efforts: ["low", "medium", "high", "xhigh", "max"],
     profileUrl: "https://commandcode.ai/models/muse-spark-1-3",
@@ -184,10 +157,7 @@ const COMMAND_CODE_MODEL_EFFORTS = {
   "poolside/laguna-s-2.1-free": { efforts: ["medium"] },
 } as const;
 
-/**
- * Command Code profile facts and live API measurements (#5096), not a model catalog. Models remain
- * account-scoped and come exclusively from the authenticated /provider/v1/models endpoint.
- */
+/** Command Code profile facts and live API measurements, not a model catalog. */
 export const COMMAND_CODE_MODEL_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
   Object.entries(COMMAND_CODE_MODEL_EFFORTS).map(([id, row]) => [id, [...row.efforts]]),
 );
@@ -324,10 +294,8 @@ export async function refreshCommandCodeReasoningEfforts(
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) return undefined;
-    // Bound the profile page before parsing: a large or malformed page must not
-    // allocate unbounded memory on the request path. Live profiles measured 240-259 KB on
-    // 2026-09-23, so the cap leaves room for growth; a truncated page fails to parse and keeps
-    // the static row.
+    // Bound the profile page before parsing: a large or malformed page must not allocate unbounded memory
+    // on the request path.
     const observed = await readBoundedResponseBody(response, { maxBytes: PROFILE_PAGE_MAX_BYTES });
     if (!observed.displaySafe) return undefined;
     const efforts = parsedProfileEfforts(observed.text, modelId);

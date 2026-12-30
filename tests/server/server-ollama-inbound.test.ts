@@ -160,7 +160,6 @@ describe("Ollama-compatible inbound routes", () => {
       expect(await wrongMethod.json()).toEqual({ error: "method GET not allowed" });
       const crossOrigin = await post(base, "/api/chat", { model: "fx/m1", messages: [] }, { ...auth, origin: "https://evil.example" });
       expect(crossOrigin.status).toBe(403);
-      // Unknown /api/* still reaches the management boundary.
       expect((await fetch(new URL("/api/not-a-native-route", base))).status).toBe(401);
       const managed = await fetch(new URL("/api/not-a-native-route", base), { headers: { "x-opencodex-api-key": ADMIN_TOKEN } });
       expect(managed.status).toBe(404);
@@ -248,7 +247,6 @@ describe("Ollama-compatible inbound routes", () => {
       await withServer(async base => {
         const res = await post(base, "/api/" + kind, request({ stream: false }));
         expect(res.status).toBe(400);
-        // Upstream text is never forwarded; the status picks a fixed native message.
         expect(await res.json()).toEqual({ error: "request rejected" });
         expect(newRows()).toHaveLength(1);
         expect(rowFor(res)!.status).toBe(400);

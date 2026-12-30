@@ -1,7 +1,3 @@
-/**
- * Whose is `opencodex.config.toml` when no journal can tell? Only a file that holds nothing but what OpenCodex writes
- * is OpenCodex's. The restore itself is compared with its preview in tests/server/connection-status-routes.test.ts.
- */
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +18,6 @@ const current = targets.flatMap(target => [undefined, null, "/home/me/.codex/ope
   .flatMap(catalog => [false, true].flatMap(websockets => [undefined, true, false].flatMap(fastMode =>
     [undefined, 'My "Hub" [1]'].map(name => buildProfileFileForTarget(target, catalog, websockets, fastMode, name))))));
 
-/** What earlier releases wrote, from the history of buildProfileFile and buildProviderTableBlock. */
 const PROFILE_HEAD = (host: string) => `# OpenCodex proxy profile — use with: codex --profile opencodex
 # Routes all model requests through the opencodex proxy at ${host}
 model_provider = "opencodex"
@@ -158,7 +153,6 @@ describe("a profile with anything else in it is the person's", () => {
     }
   });
 });
-/** A restore in a child with homes of its own. "body" runs with the modules below in scope and sets "out". */
 function restoreChild(profile: string | Buffer, body: string) {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-profile-race-")));
   try {
@@ -189,7 +183,6 @@ function restoreChild(profile: string | Buffer, body: string) {
 const ROUTED = 'model_provider = "opencodex"\n\n[model_providers.opencodex]\nname = "opencodex"\nbase_url = "http://127.0.0.1:10100/v1"\n';
 const EDITED = 'model = "mine"\n';
 const EDIT = `section.setBeforeCodexConfigPublishForTests(site => { if (site === "profile") fs.writeFileSync(profilePath, ${JSON.stringify(EDITED)}); });`;
-/** The history check after config and profile are done refuses, so everything is rolled back. */
 const LATE_REFUSAL = `
   let removed = false;
   const remove = section.removeCodexProfileEntry;
@@ -245,7 +238,6 @@ test("the character those bytes are read as is text when the file holds it", () 
 }, SPAWN_BUDGET_MS);
 
 describe("an edit made while a journal puts the profile back", () => {
-  /** A real injection over "own", and the restore of its journal. */
   const replay = (own: string | null, edited: string | null) => restoreChild("", `
     const { injectCodexConfig } = require("./src/codex/inject");
     const configPath = require("./src/codex/paths").CODEX_CONFIG_PATH;
@@ -276,7 +268,6 @@ describe("an edit made while a journal puts the profile back", () => {
 });
 
 describe("an edit made while a roll back puts the profile back", () => {
-  /** "ours" is what the section made of the profile, "before" what the roll back wants there again. */
   const rollBack = (ours: string | null, before: string | null, edited: string | number[] | null) => restoreChild(ours ?? "ours", `
     const locks = require("./src/codex/config-write-lock");
     const coordination = require("./src/codex/inject-coordination");

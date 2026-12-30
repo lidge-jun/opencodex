@@ -1,10 +1,3 @@
-/**
- * The sub-agent surface advisory, on the dashboard side.
- *
- * The runtime sends `docsUrl` with every `/api/v2` response, so this constant is only the
- * fallback for a runtime older than the advisory. `gui/tests/subagent-surface-warning.test.tsx`
- * pins it to `src/config/multi-agent-surface.ts` so the two cannot drift.
- */
 export const SUBAGENT_SURFACE_GUIDE_URL = "https://opencodex.me/guides/subagent-v1-default/";
 
 export type SubagentSurfaceMode = "v1" | "default" | "v2" | "v2-plaintext";
@@ -39,11 +32,6 @@ export function subagentSurfaceLabel(mode: SubagentSurfaceMode): string {
   return mode === "default" ? "base" : mode;
 }
 
-/**
- * The segmented mode options, in display order. `"v2-plaintext"` exists only on runtimes
- * that advertise `supportsPlaintextV2Mode`; an older server must not be offered a value
- * it would reject, and a hidden option cannot be clicked into a bad request.
- */
 export function subagentSurfaceModes(supportsPlaintextV2: boolean): readonly SubagentSurfaceMode[] {
   return supportsPlaintextV2
     ? ["v1", "default", "v2", "v2-plaintext"]

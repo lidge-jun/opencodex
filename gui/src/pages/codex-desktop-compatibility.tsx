@@ -22,6 +22,36 @@ const errorLabel = { build_unverified: "desktopCompat.blockedByBuild", egress_pr
   connection_unavailable: "desktopCompat.connectionUnavailable", connection_invalid: "desktopCompat.connectionUnavailable", connection_changed: "desktopCompat.connectionUnavailable",
   app_running: "desktopCompat.closeApp", local_dashboard_confirmation_required: "desktopCompat.localOnly" } as const;
 
+function compatibilityActions(
+  snapshot: CompatibilitySnapshot | null,
+  { available, running, routingInvalid, routedActive, ready }: {
+    available: boolean;
+    running: boolean;
+    routingInvalid: boolean;
+    routedActive: boolean;
+    ready: boolean;
+  },
+): PanelAction[] {
+  const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
+  const actions: PanelAction[] = [];
+  if (snapshot && available) {
+    const cert = snapshot.certificate;
+    if (!ready && (idle || running && !snapshot.runtime.contextFailure) && ["missing", "prepared", "trusted"].includes(cert.state)) actions.push({ target: "setup", action: "setup", fingerprint: cert.fingerprint });
+    if (idle && cert.state === "missing") actions.push({ target: "certificate", action: "prepare" });
+    if (idle && cert.fingerprint) {
+      if (cert.state === "prepared") actions.push({ target: "certificate", action: "trust", fingerprint: cert.fingerprint });
+      // Unknown trust may still need fingerprint-verified cleanup; invalid keys cannot be acted on.
+      if (["trusted", "expired", "renewal-required", "unknown"].includes(cert.state)) actions.push({ target: "certificate", action: "remove-trust", fingerprint: cert.fingerprint });
+      if (["prepared", "trusted", "expired", "renewal-required"].includes(cert.state)) actions.push({ target: "certificate", action: "renew", fingerprint: cert.fingerprint });
+    }
+    if (idle && cert.state === "trusted") actions.push({ target: "runtime", action: "start" });
+    if (running && !routingInvalid) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
+    if (running && !routingInvalid && !routedActive) actions.push({ target: "runtime", action: "routed" });
+    if (running || snapshot.runtime.phase === "cleanup-required") actions.push({ target: "runtime", action: "stop" });
+  }
+  return actions;
+}
+
 function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: boolean }) {
   const { t, locale } = useI18n();
   const [needsRefresh, setNeedsRefresh] = useState(false), [mutating, setMutating] = useState(false);
@@ -121,7 +151,6 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   }
 
   const available = !!snapshot?.certificate.supported && !!snapshot.runtime.supported;
-  const idle = snapshot?.runtime.phase === "off" && !snapshot.certificate.busy;
   const running = snapshot?.runtime.phase === "running";
   const routingInvalid = running && snapshot?.runtime.contextFailure === "native_routing_unverified";
   // Drop confirmations when the action can no longer run.
@@ -132,28 +161,13 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
   const ready = available && snapshot?.certificate.state === "trusted" && routedActive
     && startup.data?.startOnProxyStart === true && startup.data.routedProviderUnlock;
   if (partialSetup && ready) setPartialSetup(false);
-  const actions: PanelAction[] = [];
-  if (snapshot && available) {
-    const cert = snapshot.certificate;
-    if (!ready && (idle || running && !snapshot.runtime.contextFailure) && ["missing", "prepared", "trusted"].includes(cert.state)) actions.push({ target: "setup", action: "setup", fingerprint: cert.fingerprint });
-    if (idle && cert.state === "missing") actions.push({ target: "certificate", action: "prepare" });
-    if (idle && cert.fingerprint) {
-      if (cert.state === "prepared") actions.push({ target: "certificate", action: "trust", fingerprint: cert.fingerprint });
-      // Unknown trust may still need fingerprint-verified cleanup; invalid keys cannot be acted on.
-      if (["trusted", "expired", "renewal-required", "unknown"].includes(cert.state)) actions.push({ target: "certificate", action: "remove-trust", fingerprint: cert.fingerprint });
-      if (["prepared", "trusted", "expired", "renewal-required"].includes(cert.state)) actions.push({ target: "certificate", action: "renew", fingerprint: cert.fingerprint });
-    }
-    if (idle && cert.state === "trusted") actions.push({ target: "runtime", action: "start" });
-    if (running && !routingInvalid) actions.push({ target: "runtime", action: "launch" }, { target: "runtime", action: "observe" }, { target: "runtime", action: "apply" });
-    if (running && !routingInvalid && !routedActive) actions.push({ target: "runtime", action: "routed" });
-    if (running || snapshot.runtime.phase === "cleanup-required") actions.push({ target: "runtime", action: "stop" });
-  }
+  const actions = compatibilityActions(snapshot, { available, running, routingInvalid, routedActive, ready });
   const certTone = snapshot?.certificate.state === "trusted" ? "ok" : snapshot?.certificate.state === "missing" ? "idle" : "warn";
   const runtimeTone = running ? "ok" : "idle";
   return <section className="panel acc-desktop relative flex flex-col gap-4">
     {/* Header: what this is, in plain words; the refresh sits in the corner (and stays a direct
         child of the panel, which is how the session-change tests reach it). */}
-    <div className="acc-desktop__intro flex flex-col gap-1 pr-36">
+    <div className="acc-desktop__intro flex flex-col gap-1 sm:pr-36">
       <h2>{t("desktopCompat.title")}</h2>
       <p className="muted text-body">{t("desktopCompat.description")}</p>
       <p className="muted text-control">{t("desktopCompat.localOnly")}</p>
@@ -207,7 +221,7 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       })}</p>}
     </>}
     {actions.length > 0 && <div className="acc-desktop__actions flex flex-wrap gap-2">
-      {actions.map(action => <button key={action.action} type="button" className={`btn btn-sm ${action.action === "setup" ? "btn-primary" : "btn-ghost"}`} disabled={busy || !fresh || !authorized}
+      {actions.map(action => <button key={action.action} type="button" className={`btn btn-sm ${action.action === "setup" ? "btn-primary" : action.action === "remove-trust" || action.action === "stop" ? "btn-danger" : "btn-ghost"}`} disabled={busy || !fresh || !authorized}
         onClick={() => {
           if (confirmed.includes(action.action)) { setChoice(action); setAcknowledged(false); setDone(false); }
           else void execute(action);
@@ -221,9 +235,9 @@ function CompatibilityPanel({ apiBase, active }: { apiBase: string; active: bool
       {choice.action === "apply" && <p className="muted text-control">{t("desktopCompat.cacheRefreshHint")}</p>}
       {choice.target !== "runtime" && choice.fingerprint && <code style={{ overflowWrap: "anywhere" }}>{choice.fingerprint}</code>}
       <label className="row"><input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />{t("desktopCompat.acknowledge")}</label>
-      <div className="row" style={{ gap: "var(--space-2)" }}>
-        <button type="button" className="btn btn-primary btn-sm" disabled={!acknowledged || !fresh || !authorized} onClick={() => void execute(choice)}>{t("desktopCompat.confirm")}</button>
+      <div className="row" style={{ gap: "var(--space-2)", width: "100%", justifyContent: "flex-end", flexWrap: "wrap" }}>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setChoice(null); setAcknowledged(false); }}>{t("common.cancel")}</button>
+        <button type="button" className={`btn ${choice.action === "remove-trust" || choice.action === "stop" ? "btn-danger" : "btn-primary"} btn-sm`} disabled={!acknowledged || !fresh || !authorized} onClick={() => void execute(choice)}>{t("desktopCompat.confirm")}</button>
       </div>
     </fieldset>}
   </section>;

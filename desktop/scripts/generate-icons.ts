@@ -1,16 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Render every app icon from `src-tauri/icons/icon.svg`.
- *
- * The icon set used to be eighteen independent raster files with no vector source, so each size
- * was a separate artifact that could drift from the others and nothing could detect it. This makes
- * the sizes derived: one curve, rendered at each dimension the platforms ask for.
- *
- * The mark in that file is scripts/brand/opencodex-mark.svg verbatim, white on a dark plate; the
- * menu bar source (tray/icon.svg) reuses its curves and its prompt mask.
- *
- * `--check` regenerates into a temporary directory and compares, so CI can fail on a hand-edited
- * PNG instead of letting the source and the shipped icons disagree quietly.
+ * Render desktop app and tray icons from `src-tauri/icons/icon.svg` and `tray/icon.svg`.
+ * Use `--check` to verify committed icons match the SVG sources.
  */
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
@@ -59,14 +50,7 @@ const ICNS_ENTRIES: Array<{ name: string; size: number }> = [
 /** Sizes packed into the .ico, which stores each one as an embedded PNG. */
 const ICO_SIZES = [16, 32, 48, 64, 128, 256];
 
-/**
- * The menu bar image, which is the same mark with no backdrop and the prompt cut through.
- *
- * It needs its own source because a status item is a template image: macOS reads the alpha as
- * coverage and paints it with the menu bar tint, so the backdrop has to be gone rather than
- * recoloured. 44px is 22pt at @2x, which is the menu bar working height and the size this asset
- * already shipped at.
- */
+/** Menu bar template icon (alpha-only, 44px = 22pt @2x) and dotted update variant. */
 const TRAY_OUTPUT = "tray/icon.png";
 const TRAY_SIZE = 44;
 const traySource = join(iconsDir, "tray", "icon.svg");
@@ -74,11 +58,7 @@ const DOTTED_TRAY_OUTPUT = "tray/icon-update.png";
 /** Bottom-right badge, in the coordinates of tray/icon.svg's viewBox. */
 const DOTTED_TRAY_SVG = '<g id="update-dot"><circle cx="861" cy="806" r="118" fill="#ffffff"/><circle cx="861" cy="806" r="83" fill="#2f81f7"/></g>';
 
-/**
- * The .icns is rendered from the same plate without its corner radius. Windows, Linux and the
- * Store tiles draw the icon as it is, so they get the rounded plate; macOS applies its own
- * rounded-rectangle mask and material, and a pre-rounded corner fights it.
- */
+/** Strip backdrop corner radius for .icns; macOS applies its own icon mask. */
 function fullBleedSource(target: string): string {
   const base = readFileSync(source, "utf8");
   const square = base.replace(/(<rect id="backdrop"[^>]*?) rx="\d+"/, "$1");
@@ -102,13 +82,7 @@ function render(size: number, out: string, from: string = source): void {
   renderSvg(size, out, from);
 }
 
-/**
- * Render the whole set into `target`, and report which artifacts were actually produced.
- *
- * The return value matters: `iconutil` is macOS-only, so on another platform no `.icns` exists to
- * compare against. Reporting that is the difference between "the icns matches" and "nothing looked
- * at the icns", and the check must not spell the second as the first.
- */
+/** Render all icons into `target` and report whether `iconutil` (.icns) was skipped. */
 function generateInto(target: string): { produced: string[]; icnsSkipped: boolean } {
   mkdirSync(target, { recursive: true });
   const produced: string[] = [];
@@ -157,15 +131,11 @@ function main(): number {
   }
   const check = process.argv.includes("--check");
   if (!check) {
-    // Render into scratch first so a failure half way through cannot leave the committed set
-    // partly replaced, then move the finished artifacts over in one pass.
+    // Render into scratch first so partial failures never corrupt committed icons.
     const scratch = mkdtempSync(join(tmpdir(), "ocx-icons-"));
     try {
       const { produced, icnsSkipped } = generateInto(scratch);
       if (icnsSkipped) {
-        // Abort before touching the committed set. Copying the PNGs and the .ico and then
-        // reporting the missing .icns would leave the icons half regenerated: the rasters new,
-        // the .icns whatever it was, and no way to tell from the tree which is which.
         console.error("[icons] iconutil is unavailable here, so the .icns cannot be regenerated.");
         console.error("[icons] nothing was written; run this on a machine with iconutil.");
         return 1;

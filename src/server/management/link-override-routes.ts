@@ -1,11 +1,3 @@
-/**
- * PUT /api/link/{id}/overrides: set or clear one ocx-child link's per-link overrides (src/link/codex-routing.ts,
- * structure/remote-link.md "Per-link Codex routing").
- *
- * The write changes links.json and nothing else. It never touches the Home's config, its Codex config.toml or its
- * Codex settings document, never runs the Codex injection, reloads no supervisor and pushes nothing to the Child: the
- * Child reads its routing over the link at its next ocx-child sync.
- */
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { codexRoutingDigest, parseLinkOverrides, projectLinkCodexRouting } from "../../link/codex-routing";
 import { leaseExpired } from "../../link/ephemeral-lease";

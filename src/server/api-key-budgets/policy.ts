@@ -14,7 +14,6 @@ import type { ApiKeyBudgetStatus } from "./runtime";
 
 export type ApiKeyStatus = "active" | "disabled" | "expired";
 
-/** Whether a stored key may be admitted right now. An unreadable expiry fails closed. */
 export function apiKeyStatus(entry: Pick<OcxApiKeyEntry, "disabled" | "expiresAt">, now = Date.now()): ApiKeyStatus {
   if (entry.disabled === true) return "disabled";
   if (entry.expiresAt !== undefined) {
@@ -57,26 +56,16 @@ export function utcDayKey(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
-/**
- * The provider identity budgets, buckets and exclusions store. The usage aliases of OpenAI
- * (`chatgpt`, `openai-multi`) are recognized in any case, so `CHATGPT` counts `openai` usage. Any
- * other name keeps its case: the account-label suffix is recognized only as written, so lowercasing
- * here would turn `work-PABCDEF` into a name the next normalization reads as `work`. Keeping the
- * case makes the key stable when a stored key is normalized again. Compare keys with
- * `sameBudgetProvider`, which ignores case.
- */
 export function budgetProviderKey(provider: string): string {
   const name = provider.trim();
   const alias = canonicalUsageProviderLabel(name.toLowerCase());
   return alias !== name.toLowerCase() ? alias : baseProviderLabel(name);
 }
 
-/** Whether two provider names reach the same budget identity, ignoring case. */
 export function sameBudgetProvider(a: string, b: string): boolean {
   return budgetProviderKey(a).toLowerCase() === budgetProviderKey(b).toLowerCase();
 }
 
-/** The model name budgets, buckets and routes are compared under. */
 export function budgetModelKey(model: string): string {
   return model.trim().toLowerCase();
 }
@@ -110,12 +99,6 @@ export interface BudgetExclusion {
   readonly unavailable?: true;
 }
 
-/**
- * Does a budget (or the exclusion it produced) cover this destination?
- *
- * The same grammar as `allowedModels`: a model entry matches the bare model id or the
- * `provider/model` form, so one budget can follow a model everywhere or pin it to one provider.
- */
 export function budgetCoversDestination(
   budget: { readonly provider?: string; readonly model?: string },
   provider: string,

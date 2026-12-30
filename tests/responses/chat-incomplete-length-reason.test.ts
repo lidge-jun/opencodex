@@ -10,9 +10,6 @@ import type { OcxConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
 
-// Volcengine Ark Coding Plan `/responses` ends a capped turn with
-// `status: "incomplete", incomplete_details: { reason: "length" }` (not OpenAI's
-// `max_output_tokens`). Chat Completions must report that as finish_reason "length", not a 502.
 
 const MODEL = "volcengine-coding-plan/glm-5.3-flash";
 const usage = { input_tokens: 12, output_tokens: 16, total_tokens: 28 };

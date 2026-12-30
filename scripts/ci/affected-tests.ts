@@ -105,11 +105,11 @@ export function buildReverseGraph({ paths, read }: Sources): Map<string, Set<str
 }
 
 /**
- * Modules under tests/ that read a file as data: they name its last two path segments, a distinctive
+ * Needles a test module uses to name `file` as data: its last two path segments, a distinctive
  * file name, or a folder that holds it. An imported file counts only by its path, because its importers
  * already say most of what depends on it.
  */
-function modulesNaming(file: string, imported: boolean, texts: ReadonlyMap<string, string>): string[] {
+function namingNeedles(file: string, imported: boolean): string[] {
   const segments = file.split("/");
   const name = basename(file);
   const needles = [segments.slice(-2).join("/")];
@@ -120,16 +120,67 @@ function modulesNaming(file: string, imported: boolean, texts: ReadonlyMap<strin
       needles.push(`"${folder}"`, `'${folder}'`, `\`${folder}\``);
     }
   }
-  return [...texts].filter(([path, text]) => path !== file && needles.some(needle => text.includes(needle))).map(([path]) => path);
+  return needles;
 }
 
 /**
- * Test modules without comments, which often mention a file they do not read, and with path
- * arguments joined: repoPath("scripts", "ci") reads as repoPath("scripts/ci").
+ * Matches any JS string escape that can produce a filename/path character or erase a line break
+ * when `Bun.Transpiler.transformSync` normalizes string/template literals (`\uXXXX`, `\xXX`,
+ * octal, line continuations, or identity escapes such as `\e`, `\.`, `\/`). Control/quote/
+ * backslash escapes (`\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\"`, `\'`, `` \` ``, `\\`) cannot
+ * spell a new path character or hide an existing basename.
  */
-function testTexts({ paths, read }: Sources): Map<string, string> {
-  return new Map([...paths].filter(path => path.startsWith("tests/") && MODULE.test(path))
-    .map(path => [path, withoutComments(path, read(path)).replace(/["'`],\s*["'`]/g, "/")]));
+export const POTENTIAL_LITERAL_ESCAPE = /\\(?:[\r\n\u2028\u2029]|[^nrtbfv"'`\\])/;
+
+/**
+ * Sound raw-source pre-filter tokens for `namingNeedles`: `withoutComments` removes comments,
+ * decodes JS string escapes, and joins comma-separated literals (`"a", "b"` -> `a/b`), so a
+ * source without any raw token AND without `POTENTIAL_LITERAL_ESCAPE` cannot match a needle.
+ */
+function rawPrefilterTokens(file: string, imported: boolean): string[] {
+  const segments = file.split("/");
+  const name = basename(file);
+  const tokens = new Set<string>([name]);
+  if (!imported) {
+    for (let length = 2; length < segments.length; length += 1) {
+      tokens.add(segments[length - 1]!);
+    }
+  }
+  return [...tokens];
+}
+
+/**
+ * Modules under tests/ that read a file as data. Only test files whose raw source mentions at least
+ * one path segment of a changed non-test file (or contains a potential string-literal escape that
+ * could spell one after transpilation) are parsed through `withoutComments`, avoiding redundant
+ * Bun transpiler passes on unrelated tests.
+ */
+function modulesNamingChanged(
+  sources: Sources,
+  importers: ReadonlyMap<string, Set<string>>,
+  changed: readonly string[],
+): string[] {
+  const targets = changed.filter(path => !TEST.test(path) && !GUARD_DATA.test(path));
+  if (targets.length === 0) return [];
+  const specs = targets.map(file => {
+    const imported = importers.has(file);
+    return { file, needles: namingNeedles(file, imported), rawTokens: rawPrefilterTokens(file, imported) };
+  });
+  const allRawTokens = [...new Set(specs.flatMap(spec => spec.rawTokens))];
+  const matched = new Set<string>();
+  for (const path of sources.paths) {
+    if (!path.startsWith("tests/") || !MODULE.test(path)) continue;
+    const raw = sources.read(path);
+    if (!allRawTokens.some(token => raw.includes(token)) && !POTENTIAL_LITERAL_ESCAPE.test(raw)) continue;
+    const text = withoutComments(path, raw).replace(/["'`],\s*["'`]/g, "/");
+    for (const spec of specs) {
+      if (path !== spec.file && spec.needles.some(needle => text.includes(needle))) {
+        matched.add(path);
+        break;
+      }
+    }
+  }
+  return [...matched];
 }
 
 /** Import distance from the change for every file it reaches. */
@@ -147,11 +198,7 @@ export function distances(sources: Sources, changed: readonly string[]): Map<str
     };
     for (const path of frontier) for (const importer of importers.get(path) ?? []) reach(importer, "imports");
     if (distance === 1) {
-      const texts = testTexts(sources);
-      for (const path of changed) {
-        if (TEST.test(path) || GUARD_DATA.test(path)) continue;
-        for (const module of modulesNaming(path, importers.has(path), texts)) reach(module, "names");
-      }
+      for (const module of modulesNamingChanged(sources, importers, changed)) reach(module, "names");
     }
     frontier = next;
   }

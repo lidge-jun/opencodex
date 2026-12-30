@@ -1,8 +1,3 @@
-/**
- * link.ephemeral/1: the lease rules of an SSH-free ephemeral link (structure/remote-link.md, "Ephemeral leases").
- * The store accepts a lease only on a client-initiated record named by its instance id; admission drops an expired
- * lease at once; the sweep revokes the key and removes the record of an expired lease, never writing a tombstone.
- */
 import { describe, expect, test } from "bun:test";
 import {
   admissibleLinkStore, LEASE_SWEEP_INTERVAL_MS, LEASE_TTL_MAX_SECONDS, LEASE_TTL_MIN_SECONDS, leaseAdmissionKeys, leaseExpired,
@@ -106,7 +101,6 @@ describe("lease admission and planning", () => {
     const expiredPrior = leased(ids(100), "vm-expired", 1, new Date(NOW).toISOString());
     expect(planEphemeralIssue(store(...full, expiredPrior), "vm-expired", 2, NOW)).toEqual({ ok: false, code: "lease_limit" });
     expect(planEphemeralIssue(store(...full.slice(1), expiredPrior), "vm-expired", 2, NOW)).toEqual({ ok: true, prior: expiredPrior });
-    // Non-lease links never count.
     expect(planEphemeralIssue(store(...full.slice(1), plain(ids(101), "child-x")), "vm-new", 1, NOW)).toEqual({ ok: true, prior: null });
   });
 

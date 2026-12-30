@@ -106,7 +106,6 @@ export function captureAndSealCatalogHomeSelection(
   return state.homeSelection;
 }
 
-/** Bind the next consultation for a closed role without exposing the evidence arrays. */
 export function acceptCatalogGatherSourcePath(
   session: CatalogFilesystemEvidenceSession,
   role: CatalogSourceRole,
@@ -173,7 +172,6 @@ function observeSource<R extends CatalogSourceRole>(
   });
 }
 
-/** Read once, record PRESENT/ABSENT first, then return the exact hashed buffer. */
 export function readCatalogGatherSource<R extends CatalogSourceRole>(
   session: CatalogFilesystemEvidenceSession,
   role: R,
@@ -205,7 +203,6 @@ function optionalFileIdentity(path: string): Readonly<{ device: string; inode: s
   }
 }
 
-/** Probe a candidate write target without allowing filesystem mutation. */
 export function captureCatalogGatherTargetIdentity(
   session: CatalogFilesystemEvidenceSession,
   path: string,
@@ -280,7 +277,6 @@ export function sealCatalogGatherEvidenceSession(
   return evidence;
 }
 
-/** Create an opaque session; all mutable evidence state remains module-private. */
 export function createCatalogGatherEvidenceSession(): CatalogFilesystemEvidenceSession {
   let session: CatalogFilesystemEvidenceSession;
   session = Object.freeze({

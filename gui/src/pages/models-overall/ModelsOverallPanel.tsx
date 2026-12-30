@@ -1,16 +1,3 @@
-/**
- * The Models page "Overall" tab: every model from every provider in one searchable list, each
- * with an on/off switch.
- *
- * Laid out like the Subagents model picker (a Frame with a search box, a count and a scrolling
- * ruled list). It owns no data and no writes: Models.tsx hands it the catalog rows, the same
- * visibility answer the per-provider catalog shows, and the same ordered write queue, so the
- * two tabs can never disagree about a model and the catalog poll cannot repaint a row while its
- * write is in flight.
- *
- * Rows keep the catalog's order and do not move when switched, so a row never jumps out from
- * under the pointer; the On/Off filter is the explicit way to narrow by state.
- */
 import { useMemo, useState } from "react";
 import { IconSearch } from "../../icons";
 import { useT } from "../../i18n/shared";

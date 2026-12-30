@@ -626,7 +626,7 @@ function classifyThrownTeardownError(
   const retryable = isTransientTeardownError(error, platform);
   if (error instanceof ConfigMutationLockError) return { reason: "busy", retryable: true };
   if (error instanceof Error) {
-    if (error.name === "ConfigWriteContentChanged") return { reason: "content-changed", retryable: true };
+    if (error.name === "ConfigWriteContentChanged") return { reason: "content-changed", retryable: (error as { retryable?: unknown }).retryable !== false };
     if (error.name === "ConfigWriteLockRefusal") return { reason: retryable ? "locked" : "unsafe", retryable };
     if (error.name === "CodexHomeOwnerRefusal") return { reason: "ownership-refused", retryable: false };
     if (error.message.includes("Link route receipts remain")) return { reason: "link-receipt-remains", retryable: false };

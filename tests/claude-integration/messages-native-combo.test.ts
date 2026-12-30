@@ -689,7 +689,6 @@ describe("native Messages candidates in a combo", () => {
     }
     envelope.releaseBody(next!.body);
     expect(translatorBudget.snapshot().currentBytes).toBe(0);
-    // An initial effort decision stays on the bridge. No native child can release a copy.
     expect(lanes.nativeChild(targets[0]!, routeConcreteModel(settings, "anth/claude-sonnet-4-6"),
       createRequestExecutionBudget(), { effort: "low" }, true)).toBeUndefined();
     expect(translatorBudget.snapshot().currentBytes).toBe(0);
@@ -746,7 +745,6 @@ describe("native Messages candidates in a combo", () => {
     expect(rows[0]!.attempts![0]!.firstOutputMs).toBeUndefined();
   });
   test("a large body on a combo without a native child is not charged a replay copy", async () => {
-    // 7 MiB fits the translated path's budget but not one extra retained copy of the body.
     for (const on of [false, true]) {
       const settings = config(on);
       settings.combos!.waterfall!.targets = [{ provider: "backup", model: "fallback" }];
@@ -766,7 +764,6 @@ describe("native Messages candidates in a combo", () => {
     test(`a buffer refusal cannot replay ${committing.includes("unknown") ? "an unknown event" : "a content frame"}`, async () => {
       const budgets = await import("../../src/lib/translator-budget");
       const create = budgets.createTranslatorBudget;
-      // Only the prelude's chunk fits; a committing chunk must be held without a charge.
       let charges = 0;
       const spy = spyOn(budgets, "createTranslatorBudget").mockImplementation(options => {
         const budget = create(options);
@@ -808,7 +805,6 @@ describe("native Messages candidates in a combo", () => {
     settings.workflowBudget = { maxPhysicalSends: 2 };
     bindWorkflowBudgetConfig(settings);
     const headers = { "content-type": "application/json", "x-codex-parent-thread-id": "native-messages-root" };
-    // The HTTP ingress opens the root turn; this direct call opens it the same way.
     expect((await import("../../src/server/workflow-refusal")).admitHttpWorkflowTurn(new Headers(headers))?.admitted).toBe(true);
     try {
       answer = () => Response.json({ type: "error", error: { type: "api_error", message: "fixture" } }, { status: 503, headers: { "retry-after": "0" } });
@@ -816,7 +812,6 @@ describe("native Messages candidates in a combo", () => {
       await handleClaudeMessages(new Request("http://localhost/v1/messages", {
         method: "POST", headers, body: JSON.stringify({ ...source, stream: false }),
       }), settings, { model: "", provider: "" }, { requestId, start: Date.now() });
-      // Counted twice, the native send would leave the two-send root no room for the fallback.
       expect(seen.map(entry => new URL(entry.url).hostname)).toEqual(["api.anthropic.com", "backup.fixture.invalid"]);
       expect(workflowBudgetSnapshot("native-messages-root")?.sends).toBe(2);
     } finally { bindWorkflowBudgetConfig(null); resetWorkflowBudgetsForTest(); }

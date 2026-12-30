@@ -1,10 +1,4 @@
-/**
- * Registry- and config-aware Anthropic instance checks. See `./anthropic-instance-id.ts` for the IDs and
- * the pure row-shape rule; this module adds the registry declaration and the configured-row lookup.
- *
- * Instance membership is never inferred from `adapter === "anthropic"` (the API-key provider and
- * Anthropic-compatible gateways share that adapter) or from a name prefix.
- */
+/** Registry- and config-aware Anthropic instance checks. */
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { getProviderRegistryEntry } from "./registry";
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId, type AnthropicInstanceId } from "./anthropic-instance-id";
@@ -28,14 +22,7 @@ export function isBuiltinAnthropicInstanceRow(
   return isAnthropicOAuthInstance(name) && anthropicInstanceRowShapeMatches(name, row);
 }
 
-/**
- * The instance a configured provider name runs as, or undefined.
- *
- * For `anthropic` this is a compatibility identity result: it returns the instance whenever the name is
- * `anthropic`, and callers keep every auth-mode, enabled-provider and eligibility check they already
- * apply. For `anthropic2` the row must exist, must not be disabled and must pass the builtin row-shape
- * rule, so an orphan `anthropic2` auth row or a custom provider of that name never activates the pool.
- */
+/** The instance a configured provider name runs as, or undefined. */
 export function configuredAnthropicInstance(
   config: Pick<OcxConfig, "providers">,
   name: string | undefined,

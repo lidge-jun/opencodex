@@ -72,15 +72,7 @@ export function carryProxyIncompleteContext<T extends object>(source: object, ta
   proxyIncompletes.set(target, reasons);
   return target;
 }
-/**
- * A translated `done` whose adapter stop reason was Anthropic's `pause_turn`.
- *
- * The bridge still reports that turn to the client as `incomplete/max_output_tokens`, the reason the
- * wire has always carried there, so the wire cannot distinguish a paused long-running turn the client
- * is expected to continue from an exhausted output budget. This request-scoped fact carries the
- * difference without adding or changing a client-visible field: combo stream preflight reads it so a
- * paused turn is neither replayed on another target nor read as a zero-output token limit.
- */
+/** A translated `done` whose adapter stop reason was Anthropic's `pause_turn`. */
 const pausedTurns = new WeakSet<object>();
 export function rememberPausedTurn(context: object): void { pausedTurns.add(context); }
 export function isPausedTurn(context: object | undefined): boolean {
@@ -115,7 +107,7 @@ export const LOCAL_CHAT_ERROR_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["workflow_pool_history_unresolved", "Provider pool spending history must be resolved before sending."],
   ["workflow_spend_undurable", "The proxy cannot record the token reservation. Restore spend-ledger storage before retrying."],
 ]);
-export interface OwnedChatErrorOptions {
+interface OwnedChatErrorOptions {
   status: number; type?: string; code?: string | null; evidence: UpstreamConditionEvidence;
   contract?: ClientErrorContract; providerId?: string; localReason?: string;
 }
@@ -131,10 +123,6 @@ export function ownedChatErrorPayload(options: OwnedChatErrorOptions) {
     ?? upstreamConditionMessage(classifyUpstreamCondition(evidence) ?? "upstream_failed", options.providerId);
   return { error: { message, type, param: null, code } };
 }
-/**
- * Provider refusals the user acts on by changing the request (model or plan). The key is the exact
- * token; the value is the proxy's own message, which carries the proxy's copy of that token.
- */
 const ACTIONABLE_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["MODEL_NOT_IN_PLAN", CLIENT_ERROR_CONTRACTS.model_not_in_plan],
 ]);
@@ -212,7 +200,7 @@ export function carryProxyError<T extends object>(source: object, target: T): T 
   return isProxyError(source) ? carryProxyErrorPresentation(source, markProxyError(target, undefined, code)) : target;
 }
 /** The tool guard records only messages it constructs for this response's request context. */
-export interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
+interface ProxyErrorMessageFields { type?: string; code?: string | null; presentation?: ProxyErrorPresentation }
 const proxyMessages = new WeakMap<object, Map<string, Set<string>>>();
 const proxyMessagePresentations = new WeakMap<object, Map<string, Map<string, ProxyErrorPresentation>>>();
 const errorFields = (fields: ProxyErrorMessageFields) => JSON.stringify([fields.type ?? null, fields.code ?? null]);

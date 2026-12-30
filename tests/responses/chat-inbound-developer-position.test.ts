@@ -1,18 +1,3 @@
-/**
- * A Chat Completions instruction that arrives after the conversation has started keeps the
- * slot it was written in, on every path that carries the same transcript.
- *
- * The translator folded every system and developer message into body.instructions, so
- * U1 -> A1 -> D2 -> U2 reached the router as instructions plus a three-message input. The
- * outbound adapter has preserved that slot since #4161 and cannot restore what the inbound
- * already flattened, and the divergence only appears once a routing feature turns translation
- * on: an ordinary openai-chat route goes straight to the Chat wire, while a combo enters the
- * Responses pipeline (src/server/chat-completions.ts).
- *
- * The cross-path cases below therefore read the final upstream body on all three paths and
- * compare it with the transcript the caller sent. A case that hands an already-translated
- * object to the adapter cannot see this defect at all.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +21,6 @@ import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 type Rec = Record<string, unknown>;
 
-// One transcript for every case here: an instruction written between two turns.
 const U1 = { role: "user", content: "U1" };
 const A1 = { role: "assistant", content: "A1" };
 const D2 = { role: "developer", content: "D2" };
@@ -90,11 +74,6 @@ describe("Chat translation inbound instruction placement", () => {
     ]);
   });
 
-  // The representation is the Claude inbound's, not a second invention: that path has carried a
-  // mid-conversation instruction as a chronological item since #4148, and a system item would be
-  // refused by the native ChatGPT backend and folded back onto instructions by canonical
-  // forwarding (src/adapters/openai-responses/canonical-forward.ts). Deriving the expected item
-  // from that translator is what keeps the two inbounds in step.
   test("a mid-conversation system message takes the item the Claude inbound already mints", () => {
     const claude = anthropicToResponsesBody({
       model: "m1",

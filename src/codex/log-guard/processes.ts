@@ -76,14 +76,8 @@ function interpreterHostWithFlattenedPath(commandLine: string, tokens: readonly 
   return flattenedPathPrefix(remainder, isCodeModeHostExecutable) !== null;
 }
 
-/**
- * Match official Codex writer executables at argv0 plus the repository's
- * established interpreter-entrypoint form for code-mode-host.
- *
- * OS process listings can flatten argv into a display string. When an unquoted
- * executable path contains spaces, recover only a leading path-shaped executable
- * prefix; arbitrary later argv tokens still never turn a process into Codex.
- */
+// Match official Codex writer executables at argv0 plus the repository's established
+// interpreter-entrypoint form for code-mode-host.
 export function isCodexWriterCommandLine(commandLine: string, executable?: string): boolean {
   if (executable && (isOfficialCodexExecutable(executable) || isCodeModeHostExecutable(executable))) return true;
   const tokens = tokenizeCommandLine(commandLine.trim());

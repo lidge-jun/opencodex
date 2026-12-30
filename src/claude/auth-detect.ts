@@ -28,11 +28,6 @@ export type AuthSourceId =
 // PROVIDER credential in opencodex's own store which the Claude CLI never consumes,
 // so it is not evidence the client can authenticate natively (audit 002 §5).
 
-/**
- * The one opencodex-owned dummy token. Exported so the CLI, the system-env writer and
- * the tests all compare against the same literal — a second copy is how the marker
- * feedback loop (002 §1) sneaks back in.
- */
 export const PROXY_MARKER = "opencodex-proxy";
 
 /**
@@ -62,9 +57,7 @@ export interface AuthSourceResult {
 }
 
 export interface AuthDetectDeps {
-  /** Parsed ~/.claude.json; undefined when missing; throws on corrupt/unreadable. */
   readClaudeJson(): Record<string, unknown> | undefined;
-  /** Whether <config-dir>/.credentials.json exists; throws on read error. */
   credentialsFileExists(): boolean;
   /** present/absent/unknown for the macOS keychain, already resolved; absent on non-Darwin. */
   keychainProbe(): AuthPresence;
@@ -75,12 +68,6 @@ export interface AuthDetectDeps {
    * silently replace the binding.
    */
   env(): NodeJS.ProcessEnv;
-  /**
-   * Token values opencodex itself put into the environment. `system-env.ts` exports the
-   * configured admission key as `ANTHROPIC_AUTH_TOKEN`, so without this the detector
-   * reads OUR OWN output back as proof the user can authenticate natively — the same
-   * feedback loop the `PROXY_MARKER` guard closes, one variable over.
-   */
   ownTokens?: readonly string[];
 }
 
@@ -108,7 +95,6 @@ export interface RegisteredClaudeConfigDir {
   source: "default" | "extra";
 }
 
-/** Read-only status work is bounded: at most this many extra homes are reported. */
 export const MAX_EXTRA_CLAUDE_CONFIG_DIRS = 16;
 
 /**

@@ -8,11 +8,6 @@ const TONE: Record<RequestOutcomeClass, string> = {
   aborted: "bg-surface-2 text-fg-muted",
 };
 
-/*
- * A request's HTTP status as a soft pill (React Bits support-5). The tone follows the shared
- * outcome class, not the number alone, so an incomplete 200 never reads as a clean success; the
- * number and the outcome in the title carry the meaning, never the colour by itself.
- */
 export function StatusPill({ status, outcome, label, announce = true, className }: {
   status: number;
   outcome: RequestOutcomeClass;

@@ -1,9 +1,3 @@
-/**
- * #8470: a Remote Link Child whose tunnel was down (a sleeping laptop, a dropped -R forward) kept
- * printing "Connection: connected" from `ocx connect status`, because that command read only the
- * durable connection record. The running Child already knows better: its /readyz carries the link
- * verdict the relay preflight produced. These tests pin how the status command reads and reports it.
- */
 import { describe, expect, test } from "bun:test";
 import { probeLinkTunnelStatus } from "../../src/client/link-tunnel-status";
 import { clientConnectionStatusLines, withLinkTunnelStatus, type ClientConnectionStatus } from "../../src/cli/connect";

@@ -1,12 +1,3 @@
-/**
- * Claude auth-mode resolution.
- *
- * The resolver answers which authentication mode the Claude launcher should honor.
- * Native passthrough additionally needs an `sk-ant-` credential on the incoming request,
- * so the field is `markerMode`, not `effectiveAuthMode` (devlog/_plan/260726_claude_auth_auto/002
- * R2-1). The launchers use subscription mode to keep proxy-owned marker and admission
- * credentials out of Claude's environment; proxy mode may inject them for gateway auth.
- */
 import type { OcxConfig } from "../types";
 import type { AuthDetectResult, AuthSourceId } from "./auth-detect";
 

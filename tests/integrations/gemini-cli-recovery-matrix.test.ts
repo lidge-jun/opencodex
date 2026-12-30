@@ -1,16 +1,4 @@
-/**
- * Gemini CLI's two files: every change, stopped at every step, with edits of every kind to the files before the restart.
- *
- * gemini-cli-crash-recovery.test.ts kills real processes and names the results. Here a stopped change is one whose IO
- * refuses everything from some step on, and the rules hold for all combinations:
- *
- * - An edit is never lost.
- * - The backup is dropped only when the old files are there, or nothing it holds is missing in them.
- * - Otherwise an undo gives both files back, or the change stays pending and nothing was touched.
- * - Nothing is claimed that the files do not hold, and our lines never stay without an owner or an undo.
- * - A recovery that is stopped itself ends like one that was not.
- */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +11,7 @@ import {
 } from "../../src/integrations/writer";
 import { CRASH_CONFIG } from "../helpers/integration-crash-child";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { stubWindowsAclProcesses } from "../helpers/windows-acl-stub";
 
 type Files = { env: string | null; settings: string | null };
 const NAMES = ["env", "settings"] as const;
@@ -32,6 +21,10 @@ const OURS = "http://127.0.0.1:10100";
 
 let root: string;
 let count = 0;
+// Each combination has homes of its own, about 70 icacls processes on Windows. They were nine tenths of the time there.
+let restoreAcl: () => void;
+beforeAll(() => { restoreAcl = stubWindowsAclProcesses(); });
+afterAll(() => { restoreAcl(); });
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "ocx-gemini-matrix-")); });
 afterEach(() => { removeTreeWithRetry(root); });
 
@@ -48,8 +41,12 @@ function valuesOf(name: Name, text: string | null): (string | undefined)[] | nul
 
 /** Where a change stops. "writes" are the ones to the two files, and "failing" starts the roll back after both. */
 const STOPS = [
-  { writes: 0 }, { writes: 1 }, { writes: 2 }, { recorded: true },
-  { writes: 3, failing: "ownership" }, { writes: 3, failing: "row" },
+  { at: "before the first write", stop: { writes: 0 } },
+  { at: "after the first write", stop: { writes: 1 } },
+  { at: "after the second write", stop: { writes: 2 } },
+  { at: "after the ownership", stop: { recorded: true } },
+  { at: "in the roll back of a failed ownership", stop: { writes: 3, failing: "ownership" } },
+  { at: "in the roll back of a failed history row", stop: { writes: 3, failing: "row" } },
 ] as const;
 type Stop = { writes?: number; recorded?: boolean; failing?: "ownership" | "row" };
 
@@ -205,7 +202,6 @@ async function check(operation: Operation, stop: Stop, edits: Record<Name, strin
   const { scene, before, owned, rows, stopped, edited } = await interrupt();
   const recovered = await recoverIntegrationCoordinated(scene.input) === null;
   const files = scene.files();
-  // A refused recovery left the ownership from before the change, and the status says that it waits.
   const claims = recovered ? scene.owned() : [];
   const row = scene.rows().length > rows;
 
@@ -247,15 +243,18 @@ async function check(operation: Operation, stop: Stop, edits: Record<Name, strin
 
 describe("Gemini CLI recovery, for every stop and kind of edit", () => {
   for (const operation of OPERATIONS) {
-    test(operation.name, async () => {
-      const failures: string[] = [];
-      for (const stop of STOPS) {
-        for (const edits of PAIRS) {
-          const problems = await check(operation, stop, edits);
-          failures.push(...problems.map(problem => JSON.stringify({ stop, ...edits }) + ": " + problem));
-        }
+    describe(operation.name, () => {
+      // One case for each stop. All stops of one change took more than two minutes on a Windows runner.
+      for (const { at, stop } of STOPS) {
+        test(at, async () => {
+          const failures: string[] = [];
+          for (const edits of PAIRS) {
+            const problems = await check(operation, stop, edits);
+            failures.push(...problems.map(problem => JSON.stringify({ stop, ...edits }) + ": " + problem));
+          }
+          expect(failures).toEqual([]);
+        }, 120_000);
       }
-      expect(failures).toEqual([]);
-    }, 120_000);
+    });
   }
 });

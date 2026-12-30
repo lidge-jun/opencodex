@@ -194,7 +194,6 @@ describe("Claude paid usage", () => {
       probe: async () => { probes++; return parsedQuota({ is_enabled: true, utilization: 12 }, now); },
     });
     expect(probes).toBe(1);
-    // Enabled extra usage is not proof of wallet funds: the official CLI decides.
     expect(status.state).toBe("unknown");
     expect(JSON.parse(readFileSync(statePath, "utf8")).quota.claudeExtraUsage).toBe("enabled");
     const again = await checkClaudeUsageAdmission("claude-opus-5-5", {

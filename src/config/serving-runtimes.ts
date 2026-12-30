@@ -62,16 +62,10 @@ export function currentServingCommand(): string[] {
     .map(part => (isAbsolute(part) ? part : join(process.cwd(), part)));
 }
 
-/** One installation's relaunch command and the version it last served. */
 export interface ServedRuntimeRecord {
-  /**
-   * The argv prefix that relaunches this install's proxy: `[exe]` for a compiled
-   * standalone binary, `[bun, cli/index.ts]` for a package install. Absolute paths only.
-   */
   readonly command: readonly string[];
   readonly version: string;
   readonly servedAt: string;
-  /** Set by every version that can read a usage history with compressed parts. */
   readonly readsCompressedUsage?: true;
 }
 
@@ -85,10 +79,6 @@ const MAX_SEEN_RUNTIME_RECORDS = 64;
 const RECORD_BUSY_WAIT_MS = 2_000;
 const RECORD_RETRY_MS = 200;
 
-/**
- * Probe budget for re-verifying a recorded binary. Runs once per service-child start,
- * so a short ceiling keeps a wedged sibling binary from delaying every relaunch.
- */
 const RUNTIME_VERSION_PROBE_TIMEOUT_MS = 3_000;
 
 /**
@@ -137,7 +127,6 @@ function readCensusFile(path: string): InstallCensus | null | undefined {
   }
 }
 
-/** Each install once, as it served last. */
 function mergeInstalls(...lists: ServedRuntimeRecord[][]): ServedRuntimeRecord[] {
   const installs = new Map<string, ServedRuntimeRecord>();
   for (const record of lists.flat()) {
@@ -161,7 +150,6 @@ export function readCompleteServingRuntimes(dir: string = getConfigDir()): Insta
   return listed && seen ? { ...seen, runtimes: mergeInstalls(listed.runtimes, seen.runtimes) } : null;
 }
 
-/** Read the census. Malformed entries are dropped; a malformed file reads as empty. */
 export function readServingRuntimes(dir: string = getConfigDir()): ServedRuntimeRecord[] {
   try {
     const parsed = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8"));
@@ -220,7 +208,7 @@ export function recordServingRuntime(
   }
 }
 
-export interface SyncRunResult {
+interface SyncRunResult {
   readonly status: number | null;
   readonly stdout: string;
   readonly stderr: string;
@@ -281,22 +269,13 @@ function trustedRecordedPath(path: string): boolean {
   }
 }
 
-export interface NewerServingRuntimeDeps {
+interface NewerServingRuntimeDeps {
   readonly dir?: string;
   readonly exists?: (path: string) => boolean;
   readonly run?: SyncRunner;
 }
 
-/**
- * The newest recorded install that can actually replace this one, or null.
- *
- * "Recorded" alone never suffices: the probe re-asks the binary for its version, so a
- * record left behind by a replaced or partially removed install demotes itself instead of
- * handing the port to a stale executable. Candidates probe best-recorded-version first
- * and a dead or demoting candidate falls through to the next one — a rolled-back top
- * record must not keep a good install beneath it from serving. Self is excluded by
- * command identity, not by version, so an equal-version sibling is never a candidate.
- */
+/** The newest recorded install that can actually replace this one, or null. */
 export function selectNewerServingRuntime(
   selfVersion: string,
   selfCommand: readonly string[],
@@ -351,7 +330,7 @@ export function hasNewerRecordedServingRuntime(
     .some(record => record.command.every(part => exists(part) && trustedRecordedPath(part)));
 }
 
-export interface DeferToNewerRuntimeDeps extends NewerServingRuntimeDeps {
+interface DeferToNewerRuntimeDeps extends NewerServingRuntimeDeps {
   readonly runInherited?: (command: readonly string[], args: readonly string[]) => Promise<DelegatedExit>;
   readonly log?: (line: string) => void;
   /** Environment the service manager gave this child; decides its stay-out exit code. */
@@ -385,16 +364,9 @@ export function markDelegatedServiceReady(): void {
  */
 const DELEGATED_SIGNAL_GRACE_MS = 5_000;
 
-/**
- * Run the delegated install in the foreground and wait for its exit.
- *
- * The service manager tracks THIS process, so termination must reach the child:
- * signals are forwarded, and a parent exit (including a manager kill that never
- * signals the child) still terminates it through the exit hook. A manager that
- * force-kills the parent without a signal remains the one uncovered case — the
- * port-holding child then outlives the registration, which the next service start
- * sees through the usual live-owner path.
- */
+// The service manager tracks THIS process, so termination must reach the child: signals are
+// forwarded, and a parent exit (including a manager kill that never signals the child) still
+// terminates it through the exit hook.
 async function inheritedRunner(command: readonly string[], args: readonly string[]): Promise<DelegatedExit> {
   const nonce = randomUUID();
   const marker = readyMarkerPath(nonce);
@@ -440,15 +412,6 @@ async function inheritedRunner(command: readonly string[], args: readonly string
   }
 }
 
-/**
- * Hand this service child's serve to a strictly newer recorded install.
- *
- * Resolves to the delegated child's exit code when a handoff happened, null when this
- * process should serve itself. The foreground wait keeps the service contract intact:
- * the wrapper sees the real child's exit (including the stay-out code) and restart
- * ownership stays exactly where the manager put it. Only called on the `OCX_SERVICE`
- * path — an interactive `ocx start` already picked its binary on PATH.
- */
 export async function deferToNewerServiceRuntime(
   selfVersion: string,
   selfCommand: readonly string[],
@@ -485,11 +448,6 @@ export async function deferToNewerServiceRuntime(
   }
 }
 
-/**
- * The `handleStart` gate: only a service child defers, and only before it binds.
- * A sibling owns nothing shared, and an interactive start picked its binary on PATH —
- * the manager's baked definition is the one place "which install serves" can drift.
- */
 export async function deferServiceChildToNewerRuntime(options: {
   readonly sibling: boolean;
   readonly env: NodeJS.ProcessEnv;
@@ -532,7 +490,7 @@ export function serviceClaimMatchesCurrentHomes(
       : compareServicePathToInstall(claim.homes.opencodexHome, current.opencodexHome) === "same");
 }
 
-export interface ServiceOwnershipGateDeps {
+interface ServiceOwnershipGateDeps {
   readonly current?: { codexHome: string; opencodexHome: string };
   readonly env?: NodeJS.ProcessEnv;
   /** Test seam for the read-only manager inspection of the current config dir. */

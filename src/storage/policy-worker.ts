@@ -1,7 +1,3 @@
-/**
- * Worker-thread entry for storage cleanup policy runs.
- * Keeps archive scan / FS cleanup / SQLite reconcile off the proxy event loop.
- */
 import { runStorageCleanupPolicy, type PolicyRunReason } from "./policy";
 
 interface RunMessage {

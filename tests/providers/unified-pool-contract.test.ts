@@ -25,6 +25,7 @@ import { clearKeyCooldowns, setKeyCooldown } from "../../src/providers/api-key-c
 import { startServer } from "../../src/server";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { managementFetch as fetch } from "../helpers/management-auth";
+import { deepseekKeyPool, seedPoolPair } from "../helpers/pool-health-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const OAUTH_PROVIDER: OcxProviderConfig = {
@@ -60,10 +61,7 @@ describe("Unified multi-account pool contract", () => {
     expect(isPoolKernelActive({})).toBe(true);
     expect(isPoolKernelActive({ pool: { kernel: false } })).toBe(false);
 
-    await saveCredential("xai", { access: "tok-a", refresh: "ref-a", expires: Date.now() + 3_600_000, accountId: "acct-a" } as never, { addAccount: true });
-    await saveCredential("xai", { access: "tok-b", refresh: "ref-b", expires: Date.now() + 3_600_000, accountId: "acct-b" } as never, { addAccount: true });
-    const [a, b] = getAccountSet("xai")!.accounts.map(row => row.id) as [string, string];
-    await setActiveAccount("xai", a);
+    const { a, b } = await seedPoolPair("xai");
 
     // No `pool: { kernel: true }` needed — active by default.
     const rrConfig = {
@@ -103,17 +101,7 @@ describe("Unified multi-account pool contract", () => {
       port: 0,
       hostname: "127.0.0.1",
       defaultProvider: "deepseek",
-      providers: {
-        deepseek: {
-          adapter: "openai-chat",
-          baseUrl: "https://api.deepseek.com/v1",
-          apiKey: "sk-key-one-12345678",
-          apiKeyPool: [
-            { id: "k1", key: "sk-key-one-12345678", label: "Primary" },
-            { id: "k2", key: "sk-key-two-87654321", label: "Backup" },
-          ],
-        },
-      },
+      providers: { deepseek: deepseekKeyPool() },
     } as OcxConfig);
 
     const server = startServer(0);
@@ -234,12 +222,8 @@ describe("Unified multi-account pool contract", () => {
       },
     } as OcxConfig);
 
-    await saveCredential("xai", { access: "tok-a", refresh: "ref-a", expires: Date.now() + 3_600_000, accountId: "acct-a" } as never, { addAccount: true });
-    await saveCredential("xai", { access: "tok-b", refresh: "ref-b", expires: Date.now() + 3_600_000, accountId: "acct-b" } as never, { addAccount: true });
-    const [a, b] = getAccountSet("xai")!.accounts.map(row => row.id) as [string, string];
-    await setActiveAccount("xai", a);
+    const { a, b } = await seedPoolPair("xai");
 
-    // Trigger a live 429 cooldown on account `a`.
     expect(rotateGenericOAuthAccountOn429(loadConfig(), "xai", a, "120")).toBe(b);
     expect(genericAccountCooldownUntil("xai", a)).not.toBeNull();
 

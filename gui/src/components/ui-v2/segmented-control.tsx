@@ -2,7 +2,7 @@ import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import { SegmentThumb, SegmentThumbGroup } from "./segment-thumb";
 
-export interface SegmentedItem<V extends string> {
+interface SegmentedItem<V extends string> {
   value: V;
   label: ReactNode;
   /** Accessible name and tooltip; required when `label` is only an icon. */
@@ -18,12 +18,6 @@ interface SegmentedControlProps<V extends string> {
   className?: string;
 }
 
-/*
- * Design system v2 segmented control: a recessed track whose selected thumb
- * slides between options on a spring (shared layout animation), instead of
- * each option repainting its own background. Radio semantics with roving
- * focus: arrows / Home / End move the selection like a native radio group.
- */
 export function SegmentedControl<V extends string>({
   items,
   value,

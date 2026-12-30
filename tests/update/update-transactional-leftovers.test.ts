@@ -5,18 +5,18 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
-  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   STALE_STAGE_MIN_AGE_MS,
   UPDATE_OWNER_MARKER,
   launcherUsableAfterNpmUpdate,
-  transactionalNpmUpdate,
 } from "../../src/update/transactional-install.mjs";
 import { planStoppedRuntimeRecovery } from "../../src/update/runtime-ownership.mjs";
 import { manualUpdateFailureGuidance, npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
+import { journaledNpmUpdate } from "../helpers/journaled-npm-update";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const PKG = "@bitkyc08/opencodex";
@@ -63,7 +63,11 @@ function renameAt(n: number, effect: "throw" | "throw-after" | "corrupt-live", p
   return (from: string, to: string) => {
     count += 1;
     if (effect === "throw" && count === n) throw code ? codedError(code) : new Error("injected rename failure");
-    if (effect === "throw-after" && count >= n) throw new Error("injected rename failure");
+    if (effect === "throw-after" && count >= n) {
+      // Neither folder is the one that was checked any more, so neither may go into the live path.
+      for (const dir of [from, join(dirname(packageDir), ".ocx-lkg-1.0.0")]) utimesSync(dir, 4_000_000_000, 4_000_000_000);
+      throw new Error("injected rename failure");
+    }
     renameSync(from, to);
     if (effect === "corrupt-live" && count === n) rmSync(join(packageDir, "bin", "ocx.mjs"));
   };
@@ -91,7 +95,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
   let packageDir: string;
 
   beforeEach(() => {
-    scopeDir = mkdtempSync(join(tmpdir(), "ocx-update-leftovers-"));
+    scopeDir = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-update-leftovers-")));
     packageDir = join(scopeDir, "opencodex");
     writeTree(packageDir, "1.0.0");
   });
@@ -103,7 +107,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
   const failures: Array<{
     name: string;
     phase: string;
-    run: (packageDir: string) => Parameters<typeof transactionalNpmUpdate>[0];
+    run: (packageDir: string) => Parameters<typeof journaledNpmUpdate>[0];
   }> = [
     {
       name: "staging directory cannot be created",
@@ -155,7 +159,7 @@ describe("#5624 update failure at each step keeps the previous install and servi
 
   for (const failure of failures) {
     test(`${failure.name}: previous version stays live, service is restored, next step is named`, () => {
-      const tx = transactionalNpmUpdate(failure.run(packageDir));
+      const tx = journaledNpmUpdate(failure.run(packageDir));
       expect(tx.ok).toBe(false);
       expect(tx.phase).toBe(failure.phase);
       expect(liveVersion(packageDir)).toBe("1.0.0");
@@ -173,23 +177,41 @@ describe("#5624 update failure at each step keeps the previous install and servi
   }
 
   test("double fault: the launcher refuses automatic recovery and the next step names the recovery marker", () => {
-    const tx = transactionalNpmUpdate({
+    const tx = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       deps: { rename: renameAt(2, "throw-after", packageDir) },
     });
     expect(tx.phase).toBe("double-fault");
+    expect(tx.error).toContain(".ocx-lkg-1.0.0");
     expect(existsSync(join(scopeDir, ".ocx-recovery.json"))).toBe(true);
     expect(recoveryFor(tx)).toEqual({ action: "manual", reason: "launcher-unavailable" });
     const guidance = npmUpdateFailureGuidance({ ...tx, pkgName: PKG, version: "2.0.0", tag: "latest" });
     expect(guidance.previousVersionKept).toBe(false);
     const text = guidance.lines.join(" ");
     expect(text).toContain(".ocx-recovery.json");
+    expect(text).toContain("kept folder named in the error above");
     expect(text).toContain("'ocx status'");
     expect(text).toContain("'ocx stop'");
     expect(text).toContain("npm install -g");
     expect(text.indexOf("'ocx status'")).toBeLessThan(text.indexOf("npm install -g"));
     expect(text.indexOf("'ocx stop'")).toBeLessThan(text.indexOf("npm install -g"));
+  });
+
+  test("double fault without recovery marker: error still names the kept folder and guidance points to it", () => {
+    mkdirSync(join(scopeDir, ".ocx-recovery.json"));
+    const tx = journaledNpmUpdate({
+      packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
+      runNpm: stagingNpm("2.0.0"),
+      deps: { rename: renameAt(2, "throw-after", packageDir) },
+    });
+    expect(tx.phase).toBe("double-fault");
+    expect(tx.error).toContain(".ocx-lkg-1.0.0");
+    const guidance = npmUpdateFailureGuidance({ ...tx, pkgName: PKG, version: "2.0.0", tag: "latest" });
+    expect(guidance.previousVersionKept).toBe(false);
+    const text = guidance.lines.join(" ");
+    expect(text).toContain(".ocx-recovery.json");
+    expect(text).toContain("kept folder named in the error above");
   });
 });
 
@@ -198,7 +220,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
   let packageDir: string;
 
   beforeEach(() => {
-    scopeDir = mkdtempSync(join(tmpdir(), "ocx-update-leftovers-"));
+    scopeDir = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-update-leftovers-")));
     packageDir = join(scopeDir, "opencodex");
     writeTree(packageDir, "1.0.0");
   });
@@ -215,7 +237,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
       }
       rmSync(target, options);
     };
-    const failing = transactionalNpmUpdate({
+    const failing = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: (args: string[]) => {
         lockedStage = args[args.indexOf("--prefix") + 1]!;
@@ -231,7 +253,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
 
     // Still locked and recent: the next update steps around it and succeeds.
     const lines: string[] = [];
-    const next = transactionalNpmUpdate({
+    const next = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       log: line => lines.push(line),
@@ -244,7 +266,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
     // Even after the lock is gone and the stage is stale, its pathname is no longer trusted:
     // another local process could replace it with a link between marker validation and deletion.
     lockedStage = null;
-    const later = transactionalNpmUpdate({
+    const later = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "3.0.0", tag: "latest",
       runNpm: stagingNpm("3.0.0"),
       log: line => lines.push(line),
@@ -277,7 +299,7 @@ describe("#5624 leftovers from earlier update attempts", () => {
       writeTree(backup, "0.8.0");
 
       const lines: string[] = [];
-      const tx = transactionalNpmUpdate({
+      const tx = journaledNpmUpdate({
         packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
         runNpm: stagingNpm("2.0.0"),
         log: line => lines.push(line),

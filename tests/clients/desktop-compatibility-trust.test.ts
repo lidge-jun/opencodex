@@ -132,9 +132,6 @@ test("the warm-up recorder reports how a failed inspection child ended", async (
 });
 
 describe.skipIf(process.platform !== "win32")("exact Windows compatibility certificate trust on the real store", () => {
-  // The first PowerShell in a shard pays process start, .NET load and the X509 store open; on a
-  // loaded runner that crossed the 10s status deadline and read as `unknown` (#7569). Replaying the
-  // same inspection once here leaves the unchanged product deadline below measuring a warm read.
   beforeAll(async () => {
     await warmColdSpawn("powershell/desktop-certificate-trust-inspect", async deadlineMs => {
       const value = fixture();

@@ -279,7 +279,6 @@ describe("a local upgrade that never opened", () => {
     expect(clock.fire(5_000)).toBe(1);
     expect(await home.sockets.at(-1)!.until(frame => frame.type === "close")).toMatchObject({ code: 1001 });
     expect(relay.counters().closes).toEqual({ stopped: 1 });
-    // The stand-in never answers the close: the close bound ends the Home connection too.
     expect(clock.fire(5_000)).toBe(1);
     await releasedOnce;
     expect(relay.snapshot()).toEqual({ open: 0, settingUp: 0, reservedBytes: 0 });
@@ -312,7 +311,6 @@ describe("Codex's own end of a socket reaches the Home as it happened", () => {
     dropped.socket.destroy();
     await second.closed();
     expect(second.frames.some(frame => frame.type === "close")).toBe(false);
-    // No close frame ended it on either leg: incomplete, as the Home counts the same socket.
     expect(traffic.snapshot(identity.linkId)).toMatchObject({ requests: 2, incomplete: 1 });
   });
 });

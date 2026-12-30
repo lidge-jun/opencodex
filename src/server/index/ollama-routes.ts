@@ -1,11 +1,3 @@
-/**
- * Dispatcher arm for the Ollama-compatible inbound API. It runs before the management /api/
- * catch-all and only for the exact native paths; every other /api/ path is untouched. Admission
- * reuses the data-plane gates: generation takes the same key, origin, drain, active-turn,
- * workflow and body admission as /v1/chat/completions, and the read-only routes take the
- * model-discovery admission /v1/models uses. Refusals keep their status and retry advice and are
- * reshaped into the native { "error": string } body.
- */
 import type { Server } from "bun";
 import type { OcxConfig } from "../../types";
 import type { WsData } from "../ws-bridge";
@@ -37,7 +29,6 @@ export interface OllamaRouteDeps {
   ) => Promise<Response>;
 }
 
-/** Returns undefined when the path is not one of the native routes. */
 export async function dispatchOllamaRoute(req: Request, url: URL, deps: OllamaRouteDeps): Promise<Response | undefined> {
   const route = OLLAMA_NATIVE_ROUTES.get(url.pathname);
   if (!route) return undefined;

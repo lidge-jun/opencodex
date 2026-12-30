@@ -36,11 +36,15 @@ This file applies to `gui/` and inherits the repository-wide rules in `/AGENTS.m
     - HTTP headers, env var names, protocol field dumps (`model=…`, `thinking`)
     - Units/abbreviations next to numbers (`ms`, `k`, `1M`, cache `c`/`w`)
     - URLs / localhost endpoints, adapter ids (`oauth`, `passthrough`, npm channels)
-  - Keep **code comments** (including shell `# …` comments in samples). Never strip them to “satisfy” i18n.
+  - Preserve meaningful `# …` comments inside shell samples shown in the UI. These are part of the sample.
 - Run `bun run lint:i18n` after UI copy changes; fix real violations before committing. If a hit is technical, extend the allowlist or put the string in `<pre>`/`<code>` — do not invent nonsense translation keys.
 
 ## Implementation rules
 
+- Cap production TS, JS and TSX files at 500 SLOC, CSS at 800 lines and functions at 200 code lines and 40 cyclomatic branches.
+- Default to no code comments. Explain necessary constraints in at most 4 lines. Follow [comment discipline](../AGENTS.md#comment-discipline) for protected annotations and prohibited filler.
+- Default to 0 new tests. Follow the [two-edit rule](../AGENTS.md#test-discipline) and keep test files within 800 raw lines.
+- Use a shared DOM harness for setup and teardown. Exercise user interactions and assert accessible output or state. Do not scrape static markup or assert classes or styles.
 - Preserve accessibility: keyboard operation, labels, focus behavior, semantic controls, and readable validation errors.
 - No native `<select>`: use `Select` from `src/ui.tsx` (extend it there if it lacks something). Every text-like `<input>` and `<textarea>` carries a `className` (`input` or v2 classes). Unstyled browser controls are unreadable in dark mode; `tests/form-controls-rule.test.ts` enforces both.
 - Do not introduce a dependency for behavior already provided by the current stack or a small local implementation.
@@ -67,6 +71,7 @@ Use proportional validation during implementation.
 For a scoped local GUI change:
 
 - Run the smallest focused test file(s) that directly cover the changed behavior.
+- Run `bun run doctor:gui` from the repository root. Check the comparison base in `gui/package.json` first. If it still names a retired branch, report the check as blocked.
 - If visible UI copy or locale keys changed, run `bun run lint:i18n`.
 - Run `bun run build` once before claiming the GUI change is complete. This is the browser/bundler validation gate.
 - Stop when those checks pass. Do not expand into adjacent test suites, unrelated component tests, cleanup, or additional verification unless a failure, ambiguous result, or changed shared dependency gives a concrete reason.

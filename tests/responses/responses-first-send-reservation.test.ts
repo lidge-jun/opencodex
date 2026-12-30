@@ -57,13 +57,11 @@ function upstream(status = 200) {
   servers.push(server);
   return { bodies, baseUrl: new URL("/v1", server.url).href };
 }
-/** Configure the synthetic Responses provider with an optional transient-send ceiling. */
 function provider(baseUrl: string, attempts: number | undefined = 1): OcxProviderConfig {
   return { adapter: "openai-responses", baseUrl, allowPrivateNetwork: true,
     apiKey: "fixture-inference-key", authMode: "key", liveModels: false, models: ["m"],
     reasoningEfforts: ["low", "high"], ...(attempts === undefined ? {} : { transientRetryOn5xx: { attempts } }) };
 }
-/** Observe shared charges and refunds independently of synthetic judge calls. */
 function fixture(strategy: "jev" | "failover" | "direct", status = 200, attempts: number | undefined = 1) {
   const inference = upstream(status);
   let judgeCalls = 0;
@@ -77,7 +75,6 @@ function fixture(strategy: "jev" | "failover" | "direct", status = 200, attempts
   const budget = createRequestExecutionBudget(undefined, undefined, observer);
   return { config, inference, budget, get judgeCalls() { return judgeCalls; }, get charges() { return charges; }, get refunds() { return refunds; } };
 }
-/** Dispatch and consume one synthetic request through the real Responses handler. */
 async function send(f: ReturnType<typeof fixture>, signal?: AbortSignal) {
   const log: RequestLogContext = { model: "", provider: "" };
   const req = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
@@ -303,7 +300,6 @@ test("streaming runTurn producer retains prepaid send after ingress returns", as
   } finally { finish(); adapter.mockRestore(); }
 });
 
-/** Construct a child-local owner over one externally counted shared reservation. */
 function prepaidOwner() {
   let charges = 0, refunds = 0;
   const policy = { maxTotalModelSends: 3, baseSendAllowance: 3, finalRecoveryAllowance: 0,

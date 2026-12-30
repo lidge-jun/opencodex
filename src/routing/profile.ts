@@ -1,8 +1,4 @@
-/**
- * Routing policy profiles (RI-04): schema validation, normalization, revision
- * digest, and id/alias resolution. Mirrors the combos module discipline
- * (`src/combos/types.ts`) so both virtual-routing namespaces stay consistent.
- */
+/** Routing policy profiles (RI-04): schema validation, normalization, revision digest, and id/alias resolution. */
 
 import { createHash } from "node:crypto";
 import type {
@@ -19,26 +15,26 @@ import { POLICY_NAMESPACE } from "./profile-namespace";
 
 export { POLICY_NAMESPACE };
 
-export const POLICY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-export const POLICY_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
-export const NATIVE_OPENAI_FAMILY_PATTERN = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
+const POLICY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const POLICY_ALIAS_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$/;
+const NATIVE_OPENAI_FAMILY_PATTERN = /^(?:gpt-|o1-|o3-|o4-|codex-)/;
 
-export const DEFAULT_PROFILE_WEIGHTS = {
+const DEFAULT_PROFILE_WEIGHTS = {
   latency: 0.55,
   health: 0.25,
   cost: 0.10,
   quota: 0.10,
 } as const;
 
-export const DEFAULT_UNKNOWN_EVIDENCE: Record<"capability" | "health" | "quota" | "cost", OcxRoutingUnknownEvidenceMode> = {
+const DEFAULT_UNKNOWN_EVIDENCE: Record<"capability" | "health" | "quota" | "cost", OcxRoutingUnknownEvidenceMode> = {
   capability: "exclude",
   health: "penalize",
   quota: "penalize",
   cost: "penalize",
 };
 
-export const DEFAULT_DEGRADED_EVIDENCE: OcxRoutingUnknownEvidenceMode = "penalize";
-export const DEFAULT_COMPATIBILITY_UNKNOWN_EVIDENCE: OcxRoutingUnknownEvidenceMode = "exclude";
+const DEFAULT_DEGRADED_EVIDENCE: OcxRoutingUnknownEvidenceMode = "penalize";
+const DEFAULT_COMPATIBILITY_UNKNOWN_EVIDENCE: OcxRoutingUnknownEvidenceMode = "exclude";
 
 export interface NormalizedRoutingProfileCompatibility {
   requiredSuites: Array<{ suiteId: string; evidenceLayer: "protocol_conformance" | "live_route_compatibility" }>;
@@ -48,12 +44,12 @@ export interface NormalizedRoutingProfileCompatibility {
   degradedEvidence: OcxRoutingUnknownEvidenceMode;
 }
 
-export interface RoutingProfileValidationIssue {
+interface RoutingProfileValidationIssue {
   path: Array<string | number>;
   message: string;
 }
 
-export interface NormalizedRoutingProfileRequirements {
+interface NormalizedRoutingProfileRequirements {
   minContextWindow?: number;
   /** Minimum remaining quota headroom fraction (0..1). */
   minQuotaHeadroom?: number;
@@ -115,10 +111,6 @@ export function parsePolicyModelId(modelId: string): string | null {
   return id.length > 0 ? id : null;
 }
 
-/**
- * Resolve a client-requested model id to a policy profile id. The canonical
- * `policy/<id>` form wins first; otherwise an exact alias match.
- */
 export function resolvePolicyProfileId(
   config: { routingProfiles?: Record<string, OcxRoutingProfileConfig> },
   modelId: string,

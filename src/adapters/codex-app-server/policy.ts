@@ -1,14 +1,4 @@
-/**
- * D8 policy guard for the separate `codex-app-server` provider adapter.
- *
- * Enforces the SIWC (Sign in with ChatGPT) no-account-rotation rule:
- * - Automatic account cycling (`auto_rotate`, `pool_failover`, `round_robin`, `least_used`,
- *   multi-profile candidate lists, or quota/rate-limit/error failover triggers) is blocked on
- *   SIWC accounts to protect app-level ChatGPT registration.
- * - Unknown auth state fails closed as SIWC-protected until proven otherwise.
- * - Only explicit manual profile selection is permitted, and `codex-app-server` never falls back
- *   silently to the separate `openai-codex` OAuth pool.
- */
+/** D8 policy guard for the separate `codex-app-server` provider adapter. */
 import { validCodexAppServerProfileName, type CodexAppServerProfileAuthKind } from "./profiles";
 
 export const CODEX_APP_SERVER_SIWC_ROTATION_BLOCKED = "codex_app_server_siwc_rotation_blocked";

@@ -1,4 +1,3 @@
-/** "POST /api/combos/verify" adopts the file first. A combo that could not be routed afterwards does not stop the read. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +45,13 @@ function baseConfig(overrides: Partial<OcxConfig> = {}): OcxConfig {
   };
 }
 
+function stored(overrides?: Partial<OcxConfig>): OcxConfig {
+  const config = baseConfig(overrides);
+  saveConfig(config);
+  armClaudeCodeBaseline(config);
+  return config;
+}
+
 function writeRawConfig(config: unknown): void {
   writeFileSync(getConfigPath(), JSON.stringify(config), "utf8");
 }
@@ -65,14 +71,12 @@ async function send(config: OcxConfig, method: string, query: string, payload?: 
 
 describe("combo management API", () => {
   test("a verified read resolves combo provider aliases from the disk provider map", async () => {
-    const config = baseConfig({
+    const config = stored({
       providers: {
         a: { ...baseConfig().providers.a!, alias: "team" },
       },
       combos: { free: { targets: [{ provider: "a", model: "m1" }] } },
     });
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
     writeRawConfig({
       ...config,
       combos: { free: { targets: [{ provider: "team", model: "m1" }] } },
@@ -86,7 +90,7 @@ describe("combo management API", () => {
   });
 
   test("a verified read keeps the live route of a combo whose disk account namespace binding differs", async () => {
-    const config = baseConfig({
+    const config = stored({
       providers: {
         openai: {
           adapter: "openai-responses",
@@ -98,8 +102,6 @@ describe("combo management API", () => {
       codexAccountNamespaces: { team: "pool-a" },
       combos: { free: { targets: [{ provider: "team", model: "gpt-5.6-sol" }] } },
     });
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
     config.codexAccountNamespaces = { team: "pool-b" };
     writeRawConfig({
       ...config,
@@ -168,9 +170,7 @@ describe("combo management API", () => {
   });
 
   test("a verified read takes over nothing when an unqualified decision model would go to another provider here", async () => {
-    const config = baseConfig();
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored();
     config.defaultProvider = "b";
     const targets = [{ provider: "c", model: "m3" }];
     writeRawConfig({
@@ -189,9 +189,7 @@ describe("combo management API", () => {
 
   test("a verified read that cannot take over the file changes nothing in the live config", async () => {
     const targets = [{ provider: "c", model: "m3" }];
-    const config = baseConfig();
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored();
     config.combos!.local = { alias: "shared", targets };
     const before = structuredClone(config);
     writeRawConfig({
@@ -209,9 +207,7 @@ describe("combo management API", () => {
       const targets = [{ provider: "c", model: "m3" }];
       const decider = (provider: string, model: string) => ({ targets: [{ provider, model }] });
       const judge = (decisionModel: string) => ({ strategy: "jev" as const, decisionModel, targets });
-      const config = baseConfig({ combos: { judge: judge("a/m1"), decider: decider("a", "m1") } });
-      saveConfig(config);
-      armClaudeCodeBaseline(config);
+      const config = stored({ combos: { judge: judge("a/m1"), decider: decider("a", "m1") } });
       const providers = loaded ? config.providers : { ...config.providers, late: baseConfig().providers.b! };
       writeRawConfig({ ...config, providers, combos: {
         judge: judge("combo/decider"), decider: decider("b", "m2"), ...(loaded ? {} : { added: decider("late", "m9") }),
@@ -227,9 +223,7 @@ describe("combo management API", () => {
       const targets = [{ provider: "c", model: "m3" }];
       const only = (provider: string, model: string) => ({ targets: [{ provider, model }] });
       const judge = (decisionModel: string) => ({ strategy: "jev" as const, decisionModel, targets });
-      const config = baseConfig({ combos: { judge: judge("combo/decider"), decider: only("a", "m1") } });
-      saveConfig(config);
-      armClaudeCodeBaseline(config);
+      const config = stored({ combos: { judge: judge("combo/decider"), decider: only("a", "m1") } });
       writeRawConfig({
         ...config, providers: loaded ? config.providers : { ...config.providers, late: baseConfig().providers.b! },
         combos: { judge: judge("a/m1"), decider: only("b", "m2"), ...(loaded ? {} : { added: only("late", "m9") }) },
@@ -243,9 +237,7 @@ describe("combo management API", () => {
   test("a verified read names a combo whose deciding combo differs from the file", async () => {
     const only = (provider: string, model: string) => ({ targets: [{ provider, model }] });
     const judge = { strategy: "jev" as const, decisionModel: "combo/decider", targets: [{ provider: "c", model: "m3" }] };
-    const config = baseConfig({ combos: { judge, decider: only("a", "m1"), plain: only("a", "m1") } });
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored({ combos: { judge, decider: only("a", "m1"), plain: only("a", "m1") } });
     writeRawConfig({
       ...config, providers: { ...config.providers, late: baseConfig().providers.b! },
       combos: { ...config.combos, decider: only("b", "m2"), added: only("late", "m9") },
@@ -257,9 +249,7 @@ describe("combo management API", () => {
     test("a combo whose target a redirect sends elsewhere here is not taken over alone (redirect edited in the " + edited + " config)", async () => {
       const only = (provider: string, model: string) => ({ targets: [{ provider, model }] });
       const redirects = { "a/m1": "b/m2" };
-      const config = baseConfig({ combos: { free: only("c", "m3"), sent: only("a", "m1") }, ...(edited === "file" ? { blockedModelRedirects: redirects } : {}) });
-      saveConfig(config);
-      armClaudeCodeBaseline(config);
+      const config = stored({ combos: { free: only("c", "m3"), sent: only("a", "m1") }, ...(edited === "file" ? { blockedModelRedirects: redirects } : {}) });
       config.blockedModelRedirects = redirects;
       writeRawConfig({ ...config, blockedModelRedirects: undefined, combos: { ...config.combos, free: only("a", "m1") } });
       if (edited === "live") expect((await readAuthoritative(config)).body.notAdopted).toEqual(["free", "sent"]);
@@ -270,9 +260,7 @@ describe("combo management API", () => {
   }
 
   test("a verified read names a combo whose provider is switched off here and on in the file", async () => {
-    const config = baseConfig();
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored();
     config.providers.b!.disabled = true;
     writeRawConfig({
       ...config, providers: { ...baseConfig().providers, late: baseConfig().providers.c! },
@@ -283,9 +271,7 @@ describe("combo management API", () => {
 
   test("a decision model of a provider that is not loaded never goes to the default one, and the next save ends the conflict", async () => {
     const judge = (decisionModel: string) => ({ strategy: "jev" as const, decisionModel, targets: [{ provider: "c", model: "m3" }] });
-    const config = baseConfig({ combos: { judge: judge("b/m2") } });
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored({ combos: { judge: judge("b/m2") } });
     writeRawConfig({ ...config, providers: { ...config.providers, late: baseConfig().providers.b! }, combos: { judge: judge("late/m9") } });
     const remove = async () => {
       const [row] = (await send(config, "GET", "")).body.combos as { revision: string }[];
@@ -304,12 +290,10 @@ describe("combo management API", () => {
     test("a refused removal does not move the combo to another account (account edited in the " + edited + " config)", async () => {
       const openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } as const;
       const team = (model: string) => ({ targets: [{ provider: "team", model }] });
-      const config = baseConfig({
+      const config = stored({
         providers: { ...baseConfig().providers, openai }, combos: { free: team("gpt-5.6-sol") },
         codexAccountNamespaces: { team: edited === "live" ? "pool-a" : "pool-b" },
       });
-      saveConfig(config);
-      armClaudeCodeBaseline(config);
       if (edited === "live") config.codexAccountNamespaces = { team: "pool-b" };
       writeRawConfig({ ...config, codexAccountNamespaces: { team: "pool-a" }, combos: { free: team("gpt-5.6-terra") } });
       const remove = async () => {
@@ -333,9 +317,7 @@ describe("combo management API", () => {
     test("a save gives the file and the live config one account for a combo that was left out (verified read first: " + verified + ")", async () => {
       const openai = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" } as const;
       for (const edited of ["live", "file"]) {
-        const config = baseConfig({ providers: { ...baseConfig().providers, openai }, codexAccountNamespaces: { team: edited === "live" ? "pool-a" : "pool-b" } });
-        saveConfig(config);
-        armClaudeCodeBaseline(config);
+        const config = stored({ providers: { ...baseConfig().providers, openai }, codexAccountNamespaces: { team: edited === "live" ? "pool-a" : "pool-b" } });
         const moved = { targets: [{ provider: "team", model: "gpt-5.6-terra" }] };
         writeRawConfig({ ...config, codexAccountNamespaces: { team: "pool-a" }, combos: { ...config.combos, moved } });
         if (edited === "live") config.codexAccountNamespaces = { team: "pool-b" };
@@ -353,9 +335,7 @@ describe("combo management API", () => {
 
   for (const repair of ["PUT", "DELETE"]) {
     test("a combo that the proxy cannot route does not stop a verified read, and " + repair + " repairs it", async () => {
-      const config = baseConfig({ combos: { ...baseConfig().combos, plain: { targets: [{ provider: "c", model: "m3" }] } } });
-      saveConfig(config);
-      armClaudeCodeBaseline(config);
+      const config = stored({ combos: { ...baseConfig().combos, plain: { targets: [{ provider: "c", model: "m3" }] } } });
       const listed = async (method: string, query: string) => {
         const { status, body } = await send(config, method, query);
         expect(status).toBe(200);
@@ -387,9 +367,7 @@ describe("combo management API", () => {
   }
 
   test("a verified read drops a combo that only the live config has, also when it was the last one", async () => {
-    const config = baseConfig();
-    saveConfig(config);
-    armClaudeCodeBaseline(config);
+    const config = stored();
     // A create whose recovery failed leaves this behind once another process has removed the row from the file.
     config.combos!.local = { targets: [{ provider: "a", model: "m1" }], decisionModel: "gone/m1" };
 
@@ -407,4 +385,23 @@ describe("combo management API", () => {
     saveConfigPreservingClaudeCode(config);
     expect(Object.keys(loadConfig().combos ?? {})).toEqual(["free"]);
   });
+});
+
+test("deleting the last known combo or routing profile keeps one another process stored", async () => {
+  const target = { provider: "a", model: "m1" };
+  for (const [key, path, entry] of [
+    ["combos", "combos", { strategy: "failover", targets: [target] }],
+    ["routingProfiles", "routing-profiles", { alias: "ocx/known", candidates: [target] }],
+  ] as const) {
+    const config = stored({ combos: undefined, [key]: { known: entry } });
+    const remove = async (id: string) => {
+      const req = new Request(`http://localhost/api/${path}?id=${id}`, { method: "DELETE", headers: { host: "localhost" } });
+      return (await handleManagementAPI(req, new URL(req.url), config, { createManagementConvergeCodex: catalogConvergenceFactory() }))!.status;
+    };
+    writeRawConfig({ ...config, [key]: { known: entry, stored: { ...entry, ...(key === "routingProfiles" ? { alias: "ocx/stored" } : {}) } } });
+    expect(await remove("known")).toBe(200);
+    expect([key, Object.keys(loadConfig()[key] ?? {}), Object.keys(config[key] ?? {})]).toEqual([key, ["stored"], ["stored"]]);
+    expect(await remove("stored")).toBe(200);
+    expect([key, Object.keys(loadConfig()[key] ?? {})]).toEqual([key, []]);
+  }
 });

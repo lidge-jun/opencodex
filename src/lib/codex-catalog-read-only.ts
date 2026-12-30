@@ -33,17 +33,15 @@ export class CodexCatalogReadOnlyError extends Error {
 }
 
 /** The artifact name OpenCodex writes and owns. Nothing else inherits this repair. */
-export const CODEX_CATALOG_FILE_NAME = "opencodex-catalog.json";
+const CODEX_CATALOG_FILE_NAME = "opencodex-catalog.json";
 
-export function isOwnedCodexCatalogPath(path: string): boolean {
+function isOwnedCodexCatalogPath(path: string): boolean {
   return basename(path) === CODEX_CATALOG_FILE_NAME;
 }
 
 export interface CatalogReadOnlyRepair {
   readonly platform: NodeJS.Platform;
-  /** Whether the destination currently carries the read-only attribute. */
   readonly isReadOnly: (path: string) => boolean;
-  /** Clear it. Must leave the file writable for its owner. */
   readonly makeWritable: (path: string) => void;
 }
 

@@ -142,7 +142,6 @@ describe.skipIf(process.platform !== "win32" || hostedWindowsQuarantine)("Window
         `function Assert-DesktopPackageContent { ${refusal === "content" ? "throw 'fixture content refusal'" : ""} }`,
         "function Get-AuthenticodeSignature { [pscustomobject]@{Status='UnknownError'} }",
       ].join("\n");
-      // Run the shipped observation/catch/publication flow with no registered package or file I/O.
       const script = DESKTOP_PACKAGE_PROOF_SCRIPT.replace(WINDOWS_PACKAGE_PROOF_FUNCTIONS, nativeFixtures)
         .replace(OPEN_WINDOWS_PACKAGE_FILES, "$exeStream=$null; $manifestStream=$null; $exePath='fixture.exe'");
       const result = await spawnTestChild([resolveTrustedWindowsPowerShellExe(), "-NoProfile", "-NonInteractive", "-Command", script],

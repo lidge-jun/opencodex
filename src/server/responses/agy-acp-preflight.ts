@@ -1,9 +1,3 @@
-/**
- * Pipeline preflight for the Antigravity ACP provider (plan 080): when the operator restricted the
- * provider to local, interactive use, refuse a turn that policy forbids
- * with a structured HTTP 403 before sidecars run or a streaming response is committed. The adapter
- * repeats the same check before it starts the CLI, so internal and direct callers cannot bypass it.
- */
 import { agyAcpPolicyRefusal } from "../../adapters/agy-acp/policy";
 import { markProxyError, rememberProxyErrorMessage } from "../../lib/client-error-body";
 import { markPolicyCandidateRefusal } from "./policy-request-scope";
@@ -16,7 +10,6 @@ export function agyAcpPreflightResponse(input: {
   provider: Pick<OcxProviderConfig, "restrictToLocalInteractive"> | undefined;
   requestHeaders: Headers;
   forwardHeaders: Headers;
-  /** The parsed request body: the frame's own copy of Codex's turn metadata (memory turns). */
   body: unknown;
   inboundTransport?: "websocket";
   unattendedHttpTurn?: boolean;

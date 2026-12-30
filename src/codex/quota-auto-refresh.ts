@@ -160,7 +160,6 @@ export function codexQuotaAutoRefreshStatus(
   };
 }
 
-/** Select retained, enabled boundaries newer than both durable and in-memory completions. */
 export function dueCodexQuotaAutoRefreshWindows(
   config: OcxConfig,
   accountId: string,
@@ -267,7 +266,6 @@ function rememberWindows(
   }
 }
 
-/** Load metadata recovery only when an opted-in account actually needs a probe. */
 async function refreshQuota(config: OcxConfig, accountId: string): Promise<void> {
   const { refreshCodexQuotaForActivation } = await import("./auth-api");
   await refreshCodexQuotaForActivation(config, accountId);
@@ -644,7 +642,6 @@ export function registerCodexQuotaAutoRefreshWorker(config: OcxConfig): () => vo
   });
 }
 
-/** Clear scheduling and single-flight state between isolated test cases. */
 export function resetCodexQuotaAutoRefreshForTests(): void {
   inFlight = null;
   resetCodexQuotaAutoRefreshStateForTests();

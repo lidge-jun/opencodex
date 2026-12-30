@@ -89,10 +89,9 @@ function proxyDialOptions(proxy: string, headers: Record<string, string>): M365S
 }
 
 /**
- * Bun's WebSocket ignores proxy environment variables, so the provider route is applied to the
- * socket explicitly: an explicit provider proxy is pinned, noProxy/direct stays direct, and inherit
- * adopts the global decision discovery and uploads already follow. A custom fetch executor cannot
- * carry a WebSocket and is refused rather than silently bypassed.
+ * Bun's WebSocket ignores proxy environment variables, so the provider route is applied to the socket
+ * explicitly: an explicit provider proxy is pinned, noProxy/direct stays direct, and inherit adopts
+ * the global decision discovery and uploads already follow.
  */
 export function m365SocketDialOptions(route: M365TurnOptions["route"], url: string, headers: Record<string, string>): M365SocketDialOptions {
   if (!route) return { headers };

@@ -63,3 +63,34 @@ for (const action of ["inject", "strip"] as const) {
     } finally { spy.mockRestore(); }
   });
 }
+
+for (const action of ["inject", "strip", "refresh"] as const) {
+  test(`${action} refuses a same-inode concurrent edit without overwriting it`, () => {
+    const path = join(home, "config.toml");
+    const tail = `\n${buildGrokManagedBlock(10100, models)}\n`;
+    const base = `# note \uFFFD${tail}`;
+    const edited = action === "strip"
+      ? Buffer.from(`# edited\n${base}`)
+      : Buffer.concat([Buffer.from("# note "), Buffer.from([0x80]), Buffer.from(tail)]);
+    fs.writeFileSync(path, base);
+    const inodeBefore = fs.statSync(path, { bigint: true }).ino;
+    const read = fs.readFileSync;
+    let mutated = false;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((file: unknown, ...args: unknown[]) => {
+      const value = (read as Function)(file, ...args);
+      if (String(file) === path && !mutated) {
+        mutated = true;
+        fs.writeFileSync(path, edited);
+      }
+      return value;
+    }) as typeof fs.readFileSync);
+    try {
+      const result = action === "strip" ? stripGrokConfig({ grokHome: home })
+        : injectGrokConfig(10101, models, { grokHome: home, ...(action === "refresh" ? { refreshOnly: { admit: () => true } } : {}) });
+      expect(mutated).toBe(true);
+      expect(fs.statSync(path, { bigint: true }).ino).toBe(inodeBefore);
+      expect(result).toMatchObject(action === "refresh" ? { ok: true, changed: false, skippedReason: "refresh-only" } : { ok: false, changed: false, retryable: true });
+      expect(fs.readFileSync(path).equals(edited)).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+}

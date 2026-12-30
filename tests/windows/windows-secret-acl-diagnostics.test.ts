@@ -272,6 +272,32 @@ describe("aclFailure diagnostics on required harden errors", () => {
     expect(error.aclFailure!.spawnErrorCode).toBe("ENOENT");
   });
 
+  test("an icacls that something else ended or refused to start does not read as a filesystem limit", async () => {
+    const unsupported = "filesystem may not support per-user NTFS ACLs";
+    const blocked = "antivirus or endpoint protection may be blocking it";
+    const notStarted = (spawnErrorCode?: string): IcaclsResult =>
+      ({ success: false, exitCode: null, timedOut: false, stdout: "", failureStage: "spawn_failed", spawnErrorCode });
+    const cases: [IcaclsResult, string][] = [
+      [denied(255), blocked], [denied(-1), blocked], [denied(0xffffffff), blocked],
+      [notStarted("EPERM"), blocked], [notStarted("EACCES"), blocked],
+      [notStarted("ENOENT"), "icacls.exe could not be started (ENOENT)"],
+      [notStarted(testDir), "icacls.exe could not be started"],
+      [denied(1), unsupported], [denied(5), unsupported],
+    ];
+    for (const [result, expected] of cases) {
+      const filePath = secretFile();
+      setIcaclsRunnerForTests(() => result);
+      setAsyncIcaclsRunnerForTests(async () => result);
+      const error = thrownAclError(() => hardenSecretPath(filePath, { required: true }));
+      const optional = await hardenSecretPathAsync(filePath, { required: false });
+      for (const text of [error.message, optional.diagnostics]) {
+        expect(text).toStartWith("ACL hardening failed (EICACLS) — ");
+        expect(text).toEndWith(expected);
+        expect(text).not.toContain(testDir);
+      }
+    }
+  });
+
   test("mistyped runner fields are coerced, never propagated", () => {
     const filePath = secretFile();
     setIcaclsRunnerForTests(() => ({

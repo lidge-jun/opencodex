@@ -1,9 +1,7 @@
 type Schema = Record<string, unknown>;
 
 // Google documents this function-schema subset: type, nullable, required, format, description,
-// properties, items, enum, anyOf, $ref, and $defs. We inline local refs and normalize anyOf, so
-// only the eight scalar/container keywords below are ever emitted. Building from an allowlist
-// prevents new MCP/JSON-Schema annotations from turning into provider-wide 400 responses.
+// properties, items, enum, anyOf, $ref, and $defs.
 const ALLOWED_TYPES = new Set(["string", "integer", "number", "boolean", "array", "object"]);
 const MAX_SCHEMA_DEPTH = 24; // Google's documented nesting limit is 32; leave headroom for CCA.
 const MAX_DEREF_DEPTH = 16;
@@ -207,10 +205,7 @@ function isRecord(value: unknown): value is Schema {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
-/**
- * Follow a local pointer such as "#/properties/from/items". Schema generators write one when the
- * same schema appears twice, so dropping it left the second property without any type.
- */
+/** Follow a local pointer such as "#/properties/from/items". */
 function resolveLocalPointer(ref: string, root: unknown): unknown {
   if (!ref.startsWith("#/")) return undefined;
   let node = root;
@@ -249,10 +244,7 @@ interface BoundedEqualityState {
   remainingNodes: number;
 }
 
-/**
- * Exact JSON-value comparison with the sanitizer's own depth/node ceilings.
- * `unknown` means the cap prevented a proof; report-only mode does not count it as proven loss.
- */
+/** Exact JSON-value comparison with the sanitizer's own depth/node ceilings. */
 type BoundedEquality = "equal" | "different" | "unknown";
 
 function boundedJsonEqual(
@@ -622,17 +614,8 @@ function sanitizeProperties(
   return properties;
 }
 
-/**
- * Gemini rejects an array declaration that carries no `items` (#5689), so no return from
- * `sanitizeSchema` may leave an array incomplete. A string item keeps the declaration valid: it
- * narrows an unconstrained item rather than widening a constraint, so the loss report, which counts
- * widened or dropped constraints, does not record it. The synthesized node is part of the emitted
- * tree and charges the node budget like any other, because a wide enough fan-out of `items`-less
- * arrays otherwise pushed the output past MAX_SCHEMA_NODES. When the budget cannot pay for that
- * item, the array is omitted (`BUDGET_EXHAUSTED`) for its caller to drop instead of being emitted
- * bare, which Gemini would reject for the whole request. A parent whose own `items` came back
- * exhausted reaches this same rule, so an incomplete array is never nested in a retained one.
- */
+// Gemini rejects an array declaration that carries no `items`, so no return from `sanitizeSchema` may
+// leave an array incomplete.
 function completeArrayItems(out: Schema, state: SanitizeState): SanitizeResult {
   if (out.type !== "array" || Object.hasOwn(out, "items")) return out;
   if (state.remainingNodes <= 0) {

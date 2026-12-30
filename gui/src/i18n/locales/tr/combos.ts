@@ -289,7 +289,6 @@ export const combos: Record<keyof typeof source, string> = {
   "comboSuggest.tier.metered": "kullandıkça öde",
   "comboSuggest.draft.id": "Kombo kimliği",
   "comboSuggest.draft.orderHint": "Yukarıdan aşağıya denenir: önce abonelikler, sonra Vertex kredisi, kullandıkça ödemeli anahtarlar ve röleler en sonda. Kaydetmeden önce sırayı değiştirin ya da kaldırın.",
-  "comboSuggest.draft.left": "%{percent} kaldı",
   "comboSuggest.draft.strategy": "Strateji: failover. Kaydettikten sonra satırda değiştirin.",
   "comboSuggest.allowPaid": "Ücretli hedeflere izin ver (kaydetmek için gerekli). Bu hedefler ücretli kredi veya kullanım bedeli yansıtabilir.",
   "comboSuggest.enablePaid": "Ücretli hedeflere izin vermek için {command} komutunu çalıştırın. Değişiklik, kombolar bir sonraki yenilendiğinde önerilere yansır.",

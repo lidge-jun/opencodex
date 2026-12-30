@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
 import { classifyOrchestratedOutcome, type OutcomeInput } from "../../src/update/orchestrated-outcome.mjs";
+import { createUpdatePlanToken, planAfterOwnRestart } from "../../src/update/orchestrated-token.mjs";
 import { verifyOrchestratedInstall } from "../../src/update/orchestrated-tree.mjs";
 import { canonicalOrchestratedPnpmOwner, matchesOrchestratedPnpmOwner, verifyOrchestratedPnpmInstall } from "../../src/update/orchestrated-pnpm.mjs";
 import { waitForOrchestratedChild } from "../../src/update/orchestrated-child.mjs";
@@ -126,6 +127,16 @@ test("explicitly unconfirmed termination overrides previous-state proof for ever
   }
 });
 
+test("a failed state restore is never presented as a finished rollback or a healthy runtime", () => {
+  // Every other observation says that the previous version is installed and serves.
+  for (const rollbackPerformed of [true, false]) {
+    expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", rollbackPerformed, stateRestoreFailed: true } }))
+      .toMatchObject({ exitCode: 12, result: { applied: false, healthy: false, rolledBack: false, restarted: false, error: "state-restore-failed" } });
+  }
+  expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", rollbackPerformed: true, stateRestoreFailed: false } })).toMatchObject({ exitCode: 11, result: { rolledBack: true } });
+  expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "failed", stateRestoreFailed: "yes" } as unknown as OutcomeInput["outcome"] })).toMatchObject({ exitCode: 12, result: { error: "outcome-unverified" } });
+});
+
 test("exit classification requires confirmed termination and independently verified active state", () => {
   expect(classifyOrchestratedOutcome({ ...base, outcome: { phase: "refused", error: "plan-changed" } })).toMatchObject({ exitCode: 10, result: { applied: false, error: "plan-changed", rolledBack: false } });
   expect(classifyOrchestratedOutcome(base)).toMatchObject({ exitCode: 11, result: { applied: false, rolledBack: false } });
@@ -212,4 +223,64 @@ test("pnpm verification re-resolves the pinned owner and checks the active tree 
     writeFileSync(join(root, "src/cli/index.ts"), "export {};\n");
     writeFileSync(join(globalBinDir, names[0]!), "#!/bin/sh\nexit 0\n"); expect(verifyOrchestratedPnpmInstall(options)).toBe(false);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+describe("a plan after the update started the previous version again", () => {
+  // The update started process 6, and that launcher runs the proxy as its child 7.
+  const parents: Record<number, number> = { 7: 6, 8: 1 };
+  const plan = { currentVersion: "2.0.0", targetVersion: "2.1.0", installer: "npm", startedPid: 6, parentPid: (pid: number) => parents[pid] ?? null };
+  const runtime = (pid: number, port = 10100) => ({ pid, port, hostname: "127.0.0.1", command: ["ocx", "start"] });
+  const see = (over: Record<string, unknown> = {}, version = plan.currentVersion) => {
+    const seen = { kind: "live", permits: true, cliRoot: "/live", servingRoot: "/live", runtimeOwner: "service", runtime: runtime(7), ...over };
+    return { ...seen, planToken: createUpdatePlanToken({ ...plan, currentVersion: version, cliRoot: seen.cliRoot, servingRoot: seen.servingRoot, runtimeOwner: seen.runtimeOwner, runtime: seen.runtime }) };
+  };
+  const before = see({ runtime: runtime(3) });
+  const expected = { home: "/home", cliRoot: "/live", servingRoot: "/live", runtimePid: 3, planToken: before.planToken };
+
+  test("moves to the new process and to nothing else", () => {
+    const after = see();
+    expect(planAfterOwnRestart(expected, before, after, plan)).toEqual({ ...expected, runtimePid: 7, planToken: after.planToken });
+  });
+
+  test.each([
+    ["another owner", see({ runtimeOwner: "desktop-app" })],
+    ["another port", see({ runtime: runtime(7, 10101) })],
+    ["another program", see({ runtime: { ...runtime(7), command: ["other-bun", "start"] } })],
+    ["another serving folder", see({ servingRoot: "/other" })],
+    ["another package folder", see({ cliRoot: "/other" })],
+    ["another installed version", see({}, "2.0.5")],
+    ["an owner that does not permit the update", { ...see(), permits: false }],
+    ["no proxy", { ...see(), kind: "absent", runtime: null }],
+    ["no answer", undefined],
+  ] as const)("is not changed for %s", (_name, after) => {
+    expect(planAfterOwnRestart(expected, before, after, plan)).toBeUndefined();
+  });
+
+  test("moves to a started launcher that serves by itself", () => {
+    expect(planAfterOwnRestart(expected, before, see({ runtime: runtime(6) }), plan)?.runtimePid).toBe(6);
+  });
+
+  test.each([
+    ["a process of the service manager", 8, 6],
+    ["a process whose parent cannot be read", 9, 6],
+    ["any process when the update started none", 7, null],
+    ["any process when the start gave no process", 7, undefined],
+  ] as const)("does not move to %s", (_name, pid, startedPid) => {
+    expect(planAfterOwnRestart(expected, before, see({ runtime: runtime(pid) }), { ...plan, startedPid })).toBeUndefined();
+  });
+
+  test("needs the check that the plan passed before", () => {
+    expect(planAfterOwnRestart(expected, undefined, see(), plan)).toBeUndefined();
+    expect(planAfterOwnRestart(expected, see({ runtime: runtime(4) }), see(), plan)).toBeUndefined();
+  });
+
+  test("a refusal after the restart says that the proxy was restarted", () => {
+    const refusal = (restarted: boolean) => classifyOrchestratedOutcome({ fromVersion: "2.0.0", toVersion: "2.1.0", installer: "npm", childExited: true, childExitCode: 10,
+      outcome: { phase: "refused", error: "deadline-passed" }, previousVerified: true, targetVerified: false, runtimeHealthy: true, restarted });
+    expect(refusal(true)).toMatchObject({ exitCode: 10, result: { restarted: true, healthy: true, applied: false, error: "deadline-passed" } });
+    expect(refusal(false)).toMatchObject({ exitCode: 10, result: { restarted: false, healthy: true, rolledBack: false } });
+    const undone = (previousVerified: boolean) => classifyOrchestratedOutcome({ ...base, childExitCode: 10, outcome: { phase: "refused", error: "plan-changed", rollbackPerformed: true }, previousVerified });
+    expect(undone(true)).toMatchObject({ exitCode: 10, result: { rolledBack: true } });
+    expect(undone(false)).toMatchObject({ exitCode: 10, result: { rolledBack: false, healthy: false } });
+  });
 });

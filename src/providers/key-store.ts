@@ -14,12 +14,10 @@ import {
   providerKeychainEntry,
 } from "./api-key-resolve";
 
-// The read-path (reference predicates, the OS entry factory, resolveProviderApiKey, the probe
-// and the kind classification) lives in ./api-key-resolve -- a leaf module that
-// reasoning-metadata can also import without pulling the ../config barrel into its
-// cycle-sensitive graph. Re-exported here so existing key-store consumers keep working.
+// The read-path (reference predicates, the OS entry factory, resolveProviderApiKey, the probe and the
+// kind classification) lives in ./api-key-resolve -- a leaf module that reasoning-metadata can also
+// import without pulling the ../config barrel into its cycle-sensitive graph.
 export {
-  KEYCHAIN_REFERENCE_PREFIX,
   PROVIDER_KEYCHAIN_SERVICE,
   isKeychainReference,
   probeProviderKeychain,
@@ -27,19 +25,9 @@ export {
   resolveProviderApiKey,
   setProviderKeychainEntryFactoryForTests,
 } from "./api-key-resolve";
-export type {
-  ProviderKeychainEntry,
-  ProviderKeychainEntryFactory,
-  ProviderKeyStoreKind,
-} from "./api-key-resolve";
+export type { ProviderKeychainEntry } from "./api-key-resolve";
 
-/**
- * Shared with routing: a key-mode override is operator intent, not a credential probe.
- * The configured authMode alone decides the lane; a key that cannot be resolved right now
- * (paused last key, missing env var, disabled pool) fails closed at the transport and must
- * never implicitly reclassify the provider to the registry's OAuth lane, where a stored
- * OAuth account would be billed instead of the operator's key.
- */
+/** Shared with routing: a key-mode override is operator intent, not a credential probe. */
 export function providerUsesKeyAuthOverride(
   entry: Pick<ProviderRegistryEntry, "authKind" | "allowKeyAuthOverride">,
   provider: Pick<OcxProviderConfig, "authMode">,
@@ -49,17 +37,11 @@ export function providerUsesKeyAuthOverride(
 }
 
 /**
- * Opt-in OS keychain storage for provider API keys (#1221).
- *
- * `config.json` keeps only a reference (`keychain:<provider>` for the active key,
- * `keychain:<provider>/<pool id>` for pool entries); the secret lives in the OS credential store
- * under one service name. Reads are synchronous on purpose: `routedProviderConfig` and the
- * quota/compaction/catalog callers are all sync, and `@napi-rs/keyring` ships a sync `Entry`.
- *
- * Policy: a reference that cannot be resolved fails closed (no key) and is warned once per
- * account; nothing ever rewrites plaintext into config or its backups. Opting in verifies the
- * keychain by writing and reading back before the config is touched, so an unavailable store
- * (headless service, locked session) refuses rather than half-migrating.
+ * Opt-in OS keychain storage for provider API keys. `config.json` keeps only a reference
+ * (`keychain:<provider>` for the active key, `keychain:<provider>/<pool id>` for pool entries); the
+ * secret lives in the OS credential store under one service name. Opting in verifies the keychain by
+ * writing and reading back before the config is touched, so an unavailable store (headless service,
+ * locked session) refuses rather than half-migrating.
  */
 
 function writeVerified(account: string, secret: string, onWritten?: () => void): void {
@@ -89,12 +71,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
     writes.push(write);
     writeVerified(account, secret, () => { write.done = true; });
   };
-  /**
-   * Another OpenCodex home can use the same entry. So an earlier value is put back, and an entry that no
-   * longer holds what this call wrote belongs to a later writer and stays. Two pool rows can share an id and
-   * so an entry: the last write is undone first, and once one cannot be undone the entry's earlier ones stay,
-   * because they could match a later writer's value. A write that failed and changed nothing is passed over.
-   */
+  /** Another OpenCodex home can use the same entry. */
   const undoKeychain = (): void => {
     let left = 0;
     const settled = new Set<string>();
@@ -159,11 +136,7 @@ export function storeProviderKeyInKeychain(config: OcxConfig, name: string): { o
   return { ok: true, moved: writes.length };
 }
 
-/**
- * Reverse of `storeProviderKeyInKeychain`: read every reference back, persist plaintext, then delete
- * the items. The config loses its references before any OS entry is removed, so a failed save
- * deletes nothing and a deletion never races a reference that is still on disk.
- */
+/** Reverse of `storeProviderKeyInKeychain`: read every reference back, persist plaintext, then delete the items. */
 export function restoreProviderKeyFromKeychain(config: OcxConfig, name: string): { ok: true; restored: number } | { ok: false; error: string; status: number } {
   const provider = config.providers[name];
   if (!provider) return { ok: false, error: "unknown provider", status: 404 };

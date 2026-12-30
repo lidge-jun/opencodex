@@ -543,7 +543,6 @@ test("the Home's -R supervisor keeps a reconnected tunnel past the outage limit 
   current = 21_000;
   timers[0]!();
   expect(supervisor.status()[0]!.state).toEqual({ kind: "connected", since: 21_000 });
-  // Past the five-minute outage limit, where the unpromoted retry used to be killed.
   for (; current < 400_000; current += 1_000) timers[0]!();
   expect(fake.children).toHaveLength(2);
   expect(supervisor.status()[0]!.state).toEqual({ kind: "connected", since: 21_000 });

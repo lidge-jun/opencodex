@@ -40,7 +40,6 @@ afterEach(() => {
   while (roots.length) removeTreeWithRetry(roots.pop()!);
 });
 
-/** A transaction that changes config from PRE_C to POST_C and store PRE_S to POST_S. */
 function scenario(opts: { config: string | null; store: string | null }) {
   const dir = root();
   const configPath = join(dir, "config.toml");
@@ -142,8 +141,6 @@ describe("recovery", () => {
   });
 
   test("both targets at post-image: commit by deleting the journal", () => {
-    // The writes finished; only step 6 was missing. This is the ONE case that
-    // does not roll back, and it is not a roll-forward.
     const s = scenario({ config: "POST_C", store: "POST_S" });
     expect(recover(s)).toEqual({ ok: true, action: "committed" });
     expect(read(s.configPath)).toBe("POST_C");
@@ -152,8 +149,6 @@ describe("recovery", () => {
   });
 
   test("partially applied: roll back to the pre-image", () => {
-    // Crash after config.toml but before the store. A journal on disk means
-    // commit never happened, so the transaction is undone.
     const s = scenario({ config: "POST_C", store: "PRE_S" });
     expect(recover(s)).toEqual({ ok: true, action: "rolled-back" });
     expect(read(s.configPath)).toBe("PRE_C");
@@ -169,8 +164,6 @@ describe("recovery", () => {
   });
 
   test("a config edited by someone else stops recovery cold", () => {
-    // THE case this module exists for: crash, then Codex or the user edits
-    // config.toml. Recovery must not overwrite it with a stale image.
     const s = scenario({ config: "SOMEONE ELSE WROTE THIS", store: "PRE_S" });
     const result = recover(s);
     expect(result.ok).toBe(false);
@@ -312,7 +305,6 @@ describe("durable write", () => {
       return { success: true, exitCode: 0, timedOut: false, stdout: "" };
     });
     try {
-      // openSync then fails on the missing temp — but the success memo must not linger.
       expect(() => durableWrite(join(dir, "out.json"), "x")).toThrow();
       expect(hardenedSecretPathCountForTests()).toBe(0);
     } finally {

@@ -48,13 +48,6 @@ export interface WsData {
   /** Content-free per-turn explanation; never a model capability assertion. */
   nativeSteeringUnavailable?: string;
   headers?: Headers; // base inbound forward headers only; per-turn auth refresh injects current pool tokens
-  /**
-   * Resolved once at the handshake. Auth is handshake-time only on this path, so
-   * the per-frame log contexts have no request headers left to re-resolve from.
-   * Optional like every other member here: a socket object can exist before the
-   * handshake fills it, and an unattributed frame is preferable to a fabricated
-   * attribution.
-   */
   admission?: DataPlaneAdmission;
   /** Local-only loopback replay identity; revalidated each turn without retaining its secret. */
   replayPrincipal?: HandleResponsesOptions["replayPrincipal"];
@@ -73,7 +66,6 @@ export interface WsData {
   turnId?: number; // monotonically increasing per socket; prevents stale frames after replacement turns
   /** True after at least one real (non-warmup) response.create turn was dispatched on this socket. */
   hasDispatchedTurn?: boolean;
-  /** Last real turn's model string on this socket, used to detect mid-socket model switches. */
   lastModel?: string;
   /** Fixed-size logical session lane derived at the HTTP upgrade boundary. */
   sessionLaneId?: string;
@@ -114,7 +106,6 @@ export interface WsData {
   /** Turn/account ownership retained for the complete sideband socket lifetime. */
   liveTurnAdmissionLease?: AdmissionLease;
   admissionLease?: AdmissionReservation<ServerWebSocket<WsData>>;
-  /** Set only on Remote Link sockets: native steering and injection are unavailable there. */
   nativeControlDisabled?: boolean;
   /** Present only on a Remote Link socket (src/server/index/link-websocket.ts). */
   link?: LinkSocketBinding;
@@ -133,7 +124,6 @@ export interface LinkSocketBinding {
   fenced: boolean;
   /** Releases every lease of the upgrade exactly once, from the close callback. */
   readonly leases: { closed(): void };
-  /** Set by the link pump while it waits for Bun's drain; the link handler calls it on drain and close. */
   drained?: () => void;
   /** This socket's flow in the Home's per-link traffic book: message payload bytes each way (link-websocket.ts). */
   traffic?: LinkTrafficFlow;
@@ -158,14 +148,8 @@ export interface LiveSidebandUpstreamHandoff {
   take(): LiveSidebandUpstreamTakeover;
 }
 
-/**
- * Build the Responses WebSocket upgrade payload.
- *
- * Extracted so the handshake's contract is testable: `server.upgrade` hands its
- * `data` straight to the socket, and a client has no way to read `ws.data` back.
- * A test that only asserts "the socket opened" would still pass if the admission
- * were dropped from the payload, so the payload itself is what gets asserted.
- */
+// A test that only asserts "the socket opened" would still pass if the admission were dropped from
+// the payload, so the payload itself is what gets asserted.
 export function buildResponsesWsData(
   headers: Headers,
   admission: DataPlaneAdmission,
@@ -224,14 +208,8 @@ function frameLeavesAcpThread(frame: Record<string, unknown>, thread: string): b
     || (typeof source.history_initialization === "string" && /fork/i.test(source.history_initialization)));
 }
 
-/**
- * Codex Desktop repeats `history_initialization: "new"` on every tool round of a new history's turn
- * (#9734). The generation a new-history frame opened remembers that frame's turn, so only the first
- * frame of the turn retires the previous generation and the later rounds can claim what it kept.
- */
 const newHistoryTurnByConnection = new WeakMap<NonNullable<WsData["acpResumeConnection"]>, string>();
 
-/** The turn id of a frame whose own turn metadata names the handshake thread's turn and no fork parent. */
 function newHistoryTurn(frame: Record<string, unknown>, thread: string): string | undefined {
   const client = isPlainObject(frame.client_metadata) ? frame.client_metadata : undefined;
   const metadata = client ? turnMetadataRecord(client[CODEX_TURN_METADATA_HEADER]) : undefined;
@@ -279,18 +257,8 @@ const WS_PER_TURN_HEADERS = [
   "x-client-request-id",
 ] as const;
 
-/**
- * Derive per-turn forward headers for a WebSocket `response.create` frame without leaking
- * Turn-1 HTTP upgrade headers onto later turns or mid-socket model switches.
- *
- * A single ChatGPT / Codex Desktop WebSocket can span multiple turns and model switches (for
- * example, from a `use_responses_lite: true` model to a non-Lite model). Per-frame values inside
- * `frame.client_metadata` are authoritative over handshake headers; after the first dispatched
- * turn, omitted per-turn headers (`x-codex-turn-state`, `x-codex-turn-metadata`,
- * `x-client-request-id`) are cleared instead of replaying Turn 1's upgrade snapshot, and a model
- * switch clears a stale handshake `x-openai-internal-codex-responses-lite` flag when the new
- * frame does not explicitly supply one.
- */
+// Derive per-turn forward headers for a WebSocket `response.create` frame without leaking Turn-1
+// HTTP upgrade headers onto later turns or mid-socket model switches.
 export function buildWsTurnForwardHeaders(
   baseHeaders: Headers,
   frame: Record<string, unknown>,
@@ -510,7 +478,6 @@ export async function pumpResponsesSseToWebSocket(
     observer?.(true);
     await new Promise<void>(resolve => {
       const clock = linkPumpTimer();
-      // One deadline for the whole wait, however many drain callbacks arrive before it ends.
       const timer = clock.start(() => { stalled = true; done(); }, LINK_WS_LIMITS.sendStallMs);
       function done(): void {
         clock.stop(timer);

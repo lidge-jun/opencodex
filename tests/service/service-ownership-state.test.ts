@@ -1,13 +1,4 @@
 import { samePath } from "../helpers/same-path";
-/**
- * Durable runtime ownership in the shared service install state.
- *
- * The behaviour under test is the one the plan calls R4: every install, repair, update and
- * stop path reaches service-state.json through `writeServiceInstallState`, which used to
- * rebuild the whole record and replace the file. Ownership recorded by a desktop takeover
- * therefore lasted until the next repair — from a tray helper, from `ocx update`, from a
- * doctor suggestion — and nothing said it had gone.
- */
 import { describe, expect, test, beforeEach, afterEach, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -149,12 +140,6 @@ describe("ownership survives every install-state writer", () => {
     expect(writer).toContain("current?.ownership");
   });
 
-  /**
-   * The conversion R4 asks for is one function deep because every writer already routes
-   * through it. This is what keeps that true: a module that composed the record itself, or
-   * reached for the raw swap, would reintroduce the replace-the-file behaviour in a place
-   * nobody would think to look.
-   */
   test("no service module composes or commits the install record itself", () => {
     for (const file of ["orchestration.ts", "launchd.ts", "systemd.ts", "windows-ops.ts", "windows-scheduler.ts", "repair.ts"]) {
       const source = readFileSync(repoPath("src", "service", file), "utf8");
@@ -177,7 +162,6 @@ describe("consent generation and the comparison rule", () => {
   test("a grant belongs to one installation, not to the kind of owner", () => {
     const ownership = grantServiceOwner(DESKTOP).ownership;
     expect(ownershipGrantedTo(ownership, "desktop", "app-install-a")).toBe(true);
-    // A reinstalled app carries a different id and must ask for consent again.
     expect(ownershipGrantedTo(ownership, "desktop", "app-install-b")).toBe(false);
     expect(ownershipGrantedTo(ownership, "cli", "app-install-a")).toBe(false);
     expect(ownershipGrantedTo(null, "desktop", "app-install-a")).toBe(false);
@@ -196,7 +180,6 @@ describe("consent generation and the comparison rule", () => {
     expect(releaseCurrentOwner()).toEqual({ owner: "desktop", installId: "app-install-a", consentGeneration: 1 });
     expect(serviceOwnership()).toBeNull();
     expect(desktopOwnsService()).toBe(false);
-    // The install record itself is untouched: releasing ownership is not an uninstall.
     expect(readServiceInstallState()?.bunPath).toBeTruthy();
   });
 
@@ -356,12 +339,6 @@ describe("the compare-and-swap", () => {
     expect(readFileSync(serviceStatePath(), "utf8")).toBe(before);
   });
 
-  /**
-   * Unreadable is not absent. Reading a directory is the portable way to produce that
-   * answer; a real one is a permission the process does not have. Either way the swap has
-   * no base to preserve from, and computing one from an empty record is exactly how an
-   * ownership claim would be erased by a writer that was never allowed to see it.
-   */
   test("an unreadable record refuses the write instead of erasing what it cannot read", () => {
     const unreadable = home.path("state-as-a-directory");
     mkdirSync(unreadable, { recursive: true });
@@ -499,12 +476,6 @@ describe("the record is read fail-closed", () => {
       .toEqual({ kind: "none", revision: 0 });
   });
 
-  /**
-   * Pre-existing, and it is why this had to be fixed here: cliEntry() returns null for a
-   * standalone binary, so every standalone install wrote a record its own parser rejected.
-   * After ownership moved into that record, an unparseable record reads as "nobody owns the
-   * runtime" — the exact demotion the claim exists to prevent.
-   */
   test("a standalone install record parses, so its ownership is readable at all", () => {
     const standalone = { version: 2, codexHome: "/c", opencodexHome: "/o", bunPath: "/b", cliPath: null, backend: "scheduler" };
     expect(parseServiceInstallState(standalone)).not.toBeNull();
@@ -586,7 +557,6 @@ describe("the anchor lock", () => {
       lockWaitMs: 0,
       lockHooks: { now: () => 1_000_000, processAlive: () => true },
     })).toThrow(/another process owns/);
-    // Nothing was written: the swap never reached a commit.
     expect(existsSync(serviceStatePath())).toBe(false);
   });
 

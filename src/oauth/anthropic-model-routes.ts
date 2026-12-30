@@ -17,7 +17,6 @@ const MAX_TEXT = 128;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const PATTERN = /^[A-Za-z0-9_./:*?-]+$/;
 
-/** Validate the stored rule, not current roster membership: re-adding an account restores it. */
 export function parseAnthropicModelRoutes(raw: unknown): ParseResult {
   if (!Array.isArray(raw) || raw.length > MAX_ROUTES) {
     return { ok: false, error: `routes must be an array of at most ${MAX_ROUTES} rules` };

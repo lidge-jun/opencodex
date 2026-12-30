@@ -195,3 +195,127 @@ services:
 - `/readyz` が `200` なのに `/v1/catalog` が `403 origin_rejected` を返す場合、データリスナーが TLS フロントエンドの背後でループバックにバインドされています。上の「データリスナーに TLS を付ける」を参照してください。
 - ブラウザーのログアウト/期限切れはデータキーを失効させません。
 - `tailscale serve reset` の前に全マッピングを確認してください。
+
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### コンテナのアップグレードとロールバック
+
+**アップグレードの前には必ず**ハブを停止し、現在のイメージに 2 つ目のタグを付け、両方のボリュームを 1 つのファイルにコピーします。
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+`backup complete` と表示されてから先へ進んでください。`ocx-before-upgrade.tar` が既にある場合、このコマンドは何もしません。以前のアップグレードの 2 つのファイルは先に移動してください。`.tar` ファイルにはログイン情報、API キー、データプレーンのトークンが含まれます。非公開で保管し、不要になったら削除してください。`.sha256` ファイルはそのチェックサムで、バックアップで何かを置き換える前に照合されます。システムに `sha256sum` がない場合は、両方のコマンドで代わりに `shasum -a 256` を使ってください。
+
+次にソースを更新し、新しいイメージを起動します。
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+`--wait` は healthcheck が通った場合にだけ成功します。つまり `/healthz` が状態 `ok` で応答したということです。続けて `/readyz` と認証付きカタログも確認してください。
+
+新しいイメージは最初の起動時、サーバーがファイルを開く前に、`ocx-state` の `backups/` に状態のコピーを保存します。コピーには `config.json`、状態マニフェスト、マシン間リンクの記録が含まれます。`config.json` にはプロバイダーの API キーが含まれることがあり、コピーも同じ非公開の権限になります。`auth.json`、`codex-accounts.json`、トークンファイルは決してコピーしません。コピーを書き込んで読み戻せない場合、サーバーは起動せず、状態は元のままです。同じイメージの再起動ではコピーは増えません。コンテナの既定コマンドを独自のコマンドに置き換えると、この手順は実行されません。
+
+:::caution[再起動はロールバックではありません]
+`restart: unless-stopped` は、同じボリュームで同じイメージをもう一度起動するだけです。コンテナが何度失敗しても、Docker が以前のイメージや以前の状態に戻すことはありません。healthcheck は失敗を知らせるだけです。元に戻すには、下のロールバックコマンドを実行してください。
+:::
+
+**イメージと状態をまとめて元に戻す**コマンドです。新しいイメージを使って、以前のイメージが読めないものを復元し、その後に以前のイメージを起動します。失敗した手順があればそこで止まり、最初から実行し直せます。
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+以前のイメージがすべて読める場合や、新しいイメージがビルドまたは起動されなかった場合は、何も復元しません。それ以外の場合は、読めない設定だけをコピーから戻します。現在のログイン、API キー、使用履歴は残り、置き換えたファイルはすべて `backups/update-…/live/` に保存されます。
+
+**2 つ以上前のアップグレードに戻す**には、その時点のイメージが必要です。バックアップのコマンドは実行のたびに `opencodex:before-upgrade` タグを現在のイメージに付け替えます。そのため、アップグレードの前に毎回、`docker image tag opencodex:local opencodex:before-2027-01-15` のように専用のタグも付けてください。コピーの一覧は、このコマンドを含む新しいイメージで表示します。
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+ロールバックのコマンドでは、`restore` の後にコピーの名前を付け、`opencodex:before-upgrade` の代わりに自分で付けたタグを使ってください。古いコピーは、そのイメージがより新しいコピーの状態も読めた場合、その後いずれ削除されます。必要なコピーが一覧にない場合、そのイメージに戻す方法は、そのアップグレードの前に作ったボリュームのバックアップだけです。手順はこのセクションの最後にあります。
+
+| ボリュームの状態 | 以前のイメージでの結果 |
+| --- | --- |
+| 新しいイメージが、以前のイメージも読める形式で書いた | 起動し、知らないフィールドを保持します。 |
+| コピーに含まれるファイルが新しい形式になっている | 復元の後に起動する必要があります。このチェックを持つイメージは、復元前の起動を拒否します。それより古いイメージはチェックしないため、必ず上のコマンドを使ってください。 |
+| ログイン情報など、コピーに含まれないファイルが新しい形式になっている | 復元は拒否され、何も変わりません。その場合の対処は下を参照してください。 |
+
+イメージは、より後のイメージにしか読めない状態も拒否します。その場合はサーバーを起動する前に終了し、すべてのファイルをそのまま残します。
+
+**復元が拒否された場合**、まずメッセージを確認してください。復元が完了していないというメッセージなら、まだどのイメージも起動しないでください。メッセージに示されたコピーの復元を完了してから、ロールバックのコマンドをもう一度実行します。
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+イメージが現在の状態を読めないというメッセージなら、新しい形式に対応するコピーがありません。この状態で以前のイメージを起動してはいけません。状態を読める新しいイメージを使い続けてください。
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+最後の手段として、両方のボリュームをバックアップで置き換えることができます。
+
+:::danger[古いログインと古い使用記録に戻ります]
+バックアップ後に書かれた内容は、すべてボリュームから消えます。その後に更新されたログインはプロバイダーに拒否されることがあり、その場合は再度サインインが必要です。その後に使った予算とリセットクレジットは未使用に戻り、二重に消費される可能性があります。
+:::
+
+まず現在のボリュームを保存し、`current state saved` と表示されてから先へ進んでください。
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+次にボリュームを置き換えます。最初の 2 行はバックアップをチェックサムと照合します。ここで失敗した場合は何も置き換えられません。そのバックアップは使わないでください。それより後の手順が失敗した場合は、このコマンドをもう一度実行してください。
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+上のすべてのコマンドに共通する注意点です。
+
+- リモート Git の例のように `pull_policy: build` を使っている場合は、先に `pull_policy: never` に変更してください。変更しないと、Compose はタグ付きのイメージを起動せず、新しいバージョンを再びビルドします。
+- タグはローカルの名前です。`docker image inspect --format '{{.Id}}' opencodex:before-upgrade` で正確なイメージを確認でき、タグの代わりにこの ID も使えます。
+- tar コマンドは既定のホームパスを使います。`CODEX_HOME` を変更した場合は、そのパスもバックアップして復元してください。
+
+その後コンテナが `Proxy ownership is unverified` と表示した場合は、[英語版ガイドの該当手順](/guides/remote-hub/#restarts-after-an-unclean-exit)に従ってください。

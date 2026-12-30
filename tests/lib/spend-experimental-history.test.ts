@@ -14,7 +14,6 @@ test("experimental aliases and live targets remain conservative across compactio
 test("experimental journal is excluded from C without immediate deletion",()=>{
   const disk=spendTestJournal([experimental()]);const ledger=createSpendReservationLedger({journal:disk,salt,policy:spendTestPolicy({retentionMs:10}),now:()=>2});
   expect(ledger.corruptRecords).toBe(0);expect(ledger.snapshot("pool","P")).toMatchObject({settled:30,unresolved:10});
-  // The shipped reader does not look up the unpublished pool-current domain.
   expect(createShippedSpendLedger({journal:spendTestJournal(disk.lines),salt,now:()=>2}).snapshot("pool","P")).toBeUndefined();
   expect(disk.lines.some(line=>JSON.parse(line).kind==="drop")).toBe(false);
 });

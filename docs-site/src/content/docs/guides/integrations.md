@@ -504,6 +504,20 @@ a damaged record, or an edit to one of the files after the interruption, stops t
 A damaged record, or one whose directory is missing, also stops every other change to Cline. The message names the record. Delete it
 only when the two files are in order or the directory is gone for good.
 
+### Codex
+
+Codex shows `recovering` when OpenCodex was killed while it changed your Codex configuration. `ocx status` and `ocx doctor` say what was interrupted and what to do.
+
+- **Connecting was interrupted.** The next `ocx start`, `ocx sync` or `ocx restore` finishes or undoes it. Edits you made since then stay.
+- **Restoring was interrupted.** OpenCodex changes nothing by itself. Run `ocx restore` to finish, or connect Codex again with its switch, or with `ocx sync` while Codex is switched on. If you added your own `[model_providers.opencodex]` table in the meantime, it stays.
+- **OpenCodex cannot tell which values it wrote.** This can happen when `config.toml` was edited at the same moment, or after a crash of version 2.100.38. Run:
+
+```bash
+ocx restore --set-aside-interrupted
+```
+
+The command saves a private backup in your Codex home and clears the interrupted record. It leaves `config.toml` as it is, so check `openai_base_url`, `experimental_realtime_ws_base_url` and `web_search` yourself. The backup holds the earlier values. Then run `ocx restore`, which removes the routing that still carries the OpenCodex marker. That also switches Codex off. To connect it again, use its switch or run `ocx restore back` while the proxy is running.
+
 ### Before you go back to an older opencodex version
 
 An older version cannot read what a newer one left behind. Do this with the newer version first:
@@ -620,6 +634,10 @@ limit even when each individual file is smaller than 4 MiB.
 Back up the client configuration yourself, then remove unneeded entries or reduce the
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the client's switch on the Route page.
+
+**These files must be UTF-8 text.** A file in another encoding, for example a `.env` with a comment that was
+saved in a Windows code page, is left unchanged. Connect, Replace, disconnect and restore then refuse, and the
+message names the file. Save it as UTF-8 in your editor and try again.
 
 For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.

@@ -192,6 +192,130 @@ services:
 - 浏览器 logout/expiry 只影响会话，不会吊销数据密钥。
 - `tailscale serve reset` 会删除节点上的所有映射，请先查看 `tailscale serve status`。
 
+<a id="upgrade-and-roll-back-the-container"></a>
+
+### 升级和回滚容器
+
+**每次升级之前**，请停止 hub，用第二个标签保留当前镜像，并把两个卷复制到一个文件：
+
+```bash
+test ! -e ocx-before-upgrade.tar && test ! -d ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:local opencodex:before-upgrade &&
+docker image tag opencodex:local opencodex:upgraded &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  sha256sum < "$part/tar" > "$part/sha256" &&
+  mv -f "$part/sha256" ocx-before-upgrade.sha256 &&
+  mv -f "$part/tar" ocx-before-upgrade.tar) && echo "backup complete"
+```
+
+只有在输出 `backup complete` 之后才能继续。如果 `ocx-before-upgrade.tar` 已经存在，该命令不会执行任何操作，因此请先移走上一次升级的两个文件。`.tar` 文件中包含您的登录信息、API 密钥和数据平面令牌。请妥善保密，不再需要时将其删除。`.sha256` 文件保存它的校验和，在用备份替换任何内容之前会先核对。如果系统中没有 `sha256sum`，请在两个命令中改用 `shasum -a 256`。
+
+然后更新源码并启动新镜像：
+
+```bash
+docker compose build &&
+docker image tag opencodex:local opencodex:upgraded &&
+docker compose up -d --wait hub
+```
+
+只有 healthcheck 通过，`--wait` 才会成功，也就是说 `/healthz` 返回了 `ok` 状态。还请检查 `/readyz` 和经过认证的模型目录。
+
+新镜像首次启动时，会在服务器打开任何文件之前，把状态副本保存到 `ocx-state` 的 `backups/` 下。副本包含 `config.json`、状态清单和机器连接记录。`config.json` 可能包含提供商的 API 密钥，其副本具有相同的私有权限。`auth.json`、`codex-accounts.json` 和令牌文件绝不会被复制。如果副本无法写入并读回，服务器就不会启动，您的状态保持不变。重启同一镜像不会增加副本。如果用自己的命令替换容器的默认命令，则会跳过这一步。
+
+:::caution[重启不是回滚]
+`restart: unless-stopped` 只会在相同的卷上再次启动相同的镜像。无论容器失败多少次，Docker 都不会回到以前的镜像或以前的状态。healthcheck 只报告失败。要回到之前的版本，请运行下面的回滚命令。
+:::
+
+**用一条命令同时回滚镜像和状态。**它先用新镜像恢复旧镜像无法读取的内容，再启动旧镜像。任何一步失败都会停在那里，并且可以从头重新运行：
+
+```bash
+upgraded=$(docker image inspect --format '{{.Id}}' opencodex:upgraded) &&
+previous=$(docker image inspect --format '{{.Id}}' opencodex:before-upgrade) &&
+docker compose stop hub &&
+docker image tag opencodex:upgraded opencodex:local &&
+{ test "$upgraded" = "$previous" ||
+  docker compose run --rm --no-deps -T hub bun docker/state.ts restore; } &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+如果旧镜像能读取全部状态，或者新镜像从未构建成功或启动过，则不会恢复任何内容。否则只从副本中恢复它无法读取的设置。当前的登录信息、API 密钥和用量记录都会保留，每个被替换的文件都保存在 `backups/update-…/live/` 下。
+
+**要回退一次以上的升级**，需要当时的镜像。每次运行备份命令都会把 `opencodex:before-upgrade` 标签移到当前镜像，因此每次升级前还要给镜像加一个单独的标签，例如 `docker image tag opencodex:local opencodex:before-2027-01-15`。请用包含该命令的新镜像列出副本：
+
+```bash
+(current=$(docker image inspect --format '{{.Id}}' opencodex:local) &&
+  trap 'docker image tag "$current" opencodex:local' EXIT &&
+  docker image tag opencodex:upgraded opencodex:local &&
+  docker compose run --rm --no-deps -T hub bun docker/state.ts list)
+```
+
+在回滚命令中，把副本名称加在 `restore` 后面，并用自己的标签代替 `opencodex:before-upgrade`。如果旧副本对应的镜像也能读取较新副本中的状态，该旧副本之后会在某个时候被删除。如果列表中已没有所需的副本，就只能用那次升级前制作的卷备份回到对应的镜像，方法见本节末尾。
+
+| 卷中的状态 | 使用旧镜像的结果 |
+| --- | --- |
+| 新镜像以旧镜像能读取的格式写入 | 正常启动，并保留它不认识的字段。 |
+| 副本中包含的某个文件使用了更新的格式 | 必须在恢复之后启动。带有此检查的镜像会在恢复之前拒绝启动。更旧的镜像不做检查，因此请始终使用上面的命令。 |
+| 其他文件（例如登录存储）使用了更新的格式 | 恢复会被拒绝，不做任何更改。此时的处理方法见下文。 |
+
+镜像也会拒绝只有更新的镜像才能读取的状态。此时它会在服务器启动之前退出，所有文件保持原样。
+
+**如果恢复被拒绝**，请先阅读提示信息。如果信息说明某次恢复没有完成，请暂时不要启动任何镜像。先完成信息中所指副本的恢复，然后再次运行回滚命令：
+
+```bash
+docker compose run --rm --no-deps -T hub bun docker/state.ts restore update-ID
+```
+
+如果信息说明某个镜像无法读取当前状态，则没有副本覆盖这个更新的格式。不能在这种状态下启动旧镜像。请继续使用能够读取该状态的新镜像：
+
+```bash
+docker image tag opencodex:upgraded opencodex:local &&
+docker compose up -d --no-build --wait hub
+```
+
+作为最后手段，可以用备份替换两个卷。
+
+:::danger[这会恢复旧的登录信息和旧的用量记录]
+备份之后写入的所有内容都会从卷中消失。此后更新过的登录可能会被提供商拒绝，这时需要重新登录。此后用掉的预算和重置额度会重新算作未使用，可能被第二次消耗。
+:::
+
+请先保存当前的卷，只有在输出 `current state saved` 之后才能继续：
+
+```bash
+test ! -e ocx-rejected.tar &&
+docker compose stop hub &&
+(umask 077 && part=$(mktemp -d ./ocx-backup.XXXXXX) && trap 'rm -rf "$part"' EXIT &&
+  docker compose run --rm --no-deps -T hub \
+    tar -C /home/bun -cf - .opencodex .codex > "$part/tar" &&
+  tar -tf "$part/tar" > /dev/null &&
+  mv -f "$part/tar" ocx-rejected.tar) && echo "current state saved"
+```
+
+然后替换这些卷。前两行会将备份与其校验和进行比较。如果这一步失败，则不会替换任何内容，并且不能使用这个备份。如果后面的某一步失败，请再次运行此命令：
+
+```bash
+test -s ocx-before-upgrade.sha256 &&
+sha256sum < ocx-before-upgrade.tar | cmp - ocx-before-upgrade.sha256 &&
+docker compose stop hub &&
+docker image tag opencodex:before-upgrade opencodex:local &&
+docker compose run --rm --no-deps -T hub sh -c \
+  'find /home/bun/.opencodex /home/bun/.codex -mindepth 1 -delete && tar -C /home/bun -xpf -' \
+  < ocx-before-upgrade.tar &&
+docker compose up -d --no-build --wait hub
+```
+
+以下三点适用于上述所有命令：
+
+- 如果像远程 Git 示例那样使用 `pull_policy: build`，请先改为 `pull_policy: never`。否则 Compose 会重新构建新版本，而不会启动已打标签的镜像。
+- 标签是本地名称。`docker image inspect --format '{{.Id}}' opencodex:before-upgrade` 会显示确切的镜像，您也可以用这个 ID 代替标签。
+- tar 命令使用默认的主目录路径。如果更改过 `CODEX_HOME`，请同时备份和恢复该路径。
+
+如果之后容器报告 `Proxy ownership is unverified`，请按照[英文指南中的步骤](/guides/remote-hub/#restarts-after-an-unclean-exit)处理。
+
 ## 关闭 Hub
 
 `ocx hub disable [--json]` 在一次经过验证的写入中移除 Hub 专用设置。现有密钥没有可信的客户端来源标记；先用 `ocx access key list --json` 查看 ID，再运行 `ocx hub disable --revoke-clients --client-key <id> [--json]`，可重复 `--client-key`。密钥名称不用于判断来源，未知 ID 或未选择 ID 的撤销请求会在修改前被拒绝。未选中的密钥保留。命令不会重启代理或修改外部发布配置；请按输出的提示重启，并检查 `tailscale serve status`。参见[英文详情](/guides/remote-hub/#return-a-hub-to-standalone)。

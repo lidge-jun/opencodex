@@ -1,17 +1,3 @@
-/**
- * Effective export metadata for custom model rows.
- *
- * A custom row's own `/api/models` fields are the operator's stored OVERRIDES — the edit
- * dialog reads them to show what the user set. Every client-facing surface (the management
- * export projection, `ocx export`, the `ocx opencode` launcher) has to serialize the
- * EFFECTIVE view instead: the canonical resolved catalog metadata for the same
- * `provider/modelId`, with explicit overrides (including `reasoningEfforts: []`) winning.
- *
- * These cases pin the whole chain — config + gathered roster → `listManagementModelRows` →
- * `toExportModel` / CLI projections — because a defect anywhere in it hands a client a
- * model that is missing its context window, output ceiling or ladder even though the proxy
- * routes with all of them.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -148,8 +134,6 @@ describe("custom rows carry an effective export projection beside the raw overri
         defaultReasoningEffort: "low",
       }],
     });
-    // No gathered row at all: the override has to win on its own, which is the case where a
-    // rosterless rebuild used to lose it entirely.
     const rows = await listManagementModelRows(cfg, { models: [] });
     const row = rows.find(candidate => candidate.namespaced === "acme/writer");
     expect(row?.exportMetadata?.reasoningEfforts).toEqual([]);
@@ -159,7 +143,6 @@ describe("custom rows carry an effective export projection beside the raw overri
     // combination, and an export must not ship a default the row cannot act on.
     expect(row?.exportMetadata?.defaultReasoningEffort).toBeUndefined();
     expect(toExportModel(row!)).not.toHaveProperty("defaultReasoningEffort");
-    // The raw picker view keeps the stored default: editor semantics are untouched.
     expect(row?.defaultReasoningEffort).toBe("low");
     // An empty ladder is "no adjustable effort", not "cannot reason": unknown stays absent.
     expect(row?.exportMetadata?.supportsReasoning).toBeUndefined();
@@ -272,7 +255,6 @@ describe("custom rows carry an effective export projection beside the raw overri
     const alphaExtra = rows.find(candidate => candidate.namespaced === "acme/alpha-extra");
     expect(alpha?.exportMetadata?.contextWindow).toBe(32_000);
     expect(alpha?.exportMetadata?.maxTokens).toBe(8_000);
-    // The neighbouring row's default record did not leak through a prefix-ish match.
     expect(alpha?.exportMetadata?.defaultReasoningEffort).toBeUndefined();
     expect(alphaExtra?.exportMetadata?.contextWindow).toBe(256_000);
     expect(alphaExtra?.exportMetadata?.defaultReasoningEffort).toBe("high");
@@ -354,8 +336,6 @@ describe("CLI projections consume the same effective metadata", () => {
     expect(model?.reasoningEfforts).toEqual(["low", "high"]);
     expect(model?.defaultReasoningEffort).toBe("low");
 
-    // Routed rows keep working from their own fields, including the output limit the CLI
-    // projection used to drop on the floor.
     const [routed] = exportModelsFromProxyRows([{
       provider: "acme", id: "routed", namespaced: "acme/routed",
       contextWindow: 400_000, maxOutputTokens: 32_000, maxInputTokens: 300_000,
@@ -512,7 +492,6 @@ describe("the custom projection defers to the gather's resolved values", () => {
     });
     const row = rows.find(candidate => candidate.namespaced === "acme/writer");
     expect(row?.exportMetadata?.reasoningEfforts).toEqual(["low", "high"]);
-    // The editor still sees exactly what the operator stored.
     expect(row?.reasoningEfforts).toEqual(["low", "medium", "high", "xhigh"]);
   });
 

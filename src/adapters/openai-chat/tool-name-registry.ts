@@ -51,16 +51,7 @@ export function openAIChatToolNameIdentities(parsed: OcxParsedRequest): ToolIden
   return identities;
 }
 
-/**
- * One collision domain for a translated Chat Completions request.
- *
- * Namespaced names whose flattened spelling exceeds Chat Completions' 64-character function-name
- * bound are rewritten. Ordinary names and bare names pass through byte-for-byte unless they occupy
- * the reserved alias spelling; those are re-aliased so no declaration can shadow another identity's
- * deterministic alias. Distinct identities sharing one flattened spelling each keep an identity
- * alias, while replay rewriting leaves that ambiguous spelling untouched. Echoed aliases restore to
- * the original flattened name consumed by the Responses bridge's existing namespace map.
- */
+/** One collision domain for a translated Chat Completions request. */
 export function createOpenAIChatToolNameRegistry(
   tools: readonly ToolIdentity[] | undefined,
   strictNames = false,

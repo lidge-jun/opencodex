@@ -1,11 +1,3 @@
-/**
- * Wrapper write and ownership fingerprint for the Codex autostart shim.
- *
- * Extracted from shim.ts so the parent module stays inside the file-size
- * ratchet. This cluster is a closed dependency edge: everything here flows
- * from node:fs/node:path, the shim template builders, and the fingerprint
- * probes — nothing imports back into shim.ts.
- */
 import { randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";

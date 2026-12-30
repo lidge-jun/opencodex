@@ -11,7 +11,7 @@ import { sendClientRequest } from "./client-request";
 
 export const FILE_INTEGRATION_CLIENTS = FILE_CLIENT_IDS;
 export type FileIntegrationClientId = FileClientId;
-export type IntegrationClientId = FileIntegrationClientId;
+type IntegrationClientId = FileIntegrationClientId;
 export type IntegrationState = "absent" | "current" | "stale" | "conflict" | "unsafe";
 export type IntegrationSafetyState = IntegrationState;
 export type IntegrationReason =
@@ -24,7 +24,7 @@ export type IntegrationReason =
   | "candidate-conflict"
   | "unresolvable-path";
 
-export type IntegrationRefusalReason =
+type IntegrationRefusalReason =
   | "not_installed"
   | "conflict"
   | "unsafe"
@@ -37,24 +37,15 @@ export type IntegrationRefusalReason =
   | "snapshot_expired"
   | "write_failed";
 
-export type RaycastPlan = "pro" | "free" | "unknown";
+type RaycastPlan = "pro" | "free" | "unknown";
 
-/**
- * Raycast's app-side facts, sent only on `/api/client-integrations/raycast`.
- * Custom Providers is a Pro feature, so a `current` file can still be one
- * Raycast ignores — this is what lets the page say so instead of showing green.
- */
 export interface RaycastInstall {
   plan: RaycastPlan;
   appPath: string | null;
   aiDirPresent: boolean;
 }
 
-/**
- * Why a client's provider store is not written. `missing-store` is the one with a
- * remedy the operator performs: create the store with `missingStoreDocument`.
- */
-export type IntegrationSupersededReason = "owned-config-file" | "unestablished-schema" | "missing-store";
+type IntegrationSupersededReason = "owned-config-file" | "unestablished-schema" | "missing-store";
 
 export interface IntegrationStatus {
   clientId: FileIntegrationClientId;
@@ -71,13 +62,6 @@ export interface IntegrationStatus {
   candidateFailurePath?: string;
   /** A conflict that turning the integration off resolves: it takes out what is ours and leaves the user's changes. */
   canDisconnect?: boolean;
-  /**
-   * The store this client reads instead of `configPath`, when one exists.
-   *
-   * Independent of `state`: the block can be current in a file the client
-   * stopped opening, which is the one case where a green badge alone misleads.
-   * Same role as `raycast`, whose plan can make a written file inert.
-   */
   supersededBy?: string;
   /** Why `supersededBy` is not written; the server sends it exactly when it sends the path. */
   supersededReason?: IntegrationSupersededReason;
@@ -96,7 +80,7 @@ export interface IntegrationStatus {
   droidReasoning?: DroidReasoningStatus;
 }
 
-export interface DroidReasoningModel {
+interface DroidReasoningModel {
   model: string;
   label: string;
   efforts: string[];
@@ -107,7 +91,7 @@ export interface DroidReasoningStatus {
   defaults: Record<string, string>;
 }
 
-export interface IntegrationStateListEnvelope {
+interface IntegrationStateListEnvelope {
   clients: IntegrationStatus[];
 }
 
@@ -120,11 +104,6 @@ export interface IntegrationJournalRow {
   configPath: string;
   snapshot: "none" | "stored" | "expired";
   undoable: boolean;
-  /**
-   * Server-computed. The DELETE route enforces the same rule, and a second
-   * copy of it here would drift; false for a client newest row, which stays
-   * available as the undo entry point.
-   */
   deletable: boolean;
   profileId?: number;
 }
@@ -133,7 +112,7 @@ export interface IntegrationJournalEnvelope {
   operations: IntegrationJournalRow[];
 }
 
-export interface IntegrationMutationResult {
+interface IntegrationMutationResult {
   ok: true;
   clientId: FileIntegrationClientId;
   changed: boolean;
@@ -153,16 +132,13 @@ export interface IntegrationRecoveryResult {
   resume?: { operation: IntegrationPlanOperation; opId?: string };
 }
 
-export type IntegrationToggleResult = IntegrationMutationResult & { results?: AsideProfileOutcome[] };
-export type IntegrationRestoreResult = IntegrationMutationResult;
-/** Kept as the shared name consumed by the page surfaces. */
-export type IntegrationMutationEnvelope = IntegrationMutationResult;
-
+type IntegrationToggleResult = IntegrationMutationResult & { results?: AsideProfileOutcome[] };
+type IntegrationRestoreResult = IntegrationMutationResult;
 export type IntegrationPlanOperation = ClientPlanOperation;
 export type IntegrationPlanChangeKind = "add" | "replace" | "remove" | "snapshot" | "ownership" | "journal";
 export type IntegrationPlanForeignEdit = "none" | "unowned" | "foreign-edit" | "drift";
 
-export interface IntegrationPlanChange {
+interface IntegrationPlanChange {
   kind: IntegrationPlanChangeKind;
   path: string;
 }
@@ -186,7 +162,7 @@ export interface IntegrationMutationPlan {
 
 export type IntegrationPlanBinding = ClientPlanBinding;
 
-export interface ToggleIntegrationOptions {
+interface ToggleIntegrationOptions {
   enabled: boolean;
   signal?: AbortSignal;
   overwriteConflict?: boolean;
@@ -197,7 +173,7 @@ export interface ToggleIntegrationOptions {
   hermesProfile?: string;
 }
 
-export interface RestoreIntegrationOptions {
+interface RestoreIntegrationOptions {
   opId: string;
   confirmDrift?: boolean;
   signal?: AbortSignal;
@@ -206,7 +182,7 @@ export interface RestoreIntegrationOptions {
   hermesProfile?: string;
 }
 
-export type IntegrationRefusalCode =
+type IntegrationRefusalCode =
   | "integration_unsafe"
   | "integration_conflict"
   | "integration_drift_confirmation_required"
@@ -224,7 +200,7 @@ export interface IntegrationRefusalEnvelope {
   residual?: boolean;
 }
 
-export interface IntegrationErrorEnvelope {
+interface IntegrationErrorEnvelope {
   error?: string;
   code?: string;
   clientId?: FileIntegrationClientId;
@@ -240,7 +216,7 @@ export interface IntegrationErrorEnvelope {
   plan?: IntegrationMutationPlan;
 }
 
-export type IntegrationErrorBody = IntegrationErrorEnvelope | IntegrationRefusalEnvelope;
+type IntegrationErrorBody = IntegrationErrorEnvelope | IntegrationRefusalEnvelope;
 
 const REFUSAL_REASONS: ReadonlySet<string> = new Set<IntegrationRefusalReason>([
   "not_installed",
@@ -332,12 +308,6 @@ export function parseIntegrationMutationPlan(value: unknown): IntegrationMutatio
     || !PLAN_OPERATIONS.includes(value.operation as IntegrationPlanOperation)
     || !INTEGRATION_STATES.has(String(value.state))
     || !PLAN_FOREIGN_EDITS.includes(value.foreignEdit as IntegrationPlanForeignEdit)
-    /*
-     * The version is matched as a version, not as `p1`. The server calls this
-     * token opaque and bumps its prefix whenever the inputs it binds change; a
-     * literal here made that bump a silent client-side rejection of every
-     * preview, which is a worse failure than the drift it was meant to catch.
-     */
     || typeof value.fingerprint !== "string" || !/^p[0-9]+:(?:[0-9a-f]{32}|unbound)$/.test(value.fingerprint)
     || typeof value.canApply !== "boolean" || typeof value.willChange !== "boolean"
     || !Array.isArray(value.changes) || value.changes.length > PLAN_CHANGE_LIMIT
@@ -553,11 +523,6 @@ export async function previewIntegrationRestore(
   return plan;
 }
 
-/**
- * Settle the client's interrupted change on the server. This starts no other change and edits no preference.
- *
- * An answer with "resume" still needs the user's confirmation through the ordinary dialog for that operation.
- */
 export async function recoverIntegration(
   apiBase: string,
   client: FileIntegrationClientId,
@@ -639,20 +604,6 @@ export async function deleteJournalEntry(
   return result;
 }
 
-/*
- * Overview-only readers for the five surfaces that are not file clients.
- *
- * These deliberately do NOT throw and do NOT go through `readResponse`. A file
- * client's failure carries a refusal envelope with a snapshot path and a
- * recovery message the user needs; these five are read-only status probes, and
- * the only thing the overview can say about a failed one is "unknown". Turning
- * that into a thrown error would take down the whole grid for one slow route.
- *
- * Each returns only the fields the overview maps. `/api/claude-code` answers
- * ~36 KB including every context window and alias; reading two of its fields
- * and discarding the rest keeps this surface off a shape it does not own.
- */
-
 async function readOptional<T>(request: Promise<Response>): Promise<T | null> {
   try {
     const response = await request;
@@ -680,18 +631,6 @@ export async function loadCodexRoutingStatus(apiBase: string, signal?: AbortSign
   };
 }
 
-/**
- * Throws on a failed or malformed read rather than returning null.
- *
- * `readOptional` is right for surfaces that treat "no answer" and "empty" the
- * same. This one cannot: the overview says "Checking…" while a read is in
- * flight and "Key status unavailable" once it has settled badly, and a
- * successfully-returned null collapses both into `ready-empty` with no polling
- * to ever correct it — so the row would claim the user has no keys because a
- * request failed. Throwing is what produces `failed-cold` / `failed-with-stale`,
- * which is the signal the row reads. Aborts never reach a state: an aborted
- * generation is discarded before either data or failure is published.
- */
 export async function loadApiKeyCount(apiBase: string, signal?: AbortSignal): Promise<number> {
   const response = await fetch(`${apiBase}/api/keys`, { signal });
   // These two strings are diagnostics for the failure path, never rendered:

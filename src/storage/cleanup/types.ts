@@ -20,7 +20,6 @@ export interface ArchivedCandidate {
   absPath: string;
   bytes: number;
   mtimeMs: number;
-  /** All physical files for this logical rollout (`.jsonl` and/or `.jsonl.zst`). */
   physicalRelPaths: string[];
   /** Per-physical-file metadata bound into the preview digest. */
   physicalFiles: Array<{ relPath: string; bytes: number; mtimeMs: number }>;

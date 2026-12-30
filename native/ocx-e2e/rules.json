@@ -61,6 +61,14 @@
       ]
     },
     {
+      "id": "N3-combo-write-fence",
+      "check": "random_uuid",
+      "reason": "The engine makes a new random UUID at every start.",
+      "at": [
+        "/dashboard/reads/GET ~1api~1combos (admin)/body/writeFence"
+      ]
+    },
+    {
       "id": "N4-row-time",
       "check": "clock_ms",
       "reason": "Clock value. It must lie within the run.",

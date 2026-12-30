@@ -941,7 +941,6 @@ export function walkActivationChain(options: {
 }
 
 describe("core / Compatibility Lab boundary", () => {
-  // Guard 1: the obvious case, a direct import.
   test.each(PROTECTED)("%s has no direct src/lab import", file => {
     expect(namesLabDirectly(readFileSync(resolve(repoRoot, file), "utf8"))).toBe(false);
   });
@@ -957,14 +956,6 @@ describe("core / Compatibility Lab boundary", () => {
   });
 });
 
-/**
- * A guard nobody attacks is a guard nobody can trust. These synthesize each import form
- * against a temporary file and assert the walker sees it, so the walker cannot silently
- * regress into matching only the shapes that happen to exist today.
- *
- * The dynamic-import case is here because it was a REAL hole: `void import("./lab/paths")`
- * in a protected file passed the original guard while loading Lab at runtime.
- */
 describe("boundary guard cannot be defeated", () => {
   // Load-time edges: the graph walk must follow these.
   const attacks: Array<[string, string]> = [
@@ -997,7 +988,6 @@ describe("boundary guard cannot be defeated", () => {
     expect(namesLabDirectly('void import("../lab");')).toBe(true);
     expect(namesLabDirectly('import "../lab";')).toBe(true);
     expect(namesLabDirectly('import { x } from "../lab";')).toBe(true);
-    // A module whose NAME merely contains "lab" is not Lab.
     expect(namesLabDirectly('const m = await import("./management/lab-routes");')).toBe(false);
     expect(namesLabDirectly('import { x } from "./collaboration";')).toBe(false);
     for (const file of PROTECTED) {
@@ -1107,7 +1097,6 @@ describe("activation window stays synchronous", () => {
     expect(bodyLevelAwaitLines("const s = \"await x\";\n")).toEqual([]);
     expect(bodyLevelAwaitLines("const t = `await ${y}`;\n")).toEqual([]);
 
-    // Inside a later-running function: allowed, exactly like the server.stop closure.
     expect(bodyLevelAwaitLines("value: async () => {\n  await stop();\n},\n")).toEqual([]);
     expect(bodyLevelAwaitLines("f(async () => {\n  await g();\n});\n")).toEqual([]);
 
@@ -1142,15 +1131,6 @@ describe("activation window stays synchronous", () => {
   });
 
   test("functions the window calls are synchronous", () => {
-    // Guard 3's text scan of the window cannot see `activateLab` becoming
-    // `async`: the call site has no `await`, so the existing four tests stay
-    // green while startServer proceeds past a now-thenable activation and a
-    // policy route can evaluate before its evidence provider is registered.
-    // This test follows each body-level free call to its declaration (one hop,
-    // plus re-export aliases) and fails if that declaration is async or has a
-    // body-level await. Receiver methods go on SYNC_WINDOW_RECEIVER_CALLS
-    // instead of being skipped: a new `obj.method()` in the window must be
-    // reviewed rather than silently ignored.
     const start = source.indexOf(SERVE_ANCHOR);
     const end = source.indexOf(RETURN_ANCHOR, start);
     expect(start).toBeGreaterThan(-1);
@@ -1245,26 +1225,6 @@ describe("activation window stays synchronous", () => {
 
 });
 
-/**
- * Depth one was the whole defect, and #4704 is the report of it.
- *
- * The guard above follows the direct callees of `startServer`. That catches `activateLab` becoming
- * async, but `activateLab` calls installLabAutomationRuntime and startAutomationIfEnabled
- * without awaiting them. Making either of those async with an await before its registration
- * call leaves `activateLab` parsing as perfectly synchronous, so every assertion above stays
- * green while `startServer` returns before Lab is registered — and a policy route can then be
- * evaluated before its evidence provider exists, which is the one thing the window exists to
- * prevent.
- *
- * So this block walks the chain instead of sampling its first hop. What keeps a recursive walk
- * from becoming the false-positive machine the depth-one comment warned about is what it
- * refuses to follow: nested functions are already skipped by collectBodyLevelCalls, so timer
- * callbacks, shutdown hooks, promise continuations and the deferred route executor are not
- * treated as activation edges; receiver calls are not followed, because a method that turns
- * async cannot suspend its caller unless the caller awaits it, and that await is reported on
- * the caller's own body; and names imported from outside this repository are classified
- * automatically rather than hand-listed.
- */
 describe("Lab activation stays synchronous past the first hop", () => {
   const indexPath = resolve(repoRoot, "src/server/index.ts");
   const indexSource = readFileSync(indexPath, "utf8");
@@ -1339,9 +1299,6 @@ describe("Lab activation stays synchronous past the first hop", () => {
     const result = walk(file => (file === labActivationPath ? mutated : readFileSync(file, "utf8")));
     expect(result.failures).toContain("installLabAutomationRuntime in src/lib/lab-activation.ts: declared async");
 
-    // The same mutated source, read the way the depth-one scan reads it: activateLab is still
-    // a plain synchronous function with no body-level await. That is the green the guard used
-    // to report while the window was already broken.
     expect(inspectFunctionDeclaration(mutated, "activateLab")).toEqual({
       found: true,
       async: false,

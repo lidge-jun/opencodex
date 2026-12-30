@@ -2,7 +2,7 @@ import type { TFn } from "../../i18n/shared";
 import { fmtK, reasoningLevelLabel, type ModelRow } from "../../pages/models-shared";
 import PriceSourceChip from "../PriceSourceChip";
 
-export interface ModelBadgesProps {
+interface ModelBadgesProps {
   model: ModelRow;
   aliasSource?: "user" | "builtin";
   isRecent: boolean;
@@ -10,10 +10,6 @@ export interface ModelBadgesProps {
   t: TFn;
 }
 
-/**
- * Unified capability, reasoning-effort, pricing, context, and source badges for a model row.
- * Keeps badge hierarchy consistent across custom, discovered, and native rows.
- */
 export function ModelBadges({
   model,
   aliasSource,

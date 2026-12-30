@@ -5,12 +5,6 @@ import type { Page } from "../app-routing";
 import { IconActivity, IconBot, IconClaude, IconCodex, IconHardDrive, IconList, IconSearch, IconServer, IconShuffle, IconStar, IconTerminal } from "../icons";
 import { HubCard } from "@/components/ui-v2/hub-card";
 
-/*
- * The "Fine-tuning" tier: every advanced surface as one searchable grid. A card names the
- * setting in plain words, keeps the original term underneath, says when you would change
- * it, and opens the page that owns it. Nothing is configured here.
- */
-
 interface AdvancedHubProps {
   navigate: (page: Page, subPath?: string) => void;
 }
@@ -19,10 +13,6 @@ interface Entry {
   id: string;
   title: TKey;
   when: TKey;
-  /**
-   * The line under the title: a product name used in docs and the CLI, kept as is (`name`), or
-   * a descriptive phrase from the copy table (`key`).
-   */
   term: { name: string } | { key: TKey };
   Icon: typeof IconBot;
   page: Page;

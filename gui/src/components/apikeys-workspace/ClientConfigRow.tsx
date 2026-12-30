@@ -1,10 +1,3 @@
-/**
- * One export client, one row (devlog 260802/010).
- *
- * The row carries identity plus the two transport actions; inspection lives in
- * the dialog. Each row owns its own request, so one client's 503 cannot disable
- * the other's buttons — the failure boundary is the row, not the panel.
- */
 import { useCallback, useEffect, useId, useState } from "react";
 import { useT } from "../../i18n/shared";
 import ClientMark from "../ClientMark";
@@ -27,17 +20,7 @@ export default function ClientConfigRow({
   const t = useT();
   /** Bumped by retry so the same client refetches without a fake client change. */
   const [attempt, setAttempt] = useState(0);
-  /**
-   * `apiBase` is part of the identity, not just a dependency: without it a result
-   * fetched from the previous origin still matched the key after the origin
-   * changed, leaving stale bytes copyable while the replacement was in flight.
-   */
   const requestKey = [apiBase, client, String(attempt)].join("|");
-  /**
-   * Every settled result carries the request it belongs to, and `loading` is
-   * derived from that tag rather than reset in the effect body — otherwise a
-   * superseded response can land on top of a newer one.
-   */
   const [result, setResult] = useState<
     { key: string; data: ClientConfigEnvelope | null; failed: boolean } | null
   >(null);

@@ -2,16 +2,15 @@
  * #1942 / #1849: transactional update invariant — the live tree is always either
  * old-complete or new-complete, never a partial skeleton, across every injected fault.
  */
-import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   bootRestoreProbe,
-  listUpdateBackups,
-  transactionalNpmUpdate,
   verifyInstallTree,
 } from "../../src/update/transactional-install.mjs";
+import { journaledNpmUpdate } from "../helpers/journaled-npm-update";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const PKG = "@bitkyc08/opencodex";
@@ -57,7 +56,7 @@ describe("#1942 transactional update", () => {
   let packageDir: string;
 
   beforeEach(() => {
-    scopeDir = mkdtempSync(join(tmpdir(), "ocx-tx-update-"));
+    scopeDir = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-tx-update-")));
     packageDir = join(scopeDir, "opencodex");
     writeTree(packageDir, "1.0.0");
   });
@@ -74,57 +73,27 @@ describe("#1942 transactional update", () => {
   });
 
   test("happy path swaps and keeps a backup; stage scaffolding is gone", () => {
-    const swap = (targetVersion: string) => transactionalNpmUpdate({
+    const swap = (targetVersion: string) => journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion, tag: "latest",
       runNpm: stagingNpm(targetVersion),
     });
-    const stamp = ".ocx-backup-2026-12-28T00-23-47-200Z";
-    const next = ".ocx-backup-2026-12-28T00-23-47-201Z";
-    const time = Date.parse("2026-12-28T00:23:47.200Z");
-    setSystemTime(time);
-    try {
-      const first = swap("2.0.0");
-      expect(first.ok).toBe(true);
-      expect(liveVersion(packageDir)).toBe("2.0.0");
-      expect(existsSync(first.backup!)).toBe(true);
-      expect(liveVersion(first.backup!)).toBe("1.0.0");
-      const record = join(dirname(first.backup!), ".ocx-swap.json");
-      const original = readFileSync(record, "utf8");
-      const second = swap("3.0.0");
-      expect(second).toMatchObject({ ok: true });
-      expect(liveVersion(second.backup!)).toBe("2.0.0");
-      expect(liveVersion(first.backup!)).toBe("1.0.0");
-      expect(readFileSync(record, "utf8")).toBe(original);
-      expect(listUpdateBackups(packageDir)).toEqual([stamp, stamp + "-0001"]);
-
-      // Pruning leaves a hole at -0001 after the third swap. Never reuse it.
-      const third = swap("4.0.0");
-      const fourth = swap("5.0.0");
-      setSystemTime(time + 1);
-      const fifth = swap("6.0.0");
-      const names = [first, second, third, fourth, fifth].map(result => {
-        expect(result).toMatchObject({ ok: true });
-        return basename(dirname(result.backup!));
-      });
-      expect(names).toEqual([stamp, stamp + "-0001", stamp + "-0002", stamp + "-0003", next]);
-      expect([...names].reverse().sort()).toEqual(names);
-      // The Windows service uses dir /b /ad /o-n (newest name first).
-      expect([...names].sort().reverse()).toEqual([next, stamp + "-0003", stamp + "-0002", stamp + "-0001", stamp]);
-
-      const last = join(scopeDir, next + "-9999");
-      mkdirSync(last);
-      expect(swap("7.0.0")).toMatchObject({ ok: false, phase: "swap-backup", code: "EEXIST" });
-      expect(existsSync(last)).toBe(true);
-      expect(liveVersion(packageDir)).toBe("6.0.0");
-    } finally {
-      setSystemTime();
-    }
+    const first = swap("2.0.0");
+    expect(first.ok).toBe(true);
+    expect(liveVersion(packageDir)).toBe("2.0.0");
+    expect(first.backup).toBe(join(scopeDir, ".ocx-lkg-1.0.0"));
+    expect(liveVersion(first.backup!)).toBe("1.0.0");
+    // Nothing served the second version, so the version before it stays as well.
+    const second = swap("3.0.0");
+    expect(second.backup).toBe(join(scopeDir, ".ocx-lkg-2.0.0"));
+    expect(liveVersion(packageDir)).toBe("3.0.0");
+    expect([first, second].map(result => liveVersion(result.backup!))).toEqual(["1.0.0", "2.0.0"]);
+    expect(readdirSync(scopeDir).filter(name => /staging|backup/.test(name))).toEqual([]);
   });
 
   test("global staging explicitly allows only Bun's required install script", () => {
     let installArgs: string[] = [];
     const stage = stagingNpm("2.0.0");
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: (args: string[]) => {
         installArgs = args;
@@ -148,13 +117,13 @@ describe("#1942 transactional update", () => {
     };
     const cachePath = join(scopeDir, "configured cache");
 
-    expect(transactionalNpmUpdate({
+    expect(journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest", cachePath, runNpm: recording("2.0.0"),
     }).ok).toBe(true);
     expect(calls[0]![calls[0]!.indexOf("--cache") + 1]).toBe(cachePath);
 
     // Without a resolved cache the arguments stay as before.
-    expect(transactionalNpmUpdate({
+    expect(journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "3.0.0", tag: "latest", runNpm: recording("3.0.0"),
     }).ok).toBe(true);
     expect(calls[1]).not.toContain("--cache");
@@ -164,7 +133,7 @@ describe("#1942 transactional update", () => {
     // With strict-allow-scripts, npm 11.19 plans the global tree before it creates the prefix
     // layout and fails with ENOENT on <prefix>/lib when the stage is bare.
     const stage = stagingNpm("2.0.0");
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: (args: string[]) => {
         const stageRoot = args[args.indexOf("--prefix") + 1]!;
@@ -177,7 +146,7 @@ describe("#1942 transactional update", () => {
   });
 
   test("stage install failure leaves live untouched (D4 row 1)", () => {
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0", { fail: true }),
     });
@@ -187,7 +156,7 @@ describe("#1942 transactional update", () => {
   });
 
   test("verification failure leaves live untouched (D4 row 2)", () => {
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0", { truncate: true }),
     });
@@ -197,7 +166,7 @@ describe("#1942 transactional update", () => {
   });
 
   test("wrong staged version is refused before any swap", () => {
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("3.0.0"),
     });
@@ -208,7 +177,7 @@ describe("#1942 transactional update", () => {
 
   test("swap-live failure rolls back to the old tree (D4 locked-file row)", () => {
     let renames = 0;
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       deps: {
@@ -228,13 +197,17 @@ describe("#1942 transactional update", () => {
 
   test("double fault writes the recovery marker with a one-line restore (D4 last row)", () => {
     let renames = 0;
-    const result = transactionalNpmUpdate({
+    const result = journaledNpmUpdate({
       packageDir, stateHome: packageDir + "-home", pkgName: PKG, targetVersion: "2.0.0", tag: "latest",
       runNpm: stagingNpm("2.0.0"),
       deps: {
         rename: (from: string, to: string) => {
           renames += 1;
-          if (renames >= 2) throw new Error("EPERM: still locked");
+          if (renames >= 2) {
+            // Neither folder is the one that was checked any more, so neither may go into the live path.
+            for (const dir of [from, join(scopeDir, ".ocx-lkg-1.0.0")]) utimesSync(dir, 4_000_000_000, 4_000_000_000);
+            throw new Error("EPERM: still locked");
+          }
           const { renameSync } = require("node:fs");
           renameSync(from, to);
         },

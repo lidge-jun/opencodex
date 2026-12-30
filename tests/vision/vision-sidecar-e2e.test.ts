@@ -216,7 +216,6 @@ describe("vision sidecar fallback (issue #88, end-to-end)", () => {
       expect(sidecarBody).toContain("input_image");
       expect(sidecarBody).toContain("aGVsbG8taW1hZ2UtYnl0ZXM=");
 
-      // The text-only upstream saw the caption, not the image bytes.
       expect(upstreamBody).toContain(CAPTION);
       expect(upstreamBody).not.toContain("aGVsbG8taW1hZ2UtYnl0ZXM=");
       expect(upstreamBody).not.toContain("image_url");
@@ -460,16 +459,6 @@ describe("vision sidecar fallback (issue #88, end-to-end)", () => {
     }
   });
 
-  /*
-   * #1043 activation evidence. The registry classification is only useful if the
-   * strip actually fires for a Zen model, so this drives the real path with the
-   * built-in `opencode-zen` list rather than a fixture list, and asserts the
-   * observable effect: the image bytes are gone from the upstream body and the
-   * omission marker is there instead.
-   *
-   * `big-pickle` is the id that reproduced the reported 400 verbatim against the
-   * live endpoint (devlog/_fin/260805_bug_fix_stack/002_zen_modality_probe.md).
-   */
   test("a text-only Zen model has its image stripped before the upstream request (#1043)", async () => {
     let upstreamBody = "";
     upstream = serveUpstream(b => { upstreamBody = b; });
@@ -503,7 +492,6 @@ describe("vision sidecar fallback (issue #88, end-to-end)", () => {
         body: JSON.stringify(baseRequest("zenlike/big-pickle")),
       });
       expect(res.status).toBe(200);
-      // The effect, not merely a 200: no image bytes on the wire, marker present.
       expect(upstreamBody).not.toContain("aGVsbG8taW1hZ2UtYnl0ZXM=");
       expect(upstreamBody).toContain("[image omitted");
     } finally {

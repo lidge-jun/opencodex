@@ -439,7 +439,6 @@ for (const publisher of ["convergence", "retained"] as const) {
       expect(newerSlugs).not.toContain("fixture/race-model");
 
       writeFileSync(release, "release");
-      // Exercise the losing exit branch before the successful caller reads output.
       await sync.exited;
       const { exitCode, stdout, stderr } = await syncResult;
       expect({ exitCode, stdout, stderr }).toMatchObject({ exitCode: 0 });
@@ -691,7 +690,6 @@ test("two processes at the post-approval management seam serialize instead of in
     // inverted: a persisted change reported as a 500.
     expect(parsed.status).toBeGreaterThanOrEqual(200);
     expect(parsed.status).toBeLessThan(300);
-    // Whatever happened, it is REPORTED — never swallowed into silence.
     expect(["committed", "skipped", "failed"]).toContain(parsed.catalogRefresh.status);
   }
 
@@ -707,7 +705,6 @@ test("two processes at the post-approval management seam serialize instead of in
     .map(r => (JSON.parse(r.stdout.trim()) as { catalogRefresh: { status: string } }).catalogRefresh.status);
   expect(dispositions).toContain("committed");
 
-  // A commit means the catalog really moved.
   expect(readFileSync(catalogPath, "utf8")).not.toBe(seeded);
 
   // The surviving catalog is one process's complete output, never a blend of both.

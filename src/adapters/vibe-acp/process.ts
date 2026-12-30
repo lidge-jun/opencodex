@@ -1,11 +1,7 @@
 /**
- * Private workspace and process tree for one `vibe-acp` turn.
- *
- * Delegates workspace isolation, process-tree reaping, and exit-time orphan cleanup to the shared
- * `src/adapters/acp-core/process.ts` runtime, eliminating the legacy `agy-acp/process` coupling.
- * Built-in tool, approval, connector, and MCP server lockdown is enforced through
- * `VIBE_ACP_LOCKDOWN_ENV` in `env.ts` (Vibe treats fresh temp workspaces as untrusted and ignores
- * workspace `.vibe/config.toml`).
+ * Private workspace and process tree for one `vibe-acp` turn. Built-in tool, approval, connector, and
+ * MCP server lockdown is enforced through `VIBE_ACP_LOCKDOWN_ENV` in `env.ts` (Vibe treats fresh temp
+ * workspaces as untrusted and ignores workspace `.vibe/config.toml`).
  */
 import {
   AcpCleanupError,

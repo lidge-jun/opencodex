@@ -1,9 +1,3 @@
-/**
- * #6957: the Home's OpenCodex-owned Codex settings on a Remote Link Child.
- *
- * The projection, the strict parse, the overlay the Codex injector sees, and how a sync picks
- * between a fresh Home read, the last recorded read and the Child's local values.
- */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -158,7 +152,6 @@ describe("resolving the settings a Child sync applies", () => {
     expect(resolved).toEqual({ source: "home", document, fetchedAt: "2026-10-11T00:00:00.000Z" });
     expect(seen[0]!.url).toBe("http://127.0.0.1:23457/v1/link-management/codex-settings");
     expect(seen[0]!.headers.get("authorization")).toBe(`Bearer ${KEY}`);
-    // Not yet applied: `ocx status` must not report settings an injection never wrote.
     expect(readHomeCodexSettingsRecord(LINK_ID)).toBeNull();
     recordHomeCodexSettings(LINK_ID, resolved);
     expect(readHomeCodexSettingsRecord(LINK_ID)?.document).toEqual(document);

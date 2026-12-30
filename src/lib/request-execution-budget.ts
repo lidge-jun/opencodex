@@ -1,20 +1,4 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-/**
- * One logical request, one execution budget (#4546).
- *
- * The amplification behind #4546 was never a single missing limit. Every layer that can
- * re-send a request -- transport retry, adapter retry, auth recovery, account failover, combo
- * failover, repair -- counted its own allowance, so a per-layer 3 composed into a per-request
- * 12. #4605 and #4608 gave the transient layers one shared counter; this module is the policy
- * that counter answers to.
- *
- * The policy is an INTERSECTION of constraints, not four independent counters. A request that
- * still has total allowance left is not thereby entitled to a second account move, and a
- * request that changed credentials does not get its target-transition allowance back. The
- * default profile keeps the recovery shape that actually works today -- three same-account
- * sends plus one alternate -- by funding the alternate from a reserve that a validated
- * sanitized repair can spend instead, but never both.
- */
 import { sharedSpendPolicy, type SpendSeed, type SpendScopes, type SpendReservationProof, type SpendAdmissionPolicy, type SpendUsage } from "./spend-reservation-ledger";
 import { createTurnReplayState, turnReplayRefusal, type TurnReplayState } from "./turn-replay-gate";
 import { SendBudgetExhaustedError, type RetryRecoveryAdmission, type TransientSendBudget } from "./upstream-retry";
@@ -40,20 +24,14 @@ export type AuxiliaryModelSend = <T>(
 export interface RequestExecutionBudgetPolicy {
   /** Ingress may traverse proven account refusals within the existing total send ceiling. */
   readonly accountRejectionTraversal?: boolean;
-  /** Every model send of one logical request, including the reserve. */
   readonly maxTotalModelSends: number;
   /** Shared by the initial send, same-target transient retries, and refresh/repair legs. */
   readonly baseSendAllowance: number;
-  /** ONE final recovery, shared by an account move and a validated rebuild. Not one each. */
   readonly finalRecoveryAllowance: number;
   readonly maxAlternateTargetSends: number;
   readonly maxTargetTransitions: number;
 }
 
-/**
- * Text Codex guarded profile. Three same-account sends plus one alternate is the recovery
- * shape that live traffic depends on, so a flat ceiling of 3 would break a working path.
- */
 export const CODEX_TEXT_GUARDED_BUDGET_POLICY: RequestExecutionBudgetPolicy = {
   maxTotalModelSends: 4,
   baseSendAllowance: 3,
@@ -62,9 +40,9 @@ export const CODEX_TEXT_GUARDED_BUDGET_POLICY: RequestExecutionBudgetPolicy = {
   maxTargetTransitions: 1,
 };
 
-export const REQUEST_BUDGET_POLICY_VERSION = "guarded-v1";
+const REQUEST_BUDGET_POLICY_VERSION = "guarded-v1";
 
-export type BudgetDenial =
+type BudgetDenial =
   | "total-exhausted"
   | "base-allowance-exhausted"
   | "final-recovery-spent"
@@ -82,7 +60,6 @@ export interface DispatchIntent {
    * different thing and must not be folded in here.
    */
   readonly targetKey: string;
-  /** Selected spend scopes can differ from the budget owner's default route and account. */
   readonly spendScopes?: Pick<SpendScopes, "identityId" | "poolId">;
   readonly spendEstimate?: { inputTokens: number; outputCeilingTokens: number };
   /** Require fresh spend admission for a Codex cache-miss resend. */
@@ -112,11 +89,6 @@ export interface DispatchIntent {
 
 export interface SingleUseDispatchPermit {
   readonly sendClass: SendClass;
-  /**
-   * Confirm the dispatch this permit already paid for. The reservation is the charge, so this
-   * charges nothing; it is how a leg proves it is the one that sent. A second call returns
-   * false, which is what keeps a retry thunk from sending twice on one permit.
-   */
   use(): boolean;
   /** Keep the selected start rebindable until its executor finishes. */
   execute?<T>(run: () => Promise<T>): Promise<T>;
@@ -126,18 +98,8 @@ export interface SingleUseDispatchPermit {
    * once an external send reporter already settled it.
    */
   release(): void;
-  /**
-   * Take over an externally counted booking, because the layer holding this permit is the one
-   * that physically sends.
-   *
-   * `countedExternally` promises that a retry helper will name this send through
-   * `onSendsConsumed`. An adapter that owns its own dispatch ladder -- Kiro's reset loop,
-   * Cursor's transport loop -- reserves per physical send instead, so no reporter ever arrives
-   * and the pending booking would sit there until it silently swallowed an unrelated later
-   * report. Confirming through this method settles the permit AND closes the booking, so the
-   * send stays charged exactly once (#4709). Returns false once the permit is settled, which is
-   * what keeps one permit from admitting two sends.
-   */
+  // Take over an externally counted booking, because the layer holding this permit is the one that
+  // physically sends.
   assumeCharge(): boolean;
 }
 
@@ -145,33 +107,13 @@ export type DispatchDecision =
   | { allowed: true; permit: SingleUseDispatchPermit }
   | { allowed: false; reason: BudgetDenial };
 
-/**
- * Notified when this request's physical-send count moves.
- *
- * `spent` is the only number here that counts SENDS rather than intentions: a reservation
- * increments it, a refund decrements it, and an externally reported send settles against a
- * booking that was already counted. Anything that books one entry per increment therefore
- * books exactly one entry per physical send -- which is what lets the durable spend ledger
- * have a production caller without every dispatch site in the tree remembering to call it.
- *
- * `charge` may refuse, and a refusal denies the dispatch. That is deliberate: the ledger is
- * the only bound here that survives a restart, so a limit it enforces has to be able to stop a
- * send rather than merely describe one.
- */
+/** Notified when this request's physical-send count moves. */
 export interface RequestSendObserver {
   /** Atomically claim the root workflow count at physical admission, before inference I/O. */
   beforePhysicalSend?(auxiliary?: boolean): boolean;
   /** Record an already-sent legacy receipt without booking its durable spend twice. */
   recordWorkflowSend?(): void;
-  /**
-   * Book one physical send. False refuses the dispatch before the budget charges it.
-   *
-   * `alreadySent` marks a send that has already left, which the reporting transports below
-   * do after the fact. Its answer is not a decision -- nothing can un-send it -- and the
-   * observer must RECORD it rather than drop it. Dropping it is a fixpoint: the send that
-   * would cross a ceiling never joins the total, the total stays just under, and the ceiling
-   * never fires for any later request either.
-   */
+  /** Book one physical send. */
   charge(options?: { alreadySent?: boolean; deferDispatch?: boolean; workflowAlreadyCounted?: boolean; onReserved?: (proof: SpendReservationProof) => void; targetKey?: string; scopes?: Pick<SpendScopes, "identityId" | "poolId">; auxiliary?: boolean; estimate?: { inputTokens: number; outputCeilingTokens: number }; incrementalRecovery?: DispatchIntent["incrementalRecovery"] }): boolean;
   /** Confirm the exact reservation once its dispatch is known. */
   readonly enforced?: boolean;
@@ -196,11 +138,6 @@ export interface RequestSendObserver {
   refund(proof?: SpendReservationProof | null): void;
 }
 
-/**
- * Carried on HandleResponsesOptions so a combo child, a rebuild and an alternate-account leg
- * all decrement the same holder. `used` is the existing #4605 counter and still counts every
- * model send; the reserve is what the fourth send draws on once the base allowance is gone.
- */
 export interface RequestExecutionBudget extends TransientSendBudget {
   readonly explicitSendCeiling?: number;
   readonly physicalStarted?: number;
@@ -223,14 +160,9 @@ export interface RequestExecutionBudget extends TransientSendBudget {
   readonly policyVersion: string;
   readonly policy: RequestExecutionBudgetPolicy;
   reserveDispatch(intent: DispatchIntent): DispatchDecision;
-  /**
-   * Sends still available from the base allowance, capped by a layer's own maximum.
-   * Returns 0 when the allowance is gone -- it never floors to 1, because a floor of 1 is
-   * what let every recovery leg send one more time forever.
-   *
-   * A reserved-but-unconfirmed send is spent for this purpose. The alternative -- counting only
-   * confirmed sends -- is what let two legs read the same remainder and both dispatch.
-   */
+  // Sends still available from the base allowance, capped by a layer's own maximum. Returns 0 when
+  // the allowance is gone -- it never floors to 1, because a floor of 1 is what let every recovery
+  // leg send one more time forever.
   remainingBaseSends(cap: number): number;
   readonly reserveSpent: boolean;
   readonly alternateTargetSends: number;
@@ -272,27 +204,10 @@ const RESERVE_FUNDED_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>([
   "auth-recovery",
 ]);
 
-/**
- * Classes whose bytes are not this turn's content. Every other class, `initial` included, sends
- * the turn; a sealed turn has already been dispatched once, so none of them may send it again.
- */
 const NON_TURN_CLASSES: ReadonlySet<SendClass> = new Set<SendClass>(["auxiliary", "prewarm"]);
 
 let logicalRequestSeq = 0;
 
-/**
- * One request's physical-send ledger, held apart from the budget object so a derived policy
- * scope can share the exact same one.
- *
- * `spent` and `pendingExternalSends` belong together: a pending booking is a send that is
- * already counted in `spent` and awaiting its reporter, so a scope that shared one without the
- * other would either charge that send twice or never charge it at all.
- *
- * The durable-spend observer belongs here for the same reason. It books one entry per physical
- * send by watching this counter move, so a derived scope that spent the counter without
- * carrying the observer would move it without booking, and a combo child's sends would go
- * missing from the ledger (#4707).
- */
 interface SharedSendLedger {
   spent: number;
   physicalStarted: number;
@@ -302,15 +217,7 @@ interface SharedSendLedger {
   /** Foreign legacy views retain one bounded recovery owner across derived bridges. */
   recoveryOwner?: RequestExecutionBudget;
   pendingExternalSends: Set<object>;
-  /**
-   * Spend one of this logical request's replacements for an ambiguous failure. Beside `spent`
-   * for the same reason `pendingExternalSends` is: a derived scope that shared one without the
-   * other would hand the request a second grant.
-   *
-   * A function rather than the raw count, because the count is not the whole state. The
-   * ceiling belongs to the request too, and a bridged scope has no counter of its own to keep
-   * it in -- it has to ask whoever holds the request's grant.
-   */
+  /** Spend one of this logical request's replacements for an ambiguous failure. */
   claimAmbiguousResend(limit: number): boolean;
   readonly ambiguousResendSpent: boolean;
   readonly observer?: RequestSendObserver;
@@ -364,13 +271,12 @@ interface SameTargetRecoveryScope {
   reservationPrefix: string;
   reservationSequence: number;
 }
-export interface BoundedSameTargetRecovery {
+interface BoundedSameTargetRecovery {
   readonly workflowCountObserved: boolean;
   /** Reserve an additional same-target send within the fixed, shared recovery grant. */
   reserve(): DispatchDecision;
 }
 const sameTargetRecoveries = new WeakMap<object, { targetKey: string; recovery: BoundedSameTargetRecovery }>();
-/** Whether physical admission owns this budget's workflow accounting. */
 export function hasWorkflowSendObserver(budget: TransientSendBudget): boolean {
   return (budget as RequestExecutionBudget).workflowCountObserved === true;
 }
@@ -388,12 +294,6 @@ export function claimDispatchSpendProof(budget: RequestExecutionBudget, permit?:
   return proof && proof.owner === sharedSendLedgers.get(budget) ? proof.claim() : undefined;
 }
 
-/**
- * Reports actual sends against only the named permit on this shared ledger.
- * `workflowAlreadyCounted` marks starts already charged at physical admission:
- * non-enforced observers then record request-ledger spend without charging the root again.
- * Enforced sends remain reconciled through their producer's claimed starts.
- */
 export function reportDispatchSends(
   budget: TransientSendBudget,
   sends: number,
@@ -452,7 +352,6 @@ export function capturePhysicalSendRecovery(): PhysicalSendRecovery | undefined 
   const admission = active?.recoveryAdmission;
   if (recover && admission) return (send, inputEstimateTokens) => recover(send, admission, inputEstimateTokens);
 }
-/** Selection owners rebind this helper's current start before invoking the executor. */
 export function rebindPhysicalSend(budget: TransientSendBudget | undefined, target: SpendScopes & { targetKey?: string }): boolean {
   if (!(budget as RequestExecutionBudget | undefined)?.spendEnforced) return true;
   return activePhysicalReporters.getStore()?.reporter.bind?.(target) ?? true;
@@ -616,17 +515,7 @@ export function createPhysicalSendReporter(
   return report;
 }
 
-/**
- * One logical request's replacement grant: how many it has spent, and the ceiling it is held
- * to.
- *
- * The ceiling is the SMALLEST any leg has presented rather than whatever the current leg
- * presents. Each leg reads its number from the provider row it is running against, and that
- * row changes inside one request -- credential rotation, OAuth refresh, transport resolution
- * and each combo target reassign it. Taking the asking leg's number let a request that had
- * already spent the one replacement a strict row granted buy another as soon as a more
- * permissive row asked, which is a second duplicate inference of one turn.
- */
+/** The ceiling is the SMALLEST any leg has presented rather than whatever the current leg presents. */
 function createAmbiguousResendGrant(): Pick<SharedSendLedger, "claimAmbiguousResend" | "ambiguousResendSpent"> {
   let claimed = 0;
   let ceiling: number | undefined;
@@ -828,10 +717,6 @@ function createRequestExecutionBudgetWithLedger(
         return { allowed: false, reason: "spend-exhausted" };
       }
 
-      // THE RESERVATION IS THE CHARGE. Deciding here and charging in `use()` left a window in
-      // which two legs read the same remainder, both received a permit, and both dispatched:
-      // one remaining send admitted two physical sends, which is the per-request multiplication
-      // this budget exists to stop. Everything is booked now; `release()` is the way back.
       counter.spent += 1;
       if (recovery) recoverySends += 1;
       const receipt = { targetKey: intent.targetKey };
@@ -959,17 +844,6 @@ export function createRequestExecutionBudget(
   });
 }
 
-/**
- * A budget that applies its own policy and keeps its own recovery ledgers while spending the
- * parent's exact physical-send ledger.
- *
- * Aliasing the public `used` property was not enough, and that is the whole defect. The factory
- * reads its own private counter back in `remainingBaseSends`, in the total check, and in the
- * reserve test, so an aliased scope answered every admission question from a counter that only
- * ever saw its own reservations. A combo's per-target holdback is computed from
- * `maxTotalModelSends` and is therefore unenforceable unless the scope actually observes what
- * the request has already spent.
- */
 export function deriveRequestExecutionBudget(
   parent: RequestExecutionBudget,
   policy: RequestExecutionBudgetPolicy,
@@ -1031,20 +905,8 @@ export function createBoundedSameTargetRecovery(
   return recovery;
 }
 
-/**
- * A budget that did not come from this factory still honors the public `used` contract, so
- * bridge onto it rather than failing the request. `isRequestExecutionBudget` is a shape test,
- * so a stub can reach here; turning that into a thrown error would convert a routing request
- * into a 500 to report a condition production never produces. Only a factory-backed parent can
- * share pending external bookings and a durable-spend observer, which are private by
- * construction; a bridged scope keeps the parent's spend accurate and books nothing of its own.
- */
-/**
- * Grant claims made THROUGH a bridge, keyed by the bridged parent so every scope derived from it
- * sees them. A parent that predates `ambiguousResendSpent` can still grant through
- * `claimAmbiguousResend`; reading only its missing flag would report "not spent" after a derived
- * scope spent the grant, and a combo would then hop on a zero-output 200 from the replacement.
- */
+// A budget that did not come from this factory still honors the public `used` contract, so bridge
+// onto it rather than failing the request.
 const bridgedGrantClaims = new WeakMap<RequestExecutionBudget, { claimed: boolean }>();
 
 function ledgerFor(parent: RequestExecutionBudget): SharedSendLedger {

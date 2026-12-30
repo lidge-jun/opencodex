@@ -240,11 +240,6 @@ export function terminalStatusFromParsed(parsed: unknown, typedBareSeen = false)
   }
 }
 
-/**
- * One stream's terminal classifier. It reduces bare evidence in order, so an untyped policy
- * envelope ends the turn only when it is the winning verdict, exactly as the client boundary,
- * the request row and the account inspector decide it.
- */
 export function createTerminalStatusTracker(): (parsed: unknown) => ResponsesTerminalStatus | null {
   let evidence: BareUpstreamEvidence | undefined;
   return parsed => {

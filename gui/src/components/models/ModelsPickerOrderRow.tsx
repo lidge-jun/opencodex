@@ -5,7 +5,7 @@ import { InfoHint } from "../../pages/models-settings-panel";
 import { Select } from "../../ui";
 import ModelCatalogSettingsPanels from "../ModelCatalogSettingsPanels";
 
-export interface ModelsPickerOrderRowProps {
+interface ModelsPickerOrderRowProps {
   apiBase: string;
   catalogActive: boolean;
   models: ModelRow[];

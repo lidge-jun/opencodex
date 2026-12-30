@@ -157,7 +157,6 @@ export function sameCatalogHealPath(left: string, right: string): boolean {
   return compareCatalogHealPaths(left, right) === "same";
 }
 
-/** Resolve authority without reading catalog bytes or cleaning journal evidence. */
 export function selectCatalogHealPath(
   journalPath: string,
   defaultPath: string,

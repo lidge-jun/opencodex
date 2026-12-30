@@ -35,7 +35,6 @@ export function readBoundedRegularFileSync(
       throw new Error("file entry changed while opening");
     }
 
-    // Start near the observed size, but keep probing up to limit + 1 if the file grows.
     let bytes = Buffer.alloc(Number(opened.size) + 1);
     let length = 0;
     while (length < limit + 1) {

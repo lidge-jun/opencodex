@@ -65,10 +65,6 @@ export type ProviderCompletionTestResult = {
   termination: "completed" | "failed" | "timeout" | "aborted" | "too_large";
   error: null | { code: Code; status?: number; message: string };
 };
-/**
- * Optional request variant for the capability probe. It changes only the request body: an image
- * part beside the prompt, or a reasoning-effort field. Sender, credentials and limits are shared.
- */
 export interface ProviderCompletionTestVariant { image?: true; reasoningEffort?: string }
 export interface ProviderCompletionTestInput {
   config: OcxConfig; name: string; model: string; signal?: AbortSignal; variant?: ProviderCompletionTestVariant;
@@ -116,8 +112,6 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
     url = resolveAnthropicMessagesUrl(routed);
     rawHeaders = anthropicBaseRequestHeaders(true);
     applyAnthropicKeyAuth(rawHeaders, routed);
-    // Resolve ${ENV} references exactly as the Anthropic adapter does: an unset reference is
-    // omitted and the resolved value, not the reference text, is sent and fingerprinted.
     const providerHeaders = resolveProviderHeaders(routed.headers);
     const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
     for (const name of Object.keys(rawHeaders)) if (configured.has(name.toLowerCase())) delete rawHeaders[name];

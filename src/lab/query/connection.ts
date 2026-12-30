@@ -23,7 +23,7 @@ const COUNTABLE_TABLES = [
   "corruption",
 ] as const;
 
-export type CountableTable = (typeof COUNTABLE_TABLES)[number];
+type CountableTable = (typeof COUNTABLE_TABLES)[number];
 
 const COUNT_TABLE_SQL: Record<CountableTable, string> = {
   events: "SELECT COUNT(*) AS c FROM events",

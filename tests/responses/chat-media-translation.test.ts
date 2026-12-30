@@ -18,7 +18,6 @@ const media = [
   { type: "input_audio", audio_url: "data:audio/wav;base64,YWJj" },
   { type: "input_file", file_id: "file-private" },
 ];
-// An inline document is carried in user content and still has no carrier anywhere else (#5212).
 const INLINE_FILE = { type: "file", file: { filename: "private.pdf", file_data: "data:application/pdf;base64,JVBERi0=" } };
 
 function chat(part: unknown, role = "user") {

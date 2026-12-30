@@ -67,16 +67,12 @@ describe("#4546 cost guard, end to end", () => {
     expect(repair.allowed).toBe(true);
     // ...and taking it is what spends the single shared reserve.
     expect(budget.reserveSpent).toBe(true);
-    // An account move cannot ALSO have one. The ceiling is what refuses it, which is the
-    // intersection the incident lacked: each layer used to hold its own allowance, so a spent
-    // request still funded every one of them.
     const move = budget.reserveDispatch({ sendClass: "account-failover", targetKey: "pool-b|m" });
     expect(move.allowed).toBe(false);
     if (move.allowed) throw new Error("unreachable");
     expect(move.reason).toBe("total-exhausted");
 
     expect(budget.used).toBe(CODEX_TEXT_GUARDED_BUDGET_POLICY.maxTotalModelSends);
-    // The ledger saw exactly the sends the budget charged -- no more, and not one fewer.
     expect(ledger.snapshot("root", "root-incident")?.reserved).toBe(4 * 500);
   });
 
@@ -209,11 +205,6 @@ describe("#4546 cost guard, end to end", () => {
     });
     expect(collectConversationStateCarriers(withFile).fileIds).toEqual(["file_abc123"]);
 
-    // PENDING CONTRACT (#4710, owned elsewhere): once the refusal lands, this body must be
-    // declined before dispatch rather than forwarded, and the refusal wins even when a
-    // previous_response_id is present too. When that arrives, add the refusal assertion here
-    // -- the two properties below are what it has to preserve, and they are asserted now so the
-    // change cannot quietly alter them.
     clearConversationStateIssuerMap();
   });
 

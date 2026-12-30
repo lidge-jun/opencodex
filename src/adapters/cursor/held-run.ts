@@ -1,12 +1,3 @@
-/**
- * Held Cursor runs (#8986): keep a Grok 4.6/4.7 run open across a client tool round trip and answer
- * the pending exec with a real `mcpResult` on the same stream, instead of ending the run and opening a
- * new one whose continuation reads to the model like a new user turn.
- *
- * Off by default (`OPENCODEX_CURSOR_HELD_RUN=1` enables it). A held run is matched to the next request
- * only when that request carries a text result for every pending call of the same account,
- * conversation and model; anything else closes the held run and replays history as before.
- */
 import { createHash } from "node:crypto";
 import { create } from "@bufbuild/protobuf";
 import { parseCursorVariantId } from "./catalog";
@@ -19,22 +10,22 @@ import { effectiveCursorNativeExecAllow } from "./exec-policy";
 import { resolveMcpServers } from "./mcp-config";
 import { registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import { isPinnedHttp1 } from "../../lib/upstream-http-version";
+import { normalizeCursorIdentityScope } from "./bounded-map";
 import type { CursorRunRequest } from "./types";
 import type { OcxProviderConfig, OcxToolResultMessage } from "../../types";
-import type { CursorTransport, CursorTransportFactoryInput } from "./transport";
-import type { HeldCursorResume } from "./held-run-transport";
+import type {
+  CursorTransport,
+  CursorTransportFactoryInput,
+  HeldCursorExec,
+  HeldCursorResume,
+} from "./transport";
+
+export type { HeldCursorExec };
 
 export const CURSOR_HELD_RUN_ENV = "OPENCODEX_CURSOR_HELD_RUN";
 export const HELD_RUN_IDLE_LEASE_MS = 10 * 60_000;
 export const HELD_RUN_MAX = 24;
 const HELD_RUN_BASES = new Set(["grok-4.6", "grok-4.7"]);
-
-/** A client tool exec Cursor is waiting on: both exec ids are echoed, `callId` is the id the client saw. */
-export interface HeldCursorExec {
-  id: number;
-  execId: string;
-  callId: string;
-}
 
 /** The pending exec for a bridged client tool call, keyed by the call id the client was given. */
 export function heldCursorExecFrom(execMsg: ExecServerMessage): HeldCursorExec {
@@ -154,12 +145,7 @@ function heldRunPolicy(input: CursorTransportFactoryInput, request: CursorRunReq
   }
 }
 
-/**
- * The transport factory for one request. With held runs off, for an ineligible model or a pinned
- * HTTP/1.1 provider it is the factory unchanged. Otherwise every new transport is armed to park, and
- * the first attempt continues the parked run this request answers; a parked run it does not answer
- * exactly is closed and the request replays history as before.
- */
+/** The transport factory for one request. */
 export function cursorHeldRunTransportFactory(
   makeTransport: (input: CursorTransportFactoryInput) => CursorTransport,
   request: CursorRunRequest,
@@ -168,7 +154,7 @@ export function cursorHeldRunTransportFactory(
   env: NodeJS.ProcessEnv = process.env,
 ): (input: CursorTransportFactoryInput) => CursorTransport {
   if (!token || !cursorHeldRunEnabled(request.modelId, env) || isPinnedHttp1(provider.upstreamHttpVersion)) return makeTransport;
-  const key = cursorHeldRunKey(request._cursorIdentityScope?.trim() || "local", request.conversationId, token);
+  const key = cursorHeldRunKey(normalizeCursorIdentityScope(request._cursorIdentityScope), request.conversationId, token);
   // The parked run is taken only when the first attempt actually builds its transport: an attempt the
   // retry wrapper refuses first (abort, exhausted send budget) leaves it parked under its lease.
   let firstAttempt = true;

@@ -75,7 +75,6 @@ describe("OpenGateway", () => {
   });
 });
 
-// #6877: on the Responses wire OpenGateway answers 400 to replayed native custom tool history.
 describe("OpenGateway Responses custom tools", () => {
   // A row written by an older install carries no supportsResponsesCustomTools of its own.
   const saved = (): OcxProviderConfig => ({ adapter: "openai-chat", baseUrl: "https://apis.opengateway.ai/v1", apiKey: "test-key" } as OcxProviderConfig);

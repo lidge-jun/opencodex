@@ -2,7 +2,7 @@ import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { isMissingPathError } from "../config/atomic-write";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
-import { type IntegrationIO, type IntegrationTransaction, type ReadResult, type StatKind } from "./config-io";
+import { NOT_UTF8, type IntegrationIO, type IntegrationTransaction, type ReadResult, type StatKind } from "./config-io";
 import type { IntegrationStateStore } from "./store";
 import type { OwnershipRecord } from "./ownership";
 import { MAX_PENDING_BYTES, pendingOperationKey, type JournalEntry } from "./journal";
@@ -19,6 +19,14 @@ export class ClineTransactionError extends Error {
   }
 }
 
+/** One of the two files is not UTF-8 text. */
+class ClineEncodingError extends ClineTransactionError {
+  constructor(snapshotPath: string, readonly file: string) {
+    super(snapshotPath);
+    this.message = `${file} is not UTF-8 text. ${this.message}`;
+  }
+}
+
 function sameRecord(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
@@ -28,7 +36,7 @@ export function clinePendingPath(store: IntegrationStateStore, configPath: strin
 }
 
 /** An unfinished two-file change of any Cline configuration, the current one or an earlier one. */
-export interface ClineMarker {
+interface ClineMarker {
   path: string;
   /** `pendingOperationKey` of the settings file. */
   key: string;
@@ -87,6 +95,7 @@ export function createClineIO(
       if (state === "missing") continue;
       if (state !== "file") throw new ClineTransactionError(markerPath);
       const read = base.readText(path);
+      if (read.kind === "failed" && read.code === NOT_UTF8) throw new ClineEncodingError(markerPath, path);
       if (read.kind !== "text") throw new ClineTransactionError(markerPath);
       pair[key] = read.text;
     }
@@ -173,7 +182,7 @@ export function createClineIO(
         if (!pendingSafe()) return "failed";
         const pair = readPair();
         return pair.settings === null && pair.catalog === null ? "missing" : "file";
-      } catch { return "failed"; }
+      } catch (error) { return error instanceof ClineEncodingError ? "file" : "failed"; } // readText says what is wrong
     },
     readText: (path): ReadResult => {
       if (path !== configPath) return base.readText(path);
@@ -181,7 +190,9 @@ export function createClineIO(
         if (!pendingSafe()) return { kind: "failed", code: "CLINE_PENDING" };
         const text = encodeClinePair(readPair());
         return text === null ? { kind: "missing" } : { kind: "text", text };
-      } catch { return { kind: "failed", code: "CLINE_UNSAFE" }; }
+      } catch (error) {
+        return error instanceof ClineEncodingError ? { kind: "failed", code: NOT_UTF8, path: error.file } : { kind: "failed", code: "CLINE_UNSAFE" };
+      }
     },
     beginTransaction: transaction => {
       if (transaction.entry.clientId !== "cline" || transaction.entry.configPath !== configPath) throw new ClineTransactionError(markerPath);

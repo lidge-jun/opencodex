@@ -9,6 +9,7 @@ import { ACCOUNT_PROFILE_CAPABILITIES } from "../../src/cli/capabilities-account
 import { SETTINGS_CAPABILITIES } from "../../src/cli/capabilities-settings";
 import { PROVIDER_MODEL_CAPABILITIES } from "../../src/cli/capabilities-provider-models";
 import { ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-accounts";
+import { PROVIDER_ACCOUNT_CAPABILITIES } from "../../src/cli/capabilities-provider-accounts";
 import { AGENT_ROUTING_CAPABILITIES } from "../../src/cli/capabilities-agents-routing";
 import { ROUTE_TO_CAPABILITIES } from "../../src/cli/capabilities-route-to";
 import { QUOTA_BUDGET_CAPABILITIES } from "../../src/cli/capabilities-quota-budget";
@@ -320,6 +321,7 @@ describe("capability facade and optional usage consumers", () => {
       ...SETTINGS_CAPABILITIES,
       ...PROVIDER_MODEL_CAPABILITIES,
       ...ACCOUNT_CAPABILITIES,
+      ...PROVIDER_ACCOUNT_CAPABILITIES,
       ...AGENT_ROUTING_CAPABILITIES,
       ...INTEGRATION_CAPABILITIES,
       ...OBSERVE_SYSTEM_CAPABILITIES,

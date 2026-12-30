@@ -29,11 +29,6 @@ export interface AccountQuota {
   shortWindowSeconds?: number;
   monthlyResetAt?: number;
   customWindows?: QuotaWindowReading[];
-  /**
-   * Display-only readings: an Anthropic model limit upstream reports as not binding right now.
-   * Only the quota bars render them; summary headlines, tray rows and urgency sorting never read
-   * this field, matching the server, where routing reads only `customWindows`.
-   */
   displayWindows?: QuotaWindowReading[];
   /** Display-only budgets whose entitlement upstream did not report; never a usage percentage. */
   unknownBudgetWindows?: { label: string; resetAt?: number }[];
@@ -83,16 +78,6 @@ export function normalizeQuotaForPlan(quota: AccountQuota | null, plan: string |
   };
 }
 
-/**
- * Compute the governing Codex usage score matching the server's auto-switch threshold evaluation.
- *
- * Evaluates governing quota windows based on the account's plan:
- * - For 30-day only plans (e.g. Free/Go), only the monthly window governs.
- * - For standard plans, weekly and monthly windows govern.
- * - A known five-hour / short window refines a known governing long-window score until its valid reset elapses.
- * - If no long window has been observed, an active terminal short burst (at 100%) acts as exhausted (100).
- * - Unknown or unprimed quota returns `null` so callers do not spuriously trigger threshold actions.
- */
 export function computeCodexUsageScore(
   quota: AccountQuota | null | undefined,
   plan?: string | null,
@@ -108,15 +93,6 @@ export function computeCodexUsageScore(
     : [quota.weeklyPercent, quota.monthlyPercent];
   const knownLong = longWindows.filter(finite);
   if (knownLong.length === 0) {
-    // The same decision the router makes, made by the same function rather than by a second
-    // copy of the rule. The copy that used to live here differed twice: it compared a stored
-    // reset against `now` without normalizing seconds to milliseconds, so a seconds-form
-    // future reset read as expired; and it accepted a fresh observation even when an ELAPSED
-    // reset was present, where routing treats a reset as authoritative once it exists. Either
-    // difference reports an account the router will refuse as usable (#5045).
-    //
-    // The alias collapse happens here because it is a wire concern of this DTO: the account
-    // API spells the same burst window `fiveHour*` and the stored snapshot spells it `short*`.
     return isTerminalShortWindow({
       ...(finite(shortPercent) ? { shortPercent } : {}),
       ...(finite(quota.fiveHourResetAt ?? quota.shortResetAt)

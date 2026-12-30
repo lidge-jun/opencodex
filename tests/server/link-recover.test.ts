@@ -214,7 +214,6 @@ describe("POST /api/link/recover", () => {
     expect(res.status).toBe(409);
     const error = await errorOf(res);
     expect(error).toMatchObject({ code: errorCode, hint: "codex-home-owner" });
-    // Text the machine wrote is never echoed back.
     expect(JSON.stringify(error)).not.toContain("someone");
     expect(JSON.stringify(error)).not.toContain("free text");
     expect(tombstones().map(t => t.linkId)).toEqual([ID]);

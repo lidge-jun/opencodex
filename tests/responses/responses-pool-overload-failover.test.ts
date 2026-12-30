@@ -47,7 +47,6 @@ class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   static plan: Step[] = [];
   static onAbortStep: (() => void) | undefined;
-  /** Runs just before a refusal frame, e.g. to make the upstream's queueing take time. */
   static beforeRefusal: (() => void) | undefined;
   url: string;
   headers: Headers;
@@ -66,7 +65,6 @@ class FakeWebSocket {
 
   run(step: Step) {
     if (step === "transport-error") {
-      // Fails before the upgrade: the exchange falls back to HTTP, whose send then fails too.
       this.emit("error", {});
       return;
     }
@@ -450,7 +448,6 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
 
     const { response, logCtx } = await send(config, { inputEstimate: 100 });
     expect(response.status).toBe(200);
-    // A one-send cap refuses the retry before the wire; a two-send cap dispatches and records both.
     expect(FakeWebSocket.instances.flatMap(socket => socket.sent)).toHaveLength(attempts);
     expect((logCtx.attempts ?? []).reduce((sum, attempt) => sum + (attempt.sendCount ?? 0), 0)).toBe(attempts);
     expect(logCtx.activeAttempt?.recoveryKinds?.includes("transient-5xx") ?? false).toBe(retried);
@@ -491,7 +488,6 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
     expect(response.status).toBe(200);
     expect(body).toContain("response.completed");
     expect(sockets()).toEqual(["Bearer work-access", "Bearer work-access", "Bearer work-access", "Bearer other-access"]);
-    // The refused account is recorded once, as a transient failure.
     expect(failures(WORK)).toBe(1);
     expect(failures(OTHER)).toBe(0);
   });
@@ -599,7 +595,6 @@ describe("pooled native Codex recovers a pre-output upstream refusal (#6969)", (
     expect(body).toContain("response.output_item.added");
     expect(body).toContain("server_is_overloaded");
     expect(FakeWebSocket.instances).toHaveLength(1);
-    // Nothing was sent again; the committed 503 still counts once as this account's failure.
     expect(failures(WORK)).toBe(1);
   });
 

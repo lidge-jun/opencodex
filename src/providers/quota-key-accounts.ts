@@ -10,7 +10,7 @@ const MAX_ENTRIES = 256;
 const LAST_GOOD_MS = 30 * 60_000;
 /** `unread` marks a synthesized row: no read happened, so `ts` is not a read time. */
 type Entry = { ts: number; quota: ProviderQuota | null; inferenceQuota?: ProviderQuota; unavailable?: true; unread?: true };
-export type KeyQuotaProbeOutcome =
+type KeyQuotaProbeOutcome =
   | { kind: "quota"; quota: ProviderQuota; inferenceQuota?: ProviderQuota }
   | { kind: "empty" | "terminal" | "unavailable" };
 export interface ProviderApiKeyQuota {
@@ -32,23 +32,7 @@ export function clearProviderApiKeyQuotaCache(): void {
   flights.clear();
 }
 
-/**
- * Cached-only, synchronous per-key quota. Never probes, never awaits, never schedules a read.
- *
- * The selector that calls this sits on the first-attempt path, where a network read would be a
- * worse defect than the one it is there to fix. A miss is simply "no evidence".
- *
- * An `unavailable` row is a miss too, and that is the whole point of the check. `readEntry`
- * keeps a last-good quota attached for up to LAST_GOOD_MS after a probe starts failing, so
- * returning `entry.quota` on any hit would rank on a number up to half an hour stale -- and
- * rank it ABOVE a key with no row at all. Last-good is a display value, not a selection input.
- *
- * A SUCCESSFUL row expires too, on exactly `readEntry`'s freshness predicate. Checking only
- * `unavailable` was not enough: nothing on the selection path probes or sweeps, so once a
- * dashboard or CLI read had populated the cache, a row could outlive ACCOUNT_QUOTA_TTL_MS and
- * keep a "roomy" ten-minute-old measurement ranked above a key with no evidence at all --
- * until some unrelated write happened to sweep it. Expired is no evidence, same as absent.
- */
+/** Cached-only, synchronous per-key quota. */
 export function cachedApiKeyQuota(
   name: string,
   provider: OcxProviderConfig,

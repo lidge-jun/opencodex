@@ -214,10 +214,6 @@ function stampProviderAutoReviewOverride(entry: RawEntry, target: string): void 
   delete entry[AUTO_REVIEW_ROOT_MARKER];
 }
 
-/**
- * Apply the root Codex auto-review selector to every catalog row, or clear it when the value is
- * absent, blank, malformed, or does not resolve against the assembled catalog.
- */
 export function applyAutoReviewModelOverride(
   models: RawEntry[] | undefined,
   autoReviewModel: string | null | undefined,
@@ -251,13 +247,11 @@ export function applyAutoReviewModelOverride(
   return "applied";
 }
 
-/** Validated provider-scoped target with both the configured spelling and catalog slug. */
 interface ValidProviderReviewTarget {
   configured: string;
   target: string;
 }
 
-/** One provider's resolved provider-wide and per-model auto-review targets. */
 interface ProviderReviewPlan {
   wide?: ValidProviderReviewTarget;
   perModel: Map<string, ValidProviderReviewTarget>;
@@ -270,14 +264,12 @@ function catalogEntryProviderName(entry: RawEntry): string | undefined {
   return slash > 0 && isRoutedCatalogEntry(entry) ? slug.slice(0, slash) : undefined;
 }
 
-/** Encoded model-id segment of a routed catalog row, when it has one. */
 function catalogEntryModelSegment(entry: RawEntry): string | undefined {
   const slug = typeof entry.slug === "string" ? entry.slug : "";
   const slash = slug.indexOf("/");
   return slash > 0 ? slug.slice(slash + 1) : undefined;
 }
 
-/** Case-preserving encoded key used to match per-model override maps. */
 function providerModelKey(modelId: string): string {
   return canonicalAutoReviewModelKey(modelId);
 }
@@ -296,7 +288,6 @@ function aliasNamesAnotherRoutedRow(models: readonly RawEntry[], provider: strin
     && catalogEntryModelSegment(entry) === encoded);
 }
 
-/** Resolve one configured target against the assembled catalog; bare values name a model of the same provider. */
 function resolveProviderReviewTarget(
   models: readonly RawEntry[],
   provider: string,
@@ -335,7 +326,6 @@ function resolveProviderReviewTarget(
   return { kind: "valid", value: { configured, target }, ...(foreign ? { foreign: true } : {}) };
 }
 
-/** Build resolved per-provider plans and emit one diagnostic per bad selector. */
 function buildProviderReviewPlans(
   models: readonly RawEntry[],
   config: Pick<OcxConfig, "providers">,
@@ -397,7 +387,6 @@ function buildProviderReviewPlans(
   return { plans, failure };
 }
 
-/** The provider plan that stamps this row, if any: a per-model entry wins over the provider-wide one. */
 function providerPlanSelection(
   entry: RawEntry,
   plans: ReadonlyMap<string, ProviderReviewPlan>,
@@ -490,13 +479,6 @@ function configHasProviderAutoReview(config: Pick<OcxConfig, "providers">): bool
     provider.autoReviewModel !== undefined || provider.autoReviewModelOverrides !== undefined);
 }
 
-/**
- * The global override selector, when the operator enabled it and named a model.
- *
- * Occupies the same slot as Codex's root `auto_review_model` fallback and wins over it: an
- * enabled Model-settings choice is the operator's explicit pick, while a disabled or blank block
- * leaves the root selector in charge. Provider-scoped stamps keep their precedence separately.
- */
 export function resolveAutoReviewOverrideSelector(
   config?: Pick<OcxConfig, "autoReviewOverride">,
 ): string | undefined {
@@ -530,21 +512,14 @@ export interface AutoReviewRowDescription {
   slug: string;
   /** Owning provider of a routed row. */
   provider?: string;
-  /** The row's encoded model id, which is also a valid `autoReviewModelOverrides` key. */
   modelKey?: string;
   /** The reviewer selector this row resolves to, or null when Codex picks its own reviewer. */
   target: string | null;
   source: AutoReviewSource;
 }
 
-/**
- * Describe the reviewer each catalog row gets and which setting supplies it (#9489).
- *
- * Read-only and silent: it runs the same provider plans, key matching and root resolution as
- * `finalizeAutoReviewModelOverride`, so the dashboard shows the writer's answer instead of a second
- * guess. Invalid or unresolved selectors fall through exactly as they do at sync. A row nothing
- * applies to keeps its own upstream value ("native"), or has none and Codex chooses ("none").
- */
+// A row nothing applies to keeps its own upstream value ("native"), or has none and Codex chooses
+// ("none").
 export function describeAutoReviewModels(
   models: readonly RawEntry[] | undefined,
   config: Pick<OcxConfig, "providers" | "autoReviewOverride">,
@@ -577,20 +552,5 @@ export function describeAutoReviewModels(
   });
 }
 
-/**
- * Why an account-gated native model stopped being offered, but only when the answer is one the
- * operator can act on.
- *
- * Suppression is an omission: the row is never built, so there is no catalog entry for a reason
- * to ride on and no downstream consumer that could explain it later. #4212's reporter watched
- * their models disappear and reasonably concluded the proxy was broken, because every surface
- * that changed said nothing about the account that caused it.
- *
- * Returns `undefined` for the ordinary case — an account that is simply not entitled to a gated
- * model. That is the default state for most installations, it is not news, and warning about it
- * on every sync would bury the one case that matters. A credential the operator must repair is
- * the case that matters, so that is the only one this speaks up about.
- *
- * Accounts are named with the durable `p`-prefixed log label, the same identifier the dashboard
- * shows, never the raw pool id or the email.
- */
+// Why an account-gated native model stopped being offered, but only when the answer is one the
+// operator can act on.

@@ -41,7 +41,6 @@ export function stripGrokUpstreamEnvelopeEchoFromResponsesJson(json: string): st
     outputText(value);
     return JSON.stringify(value);
   } catch (error) {
-    // Returning the original JSON after a filter refusal would publish the held envelope.
     if (isTranslatorBudgetExceededError(error)) throw error;
     return json;
   }

@@ -1,15 +1,3 @@
-/**
- * Which stored Anthropic row a login, a Claude Code import or a reauth may write.
- *
- * One Claude account (one `account.uuid`) can belong to several organizations, and every OAuth
- * grant is scoped to exactly one of them, with its own subscription and usage limits. A login
- * therefore replaces the row of the same account AND organization; a proven different
- * organization gets its own row instead of overwriting the first one.
- *
- * An email-only login with proven scope reuses a row only on a unique email match in the
- * same proven organization. When the incoming organization is unknown, the login keeps the
- * historical same-account replacement.
- */
 import { createHash } from "node:crypto";
 import { anthropicOrganization, matchesAnthropicImport, normalizeAnthropicIdentity,
   resolveAnthropicAccountIdentity, type AnthropicIdentityResolver } from "./anthropic-identity";
@@ -105,12 +93,6 @@ export async function observeAnthropicLoginContinuity(
   return undefined;
 }
 
-/**
- * Before the store lock: read the organization of each same-account row that has none recorded
- * (rows saved before organizations were tracked), so the login can tell its org from theirs.
- * Only an unexpired bearer is asked, each answer is bound to that exact bearer, and nothing is
- * written here.
- */
 export async function observeAnthropicSlotOrganizations(
   accounts: readonly ProviderAccount[],
   incoming: OAuthCredentials,
@@ -190,10 +172,6 @@ export function findAnthropicLoginSlot(
     ?? (accountUuid ? emailOnlyLoginSlot(accounts, incoming, observed, continuity) : undefined);
 }
 
-/**
- * Email and organization only locate a candidate. Recheck continuity against the locked slot and
- * bearer before replacing the credential. Another same-email row in the org makes it ambiguous.
- */
 function emailOnlyLoginSlot(
   accounts: readonly ProviderAccount[], incoming: OAuthCredentials, observed: AnthropicSlotOrganizations,
   continuity?: AnthropicLoginContinuity,

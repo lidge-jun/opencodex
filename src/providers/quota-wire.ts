@@ -1,24 +1,11 @@
-/**
- * Wire-level helpers shared by every provider quota reader: cache lifetimes, number and
- * timestamp normalisation, and the bounded JSON reader.
- *
- * These lived inside `quota.ts` as module-private functions. A second quota module cannot
- * import them from there without creating a cycle, and copying a TTL constant into a
- * second file is how two copies of the same number drift apart. Everything here is pure or
- * depends only on the bounded-body reader.
- */
+// Wire-level helpers shared by every provider quota reader: cache lifetimes, number and timestamp
+// normalisation, and the bounded JSON reader.
 import { readBoundedResponseBody } from "../lib/bounded-body";
 
 /** Provider-level quota response cache lifetime (the dashboard/display path). */
 export const CACHE_TTL_MS = 5 * 60_000;
 
-/**
- * Per-account quota cache lifetime.
- *
- * Deliberately longer than the provider-level TTL: this path multiplies by account count,
- * and at least one upstream (Anthropic) rate-limits its usage endpoint under repeated
- * probing.
- */
+/** Per-account quota cache lifetime. */
 export const ACCOUNT_QUOTA_TTL_MS = 10 * 60_000;
 
 export const REQUEST_TIMEOUT_MS = 8_000;
@@ -31,10 +18,7 @@ export const QUOTA_JSON_READ_FAILURE = Symbol("quota-json-read-failure");
 export function epochMillis(value: number): number | undefined {
   if (!Number.isFinite(value) || value <= 0) return undefined;
   const milliseconds = value > 10_000_000_000 ? value : value * 1000;
-  // A finite number is not necessarily a representable date. ECMAScript caps time values at
-  // ±8.64e15 ms, and `Intl.DateTimeFormat.format()` throws a RangeError past that instead of
-  // rendering something wrong. A provider that reports a bogus expiry must not become a
-  // rendering fault in every consumer that formats it.
+  // A finite number is not necessarily a representable date.
   return Number.isFinite(new Date(milliseconds).getTime()) ? milliseconds : undefined;
 }
 

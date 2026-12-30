@@ -261,7 +261,6 @@ describe("devin cloud request shape", () => {
     const inner = fields(completion);
     expect(inner[2]).toEqual({ wire: 0, value: 64n });
     expect(inner[3]).toEqual({ wire: 0, value: 128_000n });
-    // #6 and #11 are not part of the message the service accepts.
     expect(inner[6]).toBeUndefined();
     expect(inner[11]).toBeUndefined();
   });
@@ -475,7 +474,6 @@ describe("devin status classification across the newly reachable trailer codes",
   test("a request the service will not accept is never retried", () => {
     expect(cls(400)).toEqual({ status: 400, retryable: false });
     expect(cls(404)).toEqual({ status: 404, retryable: false });
-    // 501 is the one 5xx a second attempt cannot change.
     expect(cls(501)).toEqual({ status: 501, retryable: false });
   });
 
@@ -508,8 +506,6 @@ describe("devin reasoning replay", () => {
   }
 
   test("an assistant turn's thinking and signature ride the prompt instead of being dropped", () => {
-    // The adapter used to assert this field did not exist and drop the chain,
-    // so a reasoning model re-derived it on every turn of a tool loop.
     const history = mapOcxMessagesToDevin(parsedWith([
       { role: "user", content: [{ type: "text", text: "hi" }] },
       {
@@ -523,7 +519,6 @@ describe("devin reasoning replay", () => {
     const assistant = history.find(m => m.role === "assistant");
     expect(assistant?.thinking).toBe("step one");
     expect(assistant?.signature).toBe("sig-abc");
-    // Reasoning must not leak into the visible text.
     expect(assistant?.content).toBe("answer");
   });
 
@@ -575,12 +570,6 @@ describe("devin reasoning replay", () => {
   });
 
   test("a signature-only tail block cannot steal the pair or drop the turn", () => {
-    // Encrypted-only reasoning parts (thinking: "" + signature) are real: the
-    // Responses parser emits them for opaque blobs. Picking one as the replay
-    // unit used to send a signature with no thinking and drop a reasoning-only
-    // turn outright. Fed through the real parser: direct part injection used to
-    // bypass the shapes replay actually carries (including the unsigned-item
-    // signature dump covered below).
     const reasoningOnly = mapOcxMessagesToDevin(parseRequest({
       model: "swe-2",
       input: [

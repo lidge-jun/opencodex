@@ -36,7 +36,7 @@ export const DEFAULT_LOG_FILTER_STATE: LogFilterState = {
   conversationId: "",
 };
 
-export interface FilterableLogAttempt {
+interface FilterableLogAttempt {
   provider?: unknown;
   model?: unknown;
 }

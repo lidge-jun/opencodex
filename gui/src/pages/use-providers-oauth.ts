@@ -96,10 +96,6 @@ export function useProvidersOAuth({
     return gen;
   }, []);
 
-  /**
-   * Cancel a login on the target it started against. A missing capture fails closed:
-   * falling back to the live target would send an old login's cancel to the new server.
-   */
   const cancelServerLogin = useCallback((capture: OAuthLoginAttempt, provider: string) =>
     cancelOAuthLogin(capture, provider), []);
 

@@ -91,7 +91,6 @@ function loadStage(file: string): Record<string, unknown> {
   return JSON.parse(readFileSync(fixturePath(FIXTURE_DIR, file), "utf8")) as Record<string, unknown>;
 }
 
-/** Fixture frames are compared as the exact bytes the relay is expected to carry. */
 function encodeFrames(frames: unknown): string[] {
   return ((frames as unknown[] | undefined) ?? []).map(frame => JSON.stringify(frame));
 }
@@ -107,12 +106,9 @@ async function waitFor(predicate: () => boolean, what: string, timeoutMs = 10_00
 interface StageRun {
   callId: string;
   clientHeaders?: Record<string, string>;
-  /** Frames the upstream sends the instant it accepts the upgrade, before the client attaches. */
   preamble?: string[];
   clientFrames?: string[];
-  /** Frames the upstream sends once every client frame has arrived. */
   upstreamFrames?: string[];
-  /** Frames the client sends only after the upstream ones land, for server-initiated exchanges. */
   clientFollowUpFrames?: string[];
   close?: { by: "client" | "upstream"; code: number; reason: string };
 }
@@ -337,8 +333,6 @@ test("stage transcript: transcription frames reach the client, multibyte text in
   });
 
   expect(result.clientReceived).toEqual(upstreamFrames);
-  // The reported symptom is audio without transcripts, so name those events directly: a
-  // byte-equal list is still vacuous if the fixture stopped carrying them.
   const delivered = result.clientReceived.join("\n");
   expect(delivered).toContain("input_transcript.added");
   expect(delivered).toContain("output_transcript.added");
@@ -361,7 +355,6 @@ test("stage tools: a delegated request reaches the client and its result reaches
 
   expect(result.clientReceived).toEqual(upstreamFrames);
   expect(result.upstreamReceived).toEqual([...clientFrames, ...clientFollowUpFrames]);
-  // The delegated request has to arrive AND its result has to get back, in that order.
   expect(result.clientReceived.join("\n")).toContain("delegation.created");
   expect(result.upstreamReceived.join("\n")).toContain("delegation.context.append");
 }, { timeout: 20_000 });
@@ -451,7 +444,6 @@ test("sideband lifecycle records separate a refused join from a relay that ran",
     const raw = readFileSync(logPath, "utf8");
     const records = raw.trim().split("\n").map(line => JSON.parse(line) as Record<string, unknown>);
     const stages = records.filter(record => typeof record.stage === "string").map(record => record.stage);
-    // The three reported symptoms are only distinguishable if these are distinct records.
     expect(stages).toContain("upstream-failed");
     expect(stages).toContain("upstream-open");
     expect(stages).toContain("relay-attached");

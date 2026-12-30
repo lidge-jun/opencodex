@@ -81,7 +81,6 @@ for (const oauth of [false, true]) for (const native of [false, true]) {
       outer = args[2].parsed;
       oldOwner = outer._providerContinuationOwner;
       oldReplayCredential = outer._reasoningReplayScope?.current?.credentialIdentity;
-      // Seed previously accepted A state; transport and account selection remain real.
       commitReasoningReplayServingIdentity(outer._reasoningReplayScope);
       outer._providerContinuationCandidate = { __ocxOwner: oldOwner!, cursor: { conversationId: "synthetic-A-conversation" } };
       outer._providerContinuation = { cursor: { conversationId: "synthetic-A-conversation" } };

@@ -3,7 +3,7 @@ import { comboPublicModelId, isValidComboId } from "../combos/identifiers";
 import type { OcxConfig } from "../types";
 
 export const MAX_ROUTE_CATALOG_BYTES = 1024 * 1024;
-export interface RouteCatalogFacts { version: 1; combos: Array<{ publicId: string; comboId: string }> }
+interface RouteCatalogFacts { version: 1; combos: Array<{ publicId: string; comboId: string }> }
 export function parseRouteCatalogFacts(raw: unknown): RouteCatalogFacts | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw) || Object.keys(raw).sort().join(",") !== "combos,version"
     || !("version" in raw) || raw.version !== 1 || !("combos" in raw) || !Array.isArray(raw.combos) || raw.combos.length > 4096) return null;

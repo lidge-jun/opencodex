@@ -1,20 +1,10 @@
-/**
- * Claude usage-reset ticket badge and spend dialog for Anthropic OAuth rows.
- *
- * Mirrors GrokResetCoupons with one deliberate difference in recovery. Anthropic
- * treats a repeated request id as the same claim (the Claude Code client retries
- * an unconfirmed claim with the same id for ten minutes), so after an unknown
- * outcome this dialog keeps the operation id and offers exactly one action that
- * posts: a retry of that same id. It never mints a new id while one is
- * unresolved, and it resumes an unresolved attempt the server still holds even
- * after a page reload.
- */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useI18n, type TFn, type TKey } from "../../i18n/shared";
+import { formatQuotaPercent } from "../../quota-summary";
 import { IconAlert, IconTicket } from "../../icons";
 import { ResetTicketBadge } from "../quota/ResetTicketBadge";
 import { CreditExpiry } from "../codex-account-pool-helpers";
-import { formatCreditDate, formatCreditDateTime } from "../codex-account-pool-utils";
+import { formatCreditDate, formatCreditDateTime } from "../../intl-formatters";
 import { ResetSessionNotice } from "../reset-session-notice";
 import {
   grantBlocker,
@@ -90,12 +80,6 @@ export function AnthropicGrantBadge({ entry, onClick, t }: {
     />
   );
 }
-
-const WINDOW_KEYS = {
-  five_hour: "anthropicGrant.windowFiveHour",
-  seven_day: "anthropicGrant.windowWeekly",
-  seven_day_overage_included: "anthropicGrant.windowOverage",
-} as const satisfies Record<string, TKey>;
 
 const CLEARS_KEYS = {
   five_hour: "anthropicGrant.clearsFiveHour",
@@ -173,7 +157,7 @@ function GrantOption({ grant, snapshot, checked, tabStop, selectable, optionRef,
         <div className="anthropic-grant-windows">
           {grant.clears.map(window => (
             <span key={window} className="anthropic-grant-window">
-              {t(WINDOW_KEYS[window], { percent: String(grant.percentUsed[window] ?? 0) })}
+              {t(CLEARS_KEYS[window])} · {formatQuotaPercent(grant.percentUsed[window], t)}
             </span>
           ))}
         </div>
@@ -202,11 +186,6 @@ function outcomeOf(result: AnthropicSpendOutcome): Outcome {
   return { tone: "warn", key: REFUSED_KEYS[result.code] ?? "anthropicGrant.failed" };
 }
 
-/**
- * Refusals that settle a held attempt for good. Any other refusal of a same-id
- * retry (journal busy, auth, session) leaves the attempt open, so the dialog
- * keeps holding it rather than offering a fresh id.
- */
 const RELEASES_HELD = new Set(["unknown_outcome_expired", "operation_identity_mismatch"]);
 
 export function AnthropicResetGrantModal({ accountId, accountLabel, entry, controller, onClose }: {

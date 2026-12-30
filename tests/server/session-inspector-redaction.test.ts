@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePromptPayload } from "../../src/session-inspector";
+import { parsePromptPayload } from "../../src/session-inspector/parser";
 import { SseResponseAccumulator } from "../../src/session-inspector/response-capture";
 
 describe("Session Inspector long tool arguments", () => {

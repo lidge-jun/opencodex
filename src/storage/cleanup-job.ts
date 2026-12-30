@@ -1,15 +1,6 @@
-/**
- * Single-flight wrapper for manual archived cleanup (management API).
- *
- * Shares the CODEX_HOME storage-mutation coordinator with trash restore and
- * (Phase 3) policy-driven cleanup.
- */
 import { resolveCodexHomeDir } from "../codex/home";
-import {
-  executeArchivedCleanup,
-  type CleanupResult,
-  type ExecuteCleanupOptions,
-} from "./cleanup";
+import { executeArchivedCleanup, type ExecuteCleanupOptions } from "./cleanup/execute";
+import type { CleanupResult } from "./cleanup/types";
 import {
   resetStorageMutationCoordinatorForTests,
   setStorageMutationCoordinatorTestHooks,
@@ -17,7 +8,7 @@ import {
   type StorageMutationCoordinatorTestHooks,
 } from "./storage-mutation-coordinator";
 
-export type CleanupJobTestHooks = StorageMutationCoordinatorTestHooks;
+type CleanupJobTestHooks = StorageMutationCoordinatorTestHooks;
 
 export function setArchivedCleanupJobTestHooks(hooks: CleanupJobTestHooks | null): void {
   setStorageMutationCoordinatorTestHooks(hooks);
@@ -27,11 +18,6 @@ export function resetArchivedCleanupJobForTests(): void {
   resetStorageMutationCoordinatorForTests();
 }
 
-/**
- * Run archived cleanup under the shared storage-mutation gate.
- * Returns immediately with `storage_mutation_busy` when restore or another
- * cleanup is in flight for the same CODEX_HOME.
- */
 export async function runArchivedCleanupJob(
   options: ExecuteCleanupOptions,
 ): Promise<CleanupResult> {

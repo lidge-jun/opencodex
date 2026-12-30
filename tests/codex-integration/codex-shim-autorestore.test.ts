@@ -40,8 +40,6 @@ function cliDeps(
 }
 
 describe("Codex shim CLI auto-restore policy", () => {
-  // workout-box, 2026-12-10: every command printed the legacy migration warning although the legacy
-  // shim worked. `ocx codex-shim status` already carries the migration advice; warn only when it is broken.
   test("a working legacy Unix shim is not announced before every command; a broken one still is", () => {
     const legacy = { status: "ineligible", legacy: true, message: "Legacy Unix shim requires explicit migration: run ocx codex-shim install" } as const;
     const healthy = cliDeps(legacy, { diagnose: () => ({ installed: true, healthy: true, summary: "ok" }) });

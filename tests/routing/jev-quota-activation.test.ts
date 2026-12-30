@@ -93,7 +93,6 @@ function expectWithdrawn(): void {
   expect(decisionQuotaSinkActive()).toBe(false);
   for (const provider of pools) {
     expect(readLoadedDecisionQuotaPool(provider)).toBeUndefined();
-    // Check the backing snapshot too: detaching the slot must also withdraw retained rows.
     expect(readSnapshotPool(provider)).toBeUndefined();
   }
 }

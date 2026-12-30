@@ -1,20 +1,3 @@
-/**
- * Opt-in length guidance for Claude Code's `/compact` on translated routes (#9691).
- *
- * Claude Code asks the model for a nine-section handoff summary in the last user message of a
- * compact request. Routed to a non-Claude model that request carries no length target, and a
- * long session can produce a summary that takes many minutes to generate. With
- * `claudeCode.compactGuidance: true` a translated compact request gets one short paragraph that
- * asks for a concise summary and defers to any length or detail the user gave with
- * `/compact <instructions>`. Nothing is truncated, and native Anthropic passthrough never sees it.
- *
- * Recognition is structural: the whole final user text must open with Claude Code's text-only
- * compact preamble, list all nine numbered summary sections in order, and close with its tool
- * reminder. A prompt that only quotes part of the template is left alone. A verbatim copy of the
- * complete template sent as the final user message cannot be told apart from a real compact and
- * is treated as one.
- */
-
 import type { OcxClaudeCodeConfig } from "../types";
 
 type Rec = Record<string, unknown>;

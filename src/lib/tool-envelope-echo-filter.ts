@@ -5,26 +5,14 @@ const MARKERS = ["[Tool Result]", "[Tool Error]", "[tool_result]", "[Tool Call]"
 const UNTERMINATED_MARKERS = ["[Tool Result", "[Tool Error", "[tool_result", "[Tool Call"] as const;
 /** Lines that are an echoed envelope marker on their own (after trimming trailing whitespace). */
 const WHOLE_LINE_MARKERS: readonly string[] = [...MARKERS, ...UNTERMINATED_MARKERS];
-/**
- * The coding-agent call line "[Tool call: name (call_id: ...) with args: ...]" can wrap across lines
- * when its arguments do, so it is recognised by its prefix, as before; prose rarely opens that way.
- */
 const TOOL_CALL_LINE = "[Tool call:";
 const MAX_INDENT = 128;
-// Markdown fenced code (CommonMark): an opener is a run of at least three backticks or tildes
-// indented at most three spaces; only a run of the same character, at least as long and followed
-// by nothing but whitespace, closes it. A backtick opener's info string may not contain a backtick.
 const MAX_FENCE_INDENT = 3;
 const MAX_FENCE_LINE = 1024;
 const FENCE_LINE = /^(\x60{3,}|~{3,})(.*)$/s;
 const FENCE_PREFIX = /^(\x60{1,2}|~{1,2})$/;
 const FENCE_RUN = /^(\x60{3,}|~{3,})/;
 
-/**
- * The envelope OpenCodex replays is a marker alone on its line ("[Tool Result]\n<payload>"). Only a
- * line that is exactly such a marker is an echo; prose that merely starts with one ("[Tool Result]
- * shows the build passed.") is an answer. The call line keeps its prefix rule (TOOL_CALL_LINE).
- */
 export function isWholeLineEchoMarker(line: string): boolean {
   const trimmed = line.replace(/^[ \t]*/, "").trimEnd();
   return WHOLE_LINE_MARKERS.includes(trimmed) || trimmed.startsWith(TOOL_CALL_LINE);
@@ -128,8 +116,6 @@ export class ToolEnvelopeEchoFilter {
         this.failPendingOverflow();
       }
       this.pending += char;
-      // Check only the new scalar, not the growing whitespace suffix. A non-whitespace scalar
-      // either completes an unterminated marker (']') or makes the line prose below.
       if (this.pendingWholeMarker && char.trimEnd() === "") continue;
       const probe = this.pending.replace(/^[ \t]*/, "");
       const indent = this.pending.length - probe.length;
@@ -162,11 +148,6 @@ export class ToolEnvelopeEchoFilter {
     return output;
   }
 
-  /**
-   * At normal end, a held fence tail, a last line that is a whole marker (or a bare unterminated
-   * marker such as "[Tool Result") or a "[Tool call:" line is an echo; other text, including a
-   * line that merely starts with a result or error marker, is prose.
-   */
   finish(): string {
     if (this.failure) throw this.failure;
     if (this.matched) return "";

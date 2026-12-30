@@ -4,7 +4,7 @@ import { open, readdir as readdirAsync } from "node:fs/promises";
 import { posix } from "node:path";
 
 /** Inputs for WSL detection; every field is a test seam that defaults to this process. */
-export type WslRuntimeDeps = {
+type WslRuntimeDeps = {
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform | string;
   release?: string;
@@ -76,7 +76,7 @@ export function wslAutomountRoot(deps: WslRuntimeDeps = {}): string {
 /** "listed": some readable `.wslconfig` lets Linux bind this port beside Windows; "unknown": could not tell. */
 export type WslIgnoredPortsState = "clear" | "listed" | "unknown";
 
-export type WslIgnoredPortsDeps = WslRuntimeDeps & {
+type WslIgnoredPortsDeps = WslRuntimeDeps & {
   readdir?: (path: string) => Promise<string[]>;
   /** Raw bytes of one `.wslconfig`; `track` receives a close hook the budget timer can call. */
   readFile?: (path: string, track: (close: () => void) => void) => Promise<Uint8Array>;
@@ -212,8 +212,7 @@ async function inspectIgnoredPorts(
   return states.includes("listed") ? "listed" : states.includes("unknown") ? "unknown" : "clear";
 }
 
-/** Runs `wslinfo --networking-mode` and resolves its stdout; rejects with the spawn or exit error. */
-export type WslinfoRunner = (timeoutMs: number) => Promise<string>;
+type WslinfoRunner = (timeoutMs: number) => Promise<string>;
 
 const WSLINFO_TIMEOUT_MS = 2_000;
 let conclusive: { mode: string | undefined } | undefined;

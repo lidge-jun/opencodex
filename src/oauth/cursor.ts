@@ -7,6 +7,7 @@
  * is sent only to /auth/poll. Tokens and the verifier are never logged — thrown errors and progress
  * messages are status/string only.
  */
+import { CredentialNotSentError, OAuthTokenEndpointError, reportRotatedToken, sendTokenRequest, type ReportRotatedToken } from "./credential-protocol/exchange";
 import { generatePKCE } from "./pkce";
 import type { OAuthController, OAuthCredentials } from "./types";
 
@@ -21,7 +22,7 @@ const POLL_BACKOFF = 1.2;
 const EXPIRY_SKEW_MS = 5 * 60 * 1000;
 const FALLBACK_TTL_MS = 60 * 60 * 1000;
 
-const REFRESH_TIMEOUT_MS = 15_000;
+const REFRESH_TIMEOUT_MS = 30_000;
 const REFRESH_ATTEMPTS = 3;
 const REFRESH_RETRY_BASE_MS = 300;
 
@@ -49,7 +50,6 @@ export function decodeCursorJwtPayload(token: string): CursorJwtPayload | undefi
   }
 }
 
-/** Build OAuthCredentials from Cursor tokens, extracting stable identity from JWT `sub` for multiauth. */
 export function credentialsFromCursorTokens(accessToken: string, refreshToken: string): OAuthCredentials {
   const payload = decodeCursorJwtPayload(accessToken) ?? decodeCursorJwtPayload(refreshToken);
   const accountId = cursorJwtIdentity(payload?.sub);
@@ -101,7 +101,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Terminal poll statuses (T07, senpi PR #905): the login is denied/expired — retrying cannot succeed. */
+/** Terminal poll statuses: the login is denied/expired — retrying cannot succeed. */
 const POLL_TERMINAL_STATUSES = new Set([400, 401, 403, 410]);
 
 export class CursorAuthTerminalError extends Error {
@@ -170,7 +170,6 @@ export async function pollCursorAuth(
   throw new Error("Cursor authentication polling timeout");
 }
 
-/** Run the standalone Cursor login: surface the URL via `onAuth`, then poll until approved. */
 export async function loginCursor(
   ctrl: OAuthController,
   pollBaseDelayMs: number = POLL_BASE_DELAY_MS,
@@ -218,27 +217,22 @@ function refreshTimeoutSignal(parent: AbortSignal | undefined): AbortSignal {
   return parent ? AbortSignal.any([parent, timeout]) : timeout;
 }
 
-/**
- * Exchange a refresh token for fresh credentials. Keeps the old refresh if the server omits one.
- *
- * Each attempt has its own timeout. Only HTTP 429 is retried: it refuses the request before any
- * rotation. Any other failure ends the refresh, because the server may have rotated the token (see
- * {@link CursorRefreshAmbiguousError}). 400/401/403 name a dead grant so the caller can ask for a
- * new login. Errors never include the token value.
- */
-export async function refreshCursorToken(refresh: string, signal?: AbortSignal): Promise<OAuthCredentials> {
+/** Exchange a refresh token for fresh credentials. */
+export async function refreshCursorToken(
+  refresh: string, signal?: AbortSignal, _credential?: OAuthCredentials, _accountId?: string, onRotated?: ReportRotatedToken,
+): Promise<OAuthCredentials> {
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) throw signal.reason ?? new Error("Cursor token refresh aborted");
     let response: Response;
     try {
-      response = await fetch(CURSOR_REFRESH_URL, {
+      response = await sendTokenRequest(CURSOR_REFRESH_URL, {
         method: "POST",
         headers: { Authorization: `Bearer ${refresh}`, "Content-Type": "application/json" },
         body: "{}",
         signal: refreshTimeoutSignal(signal),
       });
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || err instanceof CredentialNotSentError) throw err;
       throw new CursorRefreshAmbiguousError("no response", { cause: err });
     }
     if (response.ok) {
@@ -250,8 +244,11 @@ export async function refreshCursorToken(refresh: string, signal?: AbortSignal):
         throw new CursorRefreshAmbiguousError("unreadable response", { cause: err });
       }
       if (data.shouldLogout === true) {
-        throw new Error("Cursor token refresh failed: session logged out (invalid_grant)");
+        // The account asks for a new login below, but the only valid token must not be lost before that.
+        if (typeof data.refreshToken === "string" && data.refreshToken !== "" && data.refreshToken !== refresh) await onRotated?.(data.refreshToken, { needsLogin: true });
+        throw new OAuthTokenEndpointError(401, "invalid_grant", "Cursor token refresh failed: session logged out (invalid_grant)");
       }
+      await reportRotatedToken(data.refreshToken, refresh, onRotated);
       if (!data.accessToken) throw new Error("Cursor refresh response missing access token");
       return credentialsFromCursorTokens(data.accessToken, data.refreshToken || refresh);
     }
@@ -262,13 +259,12 @@ export async function refreshCursorToken(refresh: string, signal?: AbortSignal):
     }
     if (response.status >= 500) throw new CursorRefreshAmbiguousError(String(response.status), { status: response.status });
     if (response.status === 400 || response.status === 401 || response.status === 403) {
-      throw new Error(`Cursor token refresh failed: ${response.status} (invalid_grant)`);
+      throw new OAuthTokenEndpointError(response.status, "invalid_grant", `Cursor token refresh failed: ${response.status} (invalid_grant)`);
     }
-    throw new Error(`Cursor token refresh failed: ${response.status}`);
+    throw new OAuthTokenEndpointError(response.status, undefined, `Cursor token refresh failed: ${response.status}`);
   }
 }
 
-/** Resolve a token's expiry (epoch ms) from its JWT `exp`, minus a 5-minute skew; ~1h fallback. */
 export function getTokenExpiry(token: string): number {
   const decoded = decodeCursorJwtPayload(token);
   if (typeof decoded?.exp === "number") return decoded.exp * 1000 - EXPIRY_SKEW_MS;

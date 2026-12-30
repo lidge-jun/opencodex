@@ -35,11 +35,6 @@ function candidateKey(candidate: Pick<RouteCandidateTrace, "provider" | "model">
   return `${candidate.provider}\u0000${candidate.model}`;
 }
 
-/**
- * OCX-11: the destination a candidate physically dispatches to, after provider aliases and
- * blockedModelRedirects, so the fallback guard compares where requests really go. A candidate
- * that does not resolve keeps its own selector.
- */
 function resolvedPolicyTarget(
   config: OcxConfig,
   candidate: Pick<RouteCandidateTrace, "provider" | "model">,
@@ -71,11 +66,6 @@ function staysWithinPolicyAfterRedirect(
   }
 }
 
-/**
- * Rank the remaining candidates from the ORIGINAL policy trace. The initial
- * decision stays immutable; fallback execution belongs in attempts[], not in a
- * rewritten decision trace.
- */
 export function rankPolicyFallbackCandidates(
   trace: RouteDecisionTraceV1,
   tried: ReadonlySet<string>,
@@ -199,12 +189,6 @@ function finishFailedPolicyAttempt(logCtx: RequestLogContext, status: number): L
   return takeLocalFailureState(logCtx);
 }
 
-/**
- * Run a Responses request and, only for an explicitly selected policy profile,
- * hop to the next eligible policy candidate after a retryable pre-success
- * failure. The initial policy trace remains the canonical selection evidence;
- * physical retries continue to accumulate in the existing request attempts.
- */
 export async function handleResponsesWithPolicyFallback(
   req: Request,
   config: OcxConfig,
@@ -259,10 +243,6 @@ async function runPolicyCandidates(
         && typeof (body as { model?: unknown }).model === "string") {
         const model = (body as { model: string }).model;
         const { fastRow, effortRow } = parseSyntheticRowId(model, config);
-        // A shadow-intercepted request is rewritten to its configured target after this hook —
-        // and that target may resolve through a routing profile. The snapshot has to exist now,
-        // while the body still names the source: a captured policy route without a replay body
-        // skips traversal and leaks the internal candidate refusal to the caller.
         const intercept = config.shadowCallIntercept;
         const shadowRewritable = Boolean(intercept?.enabled && intercept.model)
           && isShadowSourceModel(model, intercept?.sourceModels);
@@ -361,12 +341,6 @@ async function runPolicyCandidates(
         });
         toolChoiceRefusalsOnly &&= isMandatoryToolChoiceRefusal(nextResponse);
         forcedChoiceModel ??= forcedToolChoiceRefusalModel(nextResponse);
-        // A locally skipped route owns neither the returned failure nor its usage/settlement.
-        // Preparation can replace route metadata and the tracker, or add fields absent before it.
-        // The sendCount seam separates that skip from a refusal minted only after a physical
-        // send — a re-negotiated Copilot destination refused inside 401 or account recovery.
-        // The send happened, so the hop it rode commits below and the sent destination becomes
-        // the next hop's source, which is what a provider-scoped fallback refusal keys on.
         if (isPolicyCandidateRefusal(nextResponse) && (logCtx.activeAttempt?.sendCount ?? 0) === 0) {
           try { await nextResponse.body?.cancel(); } catch { /* settle the skipped candidate's lifetime owners */ }
           for (const key of Object.keys(logCtx)) {

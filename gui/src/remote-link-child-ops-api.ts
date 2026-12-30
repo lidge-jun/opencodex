@@ -1,25 +1,17 @@
 import { isRecord, requestLinkJson } from "./remote-link-api";
 
-export type ChildInstallKind = "npm" | "pnpm" | "bun" | "source" | "mise" | "desktop-app" | "goat" | "standalone" | "ocx-child" | "unknown";
-export const CHILD_INSTALL_KINDS: readonly ChildInstallKind[] = ["npm", "pnpm", "bun", "source", "mise", "desktop-app", "goat", "standalone", "ocx-child", "unknown"];
-export type ChildUpdateRoute = "orchestrated" | "desktop-request" | "owner-action" | "replant" | "none";
+type ChildInstallKind = "npm" | "pnpm" | "bun" | "source" | "mise" | "desktop-app" | "goat" | "standalone" | "ocx-child" | "unknown";
+const CHILD_INSTALL_KINDS: readonly ChildInstallKind[] = ["npm", "pnpm", "bun", "source", "mise", "desktop-app", "goat", "standalone", "ocx-child", "unknown"];
+type ChildUpdateRoute = "orchestrated" | "desktop-request" | "owner-action" | "replant" | "none";
 /** Wire mirror of src/link/child-observations.ts `ChildOp` (000 "Canonical names"); gui/ cannot import src/. */
-export const CHILD_OPS = ["observe", "sync", "restart-codex", "update"] as const;
+const CHILD_OPS = ["observe", "sync", "restart-codex", "update"] as const;
 export type ChildOp = typeof CHILD_OPS[number];
-/** src/link/child-ops-types.ts `CHILD_ITEM_STATES` (11). */
-export const CHILD_ITEM_STATES = ["queued", "running", "succeeded", "up-to-date", "busy", "offline", "refused",
-  "owner-action", "unsupported", "failed", "uncertain"] as const;
-export type ChildItemState = typeof CHILD_ITEM_STATES[number];
-/** 030 ships exactly these four (child-ops-types.ts:24). 080 may widen it; an unknown value renders as <code>. */
-export const CHILD_RESTART_OUTCOMES = ["requested", "unsupported", "not-run", "skipped"] as const;
-export type ChildRestartOutcome = typeof CHILD_RESTART_OUTCOMES[number];
-
-export interface ChildCodexView { appServers: "fresh" | "stale" | "not_running" | "unknown"; staleCount: number;
+interface ChildCodexView { appServers: "fresh" | "stale" | "not_running" | "unknown"; staleCount: number;
   catalogMatchesHome: boolean | null; catalogSyncedAt: number | null; reportedAt: number }
 /** Wire mirror of src/link/child-quota-advert.ts `ChildAcpQuotaStatus`; receivedAt and ageMs come from the Home's clock. */
 export const CHILD_QUOTA_STATUSES = ["ok", "needs_login", "not_eligible", "unavailable", "error"] as const;
 export interface ChildQuotaBucketView { id: string; window: "five_hour" | "weekly" | "other"; remainingFraction: number; resetAtMs: number | null }
-export interface ChildQuotaGroupView { name: string; informational: boolean; buckets: ChildQuotaBucketView[] }
+interface ChildQuotaGroupView { name: string; informational: boolean; buckets: ChildQuotaBucketView[] }
 export interface ChildQuotaView { provider: string; status: typeof CHILD_QUOTA_STATUSES[number]; detail: string | null;
   groups: ChildQuotaGroupView[]; receivedAt: number; ageMs: number; fresh: boolean }
 export interface ChildOpsRowView {
@@ -36,7 +28,7 @@ export interface ChildOpsRowView {
   /** The Child's own Antigravity quota as it last advertised it; null until it does. */
   acpQuota: ChildQuotaView | null;
 }
-export interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
+interface ChildJobItemView { linkId: string; alias: string; state: string; reason: string | null; hint: string | null;
   fromVersion: string | null; toVersion: string | null;
   sync: { state: string; reason: string | null } | null;
   desktop: { outcome: string; artifactSha256: string | null; runtimeVersion: string | null } | null;
@@ -134,7 +126,7 @@ export function parseChildJob(value: unknown): ChildJobView {
   };
 }
 
-export function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
+function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
   const policy = isRecord(value) && isRecord(value.policy) ? value.policy : null;
   const idle = policy ? num(policy.idleAfterMs) : null;
   if (!policy || idle === null) throw new Error("invalid policy");
@@ -152,7 +144,7 @@ export function parseChildPolicyRead(value: unknown): ChildPolicyReadView {
 const json = { "content-type": "application/json" };
 /** A submit that never settles would keep the row (or the bulk bar) busy until a reload; the job, if the Home took it,
  *  still shows up through the status rows' `activeJob`. */
-export const CHILD_OPERATION_POST_TIMEOUT_MS = 30_000;
+const CHILD_OPERATION_POST_TIMEOUT_MS = 30_000;
 export async function postChildOperation(apiBase: string, body: ChildOperationBody,
   timeoutMs: number = CHILD_OPERATION_POST_TIMEOUT_MS): Promise<ChildJobView> {
   const request = new AbortController();
@@ -196,9 +188,6 @@ export const CHILD_JOB_POLL_MS = 2_000;
 /** The operations route refuses a body naming more links than this (`CHILD_OPS_MAX_LINK_IDS` in src/link/child-ops-types.ts;
  *  gui/tests/remote-link-child-ops.test.tsx pins the copy). */
 export const CHILD_OPERATION_MAX_LINK_IDS = 64;
-/** Splits a bulk target list into the fewest groups of at most `size` ids, with sizes differing by at most one; a
- *  Home's link count is unbounded. Even groups never leave a one-id tail for a list longer than one, which the route
- *  would treat as a single-link request (a held link answers 409 for the whole request instead of a `busy` item). */
 export function chunkLinkIds(ids: readonly string[], size = CHILD_OPERATION_MAX_LINK_IDS): string[][] {
   const groups = Math.ceil(ids.length / size);
   const base = groups > 0 ? Math.floor(ids.length / groups) : 0;

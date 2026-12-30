@@ -16,8 +16,7 @@ function sameIdentity(left: RouteResult, right: RouteResult): boolean {
 
 /**
  * Whether `candidate` reaches exactly the concrete provider, model and account that the row's
- * canonical key reaches, through the read-only router of this exact configuration. Refused,
- * ambiguous, policy/combo or synthetic-suffix selectors are never proven.
+ * canonical key reaches, through the read-only router of this exact configuration.
  */
 export function proveExportSelector(config: OcxConfig, model: ExportModel, candidate: string): boolean {
   try {
@@ -42,11 +41,7 @@ export function proveExportSelector(config: OcxConfig, model: ExportModel, candi
   }
 }
 
-/**
- * Keep only candidates that claim no selector another row also claims. Every canonical/native/combo
- * key, including its synthetic Fast row, is reserved, so a candidate never displaces a different row
- * through first-wins normalization.
- */
+/** Keep only candidates that claim no selector another row also claims. */
 export function uniqueExportCandidates(
   models: readonly ExportModel[],
   candidates: readonly (string | undefined)[],
