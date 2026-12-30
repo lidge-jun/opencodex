@@ -44065,10 +44065,12 @@
 1	conversation scopes isolate entries with the same call id
 1	empty and oversized entries are ignored
 1	entries expire after the TTL
+1	escaped replay charges unique parts and skips repeated scans on rejected turns
 1	expired entries are swept on the next remember without a peek
 1	older entries are evicted when the entry cap is exceeded
 1	oldest valid entries are evicted when their combined size exceeds 256 KiB
 1	recorded reasoning is readable under the same call id and does not leak across ids
+1	shared aliases retain their byte charge until the last eviction at 4 MiB
 1	unscoped entries are rejected instead of sharing a process-wide namespace
 # issue #950 — tool-call reasoning replay invariant (openai-chat wire)
 1	CONTROL: canonical full-history tool round keeps reasoning_content

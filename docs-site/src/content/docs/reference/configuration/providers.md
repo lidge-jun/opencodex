@@ -1972,14 +1972,12 @@ raised output allowance would exceed that ceiling.
 
 ### Native Chat thinking replay
 
-These Chat reasoning lists also apply to native `/v1/chat/completions` tool-call continuation.
-The proxy preserves supplied `reasoning_content` and restores omitted reasoning from upstream
-JSON or SSE responses using tool-call ids. Original reasoning replay requires a stable
-`thread-id`, `session_id`, or `session-id` header on each request and the same provider, endpoint,
-model and credential. The cache is process-local and bounded; a restart, expiry, eviction, or
-missing conversation header uses the configured minimal placeholder instead. A placeholder
-cannot reconstruct lost reasoning. Clients should retain upstream `reasoning_content` in their
-assistant history for reliable resumed conversations.
+Native `/v1/chat/completions` preserves supplied `reasoning_content` and can restore omitted text from JSON or SSE tool calls. Send the same `thread-id`, `session_id`, or `session-id` header and use the same provider, endpoint, model and credential.
+Keep the original reasoning in assistant history when possible. A placeholder cannot recover lost text.
+
+The process-local cache holds up to 512 calls and 4 MiB of UTF-8 text. Parallel calls in the same scope share identical text. The proxy skips serialized scope and call ID pairs over 4 KiB. Entries expire after one idle hour or six hours from insertion.
+
+Native and translated Chat requests each allow 4 MiB of cached reasoning after JSON escaping. A turn that exceeds the remaining allowance gets the same placeholder or omission as a cache miss after restart, expiry, eviction or a missing conversation header. Smaller turns can still fit. Caller-supplied reasoning is exempt.
 
 When `preserveReasoningContentModels` is unset, DeepSeek Flash/Pro model names are recognized
 across versions, including `deepseek-v4.1-flash`, namespaced ids and gateway suffixes. Explicit
