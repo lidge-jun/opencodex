@@ -7,7 +7,6 @@ import { catalogModelSlug, invalidateCodexModelsCache, nativeModelRows, uniqueCa
 import {
   DEFAULT_SUBAGENT_MODELS,
   codexAutoStartEnabled,
-  deleteConfigTopLevelKey,
   hasOwnProvider,
   isValidProviderName,
   multiAgentGuidanceEnabled,
@@ -85,7 +84,7 @@ import { shadowCallTargetError } from "./shadow-call-validation";
 import { decisionModelRouteError, normalizeDecisionModelSelector } from "./decision-model-validation";
 import { comboConfigIssues, resolveComboId } from "../../combos/types";
 import { COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS } from "../../combos";
-import { clearConfigTopLevelDeletionIntent } from "../../config/rebase-provenance";
+import { clearConfigObjectChildDeletionIntent, clearConfigTopLevelDeletionIntent, deleteConfigObjectChildKey } from "../../config/rebase-provenance";
 import { preservedProviderOwnerConfigs, refreshPreservedProviderOwner } from "../../usage/user-cost-overlays";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { handleComboPageRoutes } from "./combo-page-routes";
@@ -302,11 +301,12 @@ async function publishedDeleteResponse(
     try { return await convergeCodexCatalog(); }
     catch { return { status: "failed", reason: "internal", phase: "gather", retryable: true, partialWrite: false }; }
   };
+  // The deletion is on disk. A combo with this ID that is there now was stored later.
+  clearConfigObjectChildDeletionIntent(config, "combos", [id]);
   const finalDelete = config.combos === undefined || Object.keys(config.combos).length === 0;
   if (finalDelete && Object.keys(persisted).length > 0) {
-    // The deleted row was published, but a newer cooperating writer created a
-    // combo before recovery read disk. Consume the deletion tombstone first so
-    // authoritative adoption retains that newer combo map.
+    // Another writer created a combo before recovery read disk. Consume an older deletion
+    // of the whole block first so authoritative adoption retains that newer combo map.
     clearConfigTopLevelDeletionIntent(config, ["combos"]);
     adoptPublishedCombos(config, persistedConfig, persisted, [id], clearSelection, clearCooldown);
     adoptPersistedCombos(config, persisted, Object.keys(persisted));
@@ -324,8 +324,7 @@ async function publishedDeleteResponse(
     await followUp();
     return configSaveStateUnknownResponse(req, config);
   }
-  // The final-combo deletion was confirmed on disk. Consume only this field's tombstone so a
-  // later cooperating save cannot reapply the already-committed top-level deletion to a new combo.
+  // A later cooperating save must not apply an older deletion of the whole block to a new combo.
   clearConfigTopLevelDeletionIntent(config, ["combos"]);
   const catalogRefresh = await followUp();
   return jsonResponse({ id, ...publishedComboWarning(catalogRefresh) }, 200, req, config);
@@ -979,8 +978,8 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
     try {
       withConfigMutationLockSync(() => {
         if (ifRevision !== null) assertStoredRevision(config, id, ifRevision);
-        delete config.combos![id];
-        if (Object.keys(config.combos!).length === 0) deleteConfigTopLevelKey(config, "combos");
+        // Not the whole block, even for the last one: another process may have stored a combo this one has not seen.
+        deleteConfigObjectChildKey(config, "combos", id);
         saveConfigPreservingClaudeCode(config);
         saved = true;
       });
@@ -991,7 +990,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (isConfigWriteRefusal(error)) throw error;
       if (!(error instanceof ConfigWritePublishedError)) {
         (config.combos ??= {})[id] = deletedCombo;
-        clearConfigTopLevelDeletionIntent(config, ["combos"]);
+        clearConfigObjectChildDeletionIntent(config, "combos", [id]);
         return jsonResponse({ error: "combo could not be deleted" }, 500);
       }
       adoptPublishedBaseline(config, error);

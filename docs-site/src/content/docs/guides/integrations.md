@@ -635,6 +635,10 @@ Back up the client configuration yourself, then remove unneeded entries or reduc
 exported model list before retrying. **Replace** does not bypass the limit. If the
 configuration must stay larger, manage it manually instead of using the client's switch on the Route page.
 
+**These files must be UTF-8 text.** A file in another encoding, for example a `.env` with a comment that was
+saved in a Windows code page, is left unchanged. Connect, Replace, disconnect and restore then refuse, and the
+message names the file. Save it as UTF-8 in your editor and try again.
+
 For GitHub Copilot Desktop App, the 4 MiB limit applies to the serialized managed provider
 and model rows, not to the size of `data.db`. Do not reduce the database to meet this limit.
 

@@ -263,6 +263,10 @@ dashboard renders the code in its own language (`gui/src/pages/integrations/reco
 | Claude Code | `opencodex-settings-change.json` beside the `settings.json` it changes, through links (`src/claude/intercept/settings-change.ts`) | The receipt for `NO_PROXY` |
 | Grok Build | None | Nothing: one file, replaced in one step, is the old or the new one |
 
+**Claude Code.** Claude Code and editors save `settings.json` without the lock. A change is made from one text of the file, and
+the file is compared with that text right before the rename. When it differs, the change starts over from the new text. After
+three attempts in total it reports `busy`. What such a program saves between that comparison and the rename is still replaced.
+
 **Connecting Codex.** The finished journal text is computed before `config.toml` is replaced and kept in the record. The write is
 proven when it was confirmed after the rename, or when the file still has the recorded identity (device, inode, size and
 modification time) and text. A proven write gets the finished journal. A `config.toml` that still holds the text from before
@@ -335,8 +339,8 @@ The dashboard shows the reason on the card. The switches of Codex and Claude Cod
 `conflict` or `unavailable`, because the request that switches them settles it. Switching Claude Code on settles it before the choice is saved, so a refusal leaves nothing half done. The other clients stay locked.
 
 **Claude Code.** `settings.json` holds the proxy token, so the record keeps digests of it. An interrupted connect whose write is
-proven gets its receipt. An earlier receipt comes back only for an interrupted disconnect, when `settings.json` still has the text
-from before and the receipt described its `NO_PROXY`. A connect drops an earlier receipt because it may describe another value.
+proven gets its receipt. An earlier receipt comes back only for a disconnect whose write is not proven, and only when it described the
+`NO_PROXY` of that time and `NO_PROXY` still holds that value. Other settings may have changed since. A connect drops an earlier receipt because it may describe another value.
 A step that fails after `settings.json` was replaced is settled the same way before the error is reported. A receipt that could not be
 written is tried once more, and then the record stays for the next writer. In a directory that never lets us write one
 (`EACCES`, `EPERM` or `EROFS`), no record stays, and a disconnect leaves our entries in `NO_PROXY`. An outdated receipt that cannot be

@@ -6,7 +6,7 @@ import { releaseWriterLockSync, tryHoldWriterLockSync, writerLockInUse } from ".
 import { removeAtomicLeftovers } from "../../lib/atomic-leftovers";
 import { ownRecordedOwner, recordedOwnerGone, type RecordedOwner } from "../../integrations/writer-lock-machine";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
-import { invalidateNoProxyReceipt, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
+import { invalidateNoProxyReceipt, noProxyReceiptDescribes, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
 
 const CHANGE_FILE = "opencodex-settings-change.json";
 const LOCK_WAIT_MS = 500;
@@ -135,7 +135,9 @@ function settle(configDir: string, target: string): void {
   } else if (landed) {
     // The entries it described are gone. A failed step may have put it back.
     if (receipt !== null && receipt === change.receipt.before && !invalidateNoProxyReceipt(configDir)) throw new Error("the outdated NO_PROXY receipt cannot be removed");
-  } else if (receipt === null && change.receipt.before !== null && change.receipt.beforeValid && current === change.before) {
+  } else if (receipt === null && change.receipt.before !== null && change.receipt.beforeValid
+    // Whoever saved the file since has not touched NO_PROXY, so the receipt is still needed to put it back.
+    && (current === change.before || (text !== null && noProxyReceiptDescribes(change.receipt.before, text)))) {
     writeNoProxyReceiptBytes(configDir, change.receipt.before);
   }
   removeAtomicLeftovers(target, change.holder.pid);
@@ -191,6 +193,11 @@ let lockedTarget: string | null = null;
 
 class SettingsRelinked extends Error {}
 
+/** Claude Code or an editor, which do not use our lock, saved settings.json meanwhile. */
+export class SettingsEdited extends Error {}
+
+const EDITED_ATTEMPTS = 3;
+
 export function withClaudeSettingsLock<T>(configDir: string, run: () => T): SettingsLockResult<T> {
   assertNotRealClaudeConfigUnderTest(configDir, join(configDir, "settings.json"), noProxyReceiptPath(configDir));
   mkdirSync(resolve(configDir), { recursive: true }); // Bun on Windows refuses a relative one that exists
@@ -204,13 +211,17 @@ export function withClaudeSettingsLock<T>(configDir: string, run: () => T): Sett
     // Linked elsewhere before the lock was taken: that file has a lock of its own.
     if (lockedFile(settings) !== target) return { ok: false, reason: "busy" };
     lockedTarget = target;
-    try { settle(configDir, target); } catch (error) {
-      console.warn(`[claude-settings] an interrupted change could not be settled: ${error instanceof Error ? error.message : String(error)}`);
-      return { ok: false, reason: "unreadable" };
+    for (let tries = 1; ; tries++) {
+      // Before every try, because the one before can have left its own change unsettled.
+      try { settle(configDir, target); } catch (error) {
+        console.warn(`[claude-settings] an interrupted change could not be settled: ${error instanceof Error ? error.message : String(error)}`);
+        return { ok: false, reason: "unreadable" };
+      }
+      try { return { ok: true, value: run() }; }
+      catch (error) { if (!(error instanceof SettingsEdited) || tries === EDITED_ATTEMPTS) throw error; }
     }
-    return { ok: true, value: run() };
   } catch (error) {
-    if (error instanceof SettingsRelinked) return { ok: false, reason: "busy" };
+    if (error instanceof SettingsRelinked || error instanceof SettingsEdited) return { ok: false, reason: "busy" };
     throw error;
   } finally {
     lockedTarget = null;
@@ -225,11 +236,13 @@ export function settleInterruptedClaudeSettings(configDir: string): SettingsLock
 
 export function recordClaudeSettingsChange<T>(
   configDir: string,
-  change: { kind: SettingsChange["kind"]; next: string; receipt: SettingsChange["receipt"] },
+  change: { kind: SettingsChange["kind"]; from: string | null; next: string; receipt: SettingsChange["receipt"] },
   steps: (publish: (write: (hooks: AtomicWriteHooks) => void) => void) => T,
 ): T {
   const settings = join(configDir, "settings.json"), target = lockedTarget ?? lockedFile(settings), path = recordPath(target);
   const before = textOf(target);
+  // "next" was made from this text. Written over any other, it would take back what was saved since.
+  if (before !== change.from) throw new SettingsEdited("settings.json changed meanwhile");
   const record: SettingsChange = {
     version: 1, kind: change.kind, configDir: resolve(configDir), holder: ownRecordedOwner(), at: new Date().toISOString(),
     before: before === null ? null : digest(before), next: digest(change.next), identity: null, landed: false, receipt: change.receipt,
@@ -242,6 +255,7 @@ export function recordClaudeSettingsChange<T>(
         syncBeforeRename: true,
         validateBeforeRename: destination => {
           if (lockedFile(settings) !== target || join(realpathSync(dirname(destination)), basename(destination)) !== target) throw new SettingsRelinked("settings.json was linked elsewhere");
+          if (textOf(target) !== before) throw new SettingsEdited("settings.json changed meanwhile");
         },
         afterTempWrite: tempPath => { record.identity = identityOf(tempPath); writeChange(path, record); },
       });
