@@ -240,7 +240,7 @@ describe("through the real transaction", () => {
       throw new Error("lost");
     });
     expect(lost).toMatchObject({ ok: false, phase: "swap", live: "unknown", stagesRetained: [prefix] });
-    expect(versionOf(transactionPackageIn(prefix))).toBe("2.0.0");
+    expect([versionOf(transactionPackageIn(prefix)), fixture.log.find(line => line.endsWith(basename(prefix)))]).toEqual(["2.0.0", expect.stringContaining("Keep it until ocx start works again")]);
   });
 
   test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a folder that cannot be read after the swap still gives a full result", async () => {

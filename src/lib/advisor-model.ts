@@ -8,12 +8,7 @@ export interface AdvisorWorkerRoute {
 
 const normalizeModelRef = (value: string): string => value.trim().toLowerCase();
 
-/**
- * Literal fallback when the worker provider is unavailable or router preview cannot resolve
- * the selector. A whole-string model id or a matching `provider/model` counts, trimmed and
- * case-insensitive. Runtime and native eligibility prefer the router's concrete destination,
- * including aliases; resolved combo and policy selectors never count as the worker.
- */
+/** Literal fallback for a worker without a provider or a selector the router cannot preview; resolved combo and policy selectors never count as the worker. */
 export function advisorModelMatchesWorker(ref: string, worker: AdvisorWorkerRoute): boolean {
   const advisor = normalizeModelRef(ref);
   const modelId = normalizeModelRef(worker.modelId);

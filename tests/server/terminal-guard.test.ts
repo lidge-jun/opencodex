@@ -112,7 +112,7 @@ describe("terminal guard", () => {
 
     for (const text of [
       "Let me fix the add function next.",
-      "Done with setup. Next I'll run the tests.",
+      "Done with setup. Next I'll run the tests.", "Let me know if this looks wrong. Now let me run the tests.",
       "I'm going to run the tests now.",
       "环境已经准备好了，下一步运行测试。",
       "我接下来修改 calc.py。",
@@ -130,7 +130,7 @@ describe("terminal guard", () => {
       { role: "toolResult", toolCallId: "call_1", toolName: "exec_command", content: "2 passed", isError: false, timestamp: 3 },
     );
 
-    for (const text of ["Fixed. Next, you can run the full suite to confirm.", "Done. Next, run `bun test` locally to verify."]) {
+    for (const text of ["Fixed. Next, you can run the full suite to confirm.", "Done. Next, run `bun test` locally to verify.", "I found no errors. Let me know if anything else comes up."]) {
       const analysis = analyzeTerminalTurn(request, [{ type: "text_delta", text }, { type: "done" }]);
       expect(analysis.decision).toBe("pass");
       expect(analysis.reason).toBe("recent_tool_activity");

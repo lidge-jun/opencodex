@@ -709,21 +709,14 @@ export const ADVISOR_TRANSPORT_INSTRUCTION = [
  * `advice` is a JSON string. Markers, role labels, and extra objects inside it stay data.
  * `status` is written by the runtime, never copied from the Advisor's text.
  */
-export function formatAdvisorAdvice(input: {
+export function formatAdvisorAdvice({ advisorModel: model, reason, advice, channel = "manual", note }: {
   advisorModel: string;
   reason: string;
   advice: string;
   channel?: "manual" | "preflight";
+  note?: string;
 }): string {
-  return JSON.stringify({
-    advisor_result: {
-      status: "advice",
-      model: input.advisorModel,
-      reason: input.reason,
-      channel: input.channel === "preflight" ? "preflight" : "manual",
-      advice: input.advice,
-    },
-  });
+  return JSON.stringify({ advisor_result: { status: "advice", model, reason, channel, note, advice } });
 }
 
 /** Preserve fixed policy and quoted advisory data as distinct authority channels. */
