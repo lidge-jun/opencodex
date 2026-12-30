@@ -186,36 +186,28 @@ export function buildAnthropicModelInfos(
     const advertised = typeof ceiling === "number" && ceiling > 0 ? Math.min(ONE_MILLION, ceiling) : ONE_MILLION;
     out.push({ ...base, id, display_name: `${base.display_name} · 1M`, max_input_tokens: advertised });
   };
-  // Publish a Fast sibling beside a row, following `push1mVariant` rather than the `fastMode`
+  // Publish a synthetic sibling beside a row, following `push1mVariant` rather than the `fastMode`
   // rewrite below: `fastMode` is a global switch with no per-request choice, so it REPLACES the
   // listed id, while a selector has to leave the default pickable beside it.
-  const pushFastVariant = (base: AnthropicModelInfo) => {
-    const id = `${base.id}--fast`;
+  const pushMarkedVariant = (base: AnthropicModelInfo, id: string, marker: "Fast" | "Persistent") => {
     // A real model always wins its own id, whatever the iteration order.
     if (realDiscoveryIds.has(id) || seen.has(id)) return;
     seen.add(id);
-    const fast = {
+    const variant = {
       ...base,
       id,
-      display_name: `${base.display_name} · Fast`,
-      // Fast picks a different tier/variant, so the picker line says so like the name does.
-      ...(base.description === undefined ? {} : { description: `${base.description} · Fast` }),
+      display_name: `${base.display_name} · ${marker}`,
+      // The marker picks a different tier or mode, so the picker line says so like the name does.
+      ...(base.description === undefined ? {} : { description: `${base.description} · ${marker}` }),
     };
-    out.push(fast);
-    return fast;
+    out.push(variant);
+    return variant;
   };
-  const pushPersistentVariant = (base: AnthropicModelInfo) => {
-    const id = persistentSelectorId(base.id);
-    if (realDiscoveryIds.has(id) || seen.has(id)) return;
-    seen.add(id);
-    const persistent = {
-      ...base,
-      id,
-      display_name: `${base.display_name} · Persistent`,
-      ...(base.description === undefined ? {} : { description: `${base.description} · Persistent` }),
-    };
-    out.push(persistent);
-    return persistent;
+  const pushFastVariant = (base: AnthropicModelInfo) => pushMarkedVariant(base, `${base.id}--fast`, "Fast");
+  const pushPersistentVariant = (base: AnthropicModelInfo, contextWindow: number | undefined, maxInputTokens?: number) => {
+    if (persistentEligible?.(base.id) === false) return;
+    const persistent = pushMarkedVariant(base, persistentSelectorId(base.id), "Persistent");
+    if (persistent) push1mVariant(persistent, contextWindow, maxInputTokens);
   };
   for (const slug of nativeSlugs) {
     const id = idStyle === "readable" ? claudeCodeNativeAlias(slug) : aliasForRoute("native", slug);
@@ -237,11 +229,8 @@ export function buildAnthropicModelInfos(
       if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
     }
     if (idStyle === "readable" && nativeModelSupportsPersistent(slug)) {
-      for (const base of fast ? [info, fast] : [info]) {
-        if (persistentEligible?.(base.id) === false) continue;
-        const persistent = pushPersistentVariant(base);
-        if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
-      }
+      pushPersistentVariant(info, nativeWindow, nativeMaxInput);
+      if (fast) pushPersistentVariant(fast, nativeWindow, nativeMaxInput);
     }
   }
   const nativeEnd = out.length;
