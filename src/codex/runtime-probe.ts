@@ -152,7 +152,7 @@ function readBoundedBundleIdentifier(path: string): string | null {
 }
 
 /** Exec-free bundle-identity eligibility; signature trust is enforced at the exec boundary. */
-export function macCodexAppIdentityMatches(command: string, deps: ResolveCodexRuntimeDeps): boolean {
+function macCodexAppIdentityMatches(command: string, deps: ResolveCodexRuntimeDeps): boolean {
   const bundle = macCodexAppBundleFor(command, deps);
   if (!bundle) return true;
   try {

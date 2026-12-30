@@ -45,15 +45,15 @@ recovery, and continuation send reporters claim the workflow slot at the executo
 credential validation. A post-rewrite refusal consumes zero slots for that attempt, and an optional
 rebuild consumes one slot when its executor runs. A destination with Advisor forwarding disabled
 uses its ordinary reporter even when the inbound catalog declares Advisor.
-`tests/responses/explicit-empty-tool-catalog-history.test.ts` covers these continuation boundaries
+tests/responses/explicit-empty-tool-catalog-history.test.ts covers these continuation boundaries
 and normalization across adapter/run-turn JSON/SSE. The real direct Messages planner and delivery
-share one signed-history translation budget in `tests/responses/current-turn-tool-catalog-direct.test.ts`.
+share one signed-history translation budget in tests/responses/current-turn-tool-catalog-direct.test.ts.
 Namespace restoration must also name a current canonical identity; an ambiguous historical bare
 alias is refused while the current canonical spelling stays callable. The two identity directions
-are covered by `tests/responses/current-turn-tool-catalog-namespace.test.ts` on both delivery lanes.
+are covered by tests/responses/current-turn-tool-catalog-namespace.test.ts on both delivery lanes.
 
-`tests/responses/turn-membership.test.ts` covers token and scope controls;
-`tests/responses/turn-membership-ingress.test.ts` proves actual ingress-to-supplier
+tests/responses/turn-membership.test.ts covers token and scope controls;
+tests/responses/turn-membership-ingress.test.ts proves actual ingress-to-supplier
 request equality against the buffered reference and refusal of keyless ownership.
 `src/server/responses/adapter-delivery.ts` passes a per-response item-ID factory into
 `src/bridge/sse.ts` only for the negotiated canonical Chat streaming path. Each message,
@@ -85,4 +85,4 @@ Translated union Combo admission and final child preparation share the hosted Ad
 A combo bridge child inherits the intersection of the ingress scope and the current
 configured-key scope at dispatch.
 
-A strict replay miss ends preparation before recovery or upstream dispatch. For a direct canonical ChatGPT route, request preparation records the requested model and effort, provider, and route trace using request metadata and a route preview. `tests/codex-integration/issue-702-expired-replay-state.test.ts` covers the resulting zero-send log row.
+A strict replay miss ends preparation before recovery or upstream dispatch. For a direct canonical ChatGPT route, request preparation records the requested model and effort, provider, and route trace using request metadata and a route preview. tests/codex-integration/issue-702-expired-replay-state.test.ts covers the resulting zero-send log row.

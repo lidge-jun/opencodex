@@ -19,6 +19,11 @@ subsystem. That is the whole job.
 If you cannot write a sentence in the present tense about how the system behaves today, it is not a
 structure doc.
 
+Structure docs describe architecture contracts and source ownership. They do not maintain a roster
+of individual test files or repeat ordinary regression-coverage paths. Keep test-file paths in
+backticks only for an `INV-*` enforcement binding in `overview.md` or for explicit security-invariant
+evidence. Describe other verification in terms of the contract it protects.
+
 ## Layout rules
 
 - File names are kebab-case, start with a letter, and sit at most one directory deep:
@@ -108,8 +113,8 @@ choice, why, and consequences.
 ## Invariants
 
 [`overview.md`](overview.md) is the invariant index. Each entry needs a stable `INV-<AREA>-NN` id, and a
-bound entry adds an `Enforced by` line naming exactly one `tests/**.test.ts` path, with that id repeated
-in a comment inside the test. These comments are machine-checked anchors.
+bound entry adds an `Enforced by` line naming exactly one test path, with that id repeated in a comment
+inside the test. These comments are machine-checked anchors.
 Keep each one with the behavioral test or static guard that enforces the invariant.
 Never bind an invariant to a throwaway grep of implementation source.
 
@@ -136,7 +141,7 @@ violated is worse than admitting the gap: it converts an open question into fals
 
 ## What the gate checks
 
-`bun run structure:check` — also run by `tests/ci-workflows/structure-ssot.test.ts`, so it blocks CI —
+`bun run structure:check` — also run by tests/ci-workflows/structure-ssot.test.ts, so it blocks CI —
 verifies that:
 
 - every doc on disk is in the manifest and every manifest doc exists, exactly once, with a failure

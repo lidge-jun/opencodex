@@ -7,7 +7,7 @@ import { hasSpendableCodexCredits } from "./quota-types";
 import { getCodexAccountCooldownUntil, scopedHealthFor, type CodexQuotaScope } from "./routing/health-store";
 import { nextQuotaQueryDelay } from "./quota-query-backoff";
 
-export type PoolCreditPolicyConfig = Readonly<Pick<OcxConfig, "creditCodexAccountIds" | "codexAccounts">>;
+type PoolCreditPolicyConfig = Readonly<Pick<OcxConfig, "creditCodexAccountIds" | "codexAccounts">>;
 type PoolContext = { kind: "pool"; accountId: string };
 
 // Keep live policy references private: they must not enter DTOs or serialized auth context.

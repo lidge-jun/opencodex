@@ -322,9 +322,6 @@ function resolveDevinMaxOutputTokens(
     ?? positiveTokenCount(catalogRow?.maxOutputTokens);
 }
 
-/** Pure test seam; runtime uses the same resolver immediately before dispatch. */
-export const resolveDevinMaxOutputTokensForTests = resolveDevinMaxOutputTokens;
-
 /** The classifier reads the selected UID's catalog input window, capped by configured limits. */
 function resolveDevinContextWindow(
   provider: OcxProviderConfig,
@@ -344,14 +341,14 @@ function resolveDevinContextWindow(
 /** Pure test seam for configured caps and selected-row lookup. */
 export const resolveDevinContextWindowForTests = resolveDevinContextWindow;
 
-export class DevinMissingCredentialError extends Error {
+class DevinMissingCredentialError extends Error {
   constructor() {
     super("Devin live transport requires a Devin API key. Run ocx login devin to sign in with your Cognition/Devin account.");
     this.name = "DevinMissingCredentialError";
   }
 }
 
-export function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
+function resolveDevinToken(provider: OcxProviderConfig, headers?: Headers): string {
   const providerKey = provider.apiKey?.trim();
   if (providerKey) return providerKey;
   const forwarded = headers?.get("authorization") ?? headers?.get("Authorization");
@@ -530,7 +527,7 @@ function mapOneMessage(
   return undefined;
 }
 
-export function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | undefined {
+function mapOcxToolsToDevin(tools: OcxTool[] | undefined): ToolDef[] | undefined {
   if (!tools || tools.length === 0) return undefined;
   return tools.map((tool) => ({
     name: tool.name,
@@ -586,14 +583,6 @@ function mapDevinToolCallStart(
     };
   }
   return { type: "tool_call_start", id, name: restoredName };
-}
-
-export function mapDevinToolCallStartForTests(
-  id: string,
-  name: string,
-  tools: OcxTool[] | undefined,
-): DevinMappedToolCallStart {
-  return mapDevinToolCallStart(id, name, buildDevinReturnedToolNameMap(tools));
 }
 
 /** Create the native Devin adapter with bounded per-instance cascade-ID state. */

@@ -57,7 +57,7 @@ import {
 
 export { hubCodexDesktopReadinessLine } from "./codex-shim-readiness";
 
-export interface ClientCommandDeps extends RuntimeApiDeps {
+interface ClientCommandDeps extends RuntimeApiDeps {
   lifecycleLockDeps?: ClientLifecycleLockDeps;
   catalogProbeDeps?: ClientCatalogProbeDeps;
   linkTeardownDeps?: {
@@ -70,7 +70,7 @@ export interface ClientCommandDeps extends RuntimeApiDeps {
   probeLinkTunnel?: () => Promise<LinkTunnelStatus>;
 }
 
-export interface ClientCatalogProbeDeps extends CatalogCompatibilityDeps {
+interface ClientCatalogProbeDeps extends CatalogCompatibilityDeps {
   /** Injected in tests; defaults to reading the materialized client catalog off disk. */
   readCatalogBody?: () => string | null;
   /**
@@ -84,7 +84,7 @@ export interface ClientCatalogProbeDeps extends CatalogCompatibilityDeps {
   selectedCodexRuntime?: ResolvedCodexRuntime;
 }
 
-export const CONNECT_USAGE = `Usage:
+const CONNECT_USAGE = `Usage:
   ocx connect --link --key-stdin --tunnel-port <port> --link-id <id>
       [--clients <id,...>] [--catalog-timeout <seconds>] [--no-sync]
   ocx connect <url> [--management-url <url>]
@@ -97,7 +97,7 @@ export const CONNECT_USAGE = `Usage:
   ocx connect revoke --admin-token-stdin [--json]
   Link client ids: ${ROUTE_CLIENT_IDS.join(", ")}`;
 
-export const DISCONNECT_USAGE = `Usage:
+const DISCONNECT_USAGE = `Usage:
   ocx disconnect [--keep-catalog] [--recover-config --yes] [--json] [--expect-link <link id>]
   ocx disconnect --orphaned-token --yes [--json]`;
 
@@ -350,7 +350,7 @@ function readinessLine(status: ClientConnectionStatus): string {
   return `Local Codex CLI: ${label}${status.readinessReason ? ` (${terminalSafeText(status.readinessReason)})` : ""}`;
 }
 
-export type ConnectCompletionReport = {
+type ConnectCompletionReport = {
   readonly lines: readonly string[];
   /** Non-null when `ocx connect` must exit non-zero rather than report success. */
   readonly failure: string | null;

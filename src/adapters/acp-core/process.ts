@@ -44,7 +44,7 @@ function isInside(child: string, parent: string): boolean {
   return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-export interface CreateWorkspaceOptions {
+interface CreateWorkspaceOptions {
   home: string;
   prefix: string;
   label: string;
@@ -275,7 +275,7 @@ export function reapAcpProcessTree(child: AcpChildProcess, options: AcpReapOptio
     : reapPosixGroup(child, child.pid, options, unconfirmed);
 }
 
-export type AcpProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
+type AcpProcessRegistry = Pick<OwnedProcessShutdownRegistry, "track" | "killAll" | "size">;
 
 export function createAcpProcessRegistry(kill?: (pid: number) => void): AcpProcessRegistry {
   return createOwnedProcessShutdownRegistry(kill);
@@ -298,7 +298,7 @@ export function trackAcpChild(
   return release;
 }
 
-export interface BoundedCliOptions {
+interface BoundedCliOptions {
   label: string;
   cwd: string;
   env: Record<string, string>;

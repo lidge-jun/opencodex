@@ -107,10 +107,6 @@ export function assertCursorFilters(
   if (actual !== expected) throw new InvalidCursorError();
 }
 
-export function filterKeyFor(filters: Record<string, unknown>): string {
-  return stableFilterKey(filters);
-}
-
 export function verdictCursor(asOf: number, projectionKey: string, filters: Record<string, unknown>): VerdictCursorPayload {
   return { v: LAB_QUERY_CURSOR_VERSION, k: "verdicts", a: asOf, p: projectionKey, f: stableFilterKey(filters) };
 }

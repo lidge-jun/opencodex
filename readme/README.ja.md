@@ -151,18 +151,6 @@ ocx start                         # プロキシとダッシュボードが loca
 <table>
 <tbody>
 <tr>
-<td width="180"><a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"><img src="../assets/sponsors/orcarouter.png" alt="OrcaRouter" width="150"></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme">OrcaRouter</a> に感謝します。OrcaRouter は本番の AI 向けに作られた OpenAI 互換の AI ゲートウェイです。すべてのプロンプトを採点して基準を満たすモデルへ送る適応型ルーティング、自動 failover、コードとして書けるルーティングルール、プロンプトキャッシュ付きのマークアップなしプロバイダー価格、そして 200 以上のモデルへのすべての呼び出しに付くガードレール・エージェントファイアウォール・リクエストログを備えています。Add provider ピッカーで <code>OrcaRouter</code> を選ぶか <code>ocx provider add orcarouter</code> を実行してください。適応型ルーターは <code>orcarouter/auto</code> です。</td>
-</tr>
-<tr>
-<td width="180"><a href="https://tokenlab.sh/r/OPENCODEX"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/tokenlab-dark.png"><img src="../assets/sponsors/tokenlab-light.png" alt="TokenLab" width="150"></picture></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> に感謝します。TokenLab はコーディングエージェントに主要モデル向けの API キーを 1 つだけ提供し、OpenAI Responses と Chat Completions、Anthropic Messages、Gemini ネイティブ API の各形式に、ストリーミングとツール呼び出し込みで対応しています。MCP サーバーとエージェント Skills も用意されており、簡単に組み込めます。配信モードを選び、使った分だけ支払えます。Add provider ピッカーで <code>TokenLab</code> を選ぶか <code>ocx provider add tokenlab</code> を実行してください。<br><sub>TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。</sub></td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
-<td>このプロジェクトを支援してくださる <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> に感謝します。RunAPI は統合 AI API ゲートウェイで、1 つの API キーで OpenAI、Anthropic、Google、xAI、DeepSeek、Alibaba、Moonshot などの 200 以上のモデルのカタログを利用できます。モデルに応じて、OpenAI Chat Completions と Responses、Anthropic Messages、Gemini ネイティブ API の各形式に対応しています。スマートルーティングにより、自動フェイルオーバー付きで高速かつ安定したアクセスを実現します。料金は従量課金制で、価格は公式 API 料金のわずか 10% からです。Add provider ピッカーで <code>RunAPI</code> を選ぶか <code>ocx provider add runapi</code> を実行してください。</td>
-</tr>
-<tr>
 <td width="180"><a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/cometapi-dark.png"><img src="../assets/sponsors/cometapi-light.png" alt="CometAPI" width="150"></picture></a></td>
 <td>このプロジェクトを支援してくださる <a href="https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main">CometAPI</a> に感謝します。CometAPI は OpenAI 互換のマルチモデル API ゲートウェイで、GPT、Grok、Gemini、DeepSeek を含む 480 以上の AI モデルを、1 つのエンドポイントと 1 つの API キーで利用できます。プロバイダーごとに API キーや請求設定を使い分けることなく、コーディングのワークフロー全体でモデルを切り替えられます。料金は明瞭な従量課金制です。Add provider ピッカーで <code>CometAPI</code> を選ぶか <code>ocx provider add cometapi</code> を実行してください。</td>
 </tr>

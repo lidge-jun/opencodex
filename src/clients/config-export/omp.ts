@@ -1,7 +1,8 @@
 // Oh My Pi config export.
-import { filterDirectModeBareNative, type PiModelEntry, type ExportModel, type ExportContext, type ManagedContribution } from "./contracts";
+import { filterDirectModeBareNative, type PiModelEntry, type ExportModel, type ExportContext } from "./contracts";
 import { PI_API_DIALECT, OPENCODE_PROVIDER_ID, LOOPBACK_API_KEY_PLACEHOLDER } from "./constants";
-import { normalizeExportModels, inputModalitiesForClient, exportModelLabel, authoritativeContextWindow, outputBudgetFor, singleFragment } from "./model-metadata";
+import { exportModelList, inputModalitiesForClient, exportModelLabel, outputBudgetFor } from "./model-metadata";
+import { providerExport } from "./provider-exports";
 
 
 /**
@@ -47,17 +48,16 @@ function ompEfforts(model: ExportModel): string[] {
 
 /** omp's models.yml is Pi-like, but it supports effort metadata and a per-model API dialect. */
 export function buildOmpClientConfig(ctx: ExportContext): OmpGeneratedConfig {
-  const models: OmpModelEntry[] = [];
-  for (const model of normalizeExportModels(filterDirectModeBareNative(ctx.models, ctx.config))) {
+  const roster = filterDirectModeBareNative(ctx.models, ctx.config);
+  const models = exportModelList<OmpModelEntry>(roster, (model, context) => {
     const input = inputModalitiesForClient("pi", model.inputModalities);
-    if (input === null) continue;
+    if (input === null) return undefined;
     const entry: OmpModelEntry = {
       id: model.namespaced,
       name: exportModelLabel(model),
       input,
       ...(model.native && model.provider === "openai" ? { api: "openai-responses" } : {}),
     };
-    const context = authoritativeContextWindow(model.contextWindow);
     if (context !== undefined) {
       entry.contextWindow = context;
       entry.maxTokens = outputBudgetFor(context, model);
@@ -72,8 +72,8 @@ export function buildOmpClientConfig(ctx: ExportContext): OmpGeneratedConfig {
         ...(defaultLevel && efforts.includes(defaultLevel) ? { defaultLevel } : {}),
       };
     }
-    models.push(entry);
-  }
+    return entry;
+  });
   return {
     providers: {
       [OPENCODE_PROVIDER_ID]: {
@@ -86,12 +86,5 @@ export function buildOmpClientConfig(ctx: ExportContext): OmpGeneratedConfig {
   };
 }
 
-export function summarizeOmp(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = (document as OmpGeneratedConfig | undefined)?.providers?.[OPENCODE_PROVIDER_ID]?.models ?? [];
-  return { modelCount: models.length, modelsWithoutLimits: models.filter(model => model.contextWindow === undefined).length };
-}
-
-export function buildOmpContribution(ctx: ExportContext): ManagedContribution {
-  const doc = buildOmpClientConfig(ctx);
-  return singleFragment("omp", ["providers", OPENCODE_PROVIDER_ID], doc.providers[OPENCODE_PROVIDER_ID]);
-}
+export const { summarize: summarizeOmp, buildContribution: buildOmpContribution } =
+  providerExport("omp", buildOmpClientConfig);

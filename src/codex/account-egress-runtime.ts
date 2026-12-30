@@ -44,7 +44,7 @@ export class CodexAccountRouteUnavailableError extends Error {
   override readonly name = "CodexAccountRouteUnavailableError";
 }
 
-export const CODEX_POOL_PROVIDER = "openai";
+const CODEX_POOL_PROVIDER = "openai";
 
 const UNREADABLE = "Codex account routing configuration could not be loaded; refusing to send without it";
 
@@ -67,7 +67,7 @@ interface CodexAccountRouting {
   account?: PoolAccountRoute;
 }
 
-export interface CodexAccountRoutingOptions {
+interface CodexAccountRoutingOptions {
   config?: CodexAccountEgressConfig;
   newLogin?: boolean;
 }

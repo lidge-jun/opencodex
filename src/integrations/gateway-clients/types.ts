@@ -30,6 +30,7 @@ export const GATEWAY_NOTE_TEXT = {
   "no-google-sign-in": "In gateway mode the app does not use the Google sign-in.",
   "agy-follows-app": "agy follows this file unless it is connected on its own.",
   "settings-not-json": "The Antigravity settings file must contain strict JSON. Remove comments, trailing commas or syntax errors, then connect again.",
+  "settings-not-utf8": "The Antigravity settings file is not UTF-8 text, and changing it would damage the characters in it. Save it as UTF-8, then try again.",
   "settings-not-object": "The Antigravity settings file must contain a JSON object.",
   "no-restore-record": "No restore record exists (connected outside OpenCodex), so disconnect cannot restore your previous settings.",
   "new-terminal": "Open a new terminal to pick up the agy function.",

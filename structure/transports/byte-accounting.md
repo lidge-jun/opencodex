@@ -51,13 +51,13 @@ charged to the request translator budget when supplied by delivery or empty-comp
 These charges do not borrow the bridge's WeakMap event leases or the parser's call leases.
 
 ACP host-tool capture uses the iterative JSON byte counter with depth and value-count limits
-before serializing arguments for the host. The [adapter contract](../adapters/registry.md) defines the limits. Claude Messages translation charges same-model native reasoning incrementally during decoding, at the memory the decoded blob holds: one byte per character, or two when it needs UTF-16 storage. That charge is released immediately before the full translated body is charged as `request_copies`, because the body owns those same replay strings. The Antigravity direct plan retains its separately decoded conversation until the plan is released. The translated body reaches the Responses handler as parsed data bound to its one internal Request (`src/server/claude-internal-request.ts`), so no JSON string or UTF-8 copy exists to reserve. `src/lib/detached-json.ts` gives that Request its own containers, sharing only immutable strings, so the contents of string values are not copied. Building it reserves three times the body's serialized size without those contents, and then keeps that size as a charge. Object keys, numbers, punctuation and the quotes of strings all count. This is the reservation the former serialization made, minus the text it no longer copies, so no body is charged more than before. `tests/claude-integration/claude-request-copy-budget.test.ts` checks that. This budget counts serialized size. It does not bound the memory that a body's objects and arrays take, which can be larger. JSON strings built after the handoff are not part of this charge, and were not before. Compaction recovery and the OpenAI Chat adapter reserve theirs in the same budget. The OpenAI Responses adapter only records its final body, and a Combo child's request is not counted. Nor is it an upper bound for text. It counts JSON UTF-8 bytes, while one character above U+00FF anywhere in a request, such as an emoji, makes the parser store all of its strings at 2 bytes per character, so text can hold up to twice what is charged. JavaScript cannot see how a string is stored, and charging double for every such request would refuse long conversations that fit today (#10014). A replay-related translation-buffer refusal recommends switching models before `/compact`, since compaction on the same model replays the same history. `tests/claude-integration/claude-native-replay-budget.test.ts` covers admission and refusal, and `claude-native-reasoning-flood.test.ts` beside it covers the full two-turn replay.
+before serializing arguments for the host. The [adapter contract](../adapters/registry.md) defines the limits. Claude Messages translation charges same-model native reasoning incrementally during decoding, at the memory the decoded blob holds: one byte per character, or two when it needs UTF-16 storage. That charge is released immediately before the full translated body is charged as `request_copies`, because the body owns those same replay strings. The Antigravity direct plan retains its separately decoded conversation until the plan is released. The translated body reaches the Responses handler as parsed data bound to its one internal Request (`src/server/claude-internal-request.ts`), so no JSON string or UTF-8 copy exists to reserve. `src/lib/detached-json.ts` gives that Request its own containers, sharing only immutable strings, so the contents of string values are not copied. Building it reserves three times the body's serialized size without those contents, and then keeps that size as a charge. Object keys, numbers, punctuation and the quotes of strings all count. This is the reservation the former serialization made, minus the text it no longer copies, so no body is charged more than before. tests/claude-integration/claude-request-copy-budget.test.ts checks that. This budget counts serialized size. It does not bound the memory that a body's objects and arrays take, which can be larger. JSON strings built after the handoff are not part of this charge, and were not before. Compaction recovery and the OpenAI Chat adapter reserve theirs in the same budget. The OpenAI Responses adapter only records its final body, and a Combo child's request is not counted. Nor is it an upper bound for text. It counts JSON UTF-8 bytes, while one character above U+00FF anywhere in a request, such as an emoji, makes the parser store all of its strings at 2 bytes per character, so text can hold up to twice what is charged. JavaScript cannot see how a string is stored, and charging double for every such request would refuse long conversations that fit today (#10014). A replay-related translation-buffer refusal recommends switching models before `/compact`, since compaction on the same model replays the same history. tests/claude-integration/claude-native-replay-budget.test.ts covers admission and refusal, and `claude-native-reasoning-flood.test.ts` beside it covers the full two-turn replay.
 
 Native Ollama late-output attribution uses `src/lib/json-byte-size.ts` to count the
 parts as one JSON string before constructing its caption. The exact count includes
 one pair of quotes, escaping, UTF-8 and surrogate pairs spanning parts, without a
 joined or encoded measurement copy. The cumulative 256 KiB request budget admits
-its exact boundary; `tests/providers/ollama/ollama-native-v4.test.ts` covers this rule.
+its exact boundary; tests/providers/ollama/ollama-native-v4.test.ts covers this rule.
 Adapter-build budget refusals use the existing HTTP 413 formatter in initial and recovery
 builds. Its wire error type/code is `request_too_large`, with the standard translation-buffer
 message; `translation_buffer_limit` is the internal verdict. Ollama endpoint and adapter
@@ -86,9 +86,9 @@ larger than the input text. `src/server/json-serialized-bytes.ts` walks iterativ
 JSON declarations of 2–16 MiB can guide buffer growth, never admission. When both declared and received sizes reach 2 MiB, JSON decoding uses a view; multipart keeps an exact-size buffer.
 Wire and decoded sizes are captured before release, so request-body facts,
 translator-budget observations, inbound reservations, limits, and error envelopes are unchanged.
-`tests/usage/request-decompress.test.ts` covers wire-copy release, exact accounting across codecs and Unicode/numeric normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input, and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
+tests/usage/request-decompress.test.ts covers wire-copy release, exact accounting across codecs and Unicode/numeric normalization, UTF-8 counting without encoded copies, release after malformed or optional empty input, and serialized-length parity with `JSON.stringify` including nesting it cannot walk.
 
-An encoded request body's decoded size is bounded by its ratio as well as by the inbound limit (#3023): `decodeRequestBody` passes zlib a `maxOutputLength` of max(8 MiB, 200 x its wire bytes), never above the inbound limit (`compressedBodyDecodeLimit`), so inflation stops there and memory and time are bounded by it. A 2,067-byte zstd frame inflates to 64 MiB, so before this bound one tiny request could allocate up to the whole inbound limit. A body past the ratio bound fails with `CompressionRatioExceededError`, a `DecompressedBodyTooLargeError` (413 on every route that maps one) whose message names the compression-bomb guard and does not advise raising `maxInboundBodyBytes`. A body that decodes to 8 MiB or less is never refused for its ratio. The bound applies to every encoded body, a local Codex's own zstd included. Decoding is synchronous, so one decode runs at a time, but decoded bodies stay alive while their requests run; so an encoded body on a JSON data route joins the shared inbound budget (`withRaisedInboundBodyAdmission` in `src/server/inbound-body-admission.ts`) at every inbound limit, not only a raised one. It reserves what a body of its declared wire bytes is expected to decode to (`compressedBodyReservation`: 4 x wire bytes, at least 8 MiB, never above the ratio bound; or the whole limit without a declaration) before a byte is read. `decodeRequestBody` stops at that reservation, and a larger body first grows it to the ratio bound, waiting ahead of queued uploads for at most 120 seconds, then decodes again. One grown body at a time may take the total past the capacity, so growing bodies never wait for each other and the total stays below the capacity plus one body; without room it is refused with 503 `server_busy` and `Retry-After: 5`. The reader then sets the reservation to the measured size, growing it the same way when normalized numbers make the parsed body longer, and it ends when the response settles; a body that does not fit waits in the budget's queue or is refused with 503 `server_busy`, unread. Identity bodies at the default limit stay ungated, as before. `tests/server/inbound-encoded-body-budget.test.ts` covers the reservation, the growth, the shrink, the release and a refusal while identity bodies pass. Three frame shapes are pinned to what the runtime's zstd does: a truncated frame decodes to its complete blocks only (no error; the data plane then answers 400 because the JSON does not parse), concatenated frames decode in full with the ratio bound counting their total, and a frame header asking for a window above 128 MiB (zstd's default `windowLogMax` of 27) is refused before any output (400), while one at 128 MiB is accepted; since decoding is synchronous, at most one such window buffer exists at a time. `tests/usage/request-decompress-ratio.test.ts` covers zstd and gzip bombs, the floor, an ordinary body above it, the unchanged absolute limit, the data-plane 413, and the three frame shapes. A client JSON body may hold at most 1,000,000 objects and arrays (`MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`). `JsonContainerCounter` counts them on the decoded bytes before `JSON.parse`, skips strings, and works over any chunk split. The shared reader counts an uncompressed body while it arrives and cancels the upload at the limit. A refusal is `TooManyJsonContainersError`, a `DecompressedBodyTooLargeError`: 413 on every route that maps one, 400 on Chat Completions, a 413 error frame on a WebSocket. It is decided before a provider is chosen. Handlers with their own reader use the same counter: live calls, native Gemini, the Claude intercept listener, and WebSocket frames. A `Request` the proxy builds from an accepted body is marked with `markInternalRequestBody` and is not counted again, because translation can add objects.
+An encoded request body's decoded size is bounded by its ratio as well as by the inbound limit (#3023): `decodeRequestBody` passes zlib a `maxOutputLength` of max(8 MiB, 200 x its wire bytes), never above the inbound limit (`compressedBodyDecodeLimit`), so inflation stops there and memory and time are bounded by it. A 2,067-byte zstd frame inflates to 64 MiB, so before this bound one tiny request could allocate up to the whole inbound limit. A body past the ratio bound fails with `CompressionRatioExceededError`, a `DecompressedBodyTooLargeError` (413 on every route that maps one) whose message names the compression-bomb guard and does not advise raising `maxInboundBodyBytes`. A body that decodes to 8 MiB or less is never refused for its ratio. The bound applies to every encoded body, a local Codex's own zstd included. Decoding is synchronous, so one decode runs at a time, but decoded bodies stay alive while their requests run; so an encoded body on a JSON data route joins the shared inbound budget (`withRaisedInboundBodyAdmission` in `src/server/inbound-body-admission.ts`) at every inbound limit, not only a raised one. It reserves what a body of its declared wire bytes is expected to decode to (`compressedBodyReservation`: 4 x wire bytes, at least 8 MiB, never above the ratio bound; or the whole limit without a declaration) before a byte is read. `decodeRequestBody` stops at that reservation, and a larger body first grows it to the ratio bound, waiting ahead of queued uploads for at most 120 seconds, then decodes again. One grown body at a time may take the total past the capacity, so growing bodies never wait for each other and the total stays below the capacity plus one body; without room it is refused with 503 `server_busy` and `Retry-After: 5`. The reader then sets the reservation to the measured size, growing it the same way when normalized numbers make the parsed body longer, and it ends when the response settles; a body that does not fit waits in the budget's queue or is refused with 503 `server_busy`, unread. Identity bodies at the default limit stay ungated, as before. tests/server/inbound-encoded-body-budget.test.ts covers the reservation, the growth, the shrink, the release and a refusal while identity bodies pass. Three frame shapes are pinned to what the runtime's zstd does: a truncated frame decodes to its complete blocks only (no error; the data plane then answers 400 because the JSON does not parse), concatenated frames decode in full with the ratio bound counting their total, and a frame header asking for a window above 128 MiB (zstd's default `windowLogMax` of 27) is refused before any output (400), while one at 128 MiB is accepted; since decoding is synchronous, at most one such window buffer exists at a time. tests/usage/request-decompress-ratio.test.ts covers zstd and gzip bombs, the floor, an ordinary body above it, the unchanged absolute limit, the data-plane 413, and the three frame shapes. A client JSON body may hold at most 1,000,000 objects and arrays (`MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`). `JsonContainerCounter` counts them on the decoded bytes before `JSON.parse`, skips strings, and works over any chunk split. The shared reader counts an uncompressed body while it arrives and cancels the upload at the limit. A refusal is `TooManyJsonContainersError`, a `DecompressedBodyTooLargeError`: 413 on every route that maps one, 400 on Chat Completions, a 413 error frame on a WebSocket. It is decided before a provider is chosen. Handlers with their own reader use the same counter: live calls, native Gemini, the Claude intercept listener, and WebSocket frames. A `Request` the proxy builds from an accepted body is marked with `markInternalRequestBody` and is not counted again, because translation can add objects.
 
 The final HTTP send in `src/server/responses/fetch-helpers.ts` encodes canonical ChatGPT
 Responses/compact JSON strings of at least 1 MiB as a UTF-8 buffer; configuredOutboundFetch in
@@ -143,8 +143,8 @@ With the default 1 GiB budget, a full 512 MiB allowance fits while all other cha
 most 512 MiB. Parsed small requests with an explicitly larger
 budget can overlap beyond four while their measured charges fit. Host RAM is not auto-detected.
 It does not bound state beyond the HTTP lifetime or change default-cap concurrency.
-`tests/server/inbound-body-admission.test.ts` covers lifecycle, cancellation races, protocol
-envelopes, and real HTTP streams; `tests/server/inbound-body-budget.test.ts` covers FIFO/accounting.
+tests/server/inbound-body-admission.test.ts covers lifecycle, cancellation races, protocol
+envelopes, and real HTTP streams; tests/server/inbound-body-budget.test.ts covers FIFO/accounting.
 
 ## Stream-buffer accounting
 
@@ -154,7 +154,7 @@ The high-water counter includes reservations such as a Cursor decoder's output c
 Responses terminal repair in `src/server/responses-terminal-repair.ts` measures each new decoded fragment in the shared incremental SSE block buffer.
 Draining subtracts consumed bytes and retains the suffix count. Delimiter searches resume at the scan cursor, and consumed prefixes are compacted before yielding.
 Replacement overlap admission, Unicode decoding, delayed LF handling, terminal decisions and teardown retain their contracts.
-`tests/responses/responses-terminal-repair.test.ts` bounds byte-measurement work by input size for fragmented and coalesced frames and checks exact overlap admission with another retained owner.
+tests/responses/responses-terminal-repair.test.ts bounds byte-measurement work by input size for fragmented and coalesced frames and checks exact overlap admission with another retained owner.
 
 `src/lib/tool-envelope-echo-filter.ts` retains at most 65,536 UTF-16 code units of
 unresolved marker-line content, independently of its existing bounded fenced-code hold.
@@ -164,7 +164,7 @@ following a whole marker is classified one arriving scalar at a time; only line 
 prose divergence rescans the retained suffix. Exceeding the pending limit clears retained text
 and permanently fails that filter with `TranslatorBudgetExceededError` (`live_transient`,
 128 KiB), without releasing the candidate as prose or claiming a successful echo match.
-`tests/adapters/tool-envelope-echo-whole-line.test.ts` bounds scanned input units at increasing
+tests/adapters/tool-envelope-echo-whole-line.test.ts bounds scanned input units at increasing
 padding sizes and covers chunking, Unicode whitespace, exact-limit settlement and refusal.
 
 `src/responses/citation-markers.ts` keeps unchanged streaming memory-citation text, including
@@ -172,19 +172,19 @@ literal `<` characters and complete real blocks, as input spans. Ordinary `<` ch
 a cursor without an output fragment or body-lookahead slice; only a rewrite or held suffix
 flushes the unchanged span. Full opening-tag candidates keep the bounded lookahead and 16,384-unit
 hold limit. Output, held-byte accounting and Chat/Messages passthrough remain unchanged.
-`tests/responses/citation-markers.test.ts` bounds slice counts and covers bridge delta/done parity.
+tests/responses/citation-markers.test.ts bounds slice counts and covers bridge delta/done parity.
 
 Kiro (`src/adapters/kiro/stream.ts`) and Anthropic (`src/adapters/anthropic.ts`) tool-input collection keeps a per-call
 UTF-8 byte total, measuring only the arriving fragment. Anthropic counts a surrogate pair split across fragments at its joined
 size. Each new call starts at zero; transient replacement admission, per-call limits and close/cancellation release remain
-unchanged. `tests/providers/kiro/kiro-tool-byte-accounting.test.ts` and `tests/adapters/anthropic/anthropic-stream-hardening.test.ts`
+unchanged. tests/providers/kiro/kiro-tool-byte-accounting.test.ts and tests/adapters/anthropic/anthropic-stream-hardening.test.ts
 bound measurement work and cover Unicode byte limits and consecutive-call reset.
 
 Command Code NDJSON in `src/adapters/command-code.ts` holds one `live_transient` charge for
 its decoded buffer. Growth reserves only the positive byte delta; draining releases only the
 removed bytes. Recounting an unchanged residual does not reserve it twice. Failed growth keeps
 the previous charge owned until `finally` releases it, without releasing other owners' bytes.
-The turn limit and transport-read accounting remain in force. `tests/providers/command-code-buffer-budget.test.ts`
+The turn limit and transport-read accounting remain in force. tests/providers/command-code-buffer-budget.test.ts
 covers exact-limit Unicode records across whole/one-byte reads and newline/EOF termination,
 one-byte overflow, another retained owner, consumer return and upstream cancellation. Byte sizing
 measures only new decoded text, including EOF replacement bytes; newline searches run only when
@@ -194,7 +194,7 @@ measurement and search input by wire size for both newline and EOF termination.
 Devin Connect-RPC in `src/adapters/devin/cloud-direct/chat.ts` compacts surviving chunks in place
 and truncates the queue, or clears it when no bytes remain. No deleted-chunk
 result array is allocated. Partial head slices and later
-frames retain their order without one `shift()` per chunk. `tests/providers/devin-stream-queue.test.ts`
+frames retain their order without one `shift()` per chunk. tests/providers/devin-stream-queue.test.ts
 bounds prefix-removal calls and discarded-array slots on fragmented frames and covers split/coalesced headers and payloads,
 Unicode, empty frames and gzip. Existing frame/inflation caps, EOS handling and teardown remain in force.
 
@@ -203,7 +203,7 @@ allocating UTF-8 arrays. A fragment without a newline extends the cached residua
 only a fragment containing a newline triggers splitting of the accumulated record. Complete
 records and the remaining residual retain their independent size checks and existing reservation
 order, including CRLF and EOF handling. The fatal streaming decoder emits complete code points,
-so fragment counts remain exact across split UTF-8 reads. `tests/providers/ollama/ollama-native-scaling.test.ts`
+so fragment counts remain exact across split UTF-8 reads. tests/providers/ollama/ollama-native-scaling.test.ts
 checks linear measurement and splitting work, framing equivalence, invalid UTF-8 and cancellation.
 
 `src/lib/pinned-http.ts` pauses its socket response when the receiving Web Stream queue fills
@@ -214,7 +214,7 @@ Cancellation and abort still release a paused connection. Native socket and deco
 separate from Web Stream queue accounting: one highly compressed input chunk can expand inside
 the decoder before backpressure stops further socket delivery. Existing coded/decoded `maxBytes`
 checks still apply, but this flow control is not a decoder-allocation or total process-memory ceiling.
-`tests/lib/pinned-http.test.ts` observes actual receiver delivery, repeated pauses, exact resumed
+tests/lib/pinned-http.test.ts observes actual receiver delivery, repeated pauses, exact resumed
 bytes, pending-read timeouts and cancellation/error teardown.
 
 `src/lib/eventstream-decoder.ts` retains only an incomplete EventStream frame in a geometrically
@@ -224,7 +224,7 @@ length, and completed carry allocations remain owned by their yielded payloads. 
 length and twelve-byte prelude are validated before copying subsequent payload bytes, including
 the header-to-frame boundary. The 16 MiB frame and 128 KiB header limits, both CRC checks, truncated
 EOF errors and reader cancellation remain in force. Teardown initiates cancellation and observes errors without awaiting transport settlement, so consumer return cannot hang on a never-settling cancel promise. Coalesced chunks may contain multiple valid
-frames whose aggregate exceeds the per-frame cap. `tests/responses/eventstream-fragmentation.test.ts`
+frames whose aggregate exceeds the per-frame cap. tests/responses/eventstream-fragmentation.test.ts
 covers copy work, ownership, validation checkpoints and cleanup across split/coalesced input.
 
 The Chat adapter's decoded carry contains only an unfinished line after each drain.
@@ -234,10 +234,10 @@ residual overlap reservations remain in their original order, including the
 otherwise redundant reservation, so existing cap failures and high-water accounting
 are unchanged. A fragment containing a newline drains through the existing parser.
 Unicode decoder boundaries, CRLF handling, EOF, terminal repairs and call ordering
-retain their contracts. `tests/adapters/openai/openai-chat-parallel-stream.test.ts`
+retain their contracts. tests/adapters/openai/openai-chat-parallel-stream.test.ts
 covers fragmented work scaling and the Unicode/EOF boundary cases.
 
-HTTP owners in `src/server/responses/core.ts`, `src/server/chat-completions.ts` and `src/server/claude-messages.ts` pass the request abort signal to `src/lib/translator-budget.ts`. An aborted request releases its owned translator budget even when its response body is never consumed. Abort finalization changes accounting only; the transport keeps ownership of producer cancellation and response terminal precedence. Explicit body cancellation also releases the budget before awaiting upstream reader cancellation. EOF and read errors share the same idempotent finalizer, which removes its abort listener. Responses lifetime wrapping in `src/server/responses/core-lifetime.ts` preserves native, eager-relay, preinspected-response, run-turn and nonreplayable markers, including through an outer serving-account lease. Both budget and account-lease finalization also carry replay-refusal provenance with `carryReplayRefusal`: deferred logging distinguishes synthetic transport-ambiguous refusals from genuine upstream 429 rate limits without changing the client response or replay policy. `tests/responses/responses-translated-reset.test.ts` covers attribution through each wrapper and their composition. `tests/adapters/translator-budget-lifetime.test.ts` holds cancellation pending and covers abort before wrapping, abort after wrapping, explicit cancellation, marker preservation and successful EOF.
+HTTP owners in `src/server/responses/core.ts`, `src/server/chat-completions.ts` and `src/server/claude-messages.ts` pass the request abort signal to `src/lib/translator-budget.ts`. An aborted request releases its owned translator budget even when its response body is never consumed. Abort finalization changes accounting only; the transport keeps ownership of producer cancellation and response terminal precedence. Explicit body cancellation also releases the budget before awaiting upstream reader cancellation. EOF and read errors share the same idempotent finalizer, which removes its abort listener. Responses lifetime wrapping in `src/server/responses/core-lifetime.ts` preserves native, eager-relay, preinspected-response, run-turn and nonreplayable markers, including through an outer serving-account lease. Both budget and account-lease finalization also carry replay-refusal provenance with `carryReplayRefusal`: deferred logging distinguishes synthetic transport-ambiguous refusals from genuine upstream 429 rate limits without changing the client response or replay policy. tests/responses/responses-translated-reset.test.ts covers attribution through each wrapper and their composition. tests/adapters/translator-budget-lifetime.test.ts holds cancellation pending and covers abort before wrapping, abort after wrapping, explicit cancellation, marker preservation and successful EOF.
 
 Disposed budgets ignore late call, reservation, charge and observation work; reservations created before disposal cannot resurrect per-turn or aggregate counters. The same Bun contract checks both accounting scopes before any producer cancellation and while an explicit cancellation is pending. Every producer must honor its transport abort link; disposed accounting does not provide a byte cap to work that outlives its request.
 
@@ -259,8 +259,8 @@ O(1 MiB) objects, separate from the retained wire-byte cap. Cancellation, stream
 enqueue release the suffix. This client presentation copy does not admit against TranslatorBudget:
 legacy tap/guard/rewrite bytes retain the original charges, so fixed frame growth cannot create 413.
 The final existing enqueue stage runs the filter synchronously with no extra stream queue or timer.
-`tests/claude-integration/messages-sse-guard-errors.test.ts` checks fixed growth near the turn limit;
-`tests/server/messages-sse-error-lifecycle.test.ts` covers teardown and ordinary events above 32 MiB.
+tests/claude-integration/messages-sse-guard-errors.test.ts checks fixed growth near the turn limit;
+tests/server/messages-sse-error-lifecycle.test.ts covers teardown and ordinary events above 32 MiB.
 
 `src/server/sse-payload-rewrite.ts` shares an incremental block buffer with native Chat. It scans
 only new input plus a three-character delimiter prefix and counts consumed blocks rather than
@@ -291,7 +291,7 @@ inspection consumes it without creating an event. The text rewrite relay keeps t
 outside rewrite/drop callbacks and settles injected nonfinal CR delimiters as CRLF.
 The relay counts actual client enqueues, including late LF continuations suppressed by the Messages
 filter; with no emitted chunk it keeps reading through the next event or EOF.
-`tests/responses/sse-payload-rewrite-continuation.test.ts` binds that progress across rewrite, tap
+tests/responses/sse-payload-rewrite-continuation.test.ts binds that progress across rewrite, tap
 and standalone filter delivery; endpoint coverage also preserves later event bytes.
 
 `src/server/responses-custom-tool-repair.ts` continues to own retained routed argument bytes and
@@ -315,7 +315,7 @@ The provider-opt-in tracker in `src/server/responses-snapshot-repair.ts` caches 
 UTF-8 text size and final code unit. It measures only incoming deltas, corrects split surrogate
 pairs even across empty deltas, replaces the count for authoritative text snapshots, and refunds
 the cached count on item closure. Per-item and aggregate open-text caps remain 8 MiB; crossing
-either cap releases state and disables lifecycle reconstruction. `tests/responses/responses-snapshot-scaling.test.ts`
+either cap releases state and disables lifecycle reconstruction. tests/responses/responses-snapshot-scaling.test.ts
 checks the linear measurement budget, Unicode boundaries, replacement, closure and cap refusal.
 Serialized request and buffered-response observations use byte counts without measurement arrays.
 The same rule applies to Anthropic, Google, and Chat response accounting; serialization itself is
@@ -326,7 +326,7 @@ line only when new text contains a newline. After consuming complete lines, only
 suffix is remeasured. Decoder EOF replacement bytes use the same admission-before-concatenation
 path; old/new overlap remains charged until replacement commits. Fragmented UTF-8, residual EOF
 frames, existing frame limits, terminal events and reader-release ownership retain their behavior.
-`tests/adapters/google/google-stream-fragmentation.test.ts` bounds measurement and scan work by
+tests/adapters/google/google-stream-fragmentation.test.ts bounds measurement and scan work by
 input size and checks Unicode, exact EOF overlap admission, overflow and early-return cleanup.
 
 MiMo standalone bare-call recovery in `src/adapters/openai-chat/standalone-bare-tool-calls.ts`
@@ -353,7 +353,7 @@ Zed framing in `src/adapters/zed.ts` searches retained text for newlines only wh
 text contains one. An incomplete line is not rescanned for every transport fragment. The existing
 character ceiling is checked on every read, including reads without a newline; framing, Unicode
 decoding, terminal suppression and EOF failure behavior stay unchanged.
-`tests/providers/zed-hosted-provider.test.ts` bounds newline-search work and checks fragmented
+tests/providers/zed-hosted-provider.test.ts bounds newline-search work and checks fragmented
 UTF-8, split CRLF and coalesced frames.
 
 The buffered collector in `src/adapters/zed.ts` charges each delegated event before retaining it
@@ -366,7 +366,7 @@ Zed releases that source lease if collection fails. The SSE bridge releases both
 after each consumed or discarded event, including cancellation before its first pull, late events,
 and processing failure. Buffered bridging keeps ciphertext charged through output admission and
 releases all source leases on success or failure. Output retention remains independently charged.
-`tests/responses/compaction-event-ownership.test.ts` covers those transitions and unrelated owners.
+tests/responses/compaction-event-ownership.test.ts covers those transitions and unrelated owners.
 
 Translated media admission follows the [final-adapter input contract](../adapters/registry.md#untranslated-input-media). Supported inline WAV/MP3 audio is admitted on the Chat wire, and in user content on the Codex (App Server) wire, and charged by decoded payload size at the conservative 256-bytes-per-token proxy; remote or unsupported media and wires without a lossless carrier are refused. Native raw passthrough remains separate.
 Canonical Responses identity sanitation and narrowly scoped pre-output combo recovery follow [request-local target compatibility](../runtime.md#request-local-target-compatibility); other adapter contracts remain unchanged.
@@ -384,7 +384,7 @@ an 8 KiB bitset of UTF-16 low-byte pairs; collisions still require the original 
 lookup, so Unicode and escaped spellings retain their matching behavior. Per-text work
 remains linear and confirmation/KMP work retains its fail-closed budget. Once every long
 secret has received a complete overlapping-occurrence scan, no further prefix walk is
-needed. `tests/responses/sse-untyped-credential-mask.test.ts` bounds slice/lookup counts
+needed. tests/responses/sse-untyped-credential-mask.test.ts bounds slice/lookup counts
 and covers Unicode collisions, short values, overlapping spans and request isolation.
 
 `src/lib/redact-folding.ts` uses an identity fold and UTF-16 offset map for ASCII
@@ -392,7 +392,7 @@ strings without escape introducers when decoding is enabled, and all ASCII strin
 when it is disabled. The identity offset array is cached lazily and pattern matchers
 request it only after a credential label matches; absent labels allocate no offset
 array. Other strings keep the general Unicode/escape fold, preserving credential
-matching coverage. `tests/lib/redact.test.ts` compares both paths.
+matching coverage. tests/lib/redact.test.ts compares both paths.
 Literal ASCII without label delimiters (`:`, `=`, `<`) or escape introducers
 (`\`, `%`, `&`) bypasses label folding; token-pattern redaction still runs.
 
@@ -401,7 +401,7 @@ searching the remaining suffix from each opening delimiter. Tag terminators are 
 so `>` inside a single- or double-quoted attribute cannot hide later credential attributes.
 The decoded and raw passes
 retain the original-offset mapping and mask a credential-bearing element through the rest
-of the input. `tests/lib/redact.test.ts` counts delimiter searches and scanned characters across doubled inputs
+of the input. tests/lib/redact.test.ts counts delimiter searches and scanned characters across doubled inputs
 without a machine-speed deadline, as well as malformed and escaped credential coverage.
 The redactor masks bare Hub relay leases and values carried by `X-OpenCodex-API-Key`.
 
@@ -457,9 +457,9 @@ promise may depend on its sibling. A hard owner abort discards pending candidate
 rather than flushing them as successful terminals; genuine EOF/read-error tail
 handling remains distinct.
 
-`tests/server/response-log-inspection.test.ts` covers the real inspector/relay
+tests/server/response-log-inspection.test.ts covers the real inspector/relay
 composition, including a turn beyond 32 MiB, late usage/output, slow readers,
-cancellation and read-error races. `tests/usage/request-log-nonstream.test.ts`
+cancellation and read-error races. tests/usage/request-log-nonstream.test.ts
 binds the bounded non-stream wrapper to request-log status and metadata behavior.
 
 Retaining whole response bodies is the separate concern of `src/lib/bounded-body.ts`, whose cap,
@@ -481,7 +481,7 @@ signed updates count toward retention but not the short text limit. A separate p
 280 characters recognizes the browser marker, including on the follow-up. Buffered splits transfer
 the original event's lease to the replacement events. A marker alone after overflow fails visibly
 without replaying partial history. Other events retain their terminal reasons and usage aggregation.
-`tests/server/terminal-guard.test.ts` covers inclusive limits, split whitespace, passthrough,
+tests/server/terminal-guard.test.ts covers inclusive limits, split whitespace, passthrough,
 reasoning replay, analysis shutdown, usage aggregation, and unsuccessful or absent terminals.
 
 If creating a continuation throws or rejects, its error event carries usage already reported by
@@ -515,7 +515,7 @@ A history that exceeds the resident cap only through this charge takes the exist
 Response completion does not guarantee replay. On `previous_response_not_found`, resend the full history.
 Records have no parent-file dependencies. Existing files are unchanged. Keep the envelope reader on rollback until these records expire.
 Older binaries without that reader report `spill_corrupt` for envelopes and return `previous_response_not_found` for affected continuations. Plain records stay readable both ways.
-`tests/responses/responses-spill-compression.test.ts` covers size savings, bounded
+tests/responses/responses-spill-compression.test.ts covers size savings, bounded
 decoding, legacy records, a payload carrying its own `version`, snapshot reload and
 thread-isolated replay.
 
@@ -537,7 +537,7 @@ is gone. Every later accounting read sees the file, so admission never counts sp
 freed; a single no-argument pruning pass still works from its local total and may stop short, leaving
 the remainder to the next pass. The orphan sweep settles such files once the unlink can succeed. `spillCapacityRefusals` and
 `spillHeadroomEvictions` on the memory endpoint are the cumulative refusal and admission-eviction
-counts. `tests/responses/responses-spill-admission-headroom.test.ts` covers headroom eviction,
+counts. tests/responses/responses-spill-admission-headroom.test.ts covers headroom eviction,
 exact fit, impossible and inherited publications, pinned reservations, the shutdown fallback,
 deferred-first order, reload replay and failed unlinks.
 
@@ -551,8 +551,8 @@ Name bags, literal values and preserved constraint subtrees retain their existin
 the separate encrypted-marker normalizer is unchanged. Inputs are not mutated.
 This reduces avoidable allocations; it is not a hard heap cap or a guarantee of lower CPU cost.
 Schema size still determines traversal work and the cost of copying a changed broad container.
-`tests/adapters/openai/openai-chat-hardening.test.ts` covers wide, deep and mixed-array schemas;
-`tests/responses/openai-responses-passthrough.test.ts` covers the existing wire contract.
+tests/adapters/openai/openai-chat-hardening.test.ts covers wide, deep and mixed-array schemas;
+tests/responses/openai-responses-passthrough.test.ts covers the existing wire contract.
 
 Dashboard Fast-row persistence and client refresh follow the [Fast selector rows setting contract](../gui-and-management-api.md#fast-selector-rows-setting).
 
@@ -560,7 +560,7 @@ The [compaction routing override](responses-failover.md#compaction-routing-overr
 
 `src/lib/sse-fields.ts` owns dependency-free SSE field parsing; `src/lib/sse-decoder.ts` re-exports these helpers so retry observation does not import the translator budget. The decoder recognizes CR, LF and CRLF line endings, including CRLF split between fetch chunks. Delimiters are consumed before field retention; event/comment ordering, EOF dispatch and translator-budget release remain shared across all three forms. The delimiter search keeps native `indexOf` cursors for the next CR and LF in each decoded chunk, so scanning stays linear for every framing.
 
-Native Chat's optional reasoning capture (`src/server/chat-native-reasoning.ts`) captures thinking from both `reasoning_content` and `reasoning` properties across SSE stream deltas and non-streaming choices. It charges retained reasoning and tool ids before concatenation and reserves the previous string during replacement. Its separate 256 KiB/64-call bound drops the fallback capture without interrupting the wire relay. Terminal, error and cancellation paths release collector retention; the shared replay cache owns its own bounded text after insertion. In `src/adapters/openai-chat/passthrough.ts`, passthrough body sizing measures `baseBytes` unconditionally against `maxSerializedBytes - replayPlan.serializedBytes` via `jsonUtf8Bytes(transformedBody(), maxSerializedBytes - replayPlan.serializedBytes)` for both unchanged bodies and changed replays. Exceeding the remaining serialized byte budget immediately throws `TranslatorBudgetExceededError("request_copies", maxSerializedBytes)` (HTTP 413), enforcing `maxSerializedBytes` even on non-replay requests without eager string serialization. For a changed replay, native Chat measures the exact escaped-JSON net change, checks final request size (`baseBytes + serializedBytes`) against `maxSerializedBytes`, and reserves that full size as transient `request_copies` against the remaining translator budget before applying replay and serializing the request, releasing the reservation in `finally`. Exceeding either limit returns 413 without truncating history. The post-build request charge remains owned and released by the existing retry/key-rotation lifecycle. The [native continuation contract](../data-planes/inbound-compat.md#native-chat-thinking-continuation) defines replay scope and cache-miss behavior. Model-contract evidence and compatibility policy: Verification date: 2026-10-25. The Reflection/Stealth family default is a defensive compatibility fallback policy based on observed vendor behavior: live testing against Vercel AI Gateway (`reflection-beam`, 2026-10-23) observed rejection of tool-free multi-turn requests with HTTP 400. Because this destination-specific observation is not a vendor guarantee across all possible stealth or reflection hosts, OpenCodex applies this heuristic as a fallback policy while providing explicit operator overrides via `preserveReasoningContentModels` and `requiresReasoningPlaceholderModels`. Continuous CI verification exercises hermetic local fixtures in `tests/responses/chat-native-reasoning-scope.test.ts` (pinning multi-turn non-tool replay, `reasoning` delta capture, and passthrough size checks) without live network requests.
+Native Chat's optional reasoning capture (`src/server/chat-native-reasoning.ts`) captures thinking from both `reasoning_content` and `reasoning` properties across SSE stream deltas and non-streaming choices. It charges retained reasoning and tool ids before concatenation and reserves the previous string during replacement. The SSE collector drops fallback capture above 256 KiB or 64 calls without interrupting the relay. Buffered JSON passes each complete choice directly to the replay cache. Terminal, error and cancellation paths release collector retention; the shared replay cache owns scope-deduplicated text (up to 512 call entries and 4 MiB of unique UTF-8 text, with a separate 4 KiB limit on each serialized scope and call ID combined, a 1-hour idle TTL and 6-hour hard ceiling) after insertion. During request building, `createReasoningReplayBudget()` in `src/adapters/openai-chat/reasoning-replay.ts` independently caps expanded cached-reasoning replay at 4 MiB of JSON-escaped UTF-8 bytes per request (memoized per unique cached text) across both translated `messagesToChatFormat` and native `planNativeChatReasoningReplay`, degrading excess cache hits to the configured placeholder (or omission when placeholders are disabled) while leaving caller-supplied reasoning exempt. In `src/adapters/openai-chat/passthrough.ts`, passthrough body sizing measures `baseBytes` unconditionally against `maxSerializedBytes - replayPlan.serializedBytes` via `jsonUtf8Bytes(transformedBody(), maxSerializedBytes - replayPlan.serializedBytes)` for both unchanged bodies and changed replays. Exceeding the remaining serialized byte budget immediately throws `TranslatorBudgetExceededError("request_copies", maxSerializedBytes)` (HTTP 413), enforcing `maxSerializedBytes` even on non-replay requests without eager string serialization. For a changed replay, native Chat measures the exact escaped-JSON net change, checks final request size (`baseBytes + serializedBytes`) against `maxSerializedBytes`, and reserves that full size as transient `request_copies` against the remaining translator budget before applying replay and serializing the request, releasing the reservation in `finally`. Exceeding either limit returns 413 without truncating caller-supplied history. The post-build request charge remains owned and released by the existing retry/key-rotation lifecycle. The [native continuation contract](../data-planes/inbound-compat.md#native-chat-thinking-continuation) defines replay scope and cache-miss behavior. Model-contract evidence and compatibility policy: Verification date: 2026-10-25. The Reflection/Stealth family default is a defensive compatibility fallback policy based on observed vendor behavior: live testing against Vercel AI Gateway (`reflection-beam`, 2026-10-23) observed rejection of tool-free multi-turn requests with HTTP 400. Because this destination-specific observation is not a vendor guarantee across all possible stealth or reflection hosts, OpenCodex applies this heuristic as a fallback policy while providing explicit operator overrides via `preserveReasoningContentModels` and `requiresReasoningPlaceholderModels`. Continuous CI verification exercises hermetic local fixtures in tests/responses/chat-native-reasoning-scope.test.ts (pinning multi-turn non-tool replay, `reasoning` delta capture, and passthrough size checks) without live network requests.
 
 The Opus 5.5 progress normalizer in `src/adapters/anthropic-progress.ts` reserves its one-block
 thinking/signature buffer before concatenation, replaces signatures rather than appending, and

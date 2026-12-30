@@ -78,10 +78,6 @@ export function pinnedCodexAccountId(config: OcxConfig): string | undefined {
   return config.activeCodexAccountPinned;
 }
 
-export function isCodexAccountPinned(config: OcxConfig, accountId: string): boolean {
-  return config.activeCodexAccountPinned === accountId;
-}
-
 export function setCodexAccountPin(config: OcxConfig, accountId: string): void {
   config.activeCodexAccountPinned = accountId;
 }

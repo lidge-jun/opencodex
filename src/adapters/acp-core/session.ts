@@ -13,16 +13,16 @@ import { canonicalHistoryPrefixHash } from "./session-keys";
 
 export * from "./session-keys";
 
-export const DEFAULT_ACP_LIVE_TTL_MS = 15 * 60 * 1000;
-export const DEFAULT_ACP_RESUME_TTL_MS = 30 * 60 * 1000;
-export const DEFAULT_ACP_MAX_LIVE_SESSIONS = 8;
-export const DEFAULT_ACP_MAX_KEPT_SESSIONS = 64;
+const DEFAULT_ACP_LIVE_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_ACP_RESUME_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_ACP_MAX_LIVE_SESSIONS = 8;
+const DEFAULT_ACP_MAX_KEPT_SESSIONS = 64;
 /** Waiting turns serve running client requests, so they do not count against the idle children. */
-export const DEFAULT_ACP_MAX_PARKED_TURNS = 32;
+const DEFAULT_ACP_MAX_PARKED_TURNS = 32;
 
 export type AcpResumeOwner = NonNullable<OcxParsedRequest["_acpResumeOwner"]>;
 
-export interface AcpCapturedToolCall {
+interface AcpCapturedToolCall {
   id: string;
   callId: string;
   wireName: string;
@@ -62,7 +62,7 @@ export interface AcpLiveChildHandle {
   release(): Promise<void>;
 }
 
-export interface AcpKeptSession {
+interface AcpKeptSession {
   ownerKey: string;
   lifetime: AbortSignal;
   sessionId: string;
@@ -128,7 +128,7 @@ export interface AcpKeepSessionParams {
   resumeTtlMs?: number;
 }
 
-export interface AcpTakeSessionParams {
+interface AcpTakeSessionParams {
   owner: AcpResumeOwner;
   parsed: OcxParsedRequest;
   model: string;

@@ -41,7 +41,7 @@ export function desktopBundleCli(probe: DetectProbe = {}): DesktopBundleCli | nu
   return null;
 }
 
-export interface DesktopSkewContext {
+interface DesktopSkewContext {
   bundle: DesktopBundleCli | null;
   /** Where the live proxy was found; only "runtime" (this home's record) gets a remedy. */
   liveSource: string | undefined;

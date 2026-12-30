@@ -6,7 +6,6 @@
  */
 import {
   ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_IMAGE_ENCODED_BYTES,
   MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
@@ -32,7 +31,6 @@ import { classifyAgyPromptError, type AgyRecoveryPlan } from "./recovery";
 
 export {
   ACP_AUTH_REQUIRED,
-  ACP_METHOD_NOT_FOUND,
   MAX_ACP_IMAGE_ENCODED_BYTES,
   MAX_ACP_IMAGES,
   MAX_ACP_LINE_BYTES,
@@ -63,7 +61,6 @@ export {
   buildAcpPrompt,
   isCodexMetadataUserText,
   parseAcpInlineImage,
-  type AcpPromptBlock,
   type AcpPromptStats,
 } from "./prompt-budget";
 
@@ -72,7 +69,7 @@ export function initializeFrame(id: JsonRpcId, clientVersion: string): JsonRpcFr
   return buildInitializeFrame(id, clientVersion, {});
 }
 
-export type AcpSystemPromptMode = "session" | "antigravity_meta";
+type AcpSystemPromptMode = "session" | "antigravity_meta";
 
 /**
  * Built-in `agy` tools disabled whenever client tools are staged via the `opencodex` MCP server, and
@@ -178,7 +175,7 @@ export type AcpFailureCode =
   | "agy_acp_turn_limit" | "agy_acp_cancelled" | "agy_acp_protocol" | "agy_login_required"
   | "agy_acp_model_unproven" | "agy_acp_model_switched" | "agy_acp_unsupported_selection" | "agy_acp_unavailable";
 
-export type AcpTerminal =
+type AcpTerminal =
   | { kind: "done"; stopReason?: "max_tokens" }
   | { kind: "refusal" }
   | { kind: "aborted" }

@@ -4,10 +4,7 @@
  */
 import type { OcxParsedRequest, OcxToolCall, OcxToolResultMessage } from "../../types";
 import {
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
   MAX_ACP_PROMPT_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   UnsupportedAcpMediaError,
   acpSystemPromptText,
   clipBodyPreservingMarkers,
@@ -20,13 +17,8 @@ import {
 } from "../acp-core/prompt";
 
 export {
-  MAX_ACP_IMAGE_ENCODED_BYTES,
-  MAX_ACP_IMAGES,
-  MAX_ACP_PROMPT_BYTES,
-  MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES,
   UnsupportedAcpMediaError as UnsupportedAcpMedia,
   parseAcpInlineImage,
-  type AcpPromptBlock,
 };
 
 /** Opens a replay that had to drop or shorten older history, so the model can tell a budget cut from a lost message. */

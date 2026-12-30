@@ -5,7 +5,7 @@ import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_
 import { LIVE_AUDIO_MODEL, TRANSCRIPTION_MODEL } from "../audio-upstream";
 import { resolveApiSurfaceSettings, resolveGeminiApiSurface, type ApiSurfaceSetting, type ApiSurfaceSettings } from "../../protocols/settings";
 
-export interface AudioApiAccess {
+interface AudioApiAccess {
   transcriptionEndpoint: string;
   dictationStreamEndpoint: string;
   liveEndpoint: string;
@@ -18,7 +18,7 @@ export interface AudioApiAccess {
   liveConfigured: boolean;
 }
 
-export interface ApiAccessEndpoints {
+interface ApiAccessEndpoints {
   baseUrl: string;
   responsesEndpoint: string;
   chatCompletionsEndpoint: string;
@@ -38,7 +38,7 @@ export interface ApiAccessEndpoints {
   endpoint: string;
 }
 
-export type BuildApiAccessEndpointsOptions = {
+type BuildApiAccessEndpointsOptions = {
   /** Full request URL (preferred when the bind host is a wildcard). */
   requestUrl?: string | URL | null;
   /** Raw `Host` header from the inbound request. */
@@ -140,22 +140,6 @@ export function resolveApiAccessBaseUrl(
   // enabled, is the port a local caller should use (#4236). The branches above are unchanged:
   // a specific bind or a real request host still describes the address the CLIENT reached.
   return `${localInferenceDestination(config, port).origin}/v1`;
-}
-
-/** @deprecated Prefer resolveApiAccessBaseUrl; retained for focused host-format tests. */
-export function resolveApiAccessDisplayHost(
-  configHostname: string | undefined,
-  opts: BuildApiAccessEndpointsOptions = {},
-): string {
-  if (!isWildcardBindHost(configHostname)) {
-    return localCredentialDestinationHostname(configHostname);
-  }
-  try {
-    return new URL(resolveApiAccessBaseUrl({ hostname: configHostname, port: 10100 }, opts)).hostname
-      || "127.0.0.1";
-  } catch {
-    return "127.0.0.1";
-  }
 }
 
 export function buildApiAccessEndpoints(

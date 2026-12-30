@@ -33,7 +33,7 @@ const PRIVATE_KEY_FILE_OPTIONS = {
   requireMode600: true,
 } as const;
 
-export interface PublicPublisherHandle {
+interface PublicPublisherHandle {
   publisher: PublicPublisherV1;
   privateKeyPath: string;
 }
@@ -146,7 +146,7 @@ export function getOrCreatePublicPublisher(configDir?: string): PublicPublisherH
 }
 
 /** Centralized descriptor-bound signing primitive for the installation publisher key. */
-export function signPublicPublisherDigest(handle: PublicPublisherHandle, digestHex: string): string {
+function signPublicPublisherDigest(handle: PublicPublisherHandle, digestHex: string): string {
   if (!/^[0-9a-f]{64}$/.test(digestHex)) {
     throw new PublicEvidenceValidationError("invalid_digest", "publisher signing digest must be lowercase sha256 hex");
   }
@@ -154,7 +154,7 @@ export function signPublicPublisherDigest(handle: PublicPublisherHandle, digestH
   return signBytes(null, Buffer.from(digestHex, "hex"), createPrivateKey(privateKeyPem)).toString("base64");
 }
 
-export interface SignPublicEvidenceBundleInput extends Omit<BuildPublicEvidenceBundleInput, "publisher"> {
+interface SignPublicEvidenceBundleInput extends Omit<BuildPublicEvidenceBundleInput, "publisher"> {
   configDir?: string;
 }
 
@@ -191,7 +191,7 @@ export function signPublicEvidenceBundle(input: SignPublicEvidenceBundleInput): 
   };
 }
 
-export type PublicBundleVerificationResult =
+type PublicBundleVerificationResult =
   | { status: "cryptographically_valid" }
   | { status: "digest_invalid" }
   | { status: "signature_invalid" }

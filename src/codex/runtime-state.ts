@@ -20,7 +20,7 @@ import {
 export const RESOLVE_CACHE_MS = 15_000;
 export const SETTINGS_VERSION_REFRESH_MS = 5 * 60_000;
 
-export interface ResolveCacheMemo {
+interface ResolveCacheMemo {
   readonly key: string;
   readonly selectedProbedAt: number | null;
   readonly at: number;
@@ -29,7 +29,7 @@ export interface ResolveCacheMemo {
   readonly value: DeepReadonly<ResolveCodexRuntimeResult>;
 }
 
-export interface DeferredResolveCacheMemo {
+interface DeferredResolveCacheMemo {
   readonly key: string;
   readonly at: number;
   readonly value: DeepReadonly<ResolveCodexRuntimeResult>;
@@ -40,7 +40,7 @@ export interface AsyncRuntimeObservation extends RuntimeDiscovery {
   readonly epoch: number | null;
 }
 
-export interface AsyncResolveInflight {
+interface AsyncResolveInflight {
   readonly key: string;
   readonly epoch: number;
   readonly promise: Promise<AsyncRuntimeObservation>;

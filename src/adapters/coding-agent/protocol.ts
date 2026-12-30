@@ -156,7 +156,7 @@ function usageFromAnthropicShape(usage: Record<string, unknown>): OcxUsage | und
 }
 
 /** Extract OpenCodex usage from a `result` frame's Anthropic-shaped usage object. */
-export function usageFromResult(message: StreamMessage): OcxUsage | undefined {
+function usageFromResult(message: StreamMessage): OcxUsage | undefined {
   const usage = asRecord(message.usage);
   return usage ? usageFromAnthropicShape(usage) : undefined;
 }
@@ -538,7 +538,7 @@ export function mapStreamMessageToEvents(message: StreamMessage, state: StreamPa
 }
 
 /** One in-flight tool_use block: identity plus its buffered argument fragments. */
-export interface OpenToolBlock {
+interface OpenToolBlock {
   id: string;
   name: string;
   argParts: string[];
@@ -881,7 +881,7 @@ export function formatMessageForHistory(message: OcxMessage, vendorNameByWire?: 
 }
 
 /** Format an isolated OpenCodex message into stream-json user message input lines. */
-export function buildInputLines(
+function buildInputLines(
   message: OcxMessage,
   options: { vendorNameByWire?: ReadonlyMap<string, string>; markUnsupportedImages?: boolean } = {},
 ): string[] {

@@ -719,5 +719,3 @@ export async function handleModelsRuntimeCommand(sub: string, argv: string[], de
   const exit = await runCliAction(async () => { outcome = await action(); });
   return exit || outcome || 0;
 }
-
-export const MODELS_RUNTIME_USAGE = USAGE;

@@ -5,7 +5,6 @@
  */
 import {
   AcpCleanupError,
-  acpSpawnCreatedNoProcess,
   createAcpProcessRegistry,
   createPrivateTurnWorkspace,
   defaultAcpSpawn,
@@ -18,7 +17,6 @@ import {
 
 export {
   AcpCleanupError as VibeAcpCleanupError,
-  acpSpawnCreatedNoProcess as vibeSpawnCreatedNoProcess,
   defaultAcpSpawn as defaultVibeAcpSpawn,
   trackAcpChild as trackVibeAcpChild,
 };

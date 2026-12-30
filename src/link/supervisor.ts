@@ -71,7 +71,7 @@ export interface LinkSupervisor {
   stop(): Promise<void>;
 }
 
-export interface LinkSupervisorBookkeepingForTests {
+interface LinkSupervisorBookkeepingForTests {
   states: string[];
   connectionNames: string[];
   generations: string[];
@@ -139,7 +139,7 @@ function refOf(file: ProcessRef): ProcessRef {
   };
 }
 
-export interface LinkSupervisorDeps {
+interface LinkSupervisorDeps {
   readStore?: () => LinkStore;
   writeStore?: (store: LinkStore) => void;
   runner?: SshRunner;

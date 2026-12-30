@@ -26,7 +26,7 @@ import { cursorPlainNativeExecFallback } from "./tool-wording";
 export * from "./blob-store";
 export { cursorNativeExecRedirectHint } from "./tool-wording";
 
-export type CursorNativeExecDeps = CursorNativeNetworkDeps & CursorNativeToolDeps;
+type CursorNativeExecDeps = CursorNativeNetworkDeps & CursorNativeToolDeps;
 
 /** Execution context for a Cursor stream: executors plus MCP tool definitions advertised to Cursor. */
 export interface CursorNativeExecContext extends CursorNativeExecDeps {
@@ -42,7 +42,7 @@ export interface CursorNativeExecContext extends CursorNativeExecDeps {
   plainToolWording?: boolean;
 }
 
-export function cursorUnsafeNativeLocalExecEnabled(input: Pick<CursorNativeExecContext, "unsafeAllowNativeLocalExec"> = {}): boolean {
+function cursorUnsafeNativeLocalExecEnabled(input: Pick<CursorNativeExecContext, "unsafeAllowNativeLocalExec"> = {}): boolean {
   return input.unsafeAllowNativeLocalExec === true;
 }
 

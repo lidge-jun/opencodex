@@ -49,7 +49,7 @@ export function resolveClaudeKeychainPresence(authMode?: string): Promise<AuthPr
   return claudeKeychainReader.probe();
 }
 
-export interface AuthSourceResult {
+interface AuthSourceResult {
   source: AuthSourceId;
   presence: AuthPresence;
   /** One short, credential-free line. Never contains token material. */
@@ -90,12 +90,12 @@ export function claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return explicit ? explicit : join(homeDir(env), ".claude");
 }
 
-export interface RegisteredClaudeConfigDir {
+interface RegisteredClaudeConfigDir {
   dir: string;
   source: "default" | "extra";
 }
 
-export const MAX_EXTRA_CLAUDE_CONFIG_DIRS = 16;
+const MAX_EXTRA_CLAUDE_CONFIG_DIRS = 16;
 
 /**
  * The default Claude home followed by the extra homes the operator listed in

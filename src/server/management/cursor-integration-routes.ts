@@ -22,8 +22,8 @@ import { expandCursorEffortRow, knownEffortRowIds } from "../effort-row";
 import type { ManagementContext } from "./context";
 import { unifiedIntegrationState, type UnifiedIntegrationState } from "../../integrations/unified-state";
 
-export const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
-export const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
+const CURSOR_GATEWAY_PLACEHOLDER_KEY = "opencodex-loopback";
+const CURSOR_GUIDE_URL = "https://lidge-jun.github.io/opencodex/guides/cursor-private-inference/";
 
 export interface CursorIntegrationStatus {
   state?: UnifiedIntegrationState;

@@ -22,7 +22,7 @@ import { clientWriteRefusal } from "../features/kill-switches";
 // inject a forward-write failure; rollback must still be able to restore the prior bytes.
 const rollbackAtomicWriteFile = atomicWriteFile;
 
-export interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
+interface DesktopPickerProfileState { entryId: string; previousAppliedId: string | null }
 export type DesktopPickerProfileInspection =
   | { kind: "absent" }
   | { kind: "applied"; entryId: string; proxyUrl: string }

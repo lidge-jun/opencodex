@@ -96,12 +96,7 @@ let stopTelemetryLoop: (() => void) | null = null;
 let stopProfileLoop: (() => void) | null = null;
 // This process started under an env opt-out; its clean stop closes the opt-out period (D2).
 let telemetryEnvOptOutObserved = false;
-let telemetryEnvOptOutRefreshMsOverride: number | null = null;
 let telemetryEnvOptOutRefresh: ReturnType<typeof setInterval> | null = null;
-
-export function setTelemetryEnvOptOutRefreshMsForTests(ms: number | null): void {
-  telemetryEnvOptOutRefreshMsOverride = ms;
-}
 
 function clearTelemetryEnvOptOutRefresh(): void {
   if (telemetryEnvOptOutRefresh) clearInterval(telemetryEnvOptOutRefresh);
@@ -206,7 +201,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
       try { recordTelemetryEnvOptOut(undefined, undefined, process.pid); } catch { /* best-effort */ }
       telemetryEnvOptOutRefresh = setInterval(() => {
         try { recordTelemetryEnvOptOut(undefined, undefined, process.pid); } catch { /* best-effort */ }
-      }, telemetryEnvOptOutRefreshMsOverride ?? TELEMETRY_ENV_OPT_OUT_REFRESH_MS);
+      }, TELEMETRY_ENV_OPT_OUT_REFRESH_MS);
       telemetryEnvOptOutRefresh.unref?.();
     }
     // The opt-in public profile loop runs only when a profile file exists, and independently of

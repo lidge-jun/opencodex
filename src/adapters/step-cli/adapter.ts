@@ -16,7 +16,7 @@ import {
   stepThinkingTokens,
   type StepProviderState,
 } from "./projection";
-import { resolveStepCliProfile, STEP_CLI_PROFILE, type StepCliProfile } from "./profiles";
+import { resolveStepCliProfile, type StepCliProfile } from "./profiles";
 import {
   beginTurn,
   clearStepCliSessions,
@@ -33,7 +33,7 @@ import { buildStepSdkTools, StepToolCatalogError } from "./tool-bridge";
 import type { StepFrame } from "./stdio-frames";
 
 /** Codex turns against a Step Plan subscription. */
-export interface StepCliAdapterDeps extends StepSessionDeps {
+interface StepCliAdapterDeps extends StepSessionDeps {
   /** Injection seam so tests drive the real `runTurn` path without a CLI. */
   openSession?: StepConversationHost;
 }
@@ -370,4 +370,4 @@ async function driveTurn(
       await session.close();
 }
 
-export { STEP_CLI_PROFILE, clearStepCliSessions };
+export { clearStepCliSessions };

@@ -14,21 +14,27 @@ use crate::{
     AppState,
 };
 use serde::Serialize;
-use std::{
-    path::PathBuf,
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Mutex, MutexGuard, PoisonError,
-    },
-};
+use std::{path::PathBuf, sync::atomic::Ordering};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::oneshot;
 use tokio::time::{sleep, sleep_until, Duration, Instant};
 
 pub use crate::startup_types::{
     phase_list, waits_on_child, ConsentPrompt, LaunchOrigin, Mode, PhaseInfo, Registration,
     AUTOSTART_FLAG,
 };
+
+mod attachment;
+mod dashboard;
+mod state;
+
+pub(crate) use attachment::declined_plan;
+use attachment::{attach_plan, resume_service, AttachPlan};
+#[cfg(test)]
+use dashboard::return_ready_dashboard;
+pub use dashboard::return_to_dashboard;
+use dashboard::{keeps_update_page, loads_dashboard_on_ready, navigate_dashboard, navigate_once};
+use state::Live;
+pub use state::{Phase, Startup};
 
 /// Event the bootstrap page listens on.
 pub const PHASE_EVENT: &str = "startup-phase";
@@ -38,29 +44,10 @@ pub const DEADLINE: Duration = Duration::from_secs(30);
 
 pub(crate) const POLL: Duration = Duration::from_millis(250);
 
-/// Grace past [`DEADLINE`] so the run's own richer failure wins over the guard's generic stall.
-const SETTLE_GRACE: Duration = Duration::from_secs(2);
-
 /// Whether this launch shows the main window.
 /// Tray availability wins over autostart: a login launch hides only when a usable tray exists.
 pub fn shows_window(origin: LaunchOrigin, tray: TrayAvailability) -> bool {
     !tray.is_available() || origin == LaunchOrigin::User
-}
-
-/// Named states of the startup sequence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Phase {
-    /// Initial state before the first report; intentionally absent from [`PHASES`].
-    NotStarted,
-    Registering,
-    Resolving,
-    Probing,
-    Attaching,
-    TakingOver,
-    Starting,
-    Waiting,
-    Ready,
-    Failed,
 }
 
 /// Ordered checklist phases sent to the bootstrap page (excludes [`Phase::NotStarted`]).
@@ -91,29 +78,6 @@ impl Phase {
             Self::Failed => "failed",
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::NotStarted => "Waiting for the startup sequence to begin",
-            Self::Registering => "Registering the tray and the login item",
-            Self::Resolving => "Resolving the configuration home and port",
-            Self::Probing => "Looking for a runtime that is already listening",
-            Self::Attaching => "Attaching to the runtime that answered",
-            Self::TakingOver => "Taking over the runtime that was already listening",
-            Self::Starting => "Starting the bundled runtime",
-            Self::Waiting => "Waiting for the runtime to report healthy",
-            Self::Ready => "Ready",
-            Self::Failed => "OpenCodex could not start its runtime",
-        }
-    }
-
-    pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Ready | Self::Failed)
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        PHASES.into_iter().find(|phase| phase.id() == id)
-    }
 }
 
 /// Progress snapshot emitted to and queried by the bootstrap page.
@@ -132,23 +96,6 @@ pub struct Progress {
     pub consent: Option<ConsentPrompt>,
 }
 
-impl Progress {
-    pub(crate) fn new(phase: Phase, elapsed_ms: u64) -> Self {
-        Self {
-            phase: phase.id(),
-            label: phase.label(),
-            detail: None,
-            completed: Vec::new(),
-            failed_phase: None,
-            elapsed_ms,
-            dashboard: None,
-            diagnostic: None,
-            can_retry: phase == Phase::Failed,
-            consent: None,
-        }
-    }
-}
-
 /// Fallback snapshot when [`Startup`] state is missing so the page shows a copyable failure.
 pub fn unavailable() -> Progress {
     let reason =
@@ -164,219 +111,7 @@ pub fn unavailable() -> Progress {
     progress
 }
 
-struct Live {
-    latest: Progress,
-    reported: Vec<&'static str>,
-    consent: ConsentState,
-    deadline: Instant,
-}
-
-impl Live {
-    fn is_settled(&self) -> bool {
-        self.latest.phase == Phase::Ready.id() || self.latest.phase == Phase::Failed.id()
-    }
-
-    /// Record the latest state; refuses updates once a terminal state is published.
-    fn publish(&mut self, progress: &mut Progress, failed_in: Option<Phase>) -> bool {
-        if self.is_settled() {
-            return false;
-        }
-        if !self.reported.contains(&progress.phase)
-            && progress.phase != Phase::Ready.id()
-            && progress.phase != Phase::Failed.id()
-        {
-            self.reported.push(progress.phase);
-        }
-        progress.completed = self
-            .reported
-            .iter()
-            .copied()
-            .filter(|id| *id != progress.phase)
-            .collect();
-        progress.failed_phase = failed_in.map(Phase::id);
-        self.latest = progress.clone();
-        true
-    }
-}
-
-/// Managed startup state: latest progress, single-flight guard, consent gate, and one-time registration.
-pub struct Startup {
-    live: Mutex<Live>,
-    /// Serializes state publication with synchronous event dispatch. Acquired before `live`, never across `.await`.
-    reporting: Mutex<()>,
-    running: AtomicBool,
-    recovering: AtomicBool,
-    /// Set when the port is held by an unusable listener so the supervisor parks instead of looping.
-    held: Mutex<Option<crate::supervisor::Held>>,
-    /// Consumed once per run so repeated open actions do not reload the React dashboard.
-    dashboard_loaded: AtomicBool,
-    /// Bridges an explicit open arriving during startup with `finish()` after Ready.
-    dashboard_requested: AtomicBool,
-    /// Monotonic run id preventing an old deadline guard from failing a retried run.
-    generation: AtomicU64,
-    registered: Mutex<Option<Registration>>,
-}
-
 impl Startup {
-    pub fn new() -> Self {
-        Self {
-            live: Mutex::new(Live {
-                latest: Progress::new(Phase::NotStarted, 0),
-                reported: Vec::new(),
-                consent: ConsentState::Idle,
-                deadline: Instant::now(),
-            }),
-            reporting: Mutex::new(()),
-            running: AtomicBool::new(false),
-            recovering: AtomicBool::new(false),
-            held: Mutex::new(None),
-            dashboard_loaded: AtomicBool::new(false),
-            dashboard_requested: AtomicBool::new(false),
-            generation: AtomicU64::new(0),
-            registered: Mutex::new(None),
-        }
-    }
-
-    fn live(&self) -> MutexGuard<'_, Live> {
-        self.live.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn registration(&self) -> Option<Registration> {
-        self.registered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    fn remember_registration(&self, registration: Registration) {
-        *self
-            .registered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(registration);
-    }
-
-    pub fn latest(&self) -> Progress {
-        self.live().latest.clone()
-    }
-
-    pub fn is_running(&self) -> bool {
-        self.running.load(Ordering::Acquire)
-    }
-
-    pub fn is_ready(&self) -> bool {
-        self.live().latest.phase == Phase::Ready.id()
-    }
-
-    fn mode(&self) -> Mode {
-        if self.recovering.load(Ordering::Acquire) {
-            Mode::Recover
-        } else {
-            Mode::Launch
-        }
-    }
-
-    fn held_slot(&self) -> MutexGuard<'_, Option<crate::supervisor::Held>> {
-        self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(crate) fn note_held(&self, pid: Option<u32>) {
-        *self.held_slot() = Some(crate::supervisor::Held { pid });
-    }
-
-    fn take_held(&self) -> Option<crate::supervisor::Held> {
-        self.held_slot().take()
-    }
-
-    /// Record the user's answer to a pending takeover prompt; no-op if no prompt is active.
-    pub fn decide_takeover(&self, approved: bool) {
-        let mut live = self.live();
-        match std::mem::replace(&mut live.consent, ConsentState::Idle) {
-            ConsentState::Pending(sender) => {
-                live.consent = ConsentState::Answered;
-                let _ = sender.send(approved);
-            }
-            prior => live.consent = prior,
-        }
-    }
-
-    /// Register a pending takeover prompt unless this run has already settled.
-    pub(crate) fn await_consent(&self) -> Option<oneshot::Receiver<bool>> {
-        let mut live = self.live();
-        if live.is_settled() {
-            return None;
-        }
-        let (sender, receiver) = oneshot::channel();
-        live.consent = ConsentState::Pending(sender);
-        Some(receiver)
-    }
-
-    /// Publish the moved deadline and clear consent state in one critical section.
-    pub(crate) fn resolve_consent(&self, mut deadline: Instant, approved: bool) -> Instant {
-        if approved && cfg!(target_os = "windows") {
-            deadline += Duration::from_secs(60);
-        }
-        let mut live = self.live();
-        live.deadline = deadline;
-        live.consent = ConsentState::Idle;
-        deadline
-    }
-
-    fn set_deadline(&self, deadline: Instant) {
-        self.live().deadline = deadline;
-    }
-
-    fn restart(&self) {
-        // Dropping any pending sender makes the waiting run observe a declined decision.
-        let mut live = self.live();
-        live.consent = ConsentState::Idle;
-        live.reported.clear();
-        live.latest = Progress::new(Phase::NotStarted, 0);
-        *self.held_slot() = None;
-        self.dashboard_loaded.store(false, Ordering::SeqCst);
-        self.dashboard_requested.store(false, Ordering::SeqCst);
-    }
-
-    fn should_navigate_dashboard(&self) -> bool {
-        !self.dashboard_loaded.swap(true, Ordering::SeqCst)
-    }
-
-    fn navigation_failed(&self) {
-        self.dashboard_loaded.store(false, Ordering::SeqCst);
-    }
-
-    fn request_dashboard(&self) {
-        self.dashboard_requested.store(true, Ordering::SeqCst);
-    }
-
-    fn dashboard_requested(&self) -> bool {
-        self.dashboard_requested.load(Ordering::SeqCst)
-    }
-
-    fn ready_dashboard(&self) -> Option<String> {
-        let progress = self.latest();
-        (progress.phase == Phase::Ready.id())
-            .then_some(progress.dashboard)
-            .flatten()
-    }
-
-    #[cfg(test)]
-    fn settled(&self) -> bool {
-        self.live().is_settled()
-    }
-
-    fn publish(&self, progress: &mut Progress, failed_in: Option<Phase>) -> bool {
-        let mut live = self.live();
-        live.publish(progress, failed_in)
-    }
-
-    fn with_reporting<T>(&self, report: impl FnOnce() -> T) -> T {
-        let _reporting = self
-            .reporting
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        report()
-    }
-
     /// Idempotently publish a terminal failure for `generation` if it has not settled yet.
     fn settle(&self, started: Instant, generation: u64, reason: String) -> Option<Progress> {
         let mut live = self.live();
@@ -412,31 +147,6 @@ impl Startup {
         progress.detail = Some(reason);
         live.publish(&mut progress, Phase::from_id(stalled_in));
         Some(progress)
-    }
-
-    /// Atomic expiry check combining generation, terminal state, consent state, and failure publish.
-    fn expire_run(&self, started: Instant, generation: u64, reason: String) -> Expiry {
-        let mut live = self.live();
-        if self.generation.load(Ordering::Acquire) != generation || live.is_settled() {
-            return Expiry::Dead;
-        }
-        if !matches!(live.consent, ConsentState::Idle) {
-            return Expiry::Blocked;
-        }
-        let wake = live.deadline + SETTLE_GRACE;
-        if wake > Instant::now() {
-            return Expiry::Waiting(wake);
-        }
-        match self.settle_locked(&mut live, started, generation, reason) {
-            Some(progress) => Expiry::Fired(Box::new(progress)),
-            None => Expiry::Dead,
-        }
-    }
-}
-
-impl Default for Startup {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -776,119 +486,6 @@ async fn wait_for_healthy(
     );
 }
 
-async fn resume_service(
-    app: &AppHandle,
-    started: Instant,
-    config_home: &str,
-    deadline: Instant,
-) -> ResumeOutcome {
-    match crate::service_resume::resume_if_requested(app, config_home, deadline).await {
-        None => ResumeOutcome::NotRequested,
-        Some(Ok(())) => {
-            report(
-                app,
-                started,
-                Phase::Starting,
-                Some("starting the background service this app stopped for its update".to_owned()),
-            );
-            ResumeOutcome::Started
-        }
-        Some(Err(reason)) => ResumeOutcome::Failed(format!(
-            "the background service this app stopped for its update did not start ({reason}); run 'ocx service start' or 'ocx service uninstall', then choose Retry"
-        )),
-    }
-}
-
-enum AttachPlan {
-    Guest(String),
-    Ask,
-    Refuse(String),
-}
-
-fn attach_plan(consent: ownership::Consent, answer: &resolve::Resolved, mode: Mode) -> AttachPlan {
-    match (
-        guest_or_ask(consent, answer, mode),
-        answer.version_refusal(),
-    ) {
-        (AttachPlan::Guest(_), Some(warning)) => {
-            AttachPlan::Refuse(refusal_detail(answer, warning))
-        }
-        (plan, _) => plan,
-    }
-}
-
-pub(crate) fn declined_plan(answer: &resolve::Resolved) -> Result<String, String> {
-    match answer.version_refusal() {
-        Some(warning) => Err(refusal_detail(answer, warning)),
-        None => Ok(format!(
-            "a runtime was already listening and taking it over was declined, so this app is a guest on it{}",
-            answer
-                .skew_warning()
-                .map(|warning| format!(" ({warning})"))
-                .unwrap_or_default()
-        )),
-    }
-}
-
-fn refusal_detail(answer: &resolve::Resolved, warning: &str) -> String {
-    format!(
-        "a runtime was already listening, but it runs OpenCodex {} and this app bundles {}, so this app did not attach to it. {warning}",
-        answer
-            .liveness
-            .version
-            .as_deref()
-            .unwrap_or("an unknown version"),
-        answer.cli_version,
-    )
-}
-
-fn guest_or_ask(consent: ownership::Consent, answer: &resolve::Resolved, mode: Mode) -> AttachPlan {
-    let skew_note = || {
-        answer
-            .skew_warning()
-            .map(|warning| format!(" ({warning})"))
-            .unwrap_or_default()
-    };
-    match consent {
-        ownership::Consent::Held => AttachPlan::Guest(format!(
-            "a runtime was already listening and this installation already owns it{}",
-            skew_note()
-        )),
-        ownership::Consent::Refuse => AttachPlan::Guest(format!(
-            "a runtime was already listening; its recorded owner could not be read, so this app is a guest on it and asked nothing{}",
-            skew_note()
-        )),
-        ownership::Consent::AskFirstTime | ownership::Consent::AskAgain => match &answer.takeover {
-            resolve::Takeover::Blocked { reason, detail } => AttachPlan::Guest(format!(
-                "a runtime was already listening, but taking it over is not available ({reason}: {detail}), so this app is a guest on it{}",
-                skew_note()
-            )),
-            // Never offer a takeover that would downgrade a newer listening runtime.
-            resolve::Takeover::Supported { .. }
-                if answer.runtime_relation() == resolve::VersionRelation::ProxyNewer =>
-            {
-                AttachPlan::Guest(format!(
-                    "a runtime was already listening and runs a newer OpenCodex than this app bundles ({}, this app {}), so taking it over would downgrade it; this app is a guest on it and asked nothing{}",
-                    answer
-                        .liveness
-                        .version
-                        .as_deref()
-                        .unwrap_or("an unknown version"),
-                    answer.cli_version,
-                    skew_note()
-                ))
-            }
-            resolve::Takeover::Supported { .. } if mode == Mode::Recover => AttachPlan::Guest(
-                format!(
-                    "a runtime was already listening when this app came back for its own, so the recovery attached as a guest and asked nothing{}",
-                    skew_note()
-                ),
-            ),
-            resolve::Takeover::Supported { .. } => AttachPlan::Ask,
-        },
-    }
-}
-
 pub(crate) async fn attach_as_guest(
     ctx: &RunCtx<'_>,
     target: &Target,
@@ -1086,81 +683,6 @@ pub fn open_dashboard(app: &AppHandle) {
     crate::window::show(&window);
 }
 
-pub fn return_to_dashboard(app: &AppHandle) -> Result<(), String> {
-    let dashboard = app
-        .try_state::<Startup>()
-        .and_then(|startup| startup.ready_dashboard());
-    let window = app
-        .get_webview_window("main")
-        .ok_or("dashboard window is unavailable")?;
-    return_ready_dashboard(dashboard.as_deref(), |url| navigate_dashboard(&window, url))?;
-    crate::window::show(&window);
-    Ok(())
-}
-
-fn return_ready_dashboard(
-    dashboard: Option<&str>,
-    navigate: impl FnOnce(&str) -> bool,
-) -> Result<(), String> {
-    let dashboard = dashboard.unwrap_or(if cfg!(target_os = "windows") {
-        "http://tauri.localhost/index.html"
-    } else {
-        "tauri://localhost/index.html"
-    });
-    if !navigate(dashboard) {
-        return Err("dashboard could not be opened".into());
-    }
-    Ok(())
-}
-
-fn loads_dashboard_on_ready(origin: LaunchOrigin, window_visible: bool, requested: bool) -> bool {
-    origin == LaunchOrigin::User || window_visible || requested
-}
-
-/// Keep the update page on screen during supervisor recovery so failed-install context stays visible.
-fn keeps_update_page(mode: Mode, on_update_page: bool) -> bool {
-    mode == Mode::Recover && on_update_page
-}
-
-fn navigate_once(startup: &Startup, dashboard: &str, navigate: impl FnOnce(&str) -> bool) -> bool {
-    if !startup.should_navigate_dashboard() {
-        return false;
-    }
-    if navigate(dashboard) {
-        return true;
-    }
-    startup.navigation_failed();
-    false
-}
-
-fn navigate_dashboard(window: &tauri::WebviewWindow, dashboard: &str) -> bool {
-    // URL is resolved locally by this process, never supplied by page content.
-    window
-        .eval(format!("window.location.replace({dashboard:?})"))
-        .is_ok()
-}
-
-impl RunCtx<'_> {
-    pub(crate) fn report(&self, phase: Phase, detail: Option<String>) {
-        report(self.app, self.started, phase, detail);
-    }
-
-    pub(crate) fn fail(&self, target: Option<&Target>, phase: Phase, reason: String) {
-        let elapsed_ms = elapsed(self.started);
-        let mut progress = Progress::new(Phase::Failed, elapsed_ms);
-        progress.diagnostic = Some(diagnostic(
-            target.map(|target| (target.endpoint, target.home.clone())),
-            self.registration,
-            self.watch,
-            phase,
-            &reason,
-            elapsed_ms,
-        ));
-        progress.detail = Some(reason);
-        emit(self.app, progress, Some(phase));
-    }
-}
-
 /// Copyable diagnostic text displayed on the failure surface.
 pub fn diagnostic(
     target: Option<(ProxyEndpoint, PathBuf)>,
@@ -1247,80 +769,24 @@ pub(crate) fn elapsed(started: Instant) -> u64 {
 mod extra_tests;
 
 #[cfg(test)]
+mod navigation_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::{navigate_once, Startup};
+    use super::{navigation_tests, Startup};
 
     #[test]
     fn explicit_dashboard_navigation_is_consumed_once_per_run() {
-        let startup = Startup::new();
-        let mut navigations = Vec::new();
-        assert!(navigate_once(
-            &startup,
-            "http://127.0.0.1:10100/#/usage",
-            |url| {
-                navigations.push(url.to_string());
-                true
-            }
-        ));
-        assert!(!navigate_once(
-            &startup,
-            "http://127.0.0.1:10100/#/usage",
-            |url| {
-                navigations.push(url.to_string());
-                true
-            }
-        ));
-        assert_eq!(
-            navigations,
-            vec!["http://127.0.0.1:10100/#/usage".to_string()]
-        );
-
-        startup.restart();
-        assert!(navigate_once(
-            &startup,
-            "http://127.0.0.1:10101/#/usage",
-            |_| true
-        ));
-        assert!(!navigate_once(
-            &startup,
-            "http://127.0.0.1:10101/#/usage",
-            |_| true
-        ));
+        navigation_tests::consumed_once_per_run(Startup::new());
     }
 
     #[test]
     fn a_refused_dashboard_navigation_is_retried_on_the_next_open() {
-        let startup = Startup::new();
-        assert!(!navigate_once(
-            &startup,
-            "http://127.0.0.1:10100/#/usage",
-            |_| false
-        ));
-        let mut attempts = 0;
-        assert!(navigate_once(
-            &startup,
-            "http://127.0.0.1:10100/#/usage",
-            |_| {
-                attempts += 1;
-                true
-            }
-        ));
-        assert_eq!(attempts, 1);
-        assert!(!navigate_once(
-            &startup,
-            "http://127.0.0.1:10100/#/usage",
-            |_| true
-        ));
+        navigation_tests::retry_after_refusal(Startup::new());
     }
 
     #[test]
     fn an_open_during_startup_is_remembered_until_the_run_restarts() {
-        let startup = Startup::new();
-        assert!(!startup.dashboard_requested());
-        assert_eq!(startup.ready_dashboard(), None);
-        startup.request_dashboard();
-        assert!(startup.dashboard_requested());
-        startup.restart();
-        assert!(!startup.dashboard_requested());
+        navigation_tests::remember_open_until_restart(Startup::new());
     }
 }

@@ -1,5 +1,5 @@
 import { watch, lstatSync, readdirSync, type FSWatcher } from "node:fs";
-import { dirname, join, resolve, parse } from "node:path";
+import { basename, dirname, join, resolve, parse } from "node:path";
 import { getConfigDir } from "../config/paths";
 import { readUnderCredentialPublicationFence } from "./publication-fence";
 import { getCodexHome } from "../codex/paths";
@@ -21,6 +21,7 @@ import {
 export type LocalCredentialSnapshot = { count: number; generation: string };
 const RECONCILE_RETRIES = 20;
 const RECONCILE_RETRY_MS = 100;
+const START_CHECKS_MS = [100, 1_000];
 const FENCED_READ_ATTEMPTS = 40;
 const FENCED_READ_RETRY_MS = 50;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -42,22 +43,10 @@ function assertParents(path: string): void {
 }
 /** Watch classification for one parent directory, per basenames seen there. */
 export type WatchEntry = {
-  /**
-   * Basenames that are coverage targets themselves: a file whose bytes are scanned or a
-   * directory whose whole listing is checked. Every event on these is coverage-relevant
-   * -- an in-place content change reconciles exactly like a rename, even when the scan
-   * vector ends up identical, because the advance is what proves the observation ran.
-   */
+  /** Scanned files and directories whose entire listing is checked. */
   names: Set<string>;
-  /**
-   * Basenames watched only as ancestors of a deeper target, paired with the identity
-   * recorded at install. A "rename" always reconciles: a replacement is the signal these
-   * entries exist to catch. A "change" reconciles too unless the entry re-identifies as
-   * the same real directory -- on Windows a directory entry reports "change" whenever a
-   * child is added or removed, so this observer's own local-credentials.json save would
-   * otherwise re-arm the same reconcile forever. null means the ancestor could not be
-   * identified at install, and an unverifiable ancestor reconciles on any event.
-   */
+  // An ancestor's identity distinguishes replacement from child churn on Windows.
+  // Unverifiable ancestors reconcile even on a change tick.
   ancestors: Map<string, { dev: bigint; ino: bigint } | null>;
   /**
    * Identity of each target name at install (watchEntryIdentity). An unmatched 8.3 short
@@ -65,7 +54,35 @@ export type WatchEntry = {
    * alias is a target. Absent means the entry is treated as unresolvable and reconciles.
    */
   targetIdentities?: Map<string, string>;
+  stamps?: Map<string, WatchStamp>;
 };
+type WatchStamp = { state: string; directory?: boolean; size?: bigint; mtimeNs?: bigint; ctimeNs?: bigint };
+function watchStamp(parent: string, child: string): WatchStamp {
+  try {
+    const stat = lstatSync(join(parent, child), { bigint: true });
+    return {
+      state: `${stat.dev}:${stat.ino}`, directory: stat.isDirectory(),
+      size: stat.size, mtimeNs: stat.mtimeNs, ctimeNs: stat.ctimeNs,
+    };
+  } catch (error) {
+    return { state: missing(error) ? "absent" : "unreadable" };
+  }
+}
+// macOS can report only the watched folder's name when it drops events.
+// Child churn (including our own metadata save) moves both directory times together.
+function missedChange(parent: string, entry: WatchEntry, names: Iterable<string> = entry.stamps?.keys() ?? []): boolean {
+  let missed = false;
+  for (const name of names) {
+    const before = entry.stamps?.get(name);
+    const now = watchStamp(parent, name);
+    entry.stamps?.set(name, now);
+    if (now.state !== before?.state) missed = true;
+    else if (entry.names.has(name)) {
+      if (now.ctimeNs !== before.ctimeNs || now.mtimeNs !== before.mtimeNs || now.size !== before.size) missed = true;
+    } else if (now.ctimeNs !== before.ctimeNs && now.ctimeNs !== now.mtimeNs) missed = true;
+  }
+  return missed;
+}
 const CREDENTIAL_TMP_NAME = /^(auth|config|codex-accounts)\.json\.ocx\./i;
 /**
  * Watcher names are compared the way a case-insensitive volume resolves them. Windows and
@@ -83,12 +100,7 @@ function foldWatchName(name: string): string {
 const SHORT_NAME_ALIAS = /~\d/;
 /** "<dev>:<ino>", "absent", or "unreadable" for one entry of a watched parent. */
 export function watchEntryIdentity(parent: string, child: string): string {
-  try {
-    const stat = lstatSync(join(parent, child), { bigint: true });
-    return `${stat.dev}:${stat.ino}`;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
-  }
+  return watchStamp(parent, child).state;
 }
 /**
  * Windows may report either name of an entry that has both, and a removed entry's short
@@ -135,7 +147,19 @@ export function credentialWatchEventAction(
 ): WatchEventAction {
   if (name === null) return "fail";
   const folded = foldWatchName(name);
-  if (foldedLookup(entry.names, n => n, folded) !== undefined) return "reconcile";
+  const signal = process.platform === "darwin" && event === "change" ? entry.stamps : undefined;
+  // A child can have the same name as the watched folder.
+  if (signal && folded === foldWatchName(basename(parent))) return missedChange(parent, entry) ? "reconcile" : "ignore";
+  const target = foldedLookup(entry.names, n => n, folded);
+  if (target !== undefined) {
+    if (entry.stamps) {
+      // Remember even a failed creation so a dropped cleanup can restore coverage.
+      const folderSignal = signal?.get(target)?.directory;
+      const changed = missedChange(parent, entry, [target]);
+      if (folderSignal && !changed) return "ignore";
+    }
+    return "reconcile";
+  }
   const match = foldedLookup(entry.ancestors.entries(), ([n]) => n, folded);
   // A known ancestor whose real name merely looks like write residue or a short name
   // (C:\config.json.ocx.home, C:\ocx~1) goes through the identity check below.
@@ -333,17 +357,47 @@ export async function collectLocalCredentials(): Promise<LocalCredentialSnapshot
   }
   return undefined;
 }
+function credentialWatchEntries(targets: string[]): Map<string, WatchEntry> {
+  const watched = new Map<string, WatchEntry>();
+  for (const target of targets) {
+    let leaf = true;
+    for (let path = target; dirname(path) !== path; path = dirname(path)) {
+      const parent = dirname(path);
+      if (!exists(parent)) continue;
+      assertParents(path);
+      const entry: WatchEntry = watched.get(parent) ?? {
+        names: new Set(), ancestors: new Map(), targetIdentities: new Map(),
+        stamps: process.platform === "darwin" ? new Map() : undefined,
+      };
+      const child = basename(path);
+      if (leaf) {
+        const stamp = watchStamp(parent, child);
+        entry.names.add(child);
+        entry.targetIdentities?.set(child, stamp.state);
+        entry.stamps?.set(child, stamp);
+      } else if (!entry.ancestors.has(child)) {
+        entry.ancestors.set(child, ancestorIdentity(parent, child));
+        if (entry.stamps && !entry.stamps.has(child)) entry.stamps.set(child, watchStamp(parent, child));
+      }
+      watched.set(parent, entry);
+      leaf = false;
+    }
+  }
+  return watched;
+}
 export function startLocalCredentialObservation(): { stop(): void; reconcile(): void } {
   const home = getConfigDir();
   let watchers: FSWatcher[] = [];
   let owner: string | undefined;
   let releaseLease = () => {};
+  let startChecks: ReturnType<typeof setTimeout>[] = [];
   let failed = false;
   let unregister = () => {};
   const fail = () => {
     if (failed) return;
     failed = true;
     if (retry) clearTimeout(retry);
+    for (const check of startChecks) clearTimeout(check);
     unregister();
     releaseLease();
     for (const watcher of watchers) watcher.close();
@@ -353,36 +407,34 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
     }
   };
   const install = (targets: string[]) => {
-    const watched = new Map<string, WatchEntry>();
-    for (const target of targets) {
-      let leaf = true;
-      for (let path = target; dirname(path) !== path; path = dirname(path)) {
-        const parent = dirname(path);
-        if (!exists(parent)) continue;
-        assertParents(path);
-        const entry = watched.get(parent) ?? { names: new Set<string>(), ancestors: new Map(), targetIdentities: new Map<string, string>() };
-        const child = path.slice(parent.length + (parent.endsWith("/") || parent.endsWith("\\") ? 0 : 1));
-        if (leaf) { entry.names.add(child); entry.targetIdentities?.set(child, watchEntryIdentity(parent, child)); }
-        else if (!entry.ancestors.has(child)) entry.ancestors.set(child, ancestorIdentity(parent, child));
-        watched.set(parent, entry);
-        leaf = false;
-      }
-    }
+    const watched = credentialWatchEntries(targets);
     const next: FSWatcher[] = [];
     try {
       for (const [parent, entry] of watched) {
         const watcher = watch(parent, { persistent: false }, (event, name) => {
+          if (failed || watchers !== next) return;
           const action = credentialWatchEventAction(parent, entry, event, name === null ? null : String(name));
           if (action === "fail") fail();
-          else if (action === "reconcile") reconcile();
+          // A scheduled retry looks at everything again, so an event before it must not use one up.
+          else if (action === "reconcile" && !retry) reconcile();
         });
-        watcher.on("error", fail);
+        watcher.on("error", () => { if (watchers === next) fail(); });
         next.push(watcher);
       }
     } catch (error) { for (const watcher of next) watcher.close(); throw error; }
     const previous = watchers;
     watchers = next;
     for (const watcher of previous) watcher.close();
+    if (process.platform !== "darwin") return;
+    // The macOS event stream can start hundreds of milliseconds after watch() returns.
+    for (const check of startChecks) clearTimeout(check);
+    startChecks = START_CHECKS_MS.map(ms => setTimeout(() => {
+      if (failed || watchers !== next || retry) return;
+      for (const [parent, entry] of watched) {
+        if (missedChange(parent, entry)) { reconcile(); break; }
+      }
+    }, ms));
+    for (const check of startChecks) (check as { unref?: () => void }).unref?.();
   };
   const observe = (keys: readonly string[]) => {
     const before = scanLocalCredentials(keys);
@@ -398,9 +450,13 @@ export function startLocalCredentialObservation(): { stop(): void; reconcile(): 
   let retry: ReturnType<typeof setTimeout> | undefined;
   const reconcile = () => {
     if (failed || !owner) return;
-    try { updateCredentialObservation(home, owner, observe); retries = 0; }
-    catch {
-      // A peer holding the config lock only delays this; the stale vector withholds attestation meanwhile.
+    try {
+      updateCredentialObservation(home, owner, observe);
+      retries = 0;
+      if (retry) clearTimeout(retry);
+      retry = undefined;
+    } catch {
+      // A busy publication fence delays reconciliation while the stale vector withholds attestation.
       if (++retries > RECONCILE_RETRIES) { fail(); return; }
       retry ??= setTimeout(() => { retry = undefined; reconcile(); }, RECONCILE_RETRY_MS);
       (retry as { unref?: () => void }).unref?.();

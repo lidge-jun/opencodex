@@ -13,7 +13,7 @@ const RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
 const MODEL_MAX_BYTES = 16 * 1024;
 const TRANSCRIPTION_MODELS = new Set(["gpt-4o-transcribe", "gpt-4o-mini-transcribe", "whisper-1"]);
 const USAGE = "Usage: ocx access audio transcribe FILE --model ID --api-key-stdin [--json]\n       ocx access audio live-check --model ID --api-key-stdin [--json]";
-export interface AccessAudioDeps extends DataClientDeps, AudioInputDeps, AudioLiveDeps {
+interface AccessAudioDeps extends DataClientDeps, AudioInputDeps, AudioLiveDeps {
   audioHttpTimeoutMs?: number;
 }
 interface AudioArgs { action: "transcribe" | "live-check"; model: string; json: boolean; file?: string }

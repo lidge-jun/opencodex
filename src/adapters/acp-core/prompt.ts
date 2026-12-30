@@ -56,7 +56,7 @@ function utf8CodePointBytes(cp: number): number {
 }
 
 /** Largest UTF-16 index whose UTF-8 prefix fits within `maxBytes`. */
-export function utf8PrefixEnd(text: string, maxBytes: number): number {
+function utf8PrefixEnd(text: string, maxBytes: number): number {
   if (maxBytes <= 0) return 0;
   let used = 0;
   let index = 0;
@@ -72,7 +72,7 @@ export function utf8PrefixEnd(text: string, maxBytes: number): number {
 }
 
 /** Smallest UTF-16 index whose UTF-8 suffix fits within `maxBytes`. */
-export function utf8SuffixStart(text: string, maxBytes: number): number {
+function utf8SuffixStart(text: string, maxBytes: number): number {
   if (maxBytes <= 0) return text.length;
   let used = 0;
   let index = text.length;
@@ -115,7 +115,7 @@ export function clipBodyPreservingMarkers(text: string, budgetBytes: number, mar
   return text.slice(0, left) + cut + middle.join("") + text.slice(right);
 }
 
-export interface AcpImageCollector {
+interface AcpImageCollector {
   images: AcpPromptBlock[];
   push(imageUrl: string): string;
 }

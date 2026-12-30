@@ -416,15 +416,14 @@
     },
     {
       "id": "orcarouter", "label": "OrcaRouter - API", "adapter": "openai-chat", "baseUrl": "https://api.orcarouter.ai/v1", "authKind": "key",
-      "dashboardUrl": "https://www.orcarouter.ai/console", "apiKeyValidation": "unknown", "sponsor": {"tier": "standard", "url": "https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme"},
+      "dashboardUrl": "https://www.orcarouter.ai/console", "apiKeyValidation": "unknown",
       "defaultModel": "openai/gpt-6.2-sol", "models": ["openai/gpt-6.2-sol", "openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"],
       "liveModels": true, "modelDiscovery": {"path": "models", "query": {"capability": "chat"}, "maxResponseBytes": 524288, "maxModels": 512, "filter": {"anyOf": [{"path": ["supported_endpoint_types"], "containsAny": ["openai", "openai-response", "anthropic", "gemini"], "caseInsensitive": true}], "noneOf": [{"path": ["supported_endpoint_types"], "containsAny": ["image-generation", "openai-video", "jina-rerank"], "caseInsensitive": true}]}},
       "modelReasoningEfforts": {"openai/gpt-5.5": ["low", "medium", "high", "xhigh"]}, "note": "OpenAI-compatible adaptive router. Models and multimodal capabilities are discovered live from the public chat catalog. Use the OrcaRouter account entry for PKCE login.",
-      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.apiKeyValidation", "provider.sponsor", "provider.defaultModel", "provider.models", "provider.liveModels", "provider.modelDiscovery", "provider.modelReasoningEfforts", "provider.note"],
+      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.apiKeyValidation", "provider.defaultModel", "provider.models", "provider.liveModels", "provider.modelDiscovery", "provider.modelReasoningEfforts", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-core.ts:1205",
         "OrcaRouter: OpenAI-compatible adaptive router (api.orcarouter.ai). The public live catalog is authoritative; model ids and input modalities are never maintained here.",
         "The catalog is public, so a successful /models probe cannot validate a submitted key.",
-        "Standard sponsor under SPONSORS.md (agreement signed 2026-09-07). Pins the row in the picker and adds the chip; nothing about routing or defaults changes.",
         "Catalog discovery owns WHICH models exist. These entries only retain verified request-shaping facts that the upstream catalog does not currently publish."]
     },
     {
@@ -1282,11 +1281,11 @@
     },
     {
       "id": "runapi", "label": "RunAPI", "adapter": "openai-chat", "baseUrl": "https://runapi.host/v1", "destinationAliases": [{"baseUrl": "https://runapi.co/v1", "adapter": "openai-chat"}],
-      "authKind": "key", "dashboardUrl": "https://runapi.host/register?aff=5RJC", "sponsor": {"tier": "standard", "url": "https://runapi.host/register?aff=5RJC"},
+      "authKind": "key", "dashboardUrl": "https://runapi.host",
       "liveModels": true, "preserveCustomDestination": true, "note": "Unified AI API gateway with a 200+ model catalog. RunAPI supports OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model; this preset uses OpenAI Chat Completions, which most catalog models support. Use a RunAPI key; live discovery lists the models that key can use.",
-      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.destinationAliases", "provider.authKind", "provider.dashboardUrl", "provider.sponsor", "provider.liveModels", "provider.preserveCustomDestination", "provider.note"],
+      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.destinationAliases", "provider.authKind", "provider.dashboardUrl", "provider.liveModels", "provider.preserveCustomDestination", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-gateways.ts:404",
-        "RunAPI asked on 2026-11-29 for https://runapi.host/v1 as the preset base URL and for live /v1/models discovery instead of a pinned list. Checked 2026-11-30 without a key: https://runapi.host/v1/models answers 401, as does the older https://runapi.co/v1/models, which stays usable as an alternate domain. Supported formats vary by model: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Chat is the broad default wire (the 2026-11-26 public pricing catalog listed Chat Completions on 200 of 208 models). Standard sponsor under SPONSORS.md (agreement dated 2026-11-25). Pins the row in the picker and adds the chip; nothing about routing, discovery or defaults changes. The sponsor and dashboard links carry RunAPI's referral parameter, like TokenLab's.",
+        "RunAPI asked on 2026-11-29 for https://runapi.host/v1 as the preset base URL and for live /v1/models discovery instead of a pinned list. Checked 2026-11-30 without a key: https://runapi.host/v1/models answers 401, as does the older https://runapi.co/v1/models, which stays usable as an alternate domain. Supported formats vary by model: OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Chat is the broad default wire (the 2026-11-26 public pricing catalog listed Chat Completions on 200 of 208 models).",
         "Providers saved against the preset's first base URL keep this row's metadata."]
     },
     {
@@ -1302,17 +1301,16 @@
     },
     {
       "id": "tokenlab", "label": "TokenLab", "adapter": "openai-chat", "baseUrl": "https://api.tokenlab.sh/v1", "authKind": "key", "dashboardUrl": "https://tokenlab.sh/dashboard/api?tab=keys",
-      "sponsor": {"tier": "standard", "url": "https://tokenlab.sh/r/OPENCODEX"}, "liveModels": true, "preserveCustomDestination": true,
+      "liveModels": true, "preserveCustomDestination": true,
       "defaultModel": "gpt-6.2-sol", "models": ["gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"], "modelContextWindows": {"gpt-5.6-terra": 1050000, "gpt-6.1-terra": 1050000, "gpt-6.2-sol": 1050000, "gpt-6.2-astra": 1050000, "gpt-6.3-astra": 1050000},
       "modelMaxOutputTokens": {"gpt-5.6-terra": 128000, "gpt-6.1-terra": 128000, "gpt-6.2-sol": 128000, "gpt-6.2-astra": 128000, "gpt-6.3-astra": 128000},
       "modelInputModalities": {"gpt-5.6-terra": ["text", "image"], "gpt-6.1-terra": ["text", "image"], "gpt-6.2-sol": ["text", "image"], "gpt-6.2-astra": ["text", "image"], "gpt-6.3-astra": ["text", "image"]},
       "modelWireDefaults": {"gpt-6-astra": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6.3-astra": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6.2-sol": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6.2-astra": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6.1-sol": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6.1-terra": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6-sol": {"wire": "openai-responses", "inbound": ["responses"]}, "gpt-6-luna": {"wire": "openai-responses", "inbound": ["responses"]}, "grok-4.7": {"wire": "openai-responses", "inbound": ["responses"]}, "deepseek-v4.1-flash": {"wire": "openai-responses", "inbound": ["responses"]}, "deepseek-v4-pro": {"wire": "openai-responses", "inbound": ["responses"]}, "kimi-k3": {"wire": "openai-responses", "inbound": ["responses"]}, "glm-5.3": {"wire": "openai-responses", "inbound": ["responses"]}},
       "modelDiscovery": {"path": "models", "query": {"category": "chat"}, "filter": {"allOf": [{"path": ["tokenlab", "category"], "equalsAny": ["chat"]}, {"path": ["tokenlab", "capabilities"], "containsAny": ["tool-use"]}]}},
       "note": "OpenAI-compatible API gateway. Create a workspace API key at tokenlab.sh. Live discovery lists tool-capable chat models available to your key and delivery policy.",
-      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.sponsor", "provider.liveModels", "provider.preserveCustomDestination", "provider.defaultModel", "provider.models", "provider.modelContextWindows", "provider.modelMaxOutputTokens", "provider.modelInputModalities", "provider.modelWireDefaults", "provider.modelDiscovery", "provider.note"],
+      "requires": ["provider.id", "provider.label", "provider.adapter", "provider.baseUrl", "provider.authKind", "provider.dashboardUrl", "provider.liveModels", "provider.preserveCustomDestination", "provider.defaultModel", "provider.models", "provider.modelContextWindows", "provider.modelMaxOutputTokens", "provider.modelInputModalities", "provider.modelWireDefaults", "provider.modelDiscovery", "provider.note"],
       "evidence": ["0b5dda618e:src/providers/registry/entries-gateways.ts:538",
         "Public contract checked 2026-09-29: https://docs.tokenlab.sh/api-reference/models/list-models A supplied key is validated and scopes the catalog; anonymous discovery is also public.",
-        "Standard sponsor under SPONSORS.md (agreement dated 2026-09-29). Pins the row in the picker and adds the chip; nothing about routing, discovery or defaults changes.",
         "261027 preemptive: GPT-6.1 Terra (OpenAI API limits; TokenLab listing unverified). GPT-6.2 Sol is listed at https://api.tokenlab.sh/v1/models; Astra and GPT-6.3 remain preemptive.",
         "Per-model wires from `tokenlab.accepted_request_formats` (GET /v1/models/{id}, 2026-09-30). The provider stays on Chat, the released and end-to-end verified path, and every model accepts it. Models that also declare Responses use it for Codex (Responses inbound) only, so Chat and Anthropic clients skip a translation hop; an explicit modelAdapters entry wins. Claude ids ride Anthropic Messages through the endpoint-bound pin in src/types/wire.ts. gemini-3.8-flash declares Chat + Gemini native and stays on Chat. No delivery-policy header is sent: the API key's own policy stays authoritative.",
         "261027 preemptive: GPT-6.1 Terra (mirrors TokenLab's GPT-6.1 Sol wire); 261118: GPT-6.2, 261212: GPT-6.3 Astra likewise."]

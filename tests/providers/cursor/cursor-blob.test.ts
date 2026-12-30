@@ -1911,7 +1911,7 @@ describe("Cursor checkpoint request construction", () => {
       rootPromptMessagesJson: [new Uint8Array(32).fill(7)],
       turns: [new Uint8Array(32).fill(8)],
     });
-    const prepared = prepareCursorRunRequest({
+    const prepare = () => prepareCursorRunRequest({
       modelId: "grok-4.6",
       conversationId: "cursor_ckpt",
       system: ["You are helpful."],
@@ -1920,20 +1920,13 @@ describe("Cursor checkpoint request construction", () => {
         { role: "user", content: "old user", timestamp: 1 },
         { role: "assistant", content: [{ type: "text", text: "old assistant" }], timestamp: 2 },
         { role: "user", content: "please read", timestamp: 3 },
-        {
-          role: "toolResult",
-          toolCallId: "call_1",
-          toolName: "read_file",
-          content: "FILE CONTENTS HERE",
-          isError: false,
-          timestamp: 4,
-        },
+        { role: "toolResult", toolCallId: "call_1", toolName: "read_file", content: "FILE CONTENTS HERE", isError: false, timestamp: 4 },
       ],
       checkpointBytes: toBinary(ConversationStateStructureSchema, checkpoint),
       continuationMode: "checkpoint",
       checkpointSuffixStart: 2,
     });
-    const message = fromBinary(AgentClientMessageSchema, prepared.bytes);
+    const message = fromBinary(AgentClientMessageSchema, prepare().bytes);
     const run = message.message.case === "runRequest" ? message.message.value : undefined;
     const roots = run?.conversationState?.rootPromptMessagesJson ?? [];
     expect(Array.from(roots[0] ?? [])).toEqual(Array.from({ length: 32 }, () => 7));
@@ -1942,6 +1935,8 @@ describe("Cursor checkpoint request construction", () => {
     const serialized = JSON.stringify(suffix);
     expect(serialized).toContain("FILE CONTENTS HERE");
     expect(serialized).not.toContain("old user");
+    setCursorBlobLimitsForTests({ maxEntryBytes: 64 });
+    expect(prepare).toThrow(CursorBlobAdmissionError);
   });
 
   /**

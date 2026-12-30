@@ -3,7 +3,7 @@ import { vertexConfiguredCredentialKind } from "../../lib/gcp-adc";
 import { resolveVertexDiscoveryAuth, selectVertexDiscoveryCredential, vertexDiscoveryDeadline } from "../../providers/google-vertex-model-discovery";
 import { effectiveGoogleMode } from "../../providers/registry";
 
-export type StaticCatalogProbeResult =
+type StaticCatalogProbeResult =
   | { applicable: false; reason: "static_catalog"; latencyMs: 0 }
   | { ok: boolean; latencyMs: number; message?: string; error?: string };
 

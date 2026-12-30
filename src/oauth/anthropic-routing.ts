@@ -4,8 +4,7 @@ import {
 } from "../lib/account-selection-events";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { configuredAnthropicInstance, isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance";
-import { getCachedProviderAccountQuota } from "../providers/quota";
-import { getAnthropicResetNearQuota } from "../providers/quota/account-cache";
+import { getCachedProviderAccountQuota, getAnthropicResetNearQuota } from "../providers/quota/quota-state-slot";
 import { anthropicCooldownRecoveryFor, clearAllAnthropicCooldownGenerations } from "../providers/quota/anthropic-cooldown-recovery";
 import type { ProviderQuota } from "../providers/quota-types";
 import type { OcxConfig } from "../types";

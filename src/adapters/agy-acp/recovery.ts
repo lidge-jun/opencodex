@@ -46,7 +46,7 @@ export class RetiredSessions {
   }
 }
 
-export const retiredAgySessions = new RetiredSessions();
+const retiredAgySessions = new RetiredSessions();
 
 export function retireAgySession(sessionId: string): void {
   retiredAgySessions.retire(sessionId);
@@ -60,7 +60,7 @@ export function clearRetiredSessionsForTests(): void {
   retiredAgySessions.clear();
 }
 
-export type AgyMidTurnFailureKind =
+type AgyMidTurnFailureKind =
   | "overloaded"
   | "transient_transport_drop"
   | "quota_exhausted"
@@ -76,7 +76,7 @@ export interface AgyRecoveryPlan {
   resetAt?: string;
 }
 
-export type AgyStderrDirective = "ignore" | "fail" | "fail_and_retire";
+type AgyStderrDirective = "ignore" | "fail" | "fail_and_retire";
 
 const SIGNATURE_MARKERS = [
   "thought_signature",

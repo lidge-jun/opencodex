@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { atomicWriteFile, resolveWriteTarget, type AtomicWriteHooks } from "../../config/atomic-write";
 import { releaseWriterLockSync, tryHoldWriterLockSync, writerLockInUse } from "../../integrations/writer-lock";
 import { removeAtomicLeftovers } from "../../lib/atomic-leftovers";
+import { editableText, readFileBytesOrNull, sameBytes } from "../../lib/editable-text";
 import { ownRecordedOwner, recordedOwnerGone, type RecordedOwner } from "../../integrations/writer-lock-machine";
 import { assertNotRealClaudeConfigUnderTest } from "../../lib/test-home-guard";
 import { invalidateNoProxyReceipt, noProxyReceiptDescribes, noProxyReceiptPath, readNoProxyReceiptBytes, writeNoProxyReceiptBytes } from "./settings-no-proxy";
@@ -45,7 +46,7 @@ function recordPath(target: string): string {
 function changePath(configDir: string): string {
   try { return recordPath(lockedFile(join(configDir, "settings.json"))); } catch { return join(configDir, CHANGE_FILE); }
 }
-const digest = (text: string): string => createHash("sha256").update(text).digest("hex");
+const digest = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
 
 function identityOf(path: string): string | null {
   const stats = statSync(path, { bigint: true, throwIfNoEntry: false });
@@ -119,8 +120,8 @@ function settle(configDir: string, target: string): void {
       configDir = change.configDir;
     }
   }
-  const text = textOf(target);
-  const current = text === null ? null : digest(text);
+  const bytes = readFileBytesOrNull(target);
+  const current = bytes === null ? null : digest(bytes);
   const landed = change.landed || (change.identity !== null && change.identity === identityOf(target) && current === change.next);
   const receipt = readNoProxyReceiptBytes(configDir);
   if (change.kind === "connect") {
@@ -137,7 +138,7 @@ function settle(configDir: string, target: string): void {
     if (receipt !== null && receipt === change.receipt.before && !invalidateNoProxyReceipt(configDir)) throw new Error("the outdated NO_PROXY receipt cannot be removed");
   } else if (receipt === null && change.receipt.before !== null && change.receipt.beforeValid
     // Whoever saved the file since has not touched NO_PROXY, so the receipt is still needed to put it back.
-    && (current === change.before || (text !== null && noProxyReceiptDescribes(change.receipt.before, text)))) {
+    && (current === change.before || (bytes !== null && noProxyReceiptDescribes(change.receipt.before, editableText(bytes, target))))) {
     writeNoProxyReceiptBytes(configDir, change.receipt.before);
   }
   removeAtomicLeftovers(target, change.holder.pid);
@@ -236,13 +237,13 @@ export function settleInterruptedClaudeSettings(configDir: string): SettingsLock
 
 export function recordClaudeSettingsChange<T>(
   configDir: string,
-  change: { kind: SettingsChange["kind"]; from: string | null; next: string; receipt: SettingsChange["receipt"] },
+  change: { kind: SettingsChange["kind"]; from: Buffer | null; next: string; receipt: SettingsChange["receipt"] },
   steps: (publish: (write: (hooks: AtomicWriteHooks) => void) => void) => T,
 ): T {
   const settings = join(configDir, "settings.json"), target = lockedTarget ?? lockedFile(settings), path = recordPath(target);
-  const before = textOf(target);
+  const before = readFileBytesOrNull(target);
   // "next" was made from this text. Written over any other, it would take back what was saved since.
-  if (before !== change.from) throw new SettingsEdited("settings.json changed meanwhile");
+  if (!sameBytes(before, change.from)) throw new SettingsEdited("settings.json changed meanwhile");
   const record: SettingsChange = {
     version: 1, kind: change.kind, configDir: resolve(configDir), holder: ownRecordedOwner(), at: new Date().toISOString(),
     before: before === null ? null : digest(before), next: digest(change.next), identity: null, landed: false, receipt: change.receipt,
@@ -255,7 +256,7 @@ export function recordClaudeSettingsChange<T>(
         syncBeforeRename: true,
         validateBeforeRename: destination => {
           if (lockedFile(settings) !== target || join(realpathSync(dirname(destination)), basename(destination)) !== target) throw new SettingsRelinked("settings.json was linked elsewhere");
-          if (textOf(target) !== before) throw new SettingsEdited("settings.json changed meanwhile");
+          if (!sameBytes(readFileBytesOrNull(target), before)) throw new SettingsEdited("settings.json changed meanwhile");
         },
         afterTempWrite: tempPath => { record.identity = identityOf(tempPath); writeChange(path, record); },
       });

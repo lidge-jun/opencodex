@@ -1,62 +1,59 @@
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { gunzipSync, gzipSync } from "node:zlib";
 import { fixturePath } from "../helpers/repo-root";
 import { fixtureArtifact, fixtureArtifactSet, fixtureTar } from "../helpers/codex-cli-apply-artifact";
-import { verifiedCodexCliContent, verifyCodexCliArchive, type CodexCliArtifactSet } from "../../src/codex/cli-update-artifacts";
-import { matchesWindowsCodexCliLayout, verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
+import { verifiedCodexCliContent, verifyCodexCliArchive } from "../../src/codex/cli-update-artifacts";
+import { WINDOWS_NPM_LAUNCHERS, matchesWindowsCodexCliLayout, verifyWindowsCodexCliLayout } from "../../src/codex/cli-update-windows-layout";
+import { desktopShimRecordMatches } from "../../src/codex/cli-update-windows-layout";
+import { heldDesktopSelection } from "../../src/codex/cli-update-windows-desktop";
+import { MAIN, BACKING, NATIVE, PACKAGE, fileDigest, pe, fixture, verify, editManifest, rewriteTar } from "../helpers/windows-cli-layout-fixture";
+import { desktopLayoutFiles } from "../../src/codex/cli-update-windows-publish";
 
-const MAIN = "node_modules/@openai/codex", BACKING = "node_modules/@openai/codex-win32-x64";
-const NATIVE = "vendor/x86_64-pc-windows-msvc/bin/codex.exe", PACKAGE = "@openai/codex-win32-x64";
-const fileDigest = (bytes: string | Buffer) => createHash("sha256").update("codex-cli-observed-file-v1\0").update(bytes).digest("hex");
-function pe(machine = 0x8664, size = 65539): Buffer {
-  const bytes = Buffer.alloc(size, 0x61);
-  bytes.write("MZ"); bytes.writeUInt32LE(128, 60); bytes.write("PE\0\0", 128);
-  bytes.writeUInt16LE(machine, 132); bytes.writeUInt16LE(1, 134);
-  bytes.writeUInt16LE(240, 148); bytes.writeUInt16LE(2, 150); bytes.writeUInt16LE(0x20b, 152);
-  return bytes;
-}
-function fixture(alias = true) {
-  const version = "1.2.3", backingVersion = alias ? `${version}-win32-x64` : version;
-  const backingName = alias ? "@openai/codex" : PACKAGE;
-  const mainFiles: Record<string, string | Buffer> = {
-    "package.json": JSON.stringify({ name: "@openai/codex", version, bin: { codex: "bin/codex.js" },
-      optionalDependencies: { [PACKAGE]: alias ? `npm:@openai/codex@${backingVersion}` : version } }),
-    "bin/codex.js": "#!/usr/bin/env node\n// Synthetic entrypoint; never executed.\n",
-    "README.md": "main auxiliary\n",
-  };
-  const backingFiles: Record<string, string | Buffer> = {
-    "package.json": JSON.stringify({ name: backingName, version: backingVersion, os: ["win32"], cpu: ["x64"] }),
-    [NATIVE]: pe(), "vendor/auxiliary.txt": "backing auxiliary\n",
-  };
-  const build = () => {
-    const main = fixtureTar(mainFiles), backing = fixtureTar(backingFiles);
-    const set: CodexCliArtifactSet = { platform: "win32", arch: "x64", main: fixtureArtifact(main, version),
-      backing: fixtureArtifact(backing, backingVersion, PACKAGE, backingName) };
-    return { main, backing, set };
-  };
-  return { mainFiles, backingFiles, build };
-}
-const verify = (f: ReturnType<typeof fixture>) => {
-  const input = f.build(); return verifyWindowsCodexCliLayout(input.set, input.main, input.backing);
-};
-function editManifest(files: Record<string, string | Buffer>, change: (manifest: Record<string, any>) => void) {
-  const value = JSON.parse(String(files["package.json"])); change(value); files["package.json"] = JSON.stringify(value);
-}
-function rewriteTar(bytes: Buffer, change: (header: Buffer, name: string) => void): Buffer {
-  const tar = gunzipSync(bytes);
-  for (let offset = 0; offset < tar.length && tar[offset];) {
-    const header = tar.subarray(offset, offset + 512);
-    const name = header.subarray(0, 100).toString().replace(/\0.*$/s, "");
-    const size = parseInt(header.subarray(124, 136).toString(), 8);
-    change(header, name);
-    header.fill(32, 148, 156);
-    header.write(header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(7, "0") + "\0", 148, 8);
-    offset += 512 + Math.ceil(size / 512) * 512;
-  }
-  return gzipSync(tar);
-}
+describe("Desktop Windows autostart selection", () => {
+  const prefix = "C:\\Users\\fixture\\AppData\\Roaming\\npm";
+  const wrappers = WINDOWS_NPM_LAUNCHERS.map(({ relativePath }) => {
+    const originalPath = prefix + "\\" + relativePath;
+    return { originalPath, wrapperPath: originalPath, backupPath: originalPath.replace(/\\codex/, "\\codex.opencodex-real") };
+  });
+  const record = { ...wrappers[0]!, platform: "win32", wrappers };
+  const accepts = (value: unknown) => desktopShimRecordMatches(Buffer.from(JSON.stringify(value)), prefix);
+  test("requires the three original paths and distinct backups from the same npm prefix", () => {
+    expect(accepts(record)).toBe(true);
+    for (const other of [
+      { wrappers: wrappers.slice(1) }, { wrappers: [wrappers[1], wrappers[1], wrappers[2]] },
+      { mode: "preserved" }, { schema: 2 }, { realPath: "other" }, { preserveOnly: true },
+      { platform: "darwin" }, { prefix, backupPath: wrappers[1]!.backupPath },
+      { wrappers: wrappers.map(w => ({ ...w, backupPath: w.originalPath })) },
+      { wrappers: wrappers.map(w => ({ ...w, preserveOnly: true })) },
+      { wrappers: wrappers.map(w => ({ ...w, originalPath: w.originalPath + ".old" })) },
+      { wrappers: wrappers.map(w => ({ ...w, wrapperPath: w.wrapperPath.toLowerCase() })) },
+    ]) expect(accepts({ ...record, ...other })).toBe(false);
+    expect(desktopShimRecordMatches(Buffer.from([0xff]), prefix)).toBe(false);
+  });
+
+  test("a copied selector cannot become a live desktop authority", () => {
+    const target = { config: "C:\\fixture", node: "C:\\node\\node.exe", binding: "a".repeat(64), launcher: wrappers[1]!.backupPath };
+    expect(heldDesktopSelection({ windowsDesktop: target, configDir: target.config, arch: "x64",
+      env: { PATH: "C:\\node", PATHEXT: ".EXE;.CMD" } })).toBeUndefined();
+  });
+
+  test("readback preserves actual wrappers and requires every original npm shim and package byte", async () => {
+    const layout = await verify(fixture());
+    const originals = WINDOWS_NPM_LAUNCHERS.map(f => ({ ...f, identity: "original",
+      relativePath: f.relativePath.replace(/^codex/, "codex.opencodex-real") }));
+    const wrapped = layout.files.map(f => f.relativePath.startsWith("codex")
+      ? { ...f, digest: "wrapper", identity: "pinned" } : { ...f, identity: "package" });
+    const initial = { files: [...wrapped, ...originals], directories: [], absent: [] };
+    const matches = (files: typeof initial.files) => matchesWindowsCodexCliLayout(layout,
+      desktopLayoutFiles(initial, { ...initial, files }));
+    expect(matches(initial.files)).toBe(true);
+    for (const file of initial.files) {
+      expect(matches(initial.files.filter(f => f !== file))).toBe(false);
+      expect(matches(initial.files.map(f => f === file ? { ...f, digest: "changed" } : f))).toBe(false);
+    }
+    expect(matches(initial.files.map(f => f.identity === "pinned" ? { ...f, identity: "new" } : f))).toBe(false);
+  });
+});
 
 describe("independent Windows x64 artifact layout", () => {
   test.each([true, false])("verified %s alias backing yields only relative whole-file expectations", async alias => {
@@ -71,6 +68,24 @@ describe("independent Windows x64 artifact layout", () => {
     expect(layout.files.every(file => Object.isFrozen(file) && !file.relativePath.includes(":"))).toBe(true);
     expect(matchesWindowsCodexCliLayout(layout, [...layout.files].reverse())).toBe(true);
   });
+  test("only the Windows x64 backing executable can exceed the ordinary archive member limit", async () => {
+    // Declare a large body without allocating it. A valid header reaches the truncated-body check.
+    const probe = (size: number, member = NATIVE, installName = PACKAGE, windowsX64 = true) => {
+      const tar = rewriteTar(fixtureTar({ [member]: "x" }), header => {
+        header.write(size.toString(8).padStart(11, "0") + "\0", 124, 12);
+      });
+      return verifyCodexCliArchive(tar, fixtureArtifact(tar, "0.180.0-win32-x64", installName), { windowsX64 });
+    };
+    const published = 412_357_936; // @openai/codex@0.180.0-win32-x64
+    await expect(probe(published)).rejects.toThrow("artifact_tar_truncated");
+    await expect(probe(416 * 1024 * 1024)).rejects.toThrow("artifact_tar_truncated");
+    await expect(probe(416 * 1024 * 1024 + 1)).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE, "@openai/codex")).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE, PACKAGE, false)).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(published, NATIVE.replace("bin/", "other/"))).rejects.toThrow("artifact_tar_invalid");
+    await expect(probe(384 * 1024 * 1024 + 1, "codex.exe")).rejects.toThrow("artifact_tar_invalid");
+  });
+
   test("three exact npm shim expectations match independently captured cmd-shim 8 output", async () => {
     // Offline byte-contract regression only. The fixture records the separately verified
     // registry artifact, raw source hashes and actual exported-function generation receipt.

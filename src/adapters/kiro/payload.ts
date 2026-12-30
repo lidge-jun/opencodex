@@ -61,7 +61,7 @@ import {
   type KiroWireClient,
 } from "./wire";
 
-export function boundedInjectedInstruction(text: string, used: { value: number }): string | undefined {
+function boundedInjectedInstruction(text: string, used: { value: number }): string | undefined {
   const remaining = MAX_KIRO_INJECTED_INSTRUCTION_CHARS - used.value;
   if (remaining <= 0 || !text) return undefined;
   let result = text.length <= remaining ? text : text.slice(0, remaining);
@@ -81,7 +81,7 @@ export function boundedInjectedInstructionForTests(text: string, used: { value: 
   return boundedInjectedInstruction(text, used);
 }
 
-export function kiroCompletionTool(): Record<string, unknown> {
+function kiroCompletionTool(): Record<string, unknown> {
   return {
     toolSpecification: {
       name: KIRO_COMPLETION_TOOL_NAME,

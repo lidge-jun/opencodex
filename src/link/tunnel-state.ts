@@ -21,7 +21,7 @@ export type TunnelFailure = "auth" | "hostkey" | "forward" | "timeout";
  * keeps the finer cause in `detail`.
  */
 export type StderrClass = "auth" | "hostkey" | "forward" | "remote_forward" | "network" | "unknown";
-export type TunnelFailureDetail = "remote_forward_conflict";
+type TunnelFailureDetail = "remote_forward_conflict";
 
 export type TunnelState =
   | { kind: "idle" }
@@ -50,14 +50,14 @@ export type TunnelEvent =
  * Opt-in retry of a failed tunnel: the first delay before each failure reason is tried again, and
  * the cap the doubling delay of later retries stops at.
  */
-export interface TunnelRetryPolicy {
+interface TunnelRetryPolicy {
   retryFailedAfterMs: Partial<Record<TunnelFailure, number>>;
   maxRetryDelayMs?: number;
 }
 
 export const FAILED_AFTER_MS = 5 * 60_000;
-export const BASE_DELAY_MS = 1_000;
-export const MAX_DELAY_MS = 30_000;
+const BASE_DELAY_MS = 1_000;
+const MAX_DELAY_MS = 30_000;
 
 /**
  * The client-owned tunnel's policy. Timeout and forward failures are first retried after a minute,
@@ -102,7 +102,7 @@ export function failedRetryDelayMs(reason: TunnelFailure, retries: number, polic
 }
 
 /** A failed state; under a policy that retries `reason` it carries the next attempt's time. */
-export function failedTunnel(
+function failedTunnel(
   reason: TunnelFailure,
   now: number,
   policy?: TunnelRetryPolicy,

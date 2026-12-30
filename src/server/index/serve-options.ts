@@ -242,7 +242,6 @@ import { runWithFeatureSnapshot } from "../../features/kill-switches";
 import { interceptedRequestPeerAddress } from "../../claude/intercept/listener";
 
 export {
-  claudeInterceptRouteAllowed,
   trustedLoopbackForIngress,
   type ServerIngress,
   type ServeOptionsContext,

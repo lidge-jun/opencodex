@@ -1,9 +1,8 @@
 import { existsSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import {
-  clearCodingAgentBinaryCache,
   resolveProfileByBaseUrl,
   whichFromPath,
   type CodingAgentProviderProfile,
@@ -43,13 +42,11 @@ export const STEP_CLI_PROFILE: StepCliProfile = {
   documentationUrl: "https://platform.stepfun.com/docs/zh/step-plan/quick-start",
 };
 
-export const STEP_CLI_PROFILES: readonly StepCliProfile[] = [STEP_CLI_PROFILE];
+const STEP_CLI_PROFILES: readonly StepCliProfile[] = [STEP_CLI_PROFILE];
 
 export function resolveStepCliProfile(baseUrl: string | undefined): StepCliProfile | undefined {
   return resolveProfileByBaseUrl(STEP_CLI_PROFILES, baseUrl) as StepCliProfile | undefined;
 }
-
-export const clearStepCliBinaryCache = clearCodingAgentBinaryCache;
 
 /** Locate the StepCode executable before any request is dispatched. */
 export function findStepCliBinary(
@@ -66,7 +63,7 @@ export function findStepCliBinary(
 }
 
 /** Flags that make one headless turn independent of the operator's StepCode setup. */
-export const STEP_CLI_ISOLATION_ARGS: readonly string[] = Object.freeze([
+const STEP_CLI_ISOLATION_ARGS: readonly string[] = Object.freeze([
   "--no-tools",
   "--no-extensions",
   "--no-skills",
@@ -92,16 +89,11 @@ export function buildStepCliArgs(model: string | undefined, thinkingLevel: strin
  * disk and hand this adapter a secret to redact, which is the exact posture the `claude-cli` row
  * refuses (§三十一).
  */
-export function stepCliStateRoot(openCodexHome: string): string {
+function stepCliStateRoot(openCodexHome: string): string {
   return join(openCodexHome, "step-cli");
 }
 
 /** Directory holding proxied session files. */
 export function stepCliSessionDir(openCodexHome: string): string {
   return join(stepCliStateRoot(openCodexHome), "sessions");
-}
-
-/** Default state root when the proxy has not published one. */
-export function defaultStepCliStateRoot(): string {
-  return join(tmpdir(), "opencodex-step-cli");
 }

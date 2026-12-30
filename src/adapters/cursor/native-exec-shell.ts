@@ -48,7 +48,7 @@ export interface BackgroundShellTerminationReport {
   killFailures: number;
 }
 
-export interface BackgroundShellRuntime {
+interface BackgroundShellRuntime {
   spawn: typeof spawn;
   now(): number;
   setTimer(callback: () => void, delayMs: number): BackgroundShellTimer;

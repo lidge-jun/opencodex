@@ -7,7 +7,7 @@ import type { AdapterRequest } from "../base";
 import { declaresThinkingToggleWire, reasoningControlsAreUnsupported } from "../reasoning-controls";
 import { isNativeOpenAIChatTarget } from "./wire";
 
-export type ExplicitChatReasoningWireResult =
+type ExplicitChatReasoningWireResult =
   | { handled: false }
   | { handled: true; reasoningLog?: AdapterRequest["reasoningLog"] };
 

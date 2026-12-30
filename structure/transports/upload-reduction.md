@@ -61,9 +61,11 @@ partition reuse.
 Idle retention is at most ten minutes, total age fifty minutes and 32 exchanges per socket
 (the same bound as ordinary reuse);
 comparison state is capped at 64 MiB per context and 128 MiB across contexts. Those caps
-cover retained comparison keys only: each in-flight exchange also holds its full create text
-for continuation recovery until it settles, outside the caps. That text is bounded by the inbound
-body limit, not the WS frame limit, because only the delta has to fit a frame.
+cover retained comparison keys only. An incremental delta needs its full create for recovery until
+the upstream response commits. Only the delta has to fit a frame, so the recovery text can reach the inbound
+body limit. At commitment the ordinary exchange drops the HTTP fallback, dispatch callbacks and full
+delta recovery text. The sent frame remains available for failure diagnostics and the comparison keys
+for completion. Native control keeps its separate continuation state.
 Disabling the feature clears comparison state.
 Even a cold create waits for the selected socket's handshake before the size decision.
 The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
@@ -89,14 +91,14 @@ through turn-state redemption and input slimming only when each replacement matc
 
 `src/server/management/system-routes.ts` exposes content-free send/reference byte counters.
 They compare WS JSON frames with full JSON, not compressed HTTP or interface billing.
-`tests/responses/codex-ws-incremental.test.ts` covers prefix changes, one-shot sockets for
+tests/responses/codex-ws-incremental.test.ts covers prefix changes, one-shot sockets for
 unidentified callers, named route separation, unknown completion, ciphertext changes,
 references and image-policy composition.
-`tests/responses/codex-ws-cache-miss.test.ts` covers bounded continuation recovery and its
+tests/responses/codex-ws-cache-miss.test.ts covers bounded continuation recovery and its
 caller, admission, cancellation, output-commit and full-frame-size exclusions.
-`tests/responses/codex-ws-recovery-budget.test.ts` covers admission to the selected Combo
+tests/responses/codex-ws-recovery-budget.test.ts covers admission to the selected Combo
 account's spend ceiling for a full resend.
-`tests/responses/codex-ws-pool-contention.test.ts` checks continuation across the old
+tests/responses/codex-ws-pool-contention.test.ts checks continuation across the old
 idle/age deadlines and expiry at the bounded replacement deadlines. These are retention
 limits, not upstream availability guarantees; peer closure still drops all socket state.
 
@@ -136,7 +138,7 @@ state unchanged. The native `/responses/compact` endpoint receives the full cont
 Before the latest user message, oversized inline images become text
 placeholders and oversized tool text keeps bounded head/tail excerpts. Current-turn
 items, remote URLs and file references remain intact. This is a lossy context policy,
-not an exactly-once image cache; its default is off. `tests/responses/upstream-history-slim.test.ts`
+not an exactly-once image cache; its default is off. tests/responses/upstream-history-slim.test.ts
 exercises current-turn retention, UTF-8 excerpts and destination/encoding gating.
 Socket continuation follows the [incremental contract](#incremental-websocket-continuation).
 
@@ -212,6 +214,6 @@ A turn sent over HTTP this way records the attempt fallback `recent-disconnects`
 that rewrites only the WebSocket transport does not see it, as with every other HTTP fallback.
 Emitted diagnostics contain only bounded `transport`, `reason`, `stage` and numeric
 `closeCode` fields.
-`tests/responses/ws-upstream-cooldown.test.ts` covers the deterministic state machine,
+tests/responses/ws-upstream-cooldown.test.ts covers the deterministic state machine,
 exact boundaries, concurrent probes, stale callbacks, pressure, incremental turns,
 retryOnReset settings and pooled account/egress separation.

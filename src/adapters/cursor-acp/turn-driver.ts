@@ -33,8 +33,6 @@ import {
   type CursorTurnParams,
 } from "./turn-protocol";
 
-export type { CursorTurnParams };
-
 const CANCEL_GRACE_MS = 1_500;
 const CANCEL_SETTLE_MS = 3_000;
 

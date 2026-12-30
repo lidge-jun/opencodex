@@ -164,6 +164,7 @@ async function deliverCanonicalBufferedJson(args: {
 
 async function deliverPassthroughSseStream(args: {
   deps: PassthroughDeliveryDeps;
+  request: PassthroughDeliveryExchange["request"];
   isEventStream: boolean;
   canonicalBufferedJson: boolean;
   grokUpstreamEchoEnabled: boolean;
@@ -177,7 +178,7 @@ async function deliverPassthroughSseStream(args: {
   requiredToolFailure: (text: string) => Promise<Response | undefined>;
   dispatchSidecarSend?: AuxiliaryModelSend;
 }): Promise<Response | undefined> {
-  const { deps, isEventStream, canonicalBufferedJson, grokUpstreamEchoEnabled, estimateUsage, inputEstimate, upstreamResponse, headers, passthroughHeaderOptions, terminalRecorder, holdReplayVeto, requiredToolFailure, dispatchSidecarSend } = args;
+  const { deps, request, isEventStream, canonicalBufferedJson, grokUpstreamEchoEnabled, estimateUsage, inputEstimate, upstreamResponse, headers, passthroughHeaderOptions, terminalRecorder, holdReplayVeto, requiredToolFailure, dispatchSidecarSend } = args;
   const { logCtx, config, options } = deps.requestContext;
   const { parsed, route, translatorBudget } = deps.requestState;
   const { responseEffects, nativeExchange, sidecarState } = deps;
@@ -200,13 +201,13 @@ async function deliverPassthroughSseStream(args: {
     passthroughSseBody = webSearchBridgePlan
       ? createPassthroughWebSearchBridgeStream({
         firstLeg: passthroughSseBody,
-        ...buildPassthroughWebSearchBridgeOptions({ deps, plan: webSearchBridgePlan, auth: webSearchBridgeAuth, terminalRepairPolicy, dispatchSidecarSend }),
+        ...buildPassthroughWebSearchBridgeOptions({ deps, request, plan: webSearchBridgePlan, auth: webSearchBridgeAuth, terminalRepairPolicy, dispatchSidecarSend }),
       })
       : passthroughSseBody;
     const repairConfig = route.provider.responsesItemIdRepair;
     const githubCopilotRepairEnabled = route.providerName === "github-copilot";
     const { clientBlockRewrite, requiredStreamInspector, getTerminalReplayHttp, synthesizedCopyMask, forwardedEvidenceRedaction } = buildPassthroughSseRewriteChain({
-      deps, upstreamResponse, canonicalBufferedJson, grokUpstreamEchoEnabled, githubCopilotRepairEnabled, repairConfig,
+      deps, request, upstreamResponse, canonicalBufferedJson, grokUpstreamEchoEnabled, githubCopilotRepairEnabled, repairConfig,
       hasWebSearchBridge: Boolean(webSearchBridgePlan), estimateUsage, inputEstimate,
       buildGrokEchoRewrite: onCompleted => createGrokUpstreamEnvelopeEchoBlockRewrite(
         translatorBudget, onCompleted,
@@ -358,10 +359,10 @@ export async function deliverPassthroughResponse(
   transportState: Pick<ResponsesTransport, "requestBindings">,
   sidecarState: Pick<ResponsesSidecarAuth, "openAiSidecar">,
   responseEffects: PassthroughDeliveryEffects,
-  nativeExchange: PassthroughDeliveryExchange,
+  exchange: PassthroughDeliveryExchange,
   dispatchSidecarSend?: AuxiliaryModelSend,
 ): Promise<Response> {
-  const deps: PassthroughDeliveryDeps = { requestContext, admissionState, requestState, transportState, sidecarState, responseEffects, nativeExchange };
+  const { request, ...nativeExchange } = exchange;
   const { logCtx, config, options, req } = requestContext;
   const { parsed, route, clientRequestedStream, translatorBudget } = requestState;
   const { upstream, codexSafetyBufferingOptions, providerExecutedCallTypes } = nativeExchange;
@@ -442,13 +443,18 @@ export async function deliverPassthroughResponse(
     })));
   }
 
+  // The relay keeps these dependencies for the stream lifetime. Retry still owns the original request.
+  const deps: PassthroughDeliveryDeps = {
+    requestContext, admissionState, requestState, transportState, sidecarState, responseEffects,
+    nativeExchange: { ...nativeExchange, request: { headers: request.headers } },
+  };
   if (options.nativeControl && isNativeControlResponse(upstreamResponse) && upstreamResponse.body) {
     return deliverNativeControlStream(deps, upstreamResponse, headers);
   }
   const grokUpstreamEchoEnabled = isXaiResponsesDestination(route.provider)
       && responsesRequestMayReplayToolOutput(parsed._rawBody);
   const sseResponse = await deliverPassthroughSseStream({
-    deps, isEventStream, canonicalBufferedJson, grokUpstreamEchoEnabled, estimateUsage, inputEstimate,
+    deps, request, isEventStream, canonicalBufferedJson, grokUpstreamEchoEnabled, estimateUsage, inputEstimate,
     upstreamResponse, headers, passthroughHeaderOptions, terminalRecorder, holdReplayVeto, requiredToolFailure, dispatchSidecarSend,
   });
   if (sseResponse) return sseResponse;
@@ -459,7 +465,7 @@ export async function deliverPassthroughResponse(
     discardResponseBody(upstreamResponse);
     return holdReplayVeto(formatErrorResponse(502, "upstream_error", "plaintext V2 agent-message response used an unsupported content type"));
   }
-  responseEffects.commitReasoningReplayServingRoute(nativeExchange.request.headers);
+  responseEffects.commitReasoningReplayServingRoute(request.headers);
   const body = relayWithAbort(upstreamResponse.body, upstream);
   const turnAc = new AbortController();
   const tracked = body ? trackStreamLifetime(body, turnAc, undefined, options.turnAdmissionLease) : null;

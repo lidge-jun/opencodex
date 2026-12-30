@@ -7,7 +7,7 @@ import { DEFAULT_ACCOUNT_POOL_STRATEGY, isAccountPoolStrategy, type AccountPoolS
 import { VIBE_ACP_DELEGATION } from "../agy-acp/delegation";
 import { validAcpProfileName, writePrivateFileAtomic } from "../acp-core/profiles";
 
-export const VIBE_ACP_DELEGATION_ENV = "OCX_VIBE_ACP_DELEGATION";
+const VIBE_ACP_DELEGATION_ENV = "OCX_VIBE_ACP_DELEGATION";
 export const VIBE_ACP_SETTINGS_FILE = "vibe-acp-settings.json";
 
 export interface VibeAcpSettings {
@@ -16,7 +16,7 @@ export interface VibeAcpSettings {
   pinnedProfile?: string;
 }
 
-export const DEFAULT_VIBE_ACP_SETTINGS: Readonly<VibeAcpSettings> = {
+const DEFAULT_VIBE_ACP_SETTINGS: Readonly<VibeAcpSettings> = {
   restrictToLocalInteractive: false,
   poolStrategy: DEFAULT_ACCOUNT_POOL_STRATEGY,
 };
@@ -72,7 +72,7 @@ export function writeVibeAcpSettings(
   }, configDir);
 }
 
-export interface VibeDelegationResolution {
+interface VibeDelegationResolution {
   restricted: boolean;
   source: "env-restrict" | "env-allow" | "config";
   envValue?: string;

@@ -32,11 +32,11 @@ import type { SshRunner } from "../../link/ssh-runner";
 import type { LinkStore } from "../../link/store";
 import type { IssuedApiKey } from "./oauth-account-routes";
 
-export type RemoteWorkspaceHubApi = Pick<RemoteWorkspaceHub,
+type RemoteWorkspaceHubApi = Pick<RemoteWorkspaceHub,
   "identity" | "createPairingGrant" | "assertPairingSourceAllowed" | "pairDevice"
   | "authenticateDeviceToken" | "attachConnection" | "updateDeviceCapabilities"
   | "detachConnection" | "listDevices" | "revokeDevice" | "closeAllConnections">;
-export type RemoteWorkspaceSessionsApi = Pick<RemoteWorkspaceSessionService,
+type RemoteWorkspaceSessionsApi = Pick<RemoteWorkspaceSessionService,
   "availability" | "list" | "create" | "prompt" | "submitPrompt" | "stop" | "shutdown">;
 
 export interface ManagementRequestIngress {

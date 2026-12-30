@@ -4,7 +4,7 @@ import { findCursorErrorDetail, MAX_CURSOR_PROTO_FIELDS, readBoundedProtoFields 
 
 const MAX_GRPC_MESSAGE_CHARS = 512;
 
-export type CursorErrorDetailCategory =
+type CursorErrorDetailCategory =
   | "auth"
   | "rate_limit"
   | "context_limit"
@@ -13,7 +13,7 @@ export type CursorErrorDetailCategory =
   | "overload"
   | "network";
 
-export interface CursorErrorDetailInfo {
+interface CursorErrorDetailInfo {
   readonly code: number;
   readonly name: string;
   readonly category: CursorErrorDetailCategory;
@@ -121,7 +121,7 @@ function decodeErrorDetailEnum(bytes: Uint8Array): number | undefined {
 }
 
 /** Extract the structured `aiserver.v1.ErrorDetails` enum from a Connect error object, if present. */
-export function decodeCursorErrorDetails(error: unknown, connectCode?: string): CursorErrorDetailInfo | undefined {
+function decodeCursorErrorDetails(error: unknown, connectCode?: string): CursorErrorDetailInfo | undefined {
   const normalizedCode = connectCode?.trim().toLowerCase() || "unknown";
   return findCursorErrorDetail(error, bytes => {
     const code = decodeErrorDetailEnum(bytes);
