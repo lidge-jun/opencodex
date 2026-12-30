@@ -403,7 +403,7 @@ function targetCheckUnavailableResponse(): Response {
   return response;
 }
 
-async function legacyRelayPreflight(capture: ApiTargetCapture, signal: AbortSignal | undefined): Promise<Response | null> {
+async function legacyRelayPreflight(capture: ApiTargetCapture, signal: RequestInit["signal"]): Promise<Response | null> {
   try {
     const response = await globalThis.fetch(`${runtime("machine").target.baseUrl}/api/machine/status`, { cache: "no-store", signal });
     if (!response.ok) return targetCheckUnavailableResponse();
@@ -453,7 +453,7 @@ export async function targetFetch(
     if (negotiated === "expected-target-v1") {
       headers.set(EXPECTED_TARGET_HEADER, capture.origin);
     } else if (method !== "GET" && method !== "HEAD") {
-      const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+      const signal = init?.signal === undefined && input instanceof Request ? input.signal : init?.signal;
       const refusal = await legacyRelayPreflight(capture, signal);
       signal?.throwIfAborted();
       if (refusal) return refusal;

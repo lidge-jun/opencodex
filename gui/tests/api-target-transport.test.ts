@@ -129,6 +129,16 @@ test("an aborted legacy preflight rejects without a mutation or a wrong target n
   expect(await send(abortOnNotice.signal)).toBe("AbortError");
   expect(calls).toEqual(Array(7).fill("/api/machine/status"));
   expect(events).toEqual(["legacy"]);
+  const cancelled = new AbortController();
+  cancelled.abort();
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    init?.signal?.throwIfAborted();
+    return Response.json({ sharedServerOrigin: HUB_A });
+  }) as typeof fetch;
+  const cancelledRequest = () => new Request(new URL(path, win.location.href), { method: "PATCH", body: "{}", signal: cancelled.signal });
+  for (const [init, outcome] of [[{ signal: null }, "sent"], [{ signal: new AbortController().signal }, "sent"], [undefined, "AbortError"]] as const) {
+    expect(await targetFetch(captureApiTarget("shared"), cancelledRequest(), init).then(() => "sent", (error: Error) => error.name)).toBe(outcome);
+  }
 });
 
 test("a matching legacy preflight sends the mutation and emits one scoped notice", async () => {
