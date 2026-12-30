@@ -3,8 +3,9 @@ import { getValidAccessSnapshotForAccount } from "../oauth";
 import { resolveKiroRequestProfile } from "../oauth/kiro";
 import { credentialGeneration, getAccountSet } from "../oauth/store";
 import type { ProviderAccount } from "../oauth/types";
-import { hydrateKiroAccountState, kiroEvidenceIdentity, type KiroPersistedVerdict } from "./kiro-account-state-disk";
-import { accountCacheKey, accountQuotaCache } from "./quota/account-cache";
+import { hydrateKiroAccountState, kiroEvidenceIdentity } from "./kiro-account-state-disk";
+import { accountCacheKey, accountQuotaCache } from "./quota/quota-cache-store";
+import { kiroUsageState as usageState } from "./kiro-usage-state";
 import type { ProviderQuota, ProviderQuotaWindow } from "./quota-types";
 import {
   ACCOUNT_QUOTA_TTL_MS,
@@ -44,16 +45,6 @@ export interface KiroUsageSnapshot {
   /** Epoch ms when the plan window rolls over, when upstream reports it. */
   nextResetAt?: number;
 }
-
-interface KiroUsageStateEntry {
-  exhausted: boolean;
-  nextResetAt?: number;
-  observedAt: number;
-  identity: string;
-}
-
-/** Exhaustion state, keyed exactly like the per-account quota cache in `quota.ts`. */
-const usageState = new Map<string, KiroUsageStateEntry>();
 
 function safeRegion(value: string | undefined): string | undefined {
   return value && REGION_PATTERN.test(value) ? value : undefined;
@@ -262,24 +253,6 @@ export function commitKiroAccountUsageState(key: string, snapshot: KiroUsageSnap
   });
 }
 
-export function* kiroPersistableVerdicts(now = Date.now()): IterableIterator<[string, KiroPersistedVerdict]> {
-  const live = new Map(getAccountSet("kiro")?.accounts.map(account =>
-    [accountCacheKey("kiro", account.id), kiroEvidenceIdentity(account)]) ?? []);
-  for (const [key, entry] of usageState) {
-    if (live.get(key) !== entry.identity || entry.observedAt > now
-      || now - entry.observedAt >= ACCOUNT_QUOTA_TTL_MS
-      || (entry.nextResetAt !== undefined && entry.nextResetAt <= now)) continue;
-    yield [key, { exhausted: entry.exhausted, observedAt: entry.observedAt, identity: entry.identity,
-      ...(entry.nextResetAt !== undefined ? { resetAt: entry.nextResetAt } : {}) }];
-  }
-}
-
-export function hydrateKiroUsageVerdict(key: string, verdict: KiroPersistedVerdict, account: ProviderAccount): void {
-  if (usageState.has(key) || verdict.identity !== kiroEvidenceIdentity(account)) return;
-  usageState.set(key, { exhausted: verdict.exhausted, observedAt: verdict.observedAt,
-    identity: verdict.identity, ...(verdict.resetAt !== undefined ? { nextResetAt: verdict.resetAt } : {}) });
-}
-
 /** Is this account known to be out of allowance right now? */
 export function getKiroAccountExhaustion(
   key: string,
@@ -351,26 +324,4 @@ export function noteKiroServedSuccess(accountId: string, generation: string, obs
     return false;
   usageState.set(key, { ...old, exhausted: false, observedAt });
   return true;
-}
-
-/** Drop rows for one provider prefix, or all of them. Mirrors clearAccountQuotaCache. */
-export function clearKiroAccountUsageState(prefix?: string): void {
-  if (!prefix) {
-    usageState.clear();
-    return;
-  }
-  for (const key of [...usageState.keys()]) {
-    if (key.startsWith(prefix)) usageState.delete(key);
-  }
-}
-
-/** Drop rows whose account no longer exists. Mirrors reconcileProviderAccountQuotaRows. */
-export function reconcileKiroAccountUsageState(liveKeys: ReadonlySet<string>): number {
-  let removed = 0;
-  for (const key of [...usageState.keys()]) {
-    if (liveKeys.has(key)) continue;
-    usageState.delete(key);
-    removed += 1;
-  }
-  return removed;
 }

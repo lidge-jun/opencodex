@@ -1,7 +1,8 @@
 export const PATCH_BEGIN = "*** Begin Patch";
 export const PATCH_END = "*** End Patch";
 
-const GIT_HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))?(?: @@.*)?$/;
+const GIT_HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))?(?: @@.*)?$/;
+const DIFF_DATE = /\t\d{4}-\d\d-\d\d \d\d:\d\d.*$/;
 const MARKDOWN_FENCE = /^```[\w+-]*\s*$/;
 const GIT_NO_NEWLINE = /^\\ No newline at end of file\s*$/;
 const GIT_META_PREFIX = /^(diff --git |index |new file mode |deleted file mode |old mode |new mode |similarity index |dissimilarity index |rename from |rename to |copy from |copy to )/;
@@ -59,10 +60,14 @@ function isGitPreambleLine(line: string): boolean {
     || GIT_FILE_HEADER.test(line);
 }
 
-function parseHunkCounts(line: string): { old: number; new: number } | null {
+interface HunkCounts { oldAt: number; old: number; newAt: number; new: number }
+
+function parseHunkCounts(line: string): HunkCounts | null {
   const match = GIT_HUNK_HEADER.exec(line);
   if (!match) return null;
-  return { old: match[1] === undefined ? 1 : Number(match[1]), new: match[2] === undefined ? 1 : Number(match[2]) };
+  const [oldAt, old, newAt, added] = [match[1], match[2] ?? 1, match[3], match[4] ?? 1].map(Number) as [number, number, number, number];
+  // A side without lines names the line before it.
+  return { oldAt: old === 0 ? oldAt + 1 : oldAt, old, newAt: added === 0 ? newAt + 1 : newAt, new: added };
 }
 
 function nextContentLine(lines: readonly string[], from: number): { index: number; line: string } | undefined {
@@ -83,13 +88,20 @@ function opensGitFileHeader(lines: readonly string[], index: number, sawGitHeade
   return (next !== undefined && next.line.startsWith("@@")) || (sawGitHeader && !inHunk);
 }
 
-function opensPairedGitFile(lines: readonly string[], index: number): boolean {
+function opensPairedGitFile(lines: readonly string[], index: number, left: HunkCounts, hasDiffGit: boolean): boolean {
   const line = lines[index]!;
   if (!line.startsWith("---") || !GIT_FILE_HEADER.test(line)) return false;
   const plus = nextContentLine(lines, index + 1);
   if (!plus || !plus.line.startsWith("+++") || !GIT_FILE_HEADER.test(plus.line)) return false;
-  const hunk = nextContentLine(lines, plus.index + 1);
-  return hunk !== undefined && hunk.line.startsWith("@@");
+  const hunk = nextContentLine(lines, plus.index + 1)?.line;
+  if (!hunk?.startsWith("@@")) return false;
+  if (left.old > 1 || left.new > 1) return true;
+  // With diff --git lines, only those start a file.
+  if (hasDiffGit) return false;
+  // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
+  const next = parseHunkCounts(hunk), from = parseGitSidePath(line, "a");
+  return left.old === 0 || left.new === 0 || (next !== null && (next.oldAt <= left.oldAt || next.newAt <= left.newAt))
+    || (from !== undefined && from === parseGitSidePath(plus.line, "b"));
 }
 
 type PatchOpMode = "none" | "add" | "update" | "delete" | "git";
@@ -97,7 +109,8 @@ interface HunkScanState {
   mode: PatchOpMode;
   inHunk: boolean;
   sawGitHeader: boolean;
-  counts: { old: number; new: number } | null;
+  counts: HunkCounts | null;
+  readonly hasDiffGit: boolean;
 }
 
 function resetScan(state: HunkScanState, mode: PatchOpMode, sawGitHeader = false): void {
@@ -124,7 +137,7 @@ function consumeCountedHunkLine(lines: readonly string[], index: number, state: 
   const counts = state.counts;
   if (!counts || (counts.old === 0 && counts.new === 0)) return undefined;
   const line = lines[index]!;
-  if (state.mode === "git" && (counts.old > 1 || counts.new > 1) && opensPairedGitFile(lines, index)) {
+  if (state.mode === "git" && opensPairedGitFile(lines, index, counts, state.hasDiffGit)) {
     resetScan(state, "git", true);
     return false;
   }
@@ -147,7 +160,8 @@ function isGitHeaderLine(lines: readonly string[], index: number, state: HunkSca
 
 /** Marks hunk edits. Respects Codex file ops and unified hunk counts so file lines starting with --- or +++ stay intact. */
 function markHunkEdits(lines: readonly string[]): boolean[] {
-  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null };
+  const hasDiffGit = lines.some(line => line.startsWith("diff --git "));
+  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null, hasDiffGit };
   return lines.map((line, index) => {
     if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) { resetScan(state, "none"); return false; }
     if (isCodexFileOpLine(line)) {
@@ -207,7 +221,8 @@ function parseDiffGitPaths(line: string): { a: string; b: string } | undefined {
   return undefined;
 }
 
-function parseGitSidePath(line: string, side: "a" | "b"): string | undefined {
+function parseGitSidePath(header: string, side: "a" | "b"): string | undefined {
+  const line = header.replace(DIFF_DATE, "");
   const quoted = new RegExp(`^(?:---|[+][+][+]) "${side}\\/(.+)"$`).exec(line);
   if (quoted) return unquoteGitPath(quoted[1]);
   const plain = new RegExp(`^(?:---|[+][+][+]) ${side}\\/(.+)$`).exec(line);
@@ -216,7 +231,7 @@ function parseGitSidePath(line: string, side: "a" | "b"): string | undefined {
 }
 
 function isDevNull(line: string): boolean {
-  return /^(---|\+\+\+) \/dev\/null$/.test(line);
+  return /^(---|\+\+\+) \/dev\/null$/.test(line.replace(DIFF_DATE, ""));
 }
 
 function rewriteHunkHeader(line: string): string {

@@ -46,6 +46,7 @@ const AGENT_SCRATCH_FILENAMES = ["design-debt.md", "_handoff.md"];
  * the PR description or on the orphan `pr-assets` branch.
  */
 const RETIRED_TRACKED_DIRS = [
+  "dist",
   "go",
   "docs",
   ".github/pr-assets",

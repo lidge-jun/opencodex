@@ -1,6 +1,6 @@
 # Cross-platform CI
 
-`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; `tests/ci-workflows/ci-catalog-contract-paths.test.ts` compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
+`.github/workflows/catalog-async-contracts.yml` runs the Rust-owned Bun-module catalog contracts on Linux, macOS and Windows for affected pull requests or manual dispatch. A pull request is affected when it changes a module that the contracts load, a direct import of one, the fixture or the toolchain; tests/ci-workflows/ci-catalog-contract-paths.test.ts compares the filter with the imports. The portable fixture uses synthetic homes and cleared child environments. This read-only workflow has no secrets, publication step or release-eligibility effect.
 
 ## Update compatibility
 
@@ -9,7 +9,7 @@ and on manual dispatch from `dev`. Its read-only job runs
 `bun scripts/ci/update-compatibility/run.ts` and uploads the JSON report, including failed rows.
 It contributes no release evidence. The matrix in `tests/fixtures/update-peer/matrix.json` records
 both peers, initial state, outcome and owning units for M01 through M14. Activating a row requires
-a matching probe and an update to the expected scopes in `tests/update/update-compatibility.test.ts`.
+a matching probe and an update to the expected scopes in tests/update/update-compatibility.test.ts.
 
 Each active row requires all three peer fixtures and the verified Linux x64
 [release home](release-home-fixtures.md) from v2.100.38. The runner reads the captured config's
@@ -31,7 +31,7 @@ The test removes each of the three guards in isolation and checks that the corre
 
 ## Platform coverage
 
-The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
+The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in tests/clients/desktop-app-restart.test.ts. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in tests/clients/desktop-app-restart-posix.test.ts are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
 schedule trigger. By default PRs run `static`, `gates` and `test changed`. CI, harness, toolchain and
@@ -54,7 +54,7 @@ the storage-policy and api-usage tests, each in a Bun process and with a limit o
 affected subset via `scripts/ci/affected-gui-tests.ts`; full `gui/tests` suite on Stage 2 `ci:train`/`ci:full`
 and Stage 3 manual dispatches), and a hard PR-only scoped React Doctor check on GUI changes using
 `gui/doctor.config.json`. Test shards use `gui`'s `build:bundle` (`vite build`) since `gates` already runs
-`tsc -b`. `tests/ci-workflows/ci-static-job.test.ts` and `tests/ci-workflows/ci-fast-stage1.test.ts` pin both.
+`tsc -b`. tests/ci-workflows/ci-static-job.test.ts and tests/ci-workflows/ci-fast-stage1.test.ts pin both.
 
 Steps that several jobs share are YAML anchors in `ci.yml`. The `ci` job runs
 `scripts/ci/assert-requested-jobs.sh`, which knows for each event which jobs it asked for and verifies
@@ -83,7 +83,7 @@ another open pull request has the same branch.
 `test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
 away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
 ratchet and layout guards always run. Any change under `gui/src/`, including a deletion, also runs
-`tests/cli/cli-headless-parity.test.ts` regardless of the budget because it scans that tree for endpoints.
+tests/cli/cli-headless-parity.test.ts regardless of the budget because it scans that tree for endpoints.
 Direct tests are added up to 1,200 recorded seconds and more distant
 ones up to 600. The job summary counts what was deferred to the next batch run, and the log lists it. An
 edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
@@ -100,7 +100,7 @@ the labels and restarts the run if it had already read them.
 On same-repository pull requests excluding `dependabot*`, `renovate*`, and `github-actions[bot]` (`ci.yml`
 and `rust-crates.yml`), `scripts/ci/slice-reuse.mjs` hashes each slice's inputs (including lockfile/workflow/
 harness foundation) and skips unchanged green jobs or individual shards in 0 seconds when a direct-execution
-green witness exists on the same PR (`tests/ci-workflows/ci-slice-reuse.test.ts` pins eligibility,
+green witness exists on the same PR (tests/ci-workflows/ci-slice-reuse.test.ts pins eligibility,
 Central-Directory ZIP parsing, redirect token stripping, and fail-closed verification). Slice reuse is
 hardcoded off on all forks (including collaborator forks), `dependabot*`, `renovate*`, `github-actions[bot]`,
 `dev` pushes, `workflow_dispatch`, `schedule`, `windows-full.yml`, `service-lifecycle.yml`, and `release.yml`
@@ -122,7 +122,7 @@ full dispatch on `dev` rather than one per PR.
 The Windows shards of `lane=all` and `ci:windows` run the set in `scripts/ci/windows-test-set.ts`: tests that
 name a Windows tool, permission helper or real path, the directories with Windows code, and core paths. The
 release evidence policy pins that script and the count of eight shards. `gates` warns about each test that
-leaves the set. `tests/ci-workflows/ci-windows-test-set.test.ts` requires the listed folders, the tests that
+leaves the set. tests/ci-workflows/ci-windows-test-set.test.ts requires the listed folders, the tests that
 found real Windows failures and every test that selects Windows. It sets no minimum number of files, so
 merging test files does not fail it, but a merged file that no rule matches leaves the set with a warning only.
 `.github/workflows/windows-full.yml` runs the complete suite on Windows by hand. It is not release evidence
@@ -166,7 +166,7 @@ A release is refused while its source carries a patch of `native/goat2` that was
 previous stable release came out. `scripts/family/release-gate.ts` decides that from the source commit and the
 release tags below the version. The `preflight` job runs it before packaging and `publish` runs it again, with
 the code of the workflow revision. `scripts/release.ts` makes the same check before it dispatches.
-`tests/ci-workflows/family-release-gate.test.ts` covers it.
+tests/ci-workflows/family-release-gate.test.ts covers it.
 
 Before selecting crates on a pull request, the workflow runs the base commit's
 `scripts/ci/check-oracle-protection.ts` against the base and the proposed merge. Changes under
@@ -176,7 +176,7 @@ deletions or renames of existing parity oracles or either parity checker. The pr
 rules.json, ledger.json and frozen-areas.json. A port can add files, including cases that
 supersede older ones. The check uses Git paths and statuses for these oracles and compares the
 contents of the known differences list separately. It runs even when the engine
-comparison is skipped. `tests/ci-workflows/check-oracle-protection.test.ts` exercises the workflow step.
+comparison is skipped. tests/ci-workflows/check-oracle-protection.test.ts exercises the workflow step.
 
 If a pull request edits or moves the Rust workflow itself, the trusted PR gate applies the
 same classifier from `dev` to GitHub's file statuses. An incomplete or stale file list fails
@@ -237,7 +237,7 @@ pending entry ends that history for the case, so a later exception can start und
 
 When introducing the checker, keep the bootstrap PR free of
 engine edits and enable the job once the trusted base contains the checker and manifest.
-`tests/ci-workflows/check-parity-moving-target.test.ts` covers the decisions and the trust boundary.
+tests/ci-workflows/check-parity-moving-target.test.ts covers the decisions and the trust boundary.
 
 The `native parity` job of the same workflow compares the TypeScript proxy with `ocx-host` over loopback. It
 builds the host from the checked-out commit and runs `scripts/ci/native-parity.ts`: both self-checks of
@@ -251,7 +251,7 @@ causes appears in the next native change or manual run. It uses a hosted runner 
 The harness runs the engines in a network namespace that cannot reach the public network, and refuses to start
 without one. Ubuntu's AppArmor keeps ordinary users from using such a namespace, so the job lifts that restriction on
 its own machine first. It never passes `--allow-open-egress`, which is for developer machines without namespaces.
-`tests/ci-workflows/native-parity.test.ts` and `tests/ci-workflows/rust-crates-workflow.test.ts` pin this.
+tests/ci-workflows/native-parity.test.ts and tests/ci-workflows/rust-crates-workflow.test.ts pin this.
 
 **Network namespace suites.** The self-hosted pool refuses unprivileged user namespaces, and that isolation stays.
 The suites under `tests/e2e-style/` that need a namespace therefore skip those cases there, and so they do on a
@@ -266,14 +266,14 @@ The script finds a suite in that folder by its source text. The file has to cont
 `namespaceGate`, `namespaceCommand`, `namespaceUnavailableReason`, `requireNamespace` or `isInNamespace` (`NAMESPACE_USE` in the
 script). Such a suite needs no edit there. One that reaches a namespace only through another module or program is not found, so
 check that a new suite appears in the job summary. The script requires the home swap, runner, simulator, ACP and link suites.
-The discovery test also checks for `tests/e2e-style/parity-pool-d12.test.ts`, which runs nine real-process
-cases and five controls. The test simulating a denied namespace lives in `tests/ci-workflows/parity-pool-netns.test.ts`.
+The discovery test also checks for tests/e2e-style/parity-pool-d12.test.ts, which runs nine real-process
+cases and five controls. The test simulating a denied namespace lives in tests/ci-workflows/parity-pool-netns.test.ts.
 A suite that starts a child `bun test` writes the child's report to `OCX_NETNS_REPORT_DIR`, where its cases are
 counted too, as `parity-harness-home-swap.test.ts` does. A case in such a suite may not be skipped on hosted Ubuntu for any reason.
 `rust-crates.yml` starts the job for a change of `src/`, `ocx-child` or a crate it links, the harness, the suites, their helpers and fixtures or `scripts/`
 (`selectsNetnsParity`), and `rust crates` requires it. `ci.yml` has the same job for manual runs, where `ci` and the release evidence
 require it. The evidence policy pins the script and the helper. It does not pin the suites, because each change of one would then need a
-policy entry. Review and the test case roster cover those. `tests/ci-workflows/netns-parity-e2e.test.ts` covers the script, the failure and the clean skip.
+policy entry. Review and the test case roster cover those. tests/ci-workflows/netns-parity-e2e.test.ts covers the script, the failure and the clean skip.
 
 The twelve Responses cases in `native/ocx-e2e/cases/responses/` supply the requests, scripts and
 per-engine expectations. The verifier runs the built-in `native/ocx-e2e/sim/` listener in its own
@@ -291,7 +291,7 @@ The four negative controls are named mutations of this kind. `live.ts` runs the 
 loopback relays, which drop, repeat or hold back data, repeat a request, or keep or delay the end of a canceled one. Other
 faults leave a child process or a file behind. The trace of each run goes through the normal recording steps. Each fault must
 produce its own mismatches and no others, and the same run with idle relays must equal a run without relays.
-`tests/e2e-style/parity-harness-live-faults.test.ts` runs a part of the faults where a network namespace is available, and
+tests/e2e-style/parity-harness-live-faults.test.ts runs a part of the faults where a network namespace is available, and
 fails without one when `OCX_REQUIRE_NETNS=1` is set. The self-check of the verifier runs all of them
 (`bun native/ocx-e2e/mutate/run-live.ts`).
 
@@ -312,12 +312,12 @@ Three more groups of cases start real child processes below one proxy and are ru
 `cases/pool/` (Antigravity account pool), `cases/acp/` (Grok, Vibe, Codex app-server, Claude Code and Muse) and `cases/link/`
 (a Home and the compiled `ocx-child`, against the rows of `tests/fixtures/link/ocx-child-conformance.json`). The last two
 skip where no network namespace is available, unless `OCX_REQUIRE_NETNS=1` is set. Then
-they fail. `tests/e2e-style/parity-link-child.test.ts` builds `ocx-child`
+they fail. tests/e2e-style/parity-link-child.test.ts builds `ocx-child`
 with Cargo first and never uses an older binary. A missing Cargo counts like a missing namespace. The harness's supervisor collects ended orphans while the main process runs
-(`tests/e2e-style/parity-harness-orphans.test.ts`), so an engine that waits for a process group sees it end.
+(tests/e2e-style/parity-harness-orphans.test.ts), so an engine that waits for a process group sees it end.
 
 The npm package contains the source of `ocx-child` and the remote-workspace helper. The `packaged rust
-sources` job of the same workflow runs `tests/ci-workflows/package-native-sources.test.ts` for any change under
+sources` job of the same workflow runs tests/ci-workflows/package-native-sources.test.ts for any change under
 `native/`: Cargo has to resolve and compile both crates offline from the packed files alone. A new path
 dependency, declared target or included file of a packaged crate therefore needs an entry in the `files` list
 of `package.json`. Outside that job the test does not compile.
@@ -341,7 +341,7 @@ stops the lookup. After a reviewed change to a pinned file,
 `linuxShards=4`, `jobSet=2` or `+scripts/ci/new-helper.sh` change its shape or pins. Existing entries
 stay, because published commits are verified against them. `policy-check` and the evidence tests reject
 another format, a partly stated shape, an entry that an earlier one hides and a pin dropped while its file
-exists. `tests/ci-workflows/ci-scope-reduction.test.ts` requires every job in `ci.yml` to be evidence or a
+exists. tests/ci-workflows/ci-scope-reduction.test.ts requires every job in `ci.yml` to be evidence or a
 named exception.
 
 Widget/bundle waits for `static` and `gates`, so the requests need not overlap and a queue is possible rather
@@ -363,7 +363,7 @@ dedicated job, and queueing a new batch behind a surviving process from the prec
 the process timeout without executing tests. The per-process home isolation and live-home/service
 manager guards remain active because the preload installs them before the lock boundary.
 Test teardown follows the [sandbox cleanup contract](test-sandbox-cleanup.md).
-`tests/preload.ts` resolves cleanup dependencies after home/lock admission and before test cases; teardown awaits native-main startup releases and config hardening, then the sandbox's registered ACL child reaps before removing that root. Its synchronous exit fallback leaves an undrained root for ownership-checked stale recovery instead of blocking child cleanup with removal retries. `tests/ci-workflows/test-sandbox-cleanup.test.ts` pins that ordering with a delayed reap.
+`tests/preload.ts` resolves cleanup dependencies after home/lock admission and before test cases; teardown awaits native-main startup releases and config hardening, then the sandbox's registered ACL child reaps before removing that root. Its synchronous exit fallback leaves an undrained root for ownership-checked stale recovery instead of blocking child cleanup with removal retries. tests/ci-workflows/test-sandbox-cleanup.test.ts pins that ordering with a delayed reap.
 `tests/helpers/test-sandbox-cleanup.ts` exposes case-scoped lifecycle ownership: cancellation starts listener stops while owned asynchronous work settles, and repeated close/stop calls share one promise. After teardown starts, only the lifecycle's own abort reason is absorbed; any other error, including a foreign AbortError, still fails its case. Callers settle that lifecycle before draining producers/reaps and restoring or removing a home. The helper does not replace fixture-specific cleanup or claim OS ACL coverage for synthetic tests.
 Shard membership follows recorded duration: `scripts/ci/test-durations.tsv` weighs each file on
 Linux and macOS and `scripts/ci/test-durations.windows.tsv` on Windows (selected by `RUNNER_OS`;
@@ -378,7 +378,7 @@ hosted job logs (`--table` selects the Windows table). It ignores a batch with s
 not show when a file started, so the shared table comes from macOS and hosted Linux shards.
 A process timeout and a Bun runtime crash each fail their job on the first occurrence. The batch
 runner still sweeps such a batch one file per process while the job limit leaves time, but only to
-attribute a failure the shard has already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which
+attribute a failure the shard has already taken (tests/ci-workflows/ci-crash-disposition.test.ts). The aggregate `ci` gate derives, from the event and the `changes` outputs, which
 jobs this run actually requested, then requires `success` from every one of them and `skipped`
 from every job the event did not request — so a job that was requested and never started can no
 longer report as a deliberate skip. Whenever Windows is requested the gate additionally reads the
@@ -395,7 +395,7 @@ timeout every CI lane passes, instead of Bun's 5 seconds. Without a caller `--ti
 `writeDefaultTestTimings` writes the platform's durations table as a Bun timings file in a
 temporary directory that the run removes, so `--parallel` starts the slowest files first and
 `--shard` balances by time. A test file without a row weighs the table's median, as in the CI
-shard balancer, instead of starting last. `tests/ci-workflows/test-runner.test.ts` pins these defaults.
+shard balancer, instead of starting last. tests/ci-workflows/test-runner.test.ts pins these defaults.
 
 `scripts/test.ts` pins the default `BUN_RUNTIME_TRANSPILER_CACHE_PATH` beneath its exclusively
 created test root, in a `bun-transpiler-cache` directory (mode 0700 on POSIX). Cached JavaScript is
@@ -405,14 +405,14 @@ HOME changes; only that owner's cleanup removes it. Separate environments and CI
 with separate caches. This gives up automatic cross-batch reuse: cold Windows startup coverage
 must be evaluated without raising test deadlines or weakening assertions. An explicit override,
 including "" or "0" to disable caching, is preserved and remains the operator's protected-path
-responsibility. `tests/ci-workflows/test-runner.test.ts` covers isolation, legacy-path refusal,
+responsibility. tests/ci-workflows/test-runner.test.ts covers isolation, legacy-path refusal,
 cleanup ownership, overrides and actual Bun children with different homes.
 The published launcher (`bin/ocx.mjs`) starts the bundled Bun, which is not the test-runner Bun.
 Bun keys `.pile` entries by source hash and deletes an entry written in another release's format,
 so the two versions sharing one cache evict each other on every start, and each launcher child
 loaded its CLI graph cold (a 15 s Windows `spawnSync` timeout in run 38697651428). The launcher
 therefore passes its child a `bun-<version>` leaf appended beneath the configured cache
-(`src/lib/bun-transpiler-cache-scope.mjs`); `tests/cli/bun-transpiler-cache-scope.test.ts`
+(`src/lib/bun-transpiler-cache-scope.mjs`); tests/cli/bun-transpiler-cache-scope.test.ts
 covers it.
 Server children started on the bundled runtime from a different Bun (startup-health probe,
 dashboard startup install, Windows tray) get the same scope through `durableBunChildEnv` in
@@ -420,7 +420,7 @@ dashboard startup install, Windows tray) get the same scope through `durableBunC
 already `bun-<version>` of the runtime being started it is kept unchanged, and a changed version
 nests one more `bun-<version>` level beneath it.
 Startup ACL reads use .NET, never module-autoloaded `Get-Acl`/`Set-Acl`
-(`tests/ci-workflows/ci-review-lanes.test.ts` scans `src/`).
+(tests/ci-workflows/ci-review-lanes.test.ts scans `src/`).
 Local `bun run typecheck` uses the installed Bun runtime's native checker with the root
 `tsconfig.json`, strict options and `src/` scope. `--no-script` prevents a future package `check`
 script from replacing type checking, and the command emits no files. `bun run typecheck:tsc`
@@ -428,7 +428,7 @@ retains the installed TypeScript compiler for comparison and fallback. CI and re
 invoke `tsc` directly; GUI build checks and the separate `testRunnerBun` pin keep their own roles.
 The `prepublishOnly` hook runs `typecheck:tsc` after `audit:high` and before `build:gui`,
 stopping on either audit or compiler failure.
-`tests/ci-workflows/ci-gui-typecheck-gate.test.ts` exercises both package commands against the root
+tests/ci-workflows/ci-gui-typecheck-gate.test.ts exercises both package commands against the root
 compiler options, including strict failures in unimported source files and a conflicting `check` script,
 and runs the publish hook with safe audit/build recorders to verify compiler selection and fail-fast order.
 Across the jobs, the workflow runs:

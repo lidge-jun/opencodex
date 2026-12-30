@@ -97,9 +97,9 @@ refuses an unclaimed automatic cold start, and no longer vetoes the bounded wait
 running app already authorize.
 Explicit `ocx start` and the existing consented service installation flow remain user-controlled.
 
-`tests/service/service-desktop-recovery.test.ts` covers protocol, OS evidence races and a real Linux
+tests/service/service-desktop-recovery.test.ts covers protocol, OS evidence races and a real Linux
 compiled CLI/native producer pair, including a protocol-speaking unrelated installation.
-`tests/cli/cli-ensure-desktop-cold-start.test.ts` covers the resulting wait/refuse/CLI decisions.
-`tests/clients/desktop-startup-surface.test.ts` binds producer registration and home selection to
+tests/cli/cli-ensure-desktop-cold-start.test.ts covers the resulting wait/refuse/CLI decisions.
+tests/clients/desktop-startup-surface.test.ts binds producer registration and home selection to
 the native startup entrypoint. Native protocol and activity-transition tests also run in the Rust
 modules' test suites.

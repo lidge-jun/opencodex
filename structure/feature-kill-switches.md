@@ -89,6 +89,6 @@ switches. `ocx safety` (`src/cli/safety.ts`) asks the running proxy for the stat
 `OCX_DISABLE_FEATURES` can differ from the shell's, and edits the file directly so it works without a proxy.
 If the proxy does not answer, edit confirmations describe only the local file and shell environment.
 
-Tests: `tests/features/`, `tests/adapters/acp-parked-mcp.test.ts`, `tests/adapters/agy-acp-account-pool.test.ts`,
-`tests/clients/link-ws-child-status.test.ts`, `tests/server/link-websocket-upgrade.test.ts` and
-`tests/lib/ocx-wasm-core-brain.test.ts`.
+Tests: `tests/features/`, tests/adapters/acp-parked-mcp.test.ts, tests/adapters/agy-acp-account-pool.test.ts,
+tests/clients/link-ws-child-status.test.ts, tests/server/link-websocket-upgrade.test.ts and
+tests/lib/ocx-wasm-core-brain.test.ts.

@@ -4,7 +4,8 @@ import { isLoopbackHostname, shouldInjectApiAuthHeader } from "../../codex/loopb
 import { absoluteClientPath } from "../client-path";
 import type { ExportContext, ManagedContribution, OpencodeLaunchEnv } from "./contracts";
 import { LOOPBACK_API_KEY_PLACEHOLDER, OPENCODE_PROVIDER_ID } from "./constants";
-import { authoritativeContextWindow, normalizeExportModels } from "./model-metadata";
+import { exportModelList } from "./model-metadata";
+import { providerExport } from "./provider-exports";
 
 /**
  * Qoder's configuration directory: `QODER_CONFIG_DIR` when set, otherwise `~/.qoder`
@@ -29,7 +30,11 @@ export function buildQoderClientConfig(ctx: ExportContext) {
 }
 
 function qoderDocument(ctx: ExportContext) {
-  const models = normalizeExportModels(ctx.models);
+  const models = exportModelList(ctx.models, (model, context) => ({
+    model: model.namespaced,
+    displayName: model.namespaced,
+    contextWindow: context ?? 128000,
+  }));
   return {
     providers: {
       [OPENCODE_PROVIDER_ID]: {
@@ -38,13 +43,9 @@ function qoderDocument(ctx: ExportContext) {
         displayName: "opencodex",
         baseUrl: ctx.baseUrl,
         apiKey: LOOPBACK_API_KEY_PLACEHOLDER,
-        ...(models[0] ? { defaultModel: models[0].namespaced } : {}),
+        ...(models[0] ? { defaultModel: models[0].model } : {}),
         // Register each key once; legacy customModels entries shadow this provider.
-        models: models.map(model => ({
-          model: model.namespaced,
-          displayName: model.namespaced,
-          contextWindow: authoritativeContextWindow(model.contextWindow) ?? 128000,
-        })),
+        models,
       },
     },
   };
@@ -52,22 +53,8 @@ function qoderDocument(ctx: ExportContext) {
 
 export type QoderGeneratedConfig = ReturnType<typeof buildQoderClientConfig>;
 
-export function summarizeQoder(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = (document as QoderGeneratedConfig | undefined)?.providers?.[OPENCODE_PROVIDER_ID]?.models ?? [];
-  return { modelCount: models.length, modelsWithoutLimits: 0 };
-}
-
-export function buildQoderContribution(ctx: ExportContext): ManagedContribution {
-  // The writer gates admission before applying. Classification and disable must
-  // still work after the operator changes the proxy to a non-loopback bind.
-  const doc = qoderDocument(ctx);
-  return {
-    clientId: "qoder",
-    fragments: [
-      { path: ["providers", OPENCODE_PROVIDER_ID], value: doc.providers[OPENCODE_PROVIDER_ID] },
-    ],
-  };
-}
+export const { summarize: summarizeQoder, buildContribution: buildQoderContribution } =
+  providerExport("qoder", qoderDocument);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

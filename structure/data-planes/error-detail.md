@@ -54,7 +54,7 @@ through the disk reader. A row keeps:
   server-side from the exact Meta Muse quota sentence on a Muse 429; the dashboard quota observation in
   `gui/src/muse-limit-observation.ts` reads only this number. Legacy rows that stored the sentence recover
   the number on hydration. Direct log rows also classify non-enumerable or inherited quota
-  evidence before discarding its text; `tests/usage/request-log-normalization.test.ts` covers both.
+  evidence before discarding its text; tests/usage/request-log-normalization.test.ts covers both.
 - `failureDetail`, a closed `{ code, value?, type?, validation? }` from `src/lib/failure-detail.ts`: `code` is a member of
   `FAILURE_DETAIL_CODES`, `value` a safe integer (milliseconds or bytes) kept only for codes that take one,
   `type` a closed provider error class (the Anthropic envelope types or a canonical Google RPC status
@@ -86,8 +86,8 @@ translated adapter dispatch and a combo child's raw upstream response), a 4xx wi
 `src/lib/developer-role-rejection.ts` (DashScope `developer is not one of`, Moonshot
 `role 'developer' is not allowed`, serde `` unknown variant `developer` ``) records the closed pair
 `messages.role`/`enum` (#8864). The message is read once within the 4096-character scan and dropped; a
-body this proxy formatted keeps validation-only capture. `tests/lib/developer-role-rejection.test.ts`
-and `tests/server/developer-role-rejection-boundary.test.ts` cover the match, a non-match and the
+body this proxy formatted keeps validation-only capture. tests/lib/developer-role-rejection.test.ts
+and tests/server/developer-role-rejection-boundary.test.ts cover the match, a non-match and the
 absence of upstream text in the client body, live row, `usage.jsonl`, hydration and console output.
 
 A provider failure also keeps its closed class without validation pairs (#8446).
@@ -105,15 +105,15 @@ fail-closed Vertex truncation with its finish reason the same way, and the parse
 A later `done` on the same request (a retry or empty-completion replay that succeeded) retracts the
 detail this path recorded, so a successful row never names a failure it recovered from. The message
 itself stays on the context like every other upstream text. The dashboard appends the finish reason as
-a machine token. `tests/usage/provider-failure-detail.test.ts` drives the Vertex route for an HTTP 400,
+a machine token. tests/usage/provider-failure-detail.test.ts drives the Vertex route for an HTTP 400,
 a combo child, a mid-stream error frame, a truncated turn and a recovered replay.
 
 `upstreamError`, `upstreamErrorCode`, `upstreamErrorType` and `upstreamRequestId` stay on the request
 context, where status heuristics and classifiers read them, and never reach a row, `usage.jsonl` or the
 service log. Bytes already in `usage.jsonl` from earlier builds are not rewritten; they are dropped on every
 read and hydration. The Logs detail shows the localized condition and the failure detail.
-`tests/usage/request-log-error-detail.test.ts` covers the vocabulary, projection, hydration and the Muse
-round trip; `tests/server/upstream-error-detail-boundaries.test.ts` drives native Chat, Responses
+tests/usage/request-log-error-detail.test.ts covers the vocabulary, projection, hydration and the Muse
+round trip; tests/server/upstream-error-detail-boundaries.test.ts drives native Chat, Responses
 passthrough and both Messages lanes against an upstream that echoes its credential, and checks the live
 row, `usage.jsonl`, hydration and console output.
 
@@ -126,7 +126,7 @@ Responses payload in `src/server/request-log.ts`, both FastWire observers in `sr
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
 confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded. Native Chat and Messages report [Auto at Standard](../transports/responses.md#routed-service-tier-capability) only when the physical send begins. Direct and Combo attempts record it on the attempt, caller-forward Messages on the request. A local queue refusal has no sent tier.
 
-On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgramReason` for an absent Blue selector, explicit standard selection, missing eligible account, no dispatch or omitted outbound selection. Each admitted Blue send (base model or alias) replaces that reason with a fresh `daybreakProgramOutcome` from the projected compact body or the adapter’s outbound flag. Only response metadata (`access_programs.cyber`) can change `unconfirmed` to `confirmed_blue`, `reported_standard` or `conflicting`. Logs and persisted usage accept only these closed values. A skipped policy candidate preserves the previous verdict. Observation never triggers a replay or changes HTTP status. See `tests/usage/request-log-identity-bounds.test.ts`, `tests/routing/routing-policy-fallback.test.ts` and `tests/responses/codex-ws-recovery-budget.test.ts`.
+On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgramReason` for an absent Blue selector, explicit standard selection, missing eligible account, no dispatch or omitted outbound selection. Each admitted Blue send (base model or alias) replaces that reason with a fresh `daybreakProgramOutcome` from the projected compact body or the adapter’s outbound flag. Only response metadata (`access_programs.cyber`) can change `unconfirmed` to `confirmed_blue`, `reported_standard` or `conflicting`. Logs and persisted usage accept only these closed values. A skipped policy candidate preserves the previous verdict. Observation never triggers a replay or changes HTTP status. See tests/usage/request-log-identity-bounds.test.ts, tests/routing/routing-policy-fallback.test.ts and tests/responses/codex-ws-recovery-budget.test.ts.
 
 An upstream-reported model is kept only when it equals a model id this proxy already knows, because no identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
 `src/lib/model-identity.ts` applies `boundedModelIdentity` (`[A-Za-z0-9._:/@-]`, at most 128 characters,
@@ -149,8 +149,8 @@ answer chose them, so a hint naming a model known only from discovery is not rel
 is not trusted either, because a model preset fills it from that same discovered catalog; a hint naming
 a model that is only preset-selected is not relayed. Rows do not see that provider list,
 so a served model that only it names is relayed in the header but not recorded.
-`tests/usage/request-log-identity-bounds.test.ts`, `tests/usage/request-log-served-model.test.ts` and
-`tests/server/response-model-identity.test.ts` cover capture, live, ledger, hydration, the `/api/logs` DTO
+tests/usage/request-log-identity-bounds.test.ts, tests/usage/request-log-served-model.test.ts and
+tests/server/response-model-identity.test.ts cover capture, live, ledger, hydration, the `/api/logs` DTO
 and the passthrough header.
 
 ## Response metadata headers
@@ -193,8 +193,8 @@ discarded, including the credit balance, which clients receive only as the proxy
 `x-codex-credits-balance` header; the windows of an unknown limit id are dropped rather than relabelled.
 The connection-level `x-reasoning-included` seed stays present, since Codex reads it by presence, but
 carries only an exact `true`/`false` or an empty value.
-`tests/server/safe-response-headers.test.ts` covers the allowlist, each contract and both WebSocket
-consumers; `tests/server/turn-state-handles.test.ts` covers the handle map and drives a real server over
+tests/server/safe-response-headers.test.ts covers the allowlist, each contract and both WebSocket
+consumers; tests/server/turn-state-handles.test.ts covers the handle map and drives a real server over
 HTTP and WebSocket.
 
 ## Client retry advice
@@ -209,8 +209,8 @@ own smaller bound (`ollamaRetryAfter`). Every other client boundary uses `format
 error re-wrap, compact, context history, WebSocket response metadata, fallback refusal, Copilot refusal,
 usage-limit and combo-unavailable refusals, Codex account cooldowns and the Claude subscription cooldown). Internal cooldown and
 retry scheduling keep reading the parsed evidence through `resolveClientRetryAfter` and
-`src/combos/failover.ts`. `tests/server/client-retry-after-sites.test.ts` and
-`tests/lib/client-retry-after.test.ts` cover the sites and the format.
+`src/combos/failover.ts`. tests/server/client-retry-after-sites.test.ts and
+tests/lib/client-retry-after.test.ts cover the sites and the format.
 
 ## Client error bodies (Chat)
 
@@ -386,9 +386,9 @@ Internal side channels retain the evidence used before normalization:
 
 HTTP status, retry advice formatting, replay headers, terminal callbacks and internal adapter
 terminal objects retain their prior decisions. Tests cover these boundaries in
-`tests/lib/client-error-body.test.ts`, `tests/responses/chat-error-body-normalization.test.ts`,
-`tests/responses/chat-error-collector-verdicts.test.ts` and
-`tests/server/server-chat-error-body-evidence.test.ts`.
+tests/lib/client-error-body.test.ts, tests/responses/chat-error-body-normalization.test.ts,
+tests/responses/chat-error-collector-verdicts.test.ts and
+tests/server/server-chat-error-body-evidence.test.ts.
 
 ### Closed Chat tables
 
@@ -442,14 +442,14 @@ decisions and HTTP status stay separate from this client-message check. A coded 
 selecting the compaction sentence. The shared `isContextOverflowError` adds `upstream_server_error`
 to the generic codes and ignores conditional context-window matches while still checking later matches;
 its remaining source and the #8128 suite stay byte-identical, enforced by
-`tests/claude-integration/messages-overflow-baseline-contract.test.ts`. The executable overflow golden compares actual client recovery-phrase recognition,
+tests/claude-integration/messages-overflow-baseline-contract.test.ts. The executable overflow golden compares actual client recovery-phrase recognition,
 HTTP status and the original internal decisions independently on every fixture/path row.
 The direct Messages writer applies the shared verdict to the emitted code. A definite generic-coded overflow carries `context_length_exceeded`, the fixed compaction sentence and HTTP 400 on collection even with `retryable: true`. Original error evidence and proxy/transport metadata remain separate.
 `tests/helpers/messages-overflow-assertions.ts` specifies the direct-stream and direct-fold changes in the immutable golden. Reviewed deltas also cover generic 5xx/plain-text overflow and the three explicit replay-refusal fixtures on passthrough, count_tokens, native-http, translated-http, translated-json, translated-fold, direct-stream and direct-fold.
 Each delta verifies the original baseline before asserting the current contract. Replay-refusal rows require the fixed sentence and exact code; buffered replies with the default policy require HTTP 429 and the no-retry header, while committed streams retain HTTP 200. For translated and direct folding, head-only observers record the terminal branch's actual `overflow: false` decision. Missing observations fail. Four policy fixtures on both stream writers and their folds also pin the original HTTP status, error type and overflow decisions. The wire carries the fixed policy sentence and forbids replay, without the former client compaction indication. All other rows and golden data stay intact.
 The translated non-2xx plain-text path classifies up to 16,384 characters before selecting the bounded
 400-character display text, so an overflow visible to the retry peek is not lost to display truncation.
-Adapter response-body inactivity emits the guard's bounded duration sentence and `upstream_stall_timeout` code for streamed initial, recovery and continuation errors. Terminal status classification records 504 for that code, while the duration sentence supplies the closed `body_stall` failure detail. A request-local continuation marker survives event spreads and empty-completion retry handling, and selects HTTP 504 for a buffered continuation stall; other buffered failures and provider-supplied codes retain their prior HTTP status. Initial buffered adapter timeouts also return 504 and the same detail sentence. `tests/server/terminal-guard-server.test.ts` covers stream, buffered continuation and marker isolation; `tests/server/error-fidelity.test.ts` distinguishes a stall from a 502.
+Adapter response-body inactivity emits the guard's bounded duration sentence and `upstream_stall_timeout` code for streamed initial, recovery and continuation errors. Terminal status classification records 504 for that code, while the duration sentence supplies the closed `body_stall` failure detail. A request-local continuation marker survives event spreads and empty-completion retry handling, and selects HTTP 504 for a buffered continuation stall; other buffered failures and provider-supplied codes retain their prior HTTP status. Initial buffered adapter timeouts also return 504 and the same detail sentence. tests/server/terminal-guard-server.test.ts covers stream, buffered continuation and marker isolation; tests/server/error-fidelity.test.ts distinguishes a stall from a 502.
 
 Terminal continuation failures with an explicit or inconclusive replay veto use the fixed diagnostic and client retry policy described in [Terminal continuation delivery](replay-refusals.md#terminal-continuation-delivery). Both Messages collectors retain the error status when their admitted stream terminal carries that uncoded veto.
 The direct encoder retains original adapter fields by terminal identity independently of shared
@@ -548,19 +548,19 @@ Native workflow refusals carry spend detail into the existing fixed workflow/unb
 `tests/fixtures/messages-sse-895a85989.json` records actual base status, raw-byte hashes/lengths,
 compressed bytes, enqueue/read traces, pinned SDK 4f27519/Claude Code 2.1.288 recognition and original
 observer facts. Its generation-only helper overlays exact 895a85989 git-show modules; normal tests
-require no git. `tests/claude-integration/messages-native-stream-parity.test.ts` retains every
+require no git. tests/claude-integration/messages-native-stream-parity.test.ts retains every
 success/internal row and explicitly lists the ten changed error-response normalization rows.
-`tests/server/messages-sse-error-filter.test.ts`,
-`tests/server/messages-sse-error-lifecycle.test.ts` and the Messages SSE integration siblings cover
+tests/server/messages-sse-error-filter.test.ts,
+tests/server/messages-sse-error-lifecycle.test.ts and the Messages SSE integration siblings cover
 first-field eligibility, formatting, bounds, identity handoffs, teardown and both exceptions.
 The native and builtin differential lanes expect the overwritten error field and final ping
 field to survive the model echo while every other byte matches the recorded baseline.
-`tests/claude-integration/messages-sse-control-fields.test.ts` covers final-error fields and rename replay.
-`tests/claude-integration/messages-sse-continuation.test.ts` checks later-event and EOF delivery after
+tests/claude-integration/messages-sse-control-fields.test.ts covers final-error fields and rename replay.
+tests/claude-integration/messages-sse-continuation.test.ts checks later-event and EOF delivery after
 a suppressed split-CRLF continuation; pull completion depends on actual client output.
 The converter and direct encoder own their separate terminal writers.
-`tests/claude-integration/messages-error-normalization.test.ts` and
-`tests/claude-integration/messages-lane-errors.test.ts` exercise buffered and converted boundaries.
+tests/claude-integration/messages-error-normalization.test.ts and
+tests/claude-integration/messages-lane-errors.test.ts exercise buffered and converted boundaries.
 
 `src/server/anthropic-rate-limit-headers.ts` preserves all validated RFC 3339 reset fraction
 digits in UTC, up to nine digits with trailing zeros trimmed. Integer calendar/offset arithmetic
@@ -574,7 +574,7 @@ seconds through 253402300799, at most six input fractional digits and three outp
 utilization stays on its original scale (0.62 remains 0.62), bounded to 0..100 with four output digits.
 Rounding cannot exceed the maximum. Only the status values `allowed` and `rejected` survive, and only the unified representative claims `five_hour`, `seven_day` and bounded `seven_day_<family>`;
 other values, including `allowed_warning`, and unknown names are dropped. Raw quota consumers read the unchanged upstream headers. `anthropicUsageLimitHeaders` builds the same three unified fields for a [spent account pool](../providers/anthropic-account-pool.md#quota-exhaustion-answer-and-fresh-read-recovery).
-`tests/claude-integration/messages-header-normalization.test.ts` checks all
+tests/claude-integration/messages-header-normalization.test.ts checks all
 retained names, bounds, date conversion and the forwarded statusLine fixture contract.
 
 `src/server/messages-response-headers.ts` omits upstream request IDs. The Messages ledger wrapper in
@@ -584,8 +584,8 @@ ledger ID. Retry-After continues to use the shared formatter, including zero and
 Successful buffered passthrough bodies retain their bytes. Their media type is regenerated from
 application/json, text/plain or text/event-stream, with only utf-8/us-ascii charset parameters; other
 media types use application/octet-stream. Rebuilt error bodies always use literal application/json.
-`tests/claude-integration/messages-success-media-types.test.ts` checks both buffered entry points;
-`tests/claude-integration/messages-overflow-verdicts.test.ts` compares every owned path with
+tests/claude-integration/messages-success-media-types.test.ts checks both buffered entry points;
+tests/claude-integration/messages-overflow-verdicts.test.ts compares every owned path with
 `tests/fixtures/messages-overflow-decisions.json`. Its explicit baseline generator observes the
 existing branch verdicts without changing their results or client bytes. Normal tests run head only
 and require no git history; client recovery-phrase recognition, HTTP status and internal decisions
@@ -595,6 +595,6 @@ The overflow comparison is divided among six sibling test files using
 `tests/helpers/messages-overflow-assertions.ts`. Each test executes at most 64 rows in one child;
 no hook computes the complete matrix. The same fixture, case-table hash and per-row assertions
 cover every lane. Direct Response byte checks remain in
-`tests/claude-integration/messages-overflow-verdicts.test.ts`. Local refusal and delivery checks
-live in `tests/claude-integration/messages-proxy-refusals.test.ts` and
-`tests/claude-integration/messages-review-regressions.test.ts`.
+tests/claude-integration/messages-overflow-verdicts.test.ts. Local refusal and delivery checks
+live in tests/claude-integration/messages-proxy-refusals.test.ts and
+tests/claude-integration/messages-review-regressions.test.ts.

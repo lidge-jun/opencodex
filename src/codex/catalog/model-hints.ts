@@ -1,116 +1,57 @@
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
-import { anthropicModelCapabilities } from "./anthropic-model-capabilities";
 import { configuredPersistentReasoning } from "../../reasoning-effort";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
-import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
-import { initialModelSelectionPending } from "../../providers/initial-model-selection";
 import { supportsConfiguredFlex, supportsConfiguredUltraFast } from "./configured-tiers";
-import { execFileSync } from "node:child_process";
-import { createHash, createHmac, randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { resolveProviderApiKey } from "../../providers/key-store";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
-import {
-  clearModelCache,
-  clearProviderDiscoveryStatus,
-  captureModelCacheGeneration,
-  DEFAULT_MODEL_CACHE_TTL_MS,
-  getFreshCached,
-  getStaleCached,
-  isModelsFetchCoolingDown,
-  isModelCacheGenerationCurrent,
-  markModelsFetchFailure,
-  markProviderDiscoveryFailed,
-  markProviderDiscoveryOk,
-  shouldLogDiscoveryFailure,
-  setCached,
-  type ProviderModelDiscoveryFailure,
-} from "../model-cache";
-import {
-  buildModelsRequest,
-  getValidAccessTokenSnapshot,
-  observeActiveOAuthAccessToken,
-  resolveModelsAuthToken,
-  type OAuthActiveTokenObservation,
-} from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
 import shippedReasoningLists from "../../providers/data/shipped-reasoning-lists.json";
 import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordKey, modelRecordValue } from "../../reasoning-effort";
+import { configuredReasoningEfforts, isNewReasoningLevel, modelRecordKey, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
-import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
-import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
+import { azureVendorModelMetadata } from "../../providers/derive";
+import { fastPolicyForModel, serviceTierSupportFromPolicy } from "../../providers/service-tier";
 import {
-  captureFastPolicyAuthority,
-  fastPolicyForModel,
-  serviceTierSupportFromPolicy,
-} from "../../providers/service-tier";
-import type { FastPolicyAuthority } from "../../providers/fastwire";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport, registryEntryForProviderDestination } from "../../providers/registry";
-import { parseAntigravityAvailableModels, registerAntigravityDiscoveredWireModels } from "../../providers/antigravity-models";
-import { applyProviderContextCap, providerContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
+  getProviderRegistryEntry,
+  providerMatchesRegistryTransport,
+  registryEntryForProviderDestination,
+} from "../../providers/registry";
+import { applyProviderContextCap, resolveUnknownRoutedContextWindow } from "../../providers/context-cap";
 import { githubCopilotCatalogContextWindow } from "../../providers/github-copilot-context";
-import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
-import { effectiveModelAliases } from "../../providers/default-aliases";
-import { routedSlug, slugEquals, slugEquivalenceKey, slugsEquivalent } from "../../providers/slug-codec";
-import { CODEX_GPT5_IDENTITY_LINE } from "../../adapters/identity";
-import { filterCursorConfiguredModelsByLiveDiscovery } from "../../adapters/cursor/discovery";
-import { fetchCursorUsableModels } from "../../adapters/cursor/live-models";
-import { recordLiveCursorClaudeModels, recordLiveCursorMaxModeModels } from "../../adapters/cursor/catalog";
-import { fetchQoderModels } from "../../adapters/qoder/live-models";
-import { resolveQoderProfile } from "../../adapters/qoder/profiles";
-import { fetchDevinUsableModels } from "../../adapters/devin/live-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_API_PROVIDER_ID, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
-import {
-  COMBO_NAMESPACE,
-  comboModelId,
-  getCombo,
-  listComboIds,
-  quotaInactiveReason,
-  targetKey,
-} from "../../combos";
-import type { NormalizedComboConfig } from "../../combos/types";
-import {
-  ProviderOutboundPolicyError,
-  providerOutboundGet,
-  providerOutboundPost,
-  providerRedirectError,
-} from "../../lib/provider-outbound";
-import { redactSecretString } from "../../lib/redact";
-import {
-  extractProviderModelItems,
-  isRegistryModelDiscoveryUrl,
-  readBoundedDiscoveryJson,
-  resolveProviderModelDiscovery,
-  type ModelDiscoveryResponseFailure,
-  type ProviderModelsApiItem,
-  type ResolvedProviderModelDiscovery,
-} from "../../providers/model-discovery";
-import { extractGoogleAiStudioModelItems } from "../../providers/google-ai-studio-model-discovery";
-import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
-import upstreamModelsSnapshot from "../data/upstream-models.json";
-import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
-import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, shouldExposeRoutedModel } from "./parsing";
+import { routedSlug } from "../../providers/slug-codec";
+import { OPENAI_API_PROVIDER_ID } from "../../providers/openai-tiers";
+import { catalogModelSlug } from "./parsing";
 import type { CatalogModel } from "./parsing";
-import { disabledNativeSlugs, hasComboTargets, hasNativeOpenAiCapabilityMetadata, NATIVE_GPT56_MAX_INPUT_TOKENS, nativeContextLimits, nativeOpenAiCapabilityDisplayName, nativeDefaultReasoningEffort, nativeInputModalities, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, nativeOpenAiMaxOutputTokens, nativeOpenAiSlugs, nativeParallelToolCalls, nativeReasoningEfforts } from "./metadata";
-import { deriveComboCatalogModel, normalizedOpenAiApiSignature, openAiApiCollisionWarnings, replaceLastComboCatalogOmissions, warnUncataloguedComboOnce } from "./aggregation";
-import type { ComboCatalogOmission } from "./aggregation";
 import { clampObservedModelLimits, prepareModelPolicy, resolveModelPolicy } from "../../providers/resolved-model-policy";
 import { mapFill } from "../../providers/resolved-model-policy-merge";
-import type { CatalogGatherProviderAuthEvidence } from "./filesystem-evidence";
-import type {
-  CatalogAdmissionSnapshot,
-  CatalogDiscoveryPolicyField,
-  CatalogGatherAuthorityIdentity,
-  CatalogProviderDiscoveryPolicySnapshot,
-  CatalogProcessLocalEvidence,
-  CatalogSourceEvidence,
-  CatalogTrustedOpenAiApiPolicySnapshot,
-} from "../convergence-types";
+import {
+  discoveredPricingStatus as discoveredPricingStatusImpl,
+  isGlm52ModelId as isGlm52ModelIdImpl,
+  isGlm53ModelId as isGlm53ModelIdImpl,
+  modelInputModalities,
+  MODEL_DISCOVERY_METADATA_CONTROL_CHARS,
+  positiveSafeInteger,
+} from "./discovery-metadata";
+import type { ProviderModelsApiItem } from "./discovery-metadata";
+import { boundModelInput, configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
+
+export { configuredAutoCompactTokenLimit, routedMaxOutputTokens } from "./model-bounds";
+export {
+  boundedOwnedBy, catalogHintsFromModelsApiItem,
+} from "./discovery-metadata";
+export { positiveSafeInteger } from "./discovery-metadata";
+
+export function discoveredPricingStatus(item: ProviderModelsApiItem, providerName?: string): "free" | "paid" | "unknown" {
+  return discoveredPricingStatusImpl(item, providerName);
+}
+
+export function isGlm52ModelId(id: string): boolean {
+  return isGlm52ModelIdImpl(id);
+}
+
+export function isGlm53ModelId(id: string): boolean {
+  return isGlm53ModelIdImpl(id);
+}
 
 // Fill the registry seed's per-model numeric capability maps beneath the provider's own values,
 // mutating `prov` in place.
@@ -200,57 +141,6 @@ export function configuredRoutedModelLabel(
 export function configuredMaxInputTokens(prov: OcxProviderConfig, id: string): number | undefined {
   const configured = modelRecordValue(prov.modelMaxInputTokens, id);
   return typeof configured === "number" && configured > 0 ? configured : undefined;
-}
-
-function generatedMaxOutputTokens(
-  providerName: string,
-  id: string,
-  metadataId = id,
-  metadataModelIdCaseFold?: boolean,
-): number | undefined {
-  const metadataProvider = providerName === OPENAI_API_PROVIDER_ID || providerName === OPENAI_CODEX_PROVIDER_ID
-    ? "openai"
-    : resolveMetadataProvider(providerName);
-  if (!metadataProvider) return undefined;
-  const metadata = getModelMetadata(metadataProvider, metadataId)
-    ?? ((metadataModelIdCaseFold ?? (providerName === OPENAI_API_PROVIDER_ID || providerName === OPENAI_CODEX_PROVIDER_ID
-      ? false
-      : shouldCaseFoldMetadataModelId(providerName)))
-      ? getModelMetadataCaseInsensitive(metadataProvider, metadataId)
-      : undefined);
-  return positiveSafeInteger(metadata?.maxTokens);
-}
-
-export function routedMaxOutputTokens(
-  providerName: string,
-  provider: OcxProviderConfig,
-  model: CatalogModel,
-  metadataId = model.id,
-  metadataModelIdCaseFold?: boolean,
-  metadataConfigDir?: string,
-): number | undefined {
-  const discovered = positiveSafeInteger(model.maxOutputTokens);
-  const generated = positiveSafeInteger(azureVendorModelMetadata(provider.baseUrl, metadataId, metadataConfigDir)?.maxTokens)
-    ?? generatedMaxOutputTokens(providerName, model.id, metadataId, metadataModelIdCaseFold);
-  const configured = positiveSafeInteger(
-    modelRecordValue(provider.modelMaxOutputTokens, model.id),
-  );
-  const authoritative = discovered ?? generated;
-  if (configured === undefined) return authoritative;
-  return authoritative === undefined
-    ? configured
-    : Math.min(authoritative, configured);
-}
-
-export function configuredAutoCompactTokenLimit(
-  prov: OcxProviderConfig | undefined,
-  id: string,
-): number | undefined {
-  if (!prov) return undefined;
-  const configured = modelRecordValue(prov.modelAutoCompactTokenLimits, id);
-  return typeof configured === "number" && Number.isSafeInteger(configured) && configured > 0
-    ? configured
-    : undefined;
 }
 
 export function configuredReasoningSummarySupport(prov: OcxProviderConfig | undefined, id: string): boolean | undefined {
@@ -367,37 +257,7 @@ export function hostedSearchType(staticPolicy: ReturnType<typeof catalogModelPol
     ? "text" as const : undefined;
 }
 
-/** Reapply configured limits and captured wire capabilities without trusting stale discovery hints. */
-export function applyProviderConfigHints(
-  name: string,
-  prov: OcxProviderConfig,
-  model: CatalogModel,
-  providerCap?: number,
-  metadataModelIdCaseFold?: boolean,
-  effectiveAlias?: string | null,
-  metadataConfigDir?: string,
-  includeVisionSidecar = true,
-): CatalogModel {
-  const staticPolicy = catalogModelPolicy(name, prov, model.id, effectiveAlias);
-  const displayName = configuredModelDisplayName(prov, model.id);
-  // The alias decision is resolved once at flight admission (captureProviderGather) and threaded
-  // through as `effectiveAlias`. Re-deriving it here would read PROVIDER_REGISTRY after admission,
-  // which is exactly the authority leak tests/codex-integration/codex-gather-authority.test.ts
-  // forbids: a flight must not consult the live registry once its transport has been captured.
-  // When no decision was threaded in, carry whatever the row already resolved to instead.
-  const providerAlias = typeof effectiveAlias === "string" || effectiveAlias === null
-    ? effectiveAlias
-    : model.providerAlias;
-  const configuredCap = staticPolicy.model.contextWindow ?? configuredContextWindow(prov, model.id);
-  const configuredMaxInput = staticPolicy.model.maxInputTokens;
-  const azureMetadata = azureVendorModelMetadata(prov.baseUrl, model.id, metadataConfigDir);
-  const maxOutputTokens = routedMaxOutputTokens(name, prov, model, model.id, metadataModelIdCaseFold, metadataConfigDir);
-  const configuredAutoCompact = configuredAutoCompactTokenLimit(prov, model.id);
-  // The resolver owns exact capability precedence and legacy exact/colon-family/case-fold fallback.
-  // Removing an exact capability row therefore returns this projection to legacy-map inference.
-  const resolvedModalities = staticPolicy.model.inputModalities ?? model.inputModalities
-    ?? (azureMetadata?.input ? modelInputModalities({ id: model.id, input_modalities: azureMetadata.input }, undefined) : undefined);
-  const inputModalities = resolvedModalities ? [...resolvedModalities] : undefined;
+function reasoningHints(prov: OcxProviderConfig, model: CatalogModel, staticPolicy: ReturnType<typeof catalogModelPolicy>) {
   const reasoningSource = reasoningHintSources.get(model) ?? model;
   const declaredCapabilities = declaredModelCapabilities(prov.modelCapabilities, model.id);
   const reasoningCapabilities: Partial<CatalogModel> = {};
@@ -420,34 +280,21 @@ export function applyProviderConfigHints(
     ?? (model.antigravityEffortWireModelIds !== undefined);
   const defaultReasoningEffort = reasoningCapabilities.supportsReasoningEffort === false ? undefined
     : staticPolicy.model.defaultReasoningEffort ?? reasoningSource.defaultReasoningEffort;
-  const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
-  const supportsVerbosity = staticPolicy.model.supportsVerbosity;
-  const webSearchToolType = hostedSearchType(staticPolicy);
-  const fastPolicy = fastPolicyForModel(prov, model.id, name);
-  // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
-  // owns catalog publication, including an explicit provider-level false.
-  const supportsServiceTier = serviceTierSupportFromPolicy(fastPolicy);
-  const {
-    contextWindowInference: _staleContextInference,
-    contextWindow: _previousContextWindow,
-    contextCap: previousContextCap,
-    contextCapped: previousContextCapped,
-    supportsServiceTier: _staleServiceTier,
-    supportsUltraFastTier: _staleUltraFastTier,
-    supportsFlexTier: _staleFlexTier,
-    fastTierDescription: _staleFastTierDescription,
-    providerAlias: _staleProviderAlias,
-    suppressSyntheticMax: _staleSuppressSyntheticMax,
-    supportsReasoning: _staleSupportsReasoning,
-    supportsThinkingToggle: _staleThinkingToggle,
-    supportsReasoningEffort: _staleReasoningEffort,
-    defaultThinkingEnabled: _staleDefaultThinking,
-    reasoningEfforts: _staleReasoningEfforts,
-    configuredPersistentReasoning: _stalePersistentReasoning,
-    defaultReasoningEffort: _staleDefaultEffort,
-    webSearchToolType: _staleWebSearchToolType,
-    ...modelWithoutServiceTier
-  } = model;
+  return { reasoningSource, reasoningCapabilities, reasoningEfforts, suppressSyntheticMax, defaultReasoningEffort };
+}
+
+function projectContext(
+  name: string,
+  prov: OcxProviderConfig,
+  model: CatalogModel,
+  staticPolicy: ReturnType<typeof catalogModelPolicy>,
+  providerCap: number | undefined,
+  azureMetadata: ReturnType<typeof azureVendorModelMetadata>,
+  maxOutputTokens: number | undefined,
+  reasoning: ReturnType<typeof reasoningHints>,
+) {
+  const { reasoningCapabilities, reasoningEfforts } = reasoning;
+  const configuredMaxInput = staticPolicy.model.maxInputTokens;
   // A row can be projected more than once in one gather, also after it was copied. Start from the
   // raw limits each time, so output headroom is reserved once. The discovery cache stores raw rows.
   const observedLimits = observedModelLimits(model);
@@ -482,6 +329,87 @@ export function applyProviderConfigHints(
     : configuredMaxInput !== undefined
       ? projectedLimits.maxInputTokens ?? configuredMaxInput
       : undefined;
+  return { observedLimits, inferredWindow, reserveReasoningOutputHeadroom, effectiveContextWindow, boundedInput };
+}
+
+function transportHints(name: string, prov: OcxProviderConfig, model: CatalogModel, staticPolicy: ReturnType<typeof catalogModelPolicy>): Partial<CatalogModel> {
+  const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
+  const supportsVerbosity = staticPolicy.model.supportsVerbosity;
+  const webSearchToolType = hostedSearchType(staticPolicy);
+  const fastPolicy = fastPolicyForModel(prov, model.id, name);
+  // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
+  // owns catalog publication, including an explicit provider-level false.
+  const supportsServiceTier = serviceTierSupportFromPolicy(fastPolicy);
+  return {
+    ...(typeof supportsReasoningSummaries === "boolean" ? { supportsReasoningSummaries } : {}),
+    ...(typeof supportsVerbosity === "boolean" ? { supportsVerbosity } : {}),
+    ...(webSearchToolType ? { webSearchToolType } : {}),
+    ...(typeof supportsServiceTier === "boolean" ? { supportsServiceTier } : {}),
+    supportsUltraFastTier: supportsConfiguredUltraFast(fastPolicy),
+    supportsFlexTier: supportsConfiguredFlex(fastPolicy),
+    ...(supportsServiceTier === true && fastPolicy.fastTierDescription !== undefined
+      ? { fastTierDescription: fastPolicy.fastTierDescription }
+      : {}),
+    // Default-on for openai-chat providers (explicit false opts out); other adapters
+    // advertise only on explicit opt-in.
+    ...(prov.parallelToolCalls === true || (prov.adapter === "openai-chat" && prov.parallelToolCalls !== false)
+      ? { parallelToolCalls: true }
+      : {}),
+    ...(prov.codexToolMode !== undefined ? { codexToolMode: prov.codexToolMode } : {}),
+  };
+}
+
+/** Reapply configured limits and captured wire capabilities without trusting stale discovery hints. */
+export function applyProviderConfigHints(
+  name: string,
+  prov: OcxProviderConfig,
+  model: CatalogModel,
+  providerCap?: number,
+  metadataModelIdCaseFold?: boolean,
+  effectiveAlias?: string | null,
+  metadataConfigDir?: string,
+  includeVisionSidecar = true,
+): CatalogModel {
+  const staticPolicy = catalogModelPolicy(name, prov, model.id, effectiveAlias);
+  const displayName = configuredModelDisplayName(prov, model.id);
+  // Use the alias captured at admission. A later registry read can observe a different transport.
+  const providerAlias = typeof effectiveAlias === "string" || effectiveAlias === null
+    ? effectiveAlias
+    : model.providerAlias;
+  const azureMetadata = azureVendorModelMetadata(prov.baseUrl, model.id, metadataConfigDir);
+  const maxOutputTokens = routedMaxOutputTokens(name, prov, model, model.id, metadataModelIdCaseFold, metadataConfigDir);
+  const configuredAutoCompact = configuredAutoCompactTokenLimit(prov, model.id);
+  // The resolver owns exact capability precedence and legacy exact/colon-family/case-fold fallback.
+  // Removing an exact capability row therefore returns this projection to legacy-map inference.
+  const resolvedModalities = staticPolicy.model.inputModalities ?? model.inputModalities
+    ?? (azureMetadata?.input ? modelInputModalities({ id: model.id, input_modalities: azureMetadata.input }, undefined) : undefined);
+  const inputModalities = resolvedModalities ? [...resolvedModalities] : undefined;
+  const reasoning = reasoningHints(prov, model, staticPolicy);
+  const { reasoningSource, reasoningCapabilities, reasoningEfforts, suppressSyntheticMax, defaultReasoningEffort } = reasoning;
+  const transport = transportHints(name, prov, model, staticPolicy);
+  const {
+    contextWindowInference: _staleContextInference,
+    contextWindow: _previousContextWindow,
+    contextCap: previousContextCap,
+    contextCapped: previousContextCapped,
+    supportsServiceTier: _staleServiceTier,
+    supportsUltraFastTier: _staleUltraFastTier,
+    supportsFlexTier: _staleFlexTier,
+    fastTierDescription: _staleFastTierDescription,
+    providerAlias: _staleProviderAlias,
+    suppressSyntheticMax: _staleSuppressSyntheticMax,
+    supportsReasoning: _staleSupportsReasoning,
+    supportsThinkingToggle: _staleThinkingToggle,
+    supportsReasoningEffort: _staleReasoningEffort,
+    defaultThinkingEnabled: _staleDefaultThinking,
+    reasoningEfforts: _staleReasoningEfforts,
+    configuredPersistentReasoning: _stalePersistentReasoning,
+    defaultReasoningEffort: _staleDefaultEffort,
+    webSearchToolType: _staleWebSearchToolType,
+    ...modelWithoutServiceTier
+  } = model;
+  const { observedLimits, inferredWindow, reserveReasoningOutputHeadroom, effectiveContextWindow, boundedInput } =
+    projectContext(name, prov, model, staticPolicy, providerCap, azureMetadata, maxOutputTokens, reasoning);
   const hinted = withVisionSidecarInput({
     ...modelWithoutServiceTier,
     ...(!model.contextWindowInference && previousContextCap !== undefined
@@ -501,21 +429,7 @@ export function applyProviderConfigHints(
     ...(model.agyThoughtLevels ? projectThoughtLevels(model.agyThoughtLevels,
       reasoningCapabilities.supportsReasoningEffort === false ? [] : modelRecordValue(prov.modelReasoningEfforts, model.id),
       modelRecordValue(prov.modelDefaultReasoningEfforts, model.id)) : {}),
-    ...(typeof supportsReasoningSummaries === "boolean" ? { supportsReasoningSummaries } : {}),
-    ...(typeof supportsVerbosity === "boolean" ? { supportsVerbosity } : {}),
-    ...(webSearchToolType ? { webSearchToolType } : {}),
-    ...(typeof supportsServiceTier === "boolean" ? { supportsServiceTier } : {}),
-    supportsUltraFastTier: supportsConfiguredUltraFast(fastPolicy),
-    supportsFlexTier: supportsConfiguredFlex(fastPolicy),
-    ...(supportsServiceTier === true && fastPolicy.fastTierDescription !== undefined
-      ? { fastTierDescription: fastPolicy.fastTierDescription }
-      : {}),
-    // Default-on for openai-chat providers (explicit false opts out); other adapters
-    // advertise only on explicit opt-in.
-    ...(prov.parallelToolCalls === true || (prov.adapter === "openai-chat" && prov.parallelToolCalls !== false)
-      ? { parallelToolCalls: true }
-      : {}),
-    ...(prov.codexToolMode !== undefined ? { codexToolMode: prov.codexToolMode } : {}),
+    ...transport,
   }, prov, includeVisionSidecar);
   const capped = applyProviderContextCap(hinted.contextWindow, providerCap);
   const withCap = providerCap !== undefined
@@ -523,25 +437,7 @@ export function applyProviderConfigHints(
       ? { ...hinted, contextWindow: capped, contextCap: providerCap, contextCapped: true }
       : { ...hinted, contextCap: providerCap, contextCapped: false }
     : hinted;
-  const contextWindow = typeof withCap.contextWindow === "number" && withCap.contextWindow > 0
-    ? withCap.contextWindow
-    : undefined;
-  const boundedMaxInput = typeof withCap.maxInputTokens === "number" && withCap.maxInputTokens > 0
-    ? (contextWindow !== undefined ? Math.min(withCap.maxInputTokens, contextWindow) : withCap.maxInputTokens)
-    : undefined;
-  const withHardBounds = boundedMaxInput !== undefined && boundedMaxInput !== withCap.maxInputTokens
-    ? { ...withCap, maxInputTokens: boundedMaxInput }
-    : withCap;
-  const softCandidates = [model.autoCompactTokenLimit, configuredAutoCompact]
-    .filter((value): value is number => typeof value === "number" && value > 0);
-  const result = contextWindow === undefined || softCandidates.length === 0 ? withHardBounds : {
-    ...withHardBounds,
-    autoCompactTokenLimit: clampAutoCompactTokenLimit(
-      contextWindow,
-      boundedMaxInput,
-      Math.min(...softCandidates),
-    ),
-  };
+  const result = boundModelInput(withCap, configuredAutoCompact);
   if (reserveReasoningOutputHeadroom) {
     (result as HeadroomSourced)[HEADROOM_SOURCE] = {
       raw: { contextWindow: observedLimits.contextWindow, maxInputTokens: observedLimits.maxInputTokens },
@@ -648,359 +544,3 @@ export const CALLABLE_CONFIGURED_COMPATIBILITY_MODELS: Readonly<Record<string, R
     "grok-composer-2.5-fast",
   ]),
 };
-/**
- * Z.AI and Neuralwatt advertise GLM reasoning as a bare boolean, which would otherwise
- * collapse to the four-tier default ladder that omits `max`. These two helpers name the
- * ladder each GLM generation actually honours on the wire.
- */
-/** GLM-5.2 and its 1M alias: the full five-tier ladder including `max`. */
-export function isGlm52ModelId(id: string): boolean {
-  const normalized = id.trim().toLowerCase();
-  return normalized === "glm-5.2" || normalized === "glm-5.2[1m]";
-}
-/**
- * GLM-5.3 and its 1M alias. 260814: docs.z.ai/devpack/latest-model folds every incoming
- * effort into three effective tiers (low/minimal/light -> low, medium/high -> high,
- * xhigh/max/ultra -> max), so a boolean capability must not be expanded to five rows.
- */
-export function isGlm53ModelId(id: string): boolean {
-  const normalized = id.trim().toLowerCase();
-  return normalized === "glm-5.3" || normalized === "glm-5.3[1m]";
-}
-
-function plainRecord(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
-const MODEL_DISCOVERY_METADATA_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
-
-export function positiveSafeInteger(...values: unknown[]): number | undefined {
-  return values.find(value => typeof value === "number" && Number.isSafeInteger(value) && value > 0) as number | undefined;
-}
-
-/** Bound inspection of untrusted upstream context ladders. */
-const MAX_CONTEXT_WINDOW_RUNGS = 8;
-
-/**
- * The widest rung of a selectable context ladder an upstream published, if it published one.
- *
- * A lane that offers a long-context rung announces the whole ladder and reports its default
- * rung as the effective window. The capacity is the widest rung, not the default one.
- */
-function widestContextWindowRung(value: unknown): number | undefined {
-  if (!Array.isArray(value)) return undefined;
-  let widest: number | undefined;
-  for (const rung of value.slice(0, MAX_CONTEXT_WINDOW_RUNGS)) {
-    const window = positiveSafeInteger(rung);
-    if (window !== undefined && (widest === undefined || window > widest)) widest = window;
-  }
-  return widest;
-}
-
-function normalizedMetadataString(raw: string, maxLength: number): string | undefined {
-  if (raw.length > maxLength * 4 || MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(raw)) return undefined;
-  const normalized = raw.trim().toLowerCase().replace(/\s+/g, "-").slice(0, maxLength);
-  return normalized || undefined;
-}
-
-function normalizedStringList(value: unknown, maxItems = 32, maxLength = 64): string[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  const out: string[] = [];
-  const maxInspectedItems = Math.max(maxItems * 8, maxItems);
-  for (let i = 0; i < value.length && i < maxInspectedItems; i += 1) {
-    const raw = value[i];
-    if (typeof raw !== "string") continue;
-    const normalized = normalizedMetadataString(raw, maxLength);
-    if (normalized && !out.includes(normalized)) out.push(normalized);
-    if (out.length >= maxItems) break;
-  }
-  return out.length > 0 ? out : undefined;
-}
-
-export function modelCapabilities(item: ProviderModelsApiItem): string[] | undefined {
-  const metadata = plainRecord(item.metadata);
-  const metadataCapabilities = metadata?.capabilities;
-  const capabilityRecord = plainRecord(metadataCapabilities)
-    ?? plainRecord(item.capabilities)
-    ?? plainRecord(item.features);
-  const out = new Set<string>();
-  for (const list of [item.capabilities, item.features, item.supported_features, metadataCapabilities]) {
-    for (const capability of normalizedStringList(list) ?? []) out.add(capability);
-  }
-  const capabilityFields = capabilityRecord ?? {};
-  let inspectedCapabilityFields = 0;
-  for (const key in capabilityFields) {
-    if (!Object.hasOwn(capabilityFields, key)) continue;
-    inspectedCapabilityFields += 1;
-    if (inspectedCapabilityFields > 256 || out.size >= 32) break;
-    if (capabilityFields[key] === true) {
-      const normalized = normalizedMetadataString(key, 64);
-      // NanoGPT detailed rows use tool_calling for the canonical tools capability.
-      if (normalized) out.add(normalized === "tool_calling" ? "tools" : normalized);
-    }
-  }
-  for (const field of ["supports_tools", "supports_tool_calling", "supports_function_calling"] as const) {
-    if (item[field] === true) out.add("tools");
-  }
-  for (const field of ["supports_reasoning", "reasoning"] as const) {
-    if (item[field] === true) out.add("reasoning");
-  }
-  return out.size > 0 ? [...out].filter(Boolean).slice(0, 32) : undefined;
-}
-
-export function modelInputModalities(
-  item: ProviderModelsApiItem,
-  capabilities: readonly string[] | undefined,
-): string[] | undefined {
-  const metadata = plainRecord(item.metadata);
-  const capabilityRecord = plainRecord(metadata?.capabilities)
-    ?? plainRecord(item.capabilities)
-    ?? plainRecord(item.features);
-  const explicit = normalizedStringList(
-    item.input_modalities
-      ?? item.modalities
-      ?? metadata?.input_modalities
-      ?? capabilityRecord?.input_modalities
-      ?? plainRecord(item.architecture)?.input_modalities,
-    8,
-    24,
-  )?.filter(value => (
-    // Codex parses `input_modalities` as a closed enum of text | image | audio. A provider that
-    // advertises anything else (zenmux reports "video") must not reach the catalog: Codex rejects
-    // the whole file, so plugins, apps and MCP servers all stop loading over one model's metadata.
-    value === "text" || value === "image" || value === "audio"
-  ));
-  if (explicit && explicit.length > 0) return explicit;
-  const architecture = plainRecord(item.architecture);
-  const architectureModality = typeof architecture?.modality === "string"
-    ? normalizedMetadataString(architecture.modality, 64)
-    : undefined;
-  if (architectureModality?.includes("->")) {
-    const [rawInput = ""] = architectureModality.split("->");
-    const inferred = rawInput
-      .split("+")
-      .filter(value => value === "text" || value === "image" || value === "audio");
-    if (inferred.length > 0) return [...new Set(inferred)];
-  }
-  // GitHub Copilot nests vision support one level down as `capabilities.supports.vision`, so the
-  // flat read alone finds nothing and every Copilot model falls through to `["text"]` — Codex then
-  // refuses image attachments on models that accept them.
-  const nestedSupports = plainRecord(capabilityRecord?.supports);
-  const explicitVisionSupport = typeof capabilityRecord?.vision === "boolean"
-    ? capabilityRecord.vision
-    : typeof nestedSupports?.vision === "boolean"
-      ? nestedSupports.vision
-      : undefined;
-  if (explicitVisionSupport === false) return ["text"];
-  if (explicitVisionSupport === true || capabilities?.some(value => (
-    value === "vision" || value === "image-input" || value === "image_input"
-    // llama.cpp and Ollama-compatible servers report vision as "multimodal" —
-    // it is the only image signal those servers emit (#1797). Mapped to the
-    // closed `text|image` enum rather than passed through: an out-of-enum
-    // modality makes Codex reject the entire catalog file.
-    || value === "multimodal"
-  ))) {
-    return ["text", "image"];
-  }
-  // OpenGateway publishes modalities as { input: [...], output: [...] }, not an array.
-  // Append this fallback after all recognized signals so existing providers keep their
-  // resolution, and retain Codex's closed enum rather than advertising output modalities.
-  const nestedInput = normalizedStringList(plainRecord(item.modalities)?.input, 8, 24)
-    ?.map(value => value === "image/jpeg" || value === "image/png" || value === "image/gif" || value === "image/webp"
-      ? "image" : value)
-    .filter(value => value === "text" || value === "image" || value === "audio");
-  return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
-}
-
-const DISCOVERED_PRICING_RATE_PATTERN = /^-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?$/;
-
-function discoveredPricingRate(value: unknown): number | undefined {
-  const numeric = typeof value === "number"
-    ? value
-    : typeof value === "string" && DISCOVERED_PRICING_RATE_PATTERN.test(value.trim())
-      ? Number(value.trim())
-      : undefined;
-  if (numeric === undefined || !Number.isFinite(numeric) || numeric < 0) return undefined;
-  return numeric;
-}
-
-/**
- * Cost class for one discovered row, read from all the provider's published prices (#3666).
- *
- * Fail closed. Any positive numeric component proves the model is paid. Calling it free requires
- * a complete prompt/completion pair and every published pricing component to be a non-negative
- * numeric zero; an unsupported component is "unknown" because it may describe another charge.
- * Showing a paid model under a Free filter spends the user's money, while hiding a free one costs
- * a click.
- *
- * Two things that look like evidence and are not. A `:free` id suffix is an OpenRouter naming
- * convention, not a price — Nous ships `:free` slugs on a provider whose `freeTier` is false on
- * purpose. And the operator's own `modelCosts` overlay is an estimate they typed, not something
- * the provider published, so a zeroed overlay never reaches this field either.
- *
- * Classification is on numeric zero and never on a unit conversion: OpenRouter quotes USD per
- * token while the cost overlays and the jawcode bundle quote per 1M, and zero is zero in both.
- */
-export function discoveredPricingStatus(item: ProviderModelsApiItem, providerName?: string): "free" | "paid" | "unknown" {
-  const flat = [item.pricing, plainRecord(item.metadata)?.pricing]
-    .filter(value => value !== undefined)
-    .map(discoveredFlatPricingStatus);
-  const text = plainRecord(item.cost)?.text;
-  const go = text === undefined ? undefined : discoveredGoTextPricingStatus(text);
-  if (go === "paid" || flat.includes("paid")) return "paid";
-  if (go === "unknown" || flat.includes("unknown")) return "unknown";
-  if (flat.length > 0) return "free";
-  // The standalone classifier accepts either schema. Catalog rows know which provider published it.
-  return go === "free" && (providerName === undefined || providerName === "opencode-go") ? "free" : "unknown";
-}
-
-function discoveredFlatPricingStatus(value: unknown): "free" | "paid" | "unknown" {
-  const pricing = plainRecord(value);
-  if (!pricing) return "unknown";
-  const rates = Object.entries(pricing)
-    .filter(([key, value]) => !(
-      (key === "currency" && typeof value === "string" && /^[A-Z]{3}$/.test(value)) ||
-      (key === "unit" && typeof value === "string" && (value === "per_token" || value === "per_million_tokens"))
-    ))
-    .map(([, value]) => discoveredPricingRate(value));
-  if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
-  if (rates.some(rate => rate === undefined)) return "unknown";
-  const prompt = discoveredPricingRate(pricing.prompt ?? pricing.input);
-  const completion = discoveredPricingRate(pricing.completion ?? pricing.output);
-  if (prompt === undefined || completion === undefined) return "unknown";
-  return "free";
-}
-
-/**
- * OpenCode Go publishes `cost.text` instead of a flat `pricing` object. Input and output
- * prices are required. A present cache rate counts too, so a zero generation price cannot hide
- * a paid cache. An incomplete or non-numeric cost is unknown, never free.
- */
-function discoveredGoTextPricingStatus(value: unknown): "free" | "paid" | "unknown" {
-  const text = plainRecord(value);
-  if (!text) return "unknown";
-  const rates: Array<number | undefined> = [];
-  // Unknown fields can describe additional charges. Keep looking for known positive rates.
-  if (Object.keys(text).some(key => key !== "input" && key !== "output")) rates.push(undefined);
-  for (const side of [plainRecord(text.input), plainRecord(text.output)]) {
-    rates.push(discoveredPricingRate(side?.price));
-    if (!side) continue;
-    if (Object.keys(side).some(key => key !== "price" && key !== "cache")) rates.push(undefined);
-    if (!("cache" in side)) continue;
-    const cache = plainRecord(side.cache);
-    if (!cache || Object.keys(cache).length === 0) rates.push(undefined);
-    for (const [key, rate] of Object.entries(cache ?? {})) {
-      rates.push(key === "read" || key === "write" ? discoveredPricingRate(rate) : undefined);
-    }
-  }
-  if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
-  return rates.includes(undefined) ? "unknown" : "free";
-}
-
-export function catalogHintsFromModelsApiItem(providerName: string, item: ProviderModelsApiItem): Partial<CatalogModel> {
-  const metadata = plainRecord(item.metadata);
-  const capabilityRecord = plainRecord(metadata?.capabilities) ?? plainRecord(item.capabilities);
-  const reasoningCapabilities: Partial<CatalogModel> = {};
-  for (const [wire, field] of [
-    ["supports_reasoning", "supportsReasoning"],
-    ["supports_thinking_toggle", "supportsThinkingToggle"],
-    ["supports_reasoning_effort", "supportsReasoningEffort"],
-    ["default_thinking_enabled", "defaultThinkingEnabled"],
-  ] as const) {
-    if (typeof capabilityRecord?.[wire] === "boolean") reasoningCapabilities[field] = capabilityRecord[wire];
-  }
-  const anthropic = anthropicModelCapabilities(item);
-  const limits = plainRecord(metadata?.limits);
-  const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
-  // Go publishes its live limits under a singular limit object.
-  const goLimits = providerName === "opencode-go" ? plainRecord(item.limit) : undefined;
-  const contextWindow =
-    positiveSafeInteger(
-      limits?.max_context_length,
-      // GitHub Copilot reports the live context window here instead of in the metadata or top-level
-      // fields used by other OpenAI-compatible catalogs.
-      capabilityLimits?.max_context_window_tokens,
-      metadata?.context_length,
-      item.context_length,
-      item.context_size,
-      item.max_model_len,
-      item.max_context_length,
-      // llama.cpp reports the served context under `meta`: `n_ctx` is what the
-      // server was actually started with, `n_ctx_train` the model's trained
-      // maximum. Prefer the served value — routing must not promise a window the
-      // running server will refuse. Both come LAST so no provider already
-      // supplying a recognized field changes behavior (#1797).
-      plainRecord(item.meta)?.n_ctx,
-      plainRecord(item.meta)?.n_ctx_train,
-      capabilityRecord?.context_length,
-      // The Grok CLI subscription lane publishes its default rung in `context_window` and the
-      // selectable ladder in `context_windows` (`[256000, 500000]` for grok-4.5/4.6/4.7 on
-      // 2026-10-24). Reading only the default rung published half of what the lane offers, and
-      // because a configured or registered window may only LOWER the observed one, the 500k the
-      // registry already carries could not raise it back. The widest rung is the model's capacity,
-      // so it outranks the default rung beside it; every other recognized field keeps the
-      // precedence it already had, and a lane that publishes no ladder is unaffected.
-      widestContextWindowRung(item.context_windows),
-      item.context_window,
-      goLimits?.context,
-    );
-  const maxInputTokens = positiveSafeInteger(limits?.max_input_tokens, item.max_input_tokens);
-  const maxOutputTokens = positiveSafeInteger(
-    capabilityRecord?.max_output_tokens,
-    limits?.max_output_tokens,
-    metadata?.max_output_tokens,
-    item.max_output_tokens,
-    goLimits?.output,
-    anthropic?.maxOutputTokens,
-  );
-  // Some OpenAI-compatible catalogs expose the selectable ladder under
-  // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.
-  // Treat both as model metadata: otherwise a valid upstream capability disappears
-  // before client exporters (including omp) can advertise it.
-  const reasoningParameters = plainRecord(item.reasoning_parameters)
-    ?? plainRecord(metadata?.reasoning_parameters)
-    ?? plainRecord(capabilityRecord?.reasoning_parameters);
-  const rawReasoningEfforts = capabilityRecord?.reasoning_effort
-    ?? item.reasoning_efforts
-    ?? reasoningParameters?.efforts
-    ?? anthropic?.efforts;
-  // One character more than a level name can have, so that a longer one is dropped and not cut to fit.
-  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 33);
-  const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
-    : listedReasoningEfforts
-    ? keepReasoningLevels(listedReasoningEfforts)
-    : typeof rawReasoningEfforts === "boolean"
-      ? (rawReasoningEfforts
-        ? ((providerName === "neuralwatt" || providerName === "zai") && isGlm53ModelId(item.id)
-          ? ["low", "high", "max"]
-          : (providerName === "neuralwatt" || providerName === "zai") && isGlm52ModelId(item.id)
-            ? ["low", "medium", "high", "xhigh", "max"]
-            : ["low", "medium", "high", "xhigh"])
-        : [])
-      : undefined;
-  const capabilities = modelCapabilities(item);
-  const inputModalities = modelInputModalities(item, capabilities) ?? anthropic?.inputModalities;
-  const pricingStatus = discoveredPricingStatus(item, providerName);
-  return {
-    ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
-    ...(maxInputTokens && maxInputTokens > 0 ? { maxInputTokens } : {}),
-    ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
-    ...reasoningCapabilities,
-    ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
-    ...(inputModalities ? { inputModalities } : {}),
-    ...(capabilities ? { capabilities } : {}),
-    // Omitted when the classification is "unknown", following this function's existing
-    // contract that an unknown property is absent rather than present-and-empty. Callers
-    // that need to tell "provider published no prices" from "this build does not classify"
-    // call discoveredPricingStatus directly.
-    ...(pricingStatus !== "unknown" ? { pricingStatus } : {}),
-  };
-}
-
-export function boundedOwnedBy(value: unknown): string | undefined {
-  if (typeof value !== "string" || value.length === 0 || value.length > 256) return undefined;
-  if (MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value)) return undefined;
-  return value;
-}
-

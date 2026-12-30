@@ -113,9 +113,9 @@ failure behaviour it already had.
 - A thought-signature or Responses file that cannot be read at all has an unknown format, so it is not
   replaced either.
 
-`tests/oauth/oauth-store-preservation.test.ts` and `tests/codex-integration/codex-account-store-preservation.test.ts`
-cover the credential stores. `tests/config/config-state-forward-format.test.ts` covers the other stores, and
-`tests/cli/cli-start-forward-format.test.ts` starts, uses, inspects and stops OpenCodex on a home where
+tests/oauth/oauth-store-preservation.test.ts and tests/codex-integration/codex-account-store-preservation.test.ts
+cover the credential stores. tests/config/config-state-forward-format.test.ts covers the other stores, and
+tests/cli/cli-start-forward-format.test.ts starts, uses, inspects and stops OpenCodex on a home where
 those stores are newer.
 
 ## Update contract
@@ -176,7 +176,7 @@ before that server starts. The updater's format check cannot detect a live SSH f
 
 Two rules for the table follow from this. The row of a released store stays even when its feature is
 removed, and `oldestReadable` rises only when an update from the older format may be refused.
-`tests/update/update-contract-gate.test.ts` holds the table to that fixed record. It does not cover
+tests/update/update-contract-gate.test.ts holds the table to that fixed record. It does not cover
 stores added later.
 
 `homeCompatibilityRefusal` in the same file is the comparison without a package. The container image calls it
@@ -199,8 +199,8 @@ OpenCodex state. It compares base names, so a new store that reuses a listed nam
 the number of literals it skipped. Stores with such names, and tokens, salts and keys without a
 scanned extension, are added to the table by hand.
 
-`tests/ci-workflows/repo-state-registry-ratchet.test.ts` runs the check on the repository,
-`tests/config/config-state-manifest.test.ts` covers the manifest rules,
-`tests/ci-workflows/update-contract-package.test.ts` covers the contract in the package, and
-`tests/cli/cli-start-state-manifest.test.ts` starts the CLI with an unwritable manifest and with a
+tests/ci-workflows/repo-state-registry-ratchet.test.ts runs the check on the repository,
+tests/config/config-state-manifest.test.ts covers the manifest rules,
+tests/ci-workflows/update-contract-package.test.ts covers the contract in the package, and
+tests/cli/cli-start-state-manifest.test.ts starts the CLI with an unwritable manifest and with a
 home another process owns.
