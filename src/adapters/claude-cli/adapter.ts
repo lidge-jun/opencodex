@@ -52,7 +52,7 @@ import {
 } from "./usage-admission";
 import { buildStableClaudeConversationInput, CLAUDE_REPLAY_SYSTEM_PROMPT, stableClaudeToolBridge } from "./stable-replay";
 import { parseValidAutoCompactWindow } from "./stream-control";
-import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
+import { runPersistentClaudeTurn } from "./sdk-session"; import { prepareClaudeReplay, refuseLossyClaudeReplay } from "./session-replay"; import type { PersistentClaudeTurnInput, ClaudePersistentDeps } from "./session-contract";
 import {
   claudeToolCallOwnerPath,
   lookupClaudeToolCallOwner,

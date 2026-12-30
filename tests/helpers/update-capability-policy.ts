@@ -17,7 +17,7 @@ const processReads = new Set(["env", "argv", "execPath", "platform", "arch", "pi
 // These two low-level leaves have exact reviewed source pins. Any change fails the
 // scanner until reviewed. All launcher and transaction callers use the ordinary inventory.
 export const standaloneUpdateCoreReview = new Map([
-  ["src/update/activation-journal.mjs", "2973e0d64e5f5ab3cf48e259f8ac5c3f79ec4b4c188a68baa0fee054949934bb"],
+  ["src/update/activation-journal.mjs", "321d07266c94d2a52f261fbb5a8db56f0fe2c53bf8a2ca74fc8d373854a20daa"],
   ["src/update/lkg.mjs", "11b3a9619aee14d2dd65315d694431aaf9a772b7afd8e89248f04cd8381e88bf"],
 ]);
 export const standaloneUpdateCoreModules = new Set(standaloneUpdateCoreReview.keys());
@@ -45,16 +45,17 @@ export function sensitiveModule(module: string): boolean {
 // This keeps the policy boundary active while admitting only the reviewed Node
 // primitives used by these synchronous leaves.
 const trustedStateImports = new Map([
+  ["src/update/state-file-operations.mjs", new Set([
+    "node:child_process:spawnSync", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:fsyncSync", "node:fs:lstatSync",
+    "node:fs:mkdirSync", "node:fs:openSync", "node:fs:renameSync", "node:fs:statSync", "node:fs:writeFileSync",
+  ])],
   ["src/update/state-snapshot.mjs", new Set([
-    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
-    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
-    "node:fs:readdirSync", "node:fs:renameSync", "node:fs:rmSync", "node:fs:rmdirSync", "node:fs:statSync", "node:fs:writeFileSync",
-    "node:child_process:spawnSync",
+    "node:crypto:randomUUID", "node:fs:existsSync", "node:fs:lstatSync", "node:fs:mkdirSync",
+    "node:fs:readFileSync", "node:fs:readdirSync", "node:fs:realpathSync", "node:fs:rmSync", "node:fs:rmdirSync",
   ])],
   ["src/update/state-restore.mjs", new Set([
-    "node:crypto:createHash", "node:crypto:randomUUID", "node:fs:chmodSync", "node:fs:closeSync", "node:fs:existsSync",
-    "node:fs:fsyncSync", "node:fs:lstatSync", "node:fs:mkdirSync", "node:fs:openSync", "node:fs:readFileSync",
-    "node:fs:renameSync", "node:fs:statSync", "node:fs:unlinkSync", "node:fs:writeFileSync", "node:child_process:spawnSync",
+    "node:fs:existsSync", "node:fs:lstatSync", "node:fs:readFileSync", "node:fs:readdirSync",
+    "node:fs:realpathSync", "node:fs:unlinkSync",
   ])],
 ]);
 const text = (node: ts.Node) => node.getText().replace(/\s+/g, " ");

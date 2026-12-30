@@ -178,13 +178,9 @@ A completed download sends MCP an opaque `x-ocx-colab-publish` receipt. For a de
 
 ## Verification
 
-- `tests/routing/login-only-provider.test.ts` covers the refusal of a hand-written row and the startup boundary: the core files reach `src/colab/` through no static import.
-- `tests/oauth/oauth-google-client.test.ts` covers the client order and a second, made-up service.
-- `tests/oauth/oauth-google-colab-login.test.ts`, `tests/config/colab-state.test.ts`, `tests/server/colab-routes.test.ts` and `tests/cli/cli-colab.test.ts` run against a pretend Google (`tests/helpers/google-colab-fixture.ts`) whose credentials share one marker word that no output may contain. No test signs in to Google.
-- `tests/server/colab-jobs.test.ts`, `tests/server/colab-runtimes.test.ts` and `tests/server/colab-files.test.ts` go through the management routes to a pretend Colab with a fake clock (`tests/helpers/google-colab-server.ts`). Its Python processes (`tests/helpers/colab-kernels.ts`) behave as those of the live service did on 2026-12-24: they go on without a connection, hold output back for the next one and lose what was sent into a broken one. A test can also let a process die, a connection fall silent or a token be refused, and sees code that ran twice. `tests/helpers/pretend-socket.ts` replaces the WebSocket. Every answer, log line and ledger is searched for the marker word.
-- `tests/server/colab-accounts.test.ts` and `tests/cli/cli-colab-accounts.test.ts` save two accounts. The pretend Colab hides a runtime from every account but the one that made it.
-- `tests/cli/cli-colab-mcp.test.ts` starts the real `ocx colab mcp` and talks to it over stdio, with a stand-in for the proxy's routes (`tests/helpers/colab-route-stand-in.ts`). `tests/lib/colab-local-files.test.ts` covers folders, links and broken transfers.
-- `tests/e2e-style/colab-end-to-end.test.ts` runs a real proxy, two real `ocx colab mcp` processes and the real commands in one temporary home, in about 80 seconds. `tests/helpers/colab-world.ts` serves the pretend Colab to them, and `tests/helpers/google-redirect-preload.ts` sends their requests and WebSockets for Google there and refuses every other address, so product code needs no way to change Google's address.
-- `tests/clients/colab-client-connect.test.ts` and `tests/server/colab-routes.test.ts` connect clients in temporary homes only.
-- `tests/server/colab-ownership.test.ts` checks account changes and sign-out with live work. `tests/server/colab-recovery.test.ts` covers lost connections, uncertain submissions and cleanup after a crash.
-- `gui/tests/google-colab-card.test.tsx` uses the card on the real Providers page with a stand-in for the routes.
+- The proxy refuses hand-written Colab model rows. Startup checks ensure that core modules have no static import path into `src/colab/`. OAuth tests check client selection with Colab and an unrelated service.
+- Login, account storage, management routes and CLI commands use a simulated Google service. Its credentials contain a marker that must never appear in responses, logs or ledgers. Two-account checks verify that only the creating account can see a runtime.
+- A fake clock and simulated kernels exercise disconnected execution, buffered output, lost or silent connections, token refusal and process death. Tests detect duplicate execution and check uncertain submissions, crash cleanup and sign-out during active work.
+- Client registration uses temporary homes. The real `ocx colab mcp` speaks stdio to the test client. Local transfer checks cover directories, links and interrupted transfers.
+- The end-to-end check runs a proxy, two MCP processes and the CLI in one temporary home. A test preload redirects Google HTTP and WebSocket traffic to the local service and refuses other destinations. It never signs in to Google.
+- Dashboard checks exercise the Colab card on the Providers page with simulated routes.

@@ -22,6 +22,6 @@ refresh cannot revert the dialect to Chat. The value applies once the proxy has 
 config and the omo integration is refreshed; a refresh alone does not reload the config file.
 Ownership is unchanged: only `providers.opencodex` in `models.json`.
 
-`tests/clients/omo-client.test.ts`, `tests/clients/integrations-writer.test.ts` and
-`tests/clients/omo-responses-loop.test.ts` cover the export, the refresh path and a Responses tool
+tests/clients/omo-client.test.ts, tests/clients/integrations-writer.test.ts and
+tests/clients/omo-responses-loop.test.ts cover the export, the refresh path and a Responses tool
 loop.

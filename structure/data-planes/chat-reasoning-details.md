@@ -47,7 +47,7 @@ the carrier the Responses wire already uses (`src/responses/provider-opaque-meta
 read it through `normalizedClientExtraContent`, so only a bounded string survives and a malformed or oversized
 value is dropped instead of failing the request: the bridge in `src/chat/inbound.ts` (`toolCallsToItems`) and
 the Antigravity direct lane in `src/protocols/codecs/chat-ir.ts` (`pushToolCall`), held equal by
-`tests/responses/protocol-chat-ir-parity.test.ts`. Outbound, `src/chat/outbound.ts` copies a function_call
+tests/responses/protocol-chat-ir-parity.test.ts. Outbound, `src/chat/outbound.ts` copies a function_call
 item's `extra_content` onto the streamed and buffered tool call and keeps it when folding Chat SSE, and the
 direct-encoder lane passes the adapter's provider metadata from `tool_call_start` through
 `src/protocols/encoders/adapter-events.ts` to `src/protocols/encoders/chat.ts`. Only the Google adapter sets that
@@ -55,5 +55,5 @@ metadata, so no other route emits the field. Native Chat forwards message object
 assistant tool calls carry `extra_content` with `opaque-state-stripped` unless the destination is a
 Google host (`generativelanguage.googleapis.com`, `aiplatform.googleapis.com`), whose OpenAI-compatible endpoint
 reads the field; the bridge then drops it for every other vendor. Coverage:
-`tests/responses/chat-google-thought-signature.test.ts` (both lanes, stream and buffered, echo after the
+tests/responses/chat-google-thought-signature.test.ts (both lanes, stream and buffered, echo after the
 server-side store is cleared, malformed and oversized echoes, another vendor).

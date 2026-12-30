@@ -104,7 +104,7 @@ multi-account pool selection, and a sans-IO circuit breaker.
 ## Shared file and wire formats
 
 `native/ocx-e2e/vectors/formats/` holds seven v1 questions. Each file is named for its dotted id.
-`tests/e2e-style/parity-harness-formats.test.ts` loads the inventory through the parity loader and
+tests/e2e-style/parity-harness-formats.test.ts loads the inventory through the parity loader and
 gives only the kernel, input and clock to `tests/helpers/parity-format-answer.ts`. Each answer runs
 in a new Bun process and temporary home. The TypeScript reader and writer are authoritative.
 The Rust shared-vector test currently reads only the pool and credential folders.
@@ -148,12 +148,12 @@ has finished. Missing, unsafe or mismatched status lines prevent the recorder fr
 Unsafe, unsupported or over-8-MiB bodies and incomplete snapshots prevent a successful recording.
 The ordered edit trace accompanies the schema-checked request and client events. A complete comparison
 still needs the harness's upstream closures, process tree and home snapshots.
-`tests/e2e-style/parity-harness-recorder.test.ts` checks the real HTTP exchange and planted secrets.
+tests/e2e-style/parity-harness-recorder.test.ts checks the real HTTP exchange and planted secrets.
 
 ## Verification
 
-- `tests/lib/native-set.test.ts` covers modules from another build, wrong targets, missing and truncated files, the
-  single read, strict failures and the startup report. `tests/ci-workflows/native-set-release.test.ts` covers the generator
+- tests/lib/native-set.test.ts covers modules from another build, wrong targets, missing and truncated files, the
+  single read, strict failures and the startup report. tests/ci-workflows/native-set-release.test.ts covers the generator
   and runs the release step against packed tarballs.
 - `native/ocx-core-wasm/tests/` covers circuit-breaker lifecycles, pool preflight and quota
   parsing, the inputs that `goat2-usage` alone answers differently (`quota_goat2.rs`),
@@ -161,11 +161,11 @@ still needs the harness's upstream closures, process tree and home snapshots.
   `native/ocx-e2e/vectors/wasm/golden_parity_vectors.json`.
 - `native/ocx-e2e/vectors/` holds the answers both languages must give for account selection, 429
   failover, quota parsing, the circuit breaker and credential generations.
-  `native/ocx-core-wasm/tests/shared_vectors.rs` and `tests/lib/ocx-core-shared-vectors.test.ts` read
+  native/ocx-core-wasm/tests/shared_vectors.rs and tests/lib/ocx-core-shared-vectors.test.ts read
   the same files, and a change to a vector alone runs both suites in CI. The Bun test also compares
   the account vectors with the live selector, and the quota vectors with the live parser in
   `src/adapters/agy-acp/usage.ts`. It lists the quota answers that still differ.
-- `tests/lib/ocx-wasm-bridge.test.ts` and `tests/lib/ocx-wasm-core-brain.test.ts` cover WASM loading,
+- tests/lib/ocx-wasm-bridge.test.ts and tests/lib/ocx-wasm-core-brain.test.ts cover WASM loading,
   fail-closed `requireWasm`, in-process WASI `WebAssembly.Module` execution (`fd_read`,
   `random_get`, `fd_write`, OOB `EFAULT`, nonzero exit, post-load `wasm_trap`), structured JSON
   parity against the shared golden vectors, live runtime fallback/health/circuit/replay-veto

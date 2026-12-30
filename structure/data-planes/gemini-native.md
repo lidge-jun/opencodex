@@ -74,5 +74,5 @@ selected wire model's effort suffix. Text and tool-call deltas supply the stream
 window and first visible output time. Reported thought tokens require a thought delta before
 estimating decode throughput. Payloads and provider diagnostics are omitted from the log.
 
-Coverage lives in `tests/server/gemini-native-routes.test.ts`,
-`tests/server/gemini-native-wire.test.ts` and `tests/server/gemini-native.test.ts`.
+Coverage lives in tests/server/gemini-native-routes.test.ts,
+tests/server/gemini-native-wire.test.ts and tests/server/gemini-native.test.ts.

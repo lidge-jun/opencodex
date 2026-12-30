@@ -144,7 +144,7 @@ export function captureCodexPreImages(): CodexPreImages {
   };
 }
 
-/** The profile bytes one injection published, set just before it writes them. */
+/** The profile bytes one injection published, set as soon as they are in place. */
 export interface CodexProfilePublish { published?: string }
 
 /** How many transactions of evidence the ledger keeps. */

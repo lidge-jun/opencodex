@@ -4,9 +4,10 @@ import { PROXY_MARKER } from "../../claude/auth-detect";
 import { isLoopbackHostname, shouldInjectApiAuthHeader } from "../../codex/loopback-target";
 import { resolveApiSurfaceSettings } from "../../protocols/settings";
 import { absoluteClientPath, ClientPathError } from "../client-path";
-import type { ExportContext, ExportModel, ManagedContribution, OpencodeLaunchEnv } from "./contracts";
+import type { ExportContext, ExportModel, OpencodeLaunchEnv } from "./contracts";
 import { OPENCODE_PROVIDER_ID } from "./constants";
-import { normalizeExportModels, singleFragment } from "./model-metadata";
+import { exportModelList } from "./model-metadata";
+import { providerExport } from "./provider-exports";
 
 /**
  * T3 Code's data directory: `T3CODE_HOME` when set, otherwise `~/.t3` (t3code
@@ -82,7 +83,6 @@ export interface T3CodeGeneratedConfig {
  */
 function t3codeDocument(ctx: ExportContext): T3CodeGeneratedConfig {
   const origin = new URL(ctx.baseUrl).origin;
-  const models = normalizeExportModels(ctx.models);
   const variable = (name: string, value: string): T3CodeEnvironmentVariable => ({ name, value, sensitive: false });
   return {
     providerInstances: {
@@ -97,7 +97,7 @@ function t3codeDocument(ctx: ExportContext): T3CodeGeneratedConfig {
           variable("CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST", "1"),
         ],
         config: {
-          customModels: models.map(model => {
+          customModels: exportModelList(ctx.models, model => {
             const capabilities = t3codeCapabilities(model);
             return {
               slug: model.namespaced,
@@ -139,11 +139,8 @@ export function buildT3CodeClientConfig(ctx: ExportContext): T3CodeGeneratedConf
   return t3codeDocument(ctx);
 }
 
-export function summarizeT3Code(document: unknown): { modelCount: number; modelsWithoutLimits: number } {
-  const models = (document as T3CodeGeneratedConfig | undefined)
-    ?.providerInstances?.[OPENCODE_PROVIDER_ID]?.config?.customModels ?? [];
-  return { modelCount: models.length, modelsWithoutLimits: 0 };
-}
+export const { summarize: summarizeT3Code, buildContribution: buildT3CodeContribution } =
+  providerExport("t3code", t3codeDocument);
 
 /**
  * Refuses apply and refresh while the Messages surface is closed, explicitly or through
@@ -153,11 +150,4 @@ export function summarizeT3Code(document: unknown): { modelCount: number; models
 export function t3codeApplyRefusal(ctx: ExportContext): string | null {
   if (resolveApiSurfaceSettings(ctx.config ?? {}).messages.enabled) return null;
   return "T3 Code needs the Messages API; turn on Messages on the API page (apiSurfaces.messages.enabled) first.";
-}
-
-export function buildT3CodeContribution(ctx: ExportContext): ManagedContribution {
-  // The writer gates admission before applying. Classification and disable must
-  // still work after the operator changes the proxy to a non-loopback bind.
-  const doc = t3codeDocument(ctx);
-  return singleFragment("t3code", ["providerInstances", OPENCODE_PROVIDER_ID], doc.providerInstances[OPENCODE_PROVIDER_ID]);
 }

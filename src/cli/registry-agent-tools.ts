@@ -2,15 +2,6 @@ import type { CliCommandEntry } from "./registry";
 
 export const AGENT_TOOL_COMMANDS: CliCommandEntry[] = [
   {
-    name: "agy-task",
-    usage: "ocx agy-task <status|enable|disable|config|run|mcp> [options]",
-    summary: "Explicitly delegate complete local development tasks to the official Antigravity CLI (`agy acp --sandbox`).",
-    details: [
-      "Opt-in and local-only; disabled by default and separate from the `antigravity-acp` model-routing provider.",
-      "enable/disable/config refuse agent-driven runs (agent_consent_required).",
-    ],
-  },
-  {
     name: "colab",
     usage: "ocx colab [status|setup|accounts|use|agents|connect|disconnect|stop|mcp] [options]",
     summary: "Use Google Colab from your coding agents: sign-in status, plan and hardware, agent access and connected clients.",

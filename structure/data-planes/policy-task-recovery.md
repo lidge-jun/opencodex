@@ -7,4 +7,4 @@ map private to `src/server/responses/agent-task-recovery.ts`, and the fallback r
 tasks of the original body, bound to account and parent thread, and checks the original request again on each use. The
 login's expiry is checked before every send. One recovery runs per handle; its result is shared, and a failure is not
 sent again. A cancelled caller leaves the others waiting; the last one to leave, or the end of the request, stops it. A task that history expansion added is outside the handle and stays available to the first candidate only.
-Combos cannot be policy candidates. `tests/server/agent-task-recovery-policy.test.ts` pins this.
+Combos cannot be policy candidates. tests/server/agent-task-recovery-policy.test.ts pins this.

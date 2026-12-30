@@ -1,5 +1,7 @@
 /* Shared UI primitives built on the design-system classes in styles.css. */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { I18nContext } from "./i18n/shared";
+import { EN_CATALOG } from "./i18n/loader";
 import { createPortal } from "react-dom";
 import { IconCheck, IconAlert } from "./icons";
 import { IconChevron } from "./icons";
@@ -9,6 +11,9 @@ import { cn } from "./lib/utils";
 // showLabel renders text inside the button and drops aria-label for Label-in-Name; title stays opt-in to avoid duplicate SR announcements.
 export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {
   const labeled = showLabel && !!label;
+  const i18n = useContext(I18nContext);
+  const stateKey = on ? "startup.enabled" : "startup.disabled";
+  const accessibleLabel = label ?? (i18n && i18n.locale !== "en" ? i18n.t(stateKey) : EN_CATALOG[stateKey].toLowerCase());
   // ARIA switches are binary. Controls that can represent a mixed bulk selection
   // retain toggle-button semantics for all three states.
   const triState = mixed !== undefined;
@@ -19,7 +24,7 @@ export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = 
       role={triState ? undefined : "switch"}
       aria-checked={triState ? undefined : on}
       aria-pressed={triState ? (mixed ? "mixed" : on) : undefined}
-      aria-label={labeled ? undefined : (label ?? (on ? "enabled" : "disabled"))}
+      aria-label={labeled ? undefined : accessibleLabel}
       aria-describedby={describedBy}
       aria-busy={busy}
       title={title}>

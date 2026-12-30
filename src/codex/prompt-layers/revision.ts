@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createHash, type Hash } from "node:crypto";
+import { editableText } from "../../lib/editable-text";
 
 /**
  * Feed one named field into a fingerprint, framed so that no two distinct states
@@ -32,6 +33,11 @@ export function readFileOrNull(path: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** The config we edit. Null too when it is not UTF-8, because writing it back would damage it. */
+export function readConfigOrNull(path: string): string | null {
+  try { return editableText(readFileSync(path), path); } catch { return null; }
 }
 
 export function computeRevision(configBytes: string | null, storeBytes: string | null): string {

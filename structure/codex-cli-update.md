@@ -65,12 +65,12 @@ synchronous underneath as bounded filesystem reads rather than a child-process w
 The POSIX update scan includes all readable users by default, retaining an explicitly injected UID scope.
 Linux per-process `status`/`cmdline` read failures invalidate a complete observation except for `ENOENT`
 (a process that disappeared); incomplete observation refuses with `blocked_process_state_unknown`;
-the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. On Windows the app-server scan scopes each candidate by its process token owner SID through `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY` in the same PowerShell process, binding the handle's creation time to the CIM row so a reused PID is skipped; an unreadable token or handle falls back to the existing `GetOwner` method. A readable foreign SID is excluded, and an unverified candidate or failed top-level CIM query still emits the incomplete sentinel. The 8 s synchronous and async enumeration limits are unchanged. The live PowerShell token/fast-path and forced-fallback regressions in `tests/codex-integration/codex-app-server-processes.test.ts` are Windows-only and skip elsewhere, so Windows CI is required for native coverage. This plan neither installs a runtime nor signals
+the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. On Windows the app-server scan scopes each candidate by its process token owner SID through `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY` in the same PowerShell process, binding the handle's creation time to the CIM row so a reused PID is skipped; an unreadable token or handle falls back to the existing `GetOwner` method. A readable foreign SID is excluded, and an unverified candidate or failed top-level CIM query still emits the incomplete sentinel. The 8 s synchronous and async enumeration limits are unchanged. The live PowerShell token/fast-path and forced-fallback regressions in tests/codex-integration/codex-app-server-processes.test.ts are Windows-only and skip elsewhere, so Windows CI is required for native coverage. This plan neither installs a runtime nor signals
 an existing Codex session. Windows enumeration/installation limits remain unchanged.
 
 ## Windows read-only plan predicate
 
-`src/codex/cli-windows-plan-provenance.ts` admits only a proof-captured, drive-absolute
+For the terminal, `src/codex/cli-windows-plan-provenance.ts` requires a proof-captured, drive-absolute
 `CODEX_CLI_PATH` naming the exact standard npm `codex.cmd` grammar. The global npm
 package prefix comes from the shim directory and its `node_modules` tree. A prefix-local
 `node.exe` and npm bind as the shim's own interpreter toolchain. When the local probe
@@ -97,8 +97,10 @@ plan path sets it, so the plan-bound `installContentDigest` is preserved; a bare
 same files open and identity-checked, reading only bounded manifests, shim bytes and the Node PE header;
 entrypoint, npm CLI, native and full Node digest streams stay unread, with a null `installContentDigest`.
 
-PATH-only candidate selection, autostart wrappers, global/vendor fallback,
+PATH-only candidates, unverified wrappers, global/vendor fallback,
 app/Store/MSIX bundles and version-manager ownership remain unverified and unmanaged.
+With no launcher snapshot, only the packaged x64 dashboard can ask `src/codex/cli-update-windows-desktop.ts` to bind the default local Windows npm and Node folders, pinned autostart record, current sidecar's exact three shims and three standard npm originals. A byte or path mismatch stops selection. Only the held callback admits that selection. For the record JSON, bind the handle's identity, creation and write times, attributes, single unnamed stream, bytes, owner, group and DACL. Reapplying identical metadata can advance ChangeTime alone. A late version child keeps the original callback and all seven file pins through both final observations. A failed read-only preflight can be repeated. Consume reversal authority before releasing the image and never repeat any move. An unmodified publication or a complete reversal retains only the readback of the original packages. An incomplete reversal stays blocked.
+`src/codex/cli-update-windows-publish.ts` publishes the two verified package trees from private staging after repeating the selection and process checks. npm cannot retire the live shims. After a failed move or a definite failed version check, the worker reverses recorded moves at most once under the staging and prefix locks, only if the reversal preflight confirms authority, unchanged directories and package contents, matching command selection and no active sessions. If a new session blocks reversal, the worker preserves the staged state and reports `ambiguous`. It reopens selection only after the original installation and command selection match. Ambiguous lifetimes and incomplete reversals keep the owner and recovery evidence. If the final record ACL check fails during deferred recovery, the worker keeps the record and launcher handles open. The next explicit recovery rechecks the original installation and command selection before retrying the ACL check. If they no longer match, it retains the locks. It never reinstalls the package or repeats file moves. A changed binding still fails validation.
 
 `src/codex/cli-windows-standalone-provenance.ts` recognizes OpenAI's standalone installer
 before that predicate runs, when no candidate is configured or `CODEX_CLI_PATH` names that
@@ -120,7 +122,7 @@ WeakMap, exposed only by `windowsCodexCliPlanRefusalForTests` for regression fai
 These diagnostics contain no paths or exception text, do not serialize with the report, and
 do not change managed status, content digests, private plan evidence or fail-closed decisions.
 This observes linkage and content, not publisher authenticity or a whole-tree guarantee.
-The fresh-source Worker case in `tests/codex-integration/codex-cli-windows-plan.test.ts`
+The fresh-source Worker case in tests/codex-integration/codex-cli-windows-plan.test.ts
 rebuilds private evidence through the native inspector inside that realm before resolving
 owned fixture metadata. It does not establish compiled-worker or Windows ARM64 support.
 Metadata queries use the observed Node/npm paths under freshly matching held handles,
@@ -184,7 +186,7 @@ use `cleanupUnstartedWindowsChild` to release only owned handles.
 The Windows transaction adopts lifetime and lease/staging retention before every child start,
 including pack. Its strong owner registry keeps unknown children and their toolchain pins alive.
 The npm `--fetch-timeout=120000` remains a separate fetch policy, not a process lifetime deadline.
-`tests/codex-integration/codex-cli-windows-child.test.ts` exercises actual owned native fixtures,
+tests/codex-integration/codex-cli-windows-child.test.ts exercises actual owned native fixtures,
 including overlapping whitelist isolation, stdout-free descendants, incompatible nested Jobs,
 pre-user-code failures, byte caps, cancellation settlement, wait/query failures and version reaping.
 
@@ -211,12 +213,12 @@ script ran; the offline fixture test checks byte consistency, not registry prove
 Other shim grammars remain unsupported. All archive auxiliary files enter the expected set and digest, and
 readback comparison requires the complete set. The consumer separately proves live held
 file identities, package lookup, selected Node/shim and write authority; a matching DTO grants none.
-Coverage: `tests/codex-integration/codex-cli-update-windows-layout.test.ts` uses only synthetic
+Coverage: tests/codex-integration/codex-cli-update-windows-layout.test.ts uses only synthetic
 archives and captured shim bytes, with no npm installation or native executable invocation.
 
 ## Explicit Windows x64 apply
 
-`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Exceeding that limit refuses with `installation_readback_limit`; other unsupported layouts, links, ACLs and ARM64 refuse without repair (`tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts`).
+`src/codex/cli-update-windows-apply.ts` implements the Windows transaction behind the existing confirmed CLI/HTTP admission and planId contract. `src/codex/cli-update-windows-observation.ts` admits bounded shared global prefixes: the two Codex package trees and three shims are targets, and other prefix entries (including `node_modules/.package-lock.json`) are preservation obligations. Unrelated sibling packages under `node_modules/` (outside `@openai/codex` and `@openai/codex-win32-x64`) are checked at their package boundary (no-symlink, write-private ACL, directory identity, direct `package.json` when present) without recursing into internal trees, so `@bitkyc08/opencodex` does not exhaust the 4,096-entry, 512 MiB total / 384 MiB per-file budget. Only the exact x64 `codex.exe` in the Windows backing package may reach 416 MiB during archive verification and prefix observation. Exceeding the 512 MiB total during archive verification raises `artifact_unpacked_limit`, which apply reports as `preparation_failed`. Exceeding the 512 MiB total during installation prefix observation returns `installation_readback_limit`. Before the first move, Desktop counts the retained files and directories together with the two incoming package trees. If the combined prefix would exceed 4,096 entries or 512 MiB, it returns `not_applied` with `installation_readback_limit` and leaves the live packages in place. Other unsupported layouts, links, ACLs and ARM64 refuse without repair (tests/codex-integration/codex-cli-update-windows-shared-prefix.test.ts).
 Actual ACL evidence decides profile-path support; an unsafe AppData ancestor on one host does
 not establish that every profile is unsafe. No existing ancestor is rehardened.
 The job-store native primitives provide a separate `.ocx-codex-cli-apply.lock` lease. Prefix,
@@ -241,12 +243,13 @@ the default. `not_applied` requires identical scoped preimage and selection, not
 version; it is not a claim that npm performed no I/O. A complete target is classified by readback,
 not npm's exit code. Version uses the pinned Node with the verified JS entrypoint in private cwd,
 then repeats selection/content observation; it does not attest arbitrary future CMD lookup.
+On Windows, hold the verified native image against writes and replacement across the version probe. If its first launch advances only its NTFS ChangeTime, repeat just the version probe once. Require the original file ID, volume, byte digest, size, write time, single link, default stream, attributes, owner/group/DACL, the complete sibling inventory and the same selection and toolchain evidence. The second read must be fully stable. Never repeat npm or normalize a pre-install plan digest.
 Cleanup errors remain separate from the result. The existing job execution layer retries result
-persistence without repeating installation. No automatic rollback or stale-lock recovery exists.
-`tests/codex-integration/codex-cli-update-windows-apply.test.ts` covers authority and toolchain pins.
-Its siblings `tests/codex-integration/codex-cli-update-windows-apply-install.test.ts`,
-`tests/codex-integration/codex-cli-update-windows-apply-outcomes.test.ts` and
-`tests/codex-integration/codex-cli-update-windows-apply-shared.test.ts` cover real offline npm,
+persistence without repeating installation. Only staged Desktop publication can reverse its own moves. No stale-lock recovery exists.
+tests/codex-integration/codex-cli-update-windows-apply.test.ts covers authority and toolchain pins.
+Its siblings tests/codex-integration/codex-cli-update-windows-apply-install.test.ts,
+tests/codex-integration/codex-cli-update-windows-apply-outcomes.test.ts and
+tests/codex-integration/codex-cli-update-windows-apply-shared.test.ts cover real offline npm,
 partial mutations, retention, persistence retry, unrelated package/shim preservation and terminal
 close failure. `tests/helpers/codex-cli-windows-apply-fixture.ts` keeps cleanup ownership per file.
 One JS launcher executes a compiled CLR x64 backing fixture that verifies Job membership and
@@ -323,7 +326,7 @@ The plan and apply bodies execute inside a dedicated Worker realm so their synch
 directory walks never occupy the parent's HTTP/event loop. `src/codex/cli-update-worker.ts` is the
 per-job worker entrypoint, registered as `cli-update-worker` in the standalone build's
 `WORKER_ENTRIES` (`scripts/build-standalone.ts`); `src/codex/cli-update-job-worker.ts` is the
-parent-side dispatch the CLI and the management route call. The run message carries the allowlisted
+parent-side dispatch the CLI and management route call. The desktop eligibility flag comes from the packaged parent only and cannot accompany a launcher snapshot. The run message carries the allowlisted
 frozen launcher snapshot — never the parent's trustedContext and never supplemented from ambient
 environment — plus two shared-memory cells from `src/codex/cli-update-selection-gate.ts` and at most
 the two home overrides as transport. `src/codex/cli-update-inspection-context.ts` exposes the shared
@@ -445,8 +448,8 @@ transition; management also holds it across single-feature command preparation, 
 commits in the existing no-await callback. Refusal precedes combined setting writes and returns a
 retryable `codex_cli_selection_busy` response. Diagnostics classify a held async parent by its exact
 buffer and owner, so it cannot appear as a retained Worker. Portable gate/caller regressions and
-Windows-native async ACL regressions live in `tests/codex-integration/codex-cli-update-parent-async.test.ts`;
-`tests/codex-integration/codex-cli-update-windows-pending.test.ts` covers async pending-child publication
+Windows-native async ACL regressions live in tests/codex-integration/codex-cli-update-parent-async.test.ts;
+tests/codex-integration/codex-cli-update-windows-pending.test.ts covers async pending-child publication
 and flush, hardening, rename and readback refusal under the same protocol.
 The gate's holder word carries a unique generation; release compares that exact owner, so an obsolete
 observer cannot clear a later window. An installer/verifier with unconfirmed terminal state retains the gate as well as lease/staging. `src/codex/cli-update-worker-recovery.ts` observes worker close:
@@ -488,7 +491,7 @@ unproven armed or partial publication remain fenced. Parent admission additional
 absence; same-process closed-worker recovery first seals its exact generation against another spawn.
 No recovery probe signals an installer. Terminal markers release only the proven token; alias homes
 read the same canonical store. The native-child restart regressions live in
-`tests/codex-integration/codex-cli-update-windows-recovery.test.ts`.
+tests/codex-integration/codex-cli-update-windows-recovery.test.ts.
 Starting the verifier first resets the child publication and durable record to armed, so an old
 installer group's exit cannot clear a new verifier. Parent admission checks these records after restart:
 terminal records permit admission; child records require both parent-process absence and whole-group
@@ -529,7 +532,7 @@ documented residual it always was.
 A dashboard apply that reports `applied` clears the parent process runtime memo before
 publishing the result. The next active settings read refreshes even when the CLI path stayed the same.
 
-`src/cli/codex-cli-update.ts` records confirmed CLI apply in that ledger and exposes `status <job-id>` from the same protected record, without requiring a GUI token. `src/server/management/codex-cli-update-routes.ts` exposes a proof-bound read-only plan, confirmed apply from a current paired dashboard session on trusted-loopback ingress, and authenticated status. Apply requires both `hasHumanDashboardSession` and `sessionControl.isPaired`; an automatically issued loopback session, remembered-admin session, raw admin token or Tailscale-identity session does not suffice. Origin, CSRF and `confirmed: true` checks remain required. Plan and job reads use ordinary management admission. HTTP apply returns after durable admission; disconnect does not cancel the worker. Dashboard display data is never accepted back as a candidate, prefix, executable or managed-selection attestation. The dashboard consumer is `gui/src/pages/codex-cli-update.tsx` (Codex → Codex CLI, #2811) over `gui/src/codex-cli-update-api.ts`: Check reads the plan only on request; Apply is offered only when `applicable`, `refusal === null` and a `planId` are present and the operator ticked the confirmation, and posts exactly that `planId` with one `requestId`, resent only after `job_store_busy`, `admission_failed`, a network failure, or a 403 that the operator resolved by pairing; the ledger returns any job already admitted for that id and plan, so a resend cannot admit a second job. `idempotency_conflict`, store refusals and any other refusal are final for that attempt. A new Check or another server discards the plan, the confirmation and the `requestId`; a session change clears the confirmation. A stopped poll re-enables Check. The job is polled until its status is final with no active owner; `job_not_found` stops, five consecutive unreadable reads stop with the CLI `status` command, and an ambiguous result is never retried. A 403 shows the local pairing form and the CLI apply command. A connected Child shows a notice and makes no request, because its machine listener refuses `/api/codex/*` and its shared base is the Home. `gui/tests/codex-cli-update-api.test.ts` and `gui/tests/codex-cli-update-panel.test.tsx` cover it. `tests/server/persistent-dashboard-consent.test.ts` covers refusal and a genuinely issued-and-redeemed local pairing session reaching one apply admission without running an installer.
+`src/cli/codex-cli-update.ts` records confirmed CLI apply in that ledger and exposes `status <job-id>` from the same protected record, without requiring a GUI token. `src/server/management/codex-cli-update-routes.ts` exposes a proof-bound read-only plan, confirmed apply from a current paired dashboard session on trusted-loopback ingress, and authenticated status. Apply requires both `hasHumanDashboardSession` and `sessionControl.isPaired`; an automatically issued loopback session, remembered-admin session, raw admin token or Tailscale-identity session does not suffice. Origin, CSRF and `confirmed: true` checks remain required. Plan and job reads use ordinary management admission. HTTP apply returns after durable admission; disconnect does not cancel the worker. Dashboard display data is never accepted back as a candidate, prefix, executable or managed-selection attestation. The dashboard consumer is `gui/src/pages/codex-cli-update.tsx` (Codex → Codex CLI, #2811) over `gui/src/codex-cli-update-api.ts`: Check reads the plan only on request; Apply is offered only when `applicable`, `refusal === null` and a `planId` are present and the operator ticked the confirmation, and posts exactly that `planId` with one `requestId`, resent only after `job_store_busy`, `admission_failed`, a network failure, or a 403 that the operator resolved by pairing; the ledger returns any job already admitted for that id and plan, so a resend cannot admit a second job. `idempotency_conflict`, store refusals and any other refusal are final for that attempt. A new Check or another server discards the plan, the confirmation and the `requestId`; a session change clears the confirmation. A stopped poll re-enables Check. The job is polled until its status is final with no active owner; `job_not_found` stops, five consecutive unreadable reads stop with the CLI `status` command, and an ambiguous result is never retried. A 403 shows the local pairing form and the CLI apply command. A connected Child shows a notice and makes no request, because its machine listener refuses `/api/codex/*` and its shared base is the Home. gui/tests/codex-cli-update-api.test.ts and gui/tests/codex-cli-update-panel.test.tsx cover it. tests/server/persistent-dashboard-consent.test.ts covers refusal and a genuinely issued-and-redeemed local pairing session reaching one apply admission without running an installer.
 
 A pairing that satisfies this route requires the configured literal `127.0.0.1` or `::1` loopback origin, as described in [Standalone pairing delivery](remote-link.md#standalone-pairing-delivery). A `localhost` alias or connected-client role cannot obtain that local pairing authority. A wildcard bind can pair a loopback browser, but its session is not trusted loopback ingress, so this route still refuses it; remote pairing does not bypass trusted-loopback ingress. Operators without an eligible HTTP pairing path use `ocx system codex-cli-update plan` and `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. Pairing establishes protected-home write authority, not human identity or a boundary against unrestricted same-user or elevated processes; the local CLI remains independently available to that owner.
 
@@ -573,7 +576,7 @@ An ACL-query timeout fails closed without accepting a late result. Its PowerShel
 the store does not automatically reclaim that leftover lock. Filtered-token behavior is also unverified.
 
 The async Windows ledger stays in the parent realm: CLI/HTTP await admission and status reads, and one generation-fenced callback dispatches the Worker. The store/Worker regressions in
-`tests/windows/windows-codex-cli-job-store.test.ts` cover stale completion refusal and an unknown still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry case
+tests/windows/windows-codex-cli-job-store.test.ts cover stale completion refusal and an unknown still-live fixture Worker whose persisted child/lease state remains unknown. The production-entry case
 refuses the null proof-bound snapshot in the enabled Windows lane; neither store case claims a successful Windows installation.
 
 The ledger holds at most 64 jobs. At capacity, admission removes the oldest jobs until 32 are left, in the same locked write that adds the new one. A job goes only with a proven end: `applied`, `not_applied` or `refused`, no

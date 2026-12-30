@@ -8,7 +8,7 @@ import {
   type ProviderQuotaReportView,
 } from "../../provider-workspace/report";
 import { bcp47ForLocale, normalizeResetEpochMs } from "../../quota/unified-model";
-import { type QuotaWindowKey } from "../QuotaBars";
+import { type QuotaWindowKey } from "../../quota/bar-model";
 import QuotaBars from "../QuotaBars";
 import { WorkBuddyCredits } from "./WorkBuddyCredits";
 

@@ -19,4 +19,4 @@ catalog remains complete for future turns.
 The ingress judges the original Messages body and passes
 the answer on, because translation drops those tools. An encrypted agent task is not recovered for a choice that will be refused. A Messages request forwarded with the caller's own Anthropic
 credential has no bridge, so `src/server/claude-messages.ts` applies the same rule before it forwards. Compaction turns and hosted tools are exempt, and a namespace entry is a group, so its own name never matches a selector.
-`tests/server/forced-tool-choice-refusal.test.ts` pins this.
+tests/server/forced-tool-choice-refusal.test.ts pins this.
