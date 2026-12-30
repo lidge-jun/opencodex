@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { windowsDraft, windowsPreference } from "./skydive-windows";
 import { getConfigDir } from "../config/paths";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { findLiveProxy, proxyIdentityAt } from "../server/proxy-liveness";
@@ -13,13 +14,20 @@ export function validSelector(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= 256 && !/^-|[\s\p{Cc}\p{Cf}]/u.test(id);
 }
 
-export function savedModel(): string | undefined {
+export async function savedModel(signal?: AbortSignal): Promise<string | undefined> {
   try {
     // Match the worker's checks so one-shot and live turns trust the same selection.
-    const fd = openSync(modelFile(), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = modelFile();
+    if (process.platform === "win32") {
+      const snapshot = await windowsPreference(file, signal);
+      const id = snapshot && JSON.parse(snapshot)?.model;
+      return validSelector(id) ? id : undefined;
+    }
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = fstatSync(fd);
-      if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o022) || info.size > 4096) return;
+      if (!info.isFile() || info.nlink !== 1 || info.size > 4096) return;
+      if (info.uid !== process.getuid?.() || (info.mode & 0o022)) return;
       const id = JSON.parse(readFileSync(fd, "utf8"))?.model;
       return validSelector(id) ? id : undefined;
     } finally { closeSync(fd); }
@@ -53,6 +61,16 @@ export function visionIds(catalog: unknown): string[] {
   return [...ids].sort();
 }
 
+export function saveModel(file: string, target: string,
+  verify = process.platform === "win32" ? windowsDraft : undefined) {
+  const content = JSON.stringify({ model: target }) + "\n";
+  atomicWriteFileNoFollow(file, content, undefined, {
+    beforeRename(temp) {
+      if (verify && verify(temp) !== content) throw new Error("Cannot verify the Skydive preference.");
+    },
+  });
+}
+
 export async function chooseModel(port: number, target?: string): Promise<number> {
   const result = await directLocalHttpFetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(15_000) });
   if (!result.ok) {
@@ -61,7 +79,7 @@ export async function chooseModel(port: number, target?: string): Promise<number
   }
   const ids = visionIds(await result.json());
   if (!target) {
-    const current = savedModel();
+    const current = await savedModel();
     console.log(`Saved Skydive model: ${current ?? "(none)"}`);
     if (!ids.length) console.log("No models advertise image input.");
     for (const id of ids) console.log(`${current === id ? "*" : " "} ${id}`);
@@ -72,7 +90,7 @@ export async function chooseModel(port: number, target?: string): Promise<number
     return 1;
   }
   mkdirSync(getConfigDir(), { recursive: true, mode: 0o700 });
-  atomicWriteFileNoFollow(modelFile(), JSON.stringify({ model: target }) + "\n");
+  saveModel(modelFile(), target);
   console.log(`Saved ${target}. Listeners using --follow-model will use it for new requests.`);
   return 0;
 }

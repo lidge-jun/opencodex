@@ -390,7 +390,7 @@ opencodex reescribe `models_cache.json` con un envoltorio de caché deliberadame
 
 Después de escribir un catálogo o modelo de caché, OpenCodex invalida su observación de aplicación-servidor en caché para que la siguiente solicitud verifique la frescura del proceso nuevamente. Una sincronización de configuración también invalida la observación cuando el contenido del catálogo no cambia. Esta actualización no reinicia los procesos Codex.
 
-## Enrutamiento experimental de Skydive en macOS y Linux
+## Enrutamiento experimental de Skydive en Windows, macOS y Linux
 
 El selector de modelos de Codex y `ocx sync` no cambian el motor de Skydive.
 Para conectarlo, el cliente debe admitir una URL de motor externo y un token
@@ -406,10 +406,25 @@ prepara el entorno de Python y sustituye el ID de ejemplo por uno de la lista
 que admita imágenes. El proveedor recibirá la imagen y la pregunta y puede
 cobrar por la solicitud.
 
+En Windows, usa PowerShell con Python 3.14.
+
+```powershell
+bun install --frozen-lockfile
+py -3.14 -m venv native/skydive/.venv
+.\native\skydive\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r native/skydive/requirements.txt
+```
+
+En macOS y Linux, usa los siguientes comandos.
+
 ```sh
 bun install --frozen-lockfile
 python3 -m venv native/skydive/.venv
 native/skydive/.venv/bin/python -m pip install -r native/skydive/requirements.txt
+```
+
+Después, ejecuta estos comandos en cualquiera de las tres plataformas.
+
+```sh
 bun src/cli/index.ts chatgpt skydive list
 bun src/cli/index.ts chatgpt skydive set 'provider/vision-model'
 bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the toolbar'
@@ -417,10 +432,71 @@ bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the too
 
 La selección se guarda en el directorio de configuración de OpenCodex.
 Para usar otro modelo una sola vez, añade `--model <id>` antes de la pregunta.
-En macOS, puedes sustituir `--image <file>` por `--screen` para capturar toda
-la pantalla principal. Cierra las ventanas con datos privados antes de hacerlo.
-Necesitas permiso de grabación de pantalla. Estas pruebas funcionan sin
-configurar un motor externo en la aplicación.
+En Windows y macOS, si sustituyes `--image <file>` por `--screen`, se envía al
+proveedor elegido una sola captura de toda la pantalla principal. Cierra las ventanas
+con datos privados antes de hacerlo. En macOS necesitas permiso de grabación de
+pantalla. Puedes usar `ask` sin configurar un motor externo en la aplicación.
+
+`ask` muestra hasta 8192 caracteres e indica si ha acortado la respuesta. Para usarla en un
+script, añade `--json` antes de la pregunta. El campo `status` puede ser `answered`, `not_sent`
+(fallo previo al envío) o `unconfirmed` (por ejemplo, si se pierde la respuesta o el proceso
+auxiliar devuelve un informe no válido). En este último caso, es posible que el proveedor ya
+tenga la imagen. Compruébalo antes de volver a enviarla para evitar un segundo cargo.
+
+### Permitir que un agente de Codex pregunte sobre una imagen
+
+Registra en Codex una herramienta llamada `skydive_ask`. Completa antes los pasos
+anteriores, incluido `set`. Indica la ruta absoluta de una carpeta que contenga solo
+imágenes que el agente pueda enviar.
+
+```sh
+codex mcp add skydive -- bun /absolute/path/to/checkout/src/cli/index.ts chatgpt skydive mcp --root /absolute/path/to/screenshots
+```
+
+Después, añade estas líneas a la nueva tabla `[mcp_servers.skydive]` del archivo `config.toml`
+de Codex. En Windows, escribe la ruta entre comillas simples.
+
+```toml
+cwd = "/absolute/path/to/checkout"
+required = true
+```
+
+- **Indica siempre en `cwd` una carpeta de confianza.** De lo contrario, la herramienta se
+  inicia en el proyecto que Codex tiene abierto y Bun aplica los archivos `bunfig.toml` y
+  `.env` que encuentre allí.
+- Sin `required`, Codex puede enviar su primera solicitud antes de que la herramienta esté
+  lista. Con esa opción, Codex no inicia ninguna sesión mientras la herramienta no pueda
+  arrancar, por ejemplo si borras la carpeta de `--root`. Para recuperarlo, ejecuta
+  `codex mcp remove skydive`.
+- Un `ocx` instalado puede sustituir a `bun` y a la ruta del código fuente. Añade
+  `--worker-dir` con la ruta absoluta de la carpeta `native/skydive` de esa misma versión.
+  Mantén `cwd`.
+- Si usas otro `OPENCODEX_HOME`, escribe `--env OPENCODEX_HOME=/absolute/path` antes de `--`.
+  Codex no transmite esa variable por sí mismo.
+- Repite `--root` para permitir más carpetas. Usa carpetas locales dedicadas en Windows x64,
+  macOS o Linux. No se admite la raíz de una unidad ni del sistema de archivos. La herramienta
+  resuelve los alias de las carpetas al iniciarse. Reiníciala si sustituyes una carpeta.
+
+Codex inicia y detiene este proceso con la sesión. No abre ningún puerto y funciona aunque el
+entorno aislado impida el acceso a la red a los comandos del shell. El agente envía la ruta
+absoluta de una imagen y una pregunta. No puede elegir el modelo, capturar la pantalla, mover
+el puntero ni leer archivos fuera de esas carpetas. La herramienta rechaza los enlaces simbólicos
+y los puntos de unión dentro de las carpetas, los archivos con varios enlaces físicos y los de
+más de 20 MiB. Si no puede verificar la ruta, se detiene antes del envío. El proceso auxiliar
+coloca las imágenes transparentes sobre un fondo blanco y elimina los metadatos del archivo
+antes de enviar la imagen y la pregunta al proveedor.
+
+Normalmente, Codex pregunta antes de cada llamada, porque la imagen sale de tu equipo.
+`codex exec` no puede preguntar, así que cancela la llamada. Para permitir todas las llamadas,
+añade `default_tools_approval_mode = "approve"` a la misma tabla. **Una sesión con acceso
+completo y las aprobaciones desactivadas nunca pregunta**, aunque ese modo sea `prompt`. Si no
+hay pregunta, el agente puede enviar cualquier imagen de esas carpetas y el proveedor puede
+cobrar por cada una.
+
+Una respuesta describe una sola imagen guardada y no sirve como posición para hacer clic.
+Si el agente también controla una aplicación, debe capturar la ventana de nuevo antes de
+actuar. Si el modelo del agente admite imágenes, Codex puede abrir el archivo sin esta
+herramienta.
 
 ### Cambiar de modelo durante una conexión
 
@@ -428,10 +504,10 @@ Para iniciar el servidor opcional, proporciona un certificado de confianza
 para localhost, su clave privada y un archivo con un token aleatorio exclusivo
 para el motor. Nunca reutilices credenciales de tu cuenta ni del proveedor.
 
+Sustituye las rutas de ejemplo por las de tus archivos fuera del repositorio.
+
 ```sh
-bun src/cli/index.ts chatgpt skydive --follow-model \
-  --cert /path/to/localhost.pem --key /path/to/localhost.key \
-  --token-file /path/to/engine.token
+bun src/cli/index.ts chatgpt skydive --follow-model --cert /path/to/localhost.pem --key /path/to/localhost.key --token-file /path/to/engine.token
 ```
 
 En una instalación que incluya esta función, el comando equivalente es
@@ -448,8 +524,9 @@ durante toda la conexión, sustituye `--follow-model` por `--model <id>`
 al iniciar el servidor. Ctrl-C lo detiene. Las conversaciones habituales
 de Codex conservan su configuración.
 
-La respuesta predeterminada es una etiqueta breve. La opción `--control`
-permite un movimiento o un clic izquierdo por solicitud sin pedir confirmación
-en la terminal. Úsala solo con un cliente que revise las acciones antes de
-ejecutarlas. No se admiten la entrada de voz ni la automatización continua.
+La respuesta predeterminada es una etiqueta breve. Con `--control`, el servidor puede
+enviar al cliente una orden de movimiento o clic izquierdo por solicitud sin pedir
+confirmación en la terminal. El servidor nunca mueve el puntero local. Usa un cliente
+que revise las órdenes antes de ejecutarlas. No se admiten la entrada de voz ni la
+automatización continua.
 Consulta `native/skydive/README.md` para la instalación y las pruebas sin conexión.

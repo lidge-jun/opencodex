@@ -108,7 +108,7 @@ Usage:
   ocx lab <sub>               Inspect Lab evidence and control local automation
   ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke
-  ocx chatgpt <sub>          ChatGPT shim (Mac) or Skydive engine (Mac/Linux)
+  ocx chatgpt <sub>          ChatGPT shim (Mac) or Skydive engine (Mac/Linux/Windows)
   ocx claude [args...]        Launch Claude Code wired to the proxy (model discovery on)
   ocx claude desktop [sub]    Manage and apply Claude Desktop's four-family profile
   ocx codex [args...]         Launch Codex through the proxy's routing (pass-through when disabled)
