@@ -284,7 +284,7 @@ export function createPassthroughToolInspection(args: {
     outboundRequestScope: undefined, undeclaredToolGuardActive: false, inspectionSawUndeclaredTool: false,
     inspectedTerminal: null, inspectedCompletionSeen: false, firstTerminalAllowsRecall: false, recordComboSpend: undefined,
   };
-  const functionRepairSchemas = isCanonicalOpenAiForwardProvider(route.provider) ? new Map() : collectFunctionCallRepairSchemas(clientToolAuthorizationBody);
+  const functionRepairSchemas: ReturnType<typeof collectFunctionCallRepairSchemas> = new Map();
   const normalizeFunctionCompletionJson = (text: string): string => {
     const snapshot = hasResponsesSnapshotRepair(route.provider.responsesSnapshotRepair) ? repairResponsesSnapshotJson(text, state.outboundRequestScope) : text;
     return repairFunctionCallsInJson(backfillResponsesFieldsJson(snapshot), functionRepairSchemas);
@@ -323,6 +323,9 @@ export function createPassthroughToolInspection(args: {
     recordAdapterReasoning(logCtx, outbound);
   };
   const bindInitialBuiltRequest = (request: AdapterRequest): void => {
+    if (!isCanonicalOpenAiForwardProvider(route.provider)) {
+      for (const [name, schema] of collectFunctionCallRepairSchemas(clientToolAuthorizationBody)) functionRepairSchemas.set(name, schema);
+    }
     populateRoutedToolSets(request, requestState, routedCustomToolNames, routedCustomToolRepairNames, routedToolSearchNames);
     for (const name of clientDeclaredBareCustomWireToolNames) {
       if (routedCustomToolNames.has(name)) shared.recoverableBareCustomWireToolNames.add(name);
