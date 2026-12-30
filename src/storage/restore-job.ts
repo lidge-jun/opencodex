@@ -1,5 +1,4 @@
 import { resolveCodexHomeDir } from "../codex/home";
-import { spawnWorker } from "../lib/worker-embed";
 import { restoreTrashEntry, type RestoreTestHooks } from "./cleanup/restore";
 import type { RestoreResult } from "./cleanup/types";
 import {
@@ -13,9 +12,8 @@ import {
   drainStorageWorkers,
   StorageWorkerAdmissionBusyError,
   terminateStorageWorker,
-  tryReserveStorageWorker,
-  withStorageWorkerSpawnGate,
 } from "./worker-lifecycle";
+import { runStorageWorker } from "./storage-job-runner";
 
 interface RestoreJobTestHooks extends StorageMutationCoordinatorTestHooks {
   /**
@@ -28,8 +26,6 @@ interface RestoreJobTestHooks extends StorageMutationCoordinatorTestHooks {
   /** Forwarded to restoreTrashEntry _test hooks. */
   restoreTest?: RestoreTestHooks;
 }
-
-const WORKER_TIMEOUT_MS = 10 * 60 * 1000;
 
 const WORKER_REJECTION_CODES: Record<string, RestoreResult["error"]> = {
   restore_worker_timeout: "restore_worker_timeout",
@@ -124,63 +120,19 @@ function runInWorker(opts: {
   blockMs?: number;
   restoreTest?: RestoreTestHooks;
 }): Promise<RestoreResult> {
-  const reservation = tryReserveStorageWorker();
-  if (!reservation) return Promise.reject(new StorageWorkerAdmissionBusyError());
-  return withStorageWorkerSpawnGate(() => new Promise<RestoreResult>((resolve, reject) => {
-    const requestId = crypto.randomUUID();
-    let settled = false;
-    let worker: Worker;
-    try {
-      worker = spawnWorker(new URL("./restore-worker.ts", import.meta.url).href, "restore-worker");
-      reservation.bind(worker);
-    } catch (error) {
-      reservation.release();
-      reject(error);
-      return;
-    }
-    activeWorker = worker;
-
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      cancelActiveRun = null;
-      clearTimeout(timer);
+  return runStorageWorker<RestoreResult>({
+    workerUrl: new URL("./restore-worker.ts", import.meta.url).href,
+    workerName: "restore-worker",
+    timeoutError: "restore_worker_timeout",
+    onStart(worker, cancel) {
+      activeWorker = worker;
+      cancelActiveRun = cancel;
+    },
+    onFinish(worker) {
       if (activeWorker === worker) activeWorker = null;
-      // Join before settle so mutation coordination inside the restore worker
-      // cannot overlap a follow-on run after a watchdog timeout.
-      void terminateStorageWorker(worker).then(fn, fn);
-    };
-
-    const timer = setTimeout(() => {
-      finish(() => reject(new Error("restore_worker_timeout")));
-    }, WORKER_TIMEOUT_MS);
-
-    cancelActiveRun = () => {
-      finish(() => reject(new Error("aborted")));
-    };
-
-    worker.onmessage = (event: MessageEvent<unknown>) => {
-      const data = event.data;
-      if (!data || typeof data !== "object") return;
-      const msg = data as Record<string, unknown>;
-      if (msg.requestId !== requestId) return;
-      if (msg.type === "done" && msg.result && typeof msg.result === "object") {
-        finish(() => resolve(msg.result as RestoreResult));
-        return;
-      }
-      if (msg.type === "error") {
-        const message = typeof msg.message === "string" ? msg.message : "worker_failed";
-        finish(() => reject(new Error(message)));
-      }
-    };
-
-    worker.onerror = (err: ErrorEvent) => {
-      finish(() => reject(err.error instanceof Error ? err.error : new Error(err.message || "worker_failed")));
-    };
-
-    worker.postMessage({
-      type: "run",
-      requestId,
+      cancelActiveRun = null;
+    },
+    message: () => ({
       trashId: opts.trashId,
       ...(opts.codexHome ? { codexHome: opts.codexHome } : {}),
       ...(opts.busyTimeoutMs !== undefined ? { busyTimeoutMs: opts.busyTimeoutMs } : {}),
@@ -190,10 +142,7 @@ function runInWorker(opts: {
         ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}),
         ...(process.env.OPENCODEX_HOME ? { OPENCODEX_HOME: process.env.OPENCODEX_HOME } : {}),
       },
-    });
-  })).catch(error => {
-    reservation.release();
-    throw error;
+    }),
   });
 }
 
