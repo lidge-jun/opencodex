@@ -759,6 +759,11 @@ describe("translateStructuredEditCall", () => {
       "Binary files a/x.bin and b/x.bin differ",
     ].join("\n");
     expect(sanitizeCodexApplyPatch(mixed)).toBe(mixed);
+    // The same holds for a file with plain names.
+    const git = ["--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"], plain = ["--- b.txt", "+++ b.txt", "@@ -1 +1 @@", "-x", "+y"];
+    for (const lines of [[...plain, ...git], ["diff --git a/a.txt b/a.txt", ...git, "diff --git b.txt b.txt", ...plain]]) {
+      expect(sanitizeCodexApplyPatch(lines.join("\n"))).toBe(lines.join("\n"));
+    }
   });
 
   test("does not treat a git copy as a Move (source must stay)", () => {

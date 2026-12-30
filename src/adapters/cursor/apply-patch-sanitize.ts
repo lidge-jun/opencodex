@@ -412,6 +412,11 @@ function convertGitSection(lines: readonly string[]): string[] | undefined {
   return [...header, ...body];
 }
 
+/** A hunk without a known file, such as one under plain file names. Leaving it out would lose its edits silently. */
+function hasUnclaimedHunk(section: readonly string[]): boolean {
+  return convertGitSection(section) === undefined && cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
+}
+
 function hasCodexFileOp(lines: readonly string[]): boolean {
   return lines.some(isCodexFileOpLine);
 }
@@ -425,7 +430,7 @@ export function sanitizeCodexApplyPatch(patch: string): string {
   const hasGitHeaders = rawLines.some((line, index) => !edits[index] && (line.startsWith("diff --git ") || GIT_FILE_HEADER.test(line)));
   if (hasGitHeaders && !hasCodex) {
     const sections = splitGitSections(rawLines);
-    if (sections.some(isGitUntranslatableSection)) return patch.replace(/^\uFEFF/, "");
+    if (sections.some(section => isGitUntranslatableSection(section) || hasUnclaimedHunk(section))) return patch.replace(/^\uFEFF/, "");
     const ops = sections
       .map(convertGitSection)
       .filter((section): section is string[] => section !== undefined && hasCodexFileOp(section))
