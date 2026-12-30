@@ -63,6 +63,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     if (!preserveStage || !owner?.rollback || uncertain || cleanupPending || ownerRegistrationPending || owner.child) return false;
     try {
       if (!await owner.rollback()) return false;
+      if (releaseSelection) { await releaseSelection(); releaseSelection = undefined; }
       owner.rollback = undefined;
       preserveStage = false;
       return true;
@@ -181,7 +182,6 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
           await observeWindowsInstall(evidence.prefix); await inspect();
         }
         // Never unlock after a failed post-callback record or launcher check.
-        if (releaseSelection) { await releaseSelection(); releaseSelection = undefined; }
         if (installationWindowHeld) { deps.commitWindow!.exit(); installationWindowHeld = false; }
         await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
         await owner.authority.removeStaging();

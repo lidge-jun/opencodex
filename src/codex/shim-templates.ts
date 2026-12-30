@@ -18,15 +18,26 @@ const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
 // template and carries the Unix revision.)
 const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 1";
 
+/** Only these two literal endings were emitted. The executable path is held in a variable. */
+export function windowsCmdLaunch(text: string): "grouped" | "top-level" | undefined {
+  const end = text.slice(-256).replaceAll("\r\n", "\n").trimEnd();
+  const launch = '"%OCX_REAL_CODEX%" %*';
+  const run = "\n:run_codex\n" + launch;
+  if (end.endsWith("\nendlocal\n" + launch + "\nexit /b\n)" + run)) return "grouped";
+  if (end.endsWith("\nendlocal" + run)) return "top-level";
+  return undefined;
+}
+
 /**
- * Whether a Windows wrapper (CMD, PowerShell, or Git Bash with the Unix revision) needs no rewrite.
- *
- * The first PowerShell wrappers of revision 1 did not double typographic quotation marks in paths. Only a
- * wrapper with such a mark is wrong, and its text shows it: marks that are doubled come in equal pairs. So the
- * revision stays. "ocx codex" starts a CMD wrapper only if it matches the current template, and that one was right.
+ * The grouped revision-1 CMD launcher loses the return to a calling batch file. Both top-level
+ * variants remain current. The early PowerShell wrapper needs a refresh only for undoubled quotes.
  */
-export function isCurrentWindowsShimText(text: string): boolean {
-  if (!/^\uFEFF?#!\/usr\/bin\/env pwsh\r?\n/.test(text)) return text.includes(WINDOWS_SHIM_REVISION_MARKER) || text.includes(UNIX_SHIM_REVISION_MARKER);
+export function isCurrentWindowsShimText(text: string, cmdTail = text): boolean {
+  if (!/^\uFEFF?#!\/usr\/bin\/env pwsh\r?\n/.test(text)) {
+    return text.includes(WINDOWS_SHIM_REVISION_MARKER)
+      ? windowsCmdLaunch(cmdTail) !== "grouped"
+      : text.includes(UNIX_SHIM_REVISION_MARKER);
+  }
   return text.includes(WINDOWS_SHIM_REVISION_MARKER) && (text.match(/[\u2018-\u201b]+/g) ?? []).every(marks => /^(?:(.)\1)+$/.test(marks));
 }
 
