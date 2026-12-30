@@ -8,7 +8,7 @@ import { sendClientRequest } from "./client-request";
 
 export type GatewayClientAction = "connect" | "disconnect";
 export type GatewayNoteCode =
-  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
+  | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-utf8" | "settings-not-object"
   | "no-restore-record" | "new-terminal" | "agy-version" | "windows-unverified" | "agy-env-exported";
 export type GatewayOverrideCode = "admin-gateway" | "admin-unreadable" | "env-gateway";
 
@@ -87,7 +87,7 @@ export async function loadGatewayClientOverview(apiBase: string, signal?: AbortS
       const adminUnreadable = client.overrides.some(override => override.code === "admin-unreadable");
       // The server reports settings it can't parse as disconnected, but the app may still read them.
       const unparsed = (client.safetyState ?? client.state) === "disconnected"
-        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-object");
+        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-utf8" || note.code === "settings-not-object");
       if (overridden || unifiedState === "recovering" || unifiedState === "unavailable" || (!unparsed && !adminUnreadable)) result[client.id] = { state: unifiedState, overridden };
     }
   }

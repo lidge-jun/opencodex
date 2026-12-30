@@ -93,7 +93,7 @@ export { inspectOwnership } from "./prompt-layers/toml-read";
 export type { Ownership } from "./prompt-layers/toml-read";
 
 import { activeConfigPath, activeStorePath, activeBaseVariantDir, journalPathFor, lockPathFor, type Paths } from "./prompt-layers/paths";
-import { readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
+import { readConfigOrNull, readFileOrNull, computeRevision, updateFingerprintField } from "./prompt-layers/revision";
 import { normalizeBody, findInvalidCharacter, decodeBasicString, decodeTomlBasicString } from "./prompt-layers/encoding";
 import { rootArrayEntries, hasRootKey, rootLines, rootValue, scopedBool, scopedRootLines, inspectOwnership } from "./prompt-layers/toml-read";
 import {
@@ -358,7 +358,7 @@ export function readPromptLayers(opts?: Paths): PromptLayerSnapshot {
   const configPath = activeConfigPath(opts);
   const storePath = activeStorePath(opts);
   const configExists = existsSync(configPath);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const storeExists = existsSync(storePath);
   const storeBytes = readFileOrNull(storePath);
 
@@ -556,7 +556,7 @@ function commitPrepared(
     if (!recovered.ok) return { ok: false, error: recovered.error, detail: recovered.detail };
 
     // 2. re-read and compare against the caller's edit base.
-    const configBytes = readFileOrNull(configPath);
+    const configBytes = readConfigOrNull(configPath);
     const storeBytes = readFileOrNull(storePath);
     if (existsSync(configPath) && configBytes === null) {
       return { ok: false, error: "config_unreadable" };
@@ -871,7 +871,7 @@ export interface BaseImportPreview {
 
 export function previewBaseImport(opts?: Paths, title?: string): BaseImportPreview {
   const configPath = activeConfigPath(opts);
-  const configBytes = readFileOrNull(configPath);
+  const configBytes = readConfigOrNull(configPath);
   const variants = readBaseVariants(opts);
   const selection = resolveBaseSelection(configBytes, variants, opts);
   const empty: Omit<BaseImportPreview, "reason"> = {
