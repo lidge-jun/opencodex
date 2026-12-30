@@ -38,6 +38,7 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
     };
     type Program = { getTypeChecker(): {
       getSymbolAtLocation(node: TsNode): Binding | undefined;
+      getShorthandAssignmentValueSymbol(node: TsNode): Binding | undefined;
       getExportsOfModule(module: Binding): Binding[];
       getExportSpecifierLocalTargetSymbol(node: TsNode): Binding | undefined;
     } };
@@ -45,6 +46,12 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
     const checker = compiler.createProgram([unit], { noResolve: true, noLib: true, noEmit: true, types: [] }, host).getTypeChecker();
     const symbol = checker.getSymbolAtLocation(source);
     const exported = new Map(symbol ? checker.getExportsOfModule(symbol).map(s => [s.getName(), s]) : []);
+    const written = new Set<TsNode>();
+    visitWrites(ts, source, target => {
+      const binding = ts.isShorthandPropertyAssignment(target)
+        ? checker.getShorthandAssignmentValueSymbol(target) : checker.getSymbolAtLocation(target);
+      for (const decl of binding?.declarations ?? []) written.add(decl);
+    });
 
     function imported(item: TsNode): Shape {
       const spec = item.parent?.parent?.parent;
@@ -75,7 +82,7 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
       cyclic.push(false);
       try {
         const values = (binding.declarations ?? []).filter(d => !ts.isVariableDeclaration(d) || d.initializer);
-        if (values.length !== 1) return unknownShape;
+        if (values.length !== 1 || binding.declarations?.some(decl => written.has(decl))) return unknownShape;
         const decl = values[0]!;
         let result: Shape;
         if (decl.kind === ts.SyntaxKind.ImportSpecifier) result = imported(decl);
@@ -108,19 +115,22 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
     function objectShape(properties: readonly TsNode[]): Shape {
       const result = new Map<string, string>();
       let unknownKeys = false;
+      const invalidate = () => {
+        unknownKeys = true;
+        result.clear();
+      };
       for (const property of properties) {
         if (ts.isSpreadAssignment(property)) {
           const spread = shape(property.expression);
-          if (spread.unknownKeys) {
-            unknownKeys = true;
-            result.clear();
-          }
+          if (spread.unknownKeys) invalidate();
           for (const [key, owner] of spread.owners) result.set(key, owner);
-        } else if (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
-          const key = property.name;
+        } else {
+          const { name: key } = property as TsNode & { name?: TsNode };
+          if (!key) { invalidate(); continue; }
           if (key.kind === ts.SyntaxKind.ComputedPropertyName) {
             const { expression } = key as TsNode & { expression: TsNode };
             if (ts.isStringLiteralLike(expression)) result.set(expression.text, file);
+            else invalidate();
           } else if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) {
             result.set(key.text, file);
           }
@@ -176,6 +186,43 @@ export function copySourceLookup(root: string, ts = loadTypeScript(root)) {
     return read;
   }
   return (path: string, name: string) => sources(path, name).owners;
+}
+
+// Use declaration identity so a write to a shadowing identifier leaves the outer binding intact.
+function visitWrites(ts: TsModule, source: TsNode, mark: (target: TsNode) => void) {
+  const K = ts.SyntaxKind;
+  function target(node: TsNode): void {
+    if (ts.isIdentifier(node) || ts.isShorthandPropertyAssignment(node)) return mark(node);
+    if (ts.isPropertyAssignment(node)) return target(node.initializer);
+    switch (node.kind) {
+      case K.ObjectLiteralExpression: case K.ArrayLiteralExpression:
+      case K.VariableDeclarationList: case K.ArrayBindingPattern: case K.ObjectBindingPattern:
+        ts.forEachChild(node, target);
+        break;
+      case K.BindingElement: case K.VariableDeclaration:
+        target((node as TsNode & { name: TsNode }).name);
+        break;
+      case K.BinaryExpression:
+        target((node as TsNode & { left: TsNode }).left);
+        break;
+      case K.SpreadElement: case K.SpreadAssignment: case K.ParenthesizedExpression:
+      case K.NonNullExpression: case K.AsExpression: case K.TypeAssertionExpression:
+        target((node as TsNode & { expression: TsNode }).expression);
+    }
+  }
+  function visit(node: TsNode): void {
+    if (node.kind === K.BinaryExpression) {
+      const { left, operatorToken } = node as TsNode & { left: TsNode; operatorToken: TsNode };
+      if (operatorToken.kind >= K.FirstAssignment! && operatorToken.kind <= K.LastAssignment!) target(left);
+    } else if (node.kind === K.ForInStatement || node.kind === K.ForOfStatement) {
+      target((node as TsNode & { initializer: TsNode }).initializer);
+    } else if (node.kind === K.PrefixUnaryExpression || node.kind === K.PostfixUnaryExpression) {
+      const { operator, operand } = node as TsNode & { operator: number; operand: TsNode };
+      if (operator === K.PlusPlusToken || operator === K.MinusMinusToken) target(operand);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
 }
 
 // Collect only returns of this function. A statement can have several ways out,

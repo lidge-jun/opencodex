@@ -543,6 +543,19 @@ describe("i18n layout check", () => {
       'import { childCopy } from "./child-copy";',
       'var part = childCopy; var part;',
       'export function repeated() { return part(); }',
+      'let stable = childCopy;',
+      'export function readStable() { return stable(); }',
+      'function shadow() { let stable = childCopy; stable = () => ({ key: "other" }); }',
+      'let selected = childCopy;',
+      'selected = () => ({ key: "local" });',
+      'export const reassigned = () => selected();',
+      'let nestedWrite = childCopy;',
+      '({ nestedWrite } = { nestedWrite: selected });',
+      'export const changed = () => nestedWrite();',
+      'const key = ["ke", "y"].join("");',
+      'export const computed = () => ({ ...childCopy(), [key]: "local" });',
+      'export const earlier = () => ({ [key]: "local", ...childCopy() });',
+      'export const known = () => ({ ...childCopy(), ["different"]: "local" });',
       'export function local() { var part; return { ...part }; }',
       'function nested({ a: [childCopy] }) { return childCopy(); }',
       'export const param = () => nested({ a: [() => ({ key: "local" })] });',
@@ -552,8 +565,10 @@ describe("i18n layout check", () => {
       '}',
     ].join("\n"));
     const sources = copySourceLookup(root);
-    expect(sources(join(root, wrapper), "repeated").get("key")).toBe(child);
-    for (const name of ["local", "param", "destructured"]) {
+    for (const name of ["repeated", "readStable", "earlier", "known"]) {
+      expect(sources(join(root, wrapper), name).get("key")).toBe(child);
+    }
+    for (const name of ["local", "param", "destructured", "reassigned", "changed", "computed"]) {
       expect(sources(join(root, wrapper), name).get("key") ?? wrapper).toBe(wrapper);
     }
   });
