@@ -56,9 +56,7 @@
       "tests/web-search/web-search-rotation-usage-attribution.test.ts": 1,
       "tests/windows/windows-atomic-write-acl-rearm.test.ts": 1
     },
-    "unquarantined-skip": {
-      "tests/helpers/codex-launch-private-fixture.ts": 1
-    },
+    "unquarantined-skip": {},
     "unreasoned-timeout": {
       "gui/tests/add-codex-account-oauth.test.tsx": 1,
       "tests/adapters/acp-parked-mcp-edges.test.ts": 1,
@@ -542,7 +540,6 @@
       "tests/config/config-newer-version.test.ts": 1,
       "tests/config/config-ownership-concurrent-record.test.ts": 7,
       "tests/config/config-removed-opencode-free.test.ts": 1,
-      "tests/config/local-credential-generation.test.ts": 3,
       "tests/fake-codex-server.ts": 3,
       "tests/features/feature-kill-switches.test.ts": 2,
       "tests/features/feature-late-switch.test.ts": 1,
