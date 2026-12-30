@@ -1071,6 +1071,22 @@ compatibility pair: `agent.v1.AgentService/RunSSE` for server output and
   a catalog that carries neither — an orchestrator client exposing only its own Responses tools,
   for example — is redirected to the request's actual wire names, so the model is pointed at a
   tool that exists rather than at an alias it cannot see.
+- A unified diff sent to `apply_patch` is converted to a Codex patch when its file lines have the Git
+  form `--- a/name` and `+++ b/name`, with `/dev/null` for an added or deleted file. A date after such
+  a name, as `diff -u` writes it, is ignored, and file mode changes in such a diff are left out.
+  - A diff with only plain file names, such as `--- old.txt` and `+++ new.txt`, is not converted. Do
+    not mix both forms in one diff: the changes to a file with plain names are then left out or read as
+    an edit of the file before it.
+  - One file that is binary, copied, or renamed without text changes keeps the whole diff from being
+    converted.
+  - A diff of several files without `diff --git` lines is usually still split correctly when the line
+    counts of a hunk are off by one, but the text can be ambiguous. A pair of file lines with two
+    different names, as in a rename, can be read as an edit of the file before it.
+  - Without `diff --git` lines, a `--- a/name` line and a `+++ b/name` line with the same name right
+    before `@@` always start a new file, even in a diff of one file with exact counts. If a hunk ends
+    by removing the text `-- a/name` and adding `++ b/name`, these two edits are lost and the next
+    hunk is applied to `name`.
+  - `diff --git` lines with exact hunk counts avoid the last two cases.
 - A recognized Cursor data-policy gate is reported with its title, the action it requires, and the
   Cursor Dashboard review URL instead of a bare `failed_precondition: Error`. Recognition is limited
   to the known structured detail: unknown or malformed details keep the generic Connect error, no
