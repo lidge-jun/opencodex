@@ -37,16 +37,18 @@ permission sequence.
 
 OpenCodex does not start when it cannot protect its private files. If antivirus or endpoint
 protection stops `icacls.exe`, the error has the code `EICACLS` and says that `icacls.exe` was
-stopped before it could finish. Usually `exitCode` is 255. To check, run this in PowerShell:
+stopped before it could finish. `exitCode` is 255 if it was ended, and `null` if Windows refused to
+start it. To check, run this in PowerShell:
 
 ```powershell
 icacls /?; $LASTEXITCODE
 ```
 
-A working `icacls` prints its help. A blocked one prints nothing, and the exit code is `-1`. Look
-for the block in the log of your security software and allow
-`C:\Windows\System32\icacls.exe` there. An exception for OpenCodex or `bun.exe` alone may not be
-enough, because the block can apply to `icacls.exe` itself.
+A working `icacls` prints its help. A blocked one can end without any output and with the exit code
+`-1`, or PowerShell reports that it could not run `icacls.exe`, for example because access is denied.
+The number after such a refusal belongs to an earlier program. In both cases, look for the block in
+the log of your security software and allow `C:\Windows\System32\icacls.exe` there. An exception for
+OpenCodex or `bun.exe` alone may not be enough, because the block can apply to `icacls.exe` itself.
 
 ## A private file cannot be opened
 
