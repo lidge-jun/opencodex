@@ -188,7 +188,7 @@
   "src/adapters/openai-chat.ts::createOpenAIChatAdapter/withOpenAIChatToolNames[0]/buildRequest/finish": {"lines":142,"branches":58},
   "src/adapters/openai-chat.ts::createOpenAIChatAdapter/withOpenAIChatToolNames[0]/parseResponse": {"lines":101,"branches":42},
   "src/adapters/openai-chat.ts::createOpenAIChatAdapter/withOpenAIChatToolNames[0]/parseStream": {"lines":335,"branches":31},
-  "src/adapters/openai-chat.ts::createOpenAIChatAdapter/withOpenAIChatToolNames[0]/parseStream/handleDataLine": {"lines":171,"branches":90},
+  "src/adapters/openai-chat.ts::createOpenAIChatAdapter/withOpenAIChatToolNames[0]/parseStream/handleDataLine": {"lines":171,"branches":87},
   "src/adapters/openai-chat/messages.ts::messagesToChatFormat": {"lines":309,"branches":101},
   "src/adapters/openai-chat/passthrough.ts::buildOpenAIChatPassthroughRequest": {"lines":149,"branches":76},
   "src/adapters/openai-chat/reasoning-wire.ts::applyExplicitChatReasoningWirePolicy": {"lines":158,"branches":48},
