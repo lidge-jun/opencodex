@@ -571,7 +571,7 @@ Integration pages show completed-installation guidance only for a mounted Adviso
 `contextMode: "full"` expands bounded per-message/transcript caps (128k/512k chars) and strips
 `<system-reminder>` wrappers before clipping. `src/advisor/text-cut.ts` cuts transcript text and advice without splitting a surrogate pair.
 
-`src/advisor/client-mcp.ts` manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
+`src/advisor/client-mcp.ts` coordinates client settings and paths (`src/advisor/client-mcp-specs.ts`), status (`src/advisor/client-mcp-status.ts`), ownership records (`src/advisor/client-mcp-ownership.ts`), hooks and skills (`src/advisor/client-mcp-artifacts.ts`) and pending cleanup (`src/advisor/client-mcp-cleanup.ts`). It manages per-client `opencodex-advisor` MCP registration (`selfLaunchArgv`
 for both source-entrypoint and standalone executable installs plus explicit `OPENCODEX_HOME` and `BUN_BE_BUN=1`
 propagation), hooks (OpenCodex appends one standalone `UserPromptSubmit` group running the POSIX single-quoted script path, and records it with the hook script and skill file in `<configDir>/advisor-hook-registrations.json`; when the same command is already registered by the user, or ambiguously, the file is left as it is and nothing is recorded; the hook script's own path assignments are single-quoted too), and skills across compatible clients (`workbuddy`, `workbuddy-ai`, `qoder`, `qoder-cn`,
 `commandcode`, `cline` with 900s timeout and explicit user confirmation, `opencode` with 900_000ms
