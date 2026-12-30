@@ -761,9 +761,14 @@ describe("translateStructuredEditCall", () => {
     expect(sanitizeCodexApplyPatch(mixed)).toBe(mixed);
     // The same holds for a file with plain names.
     const git = ["--- a/a.txt", "+++ b/a.txt", "@@ -1 +1 @@", "-old", "+new"], plain = ["--- b.txt", "+++ b.txt", "@@ -1 +1 @@", "-x", "+y"];
-    for (const lines of [[...plain, ...git], ["diff --git a/a.txt b/a.txt", ...git, "diff --git b.txt b.txt", ...plain]]) {
-      expect(sanitizeCodexApplyPatch(lines.join("\n"))).toBe(lines.join("\n"));
-    }
+    const added = ["--- /dev/null", "+++ b/c.txt", "@@ -0,0 +1 @@", "+z"], removed = ["--- b.txt", "+++ /dev/null", "@@ -1 +0,0 @@", "-x"], diffGit = "diff --git a/a.txt b/a.txt";
+    for (const lines of [
+      [...plain, ...git], [diffGit, ...git, "diff --git b.txt b.txt", ...plain], [...added, ...plain],
+      [...git, ...removed], [diffGit, ...git, ...removed], [diffGit, "old mode 100644", "new mode 100755", ...removed],
+    ]) expect(sanitizeCodexApplyPatch(lines.join("\n"))).toBe(lines.join("\n"));
+    // A second Git file without its own diff --git line is still another file.
+    expect(sanitizeCodexApplyPatch([diffGit, ...git, "--- a/b.txt", ...removed.slice(1)].join("\n")))
+      .toBe(["*** Begin Patch", "*** Update File: a.txt", "@@", "-old", "+new", "*** Delete File: b.txt", "*** End Patch"].join("\n"));
   });
 
   test("does not treat a git copy as a Move (source must stay)", () => {

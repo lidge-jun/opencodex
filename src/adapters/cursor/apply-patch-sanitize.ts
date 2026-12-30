@@ -88,20 +88,24 @@ function opensGitFileHeader(lines: readonly string[], index: number, sawGitHeade
   return (next !== undefined && next.line.startsWith("@@")) || (sawGitHeader && !inHunk);
 }
 
-function opensPairedGitFile(lines: readonly string[], index: number, left: HunkCounts, hasDiffGit: boolean): boolean {
-  const line = lines[index]!;
-  if (!line.startsWith("---") || !GIT_FILE_HEADER.test(line)) return false;
-  const plus = nextContentLine(lines, index + 1);
-  if (!plus || !plus.line.startsWith("+++") || !GIT_FILE_HEADER.test(plus.line)) return false;
-  const hunk = nextContentLine(lines, plus.index + 1)?.line;
-  if (!hunk?.startsWith("@@")) return false;
-  if (left.old > 1 || left.new > 1) return true;
-  // With diff --git lines, only those start a file.
-  if (hasDiffGit) return false;
+/** `--- old`, `+++ new` and a hunk in a row, with Git or plain file names. */
+function parseFileHeader(lines: readonly string[], index: number): { minus: string; plus: string; hunk: string } | undefined {
+  const minus = lines[index]!;
+  const plus = minus.startsWith("--- ") ? nextContentLine(lines, index + 1) : undefined;
+  const hunk = plus?.line.startsWith("+++ ") ? nextContentLine(lines, plus.index + 1)?.line : undefined;
+  return plus && hunk?.startsWith("@@") ? { minus, plus: plus.line, hunk } : undefined;
+}
+
+function opensPairedFile(lines: readonly string[], index: number, left: HunkCounts, inDiffGit: boolean): boolean {
+  const header = parseFileHeader(lines, index);
+  if (!header) return false;
   // Counts can be off by one, so the pair is a header if it does not fit or the next hunk does not go forward.
-  const next = parseHunkCounts(hunk), from = parseGitSidePath(line, "a");
-  return left.old === 0 || left.new === 0 || (next !== null && (next.oldAt <= left.oldAt || next.newAt <= left.newAt))
-    || (from !== undefined && from === parseGitSidePath(plus.line, "b"));
+  if (left.old !== 1 || left.new !== 1) return true;
+  // After a diff --git line, the next file normally has one too.
+  if (inDiffGit) return false;
+  const next = parseHunkCounts(header.hunk), from = parseGitSidePath(header.minus, "a");
+  return (next !== null && (next.oldAt <= left.oldAt || next.newAt <= left.newAt))
+    || (from !== undefined && from === parseGitSidePath(header.plus, "b"));
 }
 
 type PatchOpMode = "none" | "add" | "update" | "delete" | "git";
@@ -110,11 +114,13 @@ interface HunkScanState {
   inHunk: boolean;
   sawGitHeader: boolean;
   counts: HunkCounts | null;
-  readonly hasDiffGit: boolean;
+  /** The current file came with a diff --git line. */
+  inDiffGit: boolean;
 }
 
 function resetScan(state: HunkScanState, mode: PatchOpMode, sawGitHeader = false): void {
   state.mode = mode;
+  state.inDiffGit &&= !state.inHunk;
   state.inHunk = false;
   state.sawGitHeader = sawGitHeader;
   state.counts = null;
@@ -137,7 +143,7 @@ function consumeCountedHunkLine(lines: readonly string[], index: number, state: 
   const counts = state.counts;
   if (!counts || (counts.old === 0 && counts.new === 0)) return undefined;
   const line = lines[index]!;
-  if (state.mode === "git" && opensPairedGitFile(lines, index, counts, state.hasDiffGit)) {
+  if (state.mode === "git" && opensPairedFile(lines, index, counts, state.inDiffGit)) {
     resetScan(state, "git", true);
     return false;
   }
@@ -160,8 +166,7 @@ function isGitHeaderLine(lines: readonly string[], index: number, state: HunkSca
 
 /** Marks hunk edits. Respects Codex file ops and unified hunk counts so file lines starting with --- or +++ stay intact. */
 function markHunkEdits(lines: readonly string[]): boolean[] {
-  const hasDiffGit = lines.some(line => line.startsWith("diff --git "));
-  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null, hasDiffGit };
+  const state: HunkScanState = { mode: "none", inHunk: false, sawGitHeader: false, counts: null, inDiffGit: false };
   return lines.map((line, index) => {
     if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) { resetScan(state, "none"); return false; }
     if (isCodexFileOpLine(line)) {
@@ -173,6 +178,7 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
     if (line.startsWith("*** Move to:") || GIT_NO_NEWLINE.test(line) || state.mode === "delete") return false;
     if (line.startsWith("diff --git ")) {
       if (state.mode !== "add" || !state.inHunk) resetScan(state, state.mode === "add" || state.mode === "update" ? state.mode : "git", true);
+      state.inDiffGit = true;
       return false;
     }
     if (line === "@@" || line.startsWith("@@ ")) {
@@ -184,7 +190,7 @@ function markHunkEdits(lines: readonly string[]): boolean[] {
     if (state.mode === "add") return classifyAddFileLine(lines, index, state);
     const counted = consumeCountedHunkLine(lines, index, state);
     if (counted !== undefined) return counted;
-    if (isGitHeaderLine(lines, index, state)) {
+    if (isGitHeaderLine(lines, index, state) || (state.mode === "git" && parseFileHeader(lines, index))) {
       resetScan(state, state.mode === "update" ? "update" : "git", true);
       return false;
     }
@@ -341,16 +347,17 @@ function splitGitSections(lines: readonly string[]): string[][] {
   const splitOnDiffGit = lines.some((line, index) => !edits[index] && line.startsWith("diff --git "));
   const sections: string[][] = [];
   let current: string[] = [];
+  let sawHunk = false;
   for (const [index, line] of lines.entries()) {
-    const startsSection = splitOnDiffGit
-      ? !edits[index] && line.startsWith("diff --git ")
-      : !edits[index] && /^(--- )(?:\/dev\/null|"a\/|a\/)/.test(line);
+    // A header after a hunk is another file, also when it has no diff --git line.
+    const startsSection = !edits[index] && (line.startsWith("diff --git ") || (line.startsWith("--- ") && (sawHunk || !splitOnDiffGit)));
     if (startsSection && current.length > 0) {
       sections.push(current);
-      current = [line];
-      continue;
+      current = [];
+      sawHunk = false;
     }
     current.push(line);
+    if (!edits[index] && line.startsWith("@@")) sawHunk = true;
   }
   if (current.length > 0) sections.push(current);
   return sections;
@@ -414,7 +421,13 @@ function convertGitSection(lines: readonly string[]): string[] | undefined {
 
 /** A hunk without a known file, such as one under plain file names. Leaving it out would lose its edits silently. */
 function hasUnclaimedHunk(section: readonly string[]): boolean {
-  return convertGitSection(section) === undefined && cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
+  if (convertGitSection(section) === undefined) return cleanHunkLines(section).some(line => line === "@@" || line.startsWith("@@ "));
+  // An added or deleted file with a plain name can also follow the diff --git line of another file.
+  const diff = section.map(parseDiffGitPaths).find(path => path !== undefined);
+  const header = section.map((_, index) => parseFileHeader(section, index)).find(found => found !== undefined);
+  if (!diff || !header || isDevNull(header.minus) === isDevNull(header.plus)) return false;
+  const named = isDevNull(header.minus) ? header.plus : header.minus;
+  return !GIT_FILE_HEADER.test(named) && ![diff.a, diff.b].includes(unquoteGitPath(named.slice(4).replace(DIFF_DATE, "")));
 }
 
 function hasCodexFileOp(lines: readonly string[]): boolean {
