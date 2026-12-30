@@ -61,9 +61,11 @@ partition reuse.
 Idle retention is at most ten minutes, total age fifty minutes and 32 exchanges per socket
 (the same bound as ordinary reuse);
 comparison state is capped at 64 MiB per context and 128 MiB across contexts. Those caps
-cover retained comparison keys only: each in-flight exchange also holds its full create text
-for continuation recovery until it settles, outside the caps. That text is bounded by the inbound
-body limit, not the WS frame limit, because only the delta has to fit a frame.
+cover retained comparison keys only. An incremental delta needs its full create for recovery until
+the upstream response commits. Only the delta has to fit a frame, so the recovery text can reach the inbound
+body limit. At commitment the ordinary exchange drops the HTTP fallback, dispatch callbacks and full
+delta recovery text. The sent frame remains available for failure diagnostics and the comparison keys
+for completion. Native control keeps its separate continuation state.
 Disabling the feature clears comparison state.
 Even a cold create waits for the selected socket's handshake before the size decision.
 The [connection's message limit](responses-wire-shapes.md) applies to the frame about to
