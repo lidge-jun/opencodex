@@ -336,8 +336,8 @@ export async function collectClaudeFirstPartyDoctorReport(
       break;
     case "unreadable":
       settingsLevel = "fail";
-      settingsDetail = `unreadable or invalid JSON at ${inspection.settings.path}`;
-      settingsHint = `Fix invalid JSON in ${inspection.settings.path} before running Claude 1P apply.`;
+      settingsDetail = `unreadable, not UTF-8 or invalid JSON at ${inspection.settings.path}`;
+      settingsHint = `Save it as UTF-8 and fix invalid JSON in ${inspection.settings.path} before running Claude 1P apply.`;
       break;
     case "absent":
       settingsLevel = firstPartyWanted ? "warn" : "info";

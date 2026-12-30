@@ -359,7 +359,7 @@
   "src/codex/features.ts::setV2StringField/editCodexConfigToml[1]": {"lines":87,"branches":43},
   "src/codex/history-job.ts::isPlausibleWorkerResult": {"lines":40,"branches":47},
   "src/codex/history-provider.ts::updateSessionMeta": {"lines":99,"branches":43},
-  "src/codex/inject.ts::injectCodexConfigImpl": {"lines":434,"branches":81},
+  "src/codex/inject.ts::injectCodexConfigImpl": {"lines":432,"branches":81},
   "src/codex/inject/restore.ts::restoreCodexConfigInlineImpl": {"lines":95,"branches":46},
   "src/codex/inject/restore.ts::restoreNativeCodexAsyncImpl": {"lines":222,"branches":62},
   "src/codex/journal-config-restore.ts::restoreJournalConfigFields": {"lines":77,"branches":61},

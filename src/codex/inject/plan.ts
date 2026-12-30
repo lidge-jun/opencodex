@@ -45,6 +45,7 @@ import {
 } from "./routing-target";
 import { observeCodexRuntimeForHistory } from "../runtime";
 import { applyPaginatedOpenaiCompat, codexLocksResumeProvider, HISTORY_VERSION_UNVERIFIED } from "./paginated-openai-compat";
+import { editableText } from "../../lib/editable-text";
 
 /** Everything the plan needs that is not the config.toml input text. */
 export interface CodexInjectionPlanContext {
@@ -441,7 +442,7 @@ export function deriveCodexInjectionPlan(
 
 export function readCodexProfileSource(): string | null {
   try {
-    return readFileSync(CODEX_PROFILE_PATH, "utf-8");
+    return editableText(readFileSync(CODEX_PROFILE_PATH), "Codex opencodex.config.toml");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return null;
