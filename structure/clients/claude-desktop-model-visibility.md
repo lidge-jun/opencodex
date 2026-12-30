@@ -35,7 +35,7 @@ When discovery is superseded or uses a detached policy projection, the Desktop c
 returns HTTP 503 with `desktop_snapshot_busy` and `Retry-After: 1`. Connected apply leaves the
 current profile byte-identical.
 Anthropic discovery with Desktop IDs still returns the visible rows whose IDs resolve to the same
-routes through the installed registry. `tests/server/server-new-model-policy-arrival.test.ts`
+routes through the installed registry. tests/server/server-new-model-policy-arrival.test.ts
 covers cold and warm retries, alias registry isolation, and entitlement withdrawal.
 
 When a hidden row was a family default, the first remaining member of that family takes the role.
@@ -88,6 +88,6 @@ contract across three client-scoped listing selectors, all evaluated strictly af
   hand-edited `claudeCode.cliModelVisibility` fails candidate validation and is salvaged alone on
   load (`src/config/salvage.ts`).
 
-Tests: `tests/claude-integration/claude-desktop-model-visibility.test.ts`,
-`tests/claude-integration/client-model-visibility.test.ts`,
-`gui/tests/claude-desktop-visibility.test.ts`, and `gui/tests/claude-desktop-visibility-card.test.tsx`.
+Tests: tests/claude-integration/claude-desktop-model-visibility.test.ts,
+tests/claude-integration/client-model-visibility.test.ts,
+gui/tests/claude-desktop-visibility.test.ts, and gui/tests/claude-desktop-visibility-card.test.tsx.

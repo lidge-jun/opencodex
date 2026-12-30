@@ -135,6 +135,6 @@ migration waits, and `projectPersistedConfigMigrations` starts none, while state
 recorded is still carried.
 No journal is registered yet, so the state is `absent`.
 
-`tests/config/config-unknown-fields.test.ts` plants an unknown field in every closed object and fails
-when a new one is missing from its fixture. `tests/config/config-newer-version.test.ts` covers the
+tests/config/config-unknown-fields.test.ts plants an unknown field in every closed object and fails
+when a new one is missing from its fixture. tests/config/config-newer-version.test.ts covers the
 refusal, the commands and the gate.

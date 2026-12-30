@@ -26,6 +26,6 @@
 
 ## Verification boundaries
 
-- `tests/adapters/agy-delegation-runner.test.ts` covers successful delegation, disabled refusal, workspace/symlink/Windows path boundaries, missing/old CLI, permission refusal, cancellation, timeout, concurrency limits, quota banners, and secret redaction with deterministic fake ACP child streams.
-- `tests/cli/cli-agy-task.test.ts` covers CLI argument parsing, `agent_consent_required` enforcement, human enable/status/disable flow, and MCP `delegate_antigravity_task` handshake/invocation.
-- `tests/config/agy-delegation-config.test.ts` covers load-time degradation, write-time validation, Windows `binaryPath`, and preservation of `agy_acp_interactive_only` and `agy_acp_local_only`.
+- tests/adapters/agy-delegation-runner.test.ts covers successful delegation, disabled refusal, workspace/symlink/Windows path boundaries, missing/old CLI, permission refusal, cancellation, timeout, concurrency limits, quota banners, and secret redaction with deterministic fake ACP child streams.
+- tests/cli/cli-agy-task.test.ts covers CLI argument parsing, `agent_consent_required` enforcement, human enable/status/disable flow, and MCP `delegate_antigravity_task` handshake/invocation.
+- tests/config/agy-delegation-config.test.ts covers load-time degradation, write-time validation, Windows `binaryPath`, and preservation of `agy_acp_interactive_only` and `agy_acp_local_only`.

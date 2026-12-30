@@ -63,4 +63,4 @@ continue resolving and routing without breakage.
   On Windows the release of a kept session ends the input after the tree kill, because `taskkill` needs a live leader.
   A `cursor-agent.cmd` starts as described under [Windows batch launchers](../home-lease.md#windows-batch-launchers).
 
-Tests: `tests/adapters/cursor-acp-protocol.test.ts`, `tests/adapters/cursor-acp-adapter.test.ts`.
+Tests: tests/adapters/cursor-acp-protocol.test.ts, tests/adapters/cursor-acp-adapter.test.ts.

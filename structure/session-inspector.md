@@ -61,5 +61,5 @@ If a single compressed session exceeds the disk budget, the store drops raw copi
 
 ## Verification
 
-- Backend parser, divergence, cutoff, tree placement, persistence, and management API coverage: `tests/server/session-inspector.test.ts` and `tests/server/session-inspector-redaction.test.ts`.
-- GUI navigation and Session Manager rendering coverage: `gui/tests/sidebar-rows.test.ts` and `gui/tests/sessions-page.test.tsx`.
+- Backend parser, divergence, cutoff, tree placement, persistence, and management API coverage: tests/server/session-inspector.test.ts and tests/server/session-inspector-redaction.test.ts.
+- GUI navigation and Session Manager rendering coverage: gui/tests/sidebar-rows.test.ts and gui/tests/sessions-page.test.tsx.

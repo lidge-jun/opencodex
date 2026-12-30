@@ -10,7 +10,7 @@ Update and rollback tests need a home folder that a published release really wro
 | `clean/` | `~/.opencodex` after the release finished its own shutdown |
 | `interrupted/` | The same home after a second start that was killed in the middle of a reply |
 
-`tests/update/update-release-home-fixture.test.ts` compares every file with the manifest and the
+tests/update/update-release-home-fixture.test.ts compares every file with the manifest and the
 manifest with the release pinned in the script. `.gitattributes` turns off line-ending conversion for
 these files, because their hashes are over the captured bytes. A loose file beside the releases, beside
 the platform copies or inside a copy fails the check.

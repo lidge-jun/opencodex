@@ -53,5 +53,5 @@ Gateway and picker removal preflight the pivot and final metadata before creatin
 profile, changing the selected row or unlinking profiles and backups. A serialization size refusal
 therefore leaves the existing library files in place.
 
-Tests: `tests/clients/desktop-3p.test.ts`, `tests/clients/desktop-3p-write-files.test.ts`, `tests/clients/desktop-3p-removal.test.ts`, `tests/clients/desktop-remote-store.test.ts`, and
-`tests/claude-integration/claude-desktop-picker-profile.test.ts`.
+Tests: tests/clients/desktop-3p.test.ts, tests/clients/desktop-3p-write-files.test.ts, tests/clients/desktop-3p-removal.test.ts, tests/clients/desktop-remote-store.test.ts, and
+tests/claude-integration/claude-desktop-picker-profile.test.ts.

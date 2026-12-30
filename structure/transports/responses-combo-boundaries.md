@@ -22,8 +22,8 @@ attempt starts from the original caller selection and evaluates its own permissi
 `src/server/responses/compact.ts`, Combo `--fast` selectors carry canonical `priority` through
 the replay so each attempt serializes its own tier. Speed
 restrictions leave target selection and the metered-target consent checks in place. See the
-[catalog policy](../catalog.md#shared-catalog), `tests/codex-integration/native-ultrafast-picker.test.ts`,
-and `tests/responses/responses-compaction-override.test.ts`.
+[catalog policy](../catalog.md#shared-catalog), tests/codex-integration/native-ultrafast-picker.test.ts,
+and tests/responses/responses-compaction-override.test.ts.
 
 ## Context-window refusals
 
@@ -42,8 +42,8 @@ Cancellation, hard policy refusals, non-replayable attempts and the streaming co
 diagnostics for exhaustion (including remaining replay-incompatible or unconsented metered targets)
 or a refused later send budget. Later fatal errors and explicit fallback-policy refusals return immediately.
 Every physical attempt retains its own send count and usage. Coverage: `tests/helpers/combo-context-overflow-cases.ts`
-(registered by `tests/server/server-combo-failover-e2e.test.ts`), `tests/server/server-combo-reasoning-replay-eligibility.test.ts`
-and `tests/responses/responses-combo-exhausted-error.test.ts`.
+(registered by tests/server/server-combo-failover-e2e.test.ts), tests/server/server-combo-reasoning-replay-eligibility.test.ts
+and tests/responses/responses-combo-exhausted-error.test.ts.
 
 ## Unoffered tool-call refusals
 
@@ -57,7 +57,7 @@ occurrences cannot impersonate the verdict. `consumeComboFailure` classifies the
 and passes the verdict through `unofferedToolCallRefusal`, because the 500-character display prefix
 would leave a long envelope unparseable. Like the other pre-output 400 hops it advances the combo
 without cooling the target: the model hallucinated the call or control marker on this target, the
-request itself fit, and the refusal arrives before any output commits. Coverage: `tests/routing/combo-unoffered-tool-refusal.test.ts`.
+request itself fit, and the refusal arrives before any output commits. Coverage: tests/routing/combo-unoffered-tool-refusal.test.ts.
 
 ## Reasoning-effort diagnostics
 
@@ -86,7 +86,7 @@ Its raw body preserves the selector; existing destination compatibility, includi
 tool-search lowering, still applies after parsing. Chat translation maps a direct `tool_search`
 choice to its existing synthetic function name. MCP null names also parse inside required allowed-tools lists; function/custom null names remain invalid. A Chat destination is skipped before send when translation would degrade a mandatory choice to auto/none, including the resolved model's auto-only tool-choice policy; exhaustion reports the tool-choice constraint. Eligibility resolves synthetic Fast/effort selectors before model policy, matching child request preparation while preserving exact configured IDs.
 For `required` with nonempty declarations at the top level or in `additional_tools`/`tool_search_output`, final preparation and Copilot renegotiation check the full parsed tool union; an empty union refuses Chat unless top-level hosted search belongs to later sidecar injection. Static candidate checks defer this decision until parsed tools are available.
-Registered OpenAI API virtual models resolve to their wire model before adapter and auto-only policy checks, using the same registry resolver as child normalization. Other providers and unregistered IDs remain literal. Coverage: `tests/server/server-combo-required-tool-contract.test.ts`.
+Registered OpenAI API virtual models resolve to their wire model before adapter and auto-only policy checks, using the same registry resolver as child normalization. Other providers and unregistered IDs remain literal. Coverage: tests/server/server-combo-required-tool-contract.test.ts.
 
 Required allowed-tools lists containing MCP entries also exclude Chat: a function name cannot retain
 the MCP server's ownership, even when a client function has the same name. The shared predicate in
@@ -98,8 +98,8 @@ Copilot targets that negotiate Auto defer the static eligibility verdict to the 
 and model check. A locally minted policy-candidate refusal survives failure rebuilding and permits a
 hop without inferring authority from its serialized code or text. Non-replayable responses and spent
 replacement grants still stop before this local-skip branch. A local candidate refusal does not cool
-the target, so later compatible requests can select the healthy target again. `tests/providers/github-copilot/github-copilot-auto-runtime.test.ts`
-and `tests/adapters/translator-budget-lifetime.test.ts` cover negotiation and refusal provenance.
+the target, so later compatible requests can select the healthy target again. tests/providers/github-copilot/github-copilot-auto-runtime.test.ts
+and tests/adapters/translator-budget-lifetime.test.ts cover negotiation and refusal provenance.
 On target-ladder exhaustion, a private tool-specific refusal identity yields the existing 503 combo-unavailable diagnostic only while every observed failure has that identity. Any generic local or upstream failure keeps the ordinary exhaustion result; copied error bytes cannot acquire the identity. A denied later send reservation keeps the retained failure instead of projecting this diagnostic. The diagnostic describes attempted targets, without claiming that eligibility-skipped targets were tried.
 
 Before combo success bookkeeping, native delivery in `src/server/responses/passthrough-delivery.ts`
@@ -125,7 +125,7 @@ Translated Chat, runTurn and native Chat terminal owners stay outside this buffe
 The streaming sibling below uses the existing inspector and rewrite readers; it never replays output.
 `src/lib/errors.ts` declares the code and `src/bridge/errors.ts` preserves it through combo error
 formatting without overriding cyber-policy precedence. Regression coverage lives in
-`tests/server/server-combo-required-tool-contract.test.ts`, including the 151-tool call/result cycle.
+tests/server/server-combo-required-tool-contract.test.ts, including the 151-tool call/result cycle.
 
 ## Streaming required-tool contract
 
@@ -175,10 +175,10 @@ The checked missing-call terminal and the [degenerate-completion rule](#committe
 can discard held prelude under their respective guards. Cancellation wakes a pending read; every exit
 clears the hold timer and checks cancellation before parent success.
 Auto/none, unknown contracts, direct native routes, Chat and runTurn keep their terminal owners.
-Coverage: `tests/server/server-combo-stream-required-tool.test.ts`,
-`tests/server/server-combo-stream-hosted-tool-contract.test.ts` (hosted substitutions, eager/tee),
-`tests/server/server-combo-stream-send-contract.test.ts` (queued rebuilds and filtered required tools), and
-`tests/routing/combo-required-tool-stream-preflight.test.ts`.
+Coverage: tests/server/server-combo-stream-required-tool.test.ts,
+tests/server/server-combo-stream-hosted-tool-contract.test.ts (hosted substitutions, eager/tee),
+tests/server/server-combo-stream-send-contract.test.ts (queued rebuilds and filtered required tools), and
+tests/routing/combo-required-tool-stream-preflight.test.ts.
 
 ## Combo streaming commit boundary
 
@@ -309,9 +309,9 @@ the existing byte and chunk caps); any extra field, replay-unsafe mark, or confl
 name still commits conservatively. Any other unknown event type still commits. A zero-output
 `server_is_overloaded` refusal that follows a rate-limit frame while the preflight is still
 inspecting (below its byte and chunk caps) therefore advances to the next target;
-`tests/responses/combo-codex-ws-overload-failover.test.ts` covers that hop (#8107), and
-`tests/routing/combo-stream-prelude-guards.test.ts` plus
-`tests/server/server-combo-zero-output-failover.test.ts` cover the minimal JSON `keepalive` path
+tests/responses/combo-codex-ws-overload-failover.test.ts covers that hop (#8107), and
+tests/routing/combo-stream-prelude-guards.test.ts plus
+tests/server/server-combo-zero-output-failover.test.ts cover the minimal JSON `keepalive` path
 (#9927).
 
 The buffered bytes are replayed unchanged before the reader continues. Native passthrough and eager
@@ -322,15 +322,15 @@ while the successful child remains the logical request result.
 `src/server/responses/core.ts` holds the admitted turn lease across the whole combo ladder.
 Refused child relays can unbind without settling the parent; the accepted stream keeps its binding
 after the ladder returns, until completion or cancellation. Buffered/exhausted exits release the
-ladder binding in `finally`. `tests/server/server-combo-zero-output-failover.test.ts` covers failover,
+ladder binding in `finally`. tests/server/server-combo-zero-output-failover.test.ts covers failover,
 accepted stream lifetime, cancellation, and exactly-once attached-lease release.
 Plain admission leases without controller binding do not register or unregister a ladder controller.
 
 An explicit `reason: null` stays terminal. Reasonless incomplete snapshots with semantic output
-stay committed. `tests/routing/combo-stream-preflight.test.ts` pins these boundaries.
+stay committed. tests/routing/combo-stream-preflight.test.ts pins these boundaries.
 Hop warnings in `src/server/responses/core-combo.ts` name the status and the closed condition from
 `classifyUpstreamCondition` ([proxy-owned error detail](../data-planes/error-detail.md)); upstream codes,
-messages and bodies stay out. `tests/responses/responses-combo-exhausted-error.test.ts` pins that log boundary.
+messages and bodies stay out. tests/responses/responses-combo-exhausted-error.test.ts pins that log boundary.
 
 A `runTurn` adapter has the equivalent boundary in `preflightAdapterEvents` (`src/adapters/run-turn-queue.ts`), streaming and non-streaming alike: when its first meaningful event is a tool call the current request did not declare, and no earlier replay-unsafe heartbeat recorded a side effect, `src/server/responses/run-turn-execution.ts` projects the fail-closed undeclared-tool refusal as a pre-commit 502 so the combo can hop with the unchanged catalog. After any output or a replay-unsafe heartbeat the refusal stays with that child. Chat Completions and Anthropic Messages inbound requests do not use this classification. The same heartbeat also decides an ordinary pre-output adapter error or an empty end: after a replay-unsafe heartbeat the child's 502 is marked non-replayable, so the combo stops on it instead of sending the turn to the next target.
 
@@ -381,8 +381,8 @@ The committed head is an unmarked SSE response, so the ingress request-log tap r
 head is committed so the request is logged once. Cancelling the committed stream aborts the signal
 the ladder runs on, stops the timer and cancels a child body that arrives later. An already aborted
 request never commits a head. The clock is an injected seam; tests advance it manually
-(`tests/routing/combo-selection-keepalive.test.ts`,
-`tests/server/server-combo-selection-keepalive.test.ts`).
+(tests/routing/combo-selection-keepalive.test.ts,
+tests/server/server-combo-selection-keepalive.test.ts).
 
 ## Upstream account quota exhaustion failover
 
@@ -404,7 +404,7 @@ the formatter's client-facing classification and cyber-policy precedence remain 
 Account exhaustion stays target-scoped in `comboFailureCooldownScope`: it names one account, and a provider row can carry several pooled accounts whose healthy siblings must stay eligible on the next request. Provider scope remains reserved for provider-wide evidence (rejected or unpaid credentials, the existing `GoUsageLimitError` / monthly-cap and billing arms).
 
 The Devin direct chat adapter (`src/adapters/devin/cloud-direct/chat.ts`) maps a Connect `failed_precondition` trailer to 429 only when it carries explicit spent-window wording (`TRAILER_EXHAUSTED_RE`: usage limit reached, out of credits, a weekly/monthly/daily/usage quota or usage window that has been or is exhausted). Per-minute, per-hour and rate wording vetoes that evidence. Only a 429 spent window earns the constant `usage limit reached` label, which survives formatting as target-local exhaustion with the 10-minute fallback instead of becoming provider-scoped `insufficient_quota`. Raw trailer text stays inside the parser. Unqualified exhaustion, transient quota preconditions and request-specific preconditions such as MCP configuration errors stay 400 and stop.
-Coverage: `tests/routing/router-combo-failover-classification.test.ts`, `tests/providers/devin-hardening.test.ts`, `tests/server/error-fidelity.test.ts`, `tests/codex-integration/combo-codex-exhaustion-cooldown.test.ts`, `tests/server/server-combo-quota-code-provenance.test.ts`, and `tests/responses/responses-combo-run-turn-classified-failure.test.ts`.
+Coverage: tests/routing/router-combo-failover-classification.test.ts, tests/providers/devin-hardening.test.ts, tests/server/error-fidelity.test.ts, tests/codex-integration/combo-codex-exhaustion-cooldown.test.ts, tests/server/server-combo-quota-code-provenance.test.ts, and tests/responses/responses-combo-run-turn-classified-failure.test.ts.
 
 Native Chat child error bodies follow [the owned client-body contract](../data-planes/error-detail.md#client-error-bodies-chat). Combo classification consumes the retained legacy envelope through the ordinary bounded reader, while headers and response identity retain their original owners.
 
@@ -418,7 +418,7 @@ requires the in-process proxy-error marker as well as the header: an upstream 42
 ordinary failover by supplying the same header. The wire body remains `rate_limit_exceeded`.
 The message says no additional provider request was sent when the current request already has
 physical sends; an admission refusal before its first send retains the no-provider wording.
-Coverage: `tests/responses/chat-native-spend.test.ts` and `tests/responses/responses-spend-contract-c.test.ts`.
+Coverage: tests/responses/chat-native-spend.test.ts and tests/responses/responses-spend-contract-c.test.ts.
 
 For a named hosted Advisor, union capability admission counts only destinations that can forward the scoped declaration. An otherwise eligible text-only destination can still receive an image-omission fallback under `degrade`.
 
@@ -453,7 +453,7 @@ on either the terminal event or the response snapshot vetoes degenerate and zero
 When both carriers allow replay, `max_output_tokens` on either carrier takes the zero-output limit
 path and retains its dedicated error code. With prelude output, the limit commits the stream.
 Hold expiry commits the original stream. The next hop remains subject to eligibility and send budget.
-Coverage: `tests/routing/combo-committed-terminal-cooldown.test.ts`, `tests/routing/combo-stream-preflight.test.ts`,
-and `tests/routing/combo-stream-prelude-guards.test.ts`.
+Coverage: tests/routing/combo-committed-terminal-cooldown.test.ts, tests/routing/combo-stream-preflight.test.ts,
+and tests/routing/combo-stream-prelude-guards.test.ts.
 
 Native WebSocket rate-limit metadata preserves recognized ChatGPT plan labels, including prolite and promax, and drops unknown labels.

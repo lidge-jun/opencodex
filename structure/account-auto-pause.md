@@ -22,7 +22,7 @@ plugin upstream rewriter was registered at capture and the registration epoch in
 `src/plugins/upstream-hooks.ts` is unchanged when the response arrives. Nested capture sites that see the same physical response count it once
 per account, and an observer without a final-send report never attributes a response another
 observer had reported. Regression coverage:
-`tests/responses/responses-account-auto-pause-wire-owner.test.ts`.
+tests/responses/responses-account-auto-pause-wire-owner.test.ts.
 
 DeepSeek's expiring image uploads during adapter construction use the captured credential
 selection fence, but are not inference attempts and do not contribute to account refusal
@@ -83,8 +83,8 @@ which only the reauthentication branch of `runLogin` in `src/oauth/index.ts` set
 identity binding writes without it) and the reauthentication branch of
 `src/codex/auth-api/login-flow.ts`. A cleared pause publishes `publishOAuthAccountPauseChange` after the
 write commits. An operator pause has no details and stays. Coverage:
-`tests/oauth/oauth-account-resume-if-healthy.test.ts`, `tests/codex-integration/codex-resume-if-healthy.test.ts`,
-`tests/helpers/codex-relogin-pause.ts` and `tests/cli/cli-account-pool-verbs.test.ts`.
+tests/oauth/oauth-account-resume-if-healthy.test.ts, tests/codex-integration/codex-resume-if-healthy.test.ts,
+`tests/helpers/codex-relogin-pause.ts` and tests/cli/cli-account-pool-verbs.test.ts.
 
 ## Opt-in permanent refusal recovery
 
@@ -118,8 +118,8 @@ Each successful key pause or resume also invalidates that account’s cached and
 key-limit observations, preserving sibling accounts.
 API-key selectors and reactive/proactive failover exclude disabled pool entries, including request-local round-robin allocation. A distributed refusal pauses its exact sending entry even when a different key is active, under the existing selection-revision fence. Recovery allocates a healthy sibling and reacquires its pacing lease before dispatch.
 When every key in a pool is paused, no paused key is dispatched. One pre-existing exception: the opt-in Responses xAI image/video bridge resolves its key when the media call is planned (`src/images/plan.ts`) and reuses it at fulfillment (`src/images/fulfill.ts`, `src/images/loop.ts`), so a pause that lands between planning and fulfillment does not stop that already-planned call. A request with no other eligible route fails closed with 403 `permission_error` before keyed wire transport; API-key selection never falls back to ambient environment credentials or Application Default Credentials. Manual pause or resume clears key cooldowns and rotation cursors, and purges model and quota caches on active key transition. Quota probing skips disabled keys while preserving fresh last-good cached quota.
-Regression coverage: `tests/oauth/oauth-account-auto-pause.test.ts` and
-`tests/responses/responses-account-auto-pause.test.ts` and `tests/providers/api-key-auto-pause-distribution.test.ts`.
+Regression coverage: tests/oauth/oauth-account-auto-pause.test.ts and
+tests/responses/responses-account-auto-pause.test.ts and tests/providers/api-key-auto-pause-distribution.test.ts.
 
 ## Policy-change fence
 
@@ -147,8 +147,8 @@ Codex pool ownership binds the bearer, the `chatgpt-account-id` workspace and an
 project selector at capture and in the final-send report. A malformed map suppresses automatic pause
 until the next valid write mints fresh revisions. A raw editor that bypasses the lock and finishes a
 disable/re-enable between two observations stays undetectable.
-Regression coverage: `tests/oauth/oauth-account-auto-pause-revision.test.ts` and
-`tests/config/config-account-auto-pause-revisions.test.ts`.
+Regression coverage: tests/oauth/oauth-account-auto-pause-revision.test.ts and
+tests/config/config-account-auto-pause-revisions.test.ts.
 
 ## Auto-paused account recovery
 
@@ -157,7 +157,7 @@ ms timestamp) beside the existing pause flag. The OAuth account list API also re
 the sibling `pauseEvidence` when present. The dashboard shows a validated appeal link on the
 paused account row with a localized label when vendor text is absent or rejected.
 The CLI preserves `pauseDetails` and includes the
-reason in account listings. `tests/server/management-account-auto-pause.test.ts` covers the
+reason in account listings. tests/server/management-account-auto-pause.test.ts covers the
 OAuth evidence projection and its removal after resume.
 `src/server/management/oauth-account-routes.ts` also serves
 `PUT /api/providers/keys/pause` with provider `name`, key `id` and boolean `paused`, through
