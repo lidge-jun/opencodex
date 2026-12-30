@@ -861,7 +861,7 @@ describe("translateStructuredEditCall", () => {
       "-old",
       "+new",
       "--- a/b.txt",
-      "",
+      ...["", "", "", "", "index 1..2 100644"],
       "+++ b/b.txt",
       "@@ -1 +1 @@",
       "-x",
@@ -1054,21 +1054,10 @@ describe("translateStructuredEditCall", () => {
   });
 
   test("prefixes unprefixed Add File body lines with +", () => {
-    expect(sanitizeCodexApplyPatch([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "---",
-      "title: hello",
-      "---",
-      "*** End Patch",
-    ].join("\n"))).toBe([
-      "*** Begin Patch",
-      "*** Add File: hello.txt",
-      "+---",
-      "+title: hello",
-      "+---",
-      "*** End Patch",
-    ].join("\n"));
+    const add = (...body: string[]) => ["*** Begin Patch", "*** Add File: hello.txt", ...body, "*** End Patch"].join("\n");
+    expect(sanitizeCodexApplyPatch(add("---", "title: hello", "---"))).toBe(add("+---", "+title: hello", "+---"));
+    expect(sanitizeCodexApplyPatch(add("+++ b/c", "+one", "---", "two"))).toBe(add("+++ b/c", "+one", "+---", "+two"));
+    for (const body of [["+++ b/hello.txt", "+one"], ["+one", "---"]]) expect(sanitizeCodexApplyPatch(add(...body))).toBe(add("+one"));
   });
 
   test("infers Add File from +++ b/ with only added lines and no --- a/", () => {

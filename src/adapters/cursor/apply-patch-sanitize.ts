@@ -62,24 +62,32 @@ function isGitPreambleLine(line: string): boolean {
 /** Marks hunk edits. There `--- a/x` deletes `-- a/x`; it opens a file only right before `+++ b/x` or `@@`. */
 function markHunkEdits(lines: readonly string[]): boolean[] {
   let named = false;
-  let inAdd = false;
+  let added = "";
   let inHunk = false;
+  const following = (index: number) => {
+    let next = index + 1;
+    while (lines[next] === "" || GIT_META_PREFIX.test(lines[next] ?? "")) next += 1;
+    return lines[next] ?? PATCH_END;
+  };
   const opensFile = (index: number) => {
-    const next = lines.slice(index + 1, index + 5).find(line => line !== "" && !GIT_META_PREFIX.test(line)) ?? "";
+    const next = following(index);
     return next.startsWith("@@") || (lines[index]!.startsWith("---") && next.startsWith("+++") && GIT_FILE_HEADER.test(next));
   };
+  // A `+` line of a new file is content, unless it repeats the name of that file.
+  const isAdded = (line: string) => added !== "" && line.startsWith("+") && !added.endsWith(parseGitSidePath(line, "b") ?? "\n");
+  const endsFile = (line: string) => line.startsWith("*** ") || isFenceLine(line) || GIT_FILE_HEADER.test(line);
   return lines.map((line, index) => {
     if (line === PATCH_BEGIN || line === PATCH_END || isFenceLine(line)) {
       named = false;
-      inAdd = false;
+      added = "";
       inHunk = false;
-    } else if (isCodexFileOpLine(line) || line.startsWith("diff --git ") || (GIT_FILE_HEADER.test(line) && (!inHunk || opensFile(index)))) {
+    } else if (isCodexFileOpLine(line) || line.startsWith("diff --git ") || (GIT_FILE_HEADER.test(line) && (opensFile(index) || (!inHunk && !isAdded(line))))) {
       named = true;
-      inAdd = line.startsWith("*** Add File:");
+      added = line.startsWith("*** Add File:") ? rewriteCodexFileOpLine(line) : "";
       inHunk = false;
     } else if (line.startsWith("@@")) {
       inHunk = true;
-    } else if (inAdd && line === "---" && (lines[index - 1]?.startsWith("+") || lines[index + 1]?.startsWith("+"))) {
+    } else if (added && line === "---" && lines[index - 1]?.startsWith("+") && endsFile(following(index))) {
       return false;
     } else if ((named || inHunk) && /^[-+ ]/.test(line)) {
       inHunk = true;
