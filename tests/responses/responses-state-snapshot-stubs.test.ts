@@ -13,6 +13,8 @@ import {
   setResponseStateSnapshotByteCapForTests,
 } from "../../src/responses/state";
 import { responseSpillDirectory } from "../../src/responses/spill-store";
+import { assembleSnapshot } from "../../src/responses/state/snapshot-select";
+import type { StoredResponseState } from "../../src/responses/state";
 import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -28,6 +30,25 @@ function rememberLarge(id: string, text: string): void {
     { force: true },
   );
 }
+
+test("snapshot growth preserves UTF-8 bytes, stub priority and journal ID order at the exact cap", () => {
+  const stub = { kind: "spill-failed" as const, createdAt: 1 };
+  const newest = { createdAt: 3, items: ["🌊\\\"漢"] };
+  const resident = { kind: "resident" as const, sizeBytes: 1, serializedBytes: 1 };
+  const states = new Map<string, StoredResponseState>([
+    ["stub", { ...stub, sizeBytes: 1 }],
+    ["older", { ...resident, createdAt: 2, items: [] }],
+    ["最新", { ...resident, ...newest }],
+    ["private", { ...resident, ...newest, connectionOwned: true }],
+  ]);
+  const entries = [["stub", stub], ["最新", newest]];
+  const cap = entries.reduce((sum, entry) => sum + Buffer.byteLength(JSON.stringify(entry)), 0);
+  const result = assembleSnapshot(states, cap, cap);
+  expect(result.ids).toEqual(["stub", "最新"]);
+  expect(result.payload.toString()).toBe(JSON.stringify({ version: 2, states: entries }));
+  expect(assembleSnapshot(states, cap - 1, cap).ids).toEqual(["stub"]);
+  expect(assembleSnapshot(states, 0, cap).payload.toString()).toBe('{"version":2,"states":[]}');
+});
 
 describe("Responses snapshot spill stub retention", () => {
   // Sandbox OPENCODEX_HOME: the state store snapshots to disk, and these tests must never
