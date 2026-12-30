@@ -2,8 +2,8 @@ import type { KeyboardEvent, ReactNode, Ref } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Home01Icon, LaptopIcon } from "@hugeicons/core-free-icons";
 import { IconCheck, IconExternal } from "../../icons";
-import { useT } from "../../i18n/shared";
-import { cn } from "@/lib/utils";
+import { useT } from "../../i18n/translation-context";
+import { cn } from "@/lib/class-names";
 import { IconTile } from "./primitives";
 
 const homeIcon = <HugeiconsIcon icon={Home01Icon} size={18} strokeWidth={1.8} aria-hidden="true" />;

@@ -14,7 +14,7 @@ import { withHistoryWriteSerialization } from "../history-lock";
 import { shouldSyncCodexOnStart } from "../desired-state";
 import { siblingOfLivePort, siblingSkipMessage } from "../sibling-start";
 import { withCatalogWriteSerialization } from "../catalog-write-serialization";
-import { restoreCodexCatalogWithPermit } from "../catalog/sync";
+import { restoreCodexCatalogWithPermit } from "../catalog/restore";
 import { readCodexCatalogPath } from "../catalog/parsing";
 import { notifyCatalogPublication } from "../catalog/publication-observer";
 import { withCodexWriteLock, CodexWriteLockSkipped } from "../codex-write-lock";

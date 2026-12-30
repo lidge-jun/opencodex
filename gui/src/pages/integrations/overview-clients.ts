@@ -1,5 +1,5 @@
 import { canDisconnectClient, cursorClientState, fileClientState, nativeClientState } from "../../../../src/integrations/client-contract";
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 import type { VisualIntegrationState } from "./IntegrationStateBadge";
 import {
   FILE_INTEGRATION_CLIENTS,

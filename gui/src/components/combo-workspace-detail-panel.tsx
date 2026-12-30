@@ -13,14 +13,14 @@ import {
   validateComboDraft,
 } from "../combo-workspace-data";
 import { IconChevron, IconTrash } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Notice, Switch } from "../ui";
 import type { ModelOption, ProviderOption } from "./combo-workspace-types";
 import { ComboCapabilities, EffortSelect } from "./combo-workspace-controls";
 import { ComboRoutingEditor } from "./combo-workspace-fallback";
 import { applySavedTargetOrder, mergeComboDraft } from "./combo-workspace-merge";
 import { ComboJevDecisionSection } from "./combo-workspace-jev-decision";
-import { clampedNumberInput, comboDraftErrorText } from "./combo-workspace-utils";
+import { clampedNumberInput, comboDraftErrorText } from "./combo-draft";
 import type { JevDecisionRow } from "../jev-decision-service";
 import { JevStatsPanel } from "./jev-stats-panel";
 import { ComboProtocolPlan } from "./protocols/ComboProtocolPlan";

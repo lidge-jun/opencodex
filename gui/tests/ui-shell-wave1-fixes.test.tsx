@@ -8,7 +8,7 @@ import { LanguageProvider } from "../src/i18n/provider";
 import type { SessionSummary } from "../src/components/session-inspector/api";
 import Sessions from "../src/pages/Sessions";
 import Debug from "../src/pages/Debug";
-import type { DebugSettings } from "../src/pages/debug-shared";
+import type { DebugSettings } from "../src/pages/debug-streams";
 
 let dom: DomHarness;
 let win: Window;

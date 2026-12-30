@@ -1,4 +1,4 @@
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { isAccountProvider, type WorkspaceItem } from "./catalog";
 import { isLocalProvider } from "./kind";
 import { isSubscriptionCliProvider } from "./subscription-cli";

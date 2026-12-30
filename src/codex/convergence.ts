@@ -22,13 +22,12 @@ import {
   sealCatalogGatherEvidenceSession,
   type CatalogFilesystemEvidenceSession,
 } from "./catalog/filesystem-evidence";
+import { CatalogGatherBusyError, gatherRoutedModelsForCatalogGather } from "./catalog/routed-gather";
 import {
-  CatalogGatherBusyError,
   createCatalogGatherAuthorityIdentity,
-  gatherRoutedModelsForCatalogGather,
   type CatalogGatherProviderAuthOutcome,
   type CatalogGatherProviderModelOutcome,
-} from "./catalog/provider-fetch";
+} from "./catalog/gather-capture";
 import { filterCodexCatalogVisibleModels } from "./catalog/model-visibility";
 import { legacyCatalogBackupPath } from "./catalog/parsing";
 import { multiAgentV2EnabledFromConfigText } from "./features";

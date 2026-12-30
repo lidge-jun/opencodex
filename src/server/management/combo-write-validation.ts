@@ -25,7 +25,7 @@ import { parseVisionSidecarTargets, sparseComboConfig } from "./combo-routes-sup
 import { comboRevision } from "./combo-takeover";
 import { decisionModelRouteError, normalizeDecisionModelSelector } from "./decision-model-validation";
 import { shadowCallTargetError } from "./shadow-call-validation";
-import { isPlainRecord } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 interface ComboWriteConditions {
   id: string;

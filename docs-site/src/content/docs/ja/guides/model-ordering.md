@@ -10,7 +10,7 @@ Codex モデルピッカーは opencodex 設定に書かれたプロバイダー
 ## Codex が適用するルール
 
 Codex の models-manager はピッカーに表示されるカタログ項目を `priority` 昇順でソートします。
-カタログ配列順は捨てるため、生成された JSON 配列で項目を前に動かしてもピッカーでは前に移動しません。この制約は `src/codex/catalog/sync.ts` に直接記録されています。
+カタログ配列順は捨てるため、生成された JSON 配列で項目を前に動かしてもピッカーでは前に移動しません。この制約は `src/codex/catalog/build-entries.ts` に直接記録されています。
 
 そのため opencodex は配列位置ではなくより低い priority を付与してフィーチャー位置を制御します。
 この表の固定値と以下の例は、有効な account selector がない構成を説明します。`N` 個の selector が
@@ -26,10 +26,10 @@ selector がない場合の priority は次のとおりです。
 
 | カタログ項目 | Priority | 根拠 |
  --- | ---: | --- |
-| `subagentModels[i]` | `i`(`0` から `15`) | `src/codex/catalog/sync.ts` の featured rank map |
-| その他のルーティングモデル | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/sync.ts` のルーティング項目生成 |
-| デフォルトネイティブ GPT スラッグ | `sourcePriority` | `src/codex/catalog/sync.ts` のネイティブ項目生成 |
-| featured リストがあるとき選択されていないネイティブモデル | 最小 `featured.length + 100` | `src/codex/catalog/sync.ts` のネイティブカタログマージ |
+| `subagentModels[i]` | `i`(`0` から `15`) | `src/codex/catalog/build-entries.ts` の featured rank map |
+| その他のルーティングモデル | `5` (`16`: `subagentModels.length > 5`) | `src/codex/catalog/build-entries.ts` のルーティング項目生成 |
+| デフォルトネイティブ GPT スラッグ | `sourcePriority` | `src/codex/catalog/build-entries.ts` のネイティブ項目生成 |
+| featured リストがあるとき選択されていないネイティブモデル | 最小 `featured.length + 100` | `src/codex/catalog/build-entries.ts` のネイティブカタログマージ |
 
 管理 API は `src/server/management/subagent-model-routes.ts` の `slice(0, MAX_SUBAGENT_MODELS)` で `subagentModels` を最大
 16 個に制限します。これは最初の 16 モデルオーバーライドだけを広告する Codex `spawn_agent` サーフェスと合致します。
@@ -39,7 +39,7 @@ selector がない場合の priority は次のとおりです。
 
 一般ルーティングモデルはすべて priority `5` なので同点ソートが必要です。カタログ項目を作る前に
 `gatherRoutedModels()` がルーティングモデル一覧をプロバイダー名順、次にモデル ID 順でアルファベットソートします
-(`src/codex/catalog/provider-fetch.ts`)。
+(`src/codex/catalog/routed-gather.ts`)。
 
 したがって次の設定の順序は最終ソートに影響しません。
 
@@ -48,14 +48,14 @@ selector がない場合の priority は次のとおりです。
 
 その後 `orderForSubagents()` が stable sort を使い、フィーチャー済みモデルを `subagentModels` に書いた順に
 前に動かします。フィーチャー以外のモデルは前に決定されたプロバイダー/ID アルファベット相対順序を保ちます
-(`src/codex/catalog/sync.ts`)。項目生成時の featured rank も priority `0` から `15` に変換されるため
+(`src/codex/catalog/build-entries.ts`)。項目生成時の featured rank も priority `0` から `15` に変換されるため
 Codex の priority ソートでもこの先頭順序は保存されます。
 
 ## 公開可否と順序は別物
 
 `selectedModels` と `disabledModels` はどのルーティングモデルを公開するか決めるだけで、ソートを制御しません。
 `filterCatalogVisibleModels()` は 2 つの選択リストを `Set` ルックアップに変換し、配列をランクとして使わず
-収集した一覧をフィルタします(`src/codex/catalog/provider-fetch.ts`)。
+収集した一覧をフィルタします(`src/codex/catalog/model-visibility.ts`)。
 
 したがって `selectedModels` や `disabledModels` の配列順序を変えてもピッカー位置は変わりません。
 変わり得るのはモデルの包含可否だけです。

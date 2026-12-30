@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import {
   modelDisplayNameValidationKey,
   type ModelRow,
-} from "../pages/models-shared";
+} from "../pages/model-options";
 
 interface ModelDisplayNameDialogProps {
   model: ModelRow;

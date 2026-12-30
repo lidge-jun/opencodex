@@ -5,7 +5,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import QuotaSummaryBar, { QuotaSummaryChips } from "../src/components/quota-summary-bar/QuotaSummaryBar";
 import { en } from "../src/i18n/en";
-import { I18nContext, interpolate, type TFn, type TKey } from "../src/i18n/shared";
+import { I18nContext, interpolate, type TFn, type TKey } from "../src/i18n/translation-context";
 import { freshQuotaReportsFromResponse } from "../src/provider-workspace/report";
 import { buildQuotaSummary } from "../src/quota-summary";
 

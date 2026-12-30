@@ -6,7 +6,7 @@ import {
   MIN_VISION_TIMEOUT_MS,
 } from "../../../src/vision/timeout-bounds";
 import { readJsonOrThrow } from "../fetch-json";
-import type { TKey } from "../i18n/shared";
+import type { TKey } from "../i18n/translation-context";
 import { shadowSourceModelList, type ShadowCallSourceOption } from "./shadow-call-source";
 import type { AnthropicInstanceId, AnthropicPoolOptions } from "./claude-manual-env";
 

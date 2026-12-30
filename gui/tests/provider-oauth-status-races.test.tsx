@@ -4,7 +4,7 @@ import { act, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Root } from "react-dom/client";
 import { useProvidersFetch } from "../src/pages/use-providers-fetch";
 import { useProvidersOAuth } from "../src/pages/use-providers-oauth";
-import type { OAuthStatus } from "../src/pages/providers-shared";
+import type { OAuthStatus } from "../src/pages/provider-auth";
 import { configureApiTargets, resetApiAuthFetchForTests } from "../src/api";
 import { standaloneApiTargets } from "../src/api-targets";
 

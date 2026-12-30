@@ -6,7 +6,8 @@ import { forwardLinkRequestHeaders, forwardLinkUpgradeHeaders } from "../../src/
 import { classifyUsageClient, normalizeRecordedClient, usageClientLogContext, usageClientName } from "../../src/usage/client";
 import { MAX_PARTITION_APP_KEYS, MAX_USAGE_APP_NAMES, usageApp, projectUsageApps, usageAppIdentity } from "../../src/usage/app-breakdown";
 import { normalizePersistedUsageRow, readUsageEntries, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
-import { createUsageSummaryAccumulator, projectUsageSummary, summarizeUsage } from "../../src/usage/summary";
+import { createUsageSummaryAccumulator, projectUsageSummary } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { parseUsageSource } from "../../src/usage/source-filter";
 import { createSourceFacetAccumulator } from "../../src/usage/source-facets";
 import { addFinalRequestLog, addRequestLog, aggregateAttemptUsage, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage, type RequestLogEntry } from "../../src/server/request-log";

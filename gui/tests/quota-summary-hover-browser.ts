@@ -24,7 +24,7 @@ try {
     import { createRoot } from "react-dom/client";
     import { QuotaSummaryChips } from "../../src/components/quota-summary-bar/QuotaSummaryBar";
     import { en } from "../../src/i18n/en";
-    import { interpolate } from "../../src/i18n/shared";
+    import { interpolate } from "../../src/i18n/translation-context";
     const t = (key, vars) => interpolate(en[key], vars);
     const rows = Array.from({ length: 8 }, (_, i) => ({
       provider: "fixture-" + i, label: i === 7 ? "Provider with a particularly long configured display name" : i ? "Provider " + i : "opencode go", severity: i === 7 ? "ok" : "critical",

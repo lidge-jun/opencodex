@@ -14,7 +14,7 @@ import { routedProviderConfig } from "../../src/providers/routed-config";
 import { parseRequest } from "../../src/responses/parser";
 import { handleResponses } from "../../src/server/responses";
 import { handleChatCompletions } from "../../src/server/chat-completions";
-import { fetchWithHeaderTimeout } from "../../src/server/responses/fetch-helpers";
+import { fetchWithHeaderTimeout } from "../../src/server/responses/header-timeout";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 

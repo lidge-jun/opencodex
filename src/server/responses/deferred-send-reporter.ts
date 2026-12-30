@@ -46,3 +46,15 @@ export function physicalSendAccounting(reporter: PhysicalSendReporter, deferred?
     permitDispatched = Boolean(deferred?.permit);
   } : undefined };
 }
+
+export function storedPoolReplayDispatchNotifier(
+  state: { kind: "main" | "stored" | null },
+  options: { onStoredPool401ReplayDispatched?: () => void },
+): () => void {
+  let notified = false;
+  return () => {
+    if (state.kind !== "stored" || notified) return;
+    notified = true;
+    options.onStoredPool401ReplayDispatched?.();
+  };
+}

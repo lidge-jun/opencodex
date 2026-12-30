@@ -1,4 +1,4 @@
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { IconExternal } from "../../icons";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import { matchingWorkspacePreset, type CatalogPreset } from "../provider-catalog/provider-presets";

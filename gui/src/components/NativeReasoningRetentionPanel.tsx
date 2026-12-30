@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { Switch } from "../ui";
 import { createBoundedFetch } from "../bounded-fetch";
-import { requireJson } from "../pages/dashboard-shared";
+import { requireJson } from "../pages/dashboard-settings";
 
 interface Settings { modelSwitch: boolean; accountSwitch: boolean }
 function readSettings(payload: unknown): Settings {

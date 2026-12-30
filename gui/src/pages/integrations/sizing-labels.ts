@@ -1,4 +1,4 @@
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 
 export type SizingTier = "fast" | "standard" | "frontier";
 export type SizingEffortIntent = "glance" | "measured" | "thorough" | "exhaustive";

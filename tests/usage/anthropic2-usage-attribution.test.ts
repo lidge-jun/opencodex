@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { baseProviderLabel, canonicalUsageProviderLabel, poolAccountProviderLabel } from "../../src/providers/label";
-import { summarizeUsage, projectUsageSummary } from "../../src/usage/summary";
+import { projectUsageSummary } from "../../src/usage/summary";
+import { summarizeUsage } from "../helpers/usage-summary";
 import { createTimelineAccumulator, parseTimelineQuery } from "../../src/usage/timeline";
 import { resolveMatchedPrice } from "../../src/usage/cost";
 import { EXPECTED_PRICE_OVERLAYS, type ExpectedPriceOverlay } from "../../src/usage/expected-prices";

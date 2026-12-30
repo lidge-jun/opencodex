@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconFilter } from "../../icons";
 import type { ProviderSortMode } from "../../provider-workspace/catalog";
 import type { PricingFilter, StatusFilter, TypeFilter } from "./types";

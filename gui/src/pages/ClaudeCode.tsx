@@ -2,7 +2,7 @@ import ClaudeInterceptStart from "../components/ClaudeInterceptStart";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useClaudeConnection } from "./use-claude-connection";
 import { Notice, Switch } from "../ui";
-import { useI18n, useT, LOCALES, type TKey } from "../i18n/shared";
+import { useI18n, useT, LOCALES, type TKey } from "../i18n/translation-context";
 import { readJsonOrThrow } from "../fetch-json";
 import { readSessionListCacheEntry, writeSessionListCacheEntry } from "../session-list-cache";
 import { useDataSurface } from "../data-surface";

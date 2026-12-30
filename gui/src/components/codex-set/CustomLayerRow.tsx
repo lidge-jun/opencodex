@@ -1,4 +1,4 @@
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { utf8Length } from "./custom-layer-state";
 import type { CustomLayerDto } from "../../pages/codex-set-prompt";
 

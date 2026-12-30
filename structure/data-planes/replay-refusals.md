@@ -46,7 +46,7 @@ response carries no explicit veto. The client can then retry a turn that may alr
 `upstream_response_refused` and an explicit veto on either code always use 429/false.
 An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
 
-`src/server/responses/fetch-helpers.ts`, the Google and Kiro attempt wrappers, image-model
+`src/server/responses/header-timeout.ts`, the Google and Kiro attempt wrappers, image-model
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.
 When a dispatched POST hits the response header deadline in `fetchWithHeaderTimeout`, the proxy logs
 the timeout in milliseconds and the upstream host before refusing to replay the request.

@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { useI18n } from "../i18n/shared";
+import { useI18n } from "../i18n/translation-context";
 import { nativeMainTranslator } from "../i18n/native-main-copy";
 import { NativeMainProfileSession } from "../native-main-profile-session";
 import { NativeMainProfilesView } from "./native-main-profiles-view";

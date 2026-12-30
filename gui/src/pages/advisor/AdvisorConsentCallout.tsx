@@ -1,8 +1,8 @@
 import { HugeiconsIcon } from "@hugeicons/react";
 import { SecurityCheckIcon } from "@hugeicons/core-free-icons";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
-import { cn } from "../../lib/utils";
+import { cn } from "../../lib/class-names";
 
 export function AdvisorConsentCallout({ agreed, disabled, onChange }: {
   agreed: boolean;

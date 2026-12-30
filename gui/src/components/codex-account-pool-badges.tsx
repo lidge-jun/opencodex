@@ -1,9 +1,9 @@
 import { useCountdownNow } from "../hooks/useCountdownNow";
-import type { Locale, TFn } from "../i18n/shared";
+import type { Locale, TFn } from "../i18n/translation-context";
 import { IconTicket } from "../icons";
-import type { CodexAccountEntry } from "./codex-account-pool-types";
+import type { CodexAccountEntry } from "../hooks/useCodexAccountPool";
 import { formatCreditDate, formatCreditDateTime } from "../intl-formatters";
-import { creditExpiry } from "./codex-account-pool-utils";
+import { creditExpiry } from "./codex-reset-credits";
 
 export function CreditExpiry({ expiresAt, template, locale, t }: {
   expiresAt: string;

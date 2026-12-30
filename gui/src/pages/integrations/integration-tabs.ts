@@ -1,4 +1,4 @@
-import type { TKey } from "../../i18n/shared";
+import type { TKey } from "../../i18n/translation-context";
 import type { FileIntegrationClientId } from "./FileIntegrationPage";
 
 export type IntegrationTab =

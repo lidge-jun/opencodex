@@ -1,5 +1,5 @@
 import { IconExternal, IconLink } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { useCopyFeedback } from "./use-copy-feedback";
 import type { BrowserLaunch } from "../oauth-browser-launch";
 

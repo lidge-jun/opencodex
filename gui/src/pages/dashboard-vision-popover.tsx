@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { computeSelectMenuStyle } from "../select-position";
-import { VISION_TIMEOUT_MS_MAX, VISION_TIMEOUT_MS_MIN } from "./dashboard-shared";
+import { VISION_TIMEOUT_MS_MAX, VISION_TIMEOUT_MS_MIN } from "./dashboard-settings";
 
 /** The Vision sidecar's advanced numbers (descriptions per turn, timeout) as a floating popover. */
 export function VisionAdvancedPopover({ t, open, triggerRef, onClose, maxValue, maxInvalid, timeoutValue, timeoutInvalid, disabled, setMaxDraft, setMaxInvalid, setTimeoutDraft, setTimeoutInvalid, commitMaxDescriptions, commitTimeout }: {

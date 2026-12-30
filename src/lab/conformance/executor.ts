@@ -1,5 +1,5 @@
 import { createOpenAIChatAdapter } from "../../adapters/openai-chat";
-import { createResponsesPassthroughAdapter } from "../../adapters/openai-responses";
+import { createResponsesPassthroughAdapter } from "../../adapters/openai-responses/passthrough";
 import { bridgeToResponsesSSE, buildResponseJSON } from "../../bridge";
 import { anthropicToResponsesTranslation } from "../../claude/inbound";
 import { responsesSseToAnthropicSse } from "../../claude/outbound";

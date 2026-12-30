@@ -4,7 +4,7 @@ import type { UnifiedIntegrationState } from "../../../../src/integrations/unifi
 import { useDataSurface } from "../../data-surface";
 import { DataSurfaceSkeleton } from "../../components/data-surface";
 import { StatusPill, type StatusPillTone } from "../../components/shared/StatusPill";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Notice } from "../../ui";
 import {
   loadGatewayClients,

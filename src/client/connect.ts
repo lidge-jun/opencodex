@@ -45,7 +45,7 @@ import {
   withClientConnectAttempt, withClientDisconnectAttempt, withClientLifecycle, withClientLifecycleSync,
   type ClientLifecycleHeld, type ClientLifecycleLockDeps,
 } from "./lifecycle-lock";
-import { invalidateCodexModelsCache, invalidateCodexModelsCacheWithPermit } from "../codex/catalog/sync";
+import { invalidateCodexModelsCache, invalidateCodexModelsCacheWithPermit } from "../codex/catalog/retained-sync";
 import { desktopLifecycleRefusal } from "./desktop-refusal";
 import { withCatalogWriteSerialization } from "../codex/catalog-write-serialization";
 import {

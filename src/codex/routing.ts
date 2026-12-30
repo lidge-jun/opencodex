@@ -10,7 +10,7 @@ import { clearCodexAccountPin, pinnedCodexAccountId } from "./account-priority";
 import { codexAccountUnusableReason, isCodexAccountUsable, type CodexAccountUsabilityOptions } from "./account-usability";
 import { markAccountNeedsReauth } from "./account-runtime-state";
 import { codexAccountPinDrainReason } from "./routing/pin-drain";
-import { POOL_KEY_CODEX, notePoolRotationFailure } from "./pool-rotation";
+import { POOL_KEY_CODEX, notePoolRotationFailure } from "../oauth/pool-kernel";
 import { getAccountQuota, isRetiredCodexSparkModel } from "./quota";
 import { MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { isSelectableCodexPoolAccount } from "./account-id";

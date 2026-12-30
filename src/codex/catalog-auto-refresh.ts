@@ -252,7 +252,7 @@ async function tick(): Promise<void> {
     if (ownProviderRefresh) {
       // The discovery path of GET /api/models: it refreshes provider caches and applies the
       // new-model policy. Stop here, because everything below can write CODEX_HOME.
-      const { fetchAllModels } = await import("../server/management/shared");
+      const { fetchAllModels } = await import("../server/management/model-discovery");
       if (entryGeneration !== generation) return;
       await fetchAllModels(config, {
         isCurrent: () => entryGeneration === generation,

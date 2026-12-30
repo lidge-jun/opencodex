@@ -1,7 +1,7 @@
 import { useCallback, useId, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import type { CodexAccountEntry } from "../../hooks/useCodexAccountPool";
-import { useI18n, useT, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type TKey } from "../../i18n/translation-context";
 import { cachedDateFormatter } from "../../intl-formatters";
 import { formatQuotaPercent } from "../../quota-summary";
 import { IconChevron } from "../../icons";

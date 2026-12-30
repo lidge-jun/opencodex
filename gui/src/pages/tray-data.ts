@@ -1,8 +1,8 @@
 import { isQuotaPercentExhausted } from '../quota/unified-model';
 import { createBoundedFetch } from '../bounded-fetch';
-import type { CompanionSettings } from './usage-companion-utils';
-import type { AccountQuota } from '../codex-quota-utils';
-import { normalizeQuotaForPlan } from '../codex-quota-utils';
+import type { CompanionSettings } from './companion-timeline';
+import type { AccountQuota } from '../codex-quota-scoring';
+import { normalizeQuotaForPlan } from '../codex-quota-scoring';
 import { formatRemainingTime } from '../intl-formatters';
 
 export type TrayTotals = Partial<Record<'requests' | 'totalTokens' | 'inputTokens' | 'outputTokens' | 'cachedInputTokens' | 'cacheReadInputTokens' | 'estimatedCostUsd' | 'measuredRequests' | 'pricedRequests' | 'coverageRatio', number>>;

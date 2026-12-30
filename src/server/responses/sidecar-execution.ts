@@ -62,7 +62,7 @@ import {
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { bindRouteReasoningReplayScope, adapterNeedsForcedContinuation, adapterNeedsToolCallContinuation } from "./core-replay";
 import { namespacedToolName, toolChoiceCandidates, toolChoiceToolPredicate } from "../../types";
-import { providerFetch } from "./fetch-helpers";
+import { providerFetch } from "./provider-fetch";
 import { createAnthropicImageRecovery } from "./image-context-recovery";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import { sealCredentialRefusal } from "../credential-recovery-attempt";

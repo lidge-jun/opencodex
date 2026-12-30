@@ -1,10 +1,10 @@
 import { createPortal } from "react-dom";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { modelLabel } from "../../model-display";
-import type { Locale, TFn } from "../../i18n/shared";
+import type { Locale, TFn } from "../../i18n/translation-context";
 import { formatTokens } from "../../format-tokens";
 import { SegmentedControl } from "@/components/ui-v2/segmented-control";
-import { cn } from "@/lib/utils";
+import { cn } from "@/lib/class-names";
 import {
   formatOptionalTokens, tokenTotalOrUnknown, chartTipPosition, dayDetail, dayModelDisplayTokens, dayModelTokenCoverage, formatCalendarDate, niceCeiling,
   type Heatmap, type HeatmapCell, type UsageDay,
