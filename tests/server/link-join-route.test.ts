@@ -55,6 +55,7 @@ function tunnelFor(order: string[]) {
 /** Return the link-auth challenge before accepting the issued key. */
 function challengedFetch(order?: string[]) {
   return async (_input: RequestInfo | URL, init?: RequestInit) => {
+    expect(init).toMatchObject({ proxy: false });
     const authed = new Headers(init?.headers).get("x-opencodex-api-key") === KEY;
     order?.push(authed ? "readyz:key" : "readyz:probe");
     return new Response(null, { status: authed ? 200 : 401 });

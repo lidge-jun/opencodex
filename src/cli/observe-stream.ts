@@ -113,7 +113,7 @@ export async function withObserveStream(
     try {
       signal.throwIfAborted();
       const responsePromise = (deps.fetchImpl ?? fetch)(`${origin}${path}?${query}`, {
-        method: "GET", headers: runningProxyUpdateHeaders(), credentials: "omit", redirect: "error", signal: request.signal,
+        method: "GET", headers: runningProxyUpdateHeaders(), proxy: false, credentials: "omit", redirect: "error", signal: request.signal,
       });
       // A test transport or late fetch may settle after abort. Release its body too.
       void responsePromise.then(response => {
