@@ -31,7 +31,7 @@ const shellPass: AdapterEvent[] = [
 ];
 const answerPass: AdapterEvent[] = [{ type: "text_delta", text: "done" }, { type: "done" }];
 
-async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][]) {
+async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][], streamRoutedModelOutput = false) {
   spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ results: [
     { url: "https://novel.example.test/best", title: "Fantasy best list", text: "Rank one: The Archmage" },
   ] }));
@@ -53,7 +53,7 @@ async function turn(parsed: OcxParsedRequest, passes: AdapterEvent[][]) {
   };
   const response = await runWithWebSearch({
     parsed, adapter, backend: "exa", exaApiKey: "fixture", hostedTool: { type: "web_search" },
-    settings: { model: "fixture", reasoning: "low", timeoutMs: 1000 }, maxSearches: 2,
+    settings: { model: "fixture", reasoning: "low", timeoutMs: 1000 }, maxSearches: 3, streamRoutedModelOutput,
     incomingMeta: { headers: new Headers(), translatorBudget: createTestTranslatorBudget() },
   });
   const frames = (await response.text()).split("\n").filter(line => line.startsWith("data: {")).map(line => JSON.parse(line.slice(6)));
@@ -183,6 +183,51 @@ test("a cell inside a parallel client batch never splits it: its result follows 
   const parsed = parseRequest(body([{ role: "user", content: "go" }, call("A"), cell("ws_mid"), call("B"), output("A"), output("B"),
     { type: "message", role: "assistant", content: [{ type: "output_text", text: "done" }] }]));
   expect(callOrder(parsed.context.messages)).toEqual(["user", "assistant[A,ws_mid,B]", "result:A", "result:B", "result:ws_mid", "assistant[text]"]);
+});
+
+const searchRequest = (): OcxParsedRequest => ({ modelId: "fixture", stream: true, options: {},
+  context: { messages: [{ role: "user", content: "go", timestamp: 0 }], tools: [buildWebSearchTool()] } });
+const searchCall = (id: string): AdapterEvent[] => [
+  { type: "tool_call_start", id, name: "web_search" },
+  { type: "tool_call_delta", arguments: JSON.stringify({ query: id }) },
+  { type: "tool_call_end" },
+];
+
+test("text streamed before a search is in the history of the next iteration, as the next turn replays it", async () => {
+  const passes: AdapterEvent[][] = [
+    [{ type: "reasoning_raw_delta", text: "plan" }, { type: "text_delta", text: "Let me " }, { type: "text_delta", text: "look." },
+      ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ];
+  const { seen } = await turn(searchRequest(), passes, true);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[thinking,text,ws_1]", "result:ws_1"]);
+  const assistant = seen[1]!.find(message => message.role === "assistant");
+  expect(assistant?.content).toContainEqual({ type: "text", text: "Let me look." });
+
+  const replayed = parseRequest(body([{ role: "user", content: "go" },
+    { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "plan" }] },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "Let me look." }] }, cell("ws_1")]));
+  expect(callOrder(replayed.context.messages)).toEqual(callOrder(seen[1]!));
+});
+
+test("text before a search that never reached the client stays out of the history", async () => {
+  const { seen } = await turn(searchRequest(), [
+    [{ type: "text_delta", text: "Let me look." }, ...searchCall("ws_1"), { type: "done" }],
+    answerPass,
+  ]);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[ws_1]", "result:ws_1"]);
+});
+
+test("several searches of one round share one assistant message, as the next turn replays them", async () => {
+  const { seen } = await turn(searchRequest(), [
+    [{ type: "reasoning_raw_delta", text: "plan" }, ...searchCall("ws_1"), ...searchCall("ws_2"), { type: "done" }],
+    answerPass,
+  ]);
+  expect(callOrder(seen[1]!)).toEqual(["user", "assistant[thinking,ws_1,ws_2]", "result:ws_1", "result:ws_2"]);
+
+  const replayed = parseRequest(body([{ role: "user", content: "go" },
+    { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "plan" }] }, cell("ws_1"), cell("ws_2")]));
+  expect(callOrder(replayed.context.messages)).toEqual(callOrder(seen[1]!));
 });
 
 test("shell, computer and patch calls keep a search cell inside the same batch", () => {

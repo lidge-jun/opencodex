@@ -6,6 +6,8 @@ import type {
   OcxProviderConfig,
   OcxProviderOpaqueToolCallMetadata,
   OcxAssistantContentPart,
+  OcxAssistantMessage,
+  OcxToolCall,
 } from "../types";
 import { cloneProviderOpaqueToolCallMetadata } from "../responses/provider-opaque-metadata";
 import { runWebSearch, type SidecarOutcome, type SidecarOutcomeRecorder, type SidecarSettings } from "../web-search/executor";
@@ -20,6 +22,7 @@ import { formatWebSearchResults } from "../web-search/format-result";
 import { WEB_SEARCH_TOOL_NAME } from "../web-search/synthetic-tool";
 import { newSidecarSearchCellId, rememberSidecarSearch } from "../web-search/sidecar-search-replay";
 import { LoopError } from "../server/responses/sidecar-loop-error";
+import { ADVISOR_TOOL_NAME } from "../server/responses/advisor-slot";
 
 export interface SearchCall {
   id: string;
@@ -104,6 +107,30 @@ async function executeQuery(plan: SearchConfig, runTurn: boolean, query: string,
   }
 }
 
+function searchArguments(call: SearchCall): Record<string, unknown> {
+  return call.queries.length > 1 ? { queries: call.queries } : { query: call.queries[0] ?? "" };
+}
+
+function toolCallPart(call: SearchCall): OcxToolCall {
+  const providerMetadata = cloneProviderOpaqueToolCallMetadata(call.providerMetadata);
+  return {
+    type: "toolCall",
+    id: call.id,
+    ...(call.kind === "advisor"
+      ? { name: ADVISOR_TOOL_NAME, arguments: call.question === undefined ? {} : { question: call.question } }
+      : { name: WEB_SEARCH_TOOL_NAME, arguments: searchArguments(call) }),
+    ...(providerMetadata ? { providerMetadata } : {}),
+  };
+}
+
+export function searchRoundMessage(precedingContent: OcxAssistantContentPart[], calls: SearchCall[]): OcxAssistantMessage {
+  return {
+    role: "assistant",
+    content: [...precedingContent, ...calls.filter(call => call.kind !== "staleAdvisor").map(toolCallPart)],
+    timestamp: Date.now(),
+  };
+}
+
 export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, signal: AbortSignal | undefined,
   appendMessage: (message: OcxMessage) => void, runTurn: boolean) {
   const abortSignal = runTurn ? signal : undefined;
@@ -112,7 +139,7 @@ export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, 
   let executedSearchCount = 0;
   const loopT0 = Date.now();
 
-  async function* runSearchCall(call: SearchCall, precedingContent: OcxAssistantContentPart[], appendAssistant = true): AsyncGenerator<AdapterEvent> {
+  async function* runSearchCall(call: SearchCall): AsyncGenerator<AdapterEvent> {
     const results: { query: string; outcome: SidecarOutcome }[] = [];
     let beganCell = false;
     const cellItemId = newSidecarSearchCellId();
@@ -157,25 +184,6 @@ export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, 
       results.push({ query, outcome });
     }
     const now = Date.now();
-    const callArgs: Record<string, unknown> = call.queries.length > 1
-      ? { queries: call.queries }
-      : { query: call.queries[0] ?? "" };
-    if (appendAssistant) appendMessage({
-      role: "assistant",
-      content: [
-        ...precedingContent,
-        {
-          type: "toolCall" as const,
-          id: call.id,
-          name: WEB_SEARCH_TOOL_NAME,
-          arguments: callArgs,
-          ...(cloneProviderOpaqueToolCallMetadata(call.providerMetadata)
-            ? { providerMetadata: cloneProviderOpaqueToolCallMetadata(call.providerMetadata) }
-            : {}),
-        },
-      ],
-      timestamp: now,
-    });
     const allFailed = results.every(r => !!r.outcome.error);
     const resultText = formatWebSearchResults(results, !!parsed._structuredOutput);
     appendMessage({
@@ -184,7 +192,7 @@ export function createSearchCalls(parsed: OcxParsedRequest, plan: SearchConfig, 
       isError: allFailed, timestamp: now,
     });
     if (beganCell) {
-      rememberSidecarSearch(parsed, cellItemId, { id: call.id, arguments: callArgs }, resultText);
+      rememberSidecarSearch(parsed, cellItemId, { id: call.id, arguments: searchArguments(call) }, resultText);
       const anySuccess = results.some(r => !r.outcome.error);
       const sources: { url: string; title?: string }[] = [];
       const seenSrc = new Set<string>();
