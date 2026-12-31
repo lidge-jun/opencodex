@@ -21,7 +21,8 @@ import { AdmissionModelDeniedError, admissionMayUseMeteredComboTargets, admissio
 import { resolveContextPrincipal } from "../auth-cors";
 import { completeClaudeBridgePoolIdentity } from "../claude-bridge-pool-session";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
-import { logAccountNamespaceRoute, noteCodexSelectionAffinity, readConfiguredCodexServiceTier, requestLogSpeedLabel, type RequestLogContext } from "../request-log";
+import { logAccountNamespaceRoute, readConfiguredCodexServiceTier, requestLogSpeedLabel, type RequestLogContext } from "../request-log";
+import { noteCodexSelectionAffinity } from "../request-log-affinity";
 import { assignNativeLogConversationId, conversationIdFromResponsesRequest, fillHermesLogConversationFallback, nativeLogConversationIdFromHeaders, reasoningReplayConversationIdFromResponsesRequest, sessionIdHeaderFromRequest } from "../request-log-conversation";
 import { accountChangeFileReferenceRefusal, applyAccountChangeConversationStateScrub, conversationStateBindingFromAuth } from "./account-change-state";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
