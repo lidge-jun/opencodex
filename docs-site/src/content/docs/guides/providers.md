@@ -1030,7 +1030,8 @@ Abliteration, or bf16.ai custom provider.
 The 5h row shows the full allowance while the window is idle. Its reset time appears when the window starts.
 Other window lengths get a separate row. The monthly row shows the remaining percentage when the grant is known or can be calculated from the five-hour limit.
 For a pass without a window or a reported grant, it shows the remaining dollars instead.
-A positive paid balance appears separately. These readings do not affect routing, key selection or request pacing.
+A positive paid balance appears on its own line in dollars, without a percentage. When you change keys, OpenCodex discards the previous key’s readings.
+These figures do not affect routing, key selection or request pacing. Codex Desktop checks whether the route has an active key even when the pass runs out.
 
 **Synthetic quotas.** Any provider alias using the canonical `https://api.synthetic.new/v2` or `https://api.synthetic.new/openai/v1` endpoint reads `GET https://api.synthetic.new/v2/quotas` with its active key as a Bearer token and does not follow redirects. OpenCodex reads both percentage payloads (rolling 5-hour and weekly token limits) and request-counter payloads (a Subscription window and the weekly plan limit, each shown only if its data is usable). The weekly plan limit refills in small steps, so it has no reset time. Inference windows contribute to quota-aware model and key selection (with a single API key, a recent reading of a used-up Subscription or weekly window makes a combo use its next target). The optional hourly search window is shown as a custom window for display only and does not affect model or key selection.
 

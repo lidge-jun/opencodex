@@ -2,9 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { routedCapacityFromReports } from "../../src/codex/desktop-compatibility/routed-capacity";
 import { saveConfig } from "../../src/config";
 import { clearKeyCooldowns, selectProactiveApiKey } from "../../src/providers/key-failover";
 import { clearProviderQuotaCache, fetchProviderApiKeyQuotas, fetchProviderQuotaReports } from "../../src/providers/quota";
+import { heldProviderQuotaReports } from "../../src/providers/quota/report-cache";
 import { providerQuotaWindows } from "../../src/quota-pool/assemble";
 import { providerRoutingQuota } from "../../src/server/management/provider-routing-quota";
 import type { OcxConfig } from "../../src/types";
@@ -52,14 +54,16 @@ test("Vercel AI Gateway maps the token pass to 5h and monthly rows", async () =>
     fiveHourResetAt: Date.parse("2026-12-30T19:00:00.000Z"),
     monthlyPercent: 20,
     monthlyResetAt: Date.parse("2027-01-29T08:00:00.000Z"),
-    customWindows: [{ label: "Credit balance ($2.50)", percent: 0 }],
+    unknownBudgetWindows: [{ label: "Credit balance ($2.50)" }],
   });
+  expect(result.reports[0]?.quota.customWindows).toBeUndefined();
 
   clearProviderQuotaCache();
   globalThis.fetch = (async () => Response.json(credits(1))) as typeof fetch;
   const hourly = await fetchProviderQuotaReports(config("https://ai-gateway.vercel.sh/v1"), true);
   expect(hourly.reports[0]?.quota.fiveHourPercent).toBeUndefined();
   expect(hourly.reports[0]?.quota.customWindows?.[0]).toMatchObject({ label: "Token pass window ($1.00)", percent: 25 });
+  expect(hourly.reports[0]?.quota.unknownBudgetWindows).toEqual([{ label: "Credit balance ($2.50)" }]);
 });
 
 test("Vercel AI Gateway recognizes an idle five-hour window without inventing a reset", async () => {
@@ -91,17 +95,35 @@ test("Vercel AI Gateway uses the pass grant before the five-hour limit and shows
   expect(unknown?.quota.fiveHourPercent).toBe(25);
   expect(unknown?.quota.monthlyPercent).toBeUndefined();
   expect(unknown?.quota.unknownBudgetWindows).toBeUndefined();
+
+  const [mixed] = await refresh({ balance: "2.5", token_pass: { ...pass, window: null } });
+  expect(mixed?.quota.unknownBudgetWindows).toEqual([
+    { label: "Monthly Token Pass ($3.00 left)", resetAt: Date.parse(resets_at) },
+    { label: "Credit balance ($2.50)" },
+  ]);
+  for (const invalid of [{ granted: "0x10" }, { remaining: "0x01" }]) {
+    const [row] = await refresh({ token_pass: { ...pass, ...invalid } });
+    expect(row?.quota.monthlyPercent).toBeUndefined();
+    expect(row?.quota.fiveHourPercent).toBe(25);
+  }
+  for (const invalid of [{ limit: "0x10" }, { used: "0x01" }]) {
+    const [row] = await refresh({ token_pass: { ...pass, granted: "12", window: { ...window, ...invalid } } });
+    expect(row?.quota.fiveHourPercent).toBeUndefined();
+    expect(row?.quota.monthlyPercent).toBe(75);
+  }
 });
 
 test("Vercel AI Gateway clears a paid balance only on confirmed depletion or a hard refusal", async () => {
   const paid = { balance: "2.5", token_pass: null };
   const previous = await refresh(paid);
-  expect(previous[0]?.quota.customWindows).toEqual([{ label: "Credit balance ($2.50)", percent: 0 }]);
+  expect(previous[0]?.quota.unknownBudgetWindows).toEqual([{ label: "Credit balance ($2.50)" }]);
+  expect(previous[0]?.quota.customWindows).toBeUndefined();
   const cfg = config();
   const readKey = async () => (await fetchProviderApiKeyQuotas(cfg, cfg.defaultProvider, true))[0];
-  expect((await readKey())?.quota?.customWindows).toEqual(previous[0]?.quota.customWindows);
+  expect((await readKey())?.quota?.unknownBudgetWindows).toEqual(previous[0]?.quota.unknownBudgetWindows);
   for (const body of [
     { token_pass: null }, { balance: "bad", token_pass: null }, { balance: "0" },
+    { balance: "0x0", token_pass: null }, { balance: "0x10", token_pass: null },
     { balance: "0", token_pass: false }, { balance: "0", token_pass: { remaining: null } },
   ]) expect(await refresh(body)).toEqual(previous);
   for (const status of [408, 429, 503]) expect(await refresh({}, status)).toEqual(previous);
@@ -113,6 +135,27 @@ test("Vercel AI Gateway clears a paid balance only on confirmed depletion or a h
   expect(await refresh({ balance: -1, token_pass: null })).toEqual([]);
   expect(await refresh(paid)).toHaveLength(1);
   expect(await refresh({}, 403)).toEqual([]);
+
+  const provider = cfg.providers[cfg.defaultProvider]!;
+  globalThis.fetch = (async () => {
+    provider.apiKey = "replacement-key";
+    return Response.json(paid);
+  }) as typeof fetch;
+  expect((await fetchProviderQuotaReports(cfg, true)).reports).toEqual([]);
+
+  const previousKey = process.env.OCX_TEST_VERCEL_QUOTA_KEY;
+  try {
+    provider.apiKey = "${OCX_TEST_VERCEL_QUOTA_KEY}";
+    process.env.OCX_TEST_VERCEL_QUOTA_KEY = "first-key";
+    globalThis.fetch = (async () => Response.json(paid)) as typeof fetch;
+    expect((await fetchProviderQuotaReports(cfg, true)).reports).toHaveLength(1);
+    expect(heldProviderQuotaReports(cfg).reports).toHaveLength(1);
+    process.env.OCX_TEST_VERCEL_QUOTA_KEY = "second-key";
+    expect(heldProviderQuotaReports(cfg).reports).toEqual([]);
+  } finally {
+    if (previousKey === undefined) delete process.env.OCX_TEST_VERCEL_QUOTA_KEY;
+    else process.env.OCX_TEST_VERCEL_QUOTA_KEY = previousKey;
+  }
 });
 
 test("Vercel AI Gateway pass exhaustion never ranks keys or contributes pool capacity", async () => {
@@ -142,6 +185,29 @@ test("Vercel AI Gateway pass exhaustion never ranks keys or contributes pool cap
     expect(reports[0]?.quota.monthlyPercent).toBe(100);
     expect(providerRoutingQuota(cfg, name, Date.now())).toEqual({ state: "unknown" });
     expect(providerQuotaWindows(reports[0]!.quota, "measured", Date.now())).toEqual([]);
+
+    const active = config().providers[name]!;
+    const now = Date.parse("2026-12-30T15:00:00Z");
+    const available = await refresh(credits(5));
+    const spent = credits(5);
+    spent.balance = "0";
+    spent.token_pass.remaining = "0";
+    spent.token_pass.window.used = "1";
+    const exhausted = await refresh(spent);
+    expect(exhausted[0]?.quota).toMatchObject({ fiveHourPercent: 100, monthlyPercent: 100 });
+    expect(exhausted[0]?.quota.unknownBudgetWindows).toBeUndefined();
+    expect(providerRoutingQuota(config(), name, Date.now())).toEqual({ state: "unknown" });
+    for (const readings of [[], reports, available, exhausted]) {
+      const aliased = readings.map(row => ({ ...row, provider: "gateway" }));
+      const capacity = (gateway: typeof active) => routedCapacityFromReports({ providers: { gateway } }, aliased, now);
+      expect(capacity(active)).toBe(true);
+      expect(capacity({ ...active, disabled: true })).toBe(false);
+      expect(capacity({ ...active, apiKey: undefined })).toBe(false);
+      expect(capacity({ ...active, apiKey: "${OCX_TEST_MISSING_VERCEL_KEY}" })).toBe(false);
+      expect(capacity({ ...active, apiKeyPool: [{ id: "paused", key: active.apiKey!, disabled: true }] })).toBe(false);
+    }
+    const measured = { ...reports[0]!, quota: { monthlyPercent: 100, updatedAt: now } };
+    expect(routedCapacityFromReports(config(), [measured], now)).toBe(false);
   } finally {
     clearKeyCooldowns();
     if (previous === undefined) delete process.env.OPENCODEX_HOME;
@@ -152,13 +218,21 @@ test("Vercel AI Gateway pass exhaustion never ranks keys or contributes pool cap
 
 test("Vercel AI Gateway never sends the key to a lookalike or non-HTTPS host", async () => {
   const seen: string[] = [];
+  const withUser = new URL("https://ai-gateway.vercel.sh/v1");
+  withUser.username = "fixture";
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     seen.push(String(input));
     return Response.json(credits(5));
   }) as typeof fetch;
-  for (const url of ["https://ai-gateway.vercel.sh.attacker.example/v1", "http://ai-gateway.vercel.sh/v1", "https://ai-gateway.vercel.sh:444/v1"]) {
+  for (const url of [
+    "https://ai-gateway.vercel.sh.attacker.example/v1", "http://ai-gateway.vercel.sh/v1", "https://ai-gateway.vercel.sh:444/v1",
+    "https://ai-gateway.vercel.sh/V1", "https://ai-gateway.vercel.sh/v1?x=1", "https://ai-gateway.vercel.sh/v1#fragment",
+    withUser.href, "https://ai-gateway.vercel.sh/other/../v1",
+  ]) {
     const result = await fetchProviderQuotaReports(config(url), true);
     expect(result.reports).toEqual([]);
   }
   expect(seen).toEqual([]);
+  expect((await fetchProviderQuotaReports(config("https://AI-Gateway.Vercel.SH:443/v1/"), true)).reports).toHaveLength(1);
+  expect(seen).toEqual(["https://ai-gateway.vercel.sh/v1/credits"]);
 });

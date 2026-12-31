@@ -4,16 +4,22 @@ import { providerEgressFetchInit, resolveProviderEgress } from "../../lib/provid
 import { configuredOutboundFetch } from "../../lib/proxy-env";
 import type { OcxProviderConfig } from "../../types";
 import { resolveProviderApiKey } from "../key-store";
-import { markDisplayOnlyQuota, type ProviderQuota, type ProviderQuotaWindow } from "../quota-types";
+import { markDisplayOnlyQuota, type ProviderQuota } from "../quota-types";
 import { asRecord, normalizePercent, normalizeResetAt, readQuotaJson, REQUEST_TIMEOUT_MS, toFiniteNumber } from "../quota-wire";
-import { AUTHORITATIVE_EMPTY_QUOTA, report, TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
+import { AUTHORITATIVE_EMPTY_QUOTA, keyReport, TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
 
-const VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1";
+const VERCEL_AI_GATEWAY_ORIGIN = "https://ai-gateway.vercel.sh";
 const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const WINDOW_SHARE_OF_GRANT = 0.2;
 
 function isCanonicalVercelAiGatewayBaseUrl(baseUrl: string): boolean {
-  return baseUrl.trim().replace(/\/+$/, "") === VERCEL_AI_GATEWAY_BASE_URL;
+  const origin = baseUrl.trim().match(/^(.*)\/v1\/?$/)?.[1].toLowerCase();
+  return origin === VERCEL_AI_GATEWAY_ORIGIN || origin === `${VERCEL_AI_GATEWAY_ORIGIN}:443`;
+}
+
+function usdAmount(value: unknown): number | undefined {
+  if (typeof value === "string" && !/^[+-]?\d+(?:\.\d+)?$/.test(value.trim())) return undefined;
+  return toFiniteNumber(value);
 }
 
 function usedPercent(used: number | undefined, limit: number | undefined): number | undefined {
@@ -22,8 +28,8 @@ function usedPercent(used: number | undefined, limit: number | undefined): numbe
 
 function tokenPassWindow(value: unknown) {
   const window = asRecord(value);
-  const limit = toFiniteNumber(window?.limit);
-  const percent = usedPercent(toFiniteNumber(window?.used), limit);
+  const limit = usdAmount(window?.limit);
+  const percent = usedPercent(usdAmount(window?.used), limit);
   if (!window || limit === undefined || percent === undefined) return null;
   const resetAt = normalizeResetAt(window.resets_at);
   const startedAt = normalizeResetAt(window.started_at);
@@ -34,13 +40,12 @@ function tokenPassWindow(value: unknown) {
 
 function parseVercelAiGatewayCredits(tokenPass: unknown, balance: number | undefined): ProviderQuota {
   const quota: ProviderQuota = { updatedAt: Date.now() };
-  const customWindows: ProviderQuotaWindow[] = [];
   const pass = asRecord(tokenPass);
   const window = tokenPassWindow(pass?.window);
   const granted = pass?.granted === undefined && window?.fiveHour
     ? window.limit / WINDOW_SHARE_OF_GRANT
-    : toFiniteNumber(pass?.granted);
-  const remaining = toFiniteNumber(pass?.remaining);
+    : usdAmount(pass?.granted);
+  const remaining = usdAmount(pass?.remaining);
   if (pass && remaining !== undefined) {
     const resetAt = normalizeResetAt(pass.resets_at);
     const percent = granted === undefined ? undefined : usedPercent(granted - remaining, granted);
@@ -58,13 +63,14 @@ function parseVercelAiGatewayCredits(tokenPass: unknown, balance: number | undef
     quota.fiveHourPercent = window.percent;
     if (window.resetAt !== undefined) quota.fiveHourResetAt = window.resetAt;
   } else if (window) {
-    customWindows.push({
+    quota.customWindows = [{
       label: `Token pass window ($${window.limit.toFixed(2)})`, percent: window.percent,
       ...(window.resetAt !== undefined ? { resetAt: window.resetAt } : {}),
-    });
+    }];
   }
-  if (balance !== undefined && balance > 0) customWindows.push({ label: `Credit balance ($${balance.toFixed(2)})`, percent: 0 });
-  if (customWindows.length) quota.customWindows = customWindows;
+  if (balance !== undefined && balance > 0) {
+    (quota.unknownBudgetWindows ??= []).push({ label: `Credit balance ($${balance.toFixed(2)})` });
+  }
   return quota;
 }
 
@@ -72,7 +78,7 @@ export async function fetchVercelAiGatewayQuota(provider: string, config: OcxPro
   if (!isCanonicalVercelAiGatewayBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
   if (!apiKey) return null;
-  const url = `${VERCEL_AI_GATEWAY_BASE_URL}/credits`;
+  const url = `${VERCEL_AI_GATEWAY_ORIGIN}/v1/credits`;
   const egress = resolveProviderEgress({ providerName: provider, provider: config, url });
   const response = await configuredOutboundFetch(url, {
     headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
@@ -87,9 +93,9 @@ export async function fetchVercelAiGatewayQuota(provider: string, config: OcxPro
   }
   const body = asRecord(await readQuotaJson(response));
   if (!body) return null;
-  const balance = toFiniteNumber(body.balance);
+  const balance = usdAmount(body.balance);
   if (body.token_pass === null && balance !== undefined && balance <= 0) return AUTHORITATIVE_EMPTY_QUOTA;
   const quota = parseVercelAiGatewayCredits(body.token_pass, balance);
   // Paid balance can keep serving after the pass runs out, so these rows never drive routing.
-  return report(provider, "vercel-ai-gateway:credits", markDisplayOnlyQuota(quota));
+  return keyReport(provider, "vercel-ai-gateway:credits", markDisplayOnlyQuota(quota), config, apiKey, undefined, { bindCredential: true });
 }
