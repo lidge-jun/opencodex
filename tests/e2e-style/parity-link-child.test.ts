@@ -164,10 +164,17 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
       const { made, inside } = child({ issue: async () => ({ linkId: "link", apiKeyId: "id", key: "link-key" }) });
       const used: number[] = [], held: { stop(): void }[] = [];
       inside.launch = async args => {
-        const port = Number(args[args.indexOf("--listen-port") + 1]);
+        const flag = args.indexOf("--listen-port");
+        expect(flag).toBeGreaterThanOrEqual(0);
+        const port = Number(args[flag + 1]);
+        expect(port).toBe(made.port);
         used.push(port);
-        // A refused port stays in use, so that the system cannot give it out again. When something else has it, that is so already.
-        try { held.push(Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } })); } catch { /* in use */ }
+        // Keep a refused port occupied so the allocator cannot return it again.
+        try {
+          held.push(Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } }));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code !== "EADDRINUSE") throw error;
+        }
         return supervised(async () => report, Promise.resolve({ code: 3, signal: null }), refusals[used.length - 1]);
       };
       try {

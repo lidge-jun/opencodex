@@ -24032,6 +24032,7 @@
 1	a Home whose supervisor is lost still ends its upstream and removes its folder
 1	a command whose processes were not all confirmed gone is refused
 1	a supervisor that is lost keeps nothing else from being stopped
+1	an attach that lost its port picks another one, at most twice, and no other refusal is tried again
 1	an unclean end is told together with the failure of the command
 1	an unclean end is told together with what the command answered, without the link key
 1	the reason of a refused attach is complete, also when the exit is known first
