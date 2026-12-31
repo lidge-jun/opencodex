@@ -394,6 +394,12 @@ Alan yalnızca yardımcının arka ucu Anthropic olarak çözümlendiğinde uygu
 Pool 2 içermeyen sürümler `anthropic2` girdisini anlamaz. Daha eski bir sürümü kurmadan önce proxy'yi durdurun, `config.json` ve `auth.json` dosyalarını yedekleyin ve `providers.anthropic2` girdisini `config.json` dosyasından kaldırın. Pool 2, birincil havuzun kimlik bilgilerini hiçbir zaman taşımaz veya yeniden yazmaz. Pool 2 etkinken yerinde sürüm düşürme desteklenmez.
 :::
 
+### `oauthAccountFailover`
+
+Genel OAuth havuzunda `providers.<name>.oauthAccountFailover.enabled`, genel `oauthAccountFailover.enabled` ayarından (varsayılan olarak kapalı) önceliklidir. Proaktif seçim için duraklatılmamış ve yeniden oturum açılması gerekmeyen en az iki hesap gerekir. `pool.kernel` açıkça `false` olarak ayarlanmadıkça açıktır.
+
+`providers.<name>.oauthAccountFailover.autoSwitchThreshold` (0–100, varsayılan %80) yalnızca çekirdek ve proaktif seçim açıkken `strategy: "fill-first"` ile kullanılır. Etkin hesabın ölçülen kullanımı eşiğe ulaştığında havuz başka bir uygun hesap seçebilir. Eşik kullanımı sınırlamaz. Açıkça `0` verilirse kullanıma bağlı geçiş kapanır. Kullanımın bilinmemesi tek başına geçişi tetiklemez. 429 sonrası geçiş proaktif tercihten ve eşikten bağımsızdır.
+
 ### Yönetilen kayıt biçimleri
 
 `apiKeys[]` girdileri `id`, `name`, oluşturulan `key` ve ISO `createdAt`

@@ -144,9 +144,10 @@ export const ACCOUNT_PROFILE_CAPABILITIES: readonly Capability[] = [
     mutates: true, json: "envelope",
     routes: [get("/api/pool/settings"), put("/api/pool/settings"), get("/api/codex-auth/active"), put("/api/codex-auth/auto-switch"), get("/api/oauth/accounts"),
       put("/api/oauth/accounts/auto-switch"), get("/api/codex-auth/accounts")],
-    flags: [jsonFlag("Emit the stored threshold and whether it is applied."),
+    flags: [jsonFlag("Report the threshold settings. For generic OAuth, enabled means the kernel is on and the stored threshold is positive."),
       text("--account", "Per-account scope for openai, anthropic or anthropic2; openai resolves main/exact ID/unambiguous alias from the selected runtime.")],
     details: ["Without --account, OpenAI and generic OAuth use the pool policy. A Remote Link Child can read OpenAI pool status only. Anthropic requires --account. Account status reports the override and effective threshold. Use on for 80, off for 0, inherit to clear, or threshold N for 0–100.",
+      "Generic OAuth uses the threshold only for proactive fill-first selection with the pool kernel on. An unset threshold defaults to 80%. A configured threshold does not guarantee an account switch.",
       "New OpenAI policy writes require successful unambiguous roster evidence and never fall back to a raw unresolved selector. These are routing thresholds, not pool enablement or paid-credit permission."],
     usage: "ocx account auto-switch <provider> <status|on|off|threshold <0-100>|inherit> [--account <id>] [--json]" }),
 ];

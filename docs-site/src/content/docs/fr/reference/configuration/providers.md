@@ -365,6 +365,12 @@ Le champ ne s'applique que si le backend de l'assistant se résout en Anthropic.
 Les versions sans Pool 2 ne comprennent pas l'entrée `anthropic2`. Avant d'installer une version plus ancienne, arrêtez le proxy, sauvegardez `config.json` et `auth.json`, puis retirez `providers.anthropic2` de `config.json`. Le Pool 2 ne déplace ni ne réécrit jamais les identifiants du pool principal. Un retour en arrière sur place avec un Pool 2 actif n'est pas pris en charge.
 :::
 
+### `oauthAccountFailover`
+
+Dans un pool OAuth générique, `providers.<name>.oauthAccountFailover.enabled` prime sur `oauthAccountFailover.enabled` (désactivé par défaut). La sélection proactive exige au moins deux comptes qui ne sont ni en pause ni en attente de réauthentification. `pool.kernel` est actif sauf si sa valeur est explicitement `false`.
+
+Seule la sélection proactive avec le noyau actif et `strategy: "fill-first"` utilise `providers.<name>.oauthAccountFailover.autoSwitchThreshold` (0–100, 80 % par défaut). Dès que l’utilisation mesurée du compte actif atteint ce seuil, le pool peut choisir un autre compte admissible. Le seuil ne plafonne pas l’utilisation. Un `0` explicite désactive ce changement et une utilisation inconnue ne le déclenche pas. Le basculement après une erreur 429 reste indépendant de la préférence proactive et du seuil.
+
 ### Formes d'enregistrement gérées
 
 Les entrées `apiKeys[]` contiennent les chaînes `id`, `name`, la valeur `key` générée et la date ISO `createdAt`.

@@ -126,7 +126,7 @@ current <provider>  Show the active account or key.
 use <provider> <id|alias|main|auto> Switch the active credential; 'main' selects the Codex App login, 'auto' clears the selection unless an account carries that id.
 clear <provider>  Clear the manual Codex account selection unconditionally.
 refresh <provider>  Force-refresh Codex or provider quota reports.
-auto-switch <provider> <on|off|status|threshold N>  Control the Codex pool threshold.
+auto-switch <provider> <on|off|status|threshold N>  Control the Codex or generic OAuth pool threshold.
 alias <provider> <id|alias> <display-name|->  Set or clear an account's display name; '-' clears it.
 pause <provider> <id|alias|main>  Hold an account out of automatic selection.
 resume <provider> <id|alias|main>  Return a paused account to automatic selection.
@@ -192,7 +192,7 @@ Codex и не выполняет выход из нативного основн
 Пустые провайдеры пропускаются, если не задан `--all`. С провайдером выводится только это
 семейство credential'ов. Human-output использует формат
 `PROVIDER TYPE ID PLAN/LABEL PRIORITY STATUS`; строка Codex, выбранная вручную, помечается `selected`.
-При наличии двух или более подходящих сохранённых аккаунтов Kiro по умолчанию ответ 429 автоматически переключает запрос на другой аккаунт, предпочитая аккаунт с наибольшим известным остатком лимита; ротация включается самим наличием аккаунтов и не отключается — `oauthAccountFailover.enabled: false` отклоняет предварительный выбор аккаунта, а не восстановление после 429; `ocx account login kiro` добавляет аккаунты в пул по одному. Пустой результат всё равно считается успехом.
+Если в пуле Kiro хотя бы два аккаунта, после ошибки 429 возможна повторная попытка с другим подходящим аккаунтом. При предварительном выборе настройка провайдера имеет приоритет над глобальной `oauthAccountFailover.enabled`. Эта настройка не влияет на восстановление после ошибки 429. `ocx account login kiro` добавляет аккаунты в пул по одному. Пустой результат всё равно считается успехом.
 `--json` возвращает:
 
 ```text
@@ -266,16 +266,20 @@ quota-bar'ов дашборда.
 
 ### `ocx account auto-switch <provider> <on|off|status|threshold <0-100>> [--json]`
 
-Управляет порогом пула Codex `openai` или сохраняет порог общего пула OAuth. `on` сохраняет 80 %, `off` — 0 %, а `threshold <n>` принимает 0–100. Порог общего пула влияет на выбор только при включённом `pool.kernel` и `strategy: "fill-first"`; при выключенном флаге сохранение не включает переключение по порогу. В обоих случаях оно не меняет настройку включения провайдера и не отключает ротацию после ошибки 429. Для общего пула результат чтения и изменения берётся из подтверждённого ответа сервера. Для общего пула `poolEnabled` — сохранённая настройка провайдера (`null` означает отсутствие настройки), а не итоговое унаследованное состояние. `inert: true` означает, что порог сохранён, но не применяется, а `inert: false` — что пул его применяет. Отсутствие `inert` означает неизвестную возможность, которая также не даёт `enabled: true`. Провайдеры с ключом API и неверные значения отклоняются.
+Задаёт порог пула Codex `openai` или сохраняет порог общего пула OAuth. `on` сохраняет 80 %, `off` — 0 %, а `threshold <n>` принимает целые числа от 0 до 100. Провайдеры с ключом API и неверные значения отклоняются.
 
-### `ocx account auto-switch anthropic … --account <id>`
+В общем пуле OAuth сохранение порога не меняет настройку предварительного выбора аккаунта и обработку ошибок 429. Порог использует только `fill-first`, если включены `pool.kernel` (по умолчанию) и предварительный выбор, а в пуле есть хотя бы два аккаунта, не приостановленных и не требующих повторного входа. Значение `oauthAccountFailover.enabled` у провайдера имеет приоритет над глобальным. Если оба отсутствуют, предварительный выбор выключен. По умолчанию порог равен 80 %. Явный `0` отключает переключение по расходу квоты. Неизвестный расход сам по себе не вызывает переключения.
 
-Для Anthropic OAuth команда `ocx account auto-switch anthropic threshold 90 --account <id>` сохраняет целое число 0–100. `off --account <id>` задаёт 0, `on --account <id>` — 80, `inherit --account <id>` восстанавливает наследование, а `status --account <id>` только читает; доступен `--json`. Карточка аккаунта предлагает тот же контроль. Отсутствующее/null значение наследует `anthropicAccountPool.autoSwitchThreshold` (по умолчанию 80); 0 отключает только переключение по использованию этого аккаунта. Настройка переживает перезапуск и повторный вход, удаляется вместе с аккаунтом. Ручной выбор, affinity, резервный выбор при неизвестных или исчерпанных квотах и ограничения маршрутов не меняются. При выключенном пуле пороги не действуют; пауза и восстановление после 429 сохраняются.
+`status` и команды изменения возвращают значения, подтверждённые сервером. В выводе `--json` поле `poolEnabled` хранит настройку провайдера (`null` означает наследование). `inert: false` означает, что ядро включено, `true` — выключено, `null` — состояние неизвестно. Поле `enabled` истинно только при положительном сохранённом `autoSwitchThreshold` и `inert: false`. Если порог не задан (`null`), даже при `enabled: false` стратегия `fill-first` может использовать стандартные 80 %. Эти поля не показывают, применялся ли порог к текущему запросу.
 
 ```text
 openai: { provider, autoSwitchThreshold: number, enabled: boolean }
 generic OAuth: { provider, autoSwitchThreshold: number | null, enabled: boolean, poolEnabled: boolean | null, inert: boolean | null }
 ```
+
+### `ocx account auto-switch anthropic … --account <id>`
+
+Для Anthropic OAuth команда `ocx account auto-switch anthropic threshold 90 --account <id>` сохраняет целое число 0–100. `off --account <id>` задаёт 0, `on --account <id>` — 80, `inherit --account <id>` восстанавливает наследование, а `status --account <id>` только читает; доступен `--json`. Карточка аккаунта предлагает тот же контроль. Отсутствующее/null значение наследует `anthropicAccountPool.autoSwitchThreshold` (по умолчанию 80); 0 отключает только переключение по использованию этого аккаунта. Настройка переживает перезапуск и повторный вход, удаляется вместе с аккаунтом. Ручной выбор, affinity, резервный выбор при неизвестных или исчерпанных квотах и ограничения маршрутов не меняются. При выключенном пуле пороги не действуют; пауза и восстановление после 429 сохраняются.
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 

@@ -369,6 +369,12 @@ Pool 2 账户只能通过浏览器 OAuth 添加。与 `anthropic` 不同，Pool 
 不包含 Pool 2 的版本无法识别 `anthropic2` 条目。安装旧版本之前，请停止代理，备份 `config.json` 和 `auth.json`，并从 `config.json` 中删除 `providers.anthropic2`。Pool 2 从不移动或改写主账户池的凭据。不支持在 Pool 2 处于启用状态时原地降级。
 :::
 
+### `oauthAccountFailover`
+
+在通用 OAuth 账户池中，`providers.<name>.oauthAccountFailover.enabled` 优先于全局的 `oauthAccountFailover.enabled`（默认关闭）。主动选择至少需要两个未暂停且无需重新认证的账户。除非显式设为 `false`，否则 `pool.kernel` 默认开启。
+
+只有开启内核和主动选择并使用 `strategy: "fill-first"` 时，才会考虑 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0–100，默认为 80%）。当前账户的实测用量达到阈值时，账户池可选择其他符合条件的账户。该阈值不限制用量。显式设为 `0` 会关闭按用量切换，用量未知本身不会触发切换。收到 429 后的轮换与主动选择设置和阈值无关。
+
 ### 托管记录形状
 
 `apiKeys[]` 条目包含 `id`、`name`、生成的 `key` 以及 ISO 格式的 `createdAt` 字符串。`codexAccounts[]` 条目要求有 `id`、`email` 和 `isMain`，并可选 `plan`、`chatgptAccountId` 和具备隐私安全性的 `logLabel`。这些记录通常由仪表板管理。

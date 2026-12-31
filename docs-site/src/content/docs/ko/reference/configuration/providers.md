@@ -351,6 +351,12 @@ Pool 2 계정은 브라우저 OAuth로만 추가합니다. `anthropic`과 달리
 Pool 2가 없는 버전은 `anthropic2` 항목을 이해하지 못합니다. 이전 버전을 설치하기 전에 프록시를 멈추고, `config.json`과 `auth.json`을 백업한 뒤, `config.json`에서 `providers.anthropic2`를 제거하십시오. Pool 2는 기본 풀 자격 증명을 옮기거나 다시 쓰지 않습니다. Pool 2가 활성 상태인 채로 제자리 다운그레이드하는 것은 지원하지 않습니다.
 :::
 
+### `oauthAccountFailover`
+
+일반 OAuth 풀에서는 `providers.<name>.oauthAccountFailover.enabled`가 전역 `oauthAccountFailover.enabled`(기본값은 꺼짐)보다 우선합니다. 사전 선택에는 일시 중지되지 않았고 재인증이 필요 없는 계정이 두 개 이상 필요합니다. `pool.kernel`은 명시적으로 `false`를 지정하지 않는 한 켜져 있습니다.
+
+커널과 사전 선택이 켜져 있고 `strategy: "fill-first"`일 때만 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`(0~100, 기본값 80%)를 사용합니다. 활성 계정의 측정된 사용률이 임계값에 도달하면 다른 적격 계정을 선택할 수 있습니다. 이 값은 사용량을 제한하지 않습니다. `0`은 사용률에 따른 전환을 끄며 사용률을 알 수 없다는 이유만으로 전환하지 않습니다. 429 응답 후 복구는 사전 선택 설정 및 임계값과 독립적으로 작동합니다.
+
 ### 관리되는 레코드 구조
 
 `apiKeys[]` 항목에는 `id`, `name`, 생성된 `key`, ISO 형식 `createdAt` 문자열이 들어갑니다. `codexAccounts[]` 항목에는 `id`, `email`, `isMain`이 필요하고, 선택적으로 `plan`, `chatgptAccountId`, 개인정보를 해치지 않는 `logLabel`을 둘 수 있습니다. 이런 레코드는 보통 대시보드가 관리합니다.

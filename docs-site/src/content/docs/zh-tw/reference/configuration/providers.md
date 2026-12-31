@@ -303,6 +303,12 @@ Pool 2 帳號只能透過瀏覽器 OAuth 新增。與 `anthropic` 不同，Pool 
 不含 Pool 2 的版本無法辨識 `anthropic2` 項目。安裝舊版之前，請停止代理、備份 `config.json` 與 `auth.json`，並從 `config.json` 中移除 `providers.anthropic2`。Pool 2 從不移動或改寫主要帳戶池的憑證。不支援在 Pool 2 啟用時就地降級。
 :::
 
+### `oauthAccountFailover`
+
+在通用 OAuth 帳戶池中，`providers.<name>.oauthAccountFailover.enabled` 優先於全域的 `oauthAccountFailover.enabled`（預設關閉）。主動選擇至少需要兩個未暫停且無須重新驗證的帳戶。除非明確設為 `false`，否則 `pool.kernel` 預設啟用。
+
+只有啟用核心和主動選擇並使用 `strategy: "fill-first"` 時，才會考慮 `providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0–100，預設為 80%）。目前帳戶的實測用量達到閾值時，帳戶池可選擇其他符合條件的帳戶。此閾值不限制用量。明確設為 `0` 會停用依用量切換，用量未知本身不會觸發切換。收到 429 後的輪替與主動選擇設定和閾值無關。
+
 ### 受管記錄結構
 
 `apiKeys[]` 項目包含 `id`、`name`、生成的 `key` 與 ISO `createdAt` 字串。

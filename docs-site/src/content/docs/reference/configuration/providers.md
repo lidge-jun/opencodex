@@ -1301,28 +1301,23 @@ Pool 2. An in-place downgrade with an active Pool 2 is not supported.
 
 ### `oauthAccountFailover`
 
-Rotates to another logged-in account of the same provider when one is rate-limited, for OAuth
-providers that have no pool of their own — xAI, Cursor, Kimi, GitHub Copilot, Google Antigravity,
-and Nous.
+Generic OAuth pools can select an account before dispatch or retry on another eligible account
+of the same provider after a 429. Reactive rotation requires a pool of at least two accounts
+and remains available even with proactive selection off or a threshold of `0`.
+Examples include xAI, Cursor, Kimi, GitHub Copilot, Google Antigravity and Nous.
 
-**Logging in a second account is what turns this on, and nothing turns it off.** Rotation
-activates for any of those providers holding 2 or more accounts that are not flagged for
-reauthentication — the same rule `apiKeyPool` already applies to a 2+ key pool. A provider with
-one stored account behaves exactly as before.
-
-Rotation here runs only *after* upstream has already refused the request, so the only choice a
-disable switch could offer is between retrying on a second account you deliberately logged in and
-returning a 429 while that account sits idle. Refusing rotation is expressed by not storing a
-second account.
+Proactive selection requires at least two unpaused accounts that do not need reauthentication.
+The provider’s `enabled` setting takes precedence over the global one. If neither is set,
+proactive selection is off. `pool.kernel` is on unless explicitly set to `false`.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `oauthAccountFailover.enabled?` | `boolean` | presence-driven | Global override for the **pre-dispatch account preference** only. `false` stops a healthy request being steered toward the account with more known headroom. It does **not** disable 429 rotation. |
+| `oauthAccountFailover.enabled?` | `boolean` | `false` | Global **pre-dispatch account preference** for providers without an override. Setting it to `false` does **not** disable 429 rotation. |
 | `providers.<name>.oauthAccountFailover.enabled?` | `boolean` | inherits | Per-provider override for the same preference; beats the global setting in either direction. `false` declines the preference for this provider even when the global setting is `true`, and `true` opts this provider in even when the global setting is `false`. Reactive 429 rotation is unaffected either way. |
 | `providers.<name>.oauthAccountFailover.sessionAffinity?` | `"conversation" \| "none"` | `"none"` | Opt-in conversation pinning for generic OAuth pools. Requires proactive `enabled: true` (provider or inherited global value). Existing sessions keep their account ahead of the new-session strategy until it becomes unavailable. |
-| `providers.<name>.oauthAccountFailover.strategy?` | `"quota" \| "round-robin" \| "fill-first" \| "reset-first" \| "least-loaded"` (Kiro only) | — | Kiro's `least-loaded` picks the eligible account with the fewest in-flight requests, using account order for ties. It requires `pool.kernel` and proactive preference; other strategies retain their existing rules. `reset-first` also requires `pool.kernel`: among eligible accounts that are not exhausted, the first attempt (while the proactive preference is on) and a 429 rotation both prefer the account whose quota resets soonest (the weekly window when one is reported, otherwise the 5-hour window), with more headroom breaking ties. Exhausted accounts go last. Without quota evidence, or when a passive provider has evidence for only some accounts, it falls back to headroom order. The Anthropic pool does not accept it. |
+| `providers.<name>.oauthAccountFailover.strategy?` | `"quota" \| "round-robin" \| "fill-first" \| "reset-first" \| "sticky-cache" \| "least-loaded"` (Kiro only) | — | With the kernel on, `sticky-cache` prefers the active account until it becomes ineligible or its quota is exhausted. Kiro's `least-loaded` picks the eligible account with the fewest in-flight requests, using account order for ties. It requires `pool.kernel` and proactive preference; other strategies retain their existing rules. `reset-first` also requires `pool.kernel`: among eligible accounts that are not exhausted, the first attempt (while the proactive preference is on) and a 429 rotation both prefer the account whose quota resets soonest (the weekly window when one is reported, otherwise the 5-hour window), with more headroom breaking ties. Exhausted accounts go last. Without quota evidence, or when a passive provider has evidence for only some accounts, it falls back to headroom order. The Anthropic pool does not accept it. |
 | `providers.kiro.oauthAccountFailover.maxConcurrentPerAccount?` | integer 1–100 | unlimited | A process-local per-account queue holds a slot through response completion or cancellation. A full selected account waits at most 250 ms, then returns 503 `account_capacity` with `Retry-After: 1`. The cap does not move the request to another account. |
-| `providers.<name>.oauthAccountFailover.autoSwitchThreshold?` | `number` | `80` | 0–100 usage percent at which `fill-first` advances off the active account (#695). Set with `ocx account auto-switch <provider> threshold <n>`. Read only under `pool.kernel` with `strategy: "fill-first"`; an account with no measured usage counts as under the threshold. |
+| `providers.<name>.oauthAccountFailover.autoSwitchThreshold?` | `number` | `80` | Soft usage threshold (0–100) for proactive `fill-first` selection with `pool.kernel` on. When measured usage on the active account reaches the threshold, the pool may choose another eligible account. This sets no hard cap. Explicit `0` disables usage-based switching. Unknown usage counts as below the threshold. |
 | `providers.<name>.oauthAccountFailover.stickyLimit?` | `number` | `1` | Successful dispatches retained on one `round-robin` selection, 1–100 (#695). Read only under `pool.kernel` with `strategy: "round-robin"`. |
 
 To decline proactive account steering for one provider whose terms you would rather not test,
@@ -1375,8 +1370,8 @@ changes neither. A provider with a single stored account is a strict no-op, and 
 recorded for it.
 
 Before dispatch, generic OAuth snapshots the eligible roster. On a 429 the failed account is cooled
-using `Retry-After` when present (capped at 15 minutes) or a default backoff, and the request is
-replayed on the next account selected from the live roster. The stable rotation ceiling is
+using `Retry-After` when present (capped at 15 minutes) or a default backoff, and the request may be
+retried on another eligible account from the live roster. The stable rotation ceiling is
 `max(3, min(eligibleCount, 6) - 1)` per request; live selection still filters cooldowns, and an account
 flagged for reauthentication is never selected. Cooldowns are process-local, so a restart forgets
 them.

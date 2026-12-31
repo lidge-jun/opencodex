@@ -339,6 +339,12 @@ Web 検索とビジョンのヘルパーは、グローバルの `webSearchSidec
 Pool 2 のないバージョンは `anthropic2` エントリを理解しません。古いバージョンをインストールする前に、プロキシを停止し、`config.json` と `auth.json` をバックアップしてから、`config.json` から `providers.anthropic2` を削除してください。Pool 2 がプライマリプールの資格情報を移動したり書き換えたりすることはありません。Pool 2 が有効なままのインプレースダウングレードはサポートされていません。
 :::
 
+### `oauthAccountFailover`
+
+汎用 OAuth プールでは `providers.<name>.oauthAccountFailover.enabled` が全体の `oauthAccountFailover.enabled`（既定で無効）に優先します。送信前の選択には一時停止中でも再認証待ちでもないアカウントが 2 件以上必要です。`pool.kernel` は `false` を明示しない限り有効です。
+
+`providers.<name>.oauthAccountFailover.autoSwitchThreshold`（0～100、既定値 80%）を使うのは、カーネルと送信前の選択が有効で `strategy: "fill-first"` の場合だけです。使用率の実測値がしきい値に達すると、別の利用可能なアカウントを選ぶことがあります。使用量に上限は設けません。`0` を明示すると使用率による切り替えが無効になり、使用率が不明なだけでは切り替わりません。429 発生時の切り替えは送信前の選択設定やしきい値とは独立しています。
+
 ### 管理されたレコードの形状
 
 `apiKeys[]` エントリには、`id`、`name`、生成された `key`、および ISO `createdAt` 文字列が含まれます。 `codexAccounts[]` エントリには `id`、`email`、および `isMain` が必要で、オプションの `plan`、`chatgptAccountId`、およびプライバシー セーフな `logLabel` が必要です。これらのレコードは通常、ダッシュボードで管理されます。
