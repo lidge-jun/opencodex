@@ -669,9 +669,10 @@ Use `liveModels: false` for a static catalog; Settings can switch between the tw
   upstream 400; message-only terminal paths infer 403 (permission class). The restriction itself
   is Google's — the proxy does not route around it.
 - System prompt → `systemInstruction`; messages → `contents[]` (assistant → `model`); tools →
-  `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio → `inline_data`
-  (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, where user audio is refused. A
-  tool result flagged as an error is sent as `functionResponse.response.error`, Google's documented key
+  `functionDeclarations`. Data-URL images → `inline_data`. WAV and MP3 audio in user messages →
+  `inline_data` (`audio/wav`, `audio/mp3`), except for Claude models on Antigravity, where it is
+  refused. Audio in a tool result is refused. A tool result flagged as an error is sent as
+  `functionResponse.response.error`, Google's documented key
   for a failed call; other results use `response.result`.
 - Vertex project endpoints use `aiplatform.googleapis.com` for `global`,
   `aiplatform.us.rep.googleapis.com` and `aiplatform.eu.rep.googleapis.com` for the `us` and `eu`
