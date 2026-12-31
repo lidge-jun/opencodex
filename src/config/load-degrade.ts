@@ -344,16 +344,17 @@ export function sanitizeAnthropicSidecarInstanceForLoad(parsed: unknown, warn: (
  * write boundary still rejects invalid policies explicitly.
  */
 export function sanitizeRetryOn429ForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
-  if (!parsed || typeof parsed !== "object") return;
-  const root = parsed as Record<string, unknown>;
-  const providers = root.providers;
-  if (!providers || typeof providers !== "object" || Array.isArray(providers)) return;
-  for (const [name, provider] of Object.entries(providers as Record<string, unknown>)) {
+  const providers = rawConfigRecord(rawConfigRecord(parsed)?.providers);
+  for (const [name, provider] of Object.entries(providers ?? {})) {
     // This sanitizer runs BEFORE schema validation, so the provider name is untrusted: redact
     // secret-shaped names and JSON-escape control characters before it reaches any warning.
     const safeProviderName = JSON.stringify(redactSecretString(name));
-    if (!provider || typeof provider !== "object" || Array.isArray(provider)) continue;
-    const p = provider as Record<string, unknown>;
+    const p = rawConfigRecord(provider);
+    if (!p) continue;
+    if (p.terminalContinuationGuard !== undefined && typeof p.terminalContinuationGuard !== "boolean") {
+      delete p.terminalContinuationGuard;
+      warn(`⚠️  config.json providers.${safeProviderName}.terminalContinuationGuard is invalid — ignoring the field`);
+    }
     if (p.cacheAffinity !== undefined && !["auto", "session", "turn", "off"].includes(p.cacheAffinity as string)) {
       delete p.cacheAffinity;
       warn(`⚠️  config.json providers.${safeProviderName}.cacheAffinity is invalid — ignoring the field`);
@@ -386,9 +387,8 @@ export function sanitizeRetryOn429ForLoad(parsed: unknown, warn: (message: strin
       // Log only the received type, never the value (provider config can hold secrets).
       else warn(`⚠️  config.json providers.${safeProviderName}.retryOn429.${key} (${typeof value}) is invalid — ignoring the field`);
     }
-    const knownKeys = new Set(Object.keys(policyShape));
     for (const key of Object.keys(policyRecord)) {
-      if (!knownKeys.has(key)) {
+      if (!Object.hasOwn(policyShape, key)) {
         // Redact the field NAME before logging: a malformed hand-edit can place a secret in a
         // property name (`retryOn429: { "sk-...": true }`). Ordinary typos (e.g. `attempt`)
         // stay readable, secret-shaped names become [REDACTED]. JSON-escape afterwards so a

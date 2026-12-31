@@ -64412,6 +64412,11 @@
 # terminal stop classification preserves final answer phases (#4855)
 4	buffered terminal %s classifies the final message phase
 4	streaming terminal %s classifies the final message phase
+# terminalContinuationGuard on an anthropic provider
+2	`false also covers the reply of an empty-completion retry (stream=${stream})`
+4	`false delivers "${reply.slice(0, 20)}..." with one send (stream=${stream})`
+2	`false still asks for the answer after a bare browser completion marker (stream=${stream})`
+2	`unset and true keep the re-ask (stream=${stream})`
 # terminalSafeText
 1	ASCII, JSON and structured literals keep their exact bytes
 1	C0, DEL and C1 stay escaped exactly as before

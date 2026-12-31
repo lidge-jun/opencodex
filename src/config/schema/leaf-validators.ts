@@ -456,12 +456,8 @@ export const providerConfigSchema = z.object({
   upstreamWebsocketCooldown: z.boolean().optional(),
   directGeminiWireRenames: z.boolean().optional(),
   googleToolSchemaPolicy: z.enum(["compatible", "reject-lossy"]).optional(),
-  noStructuredOutputModels: z.array(z.string().min(1))
-    .transform(normalizeNonBlankStringArray)
-    .optional(),
-  noJsonSchemaModels: z.array(z.string().min(1))
-    .transform(normalizeNonBlankStringArray)
-    .optional(),
+  noStructuredOutputModels: z.array(z.string().min(1)).transform(normalizeNonBlankStringArray).optional(),
+  noJsonSchemaModels: z.array(z.string().min(1)).transform(normalizeNonBlankStringArray).optional(),
   retainModels: z.array(z.string().min(1))
     .transform(normalizeNonBlankStringArray)
     .optional(),
@@ -498,6 +494,7 @@ export const providerConfigSchema = z.object({
   }).strict().optional(),
   responsesSnapshotRepair: z.boolean().optional(),
   messagePhaseInference: z.boolean().optional(),
+  terminalContinuationGuard: z.boolean().optional(),
   estimateMissingUsage: z.boolean().optional(),
   hideRawReasoning: z.boolean().optional(),
   rawReasoningAsSummary: z.boolean().optional(),
