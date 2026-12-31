@@ -92,6 +92,10 @@ any system or user ChatGPT.app or Codex.app reports a bundled CLI version of at 
 in `Contents/Resources/codex-cli/codex-package.json`. A prerelease of 0.177.0 falls below that
 threshold. Build metadata such as `+mac-arm64` does not affect version ordering.
 Missing or malformed manifests do not prevent checking the next app.
+Convergence records each consulted manifest before sealing its source observations, including
+missing paths relative to the nearest existing directory. The clamp uses that observation.
+Commit rechecks the selected paths, identities and contents before writing either catalog file.
+Installing, replacing or removing a consulted app during a refresh invalidates the candidate.
 Alternate `OPENCODEX_HOME` directories and injected CLI probes use only the CLI observation.
 The desktop hint changes neither runtime selection nor downloaded catalog checks. The observed
 CLI version alone governs all other level names.

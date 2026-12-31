@@ -9,9 +9,7 @@ import { slugsEquivalent } from "../../providers/slug-codec";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { COMBO_NAMESPACE } from "../../combos";
 import { redactSecretString, redactUserPath } from "../../lib/redact";
-import { readBoundedRegularFileSync } from "../../lib/bounded-file-read";
-import { parseStrictSemver } from "../../lib/strict-semver";
-import { macCodexAppBundles } from "../mac-app-bundle";
+import { localCatalogEfforts } from "./desktop-efforts";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
@@ -536,34 +534,13 @@ export function namesNewLevel(entry: RawEntry): boolean {
     || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
 }
 
-const MAX_PACKAGE_MANIFEST_BYTES = 64 * 1024;
-
-function desktopSupportsPersistent(deps: BundledCatalogDeps): boolean {
-  if ((deps.platform ?? process.platform) !== "darwin" || (deps.env ?? process.env).OPENCODEX_HOME
-    || deps.commandCandidates || deps.execFileSync || deps.execFile || deps.configDir) return false;
-  return macCodexAppBundles(deps).some(bundle => {
-    const path = `${bundle}/Contents/Resources/codex-cli/codex-package.json`;
-    try {
-      const json = deps.readFileSync ? deps.readFileSync(path, "utf8")
-        : readBoundedRegularFileSync(path, MAX_PACKAGE_MANIFEST_BYTES).toString("utf8");
-      const version = parseStrictSemver(JSON.parse(json)?.version);
-      return version !== null && codexVersionSupportsPersistent(version.raw.split("+", 1)[0]!);
-    } catch {
-      return false;
-    }
-  });
-}
-
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
   version: string | null = null,
-  deps: BundledCatalogDeps = {},
+  deps?: BundledCatalogDeps,
 ): ObservedCatalogEffortClamp {
-  if (supported?.size && !supported.has("persistent") && codexVersionSupportsCustomEfforts(version)
-    && parseStrictSemver(version) && desktopSupportsPersistent(deps)) {
-    supported = new Set(supported).add("persistent");
-  }
+  if (deps) supported = localCatalogEfforts(supported, version, deps);
   // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
   // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
   if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
