@@ -44,7 +44,9 @@ export function registerTranscribeTool(server: McpServer, models: string[], deps
     try {
       const file = await readAudioFile(input.path, signal);
       // The path comes from a model: a photo, document or other file must not leave this machine through it.
-      if (!await geminiAudioType(file)) {
+      const type = await geminiAudioType(file);
+      const geminiOnly = type === "audio/aac" || type === "audio/aiff";
+      if (!type || (geminiOnly && model !== GEMINI_TRANSCRIPTION_MODEL)) {
         return failed("The file is not a supported audio format. Nothing was sent.");
       }
       failure = "This OpenCodex home has no running local proxy. Nothing was sent.";

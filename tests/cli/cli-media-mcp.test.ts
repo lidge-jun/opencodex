@@ -227,9 +227,9 @@ test("transcribe_audio needs no model from the caller and sends only files that 
         key: req.headers.get("x-opencodex-api-key"), authorization: req.headers.get("authorization"),
         fields: Object.fromEntries([...form].map(([name, value]) => [name, value instanceof File ? value.size : value])),
       });
-      return posts.length === 1
-        ? Response.json({ text: "hello from the recording" })
-        : Response.json({ error: { message: "requires an enabled Google Gemini API-key provider" } }, { status: 400 });
+      return posts.length === 2
+        ? Response.json({ error: { message: "requires an enabled Google Gemini API-key provider" } }, { status: 400 })
+        : Response.json({ text: "hello from the recording" });
     },
   });
   proxyPort = proxy.port;
@@ -251,10 +251,11 @@ test("transcribe_audio needs no model from the caller and sends only files that 
     const photo = join(home, "photo.m4a");
     writeFileSync(memo, "\0\0\0\x20ftypM4A ");
     writeFileSync(photo, "\0\0\0\x18ftypheic");
-    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe"], {
+    const env = {
       OPENCODEX_API_AUTH_TOKEN: "token-the-proxy-does-not-know",
       HTTP_PROXY: environmentProxy.url.origin, http_proxy: environmentProxy.url.origin, NO_PROXY: "", no_proxy: "",
-    });
+    };
+    client = await connectStdioClient(home, proxy.port, ["gemini-transcribe-1", "gpt-4o-transcribe", "whisper-1"], env);
     expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(["list_media_models", "transcribe_audio"]);
     expect(client.getInstructions()).toContain("transcribe_audio");
     const call = async (args: Record<string, unknown>) => JSON.stringify(await client!.callTool({ name: "transcribe_audio", arguments: args }));
@@ -262,10 +263,22 @@ test("transcribe_audio needs no model from the caller and sends only files that 
     expect(await call({ path: audio })).toContain("ocx access key create");
     save([{ id: "media", name: "media", key: "ocx_data_media_test_client", createdAt: "2026-12-31T00:00:00Z" }]);
     expect(await call({ path: "meeting.wav" })).toContain("absolute path");
-    for (const path of [notes, photo]) expect(await call({ path })).toContain("not a supported audio format. Nothing was sent");
+    const unsupported = "not a supported audio format. Nothing was sent";
+    for (const path of [notes, photo]) expect(await call({ path })).toContain(unsupported);
     expect(await call({ path: join(home, "missing.wav") })).toContain("Nothing was sent");
     expect(await call({ path: audio, model: "gpt-4o-transcribe", keywords: ["AC-42"] })).toContain("does not take keywords");
-    expect(posts).toHaveLength(0);
+    const aac = Buffer.from("fff15040017ffc01182007", "hex");
+    const id3 = Buffer.from("ID3\x04\0\0\0\0\0\0", "latin1");
+    const aiff = Buffer.from("Rk9STQAAADBBSUZGQ09NTQAAABIAAQAAAAEAEEAOrEQAAAAAAABTU05EAAAACgAAAAAAAAAAAAA=", "base64");
+    const geminiOnly = [aac, Buffer.concat([id3, aac]), aiff];
+    const clip = join(home, "clip.wav");
+    const refusals = [];
+    for (const bytes of geminiOnly) {
+      writeFileSync(clip, bytes);
+      refusals.push(await call({ path: clip, model: "whisper-1" }));
+    }
+    expect(posts.length).toBe(0);
+    for (const result of refusals) expect(result).toContain(unsupported);
 
     expect(await call({ path: audio, language: "ko", keywords: ["AC-42"] })).toContain("hello from the recording");
     expect(posts).toEqual([{
@@ -275,6 +288,23 @@ test("transcribe_audio needs no model from the caller and sends only files that 
     const refused = await call({ path: memo, model: "gpt-4o-transcribe", language: "ko" });
     expect(refused).toContain("HTTP 400. requires an enabled Google Gemini");
     expect(posts[1]!.fields).toEqual({ file: 12, model: "gpt-4o-transcribe", language: "ko" });
+    await client.close();
+    client = await connectStdioClient(home, proxy.port, ["whisper-1", "gemini-transcribe-1", "gpt-transcribe"], env);
+    for (const bytes of geminiOnly) {
+      writeFileSync(clip, bytes);
+      const sent = posts.length;
+      expect(await call({ path: clip })).toContain(unsupported);
+      expect(await call({ path: clip, model: "gpt-transcribe" })).toContain(unsupported);
+      expect(posts).toHaveLength(sent);
+      expect(await call({ path: clip, model: "gemini-transcribe-1" })).toContain("hello from the recording");
+    }
+    const mp3 = Buffer.concat([id3, Buffer.from([0xff, 0xfb, 0x10, 0xc4]), Buffer.alloc(100)]);
+    writeFileSync(clip, mp3);
+    expect(await call({ path: clip })).toContain("hello from the recording");
+    expect(posts.slice(2).map(post => post.fields)).toEqual([
+      ...geminiOnly.map(bytes => ({ file: bytes.length, model: "gemini-transcribe-1" })),
+      { file: mp3.length, model: "whisper-1" },
+    ]);
     expect(leaks).toBe(0);
   } finally {
     await client?.close();
