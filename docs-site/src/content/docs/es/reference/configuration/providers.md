@@ -423,9 +423,9 @@ Las declaraciones de insumos explícitos y las modalidades notificadas siguen te
 
 ### Lo que un proveedor guarda
 
-`POST /api/providers` con el nombre de un proveedor existente sustituye la fila almacenada por la de la solicitud. Como el formulario no envía todos los campos, conserva los omitidos que describen el comportamiento del proveedor: `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi` y `embeddingModels`. Las reglas de enrutamiento de OpenRouter (`openRouterRouting`, `modelOpenRouterRouting`) siguen la misma regla de destino.
+`POST /api/providers` con el nombre de un proveedor existente sustituye la fila almacenada por la de la solicitud. Como el formulario no envía todos los campos, conserva los omitidos que describen el comportamiento del proveedor: `preserveReasoningContentModels`, `preserveResponsesReasoningContent`, `requiresReasoningPlaceholderModels`, `foldDeveloperRoleToSystem`, `singleLeadingSystemMessage`, `omitImageDetail`, `terminalContinuationGuard`, `messagePhaseInference`, `reasoningWireFormat`, `omitReasoningEffortWithToolsModels`, `promoteAdditionalTools`, `retryOn429`, `transientRetryOn5xx`, `retryOnReset`, `unsupportedHostedTools`, `unsupportedHostedToolsWithClientTools`, `forwardAdvisorTool`, `videoApi` y `embeddingModels`. Las reglas de enrutamiento de OpenRouter (`openRouterRouting`, `modelOpenRouterRouting`) siguen la misma regla de destino.
 
-| Guardado | Los diecisiete ajustes | `apiKeyPool` almacenado |
+| Guardado | Los diecinueve ajustes | `apiKeyPool` almacenado |
 | --- | --- | --- |
 | Mismo destino, campo omitido | Valor almacenado mantenido, incluyendo un `[]` o `false` explícito | Conservado |
 | Nuevo destino, campo omitido | No se mantiene; pueden aplicarse los valores predeterminados del registro para el nuevo destino | No se conserva |
