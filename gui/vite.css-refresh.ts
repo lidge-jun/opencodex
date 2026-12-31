@@ -27,10 +27,18 @@ function eventPath(event: string, name: string, watchedPath?: string) {
 }
 
 export function refreshDashboardCss(): Plugin {
+  let observeCss: ((id: string) => void) | undefined
   let dispose: (() => void) | undefined
   return {
     name: 'opencodex-css-refresh',
     apply: 'serve',
+    transform: {
+      order: 'post',
+      filter: { id: /\.css(?:\?|$)/ },
+      handler(_, id) {
+        if (this.environment.name === 'client') observeCss?.(id)
+      },
+    },
     configureServer(server) {
       dispose?.()
       const watch = server.config.server.watch
@@ -58,6 +66,15 @@ export function refreshDashboardCss(): Plugin {
         observed.delete(file)
         if (observed.size >= MAX_TRACKED) observed.delete(observed.keys().next().value!)
         observed.set(file, stamp)
+      }
+      observeCss = id => {
+        const module = graph.getModuleById(id)
+        if (!module) return
+        const initial = (file: string | null) => {
+          if (file && !observed.has(file) && !pending.has(file)) record(file)
+        }
+        initial(module.file)
+        for (const dependency of module.importedModules) initial(dependency.file)
       }
       const raw = (event: string, name: string, info?: { watchedPath?: string }) => {
         const path = eventPath(event, name, info?.watchedPath)
@@ -88,6 +105,7 @@ export function refreshDashboardCss(): Plugin {
         watcher.off('add', record)
         watcher.off('raw', raw)
         for (const timer of pending.values()) clearTimeout(timer)
+        observeCss = undefined
         pending.clear()
         observed.clear()
       }

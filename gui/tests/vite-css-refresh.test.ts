@@ -55,6 +55,12 @@ async function fixture(watch?: ViteDevServer["config"]["server"]["watch"]) {
 
 test("an imported CSS replacement refreshes the cached importer when the normal change is lost", async () => {
   const { file, src, read, replace, emit, changes } = await fixture();
+  jest.useFakeTimers();
+  emit("raw", "change", "theme.css", { watchedPath: src });
+  emit("raw", "change", "palette/color.css", { watchedPath: src });
+  jest.advanceTimersByTime(250);
+  jest.useRealTimers();
+  expect(changes).toEqual([]);
   replace("green");
   expect(await read()).toContain("--probe-color: red");
   jest.useFakeTimers();
