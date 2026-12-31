@@ -455,22 +455,8 @@ function FileIntegrationControls({
         />
       )}
 
-      {/*
-        Conflict used to be a dead end: the switch locks, the page explains why,
-        and the only way forward was to open the file and edit it by hand -- which
-        is the thing a user came to a dashboard to avoid. The switch stays locked
-        and this is the way past an overwriteable conflict, behind a dialog
-        that names the file and says what is lost.
-      */}
       {status.installed && unifiedState === "conflict" && status.reason !== "candidate-conflict" && (
-        <button
-          type="button"
-          className="btn btn-danger"
-          onClick={() => void requestMutation("overwrite")}
-          disabled={pending}
-        >
-          {t("integrations.action.overwrite")}
-        </button>
+        <ConflictAction owner={status.sharedOwner} pending={pending} replace={() => void requestMutation("overwrite")} />
       )}
 
       <p className="page-sub">{t(SEMANTICS_KEY[client])}</p>
@@ -610,4 +596,12 @@ function FileIntegrationControls({
       )}
     </section>
   );
+}
+
+function ConflictAction({ owner, pending, replace }: { owner?: FileIntegrationClientId; pending: boolean; replace: () => void }) {
+  const t = useT();
+  if (owner === "dsh" || owner === "dsh-tui") {
+    return <p role="alert">{t("integrations.sharedOwner", { owner: t(FILE_LABEL_KEY[owner]), command: `ocx client off ${owner}` })}</p>;
+  }
+  return <button type="button" className="btn btn-danger" onClick={replace} disabled={pending}>{t("integrations.action.overwrite")}</button>;
 }

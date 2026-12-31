@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "먼저 스냅숏을 저장하므로 아래 되돌리기 목록에 남고 다시 되돌릴 수 있습니다.",
   "integrations.dialog.overwrite.confirm": "덮어쓰기",
   "integrations.action.overwrite": "덮어쓰기",
+  "integrations.sharedOwner": "{owner}에서 이 설정을 관리합니다. 대기 중인 변경을 완료한 후 원래 DSH_HOME에서 {command} 명령을 실행하세요.",
   "integrations.preview.loading": "정확한 변경 계획을 불러오는 중…",
   "integrations.preview.failed": "변경 계획을 불러오지 못했습니다. 아무것도 변경하지 않았습니다.",
   "integrations.preview.stale": "확인하는 동안 통합 상태가 바뀌었습니다. 갱신된 계획을 검토하고 다시 확인하세요.",

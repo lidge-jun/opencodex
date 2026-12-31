@@ -38,7 +38,7 @@ Desteklenen akıl yürütme düzeylerine sahip GJC modelleri, GJC'nin düzey se�
 
 Yönetilen entegrasyonlar için **DSH 0.1.0-rc.6** veya üzeri gerekir. Desktop için `dsh`, TUI için `dsh-tui` seçin. DSH 0.1.7 ve üzeri, her profilin `cordis.patch.yml` dosyasındaki `[id=llm-pi-ai].config.providers.opencodex` değişikliklerini çalışırken yeniden yükler. Profilleri ayrı ayrı etkinleştirebilir ve yenileyebilirsiniz.
 
-Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI bu dosyayı, `profiles/dsh-tui/package.json` dosyasını ve Desktop yamasını denetler. Yalnızca hepsinin eksik olduğu doğrulanırsa eski ayarları kullanır. Denetlenen dosyalardan biri bile varsa Uygula işlemi reddedilir. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
+Yama yoksa Desktop, `$DSH_HOME` altında `profiles/desktop/package.json` dosyasını denetler. TUI bu dosyayı, `profiles/dsh-tui/package.json` dosyasını ve Desktop yamasını denetler. TUI yalnızca üç dosyanın da bulunmadığı doğrulanırsa eski ayarları kullanır. İlgili uygulamayı bir kez başlatın. Yama hâlâ yoksa o profilde `[]` içeren bir `cordis.patch.yml` oluşturun.
 
 Desktop yaması ve bildirimi yoksa Desktop `$DSH_HOME/settings.yaml` içindeki `llm-pi-ai.providers.opencodex` bölümünü kullanabilir. TUI, `$DSH_HOME/settings.yaml` dosyasını yalnızca her iki profilde de yama ve bildirim dosyası yoksa kullanır. Entegrasyon devre dışı bırakıldığında dosyada boş bir `providers: {}` eşlemesi kalabilir. Paylaşılan bölümü aynı anda yalnızca bir entegrasyon yönetebilir. Diğer entegrasyon aynı bölümü hedeflerse `conflict` bildirir.
 
@@ -46,7 +46,7 @@ Entegrasyon `settings.yaml` içindeki bölümü hâlâ yönetirken yama oluştur
 
 Bloğu elle sildiyseniz panelde entegrasyon kapalı görünse bile OpenCodex sahiplik kaydını tutabilir. Önce yarım kalan işlemleri tamamlayın. Bloğun sahibi Desktop ise `ocx client off dsh`, TUI ise `ocx client off dsh-tui` komutunu çalıştırın. Diğer entegrasyonu ancak komut başarıyla tamamlandıktan sonra etkinleştirin. Kaydı kaldırmak veya yarım kalan bir işlemi tamamlamak için dizin bağlantıları dahil özgün `DSH_HOME` yolunu kullanın.
 
-Uygula ve Yenile yalnızca yönetilen sağlayıcıyı değiştirir. Geri Yükle kaydedilmiş bir anlık görüntüyü geri getirir. Bu işlemler varsayılan modeli veya yerleşik `deepseek-official` sağlayıcısını değiştirmez. İki entegrasyon da yalnızca geri döngü üzerinden çalışır ve gerçek kimlik bilgisi yazmaz.
+Uygula ve Yenile yalnızca yönetilen YAML bloğunu düzenler. Uygula ve Yenile varsayılan modeli ve `deepseek-official` sağlayıcısını korur. Geri Yükle dosyanın tamamını değiştirir. Dosya değişmişse Geri Yükle onay ister ve değiştirmeden önce mevcut dosyayı yedekler. Sonraki düzenlemeler kaybolabilir. İki entegrasyon da yalnızca geri döngü üzerinden çalışır ve gerçek kimlik bilgisi yazmaz.
 
 MiniMax Code önce `MINIMAX_DATA_DIR`, ardından `MAVIS_DATA_DIR` yolunu izler ve
 son olarak `~/.minimax` dizinine geri döner. Yönetilen blok yalnızca

@@ -94,6 +94,7 @@ export interface IntegrationStatus {
   canDisconnect?: true;
   /** Other Kilo global candidates defining provider.opencodex. */
   conflictPaths?: string[];
+  sharedOwner?: IntegrationClientId;
   /** Kilo candidate that could not be inspected; may differ from the owned target. */
   candidateFailurePath?: string;
   /**
@@ -740,8 +741,7 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
       installed,
       configPath,
       reason: candidates.kind === "conflict" ? "candidate-conflict" : candidates.why,
-      ...(candidates.kind === "conflict" ? { conflictPaths: candidates.paths } : {}),
-      ...(candidates.kind === "unsafe" ? { candidateFailurePath: candidates.path } : {}),
+      ...(candidates.kind === "conflict" ? { conflictPaths: candidates.paths } : { candidateFailurePath: candidates.path }),
       ...(record && record.configPath === configPath ? { appliedAt: record.appliedAt, lastOpId: record.opId } : {}),
       ...retention,
     };
@@ -801,10 +801,9 @@ function readLegacyIntegrationState(input: IntegrationStateInput): LegacyIntegra
 
   return {
     clientId: input.clientId,
-    state,
-    installed,
-    configPath,
+    state, installed, configPath,
     ...(reason ? { reason } : {}),
+    ...(sharedOwner && { sharedOwner }),
     // The settings the user did not change can still be taken out (ownership-policy.ts).
     ...(state === "conflict" && record?.configPath === configPath && record.fragmentFingerprints ? { canDisconnect: true as const } : {}),
     /*

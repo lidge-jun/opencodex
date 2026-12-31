@@ -208,6 +208,7 @@ export const api: Record<keyof typeof source, string> = {
   "api.clientConfig.clineDownloaded": "{filename} baixado. Nada foi alterado ainda; settings e catalog pertencem a dois arquivos separados do Cline.",
   "api.clientConfig.copilotReferenceWarning": "JSON apenas para referência. Nunca mescle o JSON com o banco SQLite (data.db) nem substitua o banco por esse arquivo. Use a integração gerenciada.",
   "api.clientConfig.copilotDownloaded": "Download de {filename} concluído. {warning}",
+  "api.clientConfig.dshTuiWarning": "Exportação de settings.yaml para importação única. Para perfis existentes, use a integração DSH TUI.",
   "api.clientConfig.copy": "Copiar configuração",
   "api.clientConfig.download": "Baixar",
   "api.clientConfig.loading": "Gerando configuração do cliente…",

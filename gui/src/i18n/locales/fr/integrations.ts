@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "Un instantané est enregistré au préalable : cette opération apparaît dans la liste de restauration ci-dessous et peut être annulée.",
   "integrations.dialog.overwrite.confirm": "Remplacer",
   "integrations.action.overwrite": "Remplacer",
+  "integrations.sharedOwner": "{owner} gère ces paramètres. Terminez les modifications en attente puis lancez {command} avec le DSH_HOME d’origine.",
   "integrations.preview.loading": "Chargement du plan de modification exact…",
   "integrations.preview.failed": "Le plan de modification n’a pas pu être chargé. Rien n’a été modifié.",
   "integrations.preview.stale": "L’intégration a changé pendant la confirmation. Vérifiez le plan mis à jour et confirmez à nouveau.",

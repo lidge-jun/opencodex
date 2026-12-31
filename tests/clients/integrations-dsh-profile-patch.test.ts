@@ -511,7 +511,7 @@ describe("DSH Desktop profile patch", () => {
 describe("DSH TUI profile patch", () => {
   const tuiInput = (overrides: Partial<IntegrationWriteInput> = {}) => input({ clientId: "dsh-tui", ...overrides });
 
-  test("dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", () => {
+  test("dsh-tui writes the TUI profile patch and leaves the Desktop profile alone", async () => {
     const desktopPath = installDesktop(TEMPLATE);
     const path = tuiStorePath();
     mkdirSync(dirname(path), { recursive: true });
@@ -529,6 +529,16 @@ describe("DSH TUI profile patch", () => {
     expect(readIntegrationState(tuiInput())).toMatchObject({ state: "current", configPath: path });
     expect(store.readRecords().dsh).toBeUndefined();
     expect(existsSync(settingsPath())).toBe(false);
+    for (const [removed, survivor, missing] of [[input(), tuiInput(), desktopPath], [tuiInput(), input(), path]] as const) {
+      expect(applyIntegration(removed).ok).toBe(true);
+      const original = readFileSync(missing);
+      await rm(dirname(missing), { recursive: true });
+      expect(refreshIntegration({ ...survivor, models: MORE_MODELS })).toMatchObject({ ok: true, changed: true });
+      expect(disableIntegration(survivor)).toMatchObject({ ok: true, changed: true });
+      expect(store.readRecords()[removed.clientId]?.configPath).toBe(missing);
+      mkdirSync(dirname(missing), { recursive: true });
+      writeFileSync(missing, original);
+    }
   });
 
   test("catalog refresh and undo preserve the Desktop patch and its history", async () => {
@@ -638,7 +648,7 @@ describe("DSH TUI profile patch", () => {
     const after = previewIntegration(tuiInput(), { operation: "overwrite" });
     expect(after.fingerprint).not.toBe(before.fingerprint);
     expect(after).toMatchObject({ canApply: false, refusalReason: "conflict" });
-    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "conflict", reason: "unowned-key" });
+    expect(readIntegrationState(tuiInput())).toMatchObject({ state: "conflict", reason: "unowned-key", sharedOwner: "dsh" });
     for (const mutate of [overwriteIntegration, disableIntegration]) {
       expect(mutate(tuiInput())).toMatchObject({ ok: false, reason: "conflict", message: expect.stringContaining("owned by the dsh integration") });
     }

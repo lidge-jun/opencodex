@@ -414,3 +414,31 @@ test("restore preview can be cancelled and aborts a late read", async () => {
   expect(container.querySelector("dialog")).toBeNull();
   expect(container.textContent).not.toContain("Server change plan");
 });
+
+test("a shared DSH owner must be released before replacement", async () => {
+  const { default: FileIntegrationPage } = await import("../src/pages/integrations/FileIntegrationPage");
+  dom.setFetch((async () => Response.json({
+    clientId: "dsh", installed: true, state: "conflict", reason: "unowned-key", sharedOwner: "dsh-tui",
+    configPath: "/tmp/dsh/settings.yaml", snapshotCount: 0, retentionDegraded: false, operations: [],
+  })) as typeof fetch);
+  await act(async () => {
+    root?.render(<LanguageProvider><FileIntegrationPage apiBase="http://dsh.invalid" client="dsh" active /></LanguageProvider>);
+  });
+  await waitFor(() => !!container.textContent?.includes("ocx client off dsh-tui"));
+  expect(Array.from(container.querySelectorAll("button")).some(button => button.textContent?.trim() === "Replace")).toBe(false);
+});
+
+test("DSH TUI export actions describe the legacy file before download and announce the managed alternative", async () => {
+  const { default: ClientConfigPanel } = await import("../src/components/apikeys-workspace/ClientConfigPanel");
+  dom.setFetch((async () => Response.json({ text: "{}", filename: "settings.yaml", mediaType: "application/yaml", modelCount: 1 })) as typeof fetch);
+  await act(async () => {
+    root?.render(<LanguageProvider><ClientConfigPanel apiBase="http://export.invalid" baseUrl="http://export.invalid" hasKeys /></LanguageProvider>);
+  });
+  const actions = container.querySelectorAll<HTMLButtonElement>('button[aria-label*="DSH TUI"][aria-describedby]');
+  expect(actions.length).toBe(2);
+  for (const action of actions) {
+    expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toContain("DSH TUI integration");
+  }
+  await act(async () => { container.querySelector<HTMLButtonElement>('button[aria-label="Download DSH TUI config"]')!.click(); });
+  expect(container.textContent).toContain("Downloaded settings.yaml. Legacy settings.yaml export");
+});

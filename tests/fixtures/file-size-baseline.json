@@ -117,7 +117,7 @@
     "src/client/link-relay.ts": 537,
     "src/client/link-tunnel.ts": 898,
     "src/client/runtime.ts": 648,
-    "src/clients/config-export.ts": 1027,
+    "src/clients/config-export.ts": 981,
     "src/codex/account-store.ts": 1227,
     "src/codex/app-server-processes.ts": 1107,
     "src/codex/auth-api/account-list.ts": 577,

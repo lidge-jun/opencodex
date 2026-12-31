@@ -36,7 +36,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 受管理的整合需要 **DSH 0.1.0-rc.6** 或更新版本。Desktop 請選擇 `dsh`，TUI 請選擇 `dsh-tui`。DSH 0.1.7 及以上版本會從各自設定檔目錄的 `cordis.patch.yml` 熱重載 `[id=llm-pi-ai].config.providers.opencodex`。兩個整合可以分別啟用與重新整理。
 
-缺少補丁時，Desktop 會檢查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 會檢查該檔案、`profiles/dsh-tui/package.json` 和 Desktop 補丁。只有確認這些檔案都不存在時，才會使用舊版設定。只要檢查範圍內有任一檔案存在，Apply 就會拒絕寫入。請先啟動一次對應的應用程式。如果仍缺少補丁，請在對應的設定檔目錄中建立內容為 `[]` 的 `cordis.patch.yml`。
+缺少補丁時，Desktop 會檢查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 會檢查該檔案、`profiles/dsh-tui/package.json` 和 Desktop 補丁。TUI 只在確認這三個檔案都不存在時使用舊版設定。請先啟動一次對應的應用程式。如果仍缺少補丁，請在對應的設定檔目錄中建立內容為 `[]` 的 `cordis.patch.yml`。
 
 如果 Desktop 的修補檔和資訊清單都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。只有在 Desktop 和 TUI 兩個設定檔都沒有修補檔和資訊清單時，TUI 才會使用 `$DSH_HOME/settings.yaml`。停用整合後，該檔案中可能會保留空對應表 `providers: {}`。同一時間只能有一個整合管理這個共用區塊。另一個整合嘗試管理同一區塊時會回報 `conflict`。
 
@@ -44,7 +44,7 @@ description: 從儀表板把 opencodex 連接到 OpenCode、Pi、OMP、Hermes、
 
 手動刪除設定區塊後，儀表板可能顯示整合已關閉，但 OpenCodex 仍保留歸屬紀錄。請先完成中斷的操作。若區塊由 Desktop 管理，請執行 `ocx client off dsh`，若由 TUI 管理，請執行 `ocx client off dsh-tui`。等指令成功後再啟用另一個整合。解除歸屬紀錄或完成中斷的操作時，請使用原本的 `DSH_HOME` 路徑，包含指向目錄的連結。
 
-Apply 與 Refresh 只取代受管理的供應商，Restore 會還原已記錄的快照。這些操作不會變更預設模型或原生 `deepseek-official` 供應商。兩個整合都只支援 loopback，且不會寫入真實憑證。
+Apply 與 Refresh 只修改受管理的 YAML 區塊。Apply 與 Refresh 會保留預設模型和 `deepseek-official`。Restore 會取代整個檔案。如果檔案已變更，Restore 會要求確認，並在取代前備份目前的檔案。快照之後的編輯可能會遺失。兩個整合都只支援 loopback，且不會寫入真實憑證。
 
 MiniMax Code 依序遵循 `MINIMAX_DATA_DIR`、`MAVIS_DATA_DIR`，最後才回退到
 `~/.minimax`。其受管理區塊只擁有 `custom_provider.opencodex`，不會變更

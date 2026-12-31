@@ -37,7 +37,7 @@ Les modèles GJC dotés d'une échelle d'effort de raisonnement prise en charge 
 
 Les intégrations nécessitent **DSH 0.1.0-rc.6** ou une version ultérieure. Choisissez `dsh` pour Desktop ou `dsh-tui` pour la TUI. Depuis la version 0.1.7, DSH recharge à chaud `[id=llm-pi-ai].config.providers.opencodex` depuis le fichier `cordis.patch.yml` de chaque profil. Vous pouvez activer et actualiser les deux profils séparément.
 
-Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI vérifie ce fichier, `profiles/dsh-tui/package.json` et le patch Desktop. Si elle ne peut pas confirmer leur absence, **Appliquer** refuse la configuration héritée. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
+Si le patch manque, Desktop recherche `profiles/desktop/package.json` sous `$DSH_HOME`. La TUI vérifie ce fichier, `profiles/dsh-tui/package.json` et le patch Desktop. Si la TUI ne peut pas confirmer leur absence, **Appliquer** refuse la configuration héritée. Lancez une fois l’application concernée. Si le patch manque toujours, créez dans ce profil un fichier `cordis.patch.yml` contenant `[]`.
 
 Si le correctif et le manifeste Desktop manquent, Desktop peut utiliser `llm-pi-ai.providers.opencodex` dans `$DSH_HOME/settings.yaml`. La TUI utilise `$DSH_HOME/settings.yaml` uniquement si aucun des deux profils n’a de correctif ni de manifeste. La désactivation peut laisser une table vide `providers: {}` dans ce fichier. Une seule intégration à la fois peut gérer le bloc commun. Si l’autre intégration cible ce bloc, elle signale un conflit (`conflict`).
 
@@ -45,7 +45,7 @@ Si le patch apparaît alors que l’intégration gère encore le bloc de `settin
 
 Si vous avez supprimé le bloc à la main, le tableau de bord peut indiquer que l’intégration est désactivée alors qu’OpenCodex enregistre toujours son propriétaire. Terminez d’abord toute opération interrompue. Exécutez `ocx client off dsh` si Desktop possède le bloc ou `ocx client off dsh-tui` si la TUI le possède. Attendez la réussite de la commande avant d’activer l’autre intégration. Pour libérer un enregistrement ou terminer une opération interrompue, utilisez le chemin `DSH_HOME` d’origine, y compris les liens vers des répertoires.
 
-**Appliquer** et **Actualiser** remplacent uniquement le fournisseur géré. **Restaurer** rétablit un instantané enregistré. Ces opérations ne changent ni le modèle par défaut ni le fournisseur natif `deepseek-official`. Les deux intégrations sont limitées au bouclage et n’écrivent jamais de véritables identifiants.
+Appliquer et Actualiser ne modifient que le bloc YAML géré. Appliquer et Actualiser préservent le modèle par défaut et `deepseek-official`. Restaurer remplace tout le fichier. Si le fichier a changé, Restaurer demande confirmation et sauvegarde le fichier actuel avant de le remplacer. Les modifications ultérieures peuvent être perdues. Les deux intégrations sont limitées au bouclage et n’écrivent jamais de véritables identifiants.
 
 MiniMax Code recherche d’abord `MINIMAX_DATA_DIR`, puis `MAVIS_DATA_DIR`, avant de se rabattre sur
 `~/.minimax`. Son bloc géré ne possède que `custom_provider.opencodex`. Il ne modifie ni `defaultModel`, ni

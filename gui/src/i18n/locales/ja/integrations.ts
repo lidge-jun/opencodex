@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "先にスナップショットを保存するので、下のロールバック一覧に残り、元に戻せます。",
   "integrations.dialog.overwrite.confirm": "置き換える",
   "integrations.action.overwrite": "置き換える",
+  "integrations.sharedOwner": "{owner} がこの設定を管理しています。保留中の変更を完了し、元の DSH_HOME で {command} を実行してください。",
   "integrations.preview.loading": "正確な変更プランを読み込んでいます…",
   "integrations.preview.failed": "変更プランを読み込めませんでした。変更は行われていません。",
   "integrations.preview.stale": "確認中に統合の状態が変わりました。更新されたプランを確認して、もう一度確定してください。",

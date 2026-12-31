@@ -50,7 +50,7 @@ modelProfile:
 
 管理対象の統合には **DSH 0.1.0-rc.6** 以降が必要です。Desktop には `dsh`、TUI には `dsh-tui` を選びます。DSH 0.1.7 以降は各プロファイルの `cordis.patch.yml` から `[id=llm-pi-ai].config.providers.opencodex` をホットリロードします。各プロファイルは個別に有効化、更新できます。
 
-パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイル、`profiles/dsh-tui/package.json`、Desktop パッチを確認します。すべてが存在しないと確認できる場合にのみ旧設定を使います。確認対象のファイルが 1 つでもあると Apply は拒否されます。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
+パッチがない場合、Desktop は `$DSH_HOME` 配下の `profiles/desktop/package.json` を確認します。TUI はこのファイル、`profiles/dsh-tui/package.json`、Desktop パッチを確認します。TUI はこの 3 ファイルがすべて存在しない場合のみ旧設定を使います。該当するアプリを一度起動し、それでもパッチがなければ、そのプロファイルに内容が `[]` の `cordis.patch.yml` を作成してください。
 
 Desktop のパッチとマニフェストがない場合、Desktop は `$DSH_HOME/settings.yaml` の `llm-pi-ai.providers.opencodex` を使えます。Desktop と TUI の両方のプロファイルにパッチもマニフェストもない場合に限り、TUI は `$DSH_HOME/settings.yaml` を使います。連携を無効にすると、このファイルに空のマップ `providers: {}` が残ることがあります。共有ブロックを同時に管理できる統合は 1 つだけです。もう一方の統合が同じブロックを対象にすると `conflict` が表示されます。
 
@@ -58,7 +58,7 @@ Desktop のパッチとマニフェストがない場合、Desktop は `$DSH_HOM
 
 ブロックを手動で削除すると、ダッシュボードにはオフと表示されても、OpenCodex に所有者の記録が残ることがあります。中断した操作を先に完了してください。所有者が Desktop なら `ocx client off dsh`、TUI なら `ocx client off dsh-tui` を実行し、成功してからもう一方の連携を有効にしてください。記録を解除する場合や中断した変更を完了する場合は、ディレクトリへのリンクも含め、元の `DSH_HOME` パスを使ってください。
 
-Apply と Refresh は管理対象のプロバイダーだけを置き換え、Restore は記録したスナップショットを復元します。デフォルトモデルやネイティブの `deepseek-official` プロバイダーは変更しません。どちらの統合もループバック専用で、実際の認証情報は書き込みません。
+Apply と Refresh は管理対象の YAML ブロックだけを編集します。Apply と Refresh は既定のモデルと `deepseek-official` を保持します。Restore はファイル全体を置き換えます。ファイルが変更された場合、Restore は確認を求め、現在のファイルをバックアップしてから置き換えます。スナップショット以降の編集は失われることがあります。どちらの統合もループバック専用で、実際の認証情報は書き込みません。
 
 MiniMax Code は `MINIMAX_DATA_DIR`、次に `MAVIS_DATA_DIR` を参照し、どちらもなければ `~/.minimax` を使います。管理対象ブロックが所有するのは `custom_provider.opencodex` のみです。`defaultModel`、選択済みの MiniMax 認証情報の取得元、ユーザーの MiniMax ログインは変更しません。接続後に MCode で `custom_provider:opencodex/<provider/model>` の項目を選んでください。統合の更新では、モデルごとの信頼できるコンテキストウィンドウと推論負荷の選択肢も更新されます。不明な機能は省略し、MCode のセッションが所有する現在の負荷は維持します。
 

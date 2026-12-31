@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "Снимок сохраняется заранее, поэтому операция попадёт в список откатов ниже и её можно отменить.",
   "integrations.dialog.overwrite.confirm": "Заменить",
   "integrations.action.overwrite": "Заменить",
+  "integrations.sharedOwner": "Настройками управляет {owner}. Завершите ожидающие изменения и выполните {command} с исходным DSH_HOME.",
   "integrations.preview.loading": "Загрузка точного плана изменений…",
   "integrations.preview.failed": "Не удалось загрузить план изменений. Ничего не изменено.",
   "integrations.preview.stale": "Интеграция изменилась во время подтверждения. Проверьте обновлённый план и подтвердите снова.",

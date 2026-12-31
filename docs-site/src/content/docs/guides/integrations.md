@@ -270,7 +270,7 @@ DSH 0.1.7+ hot reloads `[id=llm-pi-ai].config.providers.opencodex` from each pro
 `cordis.patch.yml`. You can enable and refresh the two profiles independently.
 
 **If the patch is missing**, Desktop checks `profiles/desktop/package.json` under `$DSH_HOME`.
-The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. Apply uses legacy settings
+The TUI checks that file, `profiles/dsh-tui/package.json` and the Desktop patch. The TUI uses legacy settings
 only if it can confirm all three are absent. Start the corresponding app once. If its profile still lacks a patch, create
 `cordis.patch.yml` in that profile with `[]` as its contents. Leave existing patches intact.
 
@@ -286,8 +286,7 @@ taking ownership.
 
 If you removed the block by hand, the dashboard can show the integration as off while OpenCodex still records its owner. Finish any interrupted change first. Run `ocx client off dsh` for a Desktop owner or `ocx client off dsh-tui` for a TUI owner. Wait for that command to succeed before enabling the other integration. Use the original `DSH_HOME` path, including any directory link, to release a record or finish an interrupted change.
 
-Apply and Refresh replace only the managed provider. Restore uses a recorded snapshot.
-These operations do not change the user's default model or the native `deepseek-official` provider.
+Apply and Refresh edit only the managed YAML block and preserve the default model and `deepseek-official`. Restore replaces the whole file with the recorded snapshot. If the file has changed, Restore requires confirmation and backs it up first. This can undo later changes to the default model or `deepseek-official`.
 Both integrations use loopback only and never write real credentials.
 With a live proxy, explicit sync and background catalog refresh update already-connected DSH blocks.
 

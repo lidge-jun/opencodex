@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "會先儲存快照，因此這次操作會出現在下方的還原清單中，可以復原。",
   "integrations.dialog.overwrite.confirm": "替換",
   "integrations.action.overwrite": "替換",
+  "integrations.sharedOwner": "這些設定由 {owner} 管理。請先完成待處理的變更，再使用原來的 DSH_HOME 執行 {command}。",
   "integrations.preview.loading": "正在載入精確的變更計畫…",
   "integrations.preview.failed": "無法載入變更計畫。未進行任何變更。",
   "integrations.preview.stale": "確認期間整合狀態已變更。請檢視更新後的計畫並再次確認。",

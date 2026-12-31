@@ -178,6 +178,7 @@ export const integrations = {
   "integrations.dialog.overwrite.undo": "A snapshot is saved first, so this appears in the rollback list below and can be undone.",
   "integrations.dialog.overwrite.confirm": "Replace",
   "integrations.action.overwrite": "Replace",
+  "integrations.sharedOwner": "{owner} controls these settings. Finish any pending change, then run {command} in the original DSH_HOME.",
   "integrations.preview.loading": "Loading the exact change plan…",
   "integrations.preview.failed": "The change plan could not be loaded. Nothing was changed.",
   "integrations.preview.stale": "The integration changed while you were confirming. Review the updated plan and confirm again.",

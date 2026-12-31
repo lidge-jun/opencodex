@@ -50,7 +50,7 @@ modelProfile:
 
 托管集成需要 **DSH 0.1.0-rc.6** 或更高版本。Desktop 请选择 `dsh`，TUI 请选择 `dsh-tui`。DSH 0.1.7 及以上版本会从各自配置目录的 `cordis.patch.yml` 热重载 `[id=llm-pi-ai].config.providers.opencodex`。两个集成可以独立启用和刷新。
 
-缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件、`profiles/dsh-tui/package.json` 和 Desktop 补丁。只有确认这些文件都不存在时，才会使用旧版设置。只要检查范围内有任一文件存在，Apply 就会拒绝写入。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
+缺少补丁时，Desktop 会检查 `$DSH_HOME` 下的 `profiles/desktop/package.json`。TUI 会检查该文件、`profiles/dsh-tui/package.json` 和 Desktop 补丁。TUI 仅在确认这三个文件均不存在时使用旧版设置。请先启动一次对应的应用。如果仍缺少补丁，请在对应的配置目录中创建内容为 `[]` 的 `cordis.patch.yml`。
 
 如果 Desktop 的补丁和清单都不存在，Desktop 可以使用 `$DSH_HOME/settings.yaml` 中的 `llm-pi-ai.providers.opencodex`。仅当 Desktop 和 TUI 两个配置文件均无补丁和清单时，TUI 才使用 `$DSH_HOME/settings.yaml`。禁用集成后，该文件中可能会保留空映射 `providers: {}`。同一时间只能有一个集成管理这个共享配置块。另一个集成尝试管理同一配置块时会报告 `conflict`。
 
@@ -58,7 +58,7 @@ modelProfile:
 
 手动删除配置块后，面板可能显示集成已关闭，但 OpenCodex 仍保留归属记录。请先完成中断的操作。如果配置块归 Desktop 管理，请运行 `ocx client off dsh`，如果归 TUI 管理，请运行 `ocx client off dsh-tui`。命令成功后再启用另一个集成。解除归属记录或完成中断的操作时，请使用原来的 `DSH_HOME` 路径，包括指向目录的链接。
 
-Apply 和 Refresh 只替换托管的提供商，Restore 会恢复已记录的快照。这些操作不会改变默认模型或原生 `deepseek-official` 提供商。两个集成都仅支持回环地址，不会写入真实凭据。
+Apply 和 Refresh 仅修改托管的 YAML 块。Apply 和 Refresh 保留默认模型和 `deepseek-official`。Restore 会替换整个文件。如果文件已更改，Restore 会要求确认，并在替换前备份当前文件。快照之后的编辑可能会丢失。两个集成都仅支持回环地址，不会写入真实凭据。
 
 MiniMax Code 依次遵循 `MINIMAX_DATA_DIR`、`MAVIS_DATA_DIR`，否则使用 `~/.minimax`。其托管配置块只管理 `custom_provider.opencodex`，不会更改 `defaultModel`、所选 MiniMax 凭据来源或用户的 MiniMax 登录。连接后，在 MCode 中选择 `custom_provider:opencodex/<provider/model>` 条目。刷新集成还会刷新各模型可靠的上下文窗口和推理强度选项；未知能力会省略，MCode 会话中的当前强度保持不变。
 

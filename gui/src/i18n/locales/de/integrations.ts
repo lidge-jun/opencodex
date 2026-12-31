@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "Vorher wird ein Snapshot gespeichert, deshalb steht dieser Schritt unten in der Rollback-Liste und kann zurückgenommen werden.",
   "integrations.dialog.overwrite.confirm": "Ersetzen",
   "integrations.action.overwrite": "Ersetzen",
+  "integrations.sharedOwner": "{owner} verwaltet diese Einstellungen. Offene Änderungen abschließen und {command} mit dem ursprünglichen DSH_HOME ausführen.",
   "integrations.preview.loading": "Der genaue Änderungsplan wird geladen…",
   "integrations.preview.failed": "Der Änderungsplan konnte nicht geladen werden. Es wurde nichts geändert.",
   "integrations.preview.stale": "Die Integration wurde während der Bestätigung geändert. Prüfe den aktualisierten Plan und bestätige erneut.",

@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "会先保存快照，因此这次操作会出现在下方的回滚列表中，可以撤销。",
   "integrations.dialog.overwrite.confirm": "替换",
   "integrations.action.overwrite": "替换",
+  "integrations.sharedOwner": "这些设置由 {owner} 管理。请先完成待处理的更改，再使用原来的 DSH_HOME 运行 {command}。",
   "integrations.preview.loading": "正在加载准确的更改计划…",
   "integrations.preview.failed": "无法加载更改计划。未进行任何更改。",
   "integrations.preview.stale": "确认期间集成状态已变化。请查看更新后的计划并再次确认。",

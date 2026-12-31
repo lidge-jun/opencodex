@@ -50,7 +50,7 @@ modelProfile:
 
 관리형 연동에는 **DSH 0.1.0-rc.6** 이상이 필요합니다. Desktop은 `dsh`, TUI는 `dsh-tui`를 선택하세요. DSH 0.1.7 이상은 각 프로필의 `cordis.patch.yml`에서 `[id=llm-pi-ai].config.providers.opencodex` 변경 사항을 즉시 반영합니다. 두 프로필을 각각 활성화하고 새로 고칠 수 있습니다.
 
-패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`, Desktop 패치를 확인합니다. 모두 없다고 확인할 수 없으면 기존 설정을 사용하지 않습니다. 확인 대상 파일이 하나라도 있으면 Apply를 거부합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
+패치가 없으면 Desktop은 `$DSH_HOME` 아래의 `profiles/desktop/package.json`을 확인합니다. TUI는 이 파일과 `profiles/dsh-tui/package.json`, Desktop 패치를 확인합니다. TUI는 세 파일이 모두 없다고 확인된 경우에만 기존 설정을 사용합니다. 해당 앱을 한 번 실행하세요. 그래도 패치가 없으면 해당 프로필에 내용이 `[]`인 `cordis.patch.yml`을 만드세요.
 
 Desktop 패치와 매니페스트가 없으면 Desktop은 `$DSH_HOME/settings.yaml`의 `llm-pi-ai.providers.opencodex`를 사용할 수 있습니다. Desktop과 TUI 프로필 모두 패치와 매니페스트가 없을 때만 TUI가 `$DSH_HOME/settings.yaml` 파일을 사용합니다. 연동을 끄면 이 파일에 빈 맵 `providers: {}`가 남을 수 있습니다. 공유 블록은 한 번에 하나의 연동만 관리할 수 있습니다. 다른 연동이 같은 블록을 대상으로 삼으면 `conflict`가 표시됩니다.
 
@@ -58,7 +58,7 @@ Desktop 패치와 매니페스트가 없으면 Desktop은 `$DSH_HOME/settings.ya
 
 블록을 직접 삭제하면 대시보드에 연동이 꺼진 것으로 표시돼도 OpenCodex에 소유 기록이 남을 수 있습니다. 중단된 작업부터 마무리하세요. 소유자가 Desktop이면 `ocx client off dsh`를, TUI이면 `ocx client off dsh-tui`를 실행합니다. 명령이 성공한 뒤 다른 연동을 켜세요. 소유 기록을 해제하거나 중단된 작업을 마칠 때는 디렉터리 링크를 포함해 원래 `DSH_HOME` 경로를 사용하세요.
 
-Apply와 Refresh는 관리 대상 프로바이더만 교체하고 Restore는 기록된 스냅샷을 복원합니다. 기본 모델이나 네이티브 `deepseek-official` 프로바이더는 바꾸지 않습니다. 두 연동은 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
+Apply와 Refresh는 관리되는 YAML 블록만 수정합니다. Apply와 Refresh는 기본 모델과 `deepseek-official`을 유지합니다. Restore는 파일 전체를 교체합니다. 파일이 변경된 경우 Restore는 확인을 요청하고 현재 파일을 백업한 후 교체합니다. 이후 변경 사항이 사라질 수 있습니다. 두 연동은 루프백 전용이며 실제 자격 증명을 기록하지 않습니다.
 
 MiniMax Code는 `MINIMAX_DATA_DIR`, 다음으로 `MAVIS_DATA_DIR`를 확인한 뒤 기본값 `~/.minimax`를 사용합니다. 관리형 블록은 `custom_provider.opencodex`만 소유합니다. `defaultModel`, 선택된 MiniMax 자격 증명 출처, MiniMax 로그인은 바꾸지 않습니다. 연결 후 MCode에서 `custom_provider:opencodex/<provider/model>` 항목을 선택하세요. 연동을 새로 고치면 모델별로 신뢰할 수 있는 컨텍스트 창과 추론 강도 선택지도 갱신합니다. 알 수 없는 기능은 생략하고 MCode 세션이 소유한 현재 강도는 유지합니다.
 

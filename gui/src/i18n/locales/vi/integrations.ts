@@ -180,6 +180,7 @@ export const integrations: Record<keyof typeof source, string> = {
   "integrations.dialog.overwrite.undo": "Một bản sao lưu sẽ được lưu trước tiên, do đó thao tác này sẽ xuất hiện trong danh sách hoàn tác bên dưới và có thể được khôi phục.",
   "integrations.dialog.overwrite.confirm": "Thay thế",
   "integrations.action.overwrite": "Thay thế",
+  "integrations.sharedOwner": "{owner} quản lý các thiết lập này. Hoàn tất thay đổi đang chờ rồi chạy {command} với DSH_HOME ban đầu.",
   "integrations.preview.loading": "Đang tải kế hoạch thay đổi chính xác…",
   "integrations.preview.failed": "Không thể tải kế hoạch thay đổi. Không có gì bị thay đổi.",
   "integrations.preview.stale": "Tích hợp đã thay đổi trong lúc xác nhận. Hãy xem kế hoạch mới và xác nhận lại.",

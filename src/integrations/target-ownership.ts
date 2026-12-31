@@ -1,3 +1,5 @@
+import { lstatSync } from "node:fs";
+import { dirname } from "node:path";
 import { ClientPathError } from "../clients/client-path";
 import type { IntegrationIO } from "./config-io";
 import { boundIntegrationConfigPath, INTEGRATION_CLIENTS, type IntegrationClientId, type ResolvedIntegrationPaths } from "./registry";
@@ -17,11 +19,21 @@ export function readTargetOwnership({ clientId, env, home }: TargetInput, store:
   const spec = INTEGRATION_CLIENTS[clientId];
   const peer = spec.sharedConfigPeer;
   const belongsToHome = (path: string) => path === spec.configPath(env, home) || path === spec.currentStore?.path(env, home);
+  function missingSiblingProfile(recorded: string, target: string) {
+    if (!peer || target !== spec.currentStore?.path(env, home)
+      || recorded !== INTEGRATION_CLIENTS[peer].currentStore?.path(env, home)) return false;
+    try {
+      return lstatSync(dirname(target)).isDirectory()
+        && lstatSync(dirname(recorded), { throwIfNoEntry: false }) === undefined;
+    } catch {
+      return false;
+    }
+  }
   function ownerAt(path: string) {
     if (!peer) return null;
     // Even a missing block needs its owner's journaled Disable before the slot can be reused.
     const peerRecord = records[peer];
-    if (peerRecord?.clientId === peer && mayShareFile(peerRecord.configPath, path)) return peer;
+    if (peerRecord?.clientId === peer && mayShareFile(peerRecord.configPath, path) && !missingSiblingProfile(peerRecord.configPath, path)) return peer;
     let pending;
     try { pending = store.listPendingOperations(); }
     catch { throw new ClientPathError(`Cannot verify interrupted changes for ${peer} at ${path}`); }
