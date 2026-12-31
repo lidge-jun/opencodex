@@ -62,7 +62,7 @@ ACL inspection, so the test-only intent is a convention rather than an enforced 
 so the request path depends on it without depending on the loader.
 
 - It runs synchronously after the transport was chosen: HTTP in `sendWithConnectionPolicy`
-  (`src/server/responses/fetch-helpers.ts`), including `Request` inputs, and the Codex WebSocket in
+  (`src/server/responses/http-send.ts`), including `Request` inputs, and the Codex WebSocket in
   `codexWsUpstreamFetch` (`src/server/responses/ws-upstream.ts`) once per exchange, before the pool
   lookup. `planCodexWsDial` applies the rewrite and settles the proxy; the dialled destination, rewritten
   headers and proxy are part of the reuse identity (`codexWsReuseIdentity` in

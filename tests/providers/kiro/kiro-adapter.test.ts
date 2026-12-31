@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import {
   KIRO_ANSWER_DELIVERED_MESSAGE,
   KIRO_COMPLETION_INSTRUCTIONS,
@@ -1806,7 +1806,7 @@ describe("the completion contract survives a hostile tool catalog intact", () =>
 
 describe("boundedInjectedInstruction surrogate safety", () => {
   test("a budget cut never ends on a lone high surrogate", async () => {
-    const { boundedInjectedInstructionForTests } = await import("../../../src/adapters/kiro");
+    const { boundedInjectedInstructionForTests } = await import("../../../src/adapters/kiro/payload");
     const { MAX_KIRO_INJECTED_INSTRUCTION_CHARS } = await import("../../../src/adapters/kiro-constants");
     // Place an astral character exactly at the budget boundary.
     const prefix = "가".repeat(MAX_KIRO_INJECTED_INSTRUCTION_CHARS - 1);

@@ -1,4 +1,4 @@
-import type { TKey } from "./i18n/shared";
+import type { TKey } from "./i18n/translation-context";
 
 export type KiroDeviceMethod = "builder-id" | "google" | "github" | "iam-identity-center";
 type KiroDeviceState = "pending" | "select-profile" | "done" | "failed" | "expired" | "cancelled";

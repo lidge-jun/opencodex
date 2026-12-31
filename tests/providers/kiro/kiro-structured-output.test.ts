@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { createKiroAdapter } from "../../../src/adapters/kiro";
+import { createKiroAdapter } from "../../../src/adapters/kiro/adapter";
 import {
   KIRO_COMPLETION_TOOL_NAME,
   KIRO_STRUCTURED_OUTPUT_TOOL_NAME,

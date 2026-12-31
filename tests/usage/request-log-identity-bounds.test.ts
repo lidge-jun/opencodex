@@ -9,7 +9,7 @@ import {
   addFinalRequestLog, addRequestLog, clearRequestLogsForTests, getRequestLogEntries, inspectResponseLogJson,
   requestLogEntryFromPersistedUsage, type RequestLogContext, type RequestLogEntry,
 } from "../../src/server/request-log";
-import { requestLogDto } from "../../src/server/management/shared";
+import { requestLogDto } from "../../src/server/management/request-log-dto";
 import { readUsageEntries, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";

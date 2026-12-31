@@ -455,7 +455,7 @@ Claude Code enables its message-threads beta only against first-party Anthropic,
 OpenCodex through the first-party intercept. A threaded request carries a `thread` object; a
 `continue` sends only the messages after `previous_message_id` and may leave `system` and `tools`
 to the thread Anthropic stores. `src/server/claude-messages.ts` forwards the request unchanged on
-native passthrough (stripping `content-encoding` and `proxy-connection` after inbound body decoding and normalizing `claudeCode.anthropicBaseUrl` through `src/claude/intercept/upstream-relay-url.ts` so endpoint suffixes or `/v1` do not form double-path 404s; `src/claude/inbound-debug.ts` records only closed `threadType` and boolean `hasPreviousMessageId` without raw IDs). On the managed native Messages lane (`src/server/messages-native.ts`), `normalizeNativeCacheControlScope` in `src/server/messages-shared.ts` drops `cache_control.scope: "global"` from any breakpoint that follows a narrower breakpoint in evaluation order (`tools` -> `system` -> `messages`, then top-level `cache_control`), leaving valid leading global breakpoints untouched. Weekly reserve steering skips threaded requests. On the translated path, the
+native passthrough (stripping `content-encoding` and `proxy-connection` after inbound body decoding and normalizing `claudeCode.anthropicBaseUrl` through `src/claude/intercept/upstream-relay-url.ts` so endpoint suffixes or `/v1` do not form double-path 404s; `src/claude/inbound-debug.ts` records only closed `threadType` and boolean `hasPreviousMessageId` without raw IDs). On the managed native Messages lane (`src/server/messages-native.ts`), `normalizeNativeCacheControlScope` in `src/server/messages-request-normalization.ts` drops `cache_control.scope: "global"` from any breakpoint that follows a narrower breakpoint in evaluation order (`tools` -> `system` -> `messages`, then top-level `cache_control`), leaving valid leading global breakpoints untouched. Weekly reserve steering skips threaded requests. On the translated path, the
 handler answers any `thread` object with the 400 from `src/claude/message-threads.ts`, whose
 `error.details.error_code` is `thread_unsupported_request` and whose request-log error code is
 `claude_thread_unsupported`. A translated `count_tokens` request with a `thread` object gets the
@@ -506,7 +506,7 @@ is produced only at the final Google adapter boundary and does not alter the ing
 A translated Chat turn keeps the controls the caller sent. The Chat ingress pins
 `store:false` for every `openai-responses` route and strips nothing else: the
 sampling and output-cap restrictions that the canonical ChatGPT backend requires are
-applied at the final outgoing body in `src/adapters/openai-responses.ts`, gated on
+applied at the final outgoing body in `src/adapters/openai-responses/passthrough.ts`, gated on
 `isCanonicalOpenAiForwardProvider`, which additionally requires `authMode: "forward"`
 and the canonical base URL.
 

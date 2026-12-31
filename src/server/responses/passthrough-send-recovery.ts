@@ -28,7 +28,7 @@ import { PoolPreOutputRefusals, rotateCodexPoolOnRefusals, subscriptionPreOutput
 import { clientCancelledResponse, localOAuthPoolRefusalResponse } from "./core-errors";
 import type { ResponsesAdmissionState, ResponsesRequestContext } from "./core-options";
 import { bindRouteReasoningReplayScope } from "./core-replay";
-import type { physicalSendAccounting } from "./deferred-send-reporter";
+import { storedPoolReplayDispatchNotifier, type physicalSendAccounting } from "./deferred-send-reporter";
 import { applyJevQuotaPacing, type createPacedDispatchGuard, type createPacingDispatchObserver } from "./jev-quota-pacing-apply";
 import { checkOutboundBodySize, describeOutboundBodyRefusal } from "./outbound-body-guard";
 import { requestPacingOverloadResponse } from "./pacing-overload";
@@ -251,10 +251,8 @@ export async function recoverPassthroughCodex401(
     env.refreshUndeclaredToolGuard(built);
     const replayBodyRefusal = env.refuseOversizedOutboundBody(built);
     if (replayBodyRefusal) return { kind: "return", response: replayBodyRefusal };
-    let replayNotified = false;
-    upstreamResponse = await fetchCredentialReplay(commit, replayAdapter.name, () => {
-      if (codex401State.kind === "stored" && !replayNotified) { replayNotified = true; options.onStoredPool401ReplayDispatched?.(); }
-    }, retryFrom);
+    const notify = storedPoolReplayDispatchNotifier(codex401State, options);
+    upstreamResponse = await fetchCredentialReplay(commit, replayAdapter.name, notify, retryFrom);
   } catch (err) {
     return { kind: "return", response: env.transportFailureResponse(err) };
   } finally {

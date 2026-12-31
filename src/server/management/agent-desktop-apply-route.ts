@@ -25,7 +25,7 @@ import {
 } from "../../config";
 
 import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "../auth-cors";
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchInitializedModels as fetchAllModels, fetchGrokCandidateModels, buildClaudeDesktopState } from "./shared";
+import { buildClaudeDesktopState } from "./claude-desktop-state";
 import { readManagementJsonBody, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject, isJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";
 import type { DesktopPickerOps } from "../../claude/desktop-picker";
@@ -170,11 +170,8 @@ async function applyDesktopGateway(ctx: ManagementContext, progress: DesktopAppl
         if (clientWriteRefusal() !== null) return stopped(ops);
         const pickerOff = await ops.disableLocked({ persist: false });
         progress.pickerDisabled = true;
-        let latest = loadConfig();
-        await Promise.resolve();
-        await Promise.resolve();
         const result = await settleConfigRoot(configRoot(), () => {
-          latest = readConfigForAdmittedMutation();
+          const latest = readConfigForAdmittedMutation();
           if (!claudeDesktopIntegrationEnabled(latest) || JSON.stringify(latest.claudeCode?.desktopProfile) !== JSON.stringify(state.profile)) return null;
           return (deps.writeDesktop3pConfig ?? writeDesktop3pConfig)(
             managementInferencePort({ config: latest, deps }),

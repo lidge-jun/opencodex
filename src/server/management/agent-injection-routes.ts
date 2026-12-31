@@ -79,7 +79,7 @@ import type { OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 
 import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "../auth-cors";
 
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchInitializedModels as fetchAllModels, fetchGrokCandidateModels, buildClaudeDesktopState } from "./shared";
+import { fetchInitializedModels as fetchAllModels } from "./model-discovery";
 
 import { readManagementJsonBody, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge, readManagementJsonObject, isJsonObject } from "./body";
 import { managementInferencePort, type ManagementContext } from "./context";

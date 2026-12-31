@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createBoundedFetch } from '../bounded-fetch';
-import { useI18n } from '../i18n/shared';
+import { useI18n } from '../i18n/translation-context';
 import { UsageCompanionChart } from './usage-companion-chart';
-import { companionTimelineQuery, companionTimelineProjection, type CompanionSettings, type CompanionSettingsResponse, type UsageTimeline } from './usage-companion-utils';
+import { companionTimelineQuery, companionTimelineProjection, type CompanionSettings, type CompanionSettingsResponse, type UsageTimeline } from './companion-timeline';
 import { accountSwitchRequest, fetchTrayJson, parseTrayUsage, filterUsage, parseAccounts, providerSources, type TrayProvider, type TraySwitchKind, type TrayUsage } from './tray-data';
 import { resolveTrayApiBase } from './tray-targets';
 import { TrayAlert, TrayCard, TrayFooter, TrayHeader, type TrayConnection } from './tray/TrayParts';

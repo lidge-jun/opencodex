@@ -1,7 +1,7 @@
 /** The proxy keeps a pending browser sign-in alive after navigation. */
 import { useEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData } from "../../client-resource";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { parseBrowserLaunch, type BrowserLaunch } from "../../oauth-browser-launch";
 import { afterOAuthCancellation, cancelOAuthLogin } from "../../oauth-cancellation-barrier";
 import { openBrowserRequestField } from "../../oauth-open-browser-pref";

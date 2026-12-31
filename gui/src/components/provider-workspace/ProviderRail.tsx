@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- label helpers co-locate with the rail row */
-import { useT, type TFn } from "../../i18n/shared";
+import { useT, type TFn } from "../../i18n/translation-context";
 import { IconStar } from "../../icons";
 import {
   binProviderStatus,

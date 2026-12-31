@@ -3,7 +3,7 @@ import { useKeyedClientResource } from "../../client-resource";
 import { createBoundedFetch } from "../../bounded-fetch";
 import { readUsageMetadata, readUsageResponseJson, usageSummary30dResourceKey, type UsageReadMetadata } from "../../usage-summary-resource";
 import { UsageIncompleteNotice } from "../usage-incomplete-notice";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconSearch, IconBoxes, IconGlobe, IconLock, IconKey, IconTrash } from "../../icons";
 import {
   applyActiveAccountReauth,
@@ -36,7 +36,7 @@ import ProviderJsonEditor, { type JsonEditorState } from "./ProviderJsonEditor";
 import { providerDraftTargetLabel } from "../../provider-workspace/target-drafts";
 
 import type { CatalogTier } from "../provider-catalog/provider-presets";
-import type { ModelRow } from "../../pages/models-shared";
+import type { ModelRow } from "../../pages/model-options";
 import { parseModelInventory, countModelInventory, parseModelSelection, parseProviderDiscoveryMap } from "../../provider-workspace/model-inventory";
 import type { ProviderDiscoverySummary } from "../../models-groups";
 import { useProviderModelVisibility, type ProviderModelVisibility } from "../../provider-workspace/use-provider-model-visibility";

@@ -519,22 +519,16 @@ async function resolveAccessSnapshotForAccount(
   return resolveAccessSnapshotForAccount(provider, accountId, rejectedGeneration, requireUsableAccount, oauthProvider, undefined, false);
 }
 
-/**
- * The general resolvers below feed model requests, discovery and sidecars, whose destination comes
- * from a config row. A login-only token has exactly one permitted destination, chosen by the feature
- * that owns it, so only `getLoginOnlyAccessSnapshot` hands it out.
- */
+/** Model requests, discovery and sidecars can use configured destinations.
+ * Only getLoginOnlyAccessSnapshot may return a token restricted to its owning feature. */
 function assertServesModels(...providers: (string | undefined)[]): void {
   for (const provider of providers) {
     if (provider !== undefined && isLoginOnlyProviderId(provider)) throw new UnsupportedOAuthProviderError(provider);
   }
 }
 
-/**
- * Token of a login-only sign-in, for the feature that owns it: of the named account, else of the one
- * in use. An account already known to need a fresh login is refused. Pass the snapshot an upstream
- * 401 rejected to force one refresh.
- */
+/** Use the named or active account unless it needs a new login.
+ * Pass the snapshot rejected with a 401 to request one refresh. */
 export async function getLoginOnlyAccessSnapshot(
   provider: string,
   account?: Pick<OAuthAccessSnapshot, "accountId"> & Partial<Pick<OAuthAccessSnapshot, "generation">>,

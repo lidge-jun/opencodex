@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { confirmAction } from "../../action-dialogs";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconExternal, IconLock, IconPlus, IconTrash } from "../../icons";
 import { oauthAccountDisplayLabel } from "../../provider-workspace/auth";
 import { LoginHint } from "../login-url-block";

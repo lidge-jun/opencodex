@@ -5,7 +5,7 @@ import {
   chunkLinkIds, restartWithheld, rowOperable, settleOrAbort, updateAvailable,
   type ChildJobView, type ChildOp, type ChildOperationBody, type ChildOpsRowView, type ChildPolicyReadView, type ChildPolicyView,
 } from "../remote-link-child-ops-api";
-import { type TKey, useT } from "../i18n/shared";
+import { type TKey, useT } from "../i18n/translation-context";
 import { Select } from "../ui";
 import { Button } from "@/components/ui-v2/button";
 import { Banner, StateBadge } from "../components/v2-startup/primitives";

@@ -67,7 +67,7 @@ import { isOAuthCredentialSiblingOf, oauthCredentialSiblingsOf, oauthCredentialS
 
 import { isAllowedRequestOrigin, jsonResponse, providerManagementConfigError, publicProviderBaseUrl, safeConfigDTO } from "../auth-cors";
 
-import { isPlainRecord, parseDebugLogQuery, tokPerSecondResult, unavailableCostReason, costResult, requestLogDto, stripRegistryOnlyStaticHeaders, fetchAllModels } from "./shared";
+import { isPlainRecord } from "./request-input";
 
 import { readManagementJsonBodyOr, readManagementJsonFields } from "./body";
 

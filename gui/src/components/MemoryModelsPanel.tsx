@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useT, type TKey } from "../i18n/shared";
+import { useT, type TKey } from "../i18n/translation-context";
 import { IconAlert, IconInfo, IconX } from "../icons";
 import { Select } from "../ui";
 import { createBoundedFetch } from "../bounded-fetch";
-import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-shared";
+import { requireJson, useModalDialog, type ModelInfo } from "../pages/dashboard-settings";
 import { formatNamespacedModelId } from "../provider-icons";
 
 type Phase = "extract" | "consolidation";

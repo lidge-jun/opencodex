@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { clampNumberDraft } from "../clamp-draft";
 import {
   QUOTA_LIVE_REFRESH_MAX_SECONDS as MAX_SECONDS,

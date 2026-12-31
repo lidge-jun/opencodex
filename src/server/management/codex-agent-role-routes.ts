@@ -73,7 +73,7 @@ export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promis
     }
     const [{ proposeCodexRoleModels, NoSizingModelError }, { fetchAllModels }] = await Promise.all([
       import("./codex-role-auto-assign"),
-      import("./shared"),
+      import("./model-discovery"),
     ]);
     try {
       return jsonResponse(await proposeCodexRoleModels({

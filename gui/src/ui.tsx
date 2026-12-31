@@ -1,12 +1,12 @@
 /* Shared UI primitives built on the design-system classes in styles.css. */
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { I18nContext } from "./i18n/shared";
+import { I18nContext } from "./i18n/translation-context";
 import { EN_CATALOG } from "./i18n/loader";
 import { createPortal } from "react-dom";
 import { IconCheck, IconAlert } from "./icons";
 import { IconChevron } from "./icons";
 import { computeSelectMenuStyle } from "./select-position";
-import { cn } from "./lib/utils";
+import { cn } from "./lib/class-names";
 
 // showLabel renders text inside the button and drops aria-label for Label-in-Name; title stays opt-in to avoid duplicate SR announcements.
 export function Switch({ on, mixed, onClick, disabled, busy, label, showLabel = false, title, describedBy }: { on: boolean; mixed?: boolean; onClick: () => void; disabled?: boolean; /** A save is running; the switch stays focusable and the caller ignores a second write. */ busy?: boolean; label?: string; showLabel?: boolean; title?: string; /** Id of visible text that explains the control. */ describedBy?: string }) {

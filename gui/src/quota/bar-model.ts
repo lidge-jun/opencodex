@@ -1,6 +1,6 @@
-import type { Locale, TFn } from "../i18n/shared";
+import type { Locale, TFn } from "../i18n/translation-context";
 import { cachedDateFormatter, formatRemainingTime } from "../intl-formatters";
-import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-utils";
+import { type AccountQuota, normalizeQuotaForPlan } from "../codex-quota-scoring";
 import { bcp47ForLocale, isModelQuotaWindow, normalizeResetEpochMs } from "./unified-model";
 
 export type QuotaWindowKey = "fiveHour" | "weekly" | "monthly";

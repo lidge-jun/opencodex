@@ -8,7 +8,7 @@ replay veto leaves the pause in effect and blocks replacement selection for the 
 
 ## Opt-in account refusal observation
 
-`src/server/responses/fetch-helpers.ts` accepts an optional caller-owned observer factory for physical
+`src/server/responses/provider-fetch.ts` accepts an optional caller-owned observer factory for physical
 Codex/runTurn response observation; the transport leaf imports no account or OAuth policy. OAuth/key HTTP overrides capture after reselection in
 `src/server/responses/request-transport.ts`; native Chat/Messages capture at their send
 boundaries. `src/oauth/account-auto-pause.ts` is dormant unless `effectiveAccountAutoPause` in

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { formatUptime } from "../../formatUptime";
-import { useI18n, useT, type TFn, type TKey } from "../../i18n/shared";
+import { useI18n, useT, type TFn, type TKey } from "../../i18n/translation-context";
 import { colabRequest, hardwareName, planName, problemText, type ColabHardware, type ColabJob, type ColabRuntime, type ColabStatus } from "./colab-api";
 import type { ColabNotify } from "./use-colab-sign-in-status";
 

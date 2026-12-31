@@ -10,7 +10,7 @@ import { ensureOpenAiProvider, openAiAccountProviderState, OpenAiEnableError } f
 import { oauthTosRisk } from "../oauth-tos-risk";
 import { ToastNotice, type NoticeTone } from "../ui";
 import { IconPlus } from "../icons";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { useProviderAccountPools, type AccountSelectionTarget } from "../hooks/useProviderAccountPools";
 import { useCodexAccountPool } from "../hooks/useCodexAccountPool";
 import { useJsonConfigEditor } from "../hooks/useJsonConfigEditor";
@@ -18,13 +18,13 @@ import { createProviderDraftStore, providerDraftTargetLabel } from "../provider-
 import { useLegacyTargetPreflightNotice } from "./use-legacy-target-preflight-notice";
 import { useKeyedClientResource } from "../client-resource";
 import { readSessionListCache } from "../session-list-cache";
-import type { ProvidersConfig } from "./providers-shared";
+import type { ProvidersConfig } from "./provider-auth";
 import { useProvidersOAuth } from "./use-providers-oauth";
 import { useProvidersCrud } from "./use-providers-crud";
 import { useProvidersFetch } from "./use-providers-fetch";
 import { ProvidersPageModals } from "./providers-page-modals";
 import { VllmAdapterDialog } from "../components/VllmAdapterWarning";
-import { buildAccountLoginStatus, buildAddModalAccountRows } from "./providers-page-utils";
+import { buildAccountLoginStatus, buildAddModalAccountRows } from "./provider-account-rows";
 import type { CodexAccountMutationCompletion } from "../codex-account-mutation";
 import { useProviderModelsNotice } from "./use-provider-models-notice";
 import { navigateHash } from "../hash-routing";

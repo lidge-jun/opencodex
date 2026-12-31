@@ -1,7 +1,7 @@
 import { targetFetch, type ApiTargetCapture } from "../../api";
 import { isTargetChangedError } from "../../api-error";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../../../../src/providers/login-only";
-import type { TFn, TKey } from "../../i18n/shared";
+import type { TFn, TKey } from "../../i18n/translation-context";
 
 export { GOOGLE_COLAB_PROVIDER_ID };
 

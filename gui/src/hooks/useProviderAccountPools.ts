@@ -12,7 +12,7 @@ import { credentialAliasRejection, CREDENTIAL_ALIAS_MAX_LENGTH } from "../creden
 import { accountNeedsReauth } from "../oauth-health-display";
 import { oauthAccountDisplayLabel } from "../provider-workspace/auth";
 import { oauthCredentialSlot } from "../../../src/oauth/credential-siblings";
-import { oauthLabel } from "../pages/providers-shared";
+import { oauthLabel } from "../pages/provider-auth";
 import { useQuotaLiveRefresh } from "./useQuotaLiveRefresh";
 
 /** The owner whose accounts a shared-login row (Kimi (Responses)) acts on, else undefined. */

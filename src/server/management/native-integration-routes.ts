@@ -407,7 +407,7 @@ function isConfigLockError(error: unknown): boolean {
 let grokToggleFlight: Promise<Response> | null = null;
 
 async function defaultFetchAllModels(config: OcxConfig) {
-  const { fetchAllModels } = await import("./shared");
+  const { fetchAllModels } = await import("./model-discovery");
   return fetchAllModels(config);
 }
 

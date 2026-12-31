@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { fileClientState } from "../../../../src/integrations/client-contract";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { RetryNotice } from "../../components/shared/FeedbackBanner";
 import { useDataSurface } from "../../data-surface";
 import IntegrationStateBadge from "./IntegrationStateBadge";

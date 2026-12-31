@@ -1,11 +1,11 @@
 import { anthropicInstanceRowShapeMatches, isAnthropicInstanceId } from "../../../src/providers/anthropic-instance-id";
 import type { AccountLoginRow, AccountLoginStatus } from "../components/provider-catalog/ProviderCatalog";
-import type { TFn } from "../i18n/shared";
+import type { TFn } from "../i18n/translation-context";
 import { formatProviderDisplayName } from "../provider-icons";
 import { codexAccountProviderNames } from "../provider-payload";
 import { GOOGLE_COLAB_PROVIDER_ID } from "../../../src/providers/login-only";
-import type { OAuthStatus, ProvidersConfig } from "./providers-shared";
-import { oauthLabel } from "./providers-shared";
+import type { OAuthStatus, ProvidersConfig } from "./provider-auth";
+import { oauthLabel } from "./provider-auth";
 
 export function buildAddModalAccountRows(
   config: ProvidersConfig,

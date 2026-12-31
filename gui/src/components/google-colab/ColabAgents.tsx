@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import type { ApiTargetCapture } from "../../api";
 import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";
-import { useT, type TKey } from "../../i18n/shared";
+import { useT, type TKey } from "../../i18n/translation-context";
 import { Switch } from "../../ui";
 import { colabRequest, problemText, readColab, type ColabClient, type ColabLimits, type ColabStatus } from "./colab-api";
 import type { ColabNotify } from "./use-colab-sign-in-status";

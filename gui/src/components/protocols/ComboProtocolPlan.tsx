@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PROTOCOLS, type Protocol } from "../../../../src/protocols/contract";
 import type { ProtocolPlanV1 } from "../../../../src/protocols/dto";
 import { FEATURE_SOURCES, PROTOCOL_FEATURES } from "../../../../src/protocols/features";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Select } from "../../ui";
 import { fetchProtocolPlan } from "../../protocol-api";
 import { protocolHopLabel } from "./protocol-labels";

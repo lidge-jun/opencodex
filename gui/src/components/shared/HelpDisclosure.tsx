@@ -1,5 +1,5 @@
 import type { ReactNode, SVGProps } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { Tooltip } from "../../ui";
 
 export function QuestionIcon(props: SVGProps<SVGSVGElement>) {

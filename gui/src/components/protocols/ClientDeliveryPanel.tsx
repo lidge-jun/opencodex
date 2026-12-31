@@ -1,6 +1,6 @@
 import { normalizeClientDelivery } from "../../../../src/usage/client-delivery";
 import { clientDeliveryModeLabelKey, formatClientDeliveryDuration } from "../../client-delivery-live-format";
-import type { TFn } from "../../i18n/shared";
+import type { TFn } from "../../i18n/translation-context";
 
 export function ClientDeliveryPanel({ delivery, messages, t, live }: {
   delivery: unknown;

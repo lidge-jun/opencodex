@@ -14,13 +14,8 @@ import {
   observedReserveCatalogSource,
   upstreamNativeEntry,
 } from "../../src/codex/catalog/metadata";
-import {
-  buildCatalogEntriesFromObservedState,
-  finishUpstreamNativeEntry,
-  mergeCatalogEntriesFromObservedState,
-  type ObservedCatalogEntryBuildInput,
-  type ObservedCatalogMergeInput,
-} from "../../src/codex/catalog/sync";
+import { buildCatalogEntriesFromObservedState, mergeCatalogEntriesFromObservedState, type ObservedCatalogEntryBuildInput, type ObservedCatalogMergeInput } from "../../src/codex/catalog/build-entries";
+import { finishUpstreamNativeEntry } from "../../src/codex/catalog/derive-entry";
 import {
   createReserveCatalogProjection,
   isReserveCatalogProjection,

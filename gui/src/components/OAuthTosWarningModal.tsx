@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { useT } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
 import { IconAlert } from "../icons";
 import { oauthTosCopyKeys, oauthTosRisk } from "../oauth-tos-risk";
 

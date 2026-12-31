@@ -1,9 +1,5 @@
-/**
- * Change one member of a JSON object inside the text of a file and leave every other character as
- * it is: layout, numbers no JavaScript value can hold, and members that stand there twice.
- *
- * The text has to be JSON that `JSON.parse` accepts, so the scan below checks nothing itself.
- */
+/** Callers validate with JSON.parse first. Editing a single member in place preserves
+ * formatting, duplicate keys and numbers beyond JavaScript precision. */
 interface Member { key: string | number; start: number; valueStart: number; end: number }
 
 const TOKEN = /"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]]|[^\s,:"{}[\]]+/g;

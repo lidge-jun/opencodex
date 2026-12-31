@@ -134,11 +134,8 @@ export function resolveSafeHome(options?: McpClientOptions): string | undefined 
   return homedir();
 }
 
-/**
- * Client config-directory overrides (QODER_CONFIG_DIR, WORKBUDDY_CONFIG_DIR, ...) come from the real environment only
- * when the caller also uses the real home. An explicit homeDir (tests, previews) without an explicit env never picks up
- * the host's overrides, so it cannot reach a real client configuration.
- */
+/** With an explicit homeDir, only use client overrides supplied in env.
+ * Host overrides such as QODER_CONFIG_DIR could point a test or preview at a real client. */
 export function mcpClientEnv(options?: McpClientOptions): NodeJS.ProcessEnv {
   return options?.env ?? (options?.homeDir ? {} : process.env);
 }
@@ -217,11 +214,8 @@ export function readJsonObject(path: string): { text: string | null; doc: JsonOb
   }
 }
 
-/**
- * When an MCP registration touches a JSON file already owned by OpenCodex Routing (Qoder/Qoder CN/OpenCode),
- * update the recorded fileFingerprint ONLY when no external edit occurred prior to our change so
- * the Routing dashboard stays in `current` instead of falsely warning about drift.
- */
+/** Advance the routing fingerprint after an MCP edit only if the file matched beforehand.
+ * A prior external edit must still show as drift in the dashboard. */
 export function syncOwnershipFingerprintIfClean(
   configDir: string,
   clientId: string,

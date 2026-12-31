@@ -1,5 +1,5 @@
 import { Suspense, type ReactNode } from "react";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { retryableLazy } from "../../lib/retryable-lazy";
 import type { WorkspaceItem } from "../../provider-workspace/catalog";
 import type { AccountLoginStatus } from "../provider-catalog/account-row-types";

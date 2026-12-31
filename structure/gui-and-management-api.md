@@ -120,7 +120,7 @@ supplies `method: "builder-id"`, `"google"`, `"github"`, or `"iam-identity-cente
 the Kiro CLI flow used by the dashboard chooser. The KiroDeviceLoginDialog and useKiroDeviceLogin GUI modules own the native chooser and polling. The kiro-device-login-finalizer GUI module continues terminal status reads after dialog unmount; a provisional cancel result is never treated as confirmed success. Hook and finalizer share one status-read operation that owns fetch, bounded body consumption, parsing and cancellation. The complete read has a 45-second ceiling, the detached loop remains bounded by flow expiry plus 60 seconds (and 16 minutes maximum), and closing the dialog transfers rather than clones an in-flight reader so an already-observed terminal reply can still win. Native status and cancellation require `flowId`;
 provider-keyed status and cancellation retain their previous behavior. Device-flow responses
 contain only the flow handle, method, public verification fields, state, expiry, and a
-duplicate-profile warning when applicable. IAM's required settings, owner-scoped profile selection and private staged grants follow the [Kiro native login contract](providers/kiro.md#kiro-cli-executable-resolution). The dashboard links only exact regional AWS device-SSO or Kiro-owned verification hosts, plus, on an IAM Identity Center flow only, the organization's `<id>.awsapps.com/start` access portal (`kiroVerificationLink` in `gui/src/kiro-device-login-helpers.ts`). Kiro account rows show automatic-selection exclusion reasons when present.
+duplicate-profile warning when applicable. IAM's required settings, owner-scoped profile selection and private staged grants follow the [Kiro native login contract](providers/kiro.md#kiro-cli-executable-resolution). The dashboard links only exact regional AWS device-SSO or Kiro-owned verification hosts, plus, on an IAM Identity Center flow only, the organization's `<id>.awsapps.com/start` access portal (`kiroVerificationLink` in `gui/src/kiro-device-authorization.ts`). Kiro account rows show automatic-selection exclusion reasons when present.
 
 > Decision record: [ADR-6021](decisions/ADR-6021-kiro-status-read-ownership.md)
 
@@ -233,7 +233,7 @@ be treated as implemented:
 
 ## API ownership
 
-The proxy imports the shared handler group in `src/server/management/route-handlers.ts` when a request reaches management dispatch. The dispatcher preserves the ordered fallback chain. Namespace-specific handlers such as Link still load separately. Ingress checks use the Link path predicate without importing its route implementation.
+After admission, the proxy loads `src/server/management/dispatch.ts`, which calls handlers in fallback order. Namespace-specific handlers such as Link still load separately. Ingress checks use the Link path predicate without importing its route implementation.
 
 `PUT /api/codex-auth/accounts/pause` manually pauses or resumes all existing entries whose account and workspace identity is confirmed to match, including native main and a pool duplicate. Its `affectedAccountIds` response contains only the existing opaque entry handles; emails and physical account ids are not serialized. Absent homes and API-key-only main logins allow Pool-only grouping; busy/unreadable main identity returns 503. See [OpenAI account operations](providers/openai-accounts.md#manual-account-pause-and-resume).
 

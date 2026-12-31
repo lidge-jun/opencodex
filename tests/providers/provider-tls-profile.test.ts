@@ -10,7 +10,7 @@ import {
 } from "../../src/lib/provider-tls-profile";
 import { isEgressTransparentExecutor } from "../../src/lib/provider-egress";
 import { providerManagementConfigError } from "../../src/server/auth-cors";
-import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { providerFetch } from "../../src/server/responses/provider-fetch";
 import type { OcxProviderConfig } from "../../src/types";
 
 afterEach(() => resetProviderTlsProfileForTests());

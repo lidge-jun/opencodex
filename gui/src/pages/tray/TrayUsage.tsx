@@ -1,6 +1,6 @@
-import type { TFn } from '../../i18n/shared';
+import type { TFn } from '../../i18n/translation-context';
 import { formatTokens } from '../../format-tokens';
-import type { CompanionSettings } from '../usage-companion-utils';
+import type { CompanionSettings } from '../companion-timeline';
 import { finite, measuredTotals, type TrayTotals, type TrayUsage } from '../tray-data';
 import { TrayCard } from './TrayParts';
 

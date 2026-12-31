@@ -6,8 +6,8 @@ import { useCodexRestart } from "../use-codex-restart";
 import { confirmAction } from "../action-dialogs";
 import { Switch, Notice, Select, Tooltip, type NoticeTone } from "../ui";
 import { IconChevron, IconInfo, IconRefresh, IconPencil } from "../icons";
-import { useT } from "../i18n/shared";
-import type { TFn, TKey } from "../i18n/shared";
+import { useT } from "../i18n/translation-context";
+import type { TFn, TKey } from "../i18n/translation-context";
 import { providerDisplaySlug } from "../provider-icons";
 import { readJsonOrThrow } from "../fetch-json";
 import { IntegrationRefreshWarning } from "../components/integration-refresh-warning";
@@ -28,11 +28,11 @@ import {
   NATIVE_CAP_OPTIONS, NATIVE_CAP_OPTION_SET, PAGE, discoveryFailureLabel,
   filterFreeModelRows, freeOnlyInForce, modelPricingKnown, routedModelOptions, normalizeV2Status,
   type ModelRow,
-} from "./models-shared";
+} from "./model-options";
 import PlaintextV2ConsentModal from "../components/PlaintextV2ConsentModal";
 import SubagentSurfaceWarningModal from "../components/SubagentSurfaceWarningModal";
 import { SUBAGENT_SURFACE_GUIDE_URL, readSubagentSurfaceAdvisory, type SubagentSurfaceMode } from "../subagent-surface";
-import { shadowCallModelOptions } from "./dashboard-shared";
+import { shadowCallModelOptions } from "./dashboard-settings";
 import { ModelCatalogDelivery } from "./models-catalog-state";
 import { useAutoReviewSettings } from "./use-auto-review-settings";
 import { useShadowCallSettings } from "./use-shadow-call-settings";

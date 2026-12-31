@@ -1,5 +1,5 @@
-import { useT } from "../i18n/shared";
-import type { ModelRowPrice } from "../pages/models-shared";
+import { useT } from "../i18n/translation-context";
+import type { ModelRowPrice } from "../pages/model-options";
 import { PRICE_SOURCE_LABEL, describePrice, type PriceSourceId } from "./model-price-source";
 
 interface PriceSourceChipProps {

@@ -1,4 +1,4 @@
-import { normalizeAccountPoolStickyLimit, normalizeAccountPoolStrategy, notePoolRotationFailure } from "../codex/pool-rotation";
+import { normalizeAccountPoolStickyLimit, normalizeAccountPoolStrategy, notePoolRotationFailure } from "./pool-kernel";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
 import { configuredAnthropicInstance, type AnthropicInstanceId } from "../providers/anthropic-instance";
 import { anthropicInactiveSessionPercent } from "../providers/quota/anthropic-family-headers";

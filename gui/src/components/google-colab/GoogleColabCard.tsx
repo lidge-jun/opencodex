@@ -4,7 +4,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { invalidateClientResource, setClientResourceData, useKeyedClientResource } from "../../client-resource";
-import { useT } from "../../i18n/shared";
+import { useT } from "../../i18n/translation-context";
 import { IconAlert, IconChevron, IconExternal, IconRefresh } from "../../icons";
 import { formatProviderDisplayName } from "../../provider-icons";
 import { useRenderTargetCapture } from "../../use-render-target-capture";
