@@ -93,7 +93,6 @@
   "gui/src/pages/Startup.tsx::Startup": {"lines":276,"branches":37},
   "gui/src/pages/Subagents.tsx::Subagents": {"lines":406,"branches":30},
   "gui/src/pages/Usage.tsx::Usage": {"lines":188,"branches":57},
-  "gui/src/pages/claude-code-sections.tsx::ClaudeCodeSettingsCard": {"lines":201,"branches":15},
   "gui/src/pages/codex-cli-update.tsx::CodexCliUpdatePanel": {"lines":188,"branches":74},
   "gui/src/pages/codex-desktop-compatibility.tsx::CompatibilityPanel": {"lines":176,"branches":108},
   "gui/src/pages/codex-set-prompt.tsx::CodexSetPrompt": {"lines":668,"branches":56},

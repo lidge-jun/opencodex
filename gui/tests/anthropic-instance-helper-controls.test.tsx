@@ -139,6 +139,12 @@ test("Auto inheriting Context.dev can clear a retained model and preserve activa
     return <ClaudeCodeSettingsCard state={state} availableModels={[]} autoCompactOptions={[]} onStateChange={setState} />;
   }
   await mount(<Harness />);
+  const input = host.querySelector<HTMLInputElement>('input[list="claude-sidecar-models-webSearchSidecar"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, "gpt-5.1");
+    input.dispatchEvent(new dom.window.Event("input", { bubbles: true }) as unknown as Event);
+  });
+  expect(claudeCodeSaveBody(current, []).webSearchSidecar?.enabled).toBe(true);
   await pick(host.querySelector<HTMLButtonElement>(`button[aria-label="${en["dash.sidecarBackend"]}"]`)!, en["dash.backendAuto"]);
   expect(host.querySelector('input[list="claude-sidecar-models-webSearchSidecar"]')).toBeNull();
   const clear = () => [...host.querySelectorAll("button")].find(button => button.textContent === en["advisor.modelClear"]);

@@ -4,6 +4,7 @@ import { CodeBlock } from "../components/v2-connect/code-block";
 import { useT } from "../i18n/translation-context";
 import { Trans } from "../i18n/provider";
 import { Select } from "../ui";
+import type { SidecarOverride } from "./claude-manual-env";
 import {
   applySidecarBackendChange,
   applySidecarModelChange,
@@ -21,6 +22,35 @@ function authSourceLabel(source: string | undefined, t: TFn): string {
   return source && known.includes(source)
     ? t(`claude.authSource.${source}` as TKey)
     : t("claude.authSource.unknown");
+}
+
+function SidecarModelControls({ modelFree, override, listId, availableModels, onChange }: {
+  modelFree: boolean;
+  override?: SidecarOverride;
+  listId: string;
+  availableModels: string[];
+  onChange: (model: string) => void;
+}) {
+  const t = useT();
+  if (modelFree) {
+    if (override?.backend || !override?.model) return null;
+    return <button type="button" className="btn" onClick={() => onChange("")}>{t("advisor.modelClear")}</button>;
+  }
+  return <>
+    <input
+      className="input mono"
+      value={override?.model ?? ""}
+      onChange={event => onChange(event.target.value)}
+      placeholder={t("claude.sidecarModelPlaceholder")}
+      disabled={!override}
+      list={override ? listId : undefined}
+      aria-label={t("dash.sidecarModel")}
+      autoComplete="off"
+    />
+    {override && <datalist id={listId}>
+      {availableModels.map(model => <option key={model} value={model} />)}
+    </datalist>}
+  </>;
 }
 
 export function ClaudeCodeSettingsCard({
@@ -207,33 +237,11 @@ export function ClaudeCodeSettingsCard({
                 }}
                 label={t("dash.sidecarBackend")} portal
               />
-              {backend === "context-dev" && !override?.backend && override?.model && (
-                <button type="button" className="btn" onClick={() => onStateChange({
-                  ...state, [key]: { ...override, model: "" },
-                })}>{t("advisor.modelClear")}</button>
-              )}
-              {backend !== "context-dev" && <input
-                className="input mono"
-                value={override?.model ?? ""}
-                onChange={e => {
-                  onStateChange({
-                    ...state,
-                    [key]: applySidecarModelChange(override, e.target.value),
-                  });
-                }}
-                placeholder={t("claude.sidecarModelPlaceholder")}
-                disabled={!override}
-                list={override ? listId : undefined}
-                aria-label={t("dash.sidecarModel")}
-                autoComplete="off"
-              />}
-              {override && backend !== "context-dev" && (
-                <datalist id={listId}>
-                  {availableModels.map(m => (
-                    <option key={m} value={m} />
-                  ))}
-                </datalist>
-              )}
+              <SidecarModelControls
+                modelFree={backend === "context-dev"} override={override}
+                listId={listId} availableModels={availableModels}
+                onChange={model => onStateChange({ ...state, [key]: applySidecarModelChange(override, model) })}
+              />
               {backend === "anthropic" && (
                 <Select value={override?.anthropicInstance ?? ""} label={t("sidecar.pool")}
                   options={[
