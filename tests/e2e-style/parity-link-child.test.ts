@@ -79,7 +79,7 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
   const supervised = (stop: () => Promise<TeardownReport>, exited = Promise.resolve(report.exit), stderr = ""): IsolatedProcess =>
     ({ pid: 1, stdout: new Blob([]).stream(), stderr: new Blob([stderr]).stream(), exited, stop });
   /** The Child's own way to start a command is replaced, and it never talks to a Home. */
-  type Inside = { launch(): Promise<IsolatedProcess>; starters: IsolatedProcess[] };
+  type Inside = { launch(args: string[]): Promise<IsolatedProcess>; starters: IsolatedProcess[] };
   const child = (home: Partial<Home> = {}) => {
     const made = new Child(home as Home, repoPath("package.json"));
     made.link = { linkId: "link", apiKeyId: "id", key: "link-key" };
@@ -162,12 +162,24 @@ describe.skipIf(process.platform === "win32")("PH-13 link teardown", () => {
   test("an attach that lost its port picks another one, at most twice, and no other refusal is tried again", async () => {
     for (const [refusals, code, ports] of [[["child_port_busy", "child_external_provider_conflict"], 3, 2], [["child_port_busy", "child_port_busy", "child_port_busy", "unread"], 3, 3]] as const) {
       const { made, inside } = child({ issue: async () => ({ linkId: "link", apiKeyId: "id", key: "link-key" }) });
-      const used: number[] = [];
-      inside.launch = async () => { used.push(made.port); return supervised(async () => report, Promise.resolve({ code: 3, signal: null }), refusals[used.length - 1]); };
-      expect(await made.attach("box")).toBe(code);
-      expect(used).toHaveLength(ports);
-      expect(made.refusal).toBe(refusals.slice(0, ports).join(""));
-      await made.end();
+      const used: number[] = [], held: { stop(): void }[] = [];
+      inside.launch = async args => {
+        const port = Number(args[args.indexOf("--listen-port") + 1]);
+        used.push(port);
+        // A refused port stays in use, so that the system cannot give it out again. When something else has it, that is so already.
+        try { held.push(Bun.listen({ hostname: "127.0.0.1", port, socket: { data() {} } })); } catch { /* in use */ }
+        return supervised(async () => report, Promise.resolve({ code: 3, signal: null }), refusals[used.length - 1]);
+      };
+      try {
+        expect(await made.attach("box")).toBe(code);
+        expect(used).toHaveLength(ports);
+        expect(new Set(used).size).toBe(ports);
+        expect(made.port).toBe(used.at(-1)!);
+        expect(made.refusal).toBe(refusals.slice(0, ports).join(""));
+      } finally {
+        for (const listener of held) listener.stop();
+        await made.end();
+      }
     }
   });
 
